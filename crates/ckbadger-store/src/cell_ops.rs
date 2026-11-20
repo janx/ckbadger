@@ -2153,6 +2153,63 @@ mod tests {
         );
     }
 
+    /// Lane "scripts list", round 3, C1: the code index row is the API's one
+    /// source of a code cell's creating transaction index and block time, and
+    /// its key holds the creating block too; the cell's stored creation block
+    /// (a deployment's `createdAtBlock`, the history creation event's block)
+    /// must be that block. A row filed at another block is refused, naming
+    /// the key and both blocks, live or consumed. It was listed with the
+    /// cell's block and the row's transaction index and time.
+    #[test]
+    fn a_code_index_row_filed_at_another_block_than_its_cells_creation_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let cell = LiveCellInfo {
+            capacity: 100_00000000,
+            lock_code_hash: [0x22; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x33; 20],
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data_size: 50,
+            udt_amount: None,
+            data_hash: None,
+        };
+        let place = crate::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        };
+        let mut batch = StoreBatch::new(&store);
+        // binary 0xa1: a live cell created at block 6, its row filed at block 5
+        batch.put_live_cell_marker_by_outpoint(&[0x01; 32], 0, 6);
+        batch
+            .put_cell_payload_by_outpoint(&[0x01; 32], 0, &cell)
+            .unwrap();
+        batch.put_cell_by_data_hash(&[0xa1; 32], 5, &[0x01; 32], 0, place);
+        // binary 0xa2: a consumed cell created at block 6, its row at block 7
+        batch
+            .put_cell_payload_by_outpoint(&[0x02; 32], 0, &cell)
+            .unwrap();
+        batch.put_consumed_cell(&[0x02; 32], 0, &cell, 6, 9, 0);
+        batch.put_cell_by_data_hash(&[0xa2; 32], 7, &[0x02; 32], 0, place);
+        batch.commit().unwrap();
+
+        for (binary, tx, filed) in [(0xa1, 0x01, 5), (0xa2, 0x02, 7)] {
+            let refused = store
+                .list_all_cells_by_data_hash(&[binary; 32], &store)
+                .unwrap_err()
+                .to_string();
+            let key = keys::encode_cell_index_key(&[binary; 32], filed, &[tx; 32], 0);
+            assert!(
+                refused.contains(&bytes_to_hex(&key))
+                    && refused.contains(&format!("block {filed}"))
+                    && refused.contains("block 6"),
+                "{refused}"
+            );
+        }
+    }
+
     #[test]
     fn test_list_all_cells_by_data_hash_returns_live_and_consumed() {
         let dir = tempfile::tempdir().unwrap();
