@@ -1539,15 +1539,42 @@ async fn code_cells_export_pages_inside_a_binary_and_the_walk_returns_each_row_o
     assert_eq!(walked[70]["dataHash"], hex0x(&[0xb2; 32]));
 }
 
-// ── S41 / S42 against the real transaction routes (lane "scripts list", round 2, item 7) ──
+// ── S40 / S42 against the real transaction routes (lane "scripts list", round 2, item 7) ──
 
-/// One transfer at block 7, transaction 1: lock A spends its one cell
-/// (created by transaction 0 of the same block) and pays lock B, the change
-/// back to A; no type script anywhere. In both stores as they are written:
-/// the node's block (the detail route reads the transaction there), the
-/// store's header, location, the input as consumed, the outputs live, and the
-/// activity row (A sent, B received) the global feed lists.
+/// The Nervos DAO's type script (code hash, by type, no args): a type the
+/// activity builder recognises (C7).
+const REAL_ROUTE_DAO_CODE: [u8; 32] = [
+    0x82, 0xd7, 0x6d, 0x1b, 0x75, 0xfe, 0x2f, 0xd9, 0xa2, 0x7d, 0xfb, 0xaa, 0x65, 0xa0, 0x39, 0x22,
+    0x1a, 0x38, 0x0d, 0x76, 0xc9, 0x26, 0xf3, 0x78, 0xd3, 0xf8, 0x1c, 0xf3, 0xe7, 0xe1, 0x3f, 0x2e,
+];
+
+/// One transfer at block 7, transaction 1: lock A spends its one cell, a
+/// Nervos DAO cell (created by transaction 0 of the same block), and pays
+/// lock B a plain cell, the change back to A under the DAO's type (lane
+/// "scripts list", round 3, D: an input and an output under a recognised
+/// type). In both stores as they are written: the node's block (the detail
+/// route reads the transaction there), the store's header, location, the
+/// input as consumed, the outputs live, and the activity row (A sent, B
+/// received, the DAO's code recognised) the global feed lists. The config
+/// opens the node's store through the API's CKB RocksDB reader.
 fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
+    let (store, chain, tx) = real_route_transfer();
+    let config = test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        chain.path.clone(),
+        Some(chain.cleanup.clone()),
+    );
+    (config, chain, tx)
+}
+
+/// [`real_route_transfer_config`]'s store, the node's chain and the
+/// transfer's hash.
+fn real_route_transfer() -> (
+    std::sync::Arc<ckbadger_store::CkbadgerStore>,
+    TestCkbChain,
+    String,
+) {
     use ckb_types::{
         bytes::Bytes,
         core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
@@ -1564,15 +1591,27 @@ fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
             .build()
     };
     let (sender, receiver) = (lock(0x22), lock(0x33));
+    let dao = packed::Script::new_builder()
+        .code_hash(packed::Byte32::new(REAL_ROUTE_DAO_CODE))
+        .hash_type(1u8.into())
+        .build();
     let output = |lock: &packed::Script, capacity: u64| {
         packed::CellOutput::new_builder()
             .capacity(capacity.pack())
             .lock(lock.clone())
             .build()
     };
+    let dao_output = |lock: &packed::Script, capacity: u64| {
+        packed::CellOutput::new_builder()
+            .capacity(capacity.pack())
+            .lock(lock.clone())
+            .type_(Some(dao.clone()).pack())
+            .build()
+    };
+    let deposit_data = Bytes::from(vec![0u8; 8]);
     let prev = TransactionBuilder::default()
-        .output(output(&sender, 100_000_000_000))
-        .output_data(Bytes::new().pack())
+        .output(dao_output(&sender, 100_000_000_000))
+        .output_data(deposit_data.pack())
         .build();
     let prev_hash: [u8; 32] = prev.hash().unpack();
     let tx = TransactionBuilder::default()
@@ -1587,8 +1626,8 @@ fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
                 .build(),
         )
         .output(output(&receiver, 600_00000000))
-        .output(output(&sender, 399_00000000))
-        .outputs_data(vec![Bytes::new().pack(), Bytes::new().pack()])
+        .output(dao_output(&sender, 399_00000000))
+        .outputs_data(vec![Bytes::new().pack(), deposit_data.pack()])
         .witness(Bytes::new().pack())
         .build();
     let tx_hash: [u8; 32] = tx.hash().unpack();
@@ -1611,6 +1650,13 @@ fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
         data_size: 0,
         udt_amount: None,
         data_hash: None,
+    };
+    let dao_cell = |args: u8, capacity: i64| LiveCellInfo {
+        type_code_hash: Some(REAL_ROUTE_DAO_CODE),
+        type_hash_type: Some(1),
+        type_args: Some(vec![]),
+        data_size: 8,
+        ..cell(args, capacity)
     };
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_block_header(
@@ -1647,9 +1693,9 @@ fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
             semantic_tags: 0,
         },
     );
-    batch.put_consumed_cell(&prev_hash, 0, &cell(0x22, 100_000_000_000), 7, 7, 1);
+    batch.put_consumed_cell(&prev_hash, 0, &dao_cell(0x22, 100_000_000_000), 7, 7, 1);
     batch.put_cell(&tx_hash, 0, &cell(0x33, 600_00000000), 7);
-    batch.put_cell(&tx_hash, 1, &cell(0x22, 399_00000000), 7);
+    batch.put_cell(&tx_hash, 1, &dao_cell(0x22, 399_00000000), 7);
     let party = |lock: &packed::Script, ckb_delta: i128, tags: u16| {
         ckbadger_store::types::ParticipantDelta {
             id: ckbadger_store::types::ParticipantId::lock(lock.calc_script_hash().as_slice())
@@ -1671,7 +1717,10 @@ fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
         protocol_actions: vec![],
         type_calls: vec![],
         lock_calls: vec![],
-        recognized_type_codes: vec![],
+        recognized_type_codes: vec![ckbadger_store::types::TypeCode {
+            code_hash: REAL_ROUTE_DAO_CODE,
+            hash_type: 1,
+        }],
         participants: vec![
             party(&sender, -601_00000000, ckbadger_store::types::TAG_INPUT),
             party(&receiver, 600_00000000, 0),
@@ -1681,13 +1730,7 @@ fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
     store
         .update_sync_status(|status| status.tip_block_number = status.tip_block_number.max(7))
         .unwrap();
-    let config = test_config_with_ckb_db_path(
-        store.clone(),
-        store,
-        chain.path.clone(),
-        Some(chain.cleanup.clone()),
-    );
-    (config, chain, format!("0x{}", hex::encode(tx_hash)))
+    (store, chain, format!("0x{}", hex::encode(tx_hash)))
 }
 
 /// Serve the production router `app` and run `check` against it.
@@ -1695,6 +1738,21 @@ async fn run_check_on_real_router(
     app: axum::Router,
     check: Box<dyn ckbadger_indexer::verify::checks::Check>,
 ) -> anyhow::Result<ckbadger_indexer::verify::checks::CheckResult> {
+    run_on_real_router(app, move |ctx| {
+        check.run(
+            ctx,
+            &ckbadger_indexer::verify::checks::ProgressReporter::new(None),
+        )
+    })
+    .await
+}
+
+/// Serve the production router `app` and run `work`, a check's own code,
+/// against it over HTTP as `ckbadger verify` does.
+async fn run_on_real_router<T: Send + 'static>(
+    app: axum::Router,
+    work: impl FnOnce(&ckbadger_indexer::verify::checks::CheckContext) -> T + Send + 'static,
+) -> T {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1715,10 +1773,7 @@ async fn run_check_on_real_router(
             entity_budget: Default::default(),
             source_profile: std::sync::Mutex::new(None),
         };
-        check.run(
-            &ctx,
-            &ckbadger_indexer::verify::checks::ProgressReporter::new(None),
-        )
+        work(&ctx)
     })
     .await
     .unwrap();
@@ -1727,13 +1782,14 @@ async fn run_check_on_real_router(
     result
 }
 
-/// Lane "scripts list", round 2, item 7: S41 and S42 hold an activity to
+/// Lane "scripts list", round 2, item 7: S40 and S42 hold an activity to
 /// its transaction's cells, and run here against what the REAL routes
 /// answer, not a body written under a path: A's input is A's lock (A sent,
-/// B did not), and no cell carries a type, as the row's recognised codes
-/// say (none). On the bed they erred on their first activity ("missing
-/// field `inputs`"): `/transactions/{hash}` answers the summary, the cells
-/// are `/transactions/{hash}/detail`'s.
+/// B did not), and the input and the change carry the DAO's type, the code
+/// the row states (round 3, D: with no typed cell a `type` the check did not
+/// read decoded as none, and the test passed). On the bed they erred on
+/// their first activity ("missing field `inputs`"): `/transactions/{hash}`
+/// answers the summary, the cells are `/transactions/{hash}/detail`'s.
 #[tokio::test]
 async fn the_sent_and_recognised_type_checks_pass_on_the_real_transaction_routes() {
     use ckbadger_indexer::verify::api_checks::{
@@ -1746,12 +1802,28 @@ async fn the_sent_and_recognised_type_checks_pass_on_the_real_transaction_routes
     let (status, feed) = get_json(&app, "/activities?limit=10").await;
     assert_eq!(status, StatusCode::OK, "{feed}");
     assert_eq!(feed["data"][0]["txHash"], tx, "{feed}");
+    let dao_code = hex0x(&REAL_ROUTE_DAO_CODE);
+    assert_eq!(
+        feed["data"][0]["recognizedTypes"][0]["typeCodeHash"], dao_code,
+        "{feed}"
+    );
     let (status, detail) = get_json(&app, &format!("/transactions/{tx}/detail")).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(
         detail["inputs"][0]["lock"]["args"],
         format!("0x{}", "22".repeat(20))
     );
+    // the input as the store holds the consumed cell, the change as the
+    // node's transaction states it
+    assert_eq!(
+        detail["inputs"][0]["type"]["codeHash"], dao_code,
+        "{detail}"
+    );
+    assert_eq!(
+        detail["outputs"][1]["type"]["codeHash"], dao_code,
+        "{detail}"
+    );
+    assert!(detail["outputs"][0]["type"].is_null(), "{detail}");
     for (name, check) in [
         (
             "participant_sent_matches_input_locks",
@@ -1784,6 +1856,74 @@ struct SweptPaths {
     /// way the sweep cannot read, a helper passed as a value) leaves the two
     /// unequal.
     read: usize,
+}
+
+/// Lane "scripts list", round 3, D: S43's and S44's walk of the code index
+/// ([`walk_code_index`], the checks' own code) against the production
+/// router's `GET /verify/code-cells`: three binaries, one of 70 rows over
+/// three blocks (more than one answer of 64 holds); each row once, in key
+/// order, with the place and time written for it.
+#[tokio::test]
+async fn the_code_index_walk_reads_the_real_export_each_row_once_in_key_order() {
+    use ckbadger_indexer::verify::api_checks::walk_code_index;
+    let store = test_store();
+    let mut batch = StoreBatch::new(&store);
+    batch.put_cell_by_data_hash(
+        &[0x05; 32],
+        2,
+        &[0x09; 32],
+        3,
+        code_cell_place(1, 1_700_000_002_000),
+    );
+    for n in 0..70u8 {
+        batch.put_cell_by_data_hash(
+            &[0xa1; 32],
+            7 + i64::from(n % 3),
+            &[n; 32],
+            i16::from(n % 2),
+            code_cell_place(u32::from(n), 1_700_000_007_000 + i64::from(n % 3)),
+        );
+    }
+    batch.put_cell_by_data_hash(
+        &[0xb2; 32],
+        3,
+        &[0x03; 32],
+        4,
+        code_cell_place(5, 1_700_000_003_000),
+    );
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+
+    let rows = run_on_real_router(app, walk_code_index).await.unwrap();
+    assert_eq!(rows.len(), 72, "{rows:#?}");
+    let keys: Vec<String> = rows.iter().map(|row| row.key_hex().unwrap()).collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(keys, sorted, "each row once, in key order");
+    assert_eq!(rows[0].data_hash, hex0x(&[0x05; 32]));
+    assert_eq!((rows[0].tx_index, rows[0].output_index), (1, 3));
+    assert_eq!(rows[71].data_hash, hex0x(&[0xb2; 32]));
+    for row in &rows[1..71] {
+        assert_eq!(row.data_hash, hex0x(&[0xa1; 32]));
+        let n = u8::from_str_radix(&row.tx_hash[2..4], 16).unwrap();
+        assert_eq!(row.tx_hash, hex0x(&[n; 32]));
+        assert_eq!(
+            (
+                row.block_number,
+                row.output_index,
+                row.tx_index,
+                row.timestamp_ms
+            ),
+            (
+                7 + i64::from(n % 3),
+                i64::from(n % 2),
+                i64::from(n),
+                1_700_000_007_000 + i64::from(n % 3)
+            ),
+            "{row:?}"
+        );
+    }
 }
 
 /// The API paths the verify checks ask, read from the checks' own source

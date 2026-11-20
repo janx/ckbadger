@@ -6563,13 +6563,13 @@ struct LiveCodeCellEvidence {
 /// list").
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CodeIndexRowEvidence {
-    data_hash: String,
-    block_number: i64,
-    tx_hash: String,
-    output_index: i64,
-    tx_index: i64,
-    timestamp_ms: i64,
+pub struct CodeIndexRowEvidence {
+    pub data_hash: String,
+    pub block_number: i64,
+    pub tx_hash: String,
+    pub output_index: i64,
+    pub tx_index: i64,
+    pub timestamp_ms: i64,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -6581,7 +6581,7 @@ struct CodeIndexPage {
 impl CodeIndexRowEvidence {
     /// The row's full code index key, in hex: binary ‖ block (8 bytes BE) ‖
     /// tx hash ‖ output index (2 bytes BE).
-    fn key_hex(&self) -> anyhow::Result<String> {
+    pub fn key_hex(&self) -> anyhow::Result<String> {
         let hash = |value: &str, what: &str| -> anyhow::Result<String> {
             let hex = value.trim_start_matches("0x").to_ascii_lowercase();
             anyhow::ensure!(
@@ -6611,7 +6611,7 @@ const CODE_INDEX_PAGE: usize = 64;
 /// row's full key. API reads only, one request per 64 rows (mainnet's 903
 /// rows at block 21,065,524: 15 requests), and the export decodes every row's value,
 /// so a malformed value anywhere fails the walk.
-fn walk_code_index(ctx: &CheckContext) -> anyhow::Result<Vec<CodeIndexRowEvidence>> {
+pub fn walk_code_index(ctx: &CheckContext) -> anyhow::Result<Vec<CodeIndexRowEvidence>> {
     let mut rows: Vec<CodeIndexRowEvidence> = Vec::new();
     let mut after: Option<String> = None;
     loop {
