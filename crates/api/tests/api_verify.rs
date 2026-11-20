@@ -1926,6 +1926,51 @@ async fn the_code_index_walk_reads_the_real_export_each_row_once_in_key_order() 
     }
 }
 
+/// Lane "scripts list", round 3, E: S40 and S42 read the transaction (its
+/// inputs' out points, its outputs) from the node's own store through the
+/// API's CKB RocksDB reader. With the reader not open each check's error
+/// names it, the route's own words: not a decode error, not a finding.
+#[tokio::test]
+async fn the_sent_and_recognised_type_checks_name_a_closed_ckb_reader() {
+    use ckbadger_indexer::verify::api_checks::{
+        ActivityRecognizedTypesMatchCells, ParticipantSentMatchesInputLocks,
+    };
+    let (store, chain, tx) = real_route_transfer();
+    // no CKB RocksDB at the configured path: the API's reader does not open
+    // (a store that opens but lacks the transaction is another error)
+    let app = create_router(test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        format!("{}/no-ckb-db-here", chain.path),
+        None,
+    ))
+    .await;
+    for (name, check) in [
+        (
+            "participant_sent_matches_input_locks",
+            Box::new(ParticipantSentMatchesInputLocks)
+                as Box<dyn ckbadger_indexer::verify::checks::Check>,
+        ),
+        (
+            "activity_recognized_types_match_cells",
+            Box::new(ActivityRecognizedTypesMatchCells),
+        ),
+    ] {
+        let error = match run_check_on_real_router(app.clone(), check).await {
+            Ok(result) => panic!(
+                "{name} completed without the node's store: {:?}",
+                result.findings
+            ),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(
+            error.contains(&format!("GET transactions/{tx}/detail returned 500"))
+                && error.contains("CKB RocksDB reader is not open"),
+            "{name}: {error}"
+        );
+    }
+}
+
 /// The API paths the verify checks ask, read from the checks' own source
 /// (lane "scripts list", round 3, A). A call site is a helper's name
 /// (`api_get`, `api_get_or_not_found`, `api_post`, `all_cursor_pages`, and the
@@ -2221,7 +2266,7 @@ fn verify_check_api_paths() -> SweptPaths {
 /// cannot resolve is the complete rest.
 ///
 /// What it still cannot see: a mounted route that does not answer what the
-/// check reads (round 2's S41 and S42 read `/transactions/{hash}`, mounted,
+/// check reads (round 2's S40 and S42 read `/transactions/{hash}`, mounted,
 /// whose summary holds no cells: the real-route tests above hold that); a
 /// mistyped path a parameter route still matches (`cells/x/y` against
 /// `/cells/{tx_hash}/{output_index}` answers a JSON 400, which reads as

@@ -6020,19 +6020,31 @@ impl Check for ParticipantRowsConsistency {
 /// The route a check reads a transaction's cells from, its inputs and outputs
 /// each with its lock and type script: `/transactions/{hash}/detail`.
 /// `/transactions/{hash}` answers the summary, no cell (lane "scripts list",
-/// round 2, item 7: S41 and S42 read it and erred on every real activity).
-/// The one path for every check that reads a transaction's cells.
+/// round 2, item 7: S40 `participant_sent_matches_input_locks` and S42
+/// `activity_recognized_types_match_cells` read it and erred on every real
+/// activity). The one path for every check that reads a transaction's cells.
+///
+/// What the route reads where: the transaction itself (its inputs' out points,
+/// its outputs with their scripts) from the node's own store, through the
+/// API's direct CKB RocksDB reader; each input's cell (its lock, its type) from
+/// ckbadger's stores, as the domain store's consumed marker and the
+/// append-only payload hold it, a missing one the API's 500 (no input is
+/// answered without its cell). With the reader not open the route answers 500
+/// "details unavailable: CKB RocksDB reader is not open", which a check
+/// reports as its error, naming that.
 pub fn transaction_cells_path(tx_hash: &str) -> String {
     format!("transactions/{tx_hash}/detail")
 }
 
 /// Every party of a sampled activity states that it sent (`sent`, the
 /// indexer's senders bit `TAG_INPUT`) exactly when its lock is the lock of at
-/// least one input of the transaction. The inputs are read from ckbadger's own
-/// cells (`/transactions/{hash}/detail`'s inputs, [`transaction_cells_path`]:
-/// each consumed cell as the domain and append-only stores hold it), their
-/// locks hashed here, so the bit is
-/// checked against an independent record. A party sends with no input of its
+/// least one input of the transaction. The inputs' cells are read from
+/// ckbadger's own stores (`/transactions/{hash}/detail`'s inputs,
+/// [`transaction_cells_path`]: each consumed cell as the domain and
+/// append-only stores hold it, the transaction's input list from the node's
+/// own transaction through the API's CKB RocksDB reader, which must be open),
+/// their locks hashed here, so the bit is checked against an independent
+/// record. A party sends with no input of its
 /// lock, holds an input without sending, or an input's lock is no sending
 /// party: a finding naming the transaction and the lock. A store synced before
 /// the bit existed reads as "nobody sent" and fails here.
@@ -6134,8 +6146,15 @@ fn participant_sent_findings(
                         .map_err(|e| anyhow::anyhow!("{entity}: input {index}: {e}"))?,
                 ));
             }
+            // Not reached through the routes as they are: the feed holds no
+            // cellbase row (`ensure_no_cellbase_activity`), and the detail
+            // route answers a non-cellbase input whose cell the store does
+            // not hold with a 500 (`required_committed_input_cell`), which
+            // this check reports as its error. A lockless input here is a
+            // route that answered one.
             None => details.push(format!(
-                "input {index} states no lock: its cell is not in the store"
+                "input {index} states no lock: the detail route answered a non-cellbase input \
+                 without its cell"
             )),
         }
     }
@@ -6276,9 +6295,11 @@ impl Check for ParticipantSentMatchesInputLocks {
 
 /// Every sampled activity's `recognizedTypes` (the row's `recognized_type_codes`, C7) is exactly
 /// the set of type script codes the indexer recognises among the type scripts of its
-/// transaction's input and output cells, read from ckbadger's own cells (`/transactions/{hash}/detail`, [`transaction_cells_path`]:
-/// each consumed cell's and each output's type script as the stores hold them, no node), the
-/// recognition being the activity builder's own, by the pair (`is_recognized_type`, the one
+/// transaction's input and output cells (`/transactions/{hash}/detail`,
+/// [`transaction_cells_path`]): each input's type script as ckbadger's stores hold the consumed
+/// cell, each output's as the node's own transaction states it, read by the API's direct CKB
+/// RocksDB reader (which must be open: the route's 500 otherwise, this check's error naming it),
+/// the recognition being the activity builder's own, by the pair (`is_recognized_type`, the one
 /// registry a protocol's pair is read by). A code that ran but
 /// is not stated, or a stated code no cell carries, is a finding naming the transaction and the
 /// code. A store synced before the list reads as rows in which no recognised type ran and fails
@@ -6328,9 +6349,14 @@ fn recognized_types_findings(
     let mut carried = std::collections::BTreeSet::new();
     for (side, cells) in [("input", &tx.inputs), ("output", &tx.outputs)] {
         for (index, cell) in cells.iter().enumerate() {
+            // Not reached through the routes as they are: an output's lock is
+            // the node's, the feed holds no cellbase row and an input the
+            // store does not hold is the detail route's 500 (S40's lockless
+            // input says how).
             if cell.lock.is_none() {
                 details.push(format!(
-                    "{side} {index} states no lock: its cell is not in the store"
+                    "{side} {index} states no lock: the detail route answered a cell without its \
+                     lock"
                 ));
                 continue;
             }
@@ -6434,32 +6460,42 @@ impl Check for ActivityRecognizedTypesMatchCells {
 // ── Live code cells by type (resync fix round 2, E) ────────────────────────
 
 /// S43: `live_code_cells_by_type` (resync fix round S3: the index a generic
-/// type reference is settled from, on both sync paths and in the API) held
-/// to the node, both ways on a sample:
+/// type reference is settled from, on both sync paths and in the API; since
+/// lane "scripts list" a row for every live code cell with a type script,
+/// Type ID included, with its Type ID flag and its lock) held to the node,
+/// both ways on a sample:
 ///
 /// - every sampled row names a cell the node holds live (`get_live_cell`),
-///   under a type script whose hash is the row's type hash and which is not
-///   the consensus Type ID script, with data that hashes to the row's binary
-///   and is code (`keys::is_code_cell`); a row that fails one is stale;
+///   under a type script whose hash is the row's type hash and which is the
+///   consensus Type ID script exactly when the row's flag says so, under the
+///   row's lock, with data that hashes to the row's binary and is code
+///   (`keys::is_code_cell`); a row that fails one is stale;
 /// - for each sampled row's type script, every live code cell the node lists
 ///   under it (`get_cells`, up to [`LIVE_CODE_CELLS_NODE_PAGES`] pages) has its
 ///   row (`/verify/live-code-cells?type_hash=`); a cell without one is a
 ///   missing row; and every row under it is one of those cells, or is held to
 ///   the node as a sampled row is (resync fix round 3, item 2: a stale row at
-///   any position of its type, not only its first).
+///   any position of its type, not only its first);
+/// - each sampled code index row (`cell_by_data_hash`, every code cell ever
+///   created) whose cell the node holds live under a type script has its row
+///   under that type (lane "scripts list", round 2): a type that lost every
+///   row, a Type ID reference's one cell, a cell that is not the first to
+///   carry its binary, all reached this way.
 ///
-/// The rows are sampled from `--sample-count` random keys of the seed, each
-/// the first row at or after its key (`/verify/live-code-cells?from=`),
-/// wrapping to the first row of the index past its last. A finding stands
-/// only if it still holds at a second read taken once the indexer has caught
-/// up with the node: the API's synced block at or past the node's tip read
-/// just before it ([`wait_for_indexer_at_node_tip`]); the type's rows read
-/// again, and a missing cell read again at the node. So a code cell created
-/// or consumed in a block the node has and the indexer had not reached is not
-/// reported. A type with more live cells than the walk reads, or more rows
-/// than one answer holds, is named in the pass detail as not compared, never
-/// counted as verified. (Its blind spot: a type that lost every row is never
-/// sampled.)
+/// The rows are sampled from `--sample-count` random keys of the seed (at
+/// most [`LIVE_CODE_CELLS_SAMPLE_MAX`]), each the first row at or after its
+/// key (`/verify/live-code-cells?from=`), wrapping to the first row of the
+/// index past its last. The code index is walked whole through the API
+/// ([`walk_code_index`]) and `--sample-count` of its rows drawn uniformly
+/// (every row when it holds no more). A finding stands only if it still holds
+/// at a second read taken once the indexer has caught up with the node: the
+/// API's synced block at or past the node's tip read just before it
+/// ([`wait_for_indexer_at_node_tip`]); the type's rows read again, and a
+/// missing cell read again at the node. So a code cell created or consumed in
+/// a block the node has and the indexer had not reached is not reported. A
+/// type with more live cells than the walk reads, or more rows than one answer
+/// holds, is named in the pass detail as not compared, never counted as
+/// verified.
 pub struct LiveCodeCellsIndexMatchesChain;
 
 const LIVE_CODE_CELLS_SAMPLE_MAX: usize = 32;
@@ -6872,7 +6908,8 @@ impl Check for LiveCodeCellsIndexMatchesChain {
     fn requires_rpc(&self) -> bool {
         true
     }
-    /// The rows are sampled by `--sample-count` random keys.
+    /// Both samples are sized by `--sample-count`: the row sample (at most
+    /// 32) and the uniform draw of code index rows.
     fn requires_sampling(&self) -> bool {
         true
     }
@@ -6935,7 +6972,10 @@ impl Check for LiveCodeCellsIndexMatchesChain {
         // walked whole (API reads only), and a uniform sample of its rows held
         // to the node, so a live code cell whose type has no row at all (a
         // Type ID reference's one cell, any cell that is not the first to
-        // carry its binary) is reached too (round 2).
+        // carry its binary) is reached too (round 2). Each sampled row is one
+        // `get_live_cell` WITH its data (a code cell's data is its binary, the
+        // test that it is code reads it): measured on the bed at 20667827,
+        // 903 rows (174 live under a type) in 271 ms.
         let code_index = walk_code_index(ctx)?;
         let code_sampled =
             uniform_sample(&code_index, ctx.sample_count, ctx.seed.wrapping_add(4343));
@@ -7218,7 +7258,8 @@ impl Check for CodeIndexValuesMatchChain {
     fn requires_rpc(&self) -> bool {
         true
     }
-    /// The rows are sampled by `--sample-count` random keys.
+    /// The rows held to the node are a uniform draw of `--sample-count` rows
+    /// of the whole index (every row when it holds no more).
     fn requires_sampling(&self) -> bool {
         true
     }

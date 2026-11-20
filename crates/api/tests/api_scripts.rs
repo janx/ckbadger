@@ -5639,7 +5639,7 @@ async fn chronology_error_body(
 /// cell's creation place (S44 holds the row to its block at the node; this
 /// test pinned the request-time refusal it replaces).
 #[tokio::test]
-async fn test_script_history_requires_canonical_creation_and_consumption_locations() {
+async fn test_script_history_requires_a_canonical_consumption_location_not_a_creation_one() {
     let (status, body) = chronology_error_body(None, Some((11, 0)), 11).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let detail: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -5671,7 +5671,7 @@ async fn test_script_history_rejects_consumer_not_after_creator() {
 /// canonical output count 0"); it now pins that the page answers with the
 /// row's index.
 #[tokio::test]
-async fn test_script_history_rejects_missing_canonical_tx_index_and_output_bound() {
+async fn test_script_history_answers_a_creation_without_its_tx_index_row_or_output_bound() {
     for (creation_indexed, outputs_count) in [(false, 1), (true, 0)] {
         let (status, body) = chronology_error_body_with_index(
             Some((10, 0)),

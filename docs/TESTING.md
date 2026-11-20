@@ -398,8 +398,11 @@ cellbase is outside this check. It needs no RPC and reads no `--sample-count`.
 
 `participant_sent_matches_input_locks` proves the indexer's senders bit (`TAG_INPUT`, the API's
 `sent`) against the transaction's inputs as ckbadger's own cells hold them: for up to 50 recent
-activities (`/activities`, `--sample-count`), each `/transactions/{hash}` input's lock script is
-hashed here, and every party of the transaction's own activity (`/transactions/{hash}/activity`,
+activities (`/activities`, `--sample-count`), each input's lock script on
+`/transactions/{hash}/detail` (the input's cell as the domain and append-only stores hold it; the
+route reads the transaction itself, its inputs' out points, from the node's own store through the
+API's CKB RocksDB reader, which must be open: otherwise the route answers 500 "CKB RocksDB reader
+is not open" and that is the check's error) is hashed here, and every party of the transaction's own activity (`/transactions/{hash}/activity`,
 which draws every party; a feed row draws at most six) must state `sent` exactly when its lock is
 one of those input locks; every input's lock must be a party that sent. The feed row's own
 statement of the bit, the tags of every party it names in `partyIds` (the bit a folded run counts
@@ -411,15 +414,25 @@ before the bit existed reads as "nobody sent" and fails on every activity. It ne
 ### Recognised Type Codes vs Cells (S42)
 
 `activity_recognized_types_match_cells` proves an activity's recognised type codes (C7: the row's
-`recognized_type_codes`, the API's `recognizedTypes`) against the transaction's cells as
-ckbadger's own stores hold them: for up to 50 recent activities (`/activities`, `--sample-count`),
-the type script of each `/transactions/{hash}` input and output is taken, and the codes the
-activity builder recognises by their pair (`is_recognized_type`, its one classification through
-the one registry a protocol's pair is read by) must be exactly the codes the row states, each
-(code hash, hash type). A recognised code on a cell the row does
-not state, a stated code no cell carries, or an input whose cell the store does not hold is a
-finding naming the transaction and the code. A store synced before the list reads as rows in
-which no recognised type ran and fails on every activity whose cells carry one. It needs no RPC.
+`recognized_type_codes`, the API's `recognizedTypes`) against the transaction's cells: for up to
+50 recent activities (`/activities`, `--sample-count`), the type script of each input and output on
+`/transactions/{hash}/detail` is taken (an input's as ckbadger's stores hold the consumed cell, an
+output's as the node's own transaction states it, read by the API's CKB RocksDB reader, which must
+be open: otherwise the route answers 500 "CKB RocksDB reader is not open" and that is the check's
+error), and the codes the activity builder recognises by their pair (`is_recognized_type`, its one
+classification through the one registry a protocol's pair is read by) must be exactly the codes
+the row states, each (code hash, hash type). A recognised code on a cell the row does not state,
+or a stated code no cell carries, is a finding naming the transaction and the code. An input whose
+cell the store does not hold is the route's 500 (no input is answered without its cell), so the
+check's error, not a finding; the feed holds no cellbase row. A store synced before the list reads
+as rows in which no recognised type ran and fails on every activity whose cells carry one. It needs
+no RPC.
+
+Its limit: it recognises codes through the builder's own `is_recognized_type`, so it shares the
+builder's recognition rule. It catches a row that does not hold what the builder recognises (a
+writer, a decode or a route fault), never a wrong recognition rule: a code the classifier wrongly
+recognises, or wrongly does not, is wrong on both sides alike and passes. The rule itself is pinned
+only by the builder's and the registry's own tests.
 
 ### Live Code Cells by Type vs the Node (S43)
 
@@ -448,7 +461,9 @@ rows by the run's seed, every row when the index holds no more (the default 1000
 whole index, 903 rows at block 21,065,524), any row drawable, not only the first row of a binary: each
 sampled code cell the node holds live under a type script must have its row under that type (a
 Type ID reference's one cell, or a cell that is not the first to carry its binary, is found
-missing this way), confirmed at the second read as a missing cell is. The rows it holds to the
+missing this way), confirmed at the second read as a missing cell is. Each sampled code index row
+is one `get_live_cell` with its data (the test that the cell is code reads it): on the bed with
+mainnet's whole index, 903 rows, 174 of them live under a type, held in 271 ms. The rows it holds to the
 node are both samples (its progress and its checked count: the row sample, then the code index
 sample, live under a type or not, its total set to the real number once both are drawn); the pass
 detail names how many code index rows were held to the node of how many walked, and how many of
@@ -474,12 +489,6 @@ timestamp is the row's, the row's transaction is in the block at the row's index
 carries data that hashes to the row's binary and is code (the checks the list made on every
 request before the lane). A finding stands only if the row is still filed as it was when the index
 is walked again, once the indexer has caught up with the node. It needs RPC.
-
-Its limit: it recognises codes through the builder's own `is_recognized_type`, so it shares the
-builder's recognition rule. It catches a row that does not hold what the builder recognises (a
-writer, a decode or a route fault), never a wrong recognition rule: a code the classifier wrongly
-recognises, or wrongly does not, is wrong on both sides alike and passes. The rule itself is pinned
-only by the builder's and the registry's own tests.
 
 ### DAO Lifecycle vs Live DAO Cells (S31)
 

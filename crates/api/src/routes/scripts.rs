@@ -1363,20 +1363,23 @@ fn checked_version_totals(
     ))
 }
 
-fn code_cell_timestamp(
+/// The time of the block that consumed a code cell of `version_hash` (the
+/// history's consumption event; a creation's time is its code index row's).
+fn consumption_timestamp(
     state: &AppState,
     version_hash: &[u8],
-    created_at_block: i64,
+    consumed_at_block: i64,
 ) -> Result<i64, ApiRouteError> {
     let header = state
         .store
-        .get_block_header(created_at_block)
+        .get_block_header(consumed_at_block)
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| {
             ApiError::internal(format!(
-                "missing block header while building script family detail: version_hash=0x{}, created_at_block={}",
+                "missing block header of a code cell's consuming block while building script \
+                 history: version_hash=0x{}, consumed_at_block={}",
                 hex::encode(version_hash),
-                created_at_block
+                consumed_at_block
             ))
         })?;
 
@@ -2140,7 +2143,7 @@ fn script_history(
                         event: "consumed".to_string(),
                         block_number,
                         tx_index: Some(consumed_tx_index),
-                        timestamp: code_cell_timestamp(state, version_hash, block_number)?,
+                        timestamp: consumption_timestamp(state, version_hash, block_number)?,
                         chain_time_ms,
                         indexed_day,
                         code_cell_tx_hash: deployment.code_cell_tx_hash.clone(),
