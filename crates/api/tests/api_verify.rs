@@ -1914,6 +1914,10 @@ struct SweptPaths {
     /// way the sweep cannot read, a helper passed as a value) leaves the two
     /// unequal.
     read: usize,
+    /// Each call site read, in source order: its file and the paths its
+    /// argument resolved to (round 4: a site's own paths, which `paths`
+    /// merges with every other site's).
+    sites: Vec<(&'static str, Vec<String>)>,
 }
 
 /// Lane "scripts list", round 3, D: S43's and S44's walk of the code index
@@ -2169,6 +2173,7 @@ fn verify_check_api_paths() -> SweptPaths {
     }
     let mut paths = Vec::new();
     let mut unresolved = Vec::new();
+    let mut call_sites = Vec::new();
     let (mut seen, mut read) = (0, 0);
     for (file, source) in SOURCES {
         // the checks' code only: each file's test module is its last item;
@@ -2288,18 +2293,21 @@ fn verify_check_api_paths() -> SweptPaths {
                 if templates.is_empty() {
                     unresolved.push(format!("{file}: {name}(ctx, {arg}"));
                 }
-                for template in templates {
-                    paths.push((
-                        file,
-                        method,
+                let site: Vec<String> = templates
+                    .iter()
+                    .map(|template| {
                         template
                             .trim_start_matches('/')
                             .split('?')
                             .next()
                             .unwrap()
-                            .to_string(),
-                    ));
+                            .to_string()
+                    })
+                    .collect();
+                for path in &site {
+                    paths.push((file, method, path.clone()));
                 }
+                call_sites.push((file, site));
             }
         }
     }
@@ -2311,6 +2319,7 @@ fn verify_check_api_paths() -> SweptPaths {
         unresolved,
         seen,
         read,
+        sites: call_sites,
     }
 }
 
@@ -2325,14 +2334,22 @@ fn verify_check_api_paths() -> SweptPaths {
 /// read fails it rather than vanishing, and the list of calls whose path it
 /// cannot resolve is the complete rest.
 ///
-/// What it still cannot see: a mounted route that does not answer what the
-/// check reads (round 2's S40 and S42 read `/transactions/{hash}`, mounted,
-/// whose summary holds no cells: the real-route tests above hold that); a
-/// mistyped path a parameter route still matches (`cells/x/y` against
-/// `/cells/{tx_hash}/{output_index}` answers a JSON 400, which reads as
-/// mounted); a path a helper builds from its caller's (the four pinned below;
-/// their callers' paths are swept); a path argument built in a form none of
-/// the three readings covers, which lands in that pinned list.
+/// What it still cannot see (round 4, the exact limits; none occurs today):
+/// - a mounted route that does not answer what the check reads (round 2's
+///   S40 and S42 read `/transactions/{hash}`, mounted, whose summary holds no
+///   cells: the real-route tests above hold that);
+/// - a mistyped path a parameter route still matches (`cells/x/y` against
+///   `/cells/{tx_hash}/{output_index}` answers a JSON 400, which reads as
+///   mounted);
+/// - a path a helper builds from its caller's (the four pinned below; their
+///   callers' paths are swept);
+/// - for a literal argument, any literal but the first: an inline
+///   `if a { "x/y" } else { "z/w" }` would sweep `x/y` alone;
+/// - a local resolves to the textually last `let <name> =` after the
+///   enclosing `fn`, whatever its block scope: a binding in a sibling block,
+///   or a closure parameter shadowing the name, would resolve wrongly;
+/// - code after a file's first `#[cfg(test)] mod`, and any file outside the
+///   five sources, is invisible to both counts.
 #[tokio::test]
 async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
     let SweptPaths {
@@ -2340,6 +2357,7 @@ async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
         unresolved,
         seen,
         read,
+        sites,
     } = verify_check_api_paths();
     assert_eq!(
         read, seen,
@@ -2359,7 +2377,6 @@ async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
         ),
         ("entity_history.rs", "tokens"),
         ("entity_history.rs", "verify/entity-statistics"),
-        ("api_checks.rs", "addresses/{}/transactions"),
         ("api_checks.rs", "addresses/prefix/{}/transactions"),
     ] {
         assert!(
@@ -2369,6 +2386,22 @@ async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
             "{file}: {template} is swept: {paths:#?}"
         );
     }
+    // the tuple-bound `match` (`let (path, entity) = match …`): its one call
+    // site resolves to both arms' paths. `addresses/{}/transactions` alone
+    // proves nothing (another call asks it too, round 4); this pair is that
+    // site's only
+    let tuple_arms = [
+        "addresses/{}/transactions".to_string(),
+        "addresses/prefix/{}/transactions".to_string(),
+    ];
+    assert_eq!(
+        sites
+            .iter()
+            .filter(|(file, site)| *file == "api_checks.rs" && *site == tuple_arms)
+            .count(),
+        1,
+        "{sites:#?}"
+    );
     let app = create_router(test_config(test_store())).await;
     let filled = |template: &str| {
         let mut path = String::new();
