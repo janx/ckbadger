@@ -971,8 +971,10 @@ impl CkbadgerStore {
     /// Returns cells sorted by creation block (ascending, matching index key order).
     /// Each result includes a `bool` indicating whether the cell is live (`true`) or consumed (`false`),
     /// and the code cell's place and time, its row's value (lane "scripts list", round 2: the one
-    /// source of a code cell's creating transaction index and block time in the API).
-    /// Used by the code-cells endpoint to show all deployment cells for a script.
+    /// source of a code cell's creating transaction index and block time in the API). A row filed
+    /// at another block than its cell's creation block is refused, naming the key and both blocks.
+    /// Read by the API only (the script family page's deployments and history, through
+    /// `list_version_code_cells`); no sync path reads it.
     #[allow(clippy::type_complexity)]
     pub fn list_all_cells_by_data_hash(
         &self,
@@ -996,17 +998,32 @@ impl CkbadgerStore {
             if !key.starts_with(data_hash) {
                 break;
             }
-            if key.len() >= 74 {
-                let (tx_hash, output_index) = keys::decode_outpoint(&key[40..74]);
-                let place = CodeCellPlace::decode(&key, &value)?;
-                if let Some(cell) = self.get_cell(&tx_hash, output_index, cells_store)? {
-                    results.push((tx_hash, output_index, cell, true, place));
-                } else if let Some(cell) =
-                    self.get_consumed_cell(&tx_hash, output_index, cells_store)?
-                {
-                    results.push((tx_hash, output_index, cell, false, place));
-                }
+            let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            let place = CodeCellPlace::decode(&key, &value)?;
+            let (cell, live) = match self.get_cell(&tx_hash, output_index, cells_store)? {
+                Some(cell) => (cell, true),
+                None => match self.get_consumed_cell(&tx_hash, output_index, cells_store)? {
+                    Some(cell) => (cell, false),
+                    // A row whose cell has neither marker is skipped: a bulk
+                    // build writes the rows with each batch's history and the
+                    // live markers only at finalize.
+                    None => continue,
+                },
+            };
+            // The row is the one source of the creating transaction's index
+            // and the block's time, the cell of its creation block: one block
+            // (lane "scripts list", round 3, C1).
+            if cell.created_at_block != block_number {
+                anyhow::bail!(
+                    "cell_by_data_hash row is filed at block {block_number}, its cell was created \
+                     at block {}: key=0x{}, outpoint=0x{}:{}",
+                    cell.created_at_block,
+                    bytes_to_hex(&key),
+                    bytes_to_hex(&tx_hash),
+                    output_index
+                );
             }
+            results.push((tx_hash, output_index, cell, live, place));
         }
 
         Ok(results)
