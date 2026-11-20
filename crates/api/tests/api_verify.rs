@@ -1939,6 +1939,26 @@ async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
         paths.len() > 60,
         "the sweep reads the checks' paths: {paths:?}"
     );
+    // the call forms round 2's sweep did not read (round 3, A): a turbofish,
+    // a module path, a tuple binding and the later arms of a `match`
+    for (file, template) in [
+        ("api_checks.rs", "assets/summary"),
+        (
+            "api_checks.rs",
+            "assets/identities/dotbit/items/{account_id}",
+        ),
+        ("entity_history.rs", "tokens"),
+        ("entity_history.rs", "verify/entity-statistics"),
+        ("api_checks.rs", "addresses/{}/transactions"),
+        ("api_checks.rs", "addresses/prefix/{}/transactions"),
+    ] {
+        assert!(
+            paths
+                .iter()
+                .any(|(swept, _, path)| *swept == file && path == template),
+            "{file}: {template} is swept: {paths:#?}"
+        );
+    }
     let app = create_router(test_config(test_store())).await;
     let filled = |template: &str| {
         let mut path = String::new();
