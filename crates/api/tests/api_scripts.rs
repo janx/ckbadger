@@ -129,7 +129,16 @@ async fn test_multisig_never_signed_requires_complete_custodian_spend_evidence()
             10,
         );
         batch.put_cell_by_type(reference, 10, &tx, 0);
-        batch.put_cell_by_data_hash(&version, 10, &tx, 0);
+        batch.put_cell_by_data_hash(
+            &version,
+            10,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(reference, &tx, 0, &version);
         if i < 2 {
             batch.put_addr_balance(
@@ -263,7 +272,16 @@ async fn test_type_reference_keeps_same_binary_multiple_holders_but_flags_differ
             } else {
                 version
             };
-            batch.put_cell_by_data_hash(&binary, 10, &tx, 0);
+            batch.put_cell_by_data_hash(
+                &binary,
+                10,
+                &tx,
+                0,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
             batch.put_live_code_cell(&reference, &tx, 0, &binary);
         }
         batch.commit().unwrap();
@@ -415,7 +433,16 @@ fn seed_custody_reference(
         put_canonical_script_tx(&mut batch, &tx, 10, i32::from(i), 1);
         batch.put_cell(&tx, 0, &cell(0x51, version), 10);
         batch.put_cell_by_type(&reference, 10, &tx, 0);
-        batch.put_cell_by_data_hash(&version, 10, &tx, 0);
+        batch.put_cell_by_data_hash(
+            &version,
+            10,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference, &tx, 0, &version);
     }
     for (i, data_hash) in non_code_data.iter().enumerate() {
@@ -603,7 +630,16 @@ async fn d6_secp_lock_with_all_zero_args_is_unspendable_code_custody() {
     );
     batch.put_cell_by_type(&type_ref, 10, &outpoint, 0);
     put_canonical_script_tx(&mut batch, &outpoint, 10, 1, 1);
-    batch.put_cell_by_data_hash(&version, 10, &outpoint, 0);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &outpoint,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
     batch.commit().unwrap();
 
@@ -737,7 +773,16 @@ async fn script_list_rows_carry_first_deployment_family_counts_and_code_hash_sea
     );
     batch.put_cell_by_type(&type_ref, 10, &outpoint, 0);
     put_canonical_script_tx(&mut batch, &outpoint, 10, 1, 1);
-    batch.put_cell_by_data_hash(&version, 10, &outpoint, 0);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &outpoint,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
     batch.commit().unwrap();
 
@@ -873,7 +918,16 @@ async fn test_script_family_exposes_exact_reference_classes_and_chain_history() 
     );
     batch.put_cell_by_type(&type_ref, 10, &outpoint, 0);
     put_canonical_script_tx(&mut batch, &outpoint, 10, 1, 1);
-    batch.put_cell_by_data_hash(&version, 10, &outpoint, 0);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &outpoint,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
     batch.commit().unwrap();
 
@@ -1458,6 +1512,10 @@ async fn test_script_lookup_and_code_cell_resolve_data_reference() {
         123,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.commit().unwrap();
 
@@ -1561,6 +1619,10 @@ async fn test_script_code_cells_resolve_unique_type_reference() {
         123,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &type_hash,
@@ -1651,6 +1713,10 @@ async fn test_script_lookup_and_code_cells_allow_unlabeled_resolved_type_referen
         234,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &type_hash,
@@ -1791,6 +1857,10 @@ async fn test_code_cell_endpoints_resolve_exact_form_when_hash_type_given() {
         123,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &type_hash,
@@ -2019,7 +2089,16 @@ async fn test_unknown_data_hash_script_resolves_code_cell_via_data_hash_index() 
         },
         123,
     );
-    batch.put_cell_by_data_hash(&data_hash, 123, &code_cell_tx_hash, code_cell_output_index);
+    batch.put_cell_by_data_hash(
+        &data_hash,
+        123,
+        &code_cell_tx_hash,
+        code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
 
     let config = test_config(store);
@@ -2145,7 +2224,16 @@ async fn test_script_lookup_and_code_cells_resolve_unique_reference_without_hash
         },
         123,
     );
-    batch.put_cell_by_data_hash(&reference_hash, 123, &code_cell_tx_hash, 1);
+    batch.put_cell_by_data_hash(
+        &reference_hash,
+        123,
+        &code_cell_tx_hash,
+        1,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -2238,7 +2326,16 @@ async fn test_script_lookup_and_code_cells_surface_type_reference_ambiguity() {
     batch.put_cell_by_type(&reference_hash, 100, &[0xd1; 32], 0);
     // a code cell: filed in the code-cell index (only code is a binary; lane
     // rd/api-lock-names, the lead's ruling)
-    batch.put_cell_by_data_hash(&version_hash_a, 100, &[0xd1; 32], 0);
+    batch.put_cell_by_data_hash(
+        &version_hash_a,
+        100,
+        &[0xd1; 32],
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&reference_hash, &[0xd1; 32], 0, &version_hash_a);
     batch.put_cell(
         &[0xd2; 32],
@@ -2258,7 +2355,16 @@ async fn test_script_lookup_and_code_cells_surface_type_reference_ambiguity() {
         101,
     );
     batch.put_cell_by_type(&reference_hash, 101, &[0xd2; 32], 0);
-    batch.put_cell_by_data_hash(&version_hash_b, 101, &[0xd2; 32], 0);
+    batch.put_cell_by_data_hash(
+        &version_hash_b,
+        101,
+        &[0xd2; 32],
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&reference_hash, &[0xd2; 32], 0, &version_hash_b);
     batch.commit().unwrap();
 
@@ -2816,7 +2922,16 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         older_block,
     );
     batch.put_cell_by_type(&older_type_hash, older_block, &older_tx_hash, 0);
-    batch.put_cell_by_data_hash(&older_version_hash, older_block, &older_tx_hash, 0);
+    batch.put_cell_by_data_hash(
+        &older_version_hash,
+        older_block,
+        &older_tx_hash,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&older_type_hash, &older_tx_hash, 0, &older_version_hash);
     batch.put_cell(
         &newer_earliest_tx_hash,
@@ -2846,6 +2961,10 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         newer_earliest_block,
         &newer_earliest_tx_hash,
         0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &newer_type_hash,
@@ -2871,7 +2990,16 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         newer_block,
     );
     batch.put_cell_by_type(&newer_type_hash, newer_block, &newer_tx_hash, 1);
-    batch.put_cell_by_data_hash(&newer_version_hash, newer_block, &newer_tx_hash, 1);
+    batch.put_cell_by_data_hash(
+        &newer_version_hash,
+        newer_block,
+        &newer_tx_hash,
+        1,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.put_live_code_cell(&newer_type_hash, &newer_tx_hash, 1, &newer_version_hash);
     put_canonical_script_tx(&mut batch, &older_tx_hash, older_block, 0, 3);
     put_canonical_script_tx(
@@ -3393,7 +3521,16 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
         30,
     );
     batch.put_cell_by_type(&reference, 30, &active_tx, 0);
-    batch.put_cell_by_data_hash(&active_binary, 30, &active_tx, 0);
+    batch.put_cell_by_data_hash(
+        &active_binary,
+        30,
+        &active_tx,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     put_canonical_script_tx(&mut batch, &active_tx, 30, 1, 1);
     batch.put_script_family(
         "retired-family",
@@ -3521,7 +3658,16 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
         40,
     );
     batch.put_cell_by_type(&reference, 40, &reactivated_tx, 0);
-    batch.put_cell_by_data_hash(&binary, 40, &reactivated_tx, 0);
+    batch.put_cell_by_data_hash(
+        &binary,
+        40,
+        &reactivated_tx,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     put_canonical_script_tx(&mut batch, &reactivated_tx, 40, 1, 1);
     batch.commit().unwrap();
     assert_retired_family_usage_and_utilization(&app, true).await;
@@ -4271,7 +4417,16 @@ async fn test_deprecated_script_labels_resolve_by_name_and_api_flag() {
         },
         77,
     );
-    batch.put_cell_by_data_hash(&binary, 77, &code_cell_tx, 0);
+    batch.put_cell_by_data_hash(
+        &binary,
+        77,
+        &code_cell_tx,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     seed_tx_at(&mut batch, &code_cell_tx, 77, 0);
     batch.commit().unwrap();
     seed_block_headers_at(&store, &[(77, 1_700_000_000_000)]);
@@ -4469,7 +4624,16 @@ async fn test_script_lookup_serves_queried_references_own_stats_for_shared_bytec
             block,
         );
         batch.put_cell_by_type(type_hash, block, tx_hash, 0);
-        batch.put_cell_by_data_hash(&version_hash, block, tx_hash, 0);
+        batch.put_cell_by_data_hash(
+            &version_hash,
+            block,
+            tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(type_hash, tx_hash, 0, &version_hash);
     }
     batch.commit().unwrap();
@@ -4603,7 +4767,16 @@ async fn test_script_lookup_ambiguous_reference_reports_reference_deprecated() {
             block,
         );
         batch.put_cell_by_type(&reference_hash, block, &tx_hash, 0);
-        batch.put_cell_by_data_hash(data_hash, block, &tx_hash, 0);
+        batch.put_cell_by_data_hash(
+            data_hash,
+            block,
+            &tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &tx_hash, 0, data_hash);
     }
     batch.commit().unwrap();
@@ -4746,7 +4919,16 @@ async fn test_script_lookup_serves_the_references_description() {
             block,
         );
         batch.put_cell_by_type(type_hash, block, &tx_hash, 0);
-        batch.put_cell_by_data_hash(&version_hash, block, &tx_hash, 0);
+        batch.put_cell_by_data_hash(
+            &version_hash,
+            block,
+            &tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(type_hash, &tx_hash, 0, &version_hash);
     }
     batch.commit().unwrap();
@@ -4819,7 +5001,16 @@ async fn test_script_lookup_ambiguous_reference_serves_reference_description() {
             block,
         );
         batch.put_cell_by_type(&reference_hash, block, &tx_hash, 0);
-        batch.put_cell_by_data_hash(data_hash, block, &tx_hash, 0);
+        batch.put_cell_by_data_hash(
+            data_hash,
+            block,
+            &tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &tx_hash, 0, data_hash);
     }
     batch.commit().unwrap();
@@ -4995,7 +5186,16 @@ async fn test_unregistered_type_id_copy_changes_current_family_without_permanent
                 10 + index as i64,
             );
             batch.put_cell_by_type(&reference, 10 + index as i64, &tx, 0);
-            batch.put_cell_by_data_hash(&binaries[index], 10 + index as i64, &tx, 0);
+            batch.put_cell_by_data_hash(
+                &binaries[index],
+                10 + index as i64,
+                &tx,
+                0,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
             put_canonical_script_tx(&mut batch, &tx, 10 + index as i64, 1, 1);
         }
         for (index, family) in families.iter().enumerate() {
@@ -5219,7 +5419,16 @@ async fn test_script_versions_order_same_block_by_canonical_tx_index() {
             },
             10,
         );
-        batch.put_cell_by_data_hash(&version, 10, &tx, 0);
+        batch.put_cell_by_data_hash(
+            &version,
+            10,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         put_canonical_script_tx(&mut batch, &tx, 10, tx_index, 1);
     }
     batch.commit().unwrap();
@@ -5312,7 +5521,16 @@ async fn chronology_error_body_with_index(
         consumed_at_block,
         consumption_location.map_or(0, |(_, index)| index),
     );
-    batch.put_cell_by_data_hash(&version, 10, &tx, 0);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &tx,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     if let Some((block, index)) = creation_location {
         if creation_indexed {
             put_canonical_script_tx(&mut batch, &tx, block, index, outputs_count);
@@ -5921,7 +6139,16 @@ fn seed_generic_type_reference(
         );
         batch.put_cell_by_type(&reference, 50, &tx, 0);
         // the code-cell index files code only: these cells hold code
-        batch.put_cell_by_data_hash(binary, 50, &tx, 0);
+        batch.put_cell_by_data_hash(
+            binary,
+            50,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference, &tx, 0, binary);
     }
     batch.put_script_reference_info(1, &reference, &usage);

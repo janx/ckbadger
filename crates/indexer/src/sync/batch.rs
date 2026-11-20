@@ -1732,7 +1732,12 @@ impl Indexer {
             &dao_compensations,
         )?;
 
-        let mut all_cells: Vec<(&[u8], i16, &crate::parser::cell::ParsedCell, i64)> = Vec::new();
+        let mut all_cells: Vec<(
+            &[u8],
+            i16,
+            &crate::parser::cell::ParsedCell,
+            crate::db::CreatedAt,
+        )> = Vec::new();
         // (previous tx hash, output index, created at block, consuming tx hash,
         // consuming block, consuming tx index)
         let mut all_consumptions: Vec<(&[u8], i16, i64, &[u8], i64, i32)> = Vec::new();
@@ -1754,7 +1759,11 @@ impl Indexer {
                     tx_data.hash.as_slice(),
                     output_index_i16,
                     cell,
-                    tx_data.block_number,
+                    crate::db::CreatedAt {
+                        block_number: tx_data.block_number,
+                        tx_index: tx_data.tx_index,
+                        timestamp_ms: tx_data.timestamp.timestamp_millis(),
+                    },
                 ));
             }
 

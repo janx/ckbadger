@@ -106,13 +106,25 @@ fn type_code_index_hash_type(info: &LiveCellInfo, tx_hash: &[u8], output_index: 
     })
 }
 
+/// Where a created cell's creating transaction stands: its block, its index
+/// in that block and the block's timestamp (ms). A code cell's
+/// `cell_by_data_hash` row states the last two (lane "scripts list"); the
+/// live sync holds them in its `TxData` (`tx_index`, and `timestamp`, the
+/// parsed block header's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CreatedAt {
+    pub block_number: i64,
+    pub tx_index: i32,
+    pub timestamp_ms: i64,
+}
+
 impl BatchWriter {
     /// Stage the batch's created cells: each payload into `cells_batch`
     /// (append-only) and its live marker, lock script and index rows into
     /// `domain_batch` in the scope of the block that created the cell.
     pub fn insert_cells_batch(
         &self,
-        cells: &[(&[u8], i16, &ParsedCell, i64)],
+        cells: &[(&[u8], i16, &ParsedCell, CreatedAt)],
         precomputed_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
         domain_batch: &mut StoreBatch,
         cells_batch: &mut StoreBatch,
@@ -122,7 +134,8 @@ impl BatchWriter {
             return Ok(());
         }
 
-        for (tx_hash, output_index, cell, created_at_block) in cells {
+        for (tx_hash, output_index, cell, created_at) in cells {
+            let created_at_block = &created_at.block_number;
             let lookup_key = (tx_hash.to_vec(), *output_index);
             let info = precomputed_infos.get(&lookup_key).cloned().ok_or_else(|| {
                 anyhow!(
@@ -191,11 +204,24 @@ impl BatchWriter {
                     );
                 }
                 if cell.is_code_cell() {
+                    let place = ckbadger_store::CodeCellPlace::new(
+                        created_at.tx_index,
+                        created_at.timestamp_ms,
+                    )
+                    .map_err(|e| {
+                        anyhow!(
+                            "code cell 0x{}:{} at block {}: {e}",
+                            hex::encode(tx_hash),
+                            output_index,
+                            created_at.block_number
+                        )
+                    })?;
                     domain_batch.put_cell_by_data_hash(
                         &cell.data_hash,
                         info.created_at_block,
                         tx_hash,
                         *output_index,
+                        place,
                     );
                 }
             }
@@ -442,6 +468,15 @@ impl BatchWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cell created at `block_number` by its block's first transaction.
+    fn at(block_number: i64) -> CreatedAt {
+        CreatedAt {
+            block_number,
+            tx_index: 0,
+            timestamp_ms: 0,
+        }
+    }
     use ckbadger_store::CkbadgerStore;
     use std::sync::Arc;
 
@@ -497,7 +532,7 @@ mod tests {
             crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE);
         let cell = build_udt_cell(type_code_hash, vec![]);
         let tx_hash = vec![0xAA; 32];
-        let all_cells = vec![(tx_hash.as_slice(), 0i16, &cell, 1i64)];
+        let all_cells = vec![(tx_hash.as_slice(), 0i16, &cell, at(1))];
         let precomputed = precomputed_info_map(&tx_hash, 0, &cell, 1, None);
 
         let mut domain_batch = StoreBatch::new(&store);
@@ -528,7 +563,7 @@ mod tests {
             crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE);
         let cell = build_udt_cell(type_code_hash, vec![]);
         let tx_hash = vec![0xAB; 32];
-        let all_cells = vec![(tx_hash.as_slice(), 1i16, &cell, 8i64)];
+        let all_cells = vec![(tx_hash.as_slice(), 1i16, &cell, at(8))];
         let precomputed = HashMap::new();
 
         let mut domain_batch = StoreBatch::new(writer.store());
@@ -557,7 +592,7 @@ mod tests {
         let cell = build_udt_cell(type_code_hash, vec![]); // invalid sUDT payload
         let tx_hash = vec![0xBC; 32];
         let output_index = 4i16;
-        let all_cells = vec![(tx_hash.as_slice(), output_index, &cell, 9i64)];
+        let all_cells = vec![(tx_hash.as_slice(), output_index, &cell, at(9))];
         let precomputed = precomputed_info_map(&tx_hash, output_index, &cell, 9, Some(7));
 
         let mut domain_batch = StoreBatch::new(&store);
@@ -821,7 +856,7 @@ mod tests {
         let all_cells: Vec<_> = cells
             .iter()
             .enumerate()
-            .map(|(index, cell)| (tx_hash.as_slice(), index as i16, *cell, block_num))
+            .map(|(index, cell)| (tx_hash.as_slice(), index as i16, *cell, at(block_num)))
             .collect();
         let mut precomputed = HashMap::new();
         for (index, cell) in cells.iter().enumerate() {
@@ -873,7 +908,7 @@ mod tests {
         // A code cell, so the skip flag is the only reason it has no row.
         let cell = build_data_cell(b"\x7fELF\x02\x01\x01skipped".to_vec(), None);
         let tx_hash = vec![0xDB; 32];
-        let all_cells = vec![(tx_hash.as_slice(), 0i16, &cell, 10i64)];
+        let all_cells = vec![(tx_hash.as_slice(), 0i16, &cell, at(10))];
         let precomputed = precomputed_info_map(&tx_hash, 0, &cell, 10, None);
 
         let mut domain_batch = StoreBatch::new(&store);

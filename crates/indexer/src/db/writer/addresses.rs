@@ -3128,7 +3128,16 @@ mod tests {
                 .unwrap();
             cells.put_live_cell_marker(&outpoint, 20);
             cells.put_cell_by_type(&reference, 20, &deploy.hash, index as i16);
-            cells.put_cell_by_data_hash(&hash(data), 20, &deploy.hash, index as i16);
+            cells.put_cell_by_data_hash(
+                &hash(data),
+                20,
+                &deploy.hash,
+                index as i16,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
         }
         payloads.commit().unwrap();
         cells.commit().unwrap();
@@ -3311,7 +3320,16 @@ mod tests {
                 .unwrap();
             cells.put_live_cell_marker(&outpoint, 20);
             cells.put_cell_by_type(&reference, 20, &deploy.hash, index as i16);
-            cells.put_cell_by_data_hash(&hash(data), 20, &deploy.hash, index as i16);
+            cells.put_cell_by_data_hash(
+                &hash(data),
+                20,
+                &deploy.hash,
+                index as i16,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
         }
         for trap in 0..50u8 {
             let tx_hash = [0xa0u8.wrapping_add(trap); 32];
@@ -4490,7 +4508,16 @@ mod tests {
                 );
                 batch.put_cell_by_type(&reference, 11, &tx, 0);
                 // the code-cell index files code only
-                batch.put_cell_by_data_hash(binary, 11, &tx, 0);
+                batch.put_cell_by_data_hash(
+                    binary,
+                    11,
+                    &tx,
+                    0,
+                    ckbadger_store::CodeCellPlace {
+                        tx_index: 0,
+                        timestamp_ms: 0,
+                    },
+                );
                 // and the live code cell by its type script, which the rollup
                 // reads (resync fix round S3)
                 batch.put_live_code_cell(&reference, &tx, 0, binary);

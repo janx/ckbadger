@@ -3892,7 +3892,16 @@ mod tests {
 
         // Write CF_CELL_BY_DATA_HASH index entry (preserved on consumption).
         let mut batch = StoreBatch::new(&store);
-        batch.put_cell_by_data_hash(&data_hash, block_num, &tx_hash, output_index);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            block_num,
+            &tx_hash,
+            output_index,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let (resolved_tx, resolved_idx, _) = store

@@ -175,6 +175,7 @@ pub mod activities;
 mod addresses;
 pub(crate) mod cell_distribution;
 pub(super) mod cells;
+pub use cells::CreatedAt;
 mod chain;
 pub(crate) mod dao;
 pub(crate) mod dotbit;

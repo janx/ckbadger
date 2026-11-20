@@ -4161,7 +4161,16 @@ mod version_identity_tests {
             5,
         );
         batch.put_cell_by_type(&funding_ref, 5, &[0xcc; 32], 1);
-        batch.put_cell_by_data_hash(&funding_version, 5, &[0xcc; 32], 1);
+        batch.put_cell_by_data_hash(
+            &funding_version,
+            5,
+            &[0xcc; 32],
+            1,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         // The chain writer owns this canonical binding; label refresh reads it.
         batch.put_script_reference_to_version(1, &funding_ref, &funding_version);
         batch.put_script_reference_info(

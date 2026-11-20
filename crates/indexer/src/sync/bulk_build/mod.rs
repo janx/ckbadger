@@ -5775,7 +5775,19 @@ fn build_history_rows_for_block(
                     &cell.outpoint.tx_hash,
                     cell_outpoint_index_i16(cell)?,
                 );
-                rows.push_raw(CF_CELL_BY_DATA_HASH, &data_hash_key, &[])?;
+                // The code cell's place and time (lane "scripts list"): the
+                // creating transaction's index and the block's timestamp,
+                // both in hand (per code cell only).
+                let place = ckbadger_store::CodeCellPlace::new(tx.tx_index, tx.timestamp_ms)
+                    .map_err(|e| {
+                        anyhow!(
+                            "bulk build code cell 0x{}:{} at block {}: {e}",
+                            hex::encode(cell.outpoint.tx_hash),
+                            cell.outpoint.index,
+                            cell.created_at_block
+                        )
+                    })?;
+                rows.push_raw(CF_CELL_BY_DATA_HASH, &data_hash_key, &place.encode())?;
             }
         }
     }

@@ -1113,12 +1113,30 @@ fn data_cell(data_size: i32, data_hash: &[u8]) -> ckbadger_store::LiveCellInfo {
 fn seed_data_hash_rows(store: &Arc<CkbadgerStore>, data_hash: &[u8]) {
     let mut batch = StoreBatch::new(store);
     batch.put_cell(&[0x01; 32], 0, &data_cell(6, data_hash), 5);
-    batch.put_cell_by_data_hash(data_hash, 5, &[0x01; 32], 0);
+    batch.put_cell_by_data_hash(
+        data_hash,
+        5,
+        &[0x01; 32],
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch
         .put_cell_payload_by_outpoint(&[0x02; 32], 1, &data_cell(6, data_hash))
         .unwrap();
     batch.put_consumed_cell(&[0x02; 32], 1, &data_cell(6, data_hash), 7, 9, 1);
-    batch.put_cell_by_data_hash(data_hash, 7, &[0x02; 32], 1);
+    batch.put_cell_by_data_hash(
+        data_hash,
+        7,
+        &[0x02; 32],
+        1,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
 }
 
@@ -1168,7 +1186,16 @@ async fn data_hash_rows_reports_a_dangling_row_by_name() {
     let store = test_store();
     let data_hash = [0xdb; 32];
     let mut batch = StoreBatch::new(&store);
-    batch.put_cell_by_data_hash(&data_hash, 11, &[0x03; 32], 2);
+    batch.put_cell_by_data_hash(
+        &data_hash,
+        11,
+        &[0x03; 32],
+        2,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
     let app = create_router_without_warmup(test_config(store));
 

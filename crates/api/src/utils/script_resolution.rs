@@ -882,7 +882,16 @@ mod tests {
         // a code cell: filed in the code-cell index, as only code is a binary
         // (lane rd/api-lock-names, the lead's ruling), and by its type script
         // (resync fix round S3), as the indexer writes it
-        batch.put_cell_by_data_hash(binary, 10, &tx, 0);
+        batch.put_cell_by_data_hash(
+            binary,
+            10,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(reference, &tx, 0, binary);
         batch.commit().unwrap();
     }
@@ -1006,7 +1015,16 @@ mod tests {
         batch.put_cell_by_type(&reference_hash, 10, &[0x70; 32], 0);
         // a live code cell, as the indexer files it (resync fix round S3; tests
         // report NOTE-2: code has data, and the code-cell index files it)
-        batch.put_cell_by_data_hash(&version_hash_a, 10, &[0x70; 32], 0);
+        batch.put_cell_by_data_hash(
+            &version_hash_a,
+            10,
+            &[0x70; 32],
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &[0x70; 32], 0, &version_hash_a);
         batch.put_cell(
             &[0x71; 32],
@@ -1028,7 +1046,16 @@ mod tests {
         batch.put_cell_by_type(&reference_hash, 11, &[0x71; 32], 0);
         // a live code cell, as the indexer files it (resync fix round S3; tests
         // report NOTE-2: code has data, and the code-cell index files it)
-        batch.put_cell_by_data_hash(&version_hash_b, 11, &[0x71; 32], 0);
+        batch.put_cell_by_data_hash(
+            &version_hash_b,
+            11,
+            &[0x71; 32],
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &[0x71; 32], 0, &version_hash_b);
         batch.commit().unwrap();
 
@@ -1089,7 +1116,16 @@ mod tests {
         batch.put_cell_by_type(&reference_hash, 10, &[0x90; 32], 0);
         // a live code cell, as the indexer files it (resync fix round S3; tests
         // report NOTE-2: code has data, and the code-cell index files it)
-        batch.put_cell_by_data_hash(&mapped_version_hash, 10, &[0x90; 32], 0);
+        batch.put_cell_by_data_hash(
+            &mapped_version_hash,
+            10,
+            &[0x90; 32],
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &[0x90; 32], 0, &mapped_version_hash);
         batch.put_cell(
             &[0x91; 32],
@@ -1111,7 +1147,16 @@ mod tests {
         batch.put_cell_by_type(&reference_hash, 11, &[0x91; 32], 0);
         // a live code cell, as the indexer files it (resync fix round S3; tests
         // report NOTE-2: code has data, and the code-cell index files it)
-        batch.put_cell_by_data_hash(&conflicting_version_hash, 11, &[0x91; 32], 0);
+        batch.put_cell_by_data_hash(
+            &conflicting_version_hash,
+            11,
+            &[0x91; 32],
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &[0x91; 32], 0, &conflicting_version_hash);
         batch.commit().unwrap();
 
@@ -1176,7 +1221,16 @@ mod tests {
         batch.put_cell_by_type(&reference_hash, 10, &[0x92; 32], 0);
         // a live code cell, as the indexer files it (resync fix round S3; tests
         // report NOTE-2: code has data, and the code-cell index files it)
-        batch.put_cell_by_data_hash(&version_hash, 10, &[0x92; 32], 0);
+        batch.put_cell_by_data_hash(
+            &version_hash,
+            10,
+            &[0x92; 32],
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &[0x92; 32], 0, &version_hash);
         batch.commit().unwrap();
 
@@ -1270,7 +1324,16 @@ mod tests {
             },
             5,
         );
-        batch.put_cell_by_data_hash(&reference_hash, 5, &code_cell_tx, 0);
+        batch.put_cell_by_data_hash(
+            &reference_hash,
+            5,
+            &code_cell_tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
@@ -1342,7 +1405,16 @@ mod tests {
             },
             5,
         );
-        batch.put_cell_by_data_hash(&reference_hash, 5, &code_cell_tx, 0);
+        batch.put_cell_by_data_hash(
+            &reference_hash,
+            5,
+            &code_cell_tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         match resolve_script_form_by_hash(&store, &store, 0, &reference_hash).unwrap() {
@@ -1383,7 +1455,16 @@ mod tests {
         // the live type match is a code cell (only code is a binary: lane
         // rd/api-lock-names, the lead's ruling), filed by its type script as
         // the indexer files it (resync fix round S3)
-        batch.put_cell_by_data_hash(&version_hash, 10, &[0x92; 32], 0);
+        batch.put_cell_by_data_hash(
+            &version_hash,
+            10,
+            &[0x92; 32],
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_live_code_cell(&reference_hash, &[0x92; 32], 0, &version_hash);
         batch.commit().unwrap();
 
@@ -1648,7 +1729,16 @@ mod tests {
                 11,
             );
             batch.put_cell_by_type(reference, 11, &tx, 0);
-            batch.put_cell_by_data_hash(binary, 11, &tx, 0);
+            batch.put_cell_by_data_hash(
+                binary,
+                11,
+                &tx,
+                0,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
             batch.put_live_code_cell(reference, &tx, 0, binary);
         }
         for trap in 0..traps {

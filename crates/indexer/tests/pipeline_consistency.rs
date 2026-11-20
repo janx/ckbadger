@@ -5,7 +5,7 @@
 
 #![allow(clippy::type_complexity)]
 
-use ckbadger_indexer::db::BatchWriter;
+use ckbadger_indexer::db::{BatchWriter, CreatedAt};
 use ckbadger_indexer::parser::cell::ParsedCell;
 use ckbadger_indexer::parser::udt::SUDT_CODE_HASH;
 use ckbadger_indexer::parser::{CellParser, ScriptParser};
@@ -169,11 +169,27 @@ fn insert_cells_for_test(
     skip_cell_indices: bool,
 ) {
     let precomputed = precomputed_infos_for_insert(cells);
+    // Each cell created by its block's first transaction.
+    let cells: Vec<_> = cells
+        .iter()
+        .map(|(tx_hash, output_index, cell, block_number)| {
+            (
+                *tx_hash,
+                *output_index,
+                *cell,
+                CreatedAt {
+                    block_number: *block_number,
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            )
+        })
+        .collect();
     let mut domain_batch = StoreBatch::new(store);
     let mut cells_batch = StoreBatch::new(store);
     writer
         .insert_cells_batch(
-            cells,
+            &cells,
             &precomputed,
             &mut domain_batch,
             &mut cells_batch,

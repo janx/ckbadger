@@ -2013,14 +2013,32 @@ mod tests {
         let mut batch = StoreBatch::new(&store);
         batch.put_live_cell_marker_by_outpoint(&tx1, 0, 5);
         batch.put_cell_payload_by_outpoint(&tx1, 0, &cell).unwrap();
-        batch.put_cell_by_data_hash(&data_hash, 5, &tx1, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            5,
+            &tx1,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         // Cell 2: consumed (created block 10, consumed block 20)
         let mut batch = StoreBatch::new(&store);
         batch.put_cell_payload_by_outpoint(&tx2, 0, &cell).unwrap();
         batch.put_consumed_cell(&tx2, 0, &cell, 10, 20, 1);
-        batch.put_cell_by_data_hash(&data_hash, 10, &tx2, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            10,
+            &tx2,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let results = store
@@ -2143,12 +2161,30 @@ mod tests {
         let cell = plain_cell(None);
         let mut batch = StoreBatch::new(&store);
         batch.put_cell(&live_tx, 0, &cell, 5);
-        batch.put_cell_by_data_hash(&data_hash, 5, &live_tx, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            5,
+            &live_tx,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch
             .put_cell_payload_by_outpoint(&consumed_tx, 0, &cell)
             .unwrap();
         batch.put_consumed_cell(&consumed_tx, 0, &cell, 10, 20, 1);
-        batch.put_cell_by_data_hash(&data_hash, 10, &consumed_tx, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            10,
+            &consumed_tx,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let listed = store

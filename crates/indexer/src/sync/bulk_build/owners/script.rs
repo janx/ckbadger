@@ -2115,7 +2115,16 @@ mod tests {
                 // block history rows file it) and the run's live set (the
                 // deployment live, under the generic reference).
                 let mut batch = ckbadger_store::batch::StoreBatch::new(&domain_store);
-                batch.put_cell_by_data_hash(&observed_hash, 400, &[0x61; 32], 0);
+                batch.put_cell_by_data_hash(
+                    &observed_hash,
+                    400,
+                    &[0x61; 32],
+                    0,
+                    ckbadger_store::CodeCellPlace {
+                        tx_index: 0,
+                        timestamp_ms: 0,
+                    },
+                );
                 batch.commit().unwrap();
                 owner
                     .settle_generic_type_codes(&domain_store, |outpoint| {
@@ -2829,7 +2838,16 @@ mod tests {
             // rows file, and the run's live set (every code cell here live).
             let mut batch = ckbadger_store::batch::StoreBatch::new(&domain_store);
             for (index, binary) in binaries.iter().enumerate() {
-                batch.put_cell_by_data_hash(binary, 200, &[0x41; 32], index as i16);
+                batch.put_cell_by_data_hash(
+                    binary,
+                    200,
+                    &[0x41; 32],
+                    index as i16,
+                    ckbadger_store::CodeCellPlace {
+                        tx_index: 0,
+                        timestamp_ms: 0,
+                    },
+                );
             }
             batch.commit().unwrap();
             owner

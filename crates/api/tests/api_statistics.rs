@@ -558,7 +558,16 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
             },
             block,
         );
-        batch.put_cell_by_data_hash(code_hash, block, tx, 0);
+        batch.put_cell_by_data_hash(
+            code_hash,
+            block,
+            tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_tx_hash_map(tx, block, tx_index);
         batch.put_tx_index(
             block,
@@ -647,7 +656,16 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
         },
         12,
     );
-    batch.put_cell_by_data_hash(&version_hash, 12, &stale_tx, 0);
+    batch.put_cell_by_data_hash(
+        &version_hash,
+        12,
+        &stale_tx,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
     let (status, body) = get_json(&app, "/hardforks").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);

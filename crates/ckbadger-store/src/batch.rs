@@ -1011,15 +1011,19 @@ impl<'a> StoreBatch<'a> {
         self.delete_cf(self.store.cf_cell_by_type_code(), &key);
     }
 
+    /// File a code cell in the code index (`cell_by_data_hash`): its binary,
+    /// block and out point in the key, its place and time
+    /// ([`crate::CodeCellPlace`]) as the value (lane "scripts list").
     pub fn put_cell_by_data_hash(
         &mut self,
         data_hash: &[u8],
         block_num: i64,
         tx_hash: &[u8],
         output_index: i16,
+        place: crate::CodeCellPlace,
     ) {
         let key = keys::encode_cell_index_key(data_hash, block_num, tx_hash, output_index);
-        self.put_cf(self.store.cf_cell_by_data_hash(), key, []);
+        self.put_cf(self.store.cf_cell_by_data_hash(), key, place.encode());
     }
 
     pub fn delete_cell_by_data_hash(
