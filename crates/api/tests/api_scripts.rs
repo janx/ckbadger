@@ -6742,3 +6742,136 @@ async fn a_live_type_id_cell_that_is_not_code_is_retired_custody_and_resolves_no
         assert!(cells["resolvedVersionHash"].is_null(), "{query}: {cells}");
     }
 }
+
+/// Lane "scripts list", round 2, item 6: a code cell's creation place and
+/// time have one source in the API, its code index row. A family whose code
+/// cell has its index row and NO header at its creating block answers its
+/// deployment's time (Index Time: no history event, which would read the
+/// block's chain time); a family whose code cell's creating transaction has
+/// NO position (no `tx_hash_map` / `tx_index` row) answers its history's
+/// creation index (Index Position).
+#[tokio::test]
+async fn a_code_cells_creation_place_and_time_are_its_code_index_rows() {
+    let store = test_store();
+    let secp: [u8; 32] = default_lock_code_hash().try_into().unwrap();
+    let time_version = [0xd7; 32];
+    let reference = compute_script_hash(&[0x61; 32], 1, &[0x09]);
+    let position_version = [0xd8; 32];
+    // block 20 has its header; block 10 has none
+    seed_block_headers_at(&store, &[(20, 1_700_000_020_000)]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    for (id, name, version, registered) in [
+        (
+            "index-time",
+            "Index Time",
+            time_version,
+            (reference.clone(), 1u8),
+        ),
+        (
+            "index-position",
+            "Index Position",
+            position_version,
+            (position_version.to_vec(), 2u8),
+        ),
+    ] {
+        batch.put_script_family(
+            id,
+            &ScriptFamilyInfo {
+                family_id: id.to_string(),
+                name: name.to_string(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        );
+        batch.put_script_family_by_name(name, id);
+        batch.put_script_version_by_family(id, &version);
+        batch.put_script_version(
+            &version,
+            &ScriptVersionInfo {
+                version_hash: version.to_vec(),
+                family_id: Some(id.to_string()),
+                name: Some(name.to_string()),
+                registered_references: vec![registered.clone()],
+                canonical_reference_hash: Some(registered.0.clone()),
+                canonical_hash_type: Some(registered.1),
+                ..Default::default()
+            },
+        );
+        batch.put_script_reference_info(
+            registered.1,
+            &registered.0,
+            &ScriptReferenceInfo {
+                reference_hash: registered.0.clone(),
+                hash_type: registered.1,
+                ..Default::default()
+            },
+        );
+    }
+    batch.put_script_reference_to_version(2, &position_version, &position_version);
+    let cell = |version: [u8; 32], type_args: Option<Vec<u8>>| LiveCellInfo {
+        capacity: 100_00000000,
+        lock_code_hash: secp,
+        lock_hash_type: 1,
+        lock_args: vec![0x01; 20],
+        type_code_hash: type_args.as_ref().map(|_| [0x61; 32]),
+        type_hash_type: type_args.as_ref().map(|_| 1),
+        type_args,
+        data_size: 32,
+        udt_amount: None,
+        data_hash: Some(version),
+    };
+    // Index Time's code cell: live under the generic reference, block 10,
+    // created by transaction 2 of a block with no header
+    batch.put_cell(&[0xe7; 32], 0, &cell(time_version, Some(vec![0x09])), 10);
+    batch.put_cell_by_type(&reference, 10, &[0xe7; 32], 0);
+    batch.put_cell_by_data_hash(
+        &time_version,
+        10,
+        &[0xe7; 32],
+        0,
+        code_cell_place(2, 1_700_000_010_000),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &[0xe7; 32],
+        0,
+        &code_cell_row(&time_version, false, &secp, 1, &[0x01; 20]),
+    );
+    // Index Position's code cell: block 20, created by transaction 3, whose
+    // position no row states
+    batch.put_cell(&[0xe8; 32], 1, &cell(position_version, None), 20);
+    batch.put_cell_by_data_hash(
+        &position_version,
+        20,
+        &[0xe8; 32],
+        1,
+        code_cell_place(3, 1_700_000_020_000),
+    );
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+
+    let (status, detail) = get_json(&app, "/scripts/Index%20Time").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployedAt"], 1_700_000_010_000i64,
+        "{detail}"
+    );
+    assert_eq!(detail["versions"][0]["firstDeployedTxIndex"], 2, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployments"][0]["deployedAt"], 1_700_000_010_000i64,
+        "{detail}"
+    );
+    assert!(detail["history"].as_array().unwrap().is_empty(), "{detail}");
+
+    let (status, detail) = get_json(&app, "/scripts/Index%20Position").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let history = detail["history"].as_array().unwrap();
+    assert_eq!(history.len(), 1, "{detail}");
+    assert_eq!(history[0]["event"], "deployed", "{detail}");
+    assert_eq!(history[0]["txIndex"], 3, "{detail}");
+    assert_eq!(history[0]["timestamp"], 1_700_000_020_000i64, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployments"][0]["deployedAt"], 1_700_000_020_000i64,
+        "{detail}"
+    );
+}
