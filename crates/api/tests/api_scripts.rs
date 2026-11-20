@@ -6359,3 +6359,361 @@ async fn a_retired_generic_type_reference_has_no_family() {
     assert_eq!(usage_status, StatusCode::OK, "{usage}");
     assert_eq!(usage["cellsCount"], 0, "{usage}");
 }
+
+/// One family of the scripts-list fixture: its version (the binary), the
+/// reference it is registered by, and that reference's lock usage.
+struct ListedFamily {
+    id: &'static str,
+    name: &'static str,
+    version: [u8; 32],
+    reference: Vec<u8>,
+    hash_type: u8,
+    type_id: bool,
+    lock_live_cells: i64,
+    lock_capacity: i128,
+}
+
+/// Lane "scripts list", the regression test of the defect: `GET /scripts`
+/// answers from the families, the versions, the reference rows, the bindings
+/// and the two code-cell indexes alone. The store holds NO cell payload, live
+/// marker, consumed marker, header or transaction for any code cell, so a
+/// read of any of them (the list read every code cell's payload, its
+/// transaction position and its block header on every request, 4.7 s at a 4
+/// GB budget) fails here.
+///
+/// Four families: a Type ID reference with its one live code cell (one key);
+/// a generic type reference whose two live code cells have two owners
+/// (mixed); a data form (fixed); a Type ID reference retired (lineage
+/// observed, no binding, no live code cell). Each family's first deployment
+/// is its version's earliest code index row, by block then transaction index:
+/// the generic version's rows are at blocks 20 and 21, the earlier one by a
+/// later transaction of its block than the second's.
+#[tokio::test]
+async fn the_script_list_answers_from_the_code_cell_indexes_alone() {
+    let store = test_store();
+    let secp: [u8; 32] = default_lock_code_hash().try_into().unwrap();
+    let one_key = |args: u8| ckbadger_store::CodeCellLock {
+        code_hash: secp,
+        hash_type: 1,
+        args: vec![args; 20],
+    };
+    let type_id =
+        |args: u8| compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[args; 32]);
+    let generic_reference = compute_script_hash(&[0x61; 32], 1, &[0x07]);
+    let families = [
+        ListedFamily {
+            id: "upgradable-one",
+            name: "Upgradable One",
+            version: [0xc1; 32],
+            reference: type_id(0xa1),
+            hash_type: 1,
+            type_id: true,
+            lock_live_cells: 2,
+            lock_capacity: 700,
+        },
+        ListedFamily {
+            id: "generic-pair",
+            name: "Generic Pair",
+            version: [0xc2; 32],
+            reference: generic_reference.clone(),
+            hash_type: 1,
+            type_id: false,
+            lock_live_cells: 3,
+            lock_capacity: 900,
+        },
+        ListedFamily {
+            id: "data-lock",
+            name: "Data Lock",
+            version: [0xc3; 32],
+            reference: vec![0xc3; 32],
+            hash_type: 2,
+            type_id: false,
+            lock_live_cells: 1,
+            lock_capacity: 500,
+        },
+        ListedFamily {
+            id: "retired-one",
+            name: "Retired One",
+            version: [0xc4; 32],
+            reference: type_id(0xa4),
+            hash_type: 1,
+            type_id: true,
+            lock_live_cells: 1,
+            lock_capacity: 300,
+        },
+    ];
+    let mut batch = StoreBatch::new(store.as_ref());
+    for family in &families {
+        batch.put_script_family(
+            family.id,
+            &ScriptFamilyInfo {
+                family_id: family.id.to_string(),
+                name: family.name.to_string(),
+                versions_count: 1,
+                lock_cells_count: family.lock_live_cells,
+                live_cells_count: family.lock_live_cells,
+                cells_count: family.lock_live_cells,
+                owned_capacity_sum: family.lock_capacity,
+                ..Default::default()
+            },
+        );
+        batch.put_script_family_by_name(family.name, family.id);
+        batch.put_script_version_by_family(family.id, &family.version);
+        batch.put_script_version(
+            &family.version,
+            &ScriptVersionInfo {
+                version_hash: family.version.to_vec(),
+                family_id: Some(family.id.to_string()),
+                name: Some(family.name.to_string()),
+                registered_references: vec![(family.reference.clone(), family.hash_type)],
+                type_id_deployments: if family.type_id {
+                    vec![(family.reference.clone(), 5)]
+                } else {
+                    vec![]
+                },
+                canonical_reference_hash: Some(family.reference.clone()),
+                canonical_hash_type: Some(family.hash_type),
+                lock_cells_count: family.lock_live_cells,
+                lock_live_cells_count: family.lock_live_cells,
+                lock_owned_capacity_sum: family.lock_capacity,
+                ..Default::default()
+            },
+        );
+        batch.put_script_reference_info(
+            family.hash_type,
+            &family.reference,
+            &ScriptReferenceInfo {
+                reference_hash: family.reference.clone(),
+                hash_type: family.hash_type,
+                lock_cells_count: family.lock_live_cells,
+                lock_live_cells_count: family.lock_live_cells,
+                lock_owned_capacity_sum: family.lock_capacity,
+                ..Default::default()
+            },
+        );
+    }
+    // The bindings: the live Type ID's, and the data form's own binary. The
+    // retired Type ID has none; the generic reference is bound by nothing.
+    batch.put_script_reference_to_version(1, &families[0].reference, &families[0].version);
+    batch.put_script_reference_to_version(2, &families[2].reference, &families[2].version);
+    // The live code cells by type: the Type ID's one, the generic
+    // reference's two under two owners.
+    let live_rows = [
+        (&families[0], [0xd1; 32], true, one_key(0x11)),
+        (&families[1], [0xd2; 32], false, one_key(0x21)),
+        (&families[1], [0xd3; 32], false, one_key(0x22)),
+    ];
+    for (family, tx, native_type_id, lock) in &live_rows {
+        batch.put_live_code_cell(
+            &family.reference,
+            tx,
+            0,
+            &ckbadger_store::LiveCodeCellValue {
+                binary: family.version,
+                native_type_id: *native_type_id,
+                lock: lock.clone(),
+            },
+        );
+    }
+    // The code index: each code cell's binary, block, out point, and its
+    // place and time.
+    let code_rows = [
+        (families[0].version, 10, [0xd1; 32], 1, 1_700_000_010_000),
+        (families[1].version, 20, [0xd2; 32], 3, 1_700_000_020_000),
+        (families[1].version, 21, [0xd3; 32], 0, 1_700_000_021_000),
+        (families[2].version, 30, [0xe1; 32], 4, 1_700_000_030_000),
+        (families[3].version, 5, [0xf1; 32], 2, 1_700_000_005_000),
+    ];
+    for (binary, block, tx, tx_index, timestamp_ms) in code_rows {
+        batch.put_cell_by_data_hash(
+            &binary,
+            block,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index,
+                timestamp_ms,
+            },
+        );
+    }
+    batch.commit().unwrap();
+
+    let app = create_router(test_config(store)).await;
+    let (status, list) = get_json(&app, "/scripts?limit=100").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let item = |id: &str| {
+        list["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["familyId"] == id)
+            .unwrap_or_else(|| panic!("family {id} listed: {list}"))
+            .clone()
+    };
+    let class = |class: &str, cells: i64, capacity: i128| {
+        serde_json::json!([{
+            "class": class,
+            "lockCellsCount": cells,
+            "lockOwnedCapacitySum": capacity.to_string(),
+            "referenceCount": 1
+        }])
+    };
+    let first = |block: i64, timestamp_ms: i64, version: [u8; 32]| {
+        serde_json::json!({
+            "blockNumber": block,
+            "timestampMs": timestamp_ms,
+            "versionHash": format!("0x{}", hex::encode(version))
+        })
+    };
+    for (family, expected_class, expected_first) in [
+        (
+            &families[0],
+            class("one_key", 2, 700),
+            first(10, 1_700_000_010_000, families[0].version),
+        ),
+        (
+            &families[1],
+            class("mixed", 3, 900),
+            first(20, 1_700_000_020_000, families[1].version),
+        ),
+        (
+            &families[2],
+            class("fixed", 1, 500),
+            first(30, 1_700_000_030_000, families[2].version),
+        ),
+        (
+            &families[3],
+            class("retired", 1, 300),
+            first(5, 1_700_000_005_000, families[3].version),
+        ),
+    ] {
+        let listed = item(family.id);
+        assert_eq!(
+            listed["codeClasses"], expected_class,
+            "{}: {listed}",
+            family.id
+        );
+        assert_eq!(
+            listed["firstDeployedAt"], expected_first,
+            "{}: {listed}",
+            family.id
+        );
+    }
+    assert_eq!(
+        list["classSummary"],
+        serde_json::json!([
+            {"class":"fixed","lockCellsCount":1,"lockOwnedCapacitySum":"500","referenceCount":1,"familyCount":1},
+            {"class":"mixed","lockCellsCount":3,"lockOwnedCapacitySum":"900","referenceCount":1,"familyCount":1},
+            {"class":"one_key","lockCellsCount":2,"lockOwnedCapacitySum":"700","referenceCount":1,"familyCount":1},
+            {"class":"retired","lockCellsCount":1,"lockOwnedCapacitySum":"300","referenceCount":1,"familyCount":1}
+        ]),
+        "{list}"
+    );
+}
+
+/// Lane "scripts list", the `native_type_id` change at the routes: a Type ID
+/// reference whose live Type ID cell holds data that is not code, after its
+/// code cell was consumed (lineage observed, binding retired). Custody, on
+/// the family page and on the list, says `retired`, and the code-cell
+/// endpoints resolve no binary: as when the reference's first live cell
+/// decided.
+#[tokio::test]
+async fn a_live_type_id_cell_that_is_not_code_is_retired_custody_and_resolves_no_binary() {
+    let store = test_store();
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[0x5a; 32]);
+    let binary = [0x5b; 32];
+    let tx = [0x5c; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "state-held",
+        &ScriptFamilyInfo {
+            family_id: "state-held".to_string(),
+            name: "State Held".to_string(),
+            versions_count: 1,
+            lock_cells_count: 1,
+            live_cells_count: 1,
+            cells_count: 1,
+            owned_capacity_sum: 300,
+            ..Default::default()
+        },
+    );
+    batch.put_script_family_by_name("State Held", "state-held");
+    batch.put_script_version_by_family("state-held", &binary);
+    batch.put_script_version(
+        &binary,
+        &ScriptVersionInfo {
+            version_hash: binary.to_vec(),
+            family_id: Some("state-held".to_string()),
+            name: Some("State Held".to_string()),
+            registered_references: vec![(reference.clone(), 1)],
+            type_id_deployments: vec![(reference.clone(), 10)],
+            canonical_reference_hash: Some(reference.clone()),
+            canonical_hash_type: Some(1),
+            lock_cells_count: 1,
+            lock_live_cells_count: 1,
+            lock_owned_capacity_sum: 300,
+            ..Default::default()
+        },
+    );
+    batch.put_script_reference_info(
+        1,
+        &reference,
+        &ScriptReferenceInfo {
+            reference_hash: reference.clone(),
+            hash_type: 1,
+            lock_cells_count: 1,
+            lock_live_cells_count: 1,
+            lock_owned_capacity_sum: 300,
+            ..Default::default()
+        },
+    );
+    // The reference's one live cell: Type ID, holding state, not code.
+    batch.put_cell(
+        &tx,
+        0,
+        &LiveCellInfo {
+            capacity: 300_00000000,
+            lock_code_hash: default_lock_code_hash().try_into().unwrap(),
+            lock_hash_type: 1,
+            lock_args: vec![0x01; 20],
+            type_code_hash: Some(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x5a; 32]),
+            data_size: 9,
+            udt_amount: None,
+            data_hash: Some([0x5d; 32]),
+        },
+        20,
+    );
+    batch.put_cell_by_type(&reference, 20, &tx, 0);
+    batch.commit().unwrap();
+
+    let app = create_router(test_config(store)).await;
+    let (status, detail) = get_json(&app, "/scripts/State%20Held").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["references"][0]["custody"]["class"], "retired",
+        "{detail}"
+    );
+    assert_eq!(
+        detail["codeClasses"],
+        serde_json::json!([{"class":"retired","lockCellsCount":1,"lockOwnedCapacitySum":"300","referenceCount":1}]),
+        "{detail}"
+    );
+    let (status, list) = get_json(&app, "/scripts").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        list["data"][0]["codeClasses"],
+        serde_json::json!([{"class":"retired","lockCellsCount":1,"lockOwnedCapacitySum":"300","referenceCount":1}]),
+        "{list}"
+    );
+    for query in [
+        format!("code_hash=0x{}&hash_type=type", hex::encode(&reference)),
+        format!("code_hash=0x{}", hex::encode(&reference)),
+    ] {
+        let (status, cells) = get_json(&app, &format!("/scripts/code-cells?{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {cells}");
+        assert_eq!(cells["totalCount"], 0, "{query}: {cells}");
+        assert!(cells["resolvedVersionHash"].is_null(), "{query}: {cells}");
+    }
+}

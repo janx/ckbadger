@@ -1840,4 +1840,132 @@ mod tests {
             other => panic!("the hash's resolution, from its code cells only: {other:?}"),
         }
     }
+
+    /// Lane "scripts list", the `native_type_id` change: the one state where
+    /// "the reference's live code cell is under Type ID" and "the reference's
+    /// first live cell is a Type ID cell" differ is a live Type ID cell whose
+    /// data is not code. Every resolver that reads a type reference's live
+    /// cells answers it as it did when the first live cell decided: (a) never
+    /// bound (no lineage, no binding, no family); (b) bound once and then
+    /// replaced by other data (lineage observed, the binding retired when the
+    /// code cell was consumed): no current binary, the registered family by
+    /// its lineage, the family's name.
+    #[test]
+    fn a_live_type_id_cell_that_is_not_code_resolves_as_before_at_every_resolver() {
+        for retired in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+            let reference = crate::utils::address::compute_script_hash(
+                &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+                1,
+                &[0x5a; 32],
+            );
+            let binary = vec![0x5b; 32];
+            let tx = vec![0x5c; 32];
+            let mut batch = StoreBatch::new(&store);
+            if retired {
+                batch.put_script_family(
+                    "fam",
+                    &ckbadger_store::types::ScriptFamilyInfo {
+                        family_id: "fam".to_string(),
+                        name: "Fam".to_string(),
+                        versions_count: 1,
+                        ..Default::default()
+                    },
+                );
+                batch.put_script_family_by_name("Fam", "fam");
+                batch.put_script_version_by_family("fam", &binary);
+                batch.put_script_version(
+                    &binary,
+                    &ScriptVersionInfo {
+                        version_hash: binary.clone(),
+                        family_id: Some("fam".to_string()),
+                        name: Some("Fam".to_string()),
+                        registered_references: vec![(reference.clone(), 1)],
+                        type_id_deployments: vec![(reference.clone(), 10)],
+                        canonical_reference_hash: Some(reference.clone()),
+                        canonical_hash_type: Some(1),
+                        ..Default::default()
+                    },
+                );
+            }
+            // The reference's one live cell: Type ID, holding state, not code
+            // (no code index row, no live code cell row).
+            batch.put_cell(
+                &tx,
+                0,
+                &LiveCellInfo {
+                    capacity: 300_00000000,
+                    lock_code_hash: [0x12; 32],
+                    lock_hash_type: 1,
+                    lock_args: vec![],
+                    type_code_hash: Some(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+                    type_hash_type: Some(1),
+                    type_args: Some(vec![0x5a; 32]),
+                    data_size: 9,
+                    udt_amount: None,
+                    data_hash: Some([0x5d; 32]),
+                },
+                20,
+            );
+            batch.put_cell_by_type(&reference, 20, &tx, 0);
+            batch.commit().unwrap();
+            let state = if retired { "retired" } else { "never bound" };
+
+            let versions = store.list_script_versions().unwrap();
+            let observed = observed_type_id_references_from_versions(&versions);
+            assert_eq!(observed.contains(&reference), retired, "{state}");
+            assert_eq!(
+                reference_form_member_version_with_lineage(
+                    &store,
+                    &store,
+                    1,
+                    &reference,
+                    &|_| true,
+                    Some(retired),
+                )
+                .unwrap(),
+                ReferenceCode::None,
+                "{state}: what the form runs"
+            );
+            let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
+                versions.iter().map(|(_, info)| info),
+            )
+            .unwrap();
+            let form = crate::utils::reference_form_family(
+                &store,
+                &store,
+                &membership,
+                &|_| true,
+                retired,
+                &reference,
+                1,
+            )
+            .unwrap();
+            assert_eq!(
+                (form.family_id, form.current_version_hash, form.runs_several),
+                (retired.then_some("fam"), None, false),
+                "{state}: the form's family"
+            );
+            assert_eq!(
+                resolve_script_by_hash(&store, &store, &reference).unwrap(),
+                CurrentScriptVersionResolution::NotFound,
+                "{state}: the hash"
+            );
+            assert_eq!(
+                resolve_script_form_by_hash(&store, &store, 1, &reference).unwrap(),
+                CurrentScriptVersionResolution::NotFound,
+                "{state}: the form"
+            );
+            let registry = crate::utils::ScriptRegistry::load(&store).unwrap();
+            assert_eq!(
+                registry
+                    .name(&store, &store, &reference, 1)
+                    .unwrap()
+                    .map(|name| name.name),
+                retired.then(|| "Fam".to_string()),
+                "{state}: the name"
+            );
+        }
+    }
 }
