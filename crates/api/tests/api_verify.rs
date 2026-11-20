@@ -1875,10 +1875,21 @@ fn verify_check_api_paths() -> (Vec<(&'static str, &'static str, String)>, Vec<S
                 let Some(arg) = call_args.get(1).map(|arg| arg.trim().to_string()) else {
                     continue;
                 };
+                let name = arg.trim_start_matches('&');
                 let template = if arg.contains('"') {
                     literal(&arg)
+                } else if let Some(function) = name
+                    .split_once('(')
+                    .map(|(function, _)| function)
+                    .filter(|function| function.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                {
+                    // a path function of the checks' (`transaction_cells_path`):
+                    // the literal its body formats
+                    code.find(&format!("fn {function}(")).and_then(|defined| {
+                        let body = &code[defined..];
+                        literal(&body[..body.find("\n}\n").unwrap_or(body.len())])
+                    })
                 } else {
-                    let name = arg.trim_start_matches('&');
                     [format!("let {name} = "), format!("let mut {name} = ")]
                         .iter()
                         .filter_map(|binding| before.rfind(binding.as_str()))

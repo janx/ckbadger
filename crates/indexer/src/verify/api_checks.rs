@@ -6017,11 +6017,21 @@ impl Check for ParticipantRowsConsistency {
 
 // ── Participant sent matches the input locks ───────────────────────────────
 
+/// The route a check reads a transaction's cells from, its inputs and outputs
+/// each with its lock and type script: `/transactions/{hash}/detail`.
+/// `/transactions/{hash}` answers the summary, no cell (lane "scripts list",
+/// round 2, item 7: S41 and S42 read it and erred on every real activity).
+/// The one path for every check that reads a transaction's cells.
+pub fn transaction_cells_path(tx_hash: &str) -> String {
+    format!("transactions/{tx_hash}/detail")
+}
+
 /// Every party of a sampled activity states that it sent (`sent`, the
 /// indexer's senders bit `TAG_INPUT`) exactly when its lock is the lock of at
 /// least one input of the transaction. The inputs are read from ckbadger's own
-/// cells (`/transactions/{hash}`'s inputs: each consumed cell as the domain and
-/// append-only stores hold it, no node), their locks hashed here, so the bit is
+/// cells (`/transactions/{hash}/detail`'s inputs, [`transaction_cells_path`]:
+/// each consumed cell as the domain and append-only stores hold it), their
+/// locks hashed here, so the bit is
 /// checked against an independent record. A party sends with no input of its
 /// lock, holds an input without sending, or an input's lock is no sending
 /// party: a finding naming the transaction and the lock. A store synced before
@@ -6249,7 +6259,7 @@ impl Check for ParticipantSentMatchesInputLocks {
             let activity: SentActivityRecord =
                 api_get(ctx, &format!("transactions/{}/activity", feed.tx_hash))?;
             let inputs: TransactionInputsRecord =
-                api_get(ctx, &format!("transactions/{}", feed.tx_hash))?;
+                api_get(ctx, &transaction_cells_path(&feed.tx_hash))?;
             findings.extend(participant_sent_findings(feed, &activity, &inputs)?);
             checked += 1;
             progress.inc(1);
@@ -6266,7 +6276,7 @@ impl Check for ParticipantSentMatchesInputLocks {
 
 /// Every sampled activity's `recognizedTypes` (the row's `recognized_type_codes`, C7) is exactly
 /// the set of type script codes the indexer recognises among the type scripts of its
-/// transaction's input and output cells, read from ckbadger's own cells (`/transactions/{hash}`:
+/// transaction's input and output cells, read from ckbadger's own cells (`/transactions/{hash}/detail`, [`transaction_cells_path`]:
 /// each consumed cell's and each output's type script as the stores hold them, no node), the
 /// recognition being the activity builder's own, by the pair (`is_recognized_type`, the one
 /// registry a protocol's pair is read by). A code that ran but
@@ -6408,7 +6418,7 @@ impl Check for ActivityRecognizedTypesMatchCells {
         let mut checked = 0u64;
         for activity in &page.data {
             let tx: TransactionCellsRecord =
-                api_get(ctx, &format!("transactions/{}", activity.tx_hash))?;
+                api_get(ctx, &transaction_cells_path(&activity.tx_hash))?;
             findings.extend(recognized_types_findings(activity, &tx)?);
             checked += 1;
             progress.inc(1);
@@ -14626,7 +14636,7 @@ mod tests {
                 .mount(&server)
                 .await;
             Mock::given(method("GET"))
-                .and(path(format!("/api/v1/transactions/{tx}")))
+                .and(path(format!("/api/v1/{}", transaction_cells_path(&tx))))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                     "inputs": [{ "lock": c7_lock(), "type": input_type }],
                     "outputs": outputs,
@@ -14876,7 +14886,7 @@ mod tests {
             for (hash, locks) in transactions {
                 let inputs: Vec<_> = locks.iter().map(|lock| json!({ "lock": lock })).collect();
                 Mock::given(method("GET"))
-                    .and(path(format!("/api/v1/transactions/{hash}")))
+                    .and(path(format!("/api/v1/{}", transaction_cells_path(hash))))
                     .respond_with(
                         ResponseTemplate::new(200).set_body_json(json!({ "inputs": inputs })),
                     )
