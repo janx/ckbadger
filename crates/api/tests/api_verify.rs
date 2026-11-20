@@ -1538,3 +1538,445 @@ async fn code_cells_export_pages_inside_a_binary_and_the_walk_returns_each_row_o
     assert_eq!(keys.len(), 71);
     assert_eq!(walked[70]["dataHash"], hex0x(&[0xb2; 32]));
 }
+
+// ── S41 / S42 against the real transaction routes (lane "scripts list", round 2, item 7) ──
+
+/// One transfer at block 7, transaction 1: lock A spends its one cell
+/// (created by transaction 0 of the same block) and pays lock B, the change
+/// back to A; no type script anywhere. In both stores as they are written:
+/// the node's block (the detail route reads the transaction there), the
+/// store's header, location, the input as consumed, the outputs live, and the
+/// activity row (A sent, B received) the global feed lists.
+fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
+    use ckb_types::{
+        bytes::Bytes,
+        core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
+        packed,
+        prelude::*,
+    };
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    let lock = |args: u8| {
+        packed::Script::new_builder()
+            .code_hash(packed::Byte32::new([0x11; 32]))
+            .hash_type(2u8.into())
+            .args(Bytes::from(vec![args; 20]).pack())
+            .build()
+    };
+    let (sender, receiver) = (lock(0x22), lock(0x33));
+    let output = |lock: &packed::Script, capacity: u64| {
+        packed::CellOutput::new_builder()
+            .capacity(capacity.pack())
+            .lock(lock.clone())
+            .build()
+    };
+    let prev = TransactionBuilder::default()
+        .output(output(&sender, 100_000_000_000))
+        .output_data(Bytes::new().pack())
+        .build();
+    let prev_hash: [u8; 32] = prev.hash().unpack();
+    let tx = TransactionBuilder::default()
+        .input(
+            packed::CellInput::new_builder()
+                .previous_output(
+                    packed::OutPoint::new_builder()
+                        .tx_hash(prev.hash())
+                        .index(0u32.pack())
+                        .build(),
+                )
+                .build(),
+        )
+        .output(output(&receiver, 600_00000000))
+        .output(output(&sender, 399_00000000))
+        .outputs_data(vec![Bytes::new().pack(), Bytes::new().pack()])
+        .witness(Bytes::new().pack())
+        .build();
+    let tx_hash: [u8; 32] = tx.hash().unpack();
+    let block = BlockBuilder::default()
+        .number(7u64.pack())
+        .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
+        .transaction(prev)
+        .transaction(tx)
+        .build();
+    let block_hash: [u8; 32] = block.hash().unpack();
+    let chain = seed_ckb_chain(&[block]);
+    let cell = |args: u8, capacity: i64| LiveCellInfo {
+        capacity,
+        lock_code_hash: [0x11; 32],
+        lock_hash_type: 2,
+        lock_args: vec![args; 20],
+        type_code_hash: None,
+        type_hash_type: None,
+        type_args: None,
+        data_size: 0,
+        udt_amount: None,
+        data_hash: None,
+    };
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(
+        7,
+        &CachedBlockHeader {
+            hash: block_hash.to_vec(),
+            timestamp: 1_700_000_000_000,
+            epoch_number: 1,
+            epoch_index: 0,
+            epoch_length: 1800,
+            dao: vec![0; 32],
+            transactions_count: 2,
+            uncles_count: 0,
+            proposals_count: 0,
+            compact_target: 0x1e083126,
+            miner_lock_hash: None,
+            cycles: None,
+            chain_time_ms: 1_700_000_000_000,
+        },
+    );
+    batch.put_tx_hash_map(&tx_hash, 7, 1);
+    batch.put_tx_index(
+        7,
+        1,
+        &TxIndexEntry {
+            tx_hash,
+            is_cellbase: false,
+            timestamp: 1_700_000_000_000,
+            inputs_count: 1,
+            outputs_count: 2,
+            fee: 1_00000000,
+            tx_size: 300,
+            cycles: None,
+            semantic_tags: 0,
+        },
+    );
+    batch.put_consumed_cell(&prev_hash, 0, &cell(0x22, 100_000_000_000), 7, 7, 1);
+    batch.put_cell(&tx_hash, 0, &cell(0x33, 600_00000000), 7);
+    batch.put_cell(&tx_hash, 1, &cell(0x22, 399_00000000), 7);
+    let party = |lock: &packed::Script, ckb_delta: i128, tags: u16| {
+        ckbadger_store::types::ParticipantDelta {
+            id: ckbadger_store::types::ParticipantId::lock(lock.calc_script_hash().as_slice())
+                .unwrap(),
+            ckb_delta,
+            used_delta: 0,
+            item_deltas: vec![],
+            tags,
+            roles: 0,
+        }
+    };
+    batch.put_tx_actions(&TxActions {
+        tx_hash: tx_hash.to_vec(),
+        block_hash: block_hash.to_vec(),
+        block_number: 7,
+        tx_index: 1,
+        timestamp: 1_700_000_000,
+        is_cellbase: false,
+        protocol_actions: vec![],
+        type_calls: vec![],
+        lock_calls: vec![],
+        recognized_type_codes: vec![],
+        participants: vec![
+            party(&sender, -601_00000000, ckbadger_store::types::TAG_INPUT),
+            party(&receiver, 600_00000000, 0),
+        ],
+    });
+    batch.commit().unwrap();
+    store
+        .update_sync_status(|status| status.tip_block_number = status.tip_block_number.max(7))
+        .unwrap();
+    let config = test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        chain.path.clone(),
+        Some(chain.cleanup.clone()),
+    );
+    (config, chain, format!("0x{}", hex::encode(tx_hash)))
+}
+
+/// Serve the production router `app` and run `check` against it.
+async fn run_check_on_real_router(
+    app: axum::Router,
+    check: Box<dyn ckbadger_indexer::verify::checks::Check>,
+) -> anyhow::Result<ckbadger_indexer::verify::checks::CheckResult> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let result = tokio::task::spawn_blocking(move || {
+        let ctx = ckbadger_indexer::verify::checks::CheckContext {
+            network: ckbadger_common::hardfork::NETWORK_MAINNET,
+            api_url: format!("http://{address}/api/v1"),
+            rpc_url: None,
+            explorer_url: None,
+            http: reqwest::blocking::Client::new(),
+            sample_count: 10,
+            seed: 42,
+            tolerance: 0.001,
+            cache_dir: None,
+            entities: Vec::new(),
+            verify_source_path: None,
+            evidence_dir: None,
+            entity_budget: Default::default(),
+            source_profile: std::sync::Mutex::new(None),
+        };
+        check.run(
+            &ctx,
+            &ckbadger_indexer::verify::checks::ProgressReporter::new(None),
+        )
+    })
+    .await
+    .unwrap();
+    server.abort();
+    let _ = server.await;
+    result
+}
+
+/// Lane "scripts list", round 2, item 7: S41 and S42 hold an activity to
+/// its transaction's cells, and run here against what the REAL routes
+/// answer, not a body written under a path: A's input is A's lock (A sent,
+/// B did not), and no cell carries a type, as the row's recognised codes
+/// say (none). On the bed they erred on their first activity ("missing
+/// field `inputs`"): `/transactions/{hash}` answers the summary, the cells
+/// are `/transactions/{hash}/detail`'s.
+#[tokio::test]
+async fn the_sent_and_recognised_type_checks_pass_on_the_real_transaction_routes() {
+    use ckbadger_indexer::verify::api_checks::{
+        ActivityRecognizedTypesMatchCells, ParticipantSentMatchesInputLocks,
+    };
+    let (config, _chain, tx) = real_route_transfer_config();
+    // the fixture is what the checks read: the feed lists the transfer, the
+    // detail route answers its cells
+    let app = create_router(config).await;
+    let (status, feed) = get_json(&app, "/activities?limit=10").await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    assert_eq!(feed["data"][0]["txHash"], tx, "{feed}");
+    let (status, detail) = get_json(&app, &format!("/transactions/{tx}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["inputs"][0]["lock"]["args"],
+        format!("0x{}", "22".repeat(20))
+    );
+    for (name, check) in [
+        (
+            "participant_sent_matches_input_locks",
+            Box::new(ParticipantSentMatchesInputLocks)
+                as Box<dyn ckbadger_indexer::verify::checks::Check>,
+        ),
+        (
+            "activity_recognized_types_match_cells",
+            Box::new(ActivityRecognizedTypesMatchCells),
+        ),
+    ] {
+        let result = run_check_on_real_router(app.clone(), check)
+            .await
+            .unwrap_or_else(|error| panic!("{name} could not be completed: {error:#}"));
+        assert!(result.passed(), "{name}: {:?}", result.findings);
+        assert_eq!(result.items_checked, 1, "{name}: one activity held");
+    }
+}
+
+/// The API paths the verify checks ask (`api_get`, `api_get_or_not_found`,
+/// `api_post`, `all_cursor_pages`), read from the checks' own source: each
+/// call's path argument, a literal, a `format!` literal, or a local variable
+/// resolved to the literal it was built from. `(file, method, path)`, the
+/// path with its query cut and every `{…}` placeholder still in it; and the
+/// calls whose path is none of these (a function's parameter), by file.
+fn verify_check_api_paths() -> (Vec<(&'static str, &'static str, String)>, Vec<String>) {
+    const SOURCES: [(&str, &str); 5] = [
+        (
+            "api_checks.rs",
+            include_str!("../../indexer/src/verify/api_checks.rs"),
+        ),
+        (
+            "checks.rs",
+            include_str!("../../indexer/src/verify/checks.rs"),
+        ),
+        (
+            "dao_cells.rs",
+            include_str!("../../indexer/src/verify/dao_cells.rs"),
+        ),
+        (
+            "entity_history.rs",
+            include_str!("../../indexer/src/verify/entity_history.rs"),
+        ),
+        (
+            "explorer.rs",
+            include_str!("../../indexer/src/verify/explorer.rs"),
+        ),
+    ];
+    // the API helpers, and the explorer checks' chart helpers that take our
+    // path as their parameter (their own `api_get` is then a parameter's)
+    const CALLS: [(&str, &str); 7] = [
+        ("api_get(", "GET"),
+        ("api_get_or_not_found(", "GET"),
+        ("api_post(", "POST"),
+        ("all_cursor_pages(", "GET"),
+        ("fetch_our_chart(", "GET"),
+        ("fetch_our_stacked_chart(", "GET"),
+        ("fetch_our_stacked_chart_sum_shannons(", "GET"),
+    ];
+    fn inner(text: &str, open: usize) -> &str {
+        let mut depth = 1;
+        for (offset, c) in text[open..].char_indices() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &text[open..open + offset];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unbalanced call at {open}")
+    }
+    fn args(inner: &str) -> Vec<String> {
+        let (mut depth, mut current, mut out, mut quoted) = (0, String::new(), vec![], false);
+        for c in inner.chars() {
+            if c == '"' {
+                quoted = !quoted;
+            }
+            if !quoted {
+                match c {
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' | '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        out.push(std::mem::take(&mut current));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            current.push(c);
+        }
+        out.push(current);
+        out
+    }
+    fn literal(text: &str) -> Option<String> {
+        let start = text.find('"')? + 1;
+        let end = start + text[start..].find('"')?;
+        Some(text[start..end].to_string())
+    }
+    let mut paths = Vec::new();
+    let mut unresolved = Vec::new();
+    for (file, source) in SOURCES {
+        // the checks' code only: each file's test module is its last item
+        let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        for (call, method) in CALLS {
+            for (at, _) in code.match_indices(call) {
+                let before = &code[..at];
+                // a definition, or a longer name ending in the call's
+                if before.ends_with("fn ")
+                    || before
+                        .chars()
+                        .last()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':')
+                {
+                    continue;
+                }
+                let call_args = args(inner(code, at + call.len()));
+                let Some(arg) = call_args.get(1).map(|arg| arg.trim().to_string()) else {
+                    continue;
+                };
+                let template = if arg.contains('"') {
+                    literal(&arg)
+                } else {
+                    let name = arg.trim_start_matches('&');
+                    [format!("let {name} = "), format!("let mut {name} = ")]
+                        .iter()
+                        .filter_map(|binding| before.rfind(binding.as_str()))
+                        .max()
+                        .and_then(|bound| {
+                            let statement = &before[bound..];
+                            literal(&statement[..statement.find(";\n").unwrap_or(statement.len())])
+                        })
+                };
+                match template.filter(|template| !template.starts_with('{')) {
+                    Some(template) => paths.push((
+                        file,
+                        method,
+                        template
+                            .trim_start_matches('/')
+                            .split('?')
+                            .next()
+                            .unwrap()
+                            .to_string(),
+                    )),
+                    None => unresolved.push(format!("{file}: {call}ctx, {arg}")),
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    unresolved.sort();
+    (paths, unresolved)
+}
+
+/// Lane "scripts list", round 2, item 7: every path a verify check asks of
+/// the API is a mounted route, by the method the check uses. Each path the
+/// checks' source builds is asked of the production router, every `{…}`
+/// placeholder filled with a 32-byte hex value: a route answers (an entity
+/// it does not hold is a JSON error, a bad parameter a 400), an unmounted
+/// path is the router's own empty 404, a mounted path asked by the wrong
+/// method a 405. What it cannot catch: a mounted route that does not answer
+/// what the check reads (S41 and S42 read `/transactions/{hash}`, mounted,
+/// whose summary holds no cells: held by the real-route test above), and a
+/// path built from a function's parameter (a helper's own call, its callers'
+/// paths swept), named in the list below.
+#[tokio::test]
+async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
+    let (paths, unresolved) = verify_check_api_paths();
+    assert!(
+        paths.len() > 60,
+        "the sweep reads the checks' paths: {paths:?}"
+    );
+    let app = create_router(test_config(test_store())).await;
+    let filled = |template: &str| {
+        let mut path = String::new();
+        let mut rest = template;
+        while let Some(open) = rest.find('{') {
+            let close = open + rest[open..].find('}').unwrap();
+            path.push_str(&rest[..open]);
+            path.push_str(&format!("0x{}", "00".repeat(32)));
+            rest = &rest[close + 1..];
+        }
+        path.push_str(rest);
+        path
+    };
+    let mut unmounted = Vec::new();
+    for (file, method, template) in &paths {
+        let uri = format!("/api/v1/{}", filled(template));
+        let request = Request::builder()
+            .method(*method)
+            .uri(&uri)
+            .header("content-type", "application/json")
+            .body(if *method == "POST" {
+                Body::from("{}")
+            } else {
+                Body::empty()
+            })
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        if status == StatusCode::METHOD_NOT_ALLOWED
+            || (status == StatusCode::NOT_FOUND && body.is_empty())
+        {
+            unmounted.push(format!("{file}: {method} {template} ({status})"));
+        }
+    }
+    assert!(
+        unmounted.is_empty(),
+        "paths no route answers: {unmounted:#?}"
+    );
+    // the helpers' own calls on the path their callers pass (each caller's
+    // path is swept above): `all_cursor_pages`'s pages, the chart helpers'
+    assert_eq!(
+        unresolved,
+        [
+            "api_checks.rs: api_get(ctx, &path",
+            "explorer.rs: api_get(ctx, chart_path",
+            "explorer.rs: api_get(ctx, chart_path",
+            "explorer.rs: api_get(ctx, chart_path",
+        ],
+        "calls whose path the sweep cannot read"
+    );
+}
