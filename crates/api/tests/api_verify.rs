@@ -1473,3 +1473,68 @@ async fn code_cells_export_reads_the_code_index_from_a_key_with_each_rows_place(
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
     }
 }
+
+/// Lane "scripts list", round 2, (c): the export pages through the whole code
+/// index by key, inside a binary of more rows than one answer holds: each
+/// answer continues after the last row's full key, and the walk returns each
+/// row exactly once, in key order.
+#[tokio::test]
+async fn code_cells_export_pages_inside_a_binary_and_the_walk_returns_each_row_once() {
+    let store = test_store();
+    let mut batch = StoreBatch::new(&store);
+    for n in 0..70u8 {
+        batch.put_cell_by_data_hash(
+            &[0xa1; 32],
+            7 + i64::from(n % 3),
+            &[n; 32],
+            i16::from(n % 2),
+            code_cell_place(u32::from(n), 1_700_000_007_000),
+        );
+    }
+    batch.put_cell_by_data_hash(
+        &[0xb2; 32],
+        3,
+        &[0x03; 32],
+        4,
+        code_cell_place(5, 1_700_000_003_000),
+    );
+    batch.commit().unwrap();
+    let app = create_router_without_warmup(test_config(store));
+
+    let key = |row: &serde_json::Value| {
+        format!(
+            "{}{:016x}{}{:04x}",
+            row["dataHash"].as_str().unwrap().trim_start_matches("0x"),
+            row["blockNumber"].as_i64().unwrap(),
+            row["txHash"].as_str().unwrap().trim_start_matches("0x"),
+            row["outputIndex"].as_i64().unwrap()
+        )
+    };
+    let mut walked: Vec<serde_json::Value> = Vec::new();
+    let mut after: Option<String> = None;
+    let mut requests = 0;
+    loop {
+        let path = match &after {
+            None => "/verify/code-cells?limit=64".to_string(),
+            Some(after) => format!("/verify/code-cells?limit=64&after=0x{after}"),
+        };
+        let (status, body) = get_json(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        requests += 1;
+        let rows = body["rows"].as_array().unwrap();
+        walked.extend(rows.iter().cloned());
+        if body["complete"] == true {
+            break;
+        }
+        after = Some(key(rows.last().unwrap()));
+        assert!(requests < 10, "the walk ends");
+    }
+    assert_eq!(requests, 2, "71 rows in answers of 64");
+    let keys: Vec<String> = walked.iter().map(key).collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(keys, sorted, "each row once, in key order");
+    assert_eq!(keys.len(), 71);
+    assert_eq!(walked[70]["dataHash"], hex0x(&[0xb2; 32]));
+}

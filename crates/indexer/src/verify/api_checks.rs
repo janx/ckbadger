@@ -10091,33 +10091,55 @@ mod tests {
         })
     }
 
-    /// A row's key in the code index's order: its binary, then its outpoint.
-    fn code_index_row_key(row: &serde_json::Value) -> (String, String, i64) {
-        (
+    /// A row's full key in the code index's order, as hex: its binary, its
+    /// block (8 bytes BE), its out point (tx hash, index 2 bytes BE).
+    fn code_index_row_key(row: &serde_json::Value) -> String {
+        format!(
+            "{}{:016x}{}{:04x}",
             row["dataHash"]
                 .as_str()
                 .unwrap()
                 .trim_start_matches("0x")
                 .to_ascii_lowercase(),
-            row["txHash"].as_str().unwrap().to_ascii_lowercase(),
+            row["blockNumber"].as_i64().unwrap(),
+            row["txHash"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("0x")
+                .to_ascii_lowercase(),
             row["outputIndex"].as_i64().unwrap(),
         )
     }
 
-    /// The first `limit` of `rows` at or after the 32-byte key `from`, in the
-    /// code index's key order (`GET /verify/code-cells`).
+    /// `GET /verify/code-cells` over `rows`, in the code index's key order:
+    /// the first `limit` rows at or after the 32-byte key `from`, or after
+    /// the full key `after` (from the first row without it).
     fn code_index_answer(
         rows: &[serde_json::Value],
         query: &HashMap<String, String>,
     ) -> serde_json::Value {
-        let from = query["from"].trim_start_matches("0x").to_ascii_lowercase();
         let limit: usize = query["limit"].parse().unwrap();
         let mut rows = rows.to_vec();
         rows.sort_by_key(code_index_row_key);
-        let after: Vec<serde_json::Value> = rows
-            .into_iter()
-            .filter(|row| code_index_row_key(row).0 >= from)
-            .collect();
+        let after: Vec<serde_json::Value> = match (query.get("from"), query.get("after")) {
+            (Some(from), None) => {
+                let from = from.trim_start_matches("0x").to_ascii_lowercase();
+                rows.into_iter()
+                    .filter(|row| code_index_row_key(row)[..64] >= *from)
+                    .collect()
+            }
+            (None, after) => {
+                let after = after.map(|after| after.trim_start_matches("0x").to_ascii_lowercase());
+                rows.into_iter()
+                    .filter(|row| {
+                        after
+                            .as_ref()
+                            .is_none_or(|after| code_index_row_key(row) > *after)
+                    })
+                    .collect()
+            }
+            (Some(_), Some(_)) => panic!("both from and after: {query:?}"),
+        };
         let complete = after.len() <= limit;
         json!({"rows": after.into_iter().take(limit).collect::<Vec<_>>(), "complete": complete})
     }
@@ -10808,7 +10830,8 @@ mod tests {
     }
 
     /// S44's node block: block 7, stamped `CODE_INDEX_TIME`, a cellbase, then
-    /// tx 0xd1 (output 0: `CODE_X`) and tx 0xd2 (output 1: `CODE_Y`).
+    /// tx 0xd1 (output 0: `CODE_X`), tx 0xd2 (output 1: `CODE_Y`) and tx 0xd3
+    /// (output 0: `CODE_X` again, the binary's second cell in the block).
     const CODE_INDEX_TIME: i64 = 1_700_000_007_000;
     const CODE_X: &str = "0x7f454c460201010a";
     const CODE_Y: &str = "0x7f454c460201010b";
@@ -10823,7 +10846,12 @@ mod tests {
         };
         json!({
             "header": {"number": "0x7", "timestamp": format!("0x{CODE_INDEX_TIME:x}")},
-            "transactions": [tx(0xc7, vec!["0x"]), tx(0xd1, vec![CODE_X]), tx(0xd2, vec!["0x", CODE_Y])],
+            "transactions": [
+                tx(0xc7, vec!["0x"]),
+                tx(0xd1, vec![CODE_X]),
+                tx(0xd2, vec!["0x", CODE_Y]),
+                tx(0xd3, vec![CODE_X]),
+            ],
         })
     }
 
@@ -10906,6 +10934,56 @@ mod tests {
                 && finding.details.iter().any(|detail| detail.contains(reason)),
             "{reason}: {finding:?}"
         );
+    }
+
+    /// Lane "scripts list", round 2, (a): a live Type ID code cell that is the
+    /// SECOND cell to carry its binary (the first consumed) and whose type
+    /// has no row is found: the code index arm draws its sample from every
+    /// row of the index, not only the first row of a binary.
+    #[test]
+    fn live_code_cells_check_finds_a_missing_row_of_a_binarys_second_cell() {
+        let mut responder =
+            LiveCodeCellsResponder::new(vec![live_code_row(0xa1, 0), live_code_row(0xa2, 1)]);
+        // C (0xb1:0) carried the binary first and is consumed; C' (0xb3:0)
+        // carries it now under the same Type ID script, with no row.
+        responder.node.push(NodeCell {
+            listed: false,
+            live: false,
+            ..type_id_node_cell(0xb1)
+        });
+        responder.node.push(type_id_node_cell(0xb3));
+        responder
+            .code_index
+            .push(code_index_row(0xb1, 0, TYPE_ID_CODE));
+        responder
+            .code_index
+            .push(code_index_row(0xb3, 0, TYPE_ID_CODE));
+        let result = run_live_code_cells_responder(responder);
+        let entities: Vec<&str> = result.findings.iter().map(|f| f.entity.as_str()).collect();
+        assert_eq!(
+            entities,
+            [format!(
+                "live code cell 0x{}:0 under {}",
+                hex::encode([0xb3; 32]),
+                script_hash_hex(&s43_type_id_script())
+            )
+            .as_str()],
+            "{:?}",
+            result.findings
+        );
+    }
+
+    /// Lane "scripts list", round 2, (b): a wrong transaction index on a row
+    /// that is not the first of its binary by key (two rows of one binary in
+    /// one block, the later key's wrong) is found: S44 draws its sample from
+    /// every row of the index.
+    #[test]
+    fn code_index_check_finds_a_wrong_transaction_index_on_a_binarys_second_row() {
+        let result = run_code_index_check(vec![
+            code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME),
+            code_row(CODE_X, 0xd3, 0, 2, CODE_INDEX_TIME),
+        ]);
+        assert_one_code_index_finding(&result, 0xd3, "transaction index 2");
     }
 
     /// Lane "scripts list", S44: rows that state the place and time the
