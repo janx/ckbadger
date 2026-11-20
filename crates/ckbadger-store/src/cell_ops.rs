@@ -989,8 +989,11 @@ impl CkbadgerStore {
     /// and the code cell's place and time, its row's value (lane "scripts list", round 2: the one
     /// source of a code cell's creating transaction index and block time in the API). A row filed
     /// at another block than its cell's creation block is refused, naming the key and both blocks.
-    /// Read by the API only (the script family page's deployments and history, through
-    /// `list_version_code_cells`); no sync path reads it.
+    /// Read by the API only, through `list_version_code_cells`: `GET /scripts/{name}` (a family's
+    /// deployments and history), `POST /scripts/lookup` (and the script identifier resolution it
+    /// shares), the capacity-history chart by code hash, and the cell page's spend requirements
+    /// (`current_spend_requirements`, `GET /cells/{tx_hash}/{output_index}`); the refusals reach
+    /// each of them. No sync path reads it.
     #[allow(clippy::type_complexity)]
     pub fn list_all_cells_by_data_hash(
         &self,
