@@ -1558,15 +1558,24 @@ const REAL_ROUTE_DAO_CODE: [u8; 32] = [
     0x1a, 0x38, 0x0d, 0x76, 0xc9, 0x26, 0xf3, 0x78, 0xd3, 0xf8, 0x1c, 0xf3, 0xe7, 0xe1, 0x3f, 0x2e,
 ];
 
+/// Mainnet Spore Cluster v2's code hash, by data1: another type the
+/// activity builder recognises (C7).
+const REAL_ROUTE_CLUSTER_CODE: [u8; 32] = [
+    0x73, 0x66, 0xa6, 0x15, 0x34, 0xfa, 0x7c, 0x7e, 0x62, 0x25, 0xec, 0xc0, 0xd8, 0x28, 0xea, 0x3b,
+    0x53, 0x66, 0xad, 0xec, 0x2b, 0x58, 0x20, 0x6f, 0x2e, 0xe8, 0x49, 0x95, 0xfe, 0x03, 0x00, 0x75,
+];
+
 /// One transfer at block 7, transaction 1: lock A spends its one cell, a
 /// Nervos DAO cell (created by transaction 0 of the same block), and pays
-/// lock B a plain cell, the change back to A under the DAO's type (lane
-/// "scripts list", round 3, D: an input and an output under a recognised
-/// type). In both stores as they are written: the node's block (the detail
-/// route reads the transaction there), the store's header, location, the
-/// input as consumed, the outputs live, and the activity row (A sent, B
-/// received, the DAO's code recognised) the global feed lists. The config
-/// opens the node's store through the API's CKB RocksDB reader.
+/// lock B a plain cell and a Spore Cluster cell, the change back to A plain.
+/// Each recognised type is on one side only (lane "scripts list", round 4,
+/// 2): the DAO's on the input, the cluster's on an output, so a check that
+/// read one side alone would miss a code the row states. In both stores as
+/// they are written: the node's block (the detail route reads the
+/// transaction there), the store's header, location, the input as consumed,
+/// the outputs live, and the activity row (A sent, B received, both codes
+/// recognised) the global feed lists. The config opens the node's store
+/// through the API's CKB RocksDB reader.
 fn real_route_transfer_config() -> (AppConfig, TestCkbChain, String) {
     let (store, chain, tx) = real_route_transfer();
     let config = test_config_with_ckb_db_path(
@@ -1618,6 +1627,16 @@ fn real_route_transfer() -> (
             .type_(Some(dao.clone()).pack())
             .build()
     };
+    let cluster = packed::Script::new_builder()
+        .code_hash(packed::Byte32::new(REAL_ROUTE_CLUSTER_CODE))
+        .hash_type(2u8.into())
+        .args(Bytes::from(vec![0x44; 32]).pack())
+        .build();
+    let cluster_output = packed::CellOutput::new_builder()
+        .capacity(200_00000000u64.pack())
+        .lock(receiver.clone())
+        .type_(Some(cluster).pack())
+        .build();
     let deposit_data = Bytes::from(vec![0u8; 8]);
     let prev = TransactionBuilder::default()
         .output(dao_output(&sender, 100_000_000_000))
@@ -1636,8 +1655,13 @@ fn real_route_transfer() -> (
                 .build(),
         )
         .output(output(&receiver, 600_00000000))
-        .output(dao_output(&sender, 399_00000000))
-        .outputs_data(vec![Bytes::new().pack(), deposit_data.pack()])
+        .output(output(&sender, 199_00000000))
+        .output(cluster_output)
+        .outputs_data(vec![
+            Bytes::new().pack(),
+            Bytes::new().pack(),
+            Bytes::new().pack(),
+        ])
         .witness(Bytes::new().pack())
         .build();
     let tx_hash: [u8; 32] = tx.hash().unpack();
@@ -1668,6 +1692,12 @@ fn real_route_transfer() -> (
         data_size: 8,
         ..cell(args, capacity)
     };
+    let cluster_cell = |args: u8, capacity: i64| LiveCellInfo {
+        type_code_hash: Some(REAL_ROUTE_CLUSTER_CODE),
+        type_hash_type: Some(2),
+        type_args: Some(vec![0x44; 32]),
+        ..cell(args, capacity)
+    };
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_block_header(
         7,
@@ -1696,7 +1726,7 @@ fn real_route_transfer() -> (
             is_cellbase: false,
             timestamp: 1_700_000_000_000,
             inputs_count: 1,
-            outputs_count: 2,
+            outputs_count: 3,
             fee: 1_00000000,
             tx_size: 300,
             cycles: None,
@@ -1705,7 +1735,8 @@ fn real_route_transfer() -> (
     );
     batch.put_consumed_cell(&prev_hash, 0, &dao_cell(0x22, 100_000_000_000), 7, 7, 1);
     batch.put_cell(&tx_hash, 0, &cell(0x33, 600_00000000), 7);
-    batch.put_cell(&tx_hash, 1, &dao_cell(0x22, 399_00000000), 7);
+    batch.put_cell(&tx_hash, 1, &cell(0x22, 199_00000000), 7);
+    batch.put_cell(&tx_hash, 2, &cluster_cell(0x33, 200_00000000), 7);
     let party = |lock: &packed::Script, ckb_delta: i128, tags: u16| {
         ckbadger_store::types::ParticipantDelta {
             id: ckbadger_store::types::ParticipantId::lock(lock.calc_script_hash().as_slice())
@@ -1727,13 +1758,19 @@ fn real_route_transfer() -> (
         protocol_actions: vec![],
         type_calls: vec![],
         lock_calls: vec![],
-        recognized_type_codes: vec![ckbadger_store::types::TypeCode {
-            code_hash: REAL_ROUTE_DAO_CODE,
-            hash_type: 1,
-        }],
+        recognized_type_codes: vec![
+            ckbadger_store::types::TypeCode {
+                code_hash: REAL_ROUTE_DAO_CODE,
+                hash_type: 1,
+            },
+            ckbadger_store::types::TypeCode {
+                code_hash: REAL_ROUTE_CLUSTER_CODE,
+                hash_type: 2,
+            },
+        ],
         participants: vec![
-            party(&sender, -601_00000000, ckbadger_store::types::TAG_INPUT),
-            party(&receiver, 600_00000000, 0),
+            party(&sender, -801_00000000, ckbadger_store::types::TAG_INPUT),
+            party(&receiver, 800_00000000, 0),
         ],
     });
     batch.commit().unwrap();
@@ -1795,9 +1832,10 @@ async fn run_on_real_router<T: Send + 'static>(
 /// Lane "scripts list", round 2, item 7: S40 and S42 hold an activity to
 /// its transaction's cells, and run here against what the REAL routes
 /// answer, not a body written under a path: A's input is A's lock (A sent,
-/// B did not), and the input and the change carry the DAO's type, the code
-/// the row states (round 3, D: with no typed cell a `type` the check did not
-/// read decoded as none, and the test passed). On the bed they erred on
+/// B did not), the input carries the DAO's type and an output the
+/// cluster's, the two codes the row states (round 3, D: with no typed cell a
+/// `type` the check did not read decoded as none, and the test passed;
+/// round 4, 2: one code per side, so a check reading one side fails). On the bed they erred on
 /// their first activity ("missing field `inputs`"): `/transactions/{hash}`
 /// answers the summary, the cells are `/transactions/{hash}/detail`'s.
 #[tokio::test]
@@ -1812,9 +1850,17 @@ async fn the_sent_and_recognised_type_checks_pass_on_the_real_transaction_routes
     let (status, feed) = get_json(&app, "/activities?limit=10").await;
     assert_eq!(status, StatusCode::OK, "{feed}");
     assert_eq!(feed["data"][0]["txHash"], tx, "{feed}");
-    let dao_code = hex0x(&REAL_ROUTE_DAO_CODE);
-    assert_eq!(
-        feed["data"][0]["recognizedTypes"][0]["typeCodeHash"], dao_code,
+    let (dao_code, cluster_code) = (hex0x(&REAL_ROUTE_DAO_CODE), hex0x(&REAL_ROUTE_CLUSTER_CODE));
+    let stated: Vec<&str> = feed["data"][0]["recognizedTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|code| code["typeCodeHash"].as_str().unwrap())
+        .collect();
+    assert!(
+        stated.len() == 2
+            && stated.contains(&dao_code.as_str())
+            && stated.contains(&cluster_code.as_str()),
         "{feed}"
     );
     let (status, detail) = get_json(&app, &format!("/transactions/{tx}/detail")).await;
@@ -1823,17 +1869,19 @@ async fn the_sent_and_recognised_type_checks_pass_on_the_real_transaction_routes
         detail["inputs"][0]["lock"]["args"],
         format!("0x{}", "22".repeat(20))
     );
-    // the input as the store holds the consumed cell, the change as the
-    // node's transaction states it
+    // the input as the store holds the consumed cell, the outputs as the
+    // node's transaction states them: the DAO's code on the input only, the
+    // cluster's on an output only
     assert_eq!(
         detail["inputs"][0]["type"]["codeHash"], dao_code,
         "{detail}"
     );
+    assert!(detail["outputs"][0]["type"].is_null(), "{detail}");
+    assert!(detail["outputs"][1]["type"].is_null(), "{detail}");
     assert_eq!(
-        detail["outputs"][1]["type"]["codeHash"], dao_code,
+        detail["outputs"][2]["type"]["codeHash"], cluster_code,
         "{detail}"
     );
-    assert!(detail["outputs"][0]["type"].is_null(), "{detail}");
     for (name, check) in [
         (
             "participant_sent_matches_input_locks",
