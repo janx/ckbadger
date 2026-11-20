@@ -2036,17 +2036,23 @@ mod tests {
     }
 
     /// Finding 8: whether a data hash names code is the code-cell index's
-    /// answer; a row of the wrong width is corruption.
+    /// answer; a row of the wrong width is corruption (lane "scripts list":
+    /// the row's value is its place and time, and a value of another width
+    /// is corruption too).
     #[test]
     fn is_code_data_hash_answers_from_the_code_cell_index() {
         let (_dir, store) = test_store();
         let code = [0x5au8; 32];
         let other = [0x5bu8; 32];
+        let place = crate::CodeCellPlace {
+            tx_index: 1,
+            timestamp_ms: 1_700_000_005_000,
+        };
         store
             .put_cf(
                 store.cf_cell_by_data_hash(),
                 &keys::encode_cell_index_key(&code, 5, &[0x21; 32], 0),
-                &[],
+                &place.encode(),
             )
             .unwrap();
         assert!(store.is_code_data_hash(&code).unwrap());
@@ -2055,9 +2061,25 @@ mod tests {
         let mut bad = other.to_vec();
         bad.extend_from_slice(&[1, 2, 3]);
         store
-            .put_cf(store.cf_cell_by_data_hash(), &bad, &[])
+            .put_cf(store.cf_cell_by_data_hash(), &bad, &place.encode())
             .unwrap();
         assert!(store.is_code_data_hash(&other).is_err());
+        let empty_valued = [0x5cu8; 32];
+        store
+            .put_cf(
+                store.cf_cell_by_data_hash(),
+                &keys::encode_cell_index_key(&empty_valued, 5, &[0x22; 32], 0),
+                &[],
+            )
+            .unwrap();
+        let refused = store
+            .is_code_data_hash(&empty_valued)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("cell_by_data_hash value of 0 bytes, expected 12"),
+            "{refused}"
+        );
     }
 
     #[test]
