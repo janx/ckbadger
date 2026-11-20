@@ -6895,6 +6895,40 @@ impl Check for LiveCodeCellsIndexMatchesChain {
     }
 }
 
+/// S44 (lane "scripts list"): each code index row states the creating
+/// transaction's index and the block's time the chain states, and the cell
+/// under it carries the key's binary. Nothing holds the code index's values
+/// to the chain yet.
+pub struct CodeIndexValuesMatchChain;
+
+impl Check for CodeIndexValuesMatchChain {
+    fn name(&self) -> &'static str {
+        "code_index_values_match_chain"
+    }
+    fn description(&self) -> &'static str {
+        "cell_by_data_hash rows state the place and time the chain states"
+    }
+    fn tier(&self) -> CheckTier {
+        CheckTier::Sampling
+    }
+    fn requires_rpc(&self) -> bool {
+        true
+    }
+    fn requires_sampling(&self) -> bool {
+        true
+    }
+    fn run(
+        &self,
+        _ctx: &CheckContext,
+        _progress: &ProgressReporter,
+    ) -> anyhow::Result<CheckResult> {
+        Ok(CheckResult::pass_with_detail(
+            0,
+            "the code index's values are not held to the chain".to_string(),
+        ))
+    }
+}
+
 // ── Token live cell count ──────────────────────────────────────────────────
 
 /// A token's persisted live cell count (`cellsCount`: the running sum of its
@@ -9726,7 +9760,55 @@ mod tests {
             "txHash": format!("0x{}", hex::encode([tx; 32])),
             "outputIndex": index,
             "binary": format!("0x{}", hex::encode(hash_of(LIVE_CODE))),
+            "nativeTypeId": false,
+            "lockCodeHash": format!("0x{}", "00".repeat(32)),
+            "lockHashType": "data",
+            "lockArgs": "0x",
         })
+    }
+
+    /// The code index row of a code cell (S43 samples the code index for
+    /// live code cells the live code cell index lacks).
+    fn code_index_row(tx: u8, index: i64, data: &str) -> serde_json::Value {
+        json!({
+            "dataHash": format!("0x{}", hex::encode(hash_of(data))),
+            "blockNumber": 5,
+            "txHash": format!("0x{}", hex::encode([tx; 32])),
+            "outputIndex": index,
+            "txIndex": 1,
+            "timestampMs": 0,
+        })
+    }
+
+    /// A row's key in the code index's order: its binary, then its outpoint.
+    fn code_index_row_key(row: &serde_json::Value) -> (String, String, i64) {
+        (
+            row["dataHash"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("0x")
+                .to_ascii_lowercase(),
+            row["txHash"].as_str().unwrap().to_ascii_lowercase(),
+            row["outputIndex"].as_i64().unwrap(),
+        )
+    }
+
+    /// The first `limit` of `rows` at or after the 32-byte key `from`, in the
+    /// code index's key order (`GET /verify/code-cells`).
+    fn code_index_answer(
+        rows: &[serde_json::Value],
+        query: &HashMap<String, String>,
+    ) -> serde_json::Value {
+        let from = query["from"].trim_start_matches("0x").to_ascii_lowercase();
+        let limit: usize = query["limit"].parse().unwrap();
+        let mut rows = rows.to_vec();
+        rows.sort_by_key(code_index_row_key);
+        let after: Vec<serde_json::Value> = rows
+            .into_iter()
+            .filter(|row| code_index_row_key(row).0 >= from)
+            .collect();
+        let complete = after.len() <= limit;
+        json!({"rows": after.into_iter().take(limit).collect::<Vec<_>>(), "complete": complete})
     }
 
     /// A cell as the node holds it, by its outpoint (`tx` repeated, `index`):
@@ -9791,6 +9873,9 @@ mod tests {
         /// the first read holds more rows than one answer).
         early_complete: bool,
         node: Vec<NodeCell>,
+        /// The code index's rows (`GET /verify/code-cells`): by default the
+        /// default node's code cells A, B and C.
+        code_index: Vec<serde_json::Value>,
         catch_up: usize,
         stats_reads: std::sync::atomic::AtomicUsize,
     }
@@ -9803,6 +9888,11 @@ mod tests {
                 late_complete: true,
                 early_complete: true,
                 node: default_node(),
+                code_index: vec![
+                    code_index_row(0xa1, 0, LIVE_CODE),
+                    code_index_row(0xa2, 1, LIVE_CODE),
+                    code_index_row(0xa3, 0, LIVE_CODE),
+                ],
                 catch_up: 1,
                 stats_reads: std::sync::atomic::AtomicUsize::new(0),
             }
@@ -9844,6 +9934,15 @@ mod tests {
                     LIVE_CODE_TIP - 1
                 });
                 return ResponseTemplate::new(200).set_body_json(body);
+            }
+            if request.url.path() == "/api/v1/verify/code-cells" {
+                let query: HashMap<String, String> = request
+                    .url
+                    .query_pairs()
+                    .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                    .collect();
+                return ResponseTemplate::new(200)
+                    .set_body_json(code_index_answer(&self.code_index, &query));
             }
             if request.url.path() == "/api/v1/verify/live-code-cells" {
                 let query: HashMap<String, String> = request
@@ -10007,6 +10106,10 @@ mod tests {
             "txHash": format!("0x{}", hex::encode([tx; 32])),
             "outputIndex": index,
             "binary": format!("0x{}", hex::encode(hash_of(binary_data))),
+            "nativeTypeId": false,
+            "lockCodeHash": format!("0x{}", "00".repeat(32)),
+            "lockHashType": "data",
+            "lockArgs": "0x",
         })
     }
 
@@ -10255,6 +10358,284 @@ mod tests {
 
     /// The index holds exactly the node's live code cells under the type (a
     /// non-code cell under it is no row): the check passes.
+    /// The consensus Type ID script of S43's Type ID tests.
+    fn s43_type_id_script() -> crate::rpc::Script {
+        crate::rpc::Script {
+            code_hash: "0x00000000000000000000000000000000000000000000000000545950455f4944"
+                .to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", "11".repeat(32)),
+        }
+    }
+
+    /// The Type ID code cell's data: another binary than `LIVE_CODE`.
+    const TYPE_ID_CODE: &str = "0x7f454c4602010101";
+
+    /// A live code cell row under the Type ID script, flagged Type ID.
+    fn type_id_code_row(tx: u8) -> serde_json::Value {
+        let mut row =
+            live_code_row_of(&script_hash_hex(&s43_type_id_script()), tx, 0, TYPE_ID_CODE);
+        row["nativeTypeId"] = json!(true);
+        row
+    }
+
+    /// The Type ID code cell at `tx`:0, as the node holds it.
+    fn type_id_node_cell(tx: u8) -> NodeCell {
+        NodeCell {
+            script: s43_type_id_script(),
+            ..node_cell(tx, 0, TYPE_ID_CODE)
+        }
+    }
+
+    /// The stale-row findings' details of a result.
+    fn stale_details(result: &CheckResult) -> Vec<String> {
+        result
+            .findings
+            .iter()
+            .flat_map(|finding| finding.details.iter().cloned())
+            .filter(|detail| detail.starts_with("a stale row: "))
+            .collect()
+    }
+
+    /// Lane "scripts list": a live Type ID code cell's row (flag 1, its
+    /// lock, its binary) that matches the node passes, held both ways.
+    #[test]
+    fn live_code_cells_check_passes_on_a_type_id_row_that_matches_the_node() {
+        let mut responder = LiveCodeCellsResponder::new(vec![
+            live_code_row(0xa1, 0),
+            live_code_row(0xa2, 1),
+            type_id_code_row(0xb1),
+        ]);
+        responder.node.push(type_id_node_cell(0xb1));
+        responder
+            .code_index
+            .push(code_index_row(0xb1, 0, TYPE_ID_CODE));
+        let result = run_live_code_cells_responder(responder);
+        assert!(result.passed(), "{:?}", result.findings);
+    }
+
+    /// Lane "scripts list": a row whose lock is not the node's cell's lock is
+    /// a stale row, named.
+    #[test]
+    fn live_code_cells_check_fails_on_a_wrong_lock() {
+        let mut wrong = live_code_row(0xa1, 0);
+        wrong["lockArgs"] = json!("0x01");
+        let result = run_live_code_cells_check(vec![wrong, live_code_row(0xa2, 1)]);
+        assert!(!result.passed(), "{:?}", result.detail);
+        let details = stale_details(&result);
+        assert!(
+            details.len() == 1 && details[0].contains("the node's cell is locked by"),
+            "{:?}",
+            result.findings
+        );
+    }
+
+    /// Lane "scripts list": a row whose Type ID flag is not what the node's
+    /// type script is: a stale row, named.
+    #[test]
+    fn live_code_cells_check_fails_on_a_wrong_type_id_flag() {
+        let mut wrong = live_code_row(0xa1, 0);
+        wrong["nativeTypeId"] = json!(true);
+        let result = run_live_code_cells_check(vec![wrong, live_code_row(0xa2, 1)]);
+        assert!(!result.passed(), "{:?}", result.detail);
+        let details = stale_details(&result);
+        assert!(
+            details.len() == 1 && details[0].contains("Type ID flag"),
+            "{:?}",
+            result.findings
+        );
+    }
+
+    /// Lane "scripts list": a live Type ID code cell the node holds and the
+    /// index has no row for is found, though its type has no row to sample:
+    /// the check samples the code index (every code cell ever created) and
+    /// holds each live one the node holds under a type script to the index.
+    #[test]
+    fn live_code_cells_check_finds_a_missing_type_id_row() {
+        let mut responder =
+            LiveCodeCellsResponder::new(vec![live_code_row(0xa1, 0), live_code_row(0xa2, 1)]);
+        responder.node.push(type_id_node_cell(0xb1));
+        responder
+            .code_index
+            .push(code_index_row(0xb1, 0, TYPE_ID_CODE));
+        let result = run_live_code_cells_responder(responder);
+        let entities: Vec<&str> = result.findings.iter().map(|f| f.entity.as_str()).collect();
+        assert_eq!(
+            entities,
+            [format!(
+                "live code cell 0x{}:0 under {}",
+                hex::encode([0xb1; 32]),
+                script_hash_hex(&s43_type_id_script())
+            )
+            .as_str()],
+            "{:?}",
+            result.findings
+        );
+    }
+
+    /// Lane "scripts list": a Type ID row whose cell the node says is dead
+    /// is a stale row, named.
+    #[test]
+    fn live_code_cells_check_fails_on_a_stale_type_id_row() {
+        let mut responder = LiveCodeCellsResponder::new(vec![type_id_code_row(0xb2)]);
+        responder.node.push(NodeCell {
+            listed: false,
+            live: false,
+            ..type_id_node_cell(0xb2)
+        });
+        let result = run_live_code_cells_responder(responder);
+        let details = stale_details(&result);
+        assert!(
+            details.len() == 1 && details[0].contains("dead"),
+            "{:?}",
+            result.findings
+        );
+    }
+
+    /// S44's node block: block 7, stamped `CODE_INDEX_TIME`, a cellbase, then
+    /// tx 0xd1 (output 0: `CODE_X`) and tx 0xd2 (output 1: `CODE_Y`).
+    const CODE_INDEX_TIME: i64 = 1_700_000_007_000;
+    const CODE_X: &str = "0x7f454c460201010a";
+    const CODE_Y: &str = "0x7f454c460201010b";
+
+    fn code_index_block() -> serde_json::Value {
+        let tx = |hash: u8, data: Vec<&str>| {
+            json!({
+                "hash": format!("0x{}", hex::encode([hash; 32])),
+                "outputs": data.iter().map(|_| json!({"capacity": "0x1", "lock": genesis_lock()})).collect::<Vec<_>>(),
+                "outputs_data": data,
+            })
+        };
+        json!({
+            "header": {"number": "0x7", "timestamp": format!("0x{CODE_INDEX_TIME:x}")},
+            "transactions": [tx(0xc7, vec!["0x"]), tx(0xd1, vec![CODE_X]), tx(0xd2, vec!["0x", CODE_Y])],
+        })
+    }
+
+    /// A code index row as the API exports it.
+    fn code_row(
+        data: &str,
+        tx: u8,
+        index: i64,
+        tx_index: i64,
+        timestamp_ms: i64,
+    ) -> serde_json::Value {
+        json!({
+            "dataHash": format!("0x{}", hex::encode(hash_of(data))),
+            "blockNumber": 7,
+            "txHash": format!("0x{}", hex::encode([tx; 32])),
+            "outputIndex": index,
+            "txIndex": tx_index,
+            "timestampMs": timestamp_ms,
+        })
+    }
+
+    /// The API (the code index `rows`, synced to the node) and the node
+    /// (block 7) of S44's tests.
+    struct CodeIndexResponder {
+        rows: Vec<serde_json::Value>,
+    }
+
+    impl Respond for CodeIndexResponder {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            if request.url.path() == "/api/v1/statistics/network" {
+                return ResponseTemplate::new(200).set_body_json(network_stats_body(10));
+            }
+            if request.url.path() == "/api/v1/verify/code-cells" {
+                let query: HashMap<String, String> = request
+                    .url
+                    .query_pairs()
+                    .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                    .collect();
+                return ResponseTemplate::new(200)
+                    .set_body_json(code_index_answer(&self.rows, &query));
+            }
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            let result = match body["method"].as_str().unwrap_or_default() {
+                "get_tip_block_number" => json!("0xa"),
+                "get_block_by_number" => {
+                    if body["params"][0] == "0x7" {
+                        code_index_block()
+                    } else {
+                        serde_json::Value::Null
+                    }
+                }
+                other => panic!("unexpected RPC method {other}"),
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"jsonrpc": "2.0", "id": 1, "result": result}))
+        }
+    }
+
+    fn run_code_index_check(rows: Vec<serde_json::Value>) -> CheckResult {
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let server = runtime.block_on(MockServer::start());
+        runtime.block_on(async {
+            Mock::given(wiremock::matchers::any())
+                .respond_with(CodeIndexResponder { rows })
+                .mount(&server)
+                .await;
+        });
+        CodeIndexValuesMatchChain
+            .run(&rpc_ctx(&server), &ProgressReporter::new(None))
+            .unwrap()
+    }
+
+    /// The one finding of `result`, whose details name `reason`.
+    fn assert_one_code_index_finding(result: &CheckResult, tx: u8, reason: &str) {
+        assert!(!result.passed(), "{:?}", result.detail);
+        assert_eq!(result.findings.len(), 1, "{:?}", result.findings);
+        let finding = &result.findings[0];
+        assert!(
+            finding.entity.contains(&hex::encode([tx; 32]))
+                && finding.details.iter().any(|detail| detail.contains(reason)),
+            "{reason}: {finding:?}"
+        );
+    }
+
+    /// Lane "scripts list", S44: rows that state the place and time the
+    /// chain states, over cells that carry their binary, pass.
+    #[test]
+    fn code_index_check_passes_on_rows_that_match_the_chain() {
+        let result = run_code_index_check(vec![
+            code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME),
+            code_row(CODE_Y, 0xd2, 1, 2, CODE_INDEX_TIME),
+        ]);
+        assert!(result.passed(), "{:?}", result.findings);
+    }
+
+    /// S44: a row stating another transaction index than the transaction's
+    /// place in its block is a finding naming both.
+    #[test]
+    fn code_index_check_finds_a_row_with_another_transaction_index() {
+        let result = run_code_index_check(vec![code_row(CODE_Y, 0xd2, 1, 1, CODE_INDEX_TIME)]);
+        assert_one_code_index_finding(&result, 0xd2, "transaction index 1");
+    }
+
+    /// S44: a row stating another time than its block's is a finding naming
+    /// both.
+    #[test]
+    fn code_index_check_finds_a_row_with_another_block_time() {
+        let result = run_code_index_check(vec![code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME + 1)]);
+        assert_one_code_index_finding(&result, 0xd1, "timestamp");
+    }
+
+    /// S44: a row whose cell carries another binary than its key's is a
+    /// finding (the check the script list made on every request until lane
+    /// "scripts list").
+    #[test]
+    fn code_index_check_finds_a_row_whose_cell_carries_another_binary() {
+        let result = run_code_index_check(vec![code_row(CODE_Y, 0xd1, 0, 1, CODE_INDEX_TIME)]);
+        assert_one_code_index_finding(&result, 0xd1, "data hashes to");
+    }
+
+    /// S44: a row naming a transaction its block does not hold is a finding.
+    #[test]
+    fn code_index_check_finds_a_row_whose_transaction_is_not_in_its_block() {
+        let result = run_code_index_check(vec![code_row(CODE_X, 0xd9, 0, 1, CODE_INDEX_TIME)]);
+        assert_one_code_index_finding(&result, 0xd9, "holds no transaction");
+    }
+
     #[test]
     fn live_code_cells_check_passes_on_an_index_that_matches_the_node() {
         let result =
