@@ -4105,7 +4105,9 @@ pub struct BulkArtifactSnapshot {
     pub cell_by_type: HashSet<Vec<u8>>,
     pub cell_by_lock_code: HashSet<Vec<u8>>,
     pub cell_by_type_code: HashSet<Vec<u8>>,
-    pub cell_by_data_hash: HashSet<Vec<u8>>,
+    /// The code index's rows, key to value (lane "scripts list": the value is
+    /// the code cell's place and time).
+    pub cell_by_data_hash: HashMap<Vec<u8>, Vec<u8>>,
     pub core: CoreOwnerStateSnapshot,
 }
 
@@ -6735,7 +6737,7 @@ fn collect_cell_snapshot(
     HashSet<Vec<u8>>,
     HashSet<Vec<u8>>,
     HashSet<Vec<u8>>,
-    HashSet<Vec<u8>>,
+    HashMap<Vec<u8>, Vec<u8>>,
 )> {
     let mut cell_payloads = HashMap::new();
     let cell_iter = append_store.iterator_cf(append_store.cf_cells(), IteratorMode::Start);
@@ -6792,9 +6794,10 @@ fn collect_cell_snapshot(
     let cell_by_type_code = collect_index_keys(
         domain_store.iterator_cf(domain_store.cf_cell_by_type_code(), IteratorMode::Start),
     )?;
-    let cell_by_data_hash = collect_index_keys(
-        domain_store.iterator_cf(domain_store.cf_cell_by_data_hash(), IteratorMode::Start),
-    )?;
+    let cell_by_data_hash = domain_store
+        .iterator_cf(domain_store.cf_cell_by_data_hash(), IteratorMode::Start)
+        .map(|item| item.map(|(key, value)| (key.to_vec(), value.to_vec())))
+        .collect::<std::result::Result<HashMap<_, _>, _>>()?;
 
     Ok((
         cell_payloads,

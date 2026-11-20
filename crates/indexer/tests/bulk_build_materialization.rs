@@ -1145,10 +1145,10 @@ fn bulk_build_materializes_consumed_cells_and_live_cell_indexes_from_single_pass
     assert_eq!(snapshot.cell_by_data_hash.len(), 2);
     assert!(snapshot
         .cell_by_data_hash
-        .contains(&expected_data_hash_create));
+        .contains_key(&expected_data_hash_create));
     assert!(snapshot
         .cell_by_data_hash
-        .contains(&expected_data_hash_consume));
+        .contains_key(&expected_data_hash_consume));
 }
 
 #[test]

@@ -15988,7 +15988,7 @@ mod tests {
             live_rows.sort();
             let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all)
                 .expect("bulk build must succeed");
-            let mut bulk_rows: Vec<Vec<u8>> = bulk.cell_by_data_hash.into_iter().collect();
+            let mut bulk_rows: Vec<Vec<u8>> = bulk.cell_by_data_hash.into_keys().collect();
             bulk_rows.sort();
 
             let code_cell_row = ckbadger_store::keys::encode_cell_index_key(
@@ -16004,6 +16004,41 @@ mod tests {
                 bulk_rows.iter().map(hex::encode).collect::<Vec<_>>(),
                 live_rows.iter().map(hex::encode).collect::<Vec<_>>(),
                 "bulk must file exactly the rows live files"
+            );
+        }
+
+        /// Lane "scripts list", part A: a code cell's `cell_by_data_hash` row
+        /// states where and when the cell was created, the creating
+        /// transaction's index in its block and the block's timestamp, on
+        /// both write paths, the same bytes. The fixture's code cell is
+        /// created by the second transaction of block 101 (index 1, after the
+        /// cellbase).
+        #[tokio::test]
+        async fn a_code_cell_row_states_its_creating_transaction_and_block_time_on_both_paths() {
+            let all = blocks();
+            let live = write_live(&all).await;
+            let timestamp_ms = live.get_block_header(101).unwrap().unwrap().timestamp;
+            let expected = ckbadger_store::CodeCellPlace::new(1, timestamp_ms).unwrap();
+            let live_rows: Vec<(Vec<u8>, Vec<u8>)> = live
+                .iterator_cf(live.cf_cell_by_data_hash(), rocksdb::IteratorMode::Start)
+                .map(|item| {
+                    let (key, value) = item.unwrap();
+                    (key.to_vec(), value.to_vec())
+                })
+                .collect();
+            assert_eq!(live_rows.len(), 1, "fixture: one code cell");
+            let (key, value) = &live_rows[0];
+            assert_eq!(
+                ckbadger_store::CodeCellPlace::decode(key, value).unwrap(),
+                expected,
+                "live: the row states the creating transaction's index and the block's time"
+            );
+            let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all)
+                .expect("bulk build must succeed");
+            let bulk_rows: Vec<(Vec<u8>, Vec<u8>)> = bulk.cell_by_data_hash.into_iter().collect();
+            assert_eq!(
+                bulk_rows, live_rows,
+                "bulk writes the same key and the same value bytes as live"
             );
         }
     }
