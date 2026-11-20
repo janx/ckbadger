@@ -1691,11 +1691,13 @@ impl CoreOwners {
         drop(address);
 
         let ctx = owners::ReducerContext::new(identities);
-        script.settle_generic_type_codes(materializer.domain_store(), |outpoint| {
-            sequencer
-                .live_slot(outpoint)
-                .and_then(|slot| owners::script::generic_type_reference_of_slot(ctx, slot))
-        })?;
+        script.settle_generic_type_codes(
+            materializer.domain_store(),
+            |outpoint| match sequencer.live_slot(outpoint) {
+                Some(slot) => owners::script::live_code_cell_of_slot(ctx, slot),
+                None => Ok(None),
+            },
+        )?;
         script.flush_sealed(materializer)?;
         script.materialize_final(materializer)?;
         drop(script);

@@ -66,6 +66,24 @@ pub async fn mount_consensus_rpc(server: &MockServer, result: serde_json::Value)
         .await;
 }
 
+/// A `live_code_cells_by_type` value for a code cell under a type script that
+/// is not Type ID, held by a secp256k1 one-key lock (args 0x01 x 20).
+pub fn generic_code_cell_row(binary: &[u8]) -> ckbadger_store::LiveCodeCellValue {
+    ckbadger_store::LiveCodeCellValue {
+        binary: binary.try_into().expect("a fixture binary is 32 bytes"),
+        native_type_id: false,
+        lock: ckbadger_store::CodeCellLock {
+            code_hash: [
+                0x9b, 0xd7, 0xe0, 0x6f, 0x3e, 0xcf, 0x4b, 0xe0, 0xf2, 0xfc, 0xd2, 0x18, 0x8b, 0x23,
+                0xf1, 0xb9, 0xfc, 0xc8, 0x8e, 0x5d, 0x4b, 0x65, 0xa8, 0x63, 0x7b, 0x17, 0x72, 0x3b,
+                0xbd, 0xa3, 0xcc, 0xe8,
+            ],
+            hash_type: 1,
+            args: vec![0x01; 20],
+        },
+    }
+}
+
 pub fn test_store() -> Arc<CkbadgerStore> {
     Arc::new(CkbadgerStore::open_test_unified_temp().unwrap())
 }

@@ -11,9 +11,7 @@ use crate::types::{
 
 use crate::bytes_to_hex;
 
-/// One `live_code_cells_by_type` row read back: `(tx_hash, output_index,
-/// binary)`.
-pub type LiveCodeCellRow = (Vec<u8>, i16, [u8; 32]);
+use crate::code_cells::{LiveCodeCellRow, LiveCodeCellValue};
 use crate::types::{LockScriptEntry, TokenCellStats};
 
 /// One stored `cell_by_data_hash` row and the cell it names.
@@ -109,6 +107,26 @@ impl CodeIndexSide {
             CodeIndexSide::Type => "type",
         }
     }
+}
+
+/// A `live_code_cells_by_type` row: its key (`type_hash ‖ outpoint`) of
+/// the one width, its value by the one codec. Anything else is an error
+/// naming the key.
+fn decode_live_code_cell_row(key: &[u8], value: &[u8]) -> anyhow::Result<LiveCodeCellRow> {
+    anyhow::ensure!(
+        key.len() == keys::LIVE_CODE_CELL_KEY_SIZE,
+        "live_code_cells_by_type row of {} bytes, expected {}: key=0x{}",
+        key.len(),
+        keys::LIVE_CODE_CELL_KEY_SIZE,
+        bytes_to_hex(key)
+    );
+    let value = LiveCodeCellValue::decode(key, value)?;
+    let (tx_hash, output_index) = keys::decode_outpoint(&key[32..]);
+    Ok(LiveCodeCellRow {
+        tx_hash,
+        output_index,
+        value,
+    })
 }
 
 impl CkbadgerStore {
@@ -751,22 +769,7 @@ impl CkbadgerStore {
             if !key.starts_with(type_hash) {
                 break;
             }
-            anyhow::ensure!(
-                key.len() == keys::LIVE_CODE_CELL_KEY_SIZE,
-                "live_code_cells_by_type row of {} bytes, expected {}: key=0x{}",
-                key.len(),
-                keys::LIVE_CODE_CELL_KEY_SIZE,
-                bytes_to_hex(&key)
-            );
-            let binary: [u8; 32] = value.as_ref().try_into().map_err(|_| {
-                anyhow::anyhow!(
-                    "live_code_cells_by_type value of {} bytes, expected a 32-byte binary: key=0x{}",
-                    value.len(),
-                    bytes_to_hex(&key)
-                )
-            })?;
-            let (tx_hash, output_index) = keys::decode_outpoint(&key[32..]);
-            rows.push((tx_hash, output_index, binary));
+            rows.push(decode_live_code_cell_row(&key, &value)?);
         }
         Ok(rows)
     }
@@ -791,22 +794,8 @@ impl CkbadgerStore {
             }
             let (key, value) =
                 item.map_err(|e| anyhow::anyhow!("failed to scan live_code_cells_by_type: {e}"))?;
-            anyhow::ensure!(
-                key.len() == keys::LIVE_CODE_CELL_KEY_SIZE,
-                "live_code_cells_by_type row of {} bytes, expected {}: key=0x{}",
-                key.len(),
-                keys::LIVE_CODE_CELL_KEY_SIZE,
-                bytes_to_hex(&key)
-            );
-            let binary: [u8; 32] = value.as_ref().try_into().map_err(|_| {
-                anyhow::anyhow!(
-                    "live_code_cells_by_type value of {} bytes, expected a 32-byte binary: key=0x{}",
-                    value.len(),
-                    bytes_to_hex(&key)
-                )
-            })?;
-            let (tx_hash, output_index) = keys::decode_outpoint(&key[32..]);
-            rows.push((key[..32].to_vec(), (tx_hash, output_index, binary)));
+            let row = decode_live_code_cell_row(&key, &value)?;
+            rows.push((key[..32].to_vec(), row));
         }
         Ok(rows)
     }

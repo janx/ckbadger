@@ -341,16 +341,22 @@ pub fn resolve_live_type_reference(
     cells_store: &CkbadgerStore,
     reference_hash: &[u8],
 ) -> anyhow::Result<TypeReferenceLive> {
-    let code = store.list_live_code_cells_by_type(reference_hash)?;
+    // The generic rows only: a Type ID reference is still read from its
+    // first live cell below.
+    let code: Vec<_> = store
+        .list_live_code_cells_by_type(reference_hash)?
+        .into_iter()
+        .filter(|row| !row.value.native_type_id)
+        .collect();
     if !code.is_empty() {
         return Ok(TypeReferenceLive {
             native_type_id: false,
             matches: code
                 .into_iter()
-                .map(|(tx_hash, output_index, binary)| TypeReferenceLiveMatch {
-                    tx_hash,
-                    output_index,
-                    version_hash: binary.to_vec(),
+                .map(|row| TypeReferenceLiveMatch {
+                    tx_hash: row.tx_hash,
+                    output_index: row.output_index,
+                    version_hash: row.value.binary.to_vec(),
                 })
                 .collect(),
         });
@@ -772,6 +778,24 @@ pub fn list_version_code_cells(
 mod tests {
     use super::*;
 
+    /// A live code cell under a type script that is not Type ID, held by a
+    /// secp256k1 one-key lock (args 0x01 x 20).
+    fn test_generic_code_cell_row(binary: &[u8]) -> ckbadger_store::LiveCodeCellValue {
+        ckbadger_store::LiveCodeCellValue {
+            binary: binary.try_into().expect("a fixture binary is 32 bytes"),
+            native_type_id: false,
+            lock: ckbadger_store::CodeCellLock {
+                code_hash: [
+                    0x9b, 0xd7, 0xe0, 0x6f, 0x3e, 0xcf, 0x4b, 0xe0, 0xf2, 0xfc, 0xd2, 0x18, 0x8b,
+                    0x23, 0xf1, 0xb9, 0xfc, 0xc8, 0x8e, 0x5d, 0x4b, 0x65, 0xa8, 0x63, 0x7b, 0x17,
+                    0x72, 0x3b, 0xbd, 0xa3, 0xcc, 0xe8,
+                ],
+                hash_type: 1,
+                args: vec![0x01; 20],
+            },
+        }
+    }
+
     fn dep_group_data(members: &[([u8; 32], u32)]) -> Vec<u8> {
         let mut data = (members.len() as u32).to_le_bytes().to_vec();
         for (tx_hash, index) in members {
@@ -892,7 +916,7 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(reference, &tx, 0, binary);
+        batch.put_live_code_cell(reference, &tx, 0, &test_generic_code_cell_row(binary));
         batch.commit().unwrap();
     }
 
@@ -1025,7 +1049,12 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &[0x70; 32], 0, &version_hash_a);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &[0x70; 32],
+            0,
+            &test_generic_code_cell_row(&version_hash_a),
+        );
         batch.put_cell(
             &[0x71; 32],
             0,
@@ -1056,7 +1085,12 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &[0x71; 32], 0, &version_hash_b);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &[0x71; 32],
+            0,
+            &test_generic_code_cell_row(&version_hash_b),
+        );
         batch.commit().unwrap();
 
         let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
@@ -1126,7 +1160,12 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &[0x90; 32], 0, &mapped_version_hash);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &[0x90; 32],
+            0,
+            &test_generic_code_cell_row(&mapped_version_hash),
+        );
         batch.put_cell(
             &[0x91; 32],
             0,
@@ -1157,7 +1196,12 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &[0x91; 32], 0, &conflicting_version_hash);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &[0x91; 32],
+            0,
+            &test_generic_code_cell_row(&conflicting_version_hash),
+        );
         batch.commit().unwrap();
 
         let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
@@ -1231,7 +1275,12 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &[0x92; 32], 0, &version_hash);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &[0x92; 32],
+            0,
+            &test_generic_code_cell_row(&version_hash),
+        );
         batch.commit().unwrap();
 
         let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
@@ -1465,7 +1514,12 @@ mod tests {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &[0x92; 32], 0, &version_hash);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &[0x92; 32],
+            0,
+            &test_generic_code_cell_row(&version_hash),
+        );
         batch.commit().unwrap();
 
         match resolve_script_form_by_hash(&store, &store, 1, &reference_hash).unwrap() {
@@ -1739,7 +1793,7 @@ mod tests {
                     timestamp_ms: 0,
                 },
             );
-            batch.put_live_code_cell(reference, &tx, 0, binary);
+            batch.put_live_code_cell(reference, &tx, 0, &test_generic_code_cell_row(binary));
         }
         for trap in 0..traps {
             let tx = [0xa0u8.wrapping_add(trap); 32];

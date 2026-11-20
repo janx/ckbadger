@@ -37,10 +37,11 @@ pub(crate) struct ScriptOwner {
     /// run's live set: nothing is tracked per transaction.
     generic_type_live_versions: FxHashMap<Vec<u8>, std::collections::BTreeMap<Vec<u8>, u32>>,
     /// The `live_code_cells_by_type` rows of the run's end (resync fix round
-    /// S3): `type_hash ‖ outpoint` → binary, one per live code cell under a
-    /// type script that is not Type ID, settled with
-    /// [`Self::generic_type_live_versions`] by the same loop.
-    generic_type_live_code_cells: Vec<(Vec<u8>, Vec<u8>)>,
+    /// S3; lane "scripts list": Type ID included, with the lock): `type_hash
+    /// ‖ outpoint` → the encoded value, one per live code cell with a type
+    /// script, settled with [`Self::generic_type_live_versions`] by the same
+    /// loop.
+    live_code_cells: Vec<(Vec<u8>, Vec<u8>)>,
     type_id_lineage: FxHashMap<(Vec<u8>, Vec<u8>), Vec<i64>>,
     daily_deltas: FxHashMap<(Vec<u8>, u8, bool, u32), ScriptDailyDelta>,
 }
@@ -266,18 +267,21 @@ impl ScriptOwner {
     /// (filed by the block history rows when the cell is created and kept
     /// when it is consumed), and the run's live set, the one the final
     /// snapshot writes the live markers from, says whether that cell is
-    /// still live and under which type script (`generic_reference_of`: the
-    /// live cell's type script hash unless it has none or is Type ID,
-    /// [`generic_type_reference_of_slot`]). One scan of the code index (code
-    /// cells only) and one live-set lookup per code cell. Bulk sync starts
-    /// from genesis on a fresh store, so the index and the live set hold
-    /// every code cell and every live cell. The same loop keeps the
+    /// still live, under which type script, and under which lock
+    /// (`live_code_cell_of`: [`live_code_cell_of_slot`], `None` for a cell
+    /// that is not live or has no type script). One scan of the code index
+    /// (code cells only) and one live-set lookup per code cell. Bulk sync
+    /// starts from genesis on a fresh store, so the index and the live set
+    /// hold every code cell and every live cell. The same loop keeps the
     /// `live_code_cells_by_type` rows the final snapshot writes (resync fix
-    /// round S3): nothing per transaction or per cell of the run.
+    /// round S3; lane "scripts list": a row for every live code cell with a
+    /// type script, Type ID included, with its lock), and only the cells
+    /// under a type that is not Type ID count toward a generic reference:
+    /// nothing per transaction or per cell of the run.
     pub(crate) fn settle_generic_type_codes(
         &mut self,
         domain_store: &CkbadgerStore,
-        mut generic_reference_of: impl FnMut(&OutPointKey) -> Option<Vec<u8>>,
+        mut live_code_cell_of: impl FnMut(&OutPointKey) -> Result<Option<LiveCodeCellOwner>>,
     ) -> Result<()> {
         let mut live: FxHashMap<Vec<u8>, std::collections::BTreeMap<Vec<u8>, u32>> =
             FxHashMap::default();
@@ -308,14 +312,30 @@ impl ScriptOwner {
                     hex::encode(&key)
                 )
             })?;
-            let Some(reference) = generic_reference_of(&OutPointKey::new(tx_hash, index)) else {
+            let Some(owner) = live_code_cell_of(&OutPointKey::new(tx_hash, index))? else {
                 continue;
             };
             // The live code cell's `live_code_cells_by_type` row: the same
             // key and value the live rollup step writes.
-            let mut code_cell_key = reference.clone();
+            let mut code_cell_key = owner.reference.clone();
             code_cell_key.extend_from_slice(outpoint);
-            code_cells.push((code_cell_key, binary.to_vec()));
+            code_cells.push((
+                code_cell_key,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: binary
+                        .try_into()
+                        .expect("a 74-byte cell index key holds a binary"),
+                    native_type_id: owner.native_type_id,
+                    lock: owner.lock,
+                }
+                .encode(),
+            ));
+            if owner.native_type_id {
+                // A Type ID code cell is its lineage's, no generic
+                // reference's.
+                continue;
+            }
+            let reference = owner.reference;
             let count = live
                 .entry(reference)
                 .or_default()
@@ -330,7 +350,7 @@ impl ScriptOwner {
         }
         self.generic_type_live_versions = live;
         code_cells.sort_unstable();
-        self.generic_type_live_code_cells = code_cells;
+        self.live_code_cells = code_cells;
         Ok(())
     }
 
@@ -520,12 +540,12 @@ impl ScriptOwner {
         }
 
         // The live code cells by type script, as settled at finalize (one per
-        // live code cell under a non-Type-ID type, in key order).
-        for (key, binary) in &self.generic_type_live_code_cells {
+        // live code cell with a type script, Type ID included, in key order).
+        for (key, value) in &self.live_code_cells {
             all_rows.push(MaterializedRow::new(
                 ckbadger_store::CF_LIVE_CODE_CELLS_BY_TYPE,
                 key.clone(),
-                binary.clone(),
+                value.clone(),
             ));
         }
 
@@ -674,19 +694,45 @@ struct ScriptReferenceDelta {
     type_owned_knowledge_delta: i128,
 }
 
-/// The generic type reference a live cell's code runs under: its type
-/// script's hash, unless it has no type script or its type script is Type
-/// ID (a Type ID cell's code is the lineage's, not a generic reference's).
-pub(crate) fn generic_type_reference_of_slot(
+/// A live code cell's `live_code_cells_by_type` row facts: the type script
+/// hash it lives under, whether that is the consensus Type ID script, and
+/// its lock (lane "scripts list").
+pub(crate) struct LiveCodeCellOwner {
+    pub(crate) reference: Vec<u8>,
+    pub(crate) native_type_id: bool,
+    pub(crate) lock: ckbadger_store::CodeCellLock,
+}
+
+/// The row facts of a live cell with a type script, `None` for one without
+/// (no type reference names it). Read from the run's live set at finalize,
+/// per code cell: the type script hash, the Type ID test, the lock's code
+/// hash and args (two interner reads).
+pub(crate) fn live_code_cell_of_slot(
     ctx: ReducerContext<'_>,
     slot: &LiveCellSlot,
-) -> Option<Vec<u8>> {
-    let reference = slot.type_script_hash_id?;
+) -> Result<Option<LiveCodeCellOwner>> {
+    let Some(reference) = slot.type_script_hash_id else {
+        return Ok(None);
+    };
     let native_type_id = slot
         .type_code_hash_id
         .zip(slot.type_hash_type)
         .is_some_and(|(hash, kind)| is_native_type_id(&ctx, hash, kind));
-    (!native_type_id).then(|| ctx.resolve_identity(reference).to_vec())
+    let code_hash: [u8; 32] = ctx
+        .resolve_identity(slot.lock_code_hash_id)
+        .try_into()
+        .map_err(|_| anyhow!("bulk finalize: a live code cell's lock code hash is not 32 bytes"))?;
+    let lock = ckbadger_store::CodeCellLock::new(
+        code_hash,
+        slot.lock_hash_type,
+        ctx.resolve_identity(slot.lock_args_id).to_vec(),
+    )
+    .map_err(|e| anyhow!("bulk finalize: a live code cell's lock: {e}"))?;
+    Ok(Some(LiveCodeCellOwner {
+        reference: ctx.resolve_identity(reference).to_vec(),
+        native_type_id,
+        lock,
+    }))
 }
 
 fn is_native_type_id(
@@ -2128,8 +2174,17 @@ mod tests {
                 batch.commit().unwrap();
                 owner
                     .settle_generic_type_codes(&domain_store, |outpoint| {
-                        (*outpoint == OutPointKey::new([0x61; 32], 0))
-                            .then(|| reference_hash.clone())
+                        Ok((*outpoint == OutPointKey::new([0x61; 32], 0)).then(|| {
+                            LiveCodeCellOwner {
+                                reference: reference_hash.clone(),
+                                native_type_id: false,
+                                lock: ckbadger_store::CodeCellLock {
+                                    code_hash: [0x11; 32],
+                                    hash_type: 1,
+                                    args: vec![],
+                                },
+                            }
+                        }))
                     })
                     .unwrap();
                 let mut materializer = Materializer::new(&domain_store, &append_store);
@@ -2852,8 +2907,17 @@ mod tests {
             batch.commit().unwrap();
             owner
                 .settle_generic_type_codes(&domain_store, |outpoint| {
-                    (outpoint.tx_hash == [0x41; 32] && (outpoint.index as usize) < binaries.len())
-                        .then(|| reference.clone())
+                    Ok((outpoint.tx_hash == [0x41; 32]
+                        && (outpoint.index as usize) < binaries.len())
+                    .then(|| LiveCodeCellOwner {
+                        reference: reference.clone(),
+                        native_type_id: false,
+                        lock: ckbadger_store::CodeCellLock {
+                            code_hash: [0x11; 32],
+                            hash_type: 1,
+                            args: vec![],
+                        },
+                    }))
                 })
                 .unwrap();
             let mut materializer = Materializer::new(&domain_store, &append_store);

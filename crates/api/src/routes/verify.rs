@@ -153,14 +153,12 @@ async fn export_live_code_cells(
     ok(LiveCodeCellsResponse {
         rows: rows
             .into_iter()
-            .map(
-                |(type_hash, (tx_hash, output_index, binary))| LiveCodeCellRowResponse {
-                    type_hash: hex0x(&type_hash),
-                    tx_hash: hex0x(&tx_hash),
-                    output_index,
-                    binary: hex0x(&binary),
-                },
-            )
+            .map(|(type_hash, row)| LiveCodeCellRowResponse {
+                type_hash: hex0x(&type_hash),
+                tx_hash: hex0x(&row.tx_hash),
+                output_index: row.output_index,
+                binary: hex0x(&row.value.binary),
+            })
             .collect(),
         complete,
     })

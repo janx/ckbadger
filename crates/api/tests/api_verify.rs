@@ -1240,7 +1240,12 @@ async fn live_code_cells_export_under_a_type_reads_no_row_past_its_bound() {
     let store = test_store();
     let mut batch = StoreBatch::new(&store);
     for tx in 0..66u8 {
-        batch.put_live_code_cell(&[0x20; 32], &[tx; 32], 0, &[0xb1; 32]);
+        batch.put_live_code_cell(
+            &[0x20; 32],
+            &[tx; 32],
+            0,
+            &generic_code_cell_row(&[0xb1; 32]),
+        );
     }
     batch.commit().unwrap();
     // the 67th row of the type, a value of 31 bytes: no binary
@@ -1271,7 +1276,12 @@ async fn live_code_cells_export_under_a_type_says_when_more_rows_follow() {
     let store = test_store();
     let mut batch = StoreBatch::new(&store);
     for tx in 0..65u8 {
-        batch.put_live_code_cell(&[0x20; 32], &[tx; 32], 0, &[0xb1; 32]);
+        batch.put_live_code_cell(
+            &[0x20; 32],
+            &[tx; 32],
+            0,
+            &generic_code_cell_row(&[0xb1; 32]),
+        );
     }
     batch.commit().unwrap();
     assert_eq!(
@@ -1304,9 +1314,24 @@ async fn live_code_cells_export_under_a_type_says_when_more_rows_follow() {
 async fn live_code_cells_export_reads_the_index_under_a_type_and_from_a_key() {
     let store = test_store();
     let mut batch = StoreBatch::new(&store);
-    batch.put_live_code_cell(&[0x20; 32], &[0x01; 32], 0, &[0xb1; 32]);
-    batch.put_live_code_cell(&[0x20; 32], &[0x02; 32], 3, &[0xb2; 32]);
-    batch.put_live_code_cell(&[0x40; 32], &[0x03; 32], 1, &[0xb3; 32]);
+    batch.put_live_code_cell(
+        &[0x20; 32],
+        &[0x01; 32],
+        0,
+        &generic_code_cell_row(&[0xb1; 32]),
+    );
+    batch.put_live_code_cell(
+        &[0x20; 32],
+        &[0x02; 32],
+        3,
+        &generic_code_cell_row(&[0xb2; 32]),
+    );
+    batch.put_live_code_cell(
+        &[0x40; 32],
+        &[0x03; 32],
+        1,
+        &generic_code_cell_row(&[0xb3; 32]),
+    );
     batch.commit().unwrap();
     let app = create_router_without_warmup(test_config(store));
 

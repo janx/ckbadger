@@ -139,7 +139,7 @@ async fn test_multisig_never_signed_requires_complete_custodian_spend_evidence()
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(reference, &tx, 0, &version);
+        batch.put_live_code_cell(reference, &tx, 0, &generic_code_cell_row(&version));
         if i < 2 {
             batch.put_addr_balance(
                 &lock_hash,
@@ -282,7 +282,7 @@ async fn test_type_reference_keeps_same_binary_multiple_holders_but_flags_differ
                     timestamp_ms: 0,
                 },
             );
-            batch.put_live_code_cell(&reference, &tx, 0, &binary);
+            batch.put_live_code_cell(&reference, &tx, 0, &generic_code_cell_row(&binary));
         }
         batch.commit().unwrap();
         let app = create_router(test_config(store)).await;
@@ -443,7 +443,7 @@ fn seed_custody_reference(
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference, &tx, 0, &version);
+        batch.put_live_code_cell(&reference, &tx, 0, &generic_code_cell_row(&version));
     }
     for (i, data_hash) in non_code_data.iter().enumerate() {
         let tx = vec![0x61 + i as u8; 32];
@@ -640,7 +640,7 @@ async fn d6_secp_lock_with_all_zero_args_is_unspendable_code_custody() {
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
+    batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -783,7 +783,7 @@ async fn script_list_rows_carry_first_deployment_family_counts_and_code_hash_sea
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
+    batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -928,7 +928,7 @@ async fn test_script_family_exposes_exact_reference_classes_and_chain_history() 
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
+    batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -1628,7 +1628,7 @@ async fn test_script_code_cells_resolve_unique_type_reference() {
         &type_hash,
         &code_cell_tx_hash,
         code_cell_output_index,
-        &version_hash,
+        &generic_code_cell_row(&version_hash),
     );
     batch.commit().unwrap();
 
@@ -1722,7 +1722,7 @@ async fn test_script_lookup_and_code_cells_allow_unlabeled_resolved_type_referen
         &type_hash,
         &code_cell_tx_hash,
         code_cell_output_index,
-        &version_hash,
+        &generic_code_cell_row(&version_hash),
     );
     batch.commit().unwrap();
 
@@ -1866,7 +1866,7 @@ async fn test_code_cell_endpoints_resolve_exact_form_when_hash_type_given() {
         &type_hash,
         &code_cell_tx_hash,
         code_cell_output_index,
-        &version_hash,
+        &generic_code_cell_row(&version_hash),
     );
     batch.commit().unwrap();
 
@@ -2336,7 +2336,12 @@ async fn test_script_lookup_and_code_cells_surface_type_reference_ambiguity() {
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&reference_hash, &[0xd1; 32], 0, &version_hash_a);
+    batch.put_live_code_cell(
+        &reference_hash,
+        &[0xd1; 32],
+        0,
+        &generic_code_cell_row(&version_hash_a),
+    );
     batch.put_cell(
         &[0xd2; 32],
         0,
@@ -2365,7 +2370,12 @@ async fn test_script_lookup_and_code_cells_surface_type_reference_ambiguity() {
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&reference_hash, &[0xd2; 32], 0, &version_hash_b);
+    batch.put_live_code_cell(
+        &reference_hash,
+        &[0xd2; 32],
+        0,
+        &generic_code_cell_row(&version_hash_b),
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -2932,7 +2942,12 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&older_type_hash, &older_tx_hash, 0, &older_version_hash);
+    batch.put_live_code_cell(
+        &older_type_hash,
+        &older_tx_hash,
+        0,
+        &generic_code_cell_row(&older_version_hash),
+    );
     batch.put_cell(
         &newer_earliest_tx_hash,
         0,
@@ -2970,7 +2985,7 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         &newer_type_hash,
         &newer_earliest_tx_hash,
         0,
-        &newer_version_hash,
+        &generic_code_cell_row(&newer_version_hash),
     );
     batch.put_cell(
         &newer_tx_hash,
@@ -3000,7 +3015,12 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
             timestamp_ms: 0,
         },
     );
-    batch.put_live_code_cell(&newer_type_hash, &newer_tx_hash, 1, &newer_version_hash);
+    batch.put_live_code_cell(
+        &newer_type_hash,
+        &newer_tx_hash,
+        1,
+        &generic_code_cell_row(&newer_version_hash),
+    );
     put_canonical_script_tx(&mut batch, &older_tx_hash, older_block, 0, 3);
     put_canonical_script_tx(
         &mut batch,
@@ -4634,7 +4654,7 @@ async fn test_script_lookup_serves_queried_references_own_stats_for_shared_bytec
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(type_hash, tx_hash, 0, &version_hash);
+        batch.put_live_code_cell(type_hash, tx_hash, 0, &generic_code_cell_row(&version_hash));
     }
     batch.commit().unwrap();
 
@@ -4777,7 +4797,12 @@ async fn test_script_lookup_ambiguous_reference_reports_reference_deprecated() {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &tx_hash, 0, data_hash);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &tx_hash,
+            0,
+            &generic_code_cell_row(data_hash),
+        );
     }
     batch.commit().unwrap();
 
@@ -4929,7 +4954,12 @@ async fn test_script_lookup_serves_the_references_description() {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(type_hash, &tx_hash, 0, &version_hash);
+        batch.put_live_code_cell(
+            type_hash,
+            &tx_hash,
+            0,
+            &generic_code_cell_row(&version_hash),
+        );
     }
     batch.commit().unwrap();
 
@@ -5011,7 +5041,12 @@ async fn test_script_lookup_ambiguous_reference_serves_reference_description() {
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference_hash, &tx_hash, 0, data_hash);
+        batch.put_live_code_cell(
+            &reference_hash,
+            &tx_hash,
+            0,
+            &generic_code_cell_row(data_hash),
+        );
     }
     batch.commit().unwrap();
 
@@ -6149,7 +6184,7 @@ fn seed_generic_type_reference(
                 timestamp_ms: 0,
             },
         );
-        batch.put_live_code_cell(&reference, &tx, 0, binary);
+        batch.put_live_code_cell(&reference, &tx, 0, &generic_code_cell_row(binary));
     }
     batch.put_script_reference_info(1, &reference, &usage);
     let lock_args = vec![0x44; 20];

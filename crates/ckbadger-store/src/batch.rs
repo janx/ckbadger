@@ -1038,17 +1038,19 @@ impl<'a> StoreBatch<'a> {
     }
 
     /// Index a live code cell under its type script (`live_code_cells_by_type`,
-    /// resync fix round S3): `binary` is its data hash. Written by the live
-    /// rollup step in the creating block's scope.
+    /// resync fix round S3; Type ID included, lane "scripts list"): its
+    /// binary, whether the type script is Type ID, and its lock, in the one
+    /// encoding ([`crate::LiveCodeCellValue`]). Written by the live rollup
+    /// step in the creating block's scope.
     pub fn put_live_code_cell(
         &mut self,
         type_hash: &[u8],
         tx_hash: &[u8],
         output_index: i16,
-        binary: &[u8],
+        value: &crate::LiveCodeCellValue,
     ) {
         let key = keys::encode_live_code_cell_key(type_hash, tx_hash, output_index);
-        self.put_cf(self.store.cf_live_code_cells_by_type(), key, binary);
+        self.put_cf(self.store.cf_live_code_cells_by_type(), key, value.encode());
     }
 
     /// Drop a consumed code cell from `live_code_cells_by_type`, in the
