@@ -16283,6 +16283,129 @@ mod tests {
                 "rolled back to block 100: no code cell lives"
             );
         }
+
+        /// The live code cell rows through ONE live batch of several blocks
+        /// (lane "scripts list", round 2): the B chain (deploy, upgrade
+        /// under another lock, consume) and block 104, where a Type ID code
+        /// cell is created and consumed in one block, all written by one
+        /// batch, as live catch-up writes up to 5,000 blocks. The batch's
+        /// in-batch reads (`chain_mappings` for the current binding,
+        /// `batch_cells` for an input created earlier in the batch), a row
+        /// put in one block and deleted in the next inside one journaled
+        /// batch, and a row put and deleted in one block: at every tip the
+        /// rows of both code-cell indexes, key and value bytes, equal those
+        /// of a store synced block by block; at the last tip they equal
+        /// bulk's; rolled back into the middle of the batch, those of a store
+        /// synced to the fork point.
+        #[tokio::test]
+        async fn live_code_cell_rows_written_in_one_batch_match_block_by_block_bulk_and_rollback() {
+            let mut all = type_id_blocks();
+            let create = tx(
+                0xe4,
+                vec![input(0xe1, 2)],
+                vec![
+                    (
+                        typed_output(500_00000000, lock_with_args(0x44), type_id_script(0xa4)),
+                        "0x7f454c460201010004",
+                    ),
+                    (
+                        output(
+                            FUNDING_CAPACITY - 2 * CODE_CAPACITY - 2 * FEE - 500_00000000,
+                            lock_script(),
+                        ),
+                        "0x",
+                    ),
+                ],
+            );
+            let consume = tx(
+                0xe5,
+                vec![input(0xe4, 0)],
+                vec![(output(500_00000000 - FEE, lock_script()), "0x")],
+            );
+            all.push(block(
+                104,
+                AR,
+                vec![cellbase_tx(0xc4, 500_00000000), create, consume],
+            ));
+            async fn write_one_batch(blocks: &[BlockResponseWithCycles]) -> Arc<CkbadgerStore> {
+                let store = Arc::new(CkbadgerStore::open_test_unified_temp().unwrap());
+                store
+                    .set_secondary_epoch_reward(61_369_863_013_698)
+                    .unwrap();
+                super::live_dao_fee::seed_pre_parent_header(store.as_ref());
+                let indexer = indexer_for_live_write_test(store.clone());
+                super::live_dao_fee::write_live_blocks_with_parser_token_daily(
+                    &indexer,
+                    blocks.to_vec(),
+                )
+                .await
+                .unwrap();
+                store
+            }
+            let rows = |store: &CkbadgerStore| -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
+                let mut rows = Vec::new();
+                for (name, cf) in [
+                    (
+                        "live_code_cells_by_type",
+                        store.cf_live_code_cells_by_type(),
+                    ),
+                    ("cell_by_data_hash", store.cf_cell_by_data_hash()),
+                ] {
+                    for item in store.iterator_cf(cf, rocksdb::IteratorMode::Start) {
+                        let (key, value) = item.unwrap();
+                        rows.push((name, key.to_vec(), value.to_vec()));
+                    }
+                }
+                rows
+            };
+            for tip in 101..=104i64 {
+                let through = (tip - 99) as usize;
+                let one_batch = write_one_batch(&all[..through]).await;
+                let block_by_block = write_live(&all[..through]).await;
+                assert_eq!(
+                    rows(&one_batch),
+                    rows(&block_by_block),
+                    "one batch through block {tip} vs a block at a time"
+                );
+            }
+            let one_batch = write_one_batch(&all).await;
+            assert_eq!(
+                live_code_cell_rows(&one_batch).len(),
+                1,
+                "fixture: the generic code cell alone lives at 104 (the Type ID cell of 104 was \
+                 created and consumed in it)"
+            );
+            let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all)
+                .expect("bulk build must succeed");
+            let bulk_rows: Vec<(&'static str, Vec<u8>, Vec<u8>)> =
+                raw_live_code_cell_rows(&bulk.activity_rows)
+                    .into_iter()
+                    .map(|(key, value)| ("live_code_cells_by_type", key, value))
+                    .chain({
+                        let mut index: Vec<(Vec<u8>, Vec<u8>)> =
+                            bulk.cell_by_data_hash.into_iter().collect();
+                        index.sort();
+                        index
+                            .into_iter()
+                            .map(|(key, value)| ("cell_by_data_hash", key, value))
+                    })
+                    .collect();
+            assert_eq!(
+                rows(&one_batch),
+                bulk_rows,
+                "one batch vs bulk at block 104"
+            );
+            for fork_point in [102i64, 103] {
+                let store = write_one_batch(&all).await;
+                rollback_to(&store, fork_point);
+                let synced = write_live(&all[..(fork_point - 99) as usize]).await;
+                assert_eq!(
+                    rows(&store),
+                    rows(&synced),
+                    "one batch rolled back to block {fork_point}"
+                );
+            }
+        }
     }
     mod all_stats_dao_parity {
         use super::*;
