@@ -2244,6 +2244,43 @@ mod tests {
         }
     }
 
+    /// Lane "scripts list", round 4, 4: the deployments reader decodes each
+    /// row key through `CellIndex::DataHash.decode_row_key` (round 3, C1): a
+    /// key of any width but 74 bytes is refused, naming the key and its
+    /// width, short or long. It skipped a short key and read bytes 40..74 of
+    /// a long one.
+    #[test]
+    fn a_code_index_key_of_another_width_is_refused_by_the_deployments_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let place = crate::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        };
+        let short = [[0xa1u8; 32].as_slice(), &[0; 8], &[1, 2, 3]].concat();
+        let long = [
+            keys::encode_cell_index_key(&[0xa2; 32], 5, &[0x01; 32], 0).as_slice(),
+            &[9, 9],
+        ]
+        .concat();
+        for key in [&short, &long] {
+            store
+                .put_cf(store.cf_cell_by_data_hash(), key, &place.encode())
+                .unwrap();
+        }
+        for (binary, key) in [([0xa1u8; 32], &short), ([0xa2; 32], &long)] {
+            let refused = store
+                .list_all_cells_by_data_hash(&binary, &store)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains(&format!("{} bytes, expected 74", key.len()))
+                    && refused.contains(&bytes_to_hex(key)),
+                "{refused}"
+            );
+        }
+    }
+
     #[test]
     fn test_list_all_cells_by_data_hash_returns_live_and_consumed() {
         let dir = tempfile::tempdir().unwrap();
