@@ -246,6 +246,32 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(7));
     }
 
+    /// Lane "scripts list" (layout 9): a store stamped 8 files its code
+    /// cells in the code index with an empty value and indexes neither a Type
+    /// ID code cell nor any code cell's lock by its type. Refused before
+    /// anything is written, both layouts named.
+    #[test]
+    fn a_store_stamped_with_empty_code_index_values_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(8).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 8")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains("each code cell's place and time in the code index")
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(8));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();
