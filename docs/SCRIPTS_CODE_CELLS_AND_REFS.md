@@ -424,7 +424,7 @@ Wrong because:
 Current resolution is split into two layers:
 
 1. persisted `reference -> version -> family` state written by the indexer
-2. live code-cell-instance lookup performed at API query time
+2. code-cell lookup at API query time, from the indexer's code-cell indexes (below)
 
 Persisted script-family CFs now include:
 
@@ -442,10 +442,15 @@ That means:
 - the API reads family/version/reference state directly instead of rebuilding families from
   `ScriptInfo`
 
-Live code-cell-instance lookup still uses the existing cell indexes:
+Code-cell lookup uses the two code-cell indexes the indexer keeps (lane "scripts list"):
 
-- `cell_by_data_hash` — lists code cells for a version / data-hash reference
-- `cell_by_type` / `cell_by_type_code` — resolves current live matches for type-hash references
+- `cell_by_data_hash` — one row per code cell ever created, live or consumed, with the creating
+  transaction's index in its block and the block's time: whether a code cell carries a binary
+  (one prefix seek), a version's first deployment (the rows of its first block), and the code
+  cells listed for a version or a data-hash reference
+- `live_code_cells_by_type` — one row per live code cell with a type script, Type ID included,
+  with its binary, its lock and whether its type script is Type ID: a type-hash reference's
+  current live matches and its custody, read from these rows alone (no cell is read)
 
 So the explorer now follows this chain:
 
