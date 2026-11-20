@@ -312,7 +312,15 @@ impl ScriptOwner {
                     hex::encode(&key)
                 )
             })?;
-            let Some(owner) = live_code_cell_of(&OutPointKey::new(tx_hash, index))? else {
+            let Some(owner) =
+                live_code_cell_of(&OutPointKey::new(tx_hash, index)).map_err(|e| {
+                    anyhow!(
+                        "bulk finalize: live code cell 0x{}:{index} (code index key 0x{}): {e:#}",
+                        hex::encode(tx_hash),
+                        hex::encode(&key)
+                    )
+                })?
+            else {
                 continue;
             };
             // The live code cell's `live_code_cells_by_type` row: the same

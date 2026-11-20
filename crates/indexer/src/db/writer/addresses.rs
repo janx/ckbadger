@@ -733,22 +733,32 @@ pub(crate) struct TypeIdCodeCellChange {
     pub created: Option<ckbadger_store::CodeCellLock>,
 }
 
-/// A created cell's lock as its code cell row holds it.
+/// A created cell's lock as its code cell row holds it; an error names the
+/// cell (block, transaction, output).
 fn code_cell_lock_of(
     cell: &crate::parser::cell::ParsedCell,
     block_number: i64,
     tx_hash: &[u8],
+    output_index: usize,
 ) -> Result<ckbadger_store::CodeCellLock> {
     let code_hash: [u8; 32] = cell.lock_code_hash.as_slice().try_into().map_err(|_| {
         anyhow::anyhow!(
-            "code cell lock code hash is {} bytes: block={} tx=0x{}",
+            "code cell lock code hash is {} bytes: block={} cell=0x{}:{}",
             cell.lock_code_hash.len(),
             block_number,
-            hex::encode(tx_hash)
+            hex::encode(tx_hash),
+            output_index
         )
     })?;
     ckbadger_store::CodeCellLock::new(code_hash, cell.lock_hash_type, cell.lock_args.clone())
-        .map_err(|e| anyhow::anyhow!("{e}: block={} tx=0x{}", block_number, hex::encode(tx_hash)))
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "{e}: block={} cell=0x{}:{}",
+                block_number,
+                hex::encode(tx_hash),
+                output_index
+            )
+        })
 }
 
 /// Whether a script reference names its binary by data hash (`data` /
@@ -1456,7 +1466,7 @@ impl BatchWriter {
                                 output_index
                             )
                         })?,
-                        lock: Some(code_cell_lock_of(cell, tx.block_number, &tx.hash)?),
+                        lock: Some(code_cell_lock_of(cell, tx.block_number, &tx.hash, output_index)?),
                     });
                 }
                 if !cell
@@ -1494,7 +1504,7 @@ impl BatchWriter {
                             output_index
                         )
                     })?,
-                    created: Some(code_cell_lock_of(cell, tx.block_number, &tx.hash)?),
+                    created: Some(code_cell_lock_of(cell, tx.block_number, &tx.hash, output_index)?),
                 });
             }
         }
