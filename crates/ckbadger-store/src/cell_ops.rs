@@ -2041,6 +2041,68 @@ mod tests {
             .contains("failed to decode consumed cell meta"));
     }
 
+    /// Lane "scripts list", round 2: a version's first deployment is the
+    /// lowest (transaction index, output index) among the rows of its FIRST
+    /// block, where key order (by out point) disagrees with transaction
+    /// order, never a later block's row though its transaction index is
+    /// lower; and the read stops at the first block (a malformed value at the
+    /// head of the next block is never read), while a malformed value inside
+    /// the first block is still refused.
+    #[test]
+    fn first_code_cell_of_version_picks_the_lowest_transaction_of_the_first_block_only() {
+        let (_dir, store) = test_store();
+        let put = |version: &[u8; 32], block: i64, tx: u8, index: i16, value: &[u8]| {
+            store
+                .put_cf(
+                    store.cf_cell_by_data_hash(),
+                    &keys::encode_cell_index_key(version, block, &[tx; 32], index),
+                    value,
+                )
+                .unwrap();
+        };
+        let place = |tx_index: u32, timestamp_ms: u64| {
+            crate::CodeCellPlace {
+                tx_index,
+                timestamp_ms,
+            }
+            .encode()
+        };
+        let version = [0x6a; 32];
+        // block 5, in key order: 0x01:0 (transaction 3), 0x02:1 (transaction
+        // 1, output 1), 0x03:0 (transaction 1, output 0): the pick is 0x03:0
+        put(&version, 5, 0x01, 0, &place(3, 5_000));
+        put(&version, 5, 0x02, 1, &place(1, 5_000));
+        put(&version, 5, 0x03, 0, &place(1, 5_000));
+        // block 9 heads with a malformed value, then a lower transaction index
+        put(&version, 9, 0x00, 0, &[1, 2, 3]);
+        put(&version, 9, 0x04, 0, &place(0, 9_000));
+        assert_eq!(
+            store.first_code_cell_of_version(&version).unwrap(),
+            Some(crate::FirstCodeCell {
+                block_number: 5,
+                tx_hash: vec![0x03; 32],
+                output_index: 0,
+                place: crate::CodeCellPlace {
+                    tx_index: 1,
+                    timestamp_ms: 5_000,
+                },
+            })
+        );
+        // a malformed value inside the first block is refused, named
+        let other = [0x6b; 32];
+        put(&other, 5, 0x01, 0, &place(2, 5_000));
+        put(&other, 5, 0x02, 0, &[1, 2, 3]);
+        let refused = store
+            .first_code_cell_of_version(&other)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("cell_by_data_hash value of 3 bytes, expected 12"),
+            "{refused}"
+        );
+        assert_eq!(store.first_code_cell_of_version(&[0x6c; 32]).unwrap(), None);
+    }
+
     /// Finding 8: whether a data hash names code is the code-cell index's
     /// answer; a row of the wrong width is corruption (lane "scripts list":
     /// the row's value is its place and time, and a value of another width
