@@ -6542,6 +6542,91 @@ struct LiveCodeCellEvidence {
     tx_hash: String,
     output_index: i64,
     binary: String,
+    /// The row says its type script is the consensus Type ID script.
+    native_type_id: bool,
+    lock_code_hash: String,
+    lock_hash_type: String,
+    lock_args: String,
+}
+
+/// One code index row as `GET /verify/code-cells` exports it (lane "scripts
+/// list").
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeIndexRowEvidence {
+    data_hash: String,
+    block_number: i64,
+    tx_hash: String,
+    output_index: i64,
+    tx_index: i64,
+    timestamp_ms: i64,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CodeIndexPage {
+    rows: Vec<CodeIndexRowEvidence>,
+}
+
+/// The first code index row at or after the 32-byte key `from`, wrapping to
+/// the index's first row past its last; `None` for an empty index.
+fn sample_code_index_row(
+    ctx: &CheckContext,
+    from: &[u8],
+) -> anyhow::Result<Option<CodeIndexRowEvidence>> {
+    let first = |from: &[u8]| -> anyhow::Result<Option<CodeIndexRowEvidence>> {
+        let page: CodeIndexPage = api_get(
+            ctx,
+            &format!("verify/code-cells?from=0x{}&limit=1", hex::encode(from)),
+        )?;
+        Ok(page.rows.into_iter().next())
+    };
+    match first(from)? {
+        Some(row) => Ok(Some(row)),
+        None => first(&[0u8; 32]),
+    }
+}
+
+/// A random 32-byte key of the sample.
+fn sample_key(sampler: &mut LcgSampler) -> Vec<u8> {
+    sampler
+        .sample_range(4, u64::MAX)
+        .into_iter()
+        .flat_map(u64::to_be_bytes)
+        .collect()
+}
+
+/// The hash of the type script the node holds `tx_hash:index` live under,
+/// if it holds it live, with a type script, and its data is code.
+fn node_live_code_cell_type(
+    ctx: &CheckContext,
+    rpc_url: &str,
+    tx_hash: &str,
+    index: i64,
+) -> anyhow::Result<Option<String>> {
+    let cell = rpc_call(
+        ctx,
+        rpc_url,
+        "get_live_cell",
+        vec![
+            serde_json::json!({"tx_hash": tx_hash, "index": format!("0x{index:x}")}),
+            serde_json::Value::Bool(true),
+        ],
+    )?;
+    let Some(cell) = cell else {
+        return Ok(None);
+    };
+    if cell["status"] != "live" {
+        return Ok(None);
+    }
+    let Some(script) = node_type_script(&cell["cell"]["output"])? else {
+        return Ok(None);
+    };
+    let data = node_hex(&cell["cell"]["data"]["content"], "cell data")?;
+    if !ckbadger_store::keys::is_code_cell(&data) {
+        return Ok(None);
+    }
+    let hash = crate::parser::script::ScriptParser::compute_script_hash(&script);
+    Ok(Some(format!("0x{}", hex::encode(hash))))
 }
 
 impl LiveCodeCellEvidence {
@@ -6607,11 +6692,33 @@ fn live_code_cell_row_at_node(
         &serde_json::Value::String(script.code_hash.clone()),
         "code hash",
     )?;
-    if ckbadger_store::keys::is_type_id_script(
+    // Lane "scripts list": a Type ID code cell has its row too, flagged.
+    let native_type_id = ckbadger_store::keys::is_type_id_script(
         &code_hash,
         crate::parser::script::ScriptParser::hash_type_to_i16(&script.hash_type),
-    ) {
-        return Ok(Err("the cell's type script is Type ID".to_string()));
+    );
+    if native_type_id != row.native_type_id {
+        return Ok(Err(format!(
+            "the row's Type ID flag is {}, and the node's type script is {}Type ID",
+            row.native_type_id,
+            if native_type_id { "" } else { "not " }
+        )));
+    }
+    let lock: crate::rpc::Script = serde_json::from_value(cell["cell"]["output"]["lock"].clone())
+        .map_err(|e| anyhow::anyhow!("the node's cell lock: {e}"))?;
+    if !(lock.code_hash.eq_ignore_ascii_case(&row.lock_code_hash)
+        && lock.hash_type == row.lock_hash_type
+        && lock.args.eq_ignore_ascii_case(&row.lock_args))
+    {
+        return Ok(Err(format!(
+            "the node's cell is locked by {} {} {}, the row says {} {} {}",
+            lock.code_hash,
+            lock.hash_type,
+            lock.args,
+            row.lock_code_hash,
+            row.lock_hash_type,
+            row.lock_args
+        )));
     }
     let data = node_hex(&cell["cell"]["data"]["content"], "cell data")?;
     let data_hash = crate::parser::script::ScriptParser::compute_data_hash(&data);
@@ -6693,8 +6800,9 @@ impl Check for LiveCodeCellsIndexMatchesChain {
     }
     fn description(&self) -> &'static str {
         "live_code_cells_by_type holds a row for exactly the live code cells under each sampled \
-         type script, by the node (each sampled row live, under its type, its binary, code; each \
-         sampled type's code cells all filed)"
+         type script, Type ID included, by the node (each sampled row live, under its type, Type \
+         ID as flagged, its lock, its binary, code; each sampled type's code cells all filed; each \
+         sampled code index cell the node holds live under a type filed)"
     }
     fn tier(&self) -> CheckTier {
         CheckTier::Sampling
@@ -6753,14 +6861,21 @@ impl Check for LiveCodeCellsIndexMatchesChain {
             };
             match row {
                 Some(row) if !sampled.contains(&row) => sampled.push(row),
-                Some(_) => {}
-                None => {
-                    return Ok(CheckResult::pass_with_detail(
-                        0,
-                        "live_code_cells_by_type holds no row: no generic type reference has \
-                         live code on this network"
-                            .to_string(),
-                    ))
+                // a repeat, or an index with no row: the code index sample
+                // below still looks for missing rows
+                _ => {}
+            }
+        }
+        // The code index sampled the same way (lane "scripts list"): every
+        // code cell ever created, so a live code cell whose type has no row
+        // at all (a Type ID reference's one cell) is reached too.
+        let mut code_sampler = LcgSampler::new(ctx.seed.wrapping_add(4343));
+        let mut code_sampled: Vec<CodeIndexRowEvidence> = Vec::new();
+        for _ in 0..samples {
+            let key = sample_key(&mut code_sampler);
+            if let Some(row) = sample_code_index_row(ctx, &key)? {
+                if !code_sampled.contains(&row) {
+                    code_sampled.push(row);
                 }
             }
         }
@@ -6825,6 +6940,37 @@ impl Check for LiveCodeCellsIndexMatchesChain {
             }
             types_compared += 1;
         }
+        // Each sampled code cell the node holds live under a type script
+        // must have its row under that type.
+        let mut code_cells_held = 0usize;
+        for row in &code_sampled {
+            checked += 1;
+            let Some(type_hash) =
+                node_live_code_cell_type(ctx, rpc_url, &row.tx_hash, row.output_index)?
+            else {
+                continue;
+            };
+            code_cells_held += 1;
+            let filed = rows_under(&type_hash)?;
+            if !filed.complete {
+                not_compared.push(format!(
+                    "{}:{} under {type_hash} (its type has more rows than one answer holds)",
+                    row.tx_hash, row.output_index
+                ));
+                continue;
+            }
+            let tx = row.tx_hash.to_ascii_lowercase();
+            if !filed
+                .rows
+                .iter()
+                .any(|filed| filed.names(&tx, row.output_index))
+                && !missing
+                    .iter()
+                    .any(|(t, x, i)| t == &type_hash && x == &tx && *i == row.output_index)
+            {
+                missing.push((type_hash, tx, row.output_index));
+            }
+        }
 
         // The second read, once the indexer has caught up with the node: a
         // stale row still filed, a missing cell still not filed and still
@@ -6884,9 +7030,12 @@ impl Check for LiveCodeCellsIndexMatchesChain {
             return Ok(CheckResult::fail(checked, findings));
         }
         let mut detail = format!(
-            "{} sampled rows held to the node; the code cells of {} type(s) compared both ways",
+            "{} sampled rows held to the node; the code cells of {} type(s) compared both ways; \
+             {} sampled code index cell(s), {} live under a type, each filed",
             sampled.len(),
-            types_compared
+            types_compared,
+            code_sampled.len(),
+            code_cells_held
         );
         if !not_compared.is_empty() {
             detail.push_str(&format!("; not compared: {}", not_compared.join(", ")));
@@ -6895,18 +7044,111 @@ impl Check for LiveCodeCellsIndexMatchesChain {
     }
 }
 
-/// S44 (lane "scripts list"): each code index row states the creating
-/// transaction's index and the block's time the chain states, and the cell
-/// under it carries the key's binary. Nothing holds the code index's values
-/// to the chain yet.
+/// S44 (lane "scripts list"): the code index's values against the node. Each
+/// `cell_by_data_hash` row states the creating transaction's index in its
+/// block and the block's timestamp (`CodeCellPlace`), from which the script
+/// list, a family page and the `/hardforks` marker read a version's first
+/// deployment, and no longer read the transaction or the header. Each sampled
+/// row is held to its block as the node states it (`get_block_by_number`):
+/// the header's timestamp is the row's, the row's transaction is in the block
+/// at the row's index, and its output under the row carries data that hashes
+/// to the key's binary and is code (the checks the list made on every request
+/// until this lane).
+///
+/// The index holds one row per code cell ever created, live or consumed (a
+/// few thousand on mainnet by the lead's count; every row is one block read
+/// at the node), so the rows are sampled, as S43 samples its index: from
+/// `--sample-count` random keys (at most 32), each the first row at or after
+/// its key (`GET /verify/code-cells?from=`), wrapping to the first row past
+/// the last. A random key reaches a binary by the gap before it, so a binary
+/// many cells carry weighs as one. A finding stands only if the row still
+/// holds at a second read taken once the indexer has caught up with the node
+/// (a block the indexer had and the node has since replaced).
 pub struct CodeIndexValuesMatchChain;
+
+const CODE_INDEX_SAMPLE_MAX: usize = 32;
+
+/// Why the node's block says `row` is not what the code index states, if it
+/// does: each fault a reason.
+fn code_index_row_at_node(
+    ctx: &CheckContext,
+    rpc_url: &str,
+    row: &CodeIndexRowEvidence,
+) -> anyhow::Result<Vec<String>> {
+    let block_number = u64::try_from(row.block_number)
+        .map_err(|_| anyhow::anyhow!("code index row at block {}", row.block_number))?;
+    let Some(block) = rpc_get_block(ctx, rpc_url, block_number)? else {
+        return Ok(vec![format!("the node has no block {}", row.block_number)]);
+    };
+    let mut reasons = Vec::new();
+    let timestamp = block["header"]["timestamp"]
+        .as_str()
+        .and_then(|hex| i64::from_str_radix(hex.trim_start_matches("0x"), 16).ok())
+        .ok_or_else(|| anyhow::anyhow!("node block {} has no timestamp", row.block_number))?;
+    if timestamp != row.timestamp_ms {
+        reasons.push(format!(
+            "block {} is stamped {timestamp} ms, the row's timestamp is {} ms",
+            row.block_number, row.timestamp_ms
+        ));
+    }
+    let txs = block["transactions"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("node block {} has no transactions", row.block_number))?;
+    let Some(position) = txs.iter().position(|tx| {
+        tx["hash"]
+            .as_str()
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(&row.tx_hash))
+    }) else {
+        reasons.push(format!(
+            "block {} holds no transaction {}",
+            row.block_number, row.tx_hash
+        ));
+        return Ok(reasons);
+    };
+    if position as i64 != row.tx_index {
+        reasons.push(format!(
+            "the transaction is at index {position} of block {}; the row states transaction \
+             index {}",
+            row.block_number, row.tx_index
+        ));
+    }
+    let Some(data) = usize::try_from(row.output_index)
+        .ok()
+        .and_then(|index| txs[position]["outputs_data"].get(index))
+    else {
+        reasons.push(format!(
+            "the transaction has no output {}",
+            row.output_index
+        ));
+        return Ok(reasons);
+    };
+    let data = node_hex(data, "output data")?;
+    let data_hash = crate::parser::script::ScriptParser::compute_data_hash(&data);
+    if !row
+        .data_hash
+        .eq_ignore_ascii_case(&format!("0x{}", hex::encode(data_hash)))
+    {
+        reasons.push(format!(
+            "the cell's data hashes to 0x{}, the row's binary is {}",
+            hex::encode(data_hash),
+            row.data_hash
+        ));
+    } else if !ckbadger_store::keys::is_code_cell(&data) {
+        reasons.push(format!(
+            "the cell's data ({} bytes) is not code",
+            data.len()
+        ));
+    }
+    Ok(reasons)
+}
 
 impl Check for CodeIndexValuesMatchChain {
     fn name(&self) -> &'static str {
         "code_index_values_match_chain"
     }
     fn description(&self) -> &'static str {
-        "cell_by_data_hash rows state the place and time the chain states"
+        "cell_by_data_hash rows state the creating transaction's index and the block's time the \
+         node states, over a cell that carries the row's binary (sampled)"
     }
     fn tier(&self) -> CheckTier {
         CheckTier::Sampling
@@ -6914,17 +7156,84 @@ impl Check for CodeIndexValuesMatchChain {
     fn requires_rpc(&self) -> bool {
         true
     }
+    /// The rows are sampled by `--sample-count` random keys.
     fn requires_sampling(&self) -> bool {
         true
     }
-    fn run(
-        &self,
-        _ctx: &CheckContext,
-        _progress: &ProgressReporter,
-    ) -> anyhow::Result<CheckResult> {
+    fn estimated_total(&self, ctx: &CheckContext) -> Option<u64> {
+        Some(ctx.sample_count.min(CODE_INDEX_SAMPLE_MAX) as u64)
+    }
+    fn run(&self, ctx: &CheckContext, progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
+        let rpc_url = ctx
+            .rpc_url
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("code_index_values_match_chain needs --rpc-url"))?;
+        let samples = ctx.sample_count.min(CODE_INDEX_SAMPLE_MAX);
+        if samples == 0 {
+            anyhow::bail!(
+                "code_index_values_match_chain was run with --sample-count 0: an empty sample \
+                 verifies nothing"
+            );
+        }
+        let mut sampler = LcgSampler::new(ctx.seed.wrapping_add(44));
+        let mut sampled: Vec<CodeIndexRowEvidence> = Vec::new();
+        for _ in 0..samples {
+            let key = sample_key(&mut sampler);
+            match sample_code_index_row(ctx, &key)? {
+                Some(row) if !sampled.contains(&row) => sampled.push(row),
+                Some(_) => {}
+                None => {
+                    return Ok(CheckResult::pass_with_detail(
+                        0,
+                        "cell_by_data_hash holds no row: no code cell on this network".to_string(),
+                    ))
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        for row in &sampled {
+            progress.inc(1);
+            let reasons = code_index_row_at_node(ctx, rpc_url, row)?;
+            if !reasons.is_empty() {
+                candidates.push((row, reasons));
+            }
+        }
+        // The second read, once the indexer has caught up with the node.
+        let mut findings = Vec::new();
+        if !candidates.is_empty() {
+            wait_for_indexer_at_node_tip(ctx, rpc_url)?;
+        }
+        for (row, reasons) in candidates {
+            let data_hash = hex::decode(row.data_hash.trim_start_matches("0x"))
+                .map_err(|e| anyhow::anyhow!("code index row binary {}: {e}", row.data_hash))?;
+            let page: CodeIndexPage = api_get(
+                ctx,
+                &format!(
+                    "verify/code-cells?from=0x{}&limit=64",
+                    hex::encode(data_hash)
+                ),
+            )?;
+            if !page.rows.contains(row) {
+                continue;
+            }
+            findings.push(Finding {
+                entity: format!(
+                    "cell_by_data_hash {} block {} {}:{}",
+                    row.data_hash, row.block_number, row.tx_hash, row.output_index
+                ),
+                details: reasons,
+            });
+        }
+        let checked = sampled.len() as u64;
+        if !findings.is_empty() {
+            return Ok(CheckResult::fail(checked, findings));
+        }
         Ok(CheckResult::pass_with_detail(
-            0,
-            "the code index's values are not held to the chain".to_string(),
+            checked,
+            format!(
+                "{} sampled code index rows held to their blocks at the node",
+                sampled.len()
+            ),
         ))
     }
 }
@@ -9121,6 +9430,7 @@ pub fn api_checks() -> Vec<Box<dyn Check>> {
         Box::new(BitCellAccountIndexConsistency),
         Box::new(ScriptReferenceLiveCellsConsistency),
         Box::new(LiveCodeCellsIndexMatchesChain),
+        Box::new(CodeIndexValuesMatchChain),
     ]
 }
 
@@ -9319,14 +9629,15 @@ mod tests {
     #[test]
     fn test_api_checks_registered() {
         let checks = api_checks();
-        // 10 fast + 41 sampling: F9 script_names_by_pair and F10
+        // 10 fast + 42 sampling: F9 script_names_by_pair and F10
         // store_layout_matches_build (lane rd/api-lock-names), S39
         // daily_activity_kinds_partition_transactions, S40
         // participant_sent_matches_input_locks (resync/int), S41
         // script_reference_live_cells_consistency (lane rd/api-lock-names) and
         // S42 activity_recognized_types_match_cells (resync/type-codes, C7);
-        // S43 live_code_cells_index_matches_chain (resync fix round 2, E).
-        assert_eq!(checks.len(), 51);
+        // S43 live_code_cells_index_matches_chain (resync fix round 2, E);
+        // S44 code_index_values_match_chain (lane "scripts list").
+        assert_eq!(checks.len(), 52);
         // Verify names are unique
         let names: Vec<&str> = checks.iter().map(|c| c.name()).collect();
         let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
@@ -9446,8 +9757,8 @@ mod tests {
             .filter(|c| c.tier() == CheckTier::Sampling)
             .count();
         assert_eq!(fast_count, 10);
-        // 41 here; with the entity-history and DAO-cell checks, the 43 of S1-S43.
-        assert_eq!(sampling_count, 41);
+        // 42 here; with the entity-history and DAO-cell checks, the 44 of S1-S44.
+        assert_eq!(sampling_count, 42);
     }
 
     #[test]
@@ -10155,13 +10466,13 @@ mod tests {
                 "the node's cell is under type",
             ),
             (
-                "under Type ID",
+                "under Type ID, flagged not Type ID",
                 live_code_row_of(&script_hash_hex(&type_id), 0xa6, 0, LIVE_CODE),
                 Some(NodeCell {
                     script: type_id.clone(),
                     ..node_cell(0xa6, 0, LIVE_CODE)
                 }),
-                "the cell's type script is Type ID",
+                "the row's Type ID flag is false, and the node's type script is Type ID",
             ),
             (
                 "another binary",
@@ -10182,6 +10493,10 @@ mod tests {
         for (case, row, cell, reason) in cases {
             let mut responder = LiveCodeCellsResponder::new(vec![row.clone()]);
             responder.node.extend(cell);
+            // the stale-row conditions alone: the code index sample, which
+            // finds the type's other live code cells missing here, is held
+            // by its own tests
+            responder.code_index.clear();
             let result = run_live_code_cells_responder(responder);
             assert_eq!(result.findings.len(), 1, "{case}: {:?}", result.findings);
             let finding = &result.findings[0];

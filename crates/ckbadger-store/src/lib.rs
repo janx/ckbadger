@@ -81,7 +81,7 @@ pub use block_overlay::{
 };
 pub use cell_ops::{DataHashIndexPage, DataHashIndexRow};
 pub use code_cells::{
-    CodeCellLock, CodeCellPlace, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue,
+    CodeCellLock, CodeCellPlace, CodeIndexRow, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue,
     CODE_CELL_PLACE_SIZE, LIVE_CODE_CELL_VALUE_FIXED_SIZE,
 };
 pub use dao_ops::{dao_compensation_for_entry_at, dao_frozen_request_compensation};

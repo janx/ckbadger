@@ -11,7 +11,9 @@ use crate::types::{
 
 use crate::bytes_to_hex;
 
-use crate::code_cells::{CodeCellPlace, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue};
+use crate::code_cells::{
+    CodeCellPlace, CodeIndexRow, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue,
+};
 use crate::types::{LockScriptEntry, TokenCellStats};
 
 /// One stored `cell_by_data_hash` row and the cell it names.
@@ -828,6 +830,37 @@ impl CkbadgerStore {
             }
             None => Ok(false),
         }
+    }
+
+    /// Up to `limit` rows of the code index (`cell_by_data_hash`) from the
+    /// first key at or after `from`, in key order, each with its place: the
+    /// verifier's sample (`/verify/code-cells`, lane "scripts list"). A
+    /// malformed row is an error naming it.
+    pub fn list_code_index_rows_from(
+        &self,
+        from: &[u8],
+        limit: usize,
+    ) -> anyhow::Result<Vec<CodeIndexRow>> {
+        let mut rows = Vec::new();
+        for item in self.iterator_cf(
+            self.cf_cell_by_data_hash(),
+            rocksdb::IteratorMode::From(from, rocksdb::Direction::Forward),
+        ) {
+            if rows.len() == limit {
+                break;
+            }
+            let (key, value) =
+                item.map_err(|e| anyhow::anyhow!("failed to scan cell_by_data_hash: {e}"))?;
+            let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            rows.push(CodeIndexRow {
+                binary: key[..32].try_into().expect("a 74-byte key holds a binary"),
+                block_number,
+                tx_hash,
+                output_index,
+                place: CodeCellPlace::decode(&key, &value)?,
+            });
+        }
+        Ok(rows)
     }
 
     /// The first code cell that carried `data_hash` (live or consumed): the

@@ -185,6 +185,17 @@ pub struct FirstCodeCell {
     pub place: CodeCellPlace,
 }
 
+/// One `cell_by_data_hash` row read back whole: its key's binary, block and
+/// out point, and its value's place (the verify export's row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeIndexRow {
+    pub binary: [u8; 32],
+    pub block_number: i64,
+    pub tx_hash: Vec<u8>,
+    pub output_index: i16,
+    pub place: CodeCellPlace,
+}
+
 /// One `live_code_cells_by_type` row read back under its type hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveCodeCellRow {

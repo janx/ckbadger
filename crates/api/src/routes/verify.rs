@@ -64,6 +64,88 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/verify/entity-statistics", post(export_entity_statistics))
         .route("/verify/data-hash-rows", get(export_data_hash_rows))
         .route("/verify/live-code-cells", get(export_live_code_cells))
+        .route("/verify/code-cells", get(export_code_cells))
+}
+
+/// Rows per `/verify/code-cells` answer.
+const MAX_CODE_CELL_ROWS: usize = 64;
+
+#[derive(Debug, Deserialize)]
+pub struct CodeCellsQuery {
+    /// The rows from the first key at or after this one (a 32-byte binary,
+    /// any value: the verifier's random start). Required.
+    pub from: Option<String>,
+    /// Rows to return; defaults to (and may not exceed) [`MAX_CODE_CELL_ROWS`].
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeCellsResponse {
+    pub rows: Vec<CodeCellRowResponse>,
+    /// No further row exists after the last one.
+    pub complete: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeCellRowResponse {
+    /// The key's binary (the cell's data hash).
+    pub data_hash: String,
+    pub block_number: i64,
+    pub tx_hash: String,
+    pub output_index: i16,
+    /// The value: the creating transaction's index in its block.
+    pub tx_index: u32,
+    /// The value: the block's timestamp (ms).
+    pub timestamp_ms: u64,
+}
+
+/// `GET /api/v1/verify/code-cells?from=0x…` — the stored `cell_by_data_hash`
+/// rows (the code index, lane "scripts list") from a key on, each with its
+/// place and time: raw and bounded (one row past `limit` read), from the
+/// request's one read pin. The verifier holds each sampled row to the node
+/// (`code_index_values_match_chain`, S44) and samples the live code cells it
+/// names (`live_code_cells_index_matches_chain`, S43).
+async fn export_code_cells(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<CodeCellsQuery>,
+) -> ApiResult<CodeCellsResponse> {
+    let limit = query.limit.unwrap_or(MAX_CODE_CELL_ROWS);
+    if limit == 0 || limit > MAX_CODE_CELL_ROWS {
+        return Err(ApiError::bad_request(format!(
+            "limit must be between 1 and {MAX_CODE_CELL_ROWS}, got {limit}"
+        )));
+    }
+    let from = query
+        .from
+        .as_deref()
+        .ok_or_else(|| ApiError::bad_request("give from, a 32-byte key"))?;
+    let start = parse_hash32(from, "from")?;
+    let store = state.store.clone();
+    let (rows, complete) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let mut rows = store.list_code_index_rows_from(&start, limit + 1)?;
+        let complete = rows.len() <= limit;
+        rows.truncate(limit);
+        Ok((rows, complete))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("code cells export task failed: {e}")))?
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    ok(CodeCellsResponse {
+        rows: rows
+            .into_iter()
+            .map(|row| CodeCellRowResponse {
+                data_hash: hex0x(&row.binary),
+                block_number: row.block_number,
+                tx_hash: hex0x(&row.tx_hash),
+                output_index: row.output_index,
+                tx_index: row.place.tx_index,
+                timestamp_ms: row.place.timestamp_ms,
+            })
+            .collect(),
+        complete,
+    })
 }
 
 /// Rows per `/verify/live-code-cells` answer.
@@ -98,6 +180,12 @@ pub struct LiveCodeCellRowResponse {
     pub output_index: i16,
     /// The cell's data hash, as the row stores it.
     pub binary: String,
+    /// The type script is the consensus Type ID script (lane "scripts list").
+    pub native_type_id: bool,
+    /// The cell's lock, as the row stores it.
+    pub lock_code_hash: String,
+    pub lock_hash_type: String,
+    pub lock_args: String,
 }
 
 /// `GET /api/v1/verify/live-code-cells?type_hash=0x…` or `?from=0x…` — the
@@ -153,13 +241,28 @@ async fn export_live_code_cells(
     ok(LiveCodeCellsResponse {
         rows: rows
             .into_iter()
-            .map(|(type_hash, row)| LiveCodeCellRowResponse {
-                type_hash: hex0x(&type_hash),
-                tx_hash: hex0x(&row.tx_hash),
-                output_index: row.output_index,
-                binary: hex0x(&row.value.binary),
+            .map(|(type_hash, row)| {
+                Ok(LiveCodeCellRowResponse {
+                    type_hash: hex0x(&type_hash),
+                    tx_hash: hex0x(&row.tx_hash),
+                    output_index: row.output_index,
+                    binary: hex0x(&row.value.binary),
+                    native_type_id: row.value.native_type_id,
+                    lock_code_hash: hex0x(&row.value.lock.code_hash),
+                    lock_hash_type: crate::utils::hash_type_to_string(row.value.lock.hash_type)
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "live code cell row 0x{}:{} has lock hash type {}",
+                                hex::encode(&row.tx_hash),
+                                row.output_index,
+                                row.value.lock.hash_type
+                            ))
+                        })?
+                        .to_string(),
+                    lock_args: hex0x(&row.value.lock.args),
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, ApiRouteError>>()?,
         complete,
     })
 }
