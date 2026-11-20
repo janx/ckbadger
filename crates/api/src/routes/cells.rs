@@ -2538,7 +2538,7 @@ fn eligible_reference_cells(
 ) -> (Vec<CellSpendCandidate>, Vec<CellSpendCandidate>) {
     let mut live = Vec::new();
     let mut historical = Vec::new();
-    for (tx_hash, output_index, cell, is_live) in entries {
+    for (tx_hash, output_index, cell, is_live, _) in entries {
         if hash_type == 1
             && !cell
                 .type_script_hash()
@@ -5219,10 +5219,14 @@ mod tests {
             .type_script_hash()
             .unwrap()
             .to_vec();
+        let place = ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        };
         let entries = vec![
-            (vec![1; 32], 0, typed(other_args), true),
-            (vec![2; 32], 0, typed(wanted_args.clone()), false),
-            (vec![3; 32], 0, typed(wanted_args), true),
+            (vec![1; 32], 0, typed(other_args), true, place),
+            (vec![2; 32], 0, typed(wanted_args.clone()), false, place),
+            (vec![3; 32], 0, typed(wanted_args), true, place),
         ];
         let (live, historical) = eligible_reference_cells(1, &wanted, &version, entries);
         assert_eq!(live.len(), 1);

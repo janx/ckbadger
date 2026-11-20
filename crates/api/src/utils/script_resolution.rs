@@ -76,7 +76,16 @@ pub struct TypeReferenceLive {
     pub matches: Vec<TypeReferenceLiveMatch>,
 }
 
-pub type VersionCodeCell = (Vec<u8>, i16, PositionedCellInfo, bool);
+/// A version's code cell: its out point, its cell, whether it is live, and
+/// its code index row's place and time (the one source of its creating
+/// transaction's index and block time, lane "scripts list", round 2).
+pub type VersionCodeCell = (
+    Vec<u8>,
+    i16,
+    PositionedCellInfo,
+    bool,
+    ckbadger_store::CodeCellPlace,
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentScriptVersion {

@@ -969,14 +969,16 @@ impl CkbadgerStore {
     /// List all cells (live and consumed) matching a data hash.
     ///
     /// Returns cells sorted by creation block (ascending, matching index key order).
-    /// Each result includes a `bool` indicating whether the cell is live (`true`) or consumed (`false`).
+    /// Each result includes a `bool` indicating whether the cell is live (`true`) or consumed (`false`),
+    /// and the code cell's place and time, its row's value (lane "scripts list", round 2: the one
+    /// source of a code cell's creating transaction index and block time in the API).
     /// Used by the code-cells endpoint to show all deployment cells for a script.
     #[allow(clippy::type_complexity)]
     pub fn list_all_cells_by_data_hash(
         &self,
         data_hash: &[u8],
         cells_store: &CkbadgerStore,
-    ) -> anyhow::Result<Vec<(Vec<u8>, i16, PositionedCellInfo, bool)>> {
+    ) -> anyhow::Result<Vec<(Vec<u8>, i16, PositionedCellInfo, bool, CodeCellPlace)>> {
         let mut results = Vec::new();
 
         let iter = self.iterator_cf(
@@ -985,7 +987,7 @@ impl CkbadgerStore {
         );
 
         for item in iter {
-            let (key, _) = item.map_err(|e| {
+            let (key, value) = item.map_err(|e| {
                 anyhow::anyhow!(
                     "failed to iterate cell index in list_all_cells_by_data_hash: {}",
                     e
@@ -996,12 +998,13 @@ impl CkbadgerStore {
             }
             if key.len() >= 74 {
                 let (tx_hash, output_index) = keys::decode_outpoint(&key[40..74]);
+                let place = CodeCellPlace::decode(&key, &value)?;
                 if let Some(cell) = self.get_cell(&tx_hash, output_index, cells_store)? {
-                    results.push((tx_hash, output_index, cell, true));
+                    results.push((tx_hash, output_index, cell, true, place));
                 } else if let Some(cell) =
                     self.get_consumed_cell(&tx_hash, output_index, cells_store)?
                 {
-                    results.push((tx_hash, output_index, cell, false));
+                    results.push((tx_hash, output_index, cell, false, place));
                 }
             }
         }

@@ -440,6 +440,10 @@ pub struct ScriptVersionDeploymentResponse {
     /// position). Not served.
     #[serde(skip)]
     pub consumed_tx_index: Option<i32>,
+    /// The creating transaction's index in `created_at_block`, from the code
+    /// cell's code index row (lane "scripts list", round 2). Not served.
+    #[serde(skip)]
+    pub created_tx_index: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

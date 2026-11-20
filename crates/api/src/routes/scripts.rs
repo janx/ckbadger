@@ -1500,7 +1500,7 @@ fn consumed_code_cells(
 ) -> Result<Vec<Option<ckbadger_store::ConsumedCellInfo>>, ApiRouteError> {
     code_cells
         .iter()
-        .map(|(tx_hash, output_index, _, is_live)| {
+        .map(|(tx_hash, output_index, _, is_live, _)| {
             if *is_live {
                 return Ok(None);
             }
@@ -1537,7 +1537,7 @@ fn script_version_deployments(
         .zip(&cells.consumed)
         .zip(&cells.consumers)
         .map(
-            |(((tx_hash, output_index, cell, is_live), consumed), consumer)| {
+            |(((tx_hash, output_index, cell, is_live, place), consumed), consumer)| {
                 let type_script_hash = cell.type_script_hash();
                 let hash_type = if type_script_hash.is_some() {
                     "type".to_string()
@@ -1565,13 +1565,27 @@ fn script_version_deployments(
                     data_reference_hash: format!("0x{}", hex::encode(version_hash)),
                     code_cell_tx_hash: format!("0x{}", hex::encode(tx_hash)),
                     code_cell_output_index: i32::from(*output_index),
-                    deployed_at: code_cell_timestamp(state, version_hash, cell.created_at_block)?,
+                    // the code cell's creation time: its code index row's
+                    deployed_at: i64::try_from(place.timestamp_ms).map_err(|_| {
+                        ApiError::internal(format!(
+                            "code cell 0x{}:{output_index} block time {} exceeds i64",
+                            hex::encode(tx_hash),
+                            place.timestamp_ms
+                        ))
+                    })?,
                     created_at_block: cell.created_at_block,
                     status: if *is_live { "live" } else { "consumed" }.to_string(),
                     consumed_at_block: consumed.as_ref().map(|c| c.consumed_at_block),
                     consumed_by_tx: consumer.map(|hash| format!("0x{}", hex::encode(hash))),
                     custody,
                     consumed_tx_index: consumed.as_ref().map(|c| c.consumer_position().1),
+                    created_tx_index: i32::try_from(place.tx_index).map_err(|_| {
+                        ApiError::internal(format!(
+                            "code cell 0x{}:{output_index} transaction index {} exceeds i32",
+                            hex::encode(tx_hash),
+                            place.tx_index
+                        ))
+                    })?,
                 })
             },
         )
@@ -1980,7 +1994,7 @@ fn script_version_to_detail_response(
         .map(|deployment| (deployment.block_number, deployment.tx_index));
     let code_cells_live_count = code_cells
         .iter()
-        .filter(|(_, _, _, is_live)| *is_live)
+        .filter(|(_, _, _, is_live, _)| *is_live)
         .count() as i64;
     let code_cells_total = code_cells.len() as i64;
     let deployments = script_version_deployments(state, version_hash, &cells)?;
@@ -2017,43 +2031,6 @@ fn script_version_to_detail_response(
         deployments,
         references: observed_references,
     })
-}
-
-fn required_script_tx_index(
-    state: &AppState,
-    tx_hash: &str,
-    expected_block: i64,
-    event: &str,
-    output_index: Option<i32>,
-) -> Result<i32, ApiRouteError> {
-    let bytes = hex::decode(tx_hash.trim_start_matches("0x")).map_err(|e| {
-        ApiError::internal(format!(
-            "{event} transaction {tx_hash} has invalid hash: {e}"
-        ))
-    })?;
-    let (block, index, tx) = state
-        .store
-        .get_tx_by_hash(&bytes)
-        .map_err(|e| ApiError::internal(format!("{event} transaction {tx_hash}: {e}")))?
-        .ok_or_else(|| {
-            ApiError::internal(format!(
-                "{event} transaction {tx_hash} at block {expected_block} lacks canonical tx location"
-            ))
-        })?;
-    if block != expected_block {
-        return Err(ApiError::internal(format!(
-            "{event} transaction {tx_hash} location block {block} differs from code cell block {expected_block}"
-        )));
-    }
-    if let Some(output_index) = output_index {
-        if output_index < 0 || output_index >= i32::from(tx.outputs_count) {
-            return Err(ApiError::internal(format!(
-                "{event} transaction {tx_hash} output {output_index} is outside canonical output count {}",
-                tx.outputs_count
-            )));
-        }
-    }
-    Ok(index)
 }
 
 fn script_history(
@@ -2119,13 +2096,8 @@ fn script_history(
             }
             for (reference_hash, hash_type) in references {
                 let (chain_time_ms, indexed_day) = calendar(state, deployment.created_at_block)?;
-                let tx_index = required_script_tx_index(
-                    state,
-                    &deployment.code_cell_tx_hash,
-                    deployment.created_at_block,
-                    "code cell creation",
-                    Some(deployment.code_cell_output_index),
-                )?;
+                // the creating transaction's index: the code index row's
+                let tx_index = deployment.created_tx_index;
                 history.push(ScriptHistoryMarkerResponse {
                     reference_hash: reference_hash.clone(),
                     hash_type: hash_type.clone(),
@@ -2380,7 +2352,7 @@ fn build_lookup_info(
     let reference_hash = pair.reference_hash.as_slice();
     let mut code_cells: Vec<VersionCodeCell> = code_cells
         .into_iter()
-        .filter(|(_, _, cell, _)| {
+        .filter(|(_, _, cell, _, _)| {
             reference_hash == version_hash
                 || cell
                     .type_script_hash()
@@ -2416,15 +2388,16 @@ fn build_lookup_info(
         deployment_type_hash: deployment_type_hash.map(|h| format!("0x{}", hex::encode(h))),
         deployment_data_hash: deployment_data_hash.map(|h| format!("0x{}", hex::encode(h))),
         code_cell_tx_hash: code_cell
-            .map(|(tx_hash, _, _, _)| format!("0x{}", hex::encode(tx_hash))),
-        code_cell_output_index: code_cell.map(|(_, output_index, _, _)| i32::from(*output_index)),
+            .map(|(tx_hash, _, _, _, _)| format!("0x{}", hex::encode(tx_hash))),
+        code_cell_output_index: code_cell
+            .map(|(_, output_index, _, _, _)| i32::from(*output_index)),
         cells_count,
         live_cells_count,
         owned_capacity_sum: owned_capacity_sum.to_string(),
         owned_knowledge_sum: owned_knowledge.to_string(),
         code_cells_live_count: code_cells
             .iter()
-            .filter(|(_, _, _, is_live)| *is_live)
+            .filter(|(_, _, _, is_live, _)| *is_live)
             .count() as i64,
         code_cells_total: code_cells.len() as i64,
         resolution_state: "resolved".to_string(),
@@ -2661,10 +2634,10 @@ async fn get_code_cell(
             sort_code_cells(&mut code_cells);
             let tx_hash = code_cells
                 .first()
-                .map(|(tx_hash, _, _, _)| format!("0x{}", hex::encode(tx_hash)));
+                .map(|(tx_hash, _, _, _, _)| format!("0x{}", hex::encode(tx_hash)));
             let output_index = code_cells
                 .first()
-                .map(|(_, output_index, _, _)| i32::from(*output_index));
+                .map(|(_, output_index, _, _, _)| i32::from(*output_index));
             ok(CodeCellResponse {
                 tx_hash,
                 output_index,
@@ -2693,12 +2666,12 @@ async fn get_code_cells(
             sort_code_cells(&mut code_cells);
             let live_count = code_cells
                 .iter()
-                .filter(|(_, _, _, is_live)| *is_live)
+                .filter(|(_, _, _, is_live, _)| *is_live)
                 .count() as i64;
             let total_count = code_cells.len() as i64;
             let code_cells = code_cells
                 .into_iter()
-                .map(|(tx_hash, output_index, cell, is_live)| CodeCellEntry {
+                .map(|(tx_hash, output_index, cell, is_live, _)| CodeCellEntry {
                     tx_hash: format!("0x{}", hex::encode(&tx_hash)),
                     output_index: i32::from(output_index),
                     status: if is_live { "live" } else { "consumed" },

@@ -939,10 +939,7 @@ async fn test_script_family_exposes_exact_reference_classes_and_chain_history() 
         10,
         &outpoint,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(1, utc_ms("2024-01-01T23:59:59Z")),
     );
     batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
     batch.commit().unwrap();
@@ -5579,10 +5576,12 @@ async fn chronology_error_body_with_index(
         10,
         &tx,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        // the creation's place as the indexer files it: the transaction's
+        // index (its location, when the fixture gives one)
+        code_cell_place(
+            creation_location.map_or(0, |(_, index)| u32::try_from(index).unwrap()),
+            0,
+        ),
     );
     if let Some((block, index)) = creation_location {
         if creation_indexed {
@@ -5634,26 +5633,26 @@ async fn chronology_error_body(
     .await
 }
 
+/// The history refuses a consumption with no canonical location. A creation
+/// with none is answered (lane "scripts list", round 2, item 6): its
+/// transaction index is its code index row's, the one source of a code
+/// cell's creation place (S44 holds the row to its block at the node; this
+/// test pinned the request-time refusal it replaces).
 #[tokio::test]
 async fn test_script_history_requires_canonical_creation_and_consumption_locations() {
-    for (creation, consumption, expected) in [
-        (
-            None,
-            Some((11, 0)),
-            "code cell creation transaction 0x7272727272727272727272727272727272727272727272727272727272727272 at block 10 lacks canonical tx location",
-        ),
-        (
-            Some((10, 0)),
-            None,
-            // The consumed marker names its consumer by position; with no
-            // transaction there, the position does not resolve.
-            "consumed_cells points at block=11, tx_idx=0, which has no tx_index row",
-        ),
-    ] {
-        let (status, body) = chronology_error_body(creation, consumption, 11).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-        assert!(body.contains(expected), "{body}");
-    }
+    let (status, body) = chronology_error_body(None, Some((11, 0)), 11).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let detail: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(detail["history"][0]["event"], "deployed", "{body}");
+    assert_eq!(detail["history"][0]["txIndex"], 0, "{body}");
+    let (status, body) = chronology_error_body(Some((10, 0)), None, 11).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    // The consumed marker names its consumer by position; with no
+    // transaction there, the position does not resolve.
+    assert!(
+        body.contains("consumed_cells points at block=11, tx_idx=0, which has no tx_index row"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -5663,24 +5662,40 @@ async fn test_script_history_rejects_consumer_not_after_creator() {
     assert!(body.contains("does not follow creation"), "{body}");
 }
 
+/// A creation whose transaction has no `tx_index` row, or whose output lies
+/// beyond the transaction's outputs, is no longer refused at the request
+/// (lane "scripts list", round 2, item 6): the history's creation index is
+/// the code index row's, and the row against the chain's block is S44's
+/// (`code_index_values_match_chain`). This test pinned those request-time
+/// refusals ("tx_hash_map points to missing tx_index", "output 0 is outside
+/// canonical output count 0"); it now pins that the page answers with the
+/// row's index.
 #[tokio::test]
 async fn test_script_history_rejects_missing_canonical_tx_index_and_output_bound() {
-    // The consumer is indexed, so the creation side is what fails.
-    let (status, body) =
-        chronology_error_body_with_index(Some((10, 0)), Some((11, 0)), 11, false, 1).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    assert!(
-        body.contains("tx_hash_map points to missing tx_index"),
-        "{body}"
-    );
-
-    let (status, body) =
-        chronology_error_body_with_index(Some((10, 0)), Some((11, 0)), 11, true, 0).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    assert!(
-        body.contains("output 0 is outside canonical output count 0"),
-        "{body}"
-    );
+    for (creation_indexed, outputs_count) in [(false, 1), (true, 0)] {
+        let (status, body) = chronology_error_body_with_index(
+            Some((10, 0)),
+            Some((11, 0)),
+            11,
+            creation_indexed,
+            outputs_count,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let detail: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let events: Vec<(&str, i64)> = detail["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| {
+                (
+                    event["event"].as_str().unwrap(),
+                    event["txIndex"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(events, [("deployed", 0), ("consumed", 0)], "{body}");
+    }
 }
 
 #[tokio::test]
