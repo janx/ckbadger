@@ -84,6 +84,39 @@ pub fn generic_code_cell_row(binary: &[u8]) -> ckbadger_store::LiveCodeCellValue
     }
 }
 
+/// A `live_code_cells_by_type` value as the indexer writes it for a live code
+/// cell: its binary, whether its type script is Type ID, its lock.
+pub fn code_cell_row(
+    binary: &[u8],
+    native_type_id: bool,
+    lock_code_hash: &[u8],
+    lock_hash_type: u8,
+    lock_args: &[u8],
+) -> ckbadger_store::LiveCodeCellValue {
+    ckbadger_store::LiveCodeCellValue {
+        binary: binary.try_into().expect("a fixture binary is 32 bytes"),
+        native_type_id,
+        lock: ckbadger_store::CodeCellLock {
+            code_hash: lock_code_hash
+                .try_into()
+                .expect("a fixture lock code hash is 32 bytes"),
+            hash_type: lock_hash_type,
+            args: lock_args.to_vec(),
+        },
+    }
+}
+
+/// A code cell's `cell_by_data_hash` value as the indexer writes it: the
+/// creating transaction's index in its block and the block's timestamp.
+pub fn code_cell_place(tx_index: u32, timestamp_ms: i64) -> ckbadger_store::CodeCellPlace {
+    ckbadger_store::CodeCellPlace {
+        tx_index,
+        timestamp_ms: timestamp_ms
+            .try_into()
+            .expect("a fixture time is not negative"),
+    }
+}
+
 pub fn test_store() -> Arc<CkbadgerStore> {
     Arc::new(CkbadgerStore::open_test_unified_temp().unwrap())
 }

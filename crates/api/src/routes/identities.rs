@@ -248,9 +248,8 @@ async fn list_identity_collection_holders(
     // into the same fixed-width key. Decoding it by collection is what keeps a
     // padded prefix from being served as a lock hash nobody can look up.
     let is_dotcell = collection_id_bytes == DOTCELL_SENTINEL_COLLECTION;
-    let resolver =
-        DotCellPartyResolver::new(&state.store, &state.append_only_store, &state.ckb_network);
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let resolver = DotCellPartyResolver::new(&state.store, &state.ckb_network);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let mut rows: Vec<CollectionHolderResponse> = Vec::with_capacity(page.len());
     for (owner_segment, count) in page {
         if is_dotcell {
@@ -1045,15 +1044,11 @@ pub(super) struct DotCellPartyResolver<'a> {
 }
 
 impl<'a> DotCellPartyResolver<'a> {
-    pub(super) fn new(
-        store: &'a CkbadgerStore,
-        cells_store: &'a CkbadgerStore,
-        network: &'a str,
-    ) -> Self {
+    pub(super) fn new(store: &'a CkbadgerStore, network: &'a str) -> Self {
         Self {
             store,
             network,
-            names: std::cell::RefCell::new(crate::utils::ScriptNamer::new(store, cells_store)),
+            names: std::cell::RefCell::new(crate::utils::ScriptNamer::new(store)),
         }
     }
 }
@@ -1261,7 +1256,7 @@ async fn get_dotcell_item_detail(
     };
 
     let store = state.store.as_ref();
-    let resolver = DotCellPartyResolver::new(store, &state.append_only_store, &state.ckb_network);
+    let resolver = DotCellPartyResolver::new(store, &state.ckb_network);
     let (owner, owner_lock) = resolver.resolve_with_lock(&owner_hash20)?;
     let manager = resolver.resolve(&manager_hash20)?;
     let owner_name_count = store

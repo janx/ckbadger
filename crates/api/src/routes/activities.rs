@@ -1750,8 +1750,6 @@ async fn get_address_activities(
 
     let filter = params.filter.clone();
     let store = state.store.clone();
-    // the namer's (`utils::ScriptNamer`): a generic type reference is named by its code cells
-    let cells = state.append_only_store.clone();
     let lock32: [u8; 32] = lock_hash.as_slice().try_into().map_err(|_| {
         ApiError::internal(format!(
             "address activities expect a 32-byte lock hash, got {} bytes",
@@ -1803,7 +1801,7 @@ async fn get_address_activities(
                 None
             };
 
-            let mut script_info_cache = crate::utils::ScriptNamer::new(&store, &cells);
+            let mut script_info_cache = crate::utils::ScriptNamer::new(&store);
             let mut item_cache = ItemDeltaCache::default();
 
             let (mut activities, pool) = match pool_snapshot.as_deref() {
@@ -2092,7 +2090,7 @@ async fn get_transaction_activity(
         &state.ckb_network,
         &actions,
         Draw::Every,
-        &mut crate::utils::ScriptNamer::new(&state.store, &state.append_only_store),
+        &mut crate::utils::ScriptNamer::new(&state.store),
         &mut HashMap::new(),
     )
     .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -2134,8 +2132,6 @@ async fn get_global_activities(
         }
     }
     let store = state.store.clone();
-    // the namer's (`utils::ScriptNamer`): a generic type reference is named by its code cells
-    let ao_store = state.append_only_store.clone();
     let network = state.ckb_network.clone();
     let node = state.ckb_store.clone();
     let filter = params.filter.clone();
@@ -2182,7 +2178,7 @@ async fn get_global_activities(
             None
         };
 
-        let mut script_info_cache = crate::utils::ScriptNamer::new(&store, &ao_store);
+        let mut script_info_cache = crate::utils::ScriptNamer::new(&store);
         let mut address_cache = HashMap::new();
         let activities = page
             .iter()
@@ -2217,14 +2213,12 @@ async fn get_latest_activities(
 ) -> ApiResult<Vec<GlobalActivityResponse>> {
     let limit = params.limit.clamp(1, 64);
     let store = state.store.clone();
-    // the namer's (`utils::ScriptNamer`): a generic type reference is named by its code cells
-    let ao_store = state.append_only_store.clone();
     let network = state.ckb_network.clone();
     let activities = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let items = store.get_latest_activities()?;
 
         // Every row is canonical: completed from `tx_index` at its position.
-        let mut script_info_cache = crate::utils::ScriptNamer::new(&store, &ao_store);
+        let mut script_info_cache = crate::utils::ScriptNamer::new(&store);
         let mut address_cache = HashMap::new();
         let activities: Vec<GlobalActivityResponse> = items
             .iter()

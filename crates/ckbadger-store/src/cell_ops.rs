@@ -11,7 +11,7 @@ use crate::types::{
 
 use crate::bytes_to_hex;
 
-use crate::code_cells::{LiveCodeCellRow, LiveCodeCellValue};
+use crate::code_cells::{CodeCellPlace, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue};
 use crate::types::{LockScriptEntry, TokenCellStats};
 
 /// One stored `cell_by_data_hash` row and the cell it names.
@@ -733,10 +733,10 @@ impl CkbadgerStore {
     }
 
     /// The live code cells under the type script whose hash is `type_hash`
-    /// (`live_code_cells_by_type`, resync fix round S3): `(tx_hash,
-    /// output_index, binary)` in key order. One prefix seek over that type's
-    /// code cells, never its other live cells. A malformed row is an error
-    /// naming it.
+    /// (`live_code_cells_by_type`, resync fix round S3; Type ID included, lane
+    /// "scripts list"), each with its binary, Type ID flag and lock, in key
+    /// order. One prefix seek over that type's code cells, never its other
+    /// live cells. A malformed row is an error naming it.
     pub fn list_live_code_cells_by_type(
         &self,
         type_hash: &[u8],
@@ -800,10 +800,11 @@ impl CkbadgerStore {
         Ok(rows)
     }
 
-    /// Whether the data under `data_hash` is code: `cell_by_data_hash` holds a
-    /// row exactly for each cell whose data is code (`keys::is_code_cell`),
-    /// and cells with the same data hash carry the same bytes, so one seek
-    /// answers for every cell with that data. A row of another width is
+    /// Whether the data under `data_hash` is code, "a code cell carries this
+    /// binary": `cell_by_data_hash` holds a row exactly for each cell whose
+    /// data is code (`keys::is_code_cell`), live or consumed, and cells with
+    /// the same data hash carry the same bytes, so one seek answers for every
+    /// cell with that data. No cell is read. A row of another shape is
     /// corruption.
     pub fn is_code_data_hash(&self, data_hash: &[u8]) -> anyhow::Result<bool> {
         let mut iter = self.iterator_cf(
@@ -812,7 +813,7 @@ impl CkbadgerStore {
         );
         match iter.next() {
             Some(item) => {
-                let (key, _) = item.map_err(|e| {
+                let (key, value) = item.map_err(|e| {
                     anyhow::anyhow!(
                         "failed to seek cell_by_data_hash for data hash 0x{}: {e}",
                         bytes_to_hex(data_hash)
@@ -822,10 +823,59 @@ impl CkbadgerStore {
                     return Ok(false);
                 }
                 CellIndex::DataHash.decode_row_key(&key)?;
+                CodeCellPlace::decode(&key, &value)?;
                 Ok(true)
             }
             None => Ok(false),
         }
+    }
+
+    /// The first code cell that carried `data_hash` (live or consumed): the
+    /// earliest `cell_by_data_hash` row by block, transaction index and output
+    /// index, from the code index alone (lane "scripts list": no payload, no
+    /// transaction lookup, no header). The key orders a binary's rows by block
+    /// and then by out point, and the value holds the transaction index, so
+    /// the read covers the rows of the first block only: a binary a stranger
+    /// copied a thousand times costs the rows of one block. A malformed row is
+    /// an error naming it.
+    pub fn first_code_cell_of_version(
+        &self,
+        data_hash: &[u8],
+    ) -> anyhow::Result<Option<FirstCodeCell>> {
+        let mut first: Option<FirstCodeCell> = None;
+        for item in self.iterator_cf(
+            self.cf_cell_by_data_hash(),
+            rocksdb::IteratorMode::From(data_hash, rocksdb::Direction::Forward),
+        ) {
+            let (key, value) = item.map_err(|e| {
+                anyhow::anyhow!(
+                    "failed to seek cell_by_data_hash for version 0x{}: {e}",
+                    bytes_to_hex(data_hash)
+                )
+            })?;
+            if !key.starts_with(data_hash) {
+                break;
+            }
+            let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            if first
+                .as_ref()
+                .is_some_and(|first| first.block_number != block_number)
+            {
+                break;
+            }
+            let row = FirstCodeCell {
+                block_number,
+                tx_hash,
+                output_index,
+                place: CodeCellPlace::decode(&key, &value)?,
+            };
+            if first.as_ref().is_none_or(|first| {
+                (row.place.tx_index, row.output_index) < (first.place.tx_index, first.output_index)
+            }) {
+                first = Some(row);
+            }
+        }
+        Ok(first)
     }
 
     /// Find a cell (live or consumed) by data hash.

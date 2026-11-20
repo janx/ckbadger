@@ -901,7 +901,7 @@ async fn get_cluster_holders(
         None
     };
 
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let response_rows: Vec<ClusterHolderResponse> = page
         .into_iter()
         .map(|(lock_hash, count)| {

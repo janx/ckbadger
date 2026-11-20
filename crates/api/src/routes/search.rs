@@ -505,7 +505,7 @@ async fn search(
             }
 
             if scope_allows(scope, &[SearchScope::Script]) {
-                match resolve_script_by_hash(&state.store, &state.append_only_store, &hash_bytes)
+                match resolve_script_by_hash(&state.store, &hash_bytes)
                     .map_err(|e| ApiError::internal(e.to_string()))?
                 {
                     CurrentScriptVersionResolution::Resolved(resolved) => {

@@ -134,12 +134,14 @@ async fn test_multisig_never_signed_requires_complete_custodian_spend_evidence()
             10,
             &tx,
             0,
-            ckbadger_store::CodeCellPlace {
-                tx_index: 0,
-                timestamp_ms: 0,
-            },
+            code_cell_place(i as u32, utc_ms("2024-01-01T23:59:59Z")),
         );
-        batch.put_live_code_cell(reference, &tx, 0, &generic_code_cell_row(&version));
+        batch.put_live_code_cell(
+            reference,
+            &tx,
+            0,
+            &code_cell_row(&version, false, &multisig, 1, &[0x45 + i as u8; 20]),
+        );
         if i < 2 {
             batch.put_addr_balance(
                 &lock_hash,
@@ -277,12 +279,20 @@ async fn test_type_reference_keeps_same_binary_multiple_holders_but_flags_differ
                 10,
                 &tx,
                 0,
-                ckbadger_store::CodeCellPlace {
-                    tx_index: 0,
-                    timestamp_ms: 0,
-                },
+                code_cell_place(u32::from(i), 1_700_000_000_000),
             );
-            batch.put_live_code_cell(&reference, &tx, 0, &generic_code_cell_row(&binary));
+            batch.put_live_code_cell(
+                &reference,
+                &tx,
+                0,
+                &code_cell_row(
+                    &binary,
+                    false,
+                    &default_lock_code_hash(),
+                    1,
+                    &[0x51 + i; 20],
+                ),
+            );
         }
         batch.commit().unwrap();
         let app = create_router(test_config(store)).await;
@@ -438,12 +448,14 @@ fn seed_custody_reference(
             10,
             &tx,
             0,
-            ckbadger_store::CodeCellPlace {
-                tx_index: 0,
-                timestamp_ms: 0,
-            },
+            code_cell_place(u32::from(i), 1_700_000_000_000),
         );
-        batch.put_live_code_cell(&reference, &tx, 0, &generic_code_cell_row(&version));
+        batch.put_live_code_cell(
+            &reference,
+            &tx,
+            0,
+            &code_cell_row(&version, false, &default_lock_code_hash(), 1, &[0x51; 20]),
+        );
     }
     for (i, data_hash) in non_code_data.iter().enumerate() {
         let tx = vec![0x61 + i as u8; 32];
@@ -635,12 +647,14 @@ async fn d6_secp_lock_with_all_zero_args_is_unspendable_code_custody() {
         10,
         &outpoint,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(1, utc_ms("2024-01-01T23:59:59Z")),
     );
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
+    batch.put_live_code_cell(
+        &type_ref,
+        &outpoint,
+        0,
+        &code_cell_row(&version, false, &default_lock_code_hash(), 1, &[0x00; 20]),
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -778,12 +792,14 @@ async fn script_list_rows_carry_first_deployment_family_counts_and_code_hash_sea
         10,
         &outpoint,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(1, utc_ms("2024-01-01T23:59:59Z")),
     );
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
+    batch.put_live_code_cell(
+        &type_ref,
+        &outpoint,
+        0,
+        &code_cell_row(&version, false, &default_lock_code_hash(), 1, &[0x81; 20]),
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -2937,16 +2953,13 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         older_block,
         &older_tx_hash,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(0, older_timestamp),
     );
     batch.put_live_code_cell(
         &older_type_hash,
         &older_tx_hash,
         0,
-        &generic_code_cell_row(&older_version_hash),
+        &code_cell_row(&older_version_hash, false, &[0x20; 32], 1, &[]),
     );
     batch.put_cell(
         &newer_earliest_tx_hash,
@@ -2976,16 +2989,13 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         newer_earliest_block,
         &newer_earliest_tx_hash,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(0, newer_earliest_timestamp),
     );
     batch.put_live_code_cell(
         &newer_type_hash,
         &newer_earliest_tx_hash,
         0,
-        &generic_code_cell_row(&newer_version_hash),
+        &code_cell_row(&newer_version_hash, false, &[0x22; 32], 1, &[]),
     );
     batch.put_cell(
         &newer_tx_hash,
@@ -3010,16 +3020,13 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         newer_block,
         &newer_tx_hash,
         1,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(0, newer_timestamp),
     );
     batch.put_live_code_cell(
         &newer_type_hash,
         &newer_tx_hash,
         1,
-        &generic_code_cell_row(&newer_version_hash),
+        &code_cell_row(&newer_version_hash, false, &[0x21; 32], 1, &[]),
     );
     put_canonical_script_tx(&mut batch, &older_tx_hash, older_block, 0, 3);
     put_canonical_script_tx(
@@ -3546,10 +3553,13 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
         30,
         &active_tx,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(1, utc_ms("2024-01-15T02:00:00Z") + 30 * 1000),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &active_tx,
+        0,
+        &code_cell_row(&active_binary, true, &[0x12; 32], 1, &[]),
     );
     put_canonical_script_tx(&mut batch, &active_tx, 30, 1, 1);
     batch.put_script_family(
@@ -3655,6 +3665,7 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
     batch.put_script_reference_to_version(1, &reference, &binary);
     batch.delete_cell(&[0x72; 32], 0);
     batch.delete_cell_by_type(&reference, 30, &[0x72; 32], 0);
+    batch.delete_live_code_cell(&reference, &[0x72; 32], 0);
     let consuming_tx = vec![0x74; 32];
     // Consumed by `consuming_tx`, indexed at (40, 0) below.
     batch.put_consumed_cell_meta(&[0x72; 32], 0, 30, 40, 0);
@@ -3683,10 +3694,13 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
         40,
         &reactivated_tx,
         0,
-        ckbadger_store::CodeCellPlace {
-            tx_index: 0,
-            timestamp_ms: 0,
-        },
+        code_cell_place(1, utc_ms("2024-01-17T02:00:00Z")),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &reactivated_tx,
+        0,
+        &code_cell_row(&binary, true, &[0x12; 32], 1, &[]),
     );
     put_canonical_script_tx(&mut batch, &reactivated_tx, 40, 1, 1);
     batch.commit().unwrap();
@@ -5191,6 +5205,7 @@ async fn test_unregistered_type_id_copy_changes_current_family_without_permanent
             // row together.
             batch.delete_cell(&previous_tx, 0);
             batch.delete_cell_by_type(&reference, 10 + previous as i64, &previous_tx, 0);
+            batch.delete_live_code_cell(&reference, &previous_tx, 0);
             // Consumed by `consuming_tx`, indexed at (11 + previous, 0) below.
             batch.put_consumed_cell_meta(
                 &previous_tx,
@@ -5226,10 +5241,16 @@ async fn test_unregistered_type_id_copy_changes_current_family_without_permanent
                 10 + index as i64,
                 &tx,
                 0,
-                ckbadger_store::CodeCellPlace {
-                    tx_index: 0,
-                    timestamp_ms: 0,
-                },
+                code_cell_place(
+                    1,
+                    utc_ms("2024-01-15T02:00:00Z") + (10 + index as i64) * 1000,
+                ),
+            );
+            batch.put_live_code_cell(
+                &reference,
+                &tx,
+                0,
+                &code_cell_row(&binaries[index], true, &[0x12; 32], 1, &[]),
             );
             put_canonical_script_tx(&mut batch, &tx, 10 + index as i64, 1, 1);
         }
@@ -5459,10 +5480,7 @@ async fn test_script_versions_order_same_block_by_canonical_tx_index() {
             10,
             &tx,
             0,
-            ckbadger_store::CodeCellPlace {
-                tx_index: 0,
-                timestamp_ms: 0,
-            },
+            code_cell_place(tx_index as u32, 1_704_153_601_000),
         );
         put_canonical_script_tx(&mut batch, &tx, 10, tx_index, 1);
     }
@@ -5622,7 +5640,7 @@ async fn test_script_history_requires_canonical_creation_and_consumption_locatio
         (
             None,
             Some((11, 0)),
-            "code cell 0x7272727272727272727272727272727272727272727272727272727272727272:0 at block 10 lacks canonical transaction location",
+            "code cell creation transaction 0x7272727272727272727272727272727272727272727272727272727272727272 at block 10 lacks canonical tx location",
         ),
         (
             Some((10, 0)),
@@ -5660,7 +5678,7 @@ async fn test_script_history_rejects_missing_canonical_tx_index_and_output_bound
         chronology_error_body_with_index(Some((10, 0)), Some((11, 0)), 11, true, 0).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(
-        body.contains("outside canonical transaction output count 0"),
+        body.contains("output 0 is outside canonical output count 0"),
         "{body}"
     );
 }
@@ -5724,6 +5742,12 @@ async fn test_native_type_id_rejects_persisted_binding_conflicting_with_live_cod
         10,
     );
     batch.put_cell_by_type(&reference, 10, &[0x61; 32], 0);
+    batch.put_live_code_cell(
+        &reference,
+        &[0x61; 32],
+        0,
+        &code_cell_row(&actual_binary, true, &[0x12; 32], 1, &[]),
+    );
     batch.commit().unwrap();
     let app = create_router(test_config(store.clone())).await;
     let response = app
@@ -5755,6 +5779,7 @@ async fn test_native_type_id_rejects_persisted_binding_conflicting_with_live_cod
     // Consumed as the live writer consumes: marker and cell_by_type row together.
     batch.delete_cell(&[0x61; 32], 0);
     batch.delete_cell_by_type(&reference, 10, &[0x61; 32], 0);
+    batch.delete_live_code_cell(&reference, &[0x61; 32], 0);
     batch.commit().unwrap();
     let response = app
         .oneshot(

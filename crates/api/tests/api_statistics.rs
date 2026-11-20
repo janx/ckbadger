@@ -563,10 +563,7 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
             block,
             tx,
             0,
-            ckbadger_store::CodeCellPlace {
-                tx_index: 0,
-                timestamp_ms: 0,
-            },
+            code_cell_place(u32::try_from(tx_index).unwrap(), timestamp),
         );
         batch.put_tx_hash_map(tx, block, tx_index);
         batch.put_tx_index(
@@ -667,12 +664,18 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
         },
     );
     batch.commit().unwrap();
-    let (status, body) = get_json(&app, "/hardforks").await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(body
-        .to_string()
-        .contains("script deployment data hash mismatch"));
-    assert!(body.to_string().contains(&hex::encode(stale_tx)));
+    // Lane "scripts list": the marker is read from the code index alone, the
+    // first block's rows of each version; a later row whose cell carries
+    // another binary moves no marker, and the row's cell is no longer read on
+    // a request. That a row's cell carries the key's binary is held against
+    // the chain by verify (`code_index_values_match_chain`, its fault test
+    // `code_index_check_finds_a_row_whose_cell_carries_another_binary`).
+    let (status, after) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(
+        after["scriptDeployments"], body["scriptDeployments"],
+        "a later code index row moves no first deployment"
+    );
 }
 
 #[tokio::test]

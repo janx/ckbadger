@@ -58,15 +58,21 @@ pub struct TypeReferenceLiveMatch {
     pub tx_hash: Vec<u8>,
     pub output_index: i16,
     pub version_hash: Vec<u8>,
+    /// The code cell's lock (custody's one input).
+    pub lock: ckbadger_store::CodeCellLock,
 }
 
-/// A type reference's live cells, read bounded ([`resolve_live_type_reference`]).
+/// A type reference's live code cells ([`resolve_live_type_reference`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeReferenceLive {
-    /// The type script under the hash is the consensus Type ID script.
+    /// The reference's live code cells are under the consensus Type ID
+    /// script (lane "scripts list": it meant "the reference's first live cell
+    /// is a Type ID cell"; the two differ only for a live Type ID cell whose
+    /// data is not code, which every consumer answers alike, see
+    /// `a_live_type_id_cell_that_is_not_code_resolves_as_before_at_every_resolver`).
     pub native_type_id: bool,
-    /// A native Type ID reference: its one live Type ID cell. Any other: its
-    /// live CODE cells, never its other live cells.
+    /// The reference's live CODE cells, never its other live cells: a native
+    /// Type ID reference's one, a generic reference's every one.
     pub matches: Vec<TypeReferenceLiveMatch>,
 }
 
@@ -327,80 +333,44 @@ pub fn resolve_dep_cells_for_transaction(
     Ok(Some(build_dep_cell_mappings(&dep_cells)))
 }
 
-/// What a type reference's live cells are, read bounded by its code cells
-/// (resync fix round S3, the read the indexer's rollup makes): one prefix
-/// seek over `live_code_cells_by_type` (the reference's live code cells under
-/// a type script that is not Type ID), and, only when that holds none, the
-/// reference's first live cell (one row of `cell_by_type`): every cell under
-/// one type hash carries the one script, so that cell says whether the
-/// reference is the consensus Type ID script (its one live cell) or holds no
-/// code. Never a read of the type's whole live set: a populous type a
-/// stranger names costs its code cells, which cost their owner capacity.
+/// A type reference's live code cells, from `live_code_cells_by_type` alone
+/// (lane "scripts list"; resync fix round S3 read the generic ones there and
+/// a Type ID reference's first live cell from `cell_by_type` with its
+/// payload): one prefix seek over the reference's live code cells, each with
+/// its binary, its lock and whether its type script is the consensus Type
+/// ID. Every cell under one type hash carries the one script, so every row
+/// under it says the same; rows that disagree are corruption, named. Never a
+/// read of the type's live set or of any cell: a populous type a stranger
+/// names costs its code cells, which cost their owner capacity.
 pub fn resolve_live_type_reference(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     reference_hash: &[u8],
 ) -> anyhow::Result<TypeReferenceLive> {
-    // The generic rows only: a Type ID reference is still read from its
-    // first live cell below.
-    let code: Vec<_> = store
-        .list_live_code_cells_by_type(reference_hash)?
-        .into_iter()
-        .filter(|row| !row.value.native_type_id)
-        .collect();
-    if !code.is_empty() {
-        return Ok(TypeReferenceLive {
-            native_type_id: false,
-            matches: code
-                .into_iter()
-                .map(|row| TypeReferenceLiveMatch {
-                    tx_hash: row.tx_hash,
-                    output_index: row.output_index,
-                    version_hash: row.value.binary.to_vec(),
-                })
-                .collect(),
-        });
+    let rows = store.list_live_code_cells_by_type(reference_hash)?;
+    let native_type_id = rows.first().is_some_and(|row| row.value.native_type_id);
+    if let Some(row) = rows
+        .iter()
+        .find(|row| row.value.native_type_id != native_type_id)
+    {
+        anyhow::bail!(
+            "live_code_cells_by_type rows under type 0x{} disagree on the Type ID flag: 0x{}:{}",
+            hex::encode(reference_hash),
+            hex::encode(&row.tx_hash),
+            row.output_index
+        );
     }
-    let first = store
-        .list_cells_by_type(reference_hash, 1, None, cells_store)?
-        .into_iter()
-        .next();
-    match first {
-        Some((tx_hash, output_index, cell))
-            if cell
-                .type_code_hash
-                .as_ref()
-                .zip(cell.type_hash_type)
-                .is_some_and(|(hash, kind)| {
-                    ckbadger_store::keys::is_type_id_script(hash, kind)
-                }) =>
-        {
-            let version_hash = cell
-                .cell
-                .data_hash
-                .map(|hash| hash.to_vec())
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                    "live Type ID cell is missing data_hash: reference_hash=0x{}, outpoint=0x{}:{}",
-                    hex::encode(reference_hash),
-                    hex::encode(&tx_hash),
-                    output_index
-                )
-                })?;
-            Ok(TypeReferenceLive {
-                native_type_id: true,
-                matches: vec![TypeReferenceLiveMatch {
-                    tx_hash,
-                    output_index,
-                    version_hash,
-                }],
+    Ok(TypeReferenceLive {
+        native_type_id,
+        matches: rows
+            .into_iter()
+            .map(|row| TypeReferenceLiveMatch {
+                tx_hash: row.tx_hash,
+                output_index: row.output_index,
+                version_hash: row.value.binary.to_vec(),
+                lock: row.value.lock,
             })
-        }
-        _ => Ok(TypeReferenceLive {
-            native_type_id: false,
-            matches: Vec::new(),
-        }),
-    }
+            .collect(),
+    })
 }
 
 /// Return the persisted reference->version mapping when it constitutes a real
@@ -414,11 +384,11 @@ pub fn resolve_live_type_reference(
 /// observed data-form usage — including junk locks that reuse a type-reference
 /// hash with a data hash_type even though no binary with that data hash exists
 /// on chain. Such a mapping only counts as a candidate when at least one code
-/// cell (live or consumed) carries data whose hash equals the version hash,
-/// read from the same CF_CELL_BY_DATA_HASH index the code-cells endpoint uses.
+/// cell (live or consumed) carries data whose hash equals the version hash:
+/// one prefix seek in the code index (`cell_by_data_hash`), a row exists or
+/// not, no cell read (lane "scripts list").
 pub fn persisted_reference_version_candidate(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     hash_type: u8,
     reference_hash: &[u8],
 ) -> anyhow::Result<Option<Vec<u8>>> {
@@ -426,11 +396,7 @@ pub fn persisted_reference_version_candidate(
     else {
         return Ok(None);
     };
-    if matches!(hash_type, 0 | 2 | 4)
-        && store
-            .find_any_cell_by_data_hash(&version_hash, cells_store)?
-            .is_none()
-    {
+    if matches!(hash_type, 0 | 2 | 4) && !store.is_code_data_hash(&version_hash)? {
         return Ok(None);
     }
     Ok(Some(version_hash))
@@ -478,14 +444,12 @@ pub fn has_observed_type_id_lineage(
 /// (self usage of a known version's binary).
 pub fn reference_form_member_version(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     hash_type: u8,
     reference_hash: &[u8],
     is_allowed_version: &dyn Fn(&[u8]) -> bool,
 ) -> anyhow::Result<Option<Vec<u8>>> {
     Ok(reference_form_member_version_with_lineage(
         store,
-        cells_store,
         hash_type,
         reference_hash,
         is_allowed_version,
@@ -511,7 +475,6 @@ pub fn reference_form_member_version(
 /// ID set, avoiding another full version scan for each retired reference.
 pub fn reference_form_member_version_with_lineage(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     hash_type: u8,
     reference_hash: &[u8],
     is_allowed_version: &dyn Fn(&[u8]) -> bool,
@@ -519,7 +482,7 @@ pub fn reference_form_member_version_with_lineage(
 ) -> anyhow::Result<ReferenceCode> {
     let one = |binary: Option<Vec<u8>>| binary.map_or(ReferenceCode::None, ReferenceCode::One);
     if hash_type == 1 {
-        let live = resolve_live_type_reference(store, cells_store, reference_hash)?;
+        let live = resolve_live_type_reference(store, reference_hash)?;
         if live.native_type_id
             || (live.matches.is_empty()
                 && match observed_type_id {
@@ -529,7 +492,6 @@ pub fn reference_form_member_version_with_lineage(
         {
             return Ok(one(persisted_reference_version_candidate(
                 store,
-                cells_store,
                 hash_type,
                 reference_hash,
             )?));
@@ -544,7 +506,7 @@ pub fn reference_form_member_version_with_lineage(
         ));
     }
     if let Some(version_hash) =
-        persisted_reference_version_candidate(store, cells_store, hash_type, reference_hash)?
+        persisted_reference_version_candidate(store, hash_type, reference_hash)?
     {
         return Ok(ReferenceCode::One(version_hash));
     }
@@ -588,7 +550,6 @@ pub fn historical_family_member_candidate(
 /// mapping; other type forms retain live typed-code discovery.
 pub fn resolve_script_form_by_hash(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     hash_type: u8,
     reference_hash: &[u8],
 ) -> anyhow::Result<CurrentScriptVersionResolution> {
@@ -600,9 +561,8 @@ pub fn resolve_script_form_by_hash(
         );
     }
 
-    let has_own_code_cell = store
-        .find_any_cell_by_data_hash(reference_hash, cells_store)?
-        .is_some();
+    // "A code cell carries this binary": one prefix seek in the code index.
+    let has_own_code_cell = store.is_code_data_hash(reference_hash)?;
     // Defer lineage: `reference_form_member_version_with_lineage` only scans
     // when live type matches are empty (passing None). The common cell-detail
     // path has live matches and must not pay a full versions table scan.
@@ -610,7 +570,6 @@ pub fn resolve_script_form_by_hash(
     // type reference's live code cells), or none.
     match reference_form_member_version_with_lineage(
         store,
-        cells_store,
         hash_type,
         reference_hash,
         &|hash: &[u8]| has_own_code_cell && hash == reference_hash,
@@ -637,11 +596,10 @@ pub fn resolve_script_form_by_hash(
 /// type references use live typed-code discovery.
 pub fn resolve_script_by_hash(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     reference_hash: &[u8],
 ) -> anyhow::Result<CurrentScriptVersionResolution> {
     let direct_version = store.get_script_version(reference_hash)?;
-    let live = resolve_live_type_reference(store, cells_store, reference_hash)?;
+    let live = resolve_live_type_reference(store, reference_hash)?;
     let native_type_id = live.native_type_id;
     let live_type_matches = live.matches;
     let retired_type_id =
@@ -655,12 +613,9 @@ pub fn resolve_script_by_hash(
             if hash_type == 1 && !native_type_id && !retired_type_id {
                 continue;
             }
-            if let Some(version_hash) = persisted_reference_version_candidate(
-                store,
-                cells_store,
-                hash_type,
-                reference_hash,
-            )? {
+            if let Some(version_hash) =
+                persisted_reference_version_candidate(store, hash_type, reference_hash)?
+            {
                 if seen.insert(version_hash.clone()) {
                     versions.push(version_hash);
                 }
@@ -850,7 +805,7 @@ mod tests {
             .put_script_reference_to_version_direct(1, &reference, &version)
             .unwrap();
         assert_eq!(
-            reference_form_member_version(&store, &store, 1, &reference, &|_| true).unwrap(),
+            reference_form_member_version(&store, 1, &reference, &|_| true).unwrap(),
             None,
             "a retired generic type reference has no current executable"
         );
@@ -860,7 +815,7 @@ mod tests {
             "historical chart membership retains its indexed binding"
         );
         assert_eq!(
-            resolve_script_form_by_hash(&store, &store, 1, &reference).unwrap(),
+            resolve_script_form_by_hash(&store, 1, &reference).unwrap(),
             CurrentScriptVersionResolution::NotFound
         );
         assert_eq!(
@@ -969,13 +924,13 @@ mod tests {
         assert!(!has_observed_type_id_lineage(&store, &[0x99; 32]).unwrap());
         for hash_type in [None, Some(1)] {
             let result = match hash_type {
-                None => resolve_script_by_hash(&store, &store, &reference),
-                Some(kind) => resolve_script_form_by_hash(&store, &store, kind, &reference),
+                None => resolve_script_by_hash(&store, &reference),
+                Some(kind) => resolve_script_form_by_hash(&store, kind, &reference),
             }
             .unwrap();
             assert_eq!(result, CurrentScriptVersionResolution::NotFound);
         }
-        let historical = resolve_script_by_hash(&store, &store, &historical_binary).unwrap();
+        let historical = resolve_script_by_hash(&store, &historical_binary).unwrap();
         assert!(
             matches!(historical, CurrentScriptVersionResolution::Resolved(version)
             if version.version_hash == historical_binary && version.version_info == Some(history.clone()))
@@ -998,8 +953,8 @@ mod tests {
             .put_script_reference_to_version_direct(1, &reference, &reactivated)
             .unwrap();
         for result in [
-            resolve_script_by_hash(&store, &store, &reference).unwrap(),
-            resolve_script_form_by_hash(&store, &store, 1, &reference).unwrap(),
+            resolve_script_by_hash(&store, &reference).unwrap(),
+            resolve_script_form_by_hash(&store, 1, &reference).unwrap(),
         ] {
             assert!(
                 matches!(result, CurrentScriptVersionResolution::Resolved(version)
@@ -1093,7 +1048,7 @@ mod tests {
         );
         batch.commit().unwrap();
 
-        let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
+        let resolution = resolve_script_by_hash(&store, &reference_hash).unwrap();
         match resolution {
             CurrentScriptVersionResolution::Ambiguous(ambiguous) => {
                 assert_eq!(
@@ -1204,7 +1159,7 @@ mod tests {
         );
         batch.commit().unwrap();
 
-        let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
+        let resolution = resolve_script_by_hash(&store, &reference_hash).unwrap();
         match resolution {
             CurrentScriptVersionResolution::Ambiguous(ambiguous) => {
                 assert_eq!(
@@ -1227,11 +1182,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            resolve_script_form_by_hash(&store, &store, 1, &reference).unwrap(),
+            resolve_script_form_by_hash(&store, 1, &reference).unwrap(),
             CurrentScriptVersionResolution::NotFound
         );
         assert_eq!(
-            resolve_script_by_hash(&store, &store, &reference).unwrap(),
+            resolve_script_by_hash(&store, &reference).unwrap(),
             CurrentScriptVersionResolution::NotFound
         );
     }
@@ -1283,7 +1238,7 @@ mod tests {
         );
         batch.commit().unwrap();
 
-        let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
+        let resolution = resolve_script_by_hash(&store, &reference_hash).unwrap();
         match resolution {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, version_hash);
@@ -1326,7 +1281,7 @@ mod tests {
 
         seed_live_generic_code_cell(&store, &reference_hash, &version_hash);
 
-        let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
+        let resolution = resolve_script_by_hash(&store, &reference_hash).unwrap();
         match resolution {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, version_hash);
@@ -1385,7 +1340,7 @@ mod tests {
         );
         batch.commit().unwrap();
 
-        let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
+        let resolution = resolve_script_by_hash(&store, &reference_hash).unwrap();
         match resolution {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, reference_hash);
@@ -1417,14 +1372,14 @@ mod tests {
 
         seed_live_generic_code_cell(&store, &reference_hash, &version_hash);
 
-        match resolve_script_form_by_hash(&store, &store, 1, &reference_hash).unwrap() {
+        match resolve_script_form_by_hash(&store, 1, &reference_hash).unwrap() {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, version_hash);
             }
             other => panic!("expected the type form to resolve, got {other:?}"),
         }
         assert_eq!(
-            resolve_script_form_by_hash(&store, &store, 0, &reference_hash).unwrap(),
+            resolve_script_form_by_hash(&store, 0, &reference_hash).unwrap(),
             CurrentScriptVersionResolution::NotFound
         );
     }
@@ -1466,7 +1421,7 @@ mod tests {
         );
         batch.commit().unwrap();
 
-        match resolve_script_form_by_hash(&store, &store, 0, &reference_hash).unwrap() {
+        match resolve_script_form_by_hash(&store, 0, &reference_hash).unwrap() {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, reference_hash);
             }
@@ -1522,7 +1477,7 @@ mod tests {
         );
         batch.commit().unwrap();
 
-        match resolve_script_form_by_hash(&store, &store, 1, &reference_hash).unwrap() {
+        match resolve_script_form_by_hash(&store, 1, &reference_hash).unwrap() {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, version_hash);
             }
@@ -1530,7 +1485,7 @@ mod tests {
         }
         // The same bytes used as a data form have no binary on chain.
         assert_eq!(
-            resolve_script_form_by_hash(&store, &store, 0, &reference_hash).unwrap(),
+            resolve_script_form_by_hash(&store, 0, &reference_hash).unwrap(),
             CurrentScriptVersionResolution::NotFound
         );
     }
@@ -1540,7 +1495,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
 
-        let err = resolve_script_form_by_hash(&store, &store, 3, &[0x9b; 32]).unwrap_err();
+        let err = resolve_script_form_by_hash(&store, 3, &[0x9b; 32]).unwrap_err();
         assert!(err.to_string().contains("unknown hash_type"), "{err}");
     }
 
@@ -1640,7 +1595,11 @@ mod tests {
             .put_cf(
                 store.cf_cell_by_data_hash(),
                 &ckbadger_store::keys::encode_cell_index_key(&code_hash, 7, &code_tx, 0),
-                &[],
+                &ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                }
+                .encode(),
             )
             .unwrap();
         store
@@ -1735,7 +1694,7 @@ mod tests {
             )
             .unwrap();
 
-        let resolution = resolve_script_by_hash(&store, &store, &reference_hash).unwrap();
+        let resolution = resolve_script_by_hash(&store, &reference_hash).unwrap();
         match resolution {
             CurrentScriptVersionResolution::Resolved(resolved) => {
                 assert_eq!(resolved.version_hash, reference_hash);
@@ -1819,7 +1778,6 @@ mod tests {
 
         let code = reference_form_member_version_with_lineage(
             &store,
-            &store,
             1,
             &reference,
             &|_| true,
@@ -1832,7 +1790,7 @@ mod tests {
             )),
             "the form's code, from its code cells only"
         );
-        match resolve_script_by_hash(&store, &store, &reference) {
+        match resolve_script_by_hash(&store, &reference) {
             Ok(CurrentScriptVersionResolution::Ambiguous(ambiguous)) => assert_eq!(
                 ambiguous.version_hashes,
                 binaries.iter().map(|b| b.to_vec()).collect::<Vec<_>>()
@@ -1918,7 +1876,6 @@ mod tests {
             assert_eq!(
                 reference_form_member_version_with_lineage(
                     &store,
-                    &store,
                     1,
                     &reference,
                     &|_| true,
@@ -1934,7 +1891,6 @@ mod tests {
             .unwrap();
             let form = crate::utils::reference_form_family(
                 &store,
-                &store,
                 &membership,
                 &|_| true,
                 retired,
@@ -1948,19 +1904,19 @@ mod tests {
                 "{state}: the form's family"
             );
             assert_eq!(
-                resolve_script_by_hash(&store, &store, &reference).unwrap(),
+                resolve_script_by_hash(&store, &reference).unwrap(),
                 CurrentScriptVersionResolution::NotFound,
                 "{state}: the hash"
             );
             assert_eq!(
-                resolve_script_form_by_hash(&store, &store, 1, &reference).unwrap(),
+                resolve_script_form_by_hash(&store, 1, &reference).unwrap(),
                 CurrentScriptVersionResolution::NotFound,
                 "{state}: the form"
             );
             let registry = crate::utils::ScriptRegistry::load(&store).unwrap();
             assert_eq!(
                 registry
-                    .name(&store, &store, &reference, 1)
+                    .name(&store, &reference, 1)
                     .unwrap()
                     .map(|name| name.name),
                 retired.then(|| "Fam".to_string()),

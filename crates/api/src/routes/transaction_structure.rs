@@ -494,9 +494,8 @@ pub fn resolved_dependencies(
     tx: &ckb_types::core::TransactionView,
     reader: &ckb_store_reader::CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
-    cells_store: &ckbadger_store::CkbadgerStore,
 ) -> anyhow::Result<Vec<super::transactions::CellDepResponse>> {
-    let mut names = crate::utils::ScriptNamer::new(store, cells_store);
+    let mut names = crate::utils::ScriptNamer::new(store);
     let mut scripts = BTreeMap::<String, packed::Script>::new();
     for input in tx
         .inputs()

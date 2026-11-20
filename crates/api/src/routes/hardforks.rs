@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::consensus::{load_hardfork_features, HardforkFeature};
 use crate::response::{ok, ApiError, ApiResult};
 use crate::routes::scripts::first_code_cell_deployment;
-use crate::utils::{hash_type_to_string, list_version_code_cells};
+use crate::utils::hash_type_to_string;
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -294,13 +294,23 @@ async fn list_hardforks(
                     family.family_id
                 );
             }
-            let code_cells =
-                list_version_code_cells(&store, &evidence_state.append_only_store, &version_hash)?;
-            let Some(first) =
-                first_code_cell_deployment(&evidence_state, &version_hash, &code_cells)?
-            else {
+            let Some(first) = first_code_cell_deployment(&evidence_state, &version_hash)? else {
                 continue;
             };
+            // The marker's epoch, beyond what the code index holds: its
+            // block's header, read once per marker.
+            let epoch_number = store
+                .get_block_header(first.block_number)?
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "script deployment header missing: version_hash=0x{}, code_cell=0x{}:{}, block={}",
+                        hex::encode(&version_hash),
+                        hex::encode(&first.tx_hash),
+                        first.output_index,
+                        first.block_number
+                    )
+                })?
+                .epoch_number;
             let hash_types = registered_hash_types(&info)?;
             script_deployments.push(ScriptDeploymentMarkerResponse {
                 family_name: family.name.clone(),
@@ -311,7 +321,7 @@ async fn list_hardforks(
                 code_cell_output_index: first.output_index,
                 block_number: first.block_number,
                 timestamp_ms: first.timestamp_ms,
-                epoch_number: first.epoch_number,
+                epoch_number,
                 hash_types,
             });
         }

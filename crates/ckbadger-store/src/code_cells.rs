@@ -175,6 +175,16 @@ impl LiveCodeCellValue {
     }
 }
 
+/// A version's first code cell, read from the code index alone: its block,
+/// out point and place ([`crate::CkbadgerStore::first_code_cell_of_version`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstCodeCell {
+    pub block_number: i64,
+    pub tx_hash: Vec<u8>,
+    pub output_index: i16,
+    pub place: CodeCellPlace,
+}
+
 /// One `live_code_cells_by_type` row read back under its type hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveCodeCellRow {
