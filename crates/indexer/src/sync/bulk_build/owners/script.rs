@@ -1118,6 +1118,39 @@ mod tests {
     use crate::sync::types::InternId;
     use ckbadger_store::{ScriptFamilyInfo, ScriptReferenceInfo, ScriptVersionInfo};
 
+    /// Lane "scripts list", round 2, item 4: a live code cell the bulk
+    /// finalize cannot settle (its lock unreadable) is named by its out point
+    /// and its code index key, not by the reason alone.
+    #[test]
+    fn settling_names_the_code_cell_it_cannot_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let domain_store = CkbadgerStore::open_domain(dir.path().join("domain")).unwrap();
+        let mut batch = ckbadger_store::batch::StoreBatch::new(&domain_store);
+        batch.put_cell_by_data_hash(
+            &[0x77; 32],
+            400,
+            &[0x61; 32],
+            2,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 1,
+                timestamp_ms: 0,
+            },
+        );
+        batch.commit().unwrap();
+        let mut owner = ScriptOwner::default();
+        let error = owner
+            .settle_generic_type_codes(&domain_store, |_| Err(anyhow!("the lock is unreadable")))
+            .unwrap_err();
+        let words = format!("{error:#}");
+        let key = keys::encode_cell_index_key(&[0x77; 32], 400, &[0x61; 32], 2);
+        assert!(
+            words.contains("the lock is unreadable")
+                && words.contains(&format!("0x{}:2", hex::encode([0x61; 32])))
+                && words.contains(&hex::encode(&key)),
+            "{words}"
+        );
+    }
+
     /// A daily script delta that overflows names the script kind with its
     /// hash_type, the metric, code hash, operands, block, tx and tx_index
     /// exactly as below, for both kinds and both metrics. The kind is
