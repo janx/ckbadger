@@ -100,13 +100,19 @@ pub struct CodeCellRowResponse {
     pub tx_index: u32,
     /// The value: the block's timestamp (ms).
     pub timestamp_ms: u64,
+    /// The domain store holds a live marker at the row's out point (raw).
+    pub live_marker: bool,
+    /// The domain store holds a consumed marker at the row's out point (raw).
+    pub consumed_marker: bool,
 }
 
 /// `GET /api/v1/verify/code-cells[?after=0x…]` — the stored
 /// `cell_by_data_hash` rows (the code index, lane "scripts list") in key
-/// order, from the first or after a full key, each with its place and time:
-/// raw and bounded (one row past `limit` read), from the request's one read
-/// pin; every row's value decoded. The verifier walks the whole index by
+/// order, from the first or after a full key, each with its place and time
+/// and which markers its out point holds (lane "scripts list", round 4: two
+/// point reads of the domain store per row, no payload): raw and bounded (one
+/// row past `limit` read), from the request's one read pin; every row's
+/// value decoded. S44 holds that every row names a cell. The verifier walks the whole index by
 /// continuing after each answer's last key (round 2) and holds a uniform
 /// sample of its rows to the node (`code_index_values_match_chain`, S44;
 /// `live_code_cells_index_matches_chain`, S43).
@@ -155,6 +161,8 @@ async fn export_code_cells(
                 output_index: row.output_index,
                 tx_index: row.place.tx_index,
                 timestamp_ms: row.place.timestamp_ms,
+                live_marker: row.live_marker,
+                consumed_marker: row.consumed_marker,
             })
             .collect(),
         complete,

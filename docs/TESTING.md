@@ -488,7 +488,16 @@ block (`get_block_by_number`): the header's
 timestamp is the row's, the row's transaction is in the block at the row's index, and its output
 carries data that hashes to the row's binary and is code (the checks the list made on every
 request before the lane). A finding stands only if the row is still filed as it was when the index
-is walked again, once the indexer has caught up with the node. It needs RPC.
+is walked again, once the indexer has caught up with the node. Every walked row, sampled or not,
+must also name a cell: the export states which markers its out point holds, raw (two point reads of
+the domain store per row, no payload), and a row with neither a live nor a consumed marker is a
+finding if it still names none at the second walk (lane "scripts list", round 4). The API skips such
+a row when it lists a version's code cells, since a bulk build that has not finalized holds rows
+whose live markers it writes only at finalize; on a finished store the row would hide a deployment
+from the family page, `/scripts/lookup` and the cell page. A run during a bulk build does not
+report the bulk window: the API's synced block is the sync status tip, which a bulk build writes
+only at its last finalize step, after the live markers, so the wait before the second walk ends in
+the error naming both blocks. It needs RPC.
 
 ### DAO Lifecycle vs Live DAO Cells (S31)
 

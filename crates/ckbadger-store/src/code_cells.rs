@@ -186,7 +186,8 @@ pub struct FirstCodeCell {
 }
 
 /// One `cell_by_data_hash` row read back whole: its key's binary, block and
-/// out point, and its value's place (the verify export's row).
+/// out point, its value's place, and which markers the domain store holds at
+/// its out point (the verify export's row; lane "scripts list", round 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeIndexRow {
     pub binary: [u8; 32],
@@ -194,6 +195,10 @@ pub struct CodeIndexRow {
     pub tx_hash: Vec<u8>,
     pub output_index: i16,
     pub place: CodeCellPlace,
+    /// `live_cells` holds the out point.
+    pub live_marker: bool,
+    /// `consumed_cells` holds the out point.
+    pub consumed_marker: bool,
 }
 
 /// One `live_code_cells_by_type` row read back under its type hash.

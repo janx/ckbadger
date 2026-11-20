@@ -1914,6 +1914,8 @@ async fn the_code_index_walk_reads_the_real_export_each_row_once_in_key_order() 
     assert_eq!(rows[0].data_hash, hex0x(&[0x05; 32]));
     assert_eq!((rows[0].tx_index, rows[0].output_index), (1, 3));
     assert_eq!(rows[71].data_hash, hex0x(&[0xb2; 32]));
+    // the export states each row's markers raw: these rows name no cell
+    assert!(rows.iter().all(|row| row.names_no_cell()), "{rows:#?}");
     for row in &rows[1..71] {
         assert_eq!(row.data_hash, hex0x(&[0xa1; 32]));
         let n = u8::from_str_radix(&row.tx_hash[2..4], 16).unwrap();

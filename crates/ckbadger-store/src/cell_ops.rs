@@ -46,8 +46,15 @@ enum CellIndex {
     /// `cell_by_type`: same lifetime as `cell_by_lock`.
     Type,
     /// `cell_by_data_hash`: kept when the cell is consumed (code-cell
-    /// resolution reads consumed deployments), so every row names a live or a
-    /// consumed cell; only live ones are listed.
+    /// resolution reads consumed deployments). Every row names a live or a
+    /// consumed cell once a bulk build has finalized and at every block of
+    /// live sync: live sync writes the row with the cell's live marker, a
+    /// consumption replaces that marker with a consumed one, and a rollback
+    /// deletes or restores row and markers in one batch. During a bulk build
+    /// the rows land with each batch's history and the live markers only at
+    /// finalize, so a row there may name a cell with neither marker yet. S44
+    /// (`code_index_values_match_chain`) holds the invariant on every row
+    /// (lane "scripts list", round 4). Only live ones are listed.
     DataHash,
 }
 
@@ -590,8 +597,10 @@ impl CkbadgerStore {
     ///
     /// Fails fast (J8) instead of returning a short page: a key of any other
     /// width, and a row whose cell is not live (or, for `cell_by_data_hash`,
-    /// neither live nor consumed), is an indexer bug. The error names the CF,
-    /// the key, the outpoint and the block.
+    /// neither live nor consumed), is an error naming the CF, the key, the
+    /// outpoint and the block: an indexer bug on a finished store, and for
+    /// `cell_by_data_hash` the state of a bulk build that has not finalized
+    /// (see [`CellIndex::DataHash`]).
     fn list_cells_by_hash_cf(
         &self,
         cf: &rocksdb::ColumnFamily,
@@ -683,7 +692,8 @@ impl CkbadgerStore {
     /// consumed alike, for the verifier (at most `limit`; `complete` says no
     /// further row exists). Each row must name a live or a consumed cell — a
     /// dangling or malformed row is an error naming it, as in
-    /// [`Self::list_cells_by_data_hash`].
+    /// [`Self::list_cells_by_data_hash`] (a row of a bulk build that has not
+    /// finalized may name no cell yet: see `CellIndex::DataHash`).
     pub fn list_data_hash_index_rows(
         &self,
         data_hash: &[u8],
@@ -834,10 +844,13 @@ impl CkbadgerStore {
 
     /// Up to `limit` rows of the code index (`cell_by_data_hash`) in key
     /// order: from its first row, or after the full key `after` (the row at
-    /// it is not repeated), each with its place. The verifier walks the whole
-    /// index this way (`/verify/code-cells`, lane "scripts list", round 2),
-    /// and every row's value is decoded on the way: a malformed key or value
-    /// anywhere is an error naming it.
+    /// it is not repeated), each with its place and which markers the domain
+    /// store holds at its out point, raw (round 4: two point reads per row,
+    /// `live_cells` and `consumed_cells`, no payload read). The verifier walks
+    /// the whole index this way (`/verify/code-cells`, lane "scripts list",
+    /// round 2) and holds that every row names a cell (S44), and every row's
+    /// value is decoded on the way: a malformed key or value anywhere is an
+    /// error naming it.
     pub fn list_code_index_rows_after(
         &self,
         after: Option<&[u8]>,
@@ -858,12 +871,15 @@ impl CkbadgerStore {
                 continue;
             }
             let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            let outpoint = &key[40..74];
             rows.push(CodeIndexRow {
                 binary: key[..32].try_into().expect("a 74-byte key holds a binary"),
                 block_number,
                 tx_hash,
                 output_index,
                 place: CodeCellPlace::decode(&key, &value)?,
+                live_marker: self.get_cf(self.cf_live_cells(), outpoint)?.is_some(),
+                consumed_marker: self.get_cf(self.cf_consumed_cells(), outpoint)?.is_some(),
             });
         }
         Ok(rows)
@@ -1004,9 +1020,10 @@ impl CkbadgerStore {
                 Some(cell) => (cell, true),
                 None => match self.get_consumed_cell(&tx_hash, output_index, cells_store)? {
                     Some(cell) => (cell, false),
-                    // A row whose cell has neither marker is skipped: a bulk
-                    // build writes the rows with each batch's history and the
-                    // live markers only at finalize.
+                    // A row whose cell has neither marker is skipped: the
+                    // state of a bulk build that has not finalized (see
+                    // `CellIndex::DataHash`). On a finished store it would
+                    // hide a deployment; S44 holds that no row is so.
                     None => continue,
                 },
             };

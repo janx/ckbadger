@@ -6532,8 +6532,7 @@ fn wait_for_indexer_at_node_tip(ctx: &CheckContext, rpc_url: &str) -> anyhow::Re
     }
     anyhow::bail!(
         "the indexer stands at block {} and the node at {tip} after {} reads of the API's synced \
-         block: live_code_cells_index_matches_chain confirms a finding only once the index has \
-         caught up with the node",
+         block: a finding is confirmed only once the index has caught up with the node",
         synced.map_or_else(|| "?".to_string(), |block| block.to_string()),
         LIVE_CODE_CELLS_CATCH_UP_READS
     )
@@ -6606,6 +6605,10 @@ pub struct CodeIndexRowEvidence {
     pub output_index: i64,
     pub tx_index: i64,
     pub timestamp_ms: i64,
+    /// The store holds a live marker at the row's out point (round 4).
+    pub live_marker: bool,
+    /// The store holds a consumed marker at the row's out point.
+    pub consumed_marker: bool,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -6615,6 +6618,34 @@ struct CodeIndexPage {
 }
 
 impl CodeIndexRowEvidence {
+    /// The row's out point holds neither a live nor a consumed marker: it
+    /// names no cell (round 4).
+    pub fn names_no_cell(&self) -> bool {
+        !self.live_marker && !self.consumed_marker
+    }
+
+    /// The same key as `other`.
+    fn same_key(&self, other: &Self) -> bool {
+        (
+            &self.data_hash,
+            self.block_number,
+            &self.tx_hash,
+            self.output_index,
+        ) == (
+            &other.data_hash,
+            other.block_number,
+            &other.tx_hash,
+            other.output_index,
+        )
+    }
+
+    /// Filed as `other` is: the same key and the same value (place and
+    /// time), whatever the markers.
+    fn filed_as(&self, other: &Self) -> bool {
+        self.same_key(other)
+            && (self.tx_index, self.timestamp_ms) == (other.tx_index, other.timestamp_ms)
+    }
+
     /// The row's full code index key, in hex: binary ‖ block (8 bytes BE) ‖
     /// tx hash ‖ output index (2 bytes BE).
     pub fn key_hex(&self) -> anyhow::Result<String> {
@@ -7170,7 +7201,27 @@ impl Check for LiveCodeCellsIndexMatchesChain {
 /// list", round 2). A finding stands only if the row is still filed as it
 /// was when the index is walked again once the indexer has caught up with the
 /// node (a block the indexer had and the node has since replaced).
+///
+/// Every walked row, sampled or not, must also name a cell: a live or a
+/// consumed marker at its out point, which the export states raw (lane
+/// "scripts list", round 4). The API skips a row that names none when it
+/// lists a version's code cells (the state of a bulk build that has not
+/// finalized), so on a finished store a dangling row would hide a deployment
+/// from the family page, `/scripts/lookup` and the cell page with every
+/// other check passing. Such a row is a candidate, a finding only if it
+/// still names no cell at the second walk. A run during a bulk build meets
+/// the bulk window's rows (each code cell still live has no marker before
+/// finalize) and does not report them: the API's synced block is the sync
+/// status tip, which a bulk build writes only at its last finalize step,
+/// after the final snapshot has written the live markers, so while a bulk
+/// row names no cell the synced block is not at the node's tip and the wait
+/// for the second walk ends in the error that names both blocks, not in a
+/// finding.
 pub struct CodeIndexValuesMatchChain;
+
+/// S44's reason for a row whose out point holds neither marker.
+const CODE_INDEX_ROW_NAMES_NO_CELL: &str =
+    "the row names no cell: its out point holds neither a live nor a consumed marker";
 
 /// Why the node's block (`None`: the node has no block at the row's height)
 /// says `row` is not what the code index states, if it does: each fault a
@@ -7250,7 +7301,8 @@ impl Check for CodeIndexValuesMatchChain {
     }
     fn description(&self) -> &'static str {
         "cell_by_data_hash rows state the creating transaction's index and the block's time the \
-         node states, over a cell that carries the row's binary (sampled)"
+         node states, over a cell that carries the row's binary (sampled); every row names a live \
+         or a consumed cell"
     }
     fn tier(&self) -> CheckTier {
         CheckTier::Sampling
@@ -7316,9 +7368,21 @@ impl Check for CodeIndexValuesMatchChain {
                 candidates.push((row, reasons));
             }
         }
+        // Every walked row names a cell, sampled or not (round 4): the
+        // markers came with the walk, no further read.
+        for row in code_index.iter().filter(|row| row.names_no_cell()) {
+            match candidates
+                .iter_mut()
+                .find(|(candidate, _)| candidate.same_key(row))
+            {
+                Some((_, reasons)) => reasons.push(CODE_INDEX_ROW_NAMES_NO_CELL.to_string()),
+                None => candidates.push((row, vec![CODE_INDEX_ROW_NAMES_NO_CELL.to_string()])),
+            }
+        }
         // The second read, once the indexer has caught up with the node.
         let mut findings = Vec::new();
-        // The index walked again: a row still filed as it was.
+        // The index walked again: a node reason stands for a row still filed
+        // as it was, the missing cell for a row that still names none.
         let again = if candidates.is_empty() {
             Vec::new()
         } else {
@@ -7326,7 +7390,20 @@ impl Check for CodeIndexValuesMatchChain {
             walk_code_index(ctx)?
         };
         for (row, reasons) in candidates {
-            if !again.contains(row) {
+            let Some(now) = again.iter().find(|again| again.same_key(row)) else {
+                continue;
+            };
+            let standing: Vec<String> = reasons
+                .into_iter()
+                .filter(|reason| {
+                    if reason == CODE_INDEX_ROW_NAMES_NO_CELL {
+                        now.names_no_cell()
+                    } else {
+                        now.filed_as(row)
+                    }
+                })
+                .collect();
+            if standing.is_empty() {
                 continue;
             }
             findings.push(Finding {
@@ -7334,7 +7411,7 @@ impl Check for CodeIndexValuesMatchChain {
                     "cell_by_data_hash {} block {} {}:{}",
                     row.data_hash, row.block_number, row.tx_hash, row.output_index
                 ),
-                details: reasons,
+                details: standing,
             });
         }
         let checked = sampled.len() as u64;
@@ -7345,7 +7422,7 @@ impl Check for CodeIndexValuesMatchChain {
             checked,
             format!(
                 "{} of {} code index rows held to their blocks at the node, {block_reads} \
-                 block(s) read",
+                 block(s) read; every row names a cell",
                 sampled.len(),
                 code_index.len()
             ),
@@ -11271,7 +11348,10 @@ mod tests {
         // their one block read once
         assert_eq!(
             result.detail.as_deref(),
-            Some("3 of 3 code index rows held to their blocks at the node, 1 block(s) read")
+            Some(
+                "3 of 3 code index rows held to their blocks at the node, 1 block(s) read; every \
+                 row names a cell"
+            )
         );
     }
 
