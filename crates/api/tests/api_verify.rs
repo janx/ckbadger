@@ -1771,13 +1771,33 @@ async fn the_sent_and_recognised_type_checks_pass_on_the_real_transaction_routes
     }
 }
 
-/// The API paths the verify checks ask (`api_get`, `api_get_or_not_found`,
-/// `api_post`, `all_cursor_pages`), read from the checks' own source: each
-/// call's path argument, a literal, a `format!` literal, or a local variable
-/// resolved to the literal it was built from. `(file, method, path)`, the
-/// path with its query cut and every `{…}` placeholder still in it; and the
-/// calls whose path is none of these (a function's parameter), by file.
-fn verify_check_api_paths() -> (Vec<(&'static str, &'static str, String)>, Vec<String>) {
+/// What [`verify_check_api_paths`] read from the checks' source.
+struct SweptPaths {
+    /// `(file, method, path)`, the query cut and the `{…}` placeholders kept.
+    paths: Vec<(&'static str, &'static str, String)>,
+    /// The call sites whose path is none of the readings (a helper's own
+    /// call on its caller's path), by file.
+    unresolved: Vec<String>,
+    /// The times a helper's name stands as a whole word in the code.
+    seen: usize,
+    /// Those read as a call. A name in any other form (a call written in a
+    /// way the sweep cannot read, a helper passed as a value) leaves the two
+    /// unequal.
+    read: usize,
+}
+
+/// The API paths the verify checks ask, read from the checks' own source
+/// (lane "scripts list", round 3, A). A call site is a helper's name
+/// (`api_get`, `api_get_or_not_found`, `api_post`, `all_cursor_pages`, and the
+/// explorer checks' chart helpers that take our path) standing as a whole word
+/// followed by `(` or by a turbofish `::<…>(`, plain or under a module path
+/// (`super::checks::api_post(`), in the checks' code: not a definition, a
+/// comment, a `use` or a file's test module. Its path argument is read as a
+/// literal or a `format!` literal; as a call of a path function of the
+/// checks' (every path literal its body formats); or as a local bound in the
+/// enclosing function (its last `let`, a tuple binding included: every path
+/// literal of that statement, so every arm of a `match`).
+fn verify_check_api_paths() -> SweptPaths {
     const SOURCES: [(&str, &str); 5] = [
         (
             "api_checks.rs",
@@ -1802,105 +1822,229 @@ fn verify_check_api_paths() -> (Vec<(&'static str, &'static str, String)>, Vec<S
     ];
     // the API helpers, and the explorer checks' chart helpers that take our
     // path as their parameter (their own `api_get` is then a parameter's)
-    const CALLS: [(&str, &str); 7] = [
-        ("api_get(", "GET"),
-        ("api_get_or_not_found(", "GET"),
-        ("api_post(", "POST"),
-        ("all_cursor_pages(", "GET"),
-        ("fetch_our_chart(", "GET"),
-        ("fetch_our_stacked_chart(", "GET"),
-        ("fetch_our_stacked_chart_sum_shannons(", "GET"),
+    const HELPERS: [(&str, &str); 7] = [
+        ("api_get", "GET"),
+        ("api_get_or_not_found", "GET"),
+        ("api_post", "POST"),
+        ("all_cursor_pages", "GET"),
+        ("fetch_our_chart", "GET"),
+        ("fetch_our_stacked_chart", "GET"),
+        ("fetch_our_stacked_chart_sum_shannons", "GET"),
     ];
-    fn inner(text: &str, open: usize) -> &str {
-        let mut depth = 1;
-        for (offset, c) in text[open..].char_indices() {
-            match c {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return &text[open..open + offset];
-                    }
+    fn identifier_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+    /// The offset in `text`, from `start`, of the first character at which
+    /// `stop(character, depth)` holds, reading outside string and char
+    /// literals; `depth` counts the brackets opened from `depth`.
+    fn scan(
+        text: &str,
+        start: usize,
+        mut depth: i32,
+        stop: impl Fn(char, i32) -> bool,
+    ) -> Option<usize> {
+        let chars: Vec<(usize, char)> = text[start..].char_indices().collect();
+        let (mut quoted, mut escaped, mut i) = (false, false, 0);
+        while let Some(&(offset, c)) = chars.get(i) {
+            i += 1;
+            if quoted {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    quoted = false;
                 }
+                continue;
+            }
+            match c {
+                '"' => quoted = true,
+                '\'' if chars.get(i + 1).is_some_and(|&(_, close)| close == '\'') => {
+                    i += 2;
+                    continue;
+                }
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
                 _ => {}
             }
+            if stop(c, depth) {
+                return Some(start + offset);
+            }
         }
-        panic!("unbalanced call at {open}")
+        None
     }
-    fn args(inner: &str) -> Vec<String> {
-        let (mut depth, mut current, mut out, mut quoted) = (0, String::new(), vec![], false);
-        for c in inner.chars() {
-            if c == '"' {
-                quoted = !quoted;
-            }
-            if !quoted {
-                match c {
-                    '(' | '[' | '{' => depth += 1,
-                    ')' | ']' | '}' => depth -= 1,
-                    ',' if depth == 0 => {
-                        out.push(std::mem::take(&mut current));
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            current.push(c);
+    /// The text between the bracket that opens before `open` and its match.
+    fn inner(text: &str, open: usize) -> &str {
+        let close = scan(text, open, 1, |_, depth| depth == 0)
+            .unwrap_or_else(|| panic!("unbalanced call at {open}"));
+        &text[open..close]
+    }
+    fn args(inner: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut from = 0;
+        while let Some(comma) = scan(inner, from, 0, |c, depth| c == ',' && depth == 0) {
+            out.push(&inner[from..comma]);
+            from = comma + 1;
         }
-        out.push(current);
+        out.push(&inner[from..]);
         out
     }
-    fn literal(text: &str) -> Option<String> {
-        let start = text.find('"')? + 1;
-        let end = start + text[start..].find('"')?;
-        Some(text[start..end].to_string())
+    fn literals(text: &str) -> Vec<String> {
+        text.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    }
+    fn path_like(literal: &str) -> bool {
+        let path = literal.split('?').next().unwrap_or_default();
+        !path.contains(char::is_whitespace)
+            && (literal.contains('/') || literal.contains('?'))
+            && !literal.starts_with('{')
+    }
+    /// Where the argument list of the call whose name ends at `after` opens:
+    /// right after a `(` or after a turbofish's `>(`.
+    fn call_open(code: &str, after: usize) -> Option<usize> {
+        let rest = &code[after..];
+        if rest.starts_with('(') {
+            return Some(after + 1);
+        }
+        let generics = rest.strip_prefix("::<")?;
+        let mut depth = 1;
+        let close = generics.char_indices().find_map(|(offset, c)| {
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(offset)
+        })?;
+        let open = after + 3 + close + 1;
+        code[open..].starts_with('(').then_some(open + 1)
     }
     let mut paths = Vec::new();
     let mut unresolved = Vec::new();
+    let (mut seen, mut read) = (0, 0);
     for (file, source) in SOURCES {
-        // the checks' code only: each file's test module is its last item
-        let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
-        for (call, method) in CALLS {
-            for (at, _) in code.match_indices(call) {
-                let before = &code[..at];
-                // a definition, or a longer name ending in the call's
-                if before.ends_with("fn ")
-                    || before
-                        .chars()
-                        .last()
-                        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':')
-                {
-                    continue;
+        // the checks' code only: each file's test module is its last item;
+        // comments and `use` statements blanked, a name in them is no call
+        let mut in_use = false;
+        let code = source
+            .split("\n#[cfg(test)]\nmod ")
+            .next()
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    return "";
                 }
-                let call_args = args(inner(code, at + call.len()));
-                let Some(arg) = call_args.get(1).map(|arg| arg.trim().to_string()) else {
+                if ["use ", "pub use ", "pub(crate) use ", "pub(super) use "]
+                    .iter()
+                    .any(|prefix| trimmed.starts_with(prefix))
+                {
+                    in_use = true;
+                }
+                if in_use {
+                    in_use = !line.contains(';');
+                    return "";
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for (name, method) in HELPERS {
+            let sites: Vec<usize> = code
+                .match_indices(name)
+                .map(|(at, _)| at)
+                .filter(|&at| {
+                    !code[..at].chars().next_back().is_some_and(identifier_char)
+                        && !code[at + name.len()..]
+                            .chars()
+                            .next()
+                            .is_some_and(identifier_char)
+                        && !code[..at].ends_with("fn ")
+                })
+                .collect();
+            seen += sites.len();
+            for at in sites {
+                let Some(open) = call_open(&code, at + name.len()) else {
                     continue;
                 };
-                let name = arg.trim_start_matches('&');
-                let template = if arg.contains('"') {
-                    literal(&arg)
-                } else if let Some(function) = name
-                    .split_once('(')
-                    .map(|(function, _)| function)
-                    .filter(|function| function.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                {
+                read += 1;
+                let call_args = args(inner(&code, open));
+                let arg = call_args.get(1).map(|arg| arg.trim()).unwrap_or_default();
+                let target = arg.trim_start_matches(['&', '*']);
+                let (bound, after_name) = target.split_at(
+                    target
+                        .find(|c: char| !identifier_char(c))
+                        .unwrap_or(target.len()),
+                );
+                let templates: Vec<String> = if arg.contains('"') {
+                    literals(arg).into_iter().take(1).collect()
+                } else if after_name.starts_with('(') {
                     // a path function of the checks' (`transaction_cells_path`):
-                    // the literal its body formats
-                    code.find(&format!("fn {function}(")).and_then(|defined| {
-                        let body = &code[defined..];
-                        literal(&body[..body.find("\n}\n").unwrap_or(body.len())])
-                    })
-                } else {
-                    [format!("let {name} = "), format!("let mut {name} = ")]
-                        .iter()
-                        .filter_map(|binding| before.rfind(binding.as_str()))
-                        .max()
-                        .and_then(|bound| {
-                            let statement = &before[bound..];
-                            literal(&statement[..statement.find(";\n").unwrap_or(statement.len())])
+                    // every path literal its body formats
+                    code.find(&format!("fn {bound}("))
+                        .map(|defined| {
+                            let body = &code[defined..];
+                            literals(&body[..body.find("\n}\n").unwrap_or(body.len())])
+                                .into_iter()
+                                .filter(|literal| path_like(literal))
+                                .collect()
                         })
+                        .unwrap_or_default()
+                } else {
+                    // a local of the enclosing function: its last `let`, a
+                    // tuple binding included; every path literal of it
+                    let scope = &code[code[..at].rfind("fn ").unwrap_or(0)..at];
+                    scope
+                        .match_indices("let ")
+                        .map(|(start, _)| start)
+                        .filter(|&start| {
+                            !scope[..start]
+                                .chars()
+                                .next_back()
+                                .is_some_and(identifier_char)
+                        })
+                        .filter_map(|start| {
+                            let statement = &scope[start + 4..];
+                            let equals = statement.find(" = ")?;
+                            let pattern = statement[..equals]
+                                .split(':')
+                                .next()
+                                .unwrap_or_default()
+                                .trim();
+                            let pattern = pattern.strip_prefix("mut ").unwrap_or(pattern);
+                            let binds = pattern == bound
+                                || (pattern.starts_with('(')
+                                    && pattern.trim_matches(['(', ')']).split(',').any(|part| {
+                                        let part = part.trim();
+                                        part.strip_prefix("mut ").unwrap_or(part) == bound
+                                    }));
+                            binds.then_some(start + 4 + equals + 3)
+                        })
+                        .last()
+                        .map(|value| {
+                            let statement = &scope[value..];
+                            let end = scan(statement, 0, 0, |c, depth| c == ';' && depth == 0)
+                                .unwrap_or(statement.len());
+                            literals(&statement[..end])
+                                .into_iter()
+                                .filter(|literal| path_like(literal))
+                                .collect()
+                        })
+                        .unwrap_or_default()
                 };
-                match template.filter(|template| !template.starts_with('{')) {
-                    Some(template) => paths.push((
+                let templates: Vec<String> = templates
+                    .into_iter()
+                    .filter(|template| !template.starts_with('{'))
+                    .collect();
+                if templates.is_empty() {
+                    unresolved.push(format!("{file}: {name}(ctx, {arg}"));
+                }
+                for template in templates {
+                    paths.push((
                         file,
                         method,
                         template
@@ -1909,8 +2053,7 @@ fn verify_check_api_paths() -> (Vec<(&'static str, &'static str, String)>, Vec<S
                             .next()
                             .unwrap()
                             .to_string(),
-                    )),
-                    None => unresolved.push(format!("{file}: {call}ctx, {arg}")),
+                    ));
                 }
             }
         }
@@ -1918,23 +2061,45 @@ fn verify_check_api_paths() -> (Vec<(&'static str, &'static str, String)>, Vec<S
     paths.sort();
     paths.dedup();
     unresolved.sort();
-    (paths, unresolved)
+    SweptPaths {
+        paths,
+        unresolved,
+        seen,
+        read,
+    }
 }
 
-/// Lane "scripts list", round 2, item 7: every path a verify check asks of
-/// the API is a mounted route, by the method the check uses. Each path the
-/// checks' source builds is asked of the production router, every `{…}`
-/// placeholder filled with a 32-byte hex value: a route answers (an entity
-/// it does not hold is a JSON error, a bad parameter a 400), an unmounted
-/// path is the router's own empty 404, a mounted path asked by the wrong
-/// method a 405. What it cannot catch: a mounted route that does not answer
-/// what the check reads (S41 and S42 read `/transactions/{hash}`, mounted,
-/// whose summary holds no cells: held by the real-route test above), and a
-/// path built from a function's parameter (a helper's own call, its callers'
-/// paths swept), named in the list below.
+/// Lane "scripts list", round 2, item 7 (round 3, A): every path a verify
+/// check asks of the API is a mounted route, by the method the check uses.
+/// Each path the checks' source builds is asked of the production router,
+/// every `{…}` placeholder filled with a 32-byte hex value: a route answers
+/// (an entity it does not hold is a JSON error, a bad parameter a 400), an
+/// unmounted path is the router's own empty 404, a mounted path asked by the
+/// wrong method a 405. Every call site is read (the count of sites read must
+/// make up the separate count of sites seen), so a call form the sweep cannot
+/// read fails it rather than vanishing, and the list of calls whose path it
+/// cannot resolve is the complete rest.
+///
+/// What it still cannot see: a mounted route that does not answer what the
+/// check reads (round 2's S41 and S42 read `/transactions/{hash}`, mounted,
+/// whose summary holds no cells: the real-route tests above hold that); a
+/// mistyped path a parameter route still matches (`cells/x/y` against
+/// `/cells/{tx_hash}/{output_index}` answers a JSON 400, which reads as
+/// mounted); a path a helper builds from its caller's (the four pinned below;
+/// their callers' paths are swept); a path argument built in a form none of
+/// the three readings covers, which lands in that pinned list.
 #[tokio::test]
 async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
-    let (paths, unresolved) = verify_check_api_paths();
+    let SweptPaths {
+        paths,
+        unresolved,
+        seen,
+        read,
+    } = verify_check_api_paths();
+    assert_eq!(
+        read, seen,
+        "every whole-word use of a helper's name in the checks' code is a call the sweep reads"
+    );
     assert!(
         paths.len() > 60,
         "the sweep reads the checks' paths: {paths:?}"
