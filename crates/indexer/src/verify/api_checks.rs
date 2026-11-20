@@ -10947,11 +10947,17 @@ mod tests {
     /// (block 7) of S44's tests.
     struct CodeIndexResponder {
         rows: Vec<serde_json::Value>,
+        /// The rows once the API's synced block has been read (the indexer
+        /// caught up): `rows` when `None`.
+        rows_late: Option<Vec<serde_json::Value>>,
+        caught_up: std::sync::atomic::AtomicBool,
     }
 
     impl Respond for CodeIndexResponder {
         fn respond(&self, request: &Request) -> ResponseTemplate {
             if request.url.path() == "/api/v1/statistics/network" {
+                self.caught_up
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 return ResponseTemplate::new(200).set_body_json(network_stats_body(10));
             }
             if request.url.path() == "/api/v1/verify/code-cells" {
@@ -10960,8 +10966,11 @@ mod tests {
                     .query_pairs()
                     .map(|(key, value)| (key.into_owned(), value.into_owned()))
                     .collect();
-                return ResponseTemplate::new(200)
-                    .set_body_json(code_index_answer(&self.rows, &query));
+                let rows = match &self.rows_late {
+                    Some(late) if self.caught_up.load(std::sync::atomic::Ordering::SeqCst) => late,
+                    _ => &self.rows,
+                };
+                return ResponseTemplate::new(200).set_body_json(code_index_answer(rows, &query));
             }
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             let result = match body["method"].as_str().unwrap_or_default() {
@@ -10981,11 +10990,23 @@ mod tests {
     }
 
     fn run_code_index_check(rows: Vec<serde_json::Value>) -> CheckResult {
+        run_code_index_check_through(rows, None)
+    }
+
+    /// S44 over `rows`, and `rows_late` once the indexer has caught up.
+    fn run_code_index_check_through(
+        rows: Vec<serde_json::Value>,
+        rows_late: Option<Vec<serde_json::Value>>,
+    ) -> CheckResult {
         let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
         let server = runtime.block_on(MockServer::start());
         runtime.block_on(async {
             Mock::given(wiremock::matchers::any())
-                .respond_with(CodeIndexResponder { rows })
+                .respond_with(CodeIndexResponder {
+                    rows,
+                    rows_late,
+                    caught_up: std::sync::atomic::AtomicBool::new(false),
+                })
                 .mount(&server)
                 .await;
         });
@@ -11054,6 +11075,55 @@ mod tests {
             code_row(CODE_X, 0xd3, 0, 2, CODE_INDEX_TIME),
         ]);
         assert_one_code_index_finding(&result, 0xd3, "transaction index 2");
+    }
+
+    /// Lane "scripts list", round 3, B: a row naming an output its
+    /// transaction does not have is a finding (the request-time refusal
+    /// "output … is outside canonical output count …" is S44's alone since
+    /// round 2).
+    #[test]
+    fn code_index_check_finds_a_row_naming_an_output_its_transaction_lacks() {
+        let result = run_code_index_check(vec![code_row(CODE_X, 0xd1, 5, 1, CODE_INDEX_TIME)]);
+        assert_one_code_index_finding(&result, 0xd1, "the transaction has no output 5");
+    }
+
+    /// Round 3, B: a row at a block the node does not have is a finding.
+    #[test]
+    fn code_index_check_finds_a_row_at_a_block_the_node_lacks() {
+        let mut row = code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME);
+        row["blockNumber"] = json!(9);
+        let result = run_code_index_check(vec![row]);
+        assert_one_code_index_finding(&result, 0xd1, "the node has no block 9");
+    }
+
+    /// Round 3, B: a row whose cell's data hashes to its binary but is not
+    /// code (no code index row names data that is not code) is a finding.
+    #[test]
+    fn code_index_check_finds_a_row_whose_cell_is_not_code() {
+        // tx 0xd2's output 0 holds empty data: the row names its hash
+        let result = run_code_index_check(vec![code_row("0x", 0xd2, 0, 2, CODE_INDEX_TIME)]);
+        assert_one_code_index_finding(&result, 0xd2, "is not code");
+    }
+
+    /// Round 3, B: a candidate the second walk no longer holds as it was is
+    /// no finding: the indexer, caught up with the node, filed the row anew
+    /// (its time changed) or holds it no more (a block the node replaced).
+    #[test]
+    fn code_index_check_drops_a_candidate_the_second_walk_no_longer_holds() {
+        for rows_late in [vec![code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME)], vec![]] {
+            let result = run_code_index_check_through(
+                vec![code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME + 1)],
+                Some(rows_late),
+            );
+            assert!(result.passed(), "{:?}", result.findings);
+            assert_eq!(result.items_checked, 1);
+        }
+        // the same candidate, still filed at the second walk, stands
+        let result = run_code_index_check_through(
+            vec![code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME + 1)],
+            Some(vec![code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME + 1)]),
+        );
+        assert_one_code_index_finding(&result, 0xd1, "the row's timestamp");
     }
 
     /// Lane "scripts list", S44: rows that state the place and time the
