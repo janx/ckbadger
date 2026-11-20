@@ -93,12 +93,20 @@ use rocksdb::DB;
 ///   and a stored label states no standard): no store stamped 8 outlives its
 ///   test or its scratch run (a paired bulk run's stores are deleted by its
 ///   runner), and the owner's re-sync starts from a purge (the lead's ruling).
+/// - 9: the code-cell indexes hold what the script list reads (lane "scripts
+///   list"): each `cell_by_data_hash` row's value is the code cell's place
+///   and time (the creating transaction's index in its block and the block's
+///   timestamp, `CodeCellPlace`), and `live_code_cells_by_type` holds every
+///   live code cell with a type script, Type ID included, its value the
+///   binary, the Type ID flag and the cell's lock (`LiveCodeCellValue`). A
+///   store stamped 8 holds empty code index values and indexes neither a
+///   Type ID code cell nor any lock. No column family is added.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 8;
+pub const STORE_LAYOUT: u32 = 9;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -108,7 +116,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      recognised by their pair, the recognised type codes that ran on each activity, a token \
      row only once the chain holds the token and holding what the chain says, \
      an xUDT extension's Unique Cell bound by its pair, the live code cells indexed by their type \
-     script";
+     script, each code cell's place and time in the code index, every live code cell with a type \
+     script indexed with its lock and whether its type is Type ID";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
