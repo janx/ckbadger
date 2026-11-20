@@ -72,9 +72,10 @@ const MAX_CODE_CELL_ROWS: usize = 64;
 
 #[derive(Debug, Deserialize)]
 pub struct CodeCellsQuery {
-    /// The rows from the first key at or after this one (a 32-byte binary,
-    /// any value: the verifier's random start). Required.
-    pub from: Option<String>,
+    /// The rows after this full code index key (74 bytes: binary, block,
+    /// out point; the last row of the previous answer); from the index's
+    /// first row without it.
+    pub after: Option<String>,
     /// Rows to return; defaults to (and may not exceed) [`MAX_CODE_CELL_ROWS`].
     pub limit: Option<usize>,
 }
@@ -101,12 +102,14 @@ pub struct CodeCellRowResponse {
     pub timestamp_ms: u64,
 }
 
-/// `GET /api/v1/verify/code-cells?from=0x…` — the stored `cell_by_data_hash`
-/// rows (the code index, lane "scripts list") from a key on, each with its
-/// place and time: raw and bounded (one row past `limit` read), from the
-/// request's one read pin. The verifier holds each sampled row to the node
-/// (`code_index_values_match_chain`, S44) and samples the live code cells it
-/// names (`live_code_cells_index_matches_chain`, S43).
+/// `GET /api/v1/verify/code-cells[?after=0x…]` — the stored
+/// `cell_by_data_hash` rows (the code index, lane "scripts list") in key
+/// order, from the first or after a full key, each with its place and time:
+/// raw and bounded (one row past `limit` read), from the request's one read
+/// pin; every row's value decoded. The verifier walks the whole index by
+/// continuing after each answer's last key (round 2) and holds a uniform
+/// sample of its rows to the node (`code_index_values_match_chain`, S44;
+/// `live_code_cells_index_matches_chain`, S43).
 async fn export_code_cells(
     State(state): State<Arc<AppState>>,
     Query(query): Query<CodeCellsQuery>,
@@ -117,14 +120,24 @@ async fn export_code_cells(
             "limit must be between 1 and {MAX_CODE_CELL_ROWS}, got {limit}"
         )));
     }
-    let from = query
-        .from
-        .as_deref()
-        .ok_or_else(|| ApiError::bad_request("give from, a 32-byte key"))?;
-    let start = parse_hash32(from, "from")?;
+    let after = match query.after.as_deref() {
+        None => None,
+        Some(after) => {
+            let key = hex::decode(after.trim_start_matches("0x"))
+                .ok()
+                .filter(|key| key.len() == ckbadger_store::keys::CELL_INDEX_KEY_SIZE)
+                .ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "after must be a {}-byte code index key in hex, got {after:?}",
+                        ckbadger_store::keys::CELL_INDEX_KEY_SIZE
+                    ))
+                })?;
+            Some(key)
+        }
+    };
     let store = state.store.clone();
     let (rows, complete) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let mut rows = store.list_code_index_rows_from(&start, limit + 1)?;
+        let mut rows = store.list_code_index_rows_after(after.as_deref(), limit + 1)?;
         let complete = rows.len() <= limit;
         rows.truncate(limit);
         Ok((rows, complete))

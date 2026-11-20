@@ -441,10 +441,18 @@ second apart; an index that does not catch up is an error naming both blocks): t
 read again, and a missing cell read again at the node. So a code cell created or consumed in a
 block the node has and the indexer had not reached is not reported. A type whose cells or rows
 exceed one walk is named as not compared. A type that lost every row is not reached by the row
-sample, so the check also samples the code index (`GET /verify/code-cells?from=`, `--sample-count`
-random keys, every code cell ever created): each sampled code cell the node holds live under a
-type script must have its row under that type (a Type ID reference's one cell is found missing
-this way), confirmed at the second read as a missing cell is. It needs RPC.
+sample, so the check also walks the code index whole, every code cell ever created
+(`GET /verify/code-cells`, page by page, each answer continuing after the last row's full key:
+API reads only, one request per 64 rows), and draws a uniform sample of its rows: `--sample-count`
+rows by the run's seed, every row when the index holds no more (the default 1000 holds mainnet's
+whole index, 903 rows at block 21,065,524), any row drawable, not only the first row of a binary: each
+sampled code cell the node holds live under a type script must have its row under that type (a
+Type ID reference's one cell, or a cell that is not the first to carry its binary, is found
+missing this way), confirmed at the second read as a missing cell is. The rows it holds to the
+node are both samples (its progress and its checked count: the row sample, then the code index
+sample, live under a type or not, its total set to the real number once both are drawn); the pass
+detail names how many code index rows were held to the node of how many walked, and how many of
+them live under a type. It needs RPC.
 
 ### Code Index Place and Time vs the Node (S44)
 
@@ -452,15 +460,20 @@ this way), confirmed at the second read as a missing cell is. It needs RPC.
 `cell_by_data_hash` row states the creating transaction's index in its block and the block's
 timestamp, from which the script list, a family page and the `/hardforks` marker read a version's
 first deployment without reading the transaction or the header) to the node. The index holds one
-row per code cell ever created, live or consumed (a few thousand on mainnet), and every row costs
-one block read at the node, so the rows are sampled: `--sample-count` random keys (at most 32),
-each the first row at or after its key (`GET /verify/code-cells?from=`), wrapping to the first row
-past the last; a random key reaches a binary by the gap before it, so a binary many cells carry
-weighs as one. Each sampled row is held to its block (`get_block_by_number`): the header's
+row per code cell ever created, live or consumed (903 on mainnet at block 21,065,524). It is walked
+whole through the API (`GET /verify/code-cells`, page by page after each answer's last full key, one
+request per 64 rows: 15 for mainnet's index), and every row's value is decoded on
+the way, so a malformed value anywhere fails the walk. The rows held to the node are a uniform
+sample of all of them: `--sample-count` rows drawn by the run's seed, every row when the index
+holds no more (the default 1000 holds mainnet's whole index: 903 rows in 810 blocks, each block read
+once for all its sampled rows, about 3 ms a block at the node), every row of every binary drawable,
+the rows of a binary's first block that decide its first deployment among them. Its progress and
+its pass detail state the real numbers ("903 of 903 rows"). Each sampled row is held to its
+block (`get_block_by_number`): the header's
 timestamp is the row's, the row's transaction is in the block at the row's index, and its output
 carries data that hashes to the row's binary and is code (the checks the list made on every
-request before the lane). A finding stands only if the row is still filed at a second read taken
-once the indexer has caught up with the node. It needs RPC.
+request before the lane). A finding stands only if the row is still filed as it was when the index
+is walked again, once the indexer has caught up with the node. It needs RPC.
 
 Its limit: it recognises codes through the builder's own `is_recognized_type`, so it shares the
 builder's recognition rule. It catches a row that does not hold what the builder recognises (a

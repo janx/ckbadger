@@ -123,6 +123,13 @@ impl ProgressReporter {
         }
     }
 
+    /// The real total, once a check knows it (a sample drawn after a walk).
+    pub fn set_length(&self, n: u64) {
+        if let Some(ref bar) = self.bar {
+            bar.set_length(n);
+        }
+    }
+
     pub fn set_message(&self, msg: &str) {
         if let Some(ref bar) = self.bar {
             bar.set_message(msg.to_string());

@@ -832,25 +832,31 @@ impl CkbadgerStore {
         }
     }
 
-    /// Up to `limit` rows of the code index (`cell_by_data_hash`) from the
-    /// first key at or after `from`, in key order, each with its place: the
-    /// verifier's sample (`/verify/code-cells`, lane "scripts list"). A
-    /// malformed row is an error naming it.
-    pub fn list_code_index_rows_from(
+    /// Up to `limit` rows of the code index (`cell_by_data_hash`) in key
+    /// order: from its first row, or after the full key `after` (the row at
+    /// it is not repeated), each with its place. The verifier walks the whole
+    /// index this way (`/verify/code-cells`, lane "scripts list", round 2),
+    /// and every row's value is decoded on the way: a malformed key or value
+    /// anywhere is an error naming it.
+    pub fn list_code_index_rows_after(
         &self,
-        from: &[u8],
+        after: Option<&[u8]>,
         limit: usize,
     ) -> anyhow::Result<Vec<CodeIndexRow>> {
+        let mode = match after {
+            Some(key) => rocksdb::IteratorMode::From(key, rocksdb::Direction::Forward),
+            None => rocksdb::IteratorMode::Start,
+        };
         let mut rows = Vec::new();
-        for item in self.iterator_cf(
-            self.cf_cell_by_data_hash(),
-            rocksdb::IteratorMode::From(from, rocksdb::Direction::Forward),
-        ) {
+        for item in self.iterator_cf(self.cf_cell_by_data_hash(), mode) {
             if rows.len() == limit {
                 break;
             }
             let (key, value) =
                 item.map_err(|e| anyhow::anyhow!("failed to scan cell_by_data_hash: {e}"))?;
+            if after.is_some_and(|after| key.as_ref() == after) {
+                continue;
+            }
             let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
             rows.push(CodeIndexRow {
                 binary: key[..32].try_into().expect("a 74-byte key holds a binary"),

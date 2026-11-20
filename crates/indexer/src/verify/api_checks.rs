@@ -6565,34 +6565,86 @@ struct CodeIndexRowEvidence {
 #[derive(Debug, serde::Deserialize)]
 struct CodeIndexPage {
     rows: Vec<CodeIndexRowEvidence>,
+    complete: bool,
 }
 
-/// The first code index row at or after the 32-byte key `from`, wrapping to
-/// the index's first row past its last; `None` for an empty index.
-fn sample_code_index_row(
-    ctx: &CheckContext,
-    from: &[u8],
-) -> anyhow::Result<Option<CodeIndexRowEvidence>> {
-    let first = |from: &[u8]| -> anyhow::Result<Option<CodeIndexRowEvidence>> {
-        let page: CodeIndexPage = api_get(
-            ctx,
-            &format!("verify/code-cells?from=0x{}&limit=1", hex::encode(from)),
-        )?;
-        Ok(page.rows.into_iter().next())
-    };
-    match first(from)? {
-        Some(row) => Ok(Some(row)),
-        None => first(&[0u8; 32]),
+impl CodeIndexRowEvidence {
+    /// The row's full code index key, in hex: binary ‖ block (8 bytes BE) ‖
+    /// tx hash ‖ output index (2 bytes BE).
+    fn key_hex(&self) -> anyhow::Result<String> {
+        let hash = |value: &str, what: &str| -> anyhow::Result<String> {
+            let hex = value.trim_start_matches("0x").to_ascii_lowercase();
+            anyhow::ensure!(
+                hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "code index row {what} {value} is not 32 bytes of hex"
+            );
+            Ok(hex)
+        };
+        let block = u64::try_from(self.block_number)
+            .map_err(|_| anyhow::anyhow!("code index row at block {}", self.block_number))?;
+        let index = u16::try_from(self.output_index).map_err(|_| {
+            anyhow::anyhow!("code index row with output index {}", self.output_index)
+        })?;
+        Ok(format!(
+            "{}{block:016x}{}{index:04x}",
+            hash(&self.data_hash, "binary")?,
+            hash(&self.tx_hash, "tx hash")?
+        ))
     }
 }
 
-/// A random 32-byte key of the sample.
-fn sample_key(sampler: &mut LcgSampler) -> Vec<u8> {
-    sampler
-        .sample_range(4, u64::MAX)
-        .into_iter()
-        .flat_map(u64::to_be_bytes)
-        .collect()
+/// Rows per `GET /verify/code-cells` answer the walk asks for.
+const CODE_INDEX_PAGE: usize = 64;
+
+/// The whole code index, walked by key through `GET /verify/code-cells`
+/// (lane "scripts list", round 2): each answer continues after the last
+/// row's full key. API reads only, one request per 64 rows (mainnet's 903
+/// rows at block 21,065,524: 15 requests), and the export decodes every row's value,
+/// so a malformed value anywhere fails the walk.
+fn walk_code_index(ctx: &CheckContext) -> anyhow::Result<Vec<CodeIndexRowEvidence>> {
+    let mut rows: Vec<CodeIndexRowEvidence> = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let path = match &after {
+            None => format!("verify/code-cells?limit={CODE_INDEX_PAGE}"),
+            Some(key) => format!("verify/code-cells?limit={CODE_INDEX_PAGE}&after=0x{key}"),
+        };
+        let page: CodeIndexPage = api_get(ctx, &path)?;
+        let complete = page.complete;
+        let last = page
+            .rows
+            .last()
+            .map(CodeIndexRowEvidence::key_hex)
+            .transpose()?;
+        rows.extend(page.rows);
+        if complete {
+            return Ok(rows);
+        }
+        let last = last.ok_or_else(|| {
+            anyhow::anyhow!("GET /verify/code-cells answered no row and more to come")
+        })?;
+        anyhow::ensure!(
+            after.as_ref().is_none_or(|previous| last > *previous),
+            "GET /verify/code-cells did not move past key 0x{}",
+            after.unwrap_or_default()
+        );
+        after = Some(last);
+    }
+}
+
+/// A uniform sample of `count` of `rows` (every row when there are no more),
+/// drawn by the run's seed, in key order: every row of the index can be drawn,
+/// not only the first row of a binary.
+fn uniform_sample(
+    rows: &[CodeIndexRowEvidence],
+    count: usize,
+    seed: u64,
+) -> Vec<&CodeIndexRowEvidence> {
+    let mut drawn: Vec<usize> = (0..rows.len()).collect();
+    LcgSampler::new(seed).shuffle(&mut drawn);
+    drawn.truncate(count);
+    drawn.sort_unstable();
+    drawn.into_iter().map(|index| &rows[index]).collect()
 }
 
 /// The hash of the type script the node holds `tx_hash:index` live under,
@@ -6814,8 +6866,11 @@ impl Check for LiveCodeCellsIndexMatchesChain {
     fn requires_sampling(&self) -> bool {
         true
     }
+    /// The rows held to the node: the row sample (at most 32) and the code
+    /// index sample (at most `--sample-count`); the real number once both
+    /// are drawn (`ProgressReporter::set_length`).
     fn estimated_total(&self, ctx: &CheckContext) -> Option<u64> {
-        Some(ctx.sample_count.min(LIVE_CODE_CELLS_SAMPLE_MAX) as u64)
+        Some((ctx.sample_count.min(LIVE_CODE_CELLS_SAMPLE_MAX) + ctx.sample_count) as u64)
     }
     fn run(&self, ctx: &CheckContext, progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
         let rpc_url = ctx.rpc_url.as_deref().ok_or_else(|| {
@@ -6866,19 +6921,15 @@ impl Check for LiveCodeCellsIndexMatchesChain {
                 _ => {}
             }
         }
-        // The code index sampled the same way (lane "scripts list"): every
-        // code cell ever created, so a live code cell whose type has no row
-        // at all (a Type ID reference's one cell) is reached too.
-        let mut code_sampler = LcgSampler::new(ctx.seed.wrapping_add(4343));
-        let mut code_sampled: Vec<CodeIndexRowEvidence> = Vec::new();
-        for _ in 0..samples {
-            let key = sample_key(&mut code_sampler);
-            if let Some(row) = sample_code_index_row(ctx, &key)? {
-                if !code_sampled.contains(&row) {
-                    code_sampled.push(row);
-                }
-            }
-        }
+        // The code index, every code cell ever created (lane "scripts list"):
+        // walked whole (API reads only), and a uniform sample of its rows held
+        // to the node, so a live code cell whose type has no row at all (a
+        // Type ID reference's one cell, any cell that is not the first to
+        // carry its binary) is reached too (round 2).
+        let code_index = walk_code_index(ctx)?;
+        let code_sampled =
+            uniform_sample(&code_index, ctx.sample_count, ctx.seed.wrapping_add(4343));
+        progress.set_length((sampled.len() + code_sampled.len()) as u64);
 
         let mut findings = Vec::new();
         let mut checked = 0u64;
@@ -6944,7 +6995,9 @@ impl Check for LiveCodeCellsIndexMatchesChain {
         // must have its row under that type.
         let mut code_cells_held = 0usize;
         for row in &code_sampled {
+            // held to the node, live under a type or not
             checked += 1;
+            progress.inc(1);
             let Some(type_hash) =
                 node_live_code_cell_type(ctx, rpc_url, &row.tx_hash, row.output_index)?
             else {
@@ -7031,10 +7084,11 @@ impl Check for LiveCodeCellsIndexMatchesChain {
         }
         let mut detail = format!(
             "{} sampled rows held to the node; the code cells of {} type(s) compared both ways; \
-             {} sampled code index cell(s), {} live under a type, each filed",
+             {} of {} code index rows held to the node, {} live under a type, each filed",
             sampled.len(),
             types_compared,
             code_sampled.len(),
+            code_index.len(),
             code_cells_held
         );
         if !not_compared.is_empty() {
@@ -7055,29 +7109,27 @@ impl Check for LiveCodeCellsIndexMatchesChain {
 /// to the key's binary and is code (the checks the list made on every request
 /// until this lane).
 ///
-/// The index holds one row per code cell ever created, live or consumed (a
-/// few thousand on mainnet by the lead's count; every row is one block read
-/// at the node), so the rows are sampled, as S43 samples its index: from
-/// `--sample-count` random keys (at most 32), each the first row at or after
-/// its key (`GET /verify/code-cells?from=`), wrapping to the first row past
-/// the last. A random key reaches a binary by the gap before it, so a binary
-/// many cells carry weighs as one. A finding stands only if the row still
-/// holds at a second read taken once the indexer has caught up with the node
-/// (a block the indexer had and the node has since replaced).
+/// The index holds one row per code cell ever created, live or consumed (903
+/// rows in 810 blocks on mainnet at block 21,065,524). It is walked whole
+/// through the API, every row's value decoded, and the rows held to the node
+/// are `--sample-count` of them drawn uniformly (every row when the index
+/// holds no more: the default 1000 holds mainnet's whole index), each block
+/// read once for all its sampled rows (one block read is about 3 ms at the
+/// node). Every row of every binary can be drawn, the rows of a binary's
+/// first block that decide its first deployment among them (lane "scripts
+/// list", round 2). A finding stands only if the row is still filed as it
+/// was when the index is walked again once the indexer has caught up with the
+/// node (a block the indexer had and the node has since replaced).
 pub struct CodeIndexValuesMatchChain;
 
-const CODE_INDEX_SAMPLE_MAX: usize = 32;
-
-/// Why the node's block says `row` is not what the code index states, if it
-/// does: each fault a reason.
-fn code_index_row_at_node(
-    ctx: &CheckContext,
-    rpc_url: &str,
+/// Why the node's block (`None`: the node has no block at the row's height)
+/// says `row` is not what the code index states, if it does: each fault a
+/// reason.
+fn code_index_row_in_block(
     row: &CodeIndexRowEvidence,
+    block: Option<&serde_json::Value>,
 ) -> anyhow::Result<Vec<String>> {
-    let block_number = u64::try_from(row.block_number)
-        .map_err(|_| anyhow::anyhow!("code index row at block {}", row.block_number))?;
-    let Some(block) = rpc_get_block(ctx, rpc_url, block_number)? else {
+    let Some(block) = block else {
         return Ok(vec![format!("the node has no block {}", row.block_number)]);
     };
     let mut reasons = Vec::new();
@@ -7160,60 +7212,70 @@ impl Check for CodeIndexValuesMatchChain {
     fn requires_sampling(&self) -> bool {
         true
     }
+    /// At most `--sample-count` rows; the real number once the index is
+    /// walked (`ProgressReporter::set_length`).
     fn estimated_total(&self, ctx: &CheckContext) -> Option<u64> {
-        Some(ctx.sample_count.min(CODE_INDEX_SAMPLE_MAX) as u64)
+        Some(ctx.sample_count as u64)
     }
     fn run(&self, ctx: &CheckContext, progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
         let rpc_url = ctx
             .rpc_url
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("code_index_values_match_chain needs --rpc-url"))?;
-        let samples = ctx.sample_count.min(CODE_INDEX_SAMPLE_MAX);
+        let samples = ctx.sample_count;
         if samples == 0 {
             anyhow::bail!(
                 "code_index_values_match_chain was run with --sample-count 0: an empty sample \
                  verifies nothing"
             );
         }
-        let mut sampler = LcgSampler::new(ctx.seed.wrapping_add(44));
-        let mut sampled: Vec<CodeIndexRowEvidence> = Vec::new();
-        for _ in 0..samples {
-            let key = sample_key(&mut sampler);
-            match sample_code_index_row(ctx, &key)? {
-                Some(row) if !sampled.contains(&row) => sampled.push(row),
-                Some(_) => {}
-                None => {
-                    return Ok(CheckResult::pass_with_detail(
-                        0,
-                        "cell_by_data_hash holds no row: no code cell on this network".to_string(),
-                    ))
-                }
-            }
+        // The whole index walked (API reads only), a uniform sample of its
+        // rows held to the node: any row of a binary can be drawn, the rows
+        // that decide a first deployment among them (round 2).
+        let code_index = walk_code_index(ctx)?;
+        if code_index.is_empty() {
+            return Ok(CheckResult::pass_with_detail(
+                0,
+                "cell_by_data_hash holds no row: no code cell on this network".to_string(),
+            ));
         }
+        let sampled = uniform_sample(&code_index, samples, ctx.seed.wrapping_add(44));
+        progress.set_length(sampled.len() as u64);
+        // Each block read once for all its sampled rows, one block in hand
+        // at a time.
+        let mut by_block = sampled.clone();
+        by_block.sort_by_key(|row| row.block_number);
+        let mut block: Option<(i64, Option<serde_json::Value>)> = None;
+        let mut block_reads = 0usize;
         let mut candidates = Vec::new();
-        for row in &sampled {
+        for row in by_block {
             progress.inc(1);
-            let reasons = code_index_row_at_node(ctx, rpc_url, row)?;
+            if block
+                .as_ref()
+                .is_none_or(|(number, _)| *number != row.block_number)
+            {
+                let number = u64::try_from(row.block_number)
+                    .map_err(|_| anyhow::anyhow!("code index row at block {}", row.block_number))?;
+                block = Some((row.block_number, rpc_get_block(ctx, rpc_url, number)?));
+                block_reads += 1;
+            }
+            let reasons =
+                code_index_row_in_block(row, block.as_ref().and_then(|(_, block)| block.as_ref()))?;
             if !reasons.is_empty() {
                 candidates.push((row, reasons));
             }
         }
         // The second read, once the indexer has caught up with the node.
         let mut findings = Vec::new();
-        if !candidates.is_empty() {
+        // The index walked again: a row still filed as it was.
+        let again = if candidates.is_empty() {
+            Vec::new()
+        } else {
             wait_for_indexer_at_node_tip(ctx, rpc_url)?;
-        }
+            walk_code_index(ctx)?
+        };
         for (row, reasons) in candidates {
-            let data_hash = hex::decode(row.data_hash.trim_start_matches("0x"))
-                .map_err(|e| anyhow::anyhow!("code index row binary {}: {e}", row.data_hash))?;
-            let page: CodeIndexPage = api_get(
-                ctx,
-                &format!(
-                    "verify/code-cells?from=0x{}&limit=64",
-                    hex::encode(data_hash)
-                ),
-            )?;
-            if !page.rows.contains(row) {
+            if !again.contains(row) {
                 continue;
             }
             findings.push(Finding {
@@ -7231,8 +7293,10 @@ impl Check for CodeIndexValuesMatchChain {
         Ok(CheckResult::pass_with_detail(
             checked,
             format!(
-                "{} sampled code index rows held to their blocks at the node",
-                sampled.len()
+                "{} of {} code index rows held to their blocks at the node, {block_reads} \
+                 block(s) read",
+                sampled.len(),
+                code_index.len()
             ),
         ))
     }
@@ -10112,8 +10176,8 @@ mod tests {
     }
 
     /// `GET /verify/code-cells` over `rows`, in the code index's key order:
-    /// the first `limit` rows at or after the 32-byte key `from`, or after
-    /// the full key `after` (from the first row without it).
+    /// the first `limit` rows after the full key `after` (from the first row
+    /// without it).
     fn code_index_answer(
         rows: &[serde_json::Value],
         query: &HashMap<String, String>,
@@ -10121,25 +10185,21 @@ mod tests {
         let limit: usize = query["limit"].parse().unwrap();
         let mut rows = rows.to_vec();
         rows.sort_by_key(code_index_row_key);
-        let after: Vec<serde_json::Value> = match (query.get("from"), query.get("after")) {
-            (Some(from), None) => {
-                let from = from.trim_start_matches("0x").to_ascii_lowercase();
-                rows.into_iter()
-                    .filter(|row| code_index_row_key(row)[..64] >= *from)
-                    .collect()
-            }
-            (None, after) => {
-                let after = after.map(|after| after.trim_start_matches("0x").to_ascii_lowercase());
-                rows.into_iter()
-                    .filter(|row| {
-                        after
-                            .as_ref()
-                            .is_none_or(|after| code_index_row_key(row) > *after)
-                    })
-                    .collect()
-            }
-            (Some(_), Some(_)) => panic!("both from and after: {query:?}"),
-        };
+        assert!(
+            !query.contains_key("from"),
+            "the walk pages by after: {query:?}"
+        );
+        let after = query
+            .get("after")
+            .map(|after| after.trim_start_matches("0x").to_ascii_lowercase());
+        let after: Vec<serde_json::Value> = rows
+            .into_iter()
+            .filter(|row| {
+                after
+                    .as_ref()
+                    .is_none_or(|after| code_index_row_key(row) > *after)
+            })
+            .collect();
         let complete = after.len() <= limit;
         json!({"rows": after.into_iter().take(limit).collect::<Vec<_>>(), "complete": complete})
     }
@@ -10993,8 +11053,68 @@ mod tests {
         let result = run_code_index_check(vec![
             code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME),
             code_row(CODE_Y, 0xd2, 1, 2, CODE_INDEX_TIME),
+            code_row(CODE_X, 0xd3, 0, 3, CODE_INDEX_TIME),
         ]);
         assert!(result.passed(), "{:?}", result.findings);
+        // round 2: every row when the index holds no more than the sample,
+        // their one block read once
+        assert_eq!(
+            result.detail.as_deref(),
+            Some("3 of 3 code index rows held to their blocks at the node, 1 block(s) read")
+        );
+    }
+
+    /// Lane "scripts list", round 2: the walk reads the whole code index by
+    /// key, page after page, each row exactly once in key order; the sample
+    /// is drawn uniformly from all rows (every row when there are no more),
+    /// so a row that is not the first of its binary can be drawn.
+    #[test]
+    fn the_code_index_walk_reads_every_row_once_and_the_sample_draws_from_all() {
+        // 130 rows of one binary: three answers of 64
+        let rows: Vec<serde_json::Value> = (0..130u8)
+            .map(|n| code_row(CODE_X, n, i64::from(n % 3), 1, CODE_INDEX_TIME))
+            .collect();
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let server = runtime.block_on(MockServer::start());
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        runtime.block_on(async {
+            let rows = rows.clone();
+            let requests = requests.clone();
+            Mock::given(wiremock::matchers::any())
+                .respond_with(move |request: &Request| {
+                    requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let query: HashMap<String, String> = request
+                        .url
+                        .query_pairs()
+                        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                        .collect();
+                    ResponseTemplate::new(200).set_body_json(code_index_answer(&rows, &query))
+                })
+                .mount(&server)
+                .await;
+        });
+        let walked = walk_code_index(&mock_ctx(&server)).unwrap();
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 3);
+        let keys: Vec<String> = walked.iter().map(|row| row.key_hex().unwrap()).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(keys, sorted, "each row once, in key order");
+        assert_eq!(keys.len(), 130);
+
+        let every = uniform_sample(&walked, 1000, 42);
+        assert_eq!(every.len(), 130, "every row when the index holds no more");
+        let some = uniform_sample(&walked, 10, 42);
+        assert_eq!(some.len(), 10);
+        assert_eq!(
+            some,
+            uniform_sample(&walked, 10, 42),
+            "the run's seed decides"
+        );
+        assert!(
+            some.iter().any(|row| row.key_hex().unwrap() != keys[0]),
+            "a row that is not the binary's first is drawn"
+        );
     }
 
     /// S44: a row stating another transaction index than the transaction's

@@ -1404,12 +1404,13 @@ async fn live_code_cells_export_reads_the_index_under_a_type_and_from_a_key() {
 
 // ── `GET /api/v1/verify/code-cells` (lane "scripts list") ─────────────────
 
-/// The export reads the code index (`cell_by_data_hash`) raw from a key on:
-/// each row's binary, block and out point and its place and time, in key
-/// order, `complete` when no row follows; a limit within the cap, a 32-byte
-/// key.
+/// The export reads the code index (`cell_by_data_hash`) raw in key order:
+/// each row's binary, block and out point and its place and time, from the
+/// first row or after a full key, `complete` when no row follows; a limit
+/// within the cap, a key of the code index's width (lane "scripts list",
+/// round 2: it took a 32-byte `from` and could not page inside a binary).
 #[tokio::test]
-async fn code_cells_export_reads_the_code_index_from_a_key_with_each_rows_place() {
+async fn code_cells_export_reads_the_code_index_after_a_key_with_each_rows_place() {
     let store = test_store();
     let mut batch = StoreBatch::new(&store);
     batch.put_cell_by_data_hash(
@@ -1436,11 +1437,7 @@ async fn code_cells_export_reads_the_code_index_from_a_key_with_each_rows_place(
     batch.commit().unwrap();
     let app = create_router_without_warmup(test_config(store));
 
-    let (status, body) = get_json(
-        &app,
-        &format!("/verify/code-cells?from={}&limit=2", hex0x(&[0x00; 32])),
-    )
-    .await;
+    let (status, body) = get_json(&app, "/verify/code-cells?limit=2").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
@@ -1454,20 +1451,23 @@ async fn code_cells_export_reads_the_code_index_from_a_key_with_each_rows_place(
             "complete": false,
         })
     );
-    let (status, body) = get_json(
-        &app,
-        &format!("/verify/code-cells?from={}&limit=1", hex0x(&[0xa2; 32])),
-    )
-    .await;
+    let after = format!(
+        "0x{}{:016x}{}{:04x}",
+        hex::encode([0xa1; 32]),
+        9,
+        hex::encode([0x02; 32]),
+        1
+    );
+    let (status, body) = get_json(&app, &format!("/verify/code-cells?limit=1&after={after}")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["rows"][0]["dataHash"], hex0x(&[0xb2; 32]), "{body}");
     assert_eq!(body["rows"][0]["txIndex"], 5, "{body}");
     assert_eq!(body["complete"], true, "{body}");
     for bad in [
-        "/verify/code-cells".to_string(),
-        format!("/verify/code-cells?from={}&limit=65", hex0x(&[0x00; 32])),
-        format!("/verify/code-cells?from={}&limit=0", hex0x(&[0x00; 32])),
-        "/verify/code-cells?from=0x01".to_string(),
+        "/verify/code-cells?limit=65".to_string(),
+        "/verify/code-cells?limit=0".to_string(),
+        format!("/verify/code-cells?after={}", hex0x(&[0xa1; 32])),
+        "/verify/code-cells?after=0xzz".to_string(),
     ] {
         let (status, body) = get_json(&app, &bad).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
