@@ -16050,6 +16050,239 @@ mod tests {
                 "bulk writes the same key and the same value bytes as live"
             );
         }
+
+        /// The consensus Type ID script with `args`.
+        fn type_id_script(args: u8) -> Script {
+            Script {
+                code_hash: format!("0x{}", hex::encode(ckbadger_store::keys::TYPE_ID_CODE_HASH)),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", hex::encode([args; 32])),
+            }
+        }
+
+        /// A type script that is not Type ID.
+        fn generic_type_script() -> Script {
+            Script {
+                code_hash: format!("0x{}", "61".repeat(32)),
+                hash_type: "type".to_string(),
+                args: "0x07".to_string(),
+            }
+        }
+
+        fn lock_with_args(args: u8) -> Script {
+            Script {
+                args: format!("0x{}", hex::encode([args; 20])),
+                ..lock_script()
+            }
+        }
+
+        fn typed_output(capacity: u64, lock: Script, type_: Script) -> CellOutput {
+            CellOutput {
+                type_: Some(type_),
+                ..output(capacity, lock)
+            }
+        }
+
+        const TYPE_ID_V1: &str = "0x7f454c460201010001";
+        const TYPE_ID_V2: &str = "0x7f454c460201010002";
+        const GENERIC_CODE: &str = "0x7f454c460201010003";
+        const CODE_CAPACITY: u64 = 1000_00000000;
+
+        /// Block 101 deploys a Type ID code cell (lock args 0x11) and a code
+        /// cell under a type script that is not Type ID (lock args 0x22);
+        /// block 102 upgrades the Type ID cell to another binary under
+        /// another lock (args 0x33); block 103 consumes the Type ID cell and
+        /// leaves no cell under its type.
+        fn type_id_blocks() -> Vec<BlockResponseWithCycles> {
+            let deploy = tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    (
+                        typed_output(CODE_CAPACITY, lock_with_args(0x11), type_id_script(0xa1)),
+                        TYPE_ID_V1,
+                    ),
+                    (
+                        typed_output(CODE_CAPACITY, lock_with_args(0x22), generic_type_script()),
+                        GENERIC_CODE,
+                    ),
+                    (
+                        output(FUNDING_CAPACITY - 2 * CODE_CAPACITY - FEE, lock_script()),
+                        "0x",
+                    ),
+                ],
+            );
+            let upgrade = tx(
+                0xe2,
+                vec![input(0xe1, 0)],
+                vec![(
+                    typed_output(
+                        CODE_CAPACITY - FEE,
+                        lock_with_args(0x33),
+                        type_id_script(0xa1),
+                    ),
+                    TYPE_ID_V2,
+                )],
+            );
+            let consume = tx(
+                0xe3,
+                vec![input(0xe2, 0)],
+                vec![(output(CODE_CAPACITY - 2 * FEE, lock_script()), "0x")],
+            );
+            vec![
+                block(100, AR, vec![cellbase_tx(0xc0, FUNDING_CAPACITY)]),
+                block(101, AR, vec![cellbase_tx(0xc1, 500_00000000), deploy]),
+                block(102, AR, vec![cellbase_tx(0xc2, 500_00000000), upgrade]),
+                block(103, AR, vec![cellbase_tx(0xc3, 500_00000000), consume]),
+            ]
+        }
+
+        /// Every `live_code_cells_by_type` row, decoded.
+        fn live_code_cell_rows(
+            store: &CkbadgerStore,
+        ) -> Vec<(Vec<u8>, ckbadger_store::LiveCodeCellValue)> {
+            store
+                .iterator_cf(
+                    store.cf_live_code_cells_by_type(),
+                    rocksdb::IteratorMode::Start,
+                )
+                .map(|item| {
+                    let (key, value) = item.unwrap();
+                    let value = ckbadger_store::LiveCodeCellValue::decode(&key, &value).unwrap();
+                    (key.to_vec(), value)
+                })
+                .collect()
+        }
+
+        fn raw_live_code_cell_rows(
+            rows: &crate::sync::bulk_build::RawCfRows,
+        ) -> Vec<(Vec<u8>, Vec<u8>)> {
+            rows.iter()
+                .filter(|(cf, _, _)| *cf == ckbadger_store::CF_LIVE_CODE_CELLS_BY_TYPE)
+                .map(|(_, key, value)| (key.clone(), value.clone()))
+                .collect()
+        }
+
+        /// Lane "scripts list", part B: `live_code_cells_by_type` holds a row
+        /// for every live code cell with a type script, Type ID included: its
+        /// binary, whether the type is the consensus Type ID script, and its
+        /// lock. A Type ID code cell gets its row when created and loses it
+        /// when consumed (an upgrade: the old row goes, the new one comes with
+        /// the new cell's lock); the generic code cell's row carries its lock.
+        /// Bulk writes the same keys and value bytes at every tip, and a
+        /// rollback restores the rows of the fork point exactly.
+        #[tokio::test]
+        async fn every_live_code_cell_with_a_type_has_its_row_with_its_lock_and_type_id_flag() {
+            let all = type_id_blocks();
+            let data_hash = |data: &str| {
+                crate::parser::ScriptParser::compute_data_hash(&crate::rpc::parse_hex_to_bytes(
+                    data,
+                ))
+            };
+            let type_id_hash = ckbadger_common::script_hash(
+                &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+                1,
+                &[0xa1; 32],
+            );
+            let generic_hash = ckbadger_common::script_hash(&[0x61; 32], 1, &[0x07]);
+            let secp: [u8; 32] = crate::rpc::parse_hex_to_bytes(&lock_script().code_hash)
+                .try_into()
+                .unwrap();
+            let lock = |args: u8| ckbadger_store::CodeCellLock {
+                code_hash: secp,
+                hash_type: 1,
+                args: vec![args; 20],
+            };
+            let row = |type_hash: [u8; 32], tx: u8, index: i16, value| {
+                (
+                    ckbadger_store::keys::encode_live_code_cell_key(&type_hash, &[tx; 32], index)
+                        .to_vec(),
+                    value,
+                )
+            };
+            let generic_row = row(
+                generic_hash,
+                0xe1,
+                1,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: data_hash(GENERIC_CODE),
+                    native_type_id: false,
+                    lock: lock(0x22),
+                },
+            );
+            let v1_row = row(
+                type_id_hash,
+                0xe1,
+                0,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: data_hash(TYPE_ID_V1),
+                    native_type_id: true,
+                    lock: lock(0x11),
+                },
+            );
+            let v2_row = row(
+                type_id_hash,
+                0xe2,
+                0,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: data_hash(TYPE_ID_V2),
+                    native_type_id: true,
+                    lock: lock(0x33),
+                },
+            );
+            let sorted = |mut rows: Vec<(Vec<u8>, ckbadger_store::LiveCodeCellValue)>| {
+                rows.sort_by(|a, b| a.0.cmp(&b.0));
+                rows
+            };
+            let expected = [
+                (101, sorted(vec![generic_row.clone(), v1_row])),
+                (102, sorted(vec![generic_row.clone(), v2_row])),
+                (103, vec![generic_row]),
+            ];
+            for (tip, rows) in &expected {
+                let through = (*tip - 99) as usize;
+                let live = write_live(&all[..through]).await;
+                assert_eq!(
+                    live_code_cell_rows(&live),
+                    *rows,
+                    "live through block {tip}"
+                );
+                let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all[..through])
+                    .expect("bulk build must succeed");
+                let live_raw: Vec<(Vec<u8>, Vec<u8>)> = live
+                    .iterator_cf(
+                        live.cf_live_code_cells_by_type(),
+                        rocksdb::IteratorMode::Start,
+                    )
+                    .map(|item| {
+                        let (key, value) = item.unwrap();
+                        (key.to_vec(), value.to_vec())
+                    })
+                    .collect();
+                assert_eq!(
+                    raw_live_code_cell_rows(&bulk.activity_rows),
+                    live_raw,
+                    "bulk through block {tip}: the same keys and value bytes as live"
+                );
+            }
+            // Reorg: synced through 103, rolled back to each fork point, the
+            // rows and values are those of a store synced to it.
+            for (fork_point, rows) in [(102, &expected[1].1), (101, &expected[0].1)] {
+                let store = write_live(&all).await;
+                rollback_to(&store, fork_point);
+                assert_eq!(
+                    live_code_cell_rows(&store),
+                    *rows,
+                    "rolled back to block {fork_point}"
+                );
+            }
+            let store = write_live(&all).await;
+            rollback_to(&store, 100);
+            assert!(
+                live_code_cell_rows(&store).is_empty(),
+                "rolled back to block 100: no code cell lives"
+            );
+        }
     }
     mod all_stats_dao_parity {
         use super::*;
