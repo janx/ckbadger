@@ -10203,6 +10203,8 @@ mod tests {
             "outputIndex": index,
             "txIndex": 1,
             "timestampMs": 0,
+            "liveMarker": true,
+            "consumedMarker": false,
         })
     }
 
@@ -10981,7 +10983,18 @@ mod tests {
             "outputIndex": index,
             "txIndex": tx_index,
             "timestampMs": timestamp_ms,
+            "liveMarker": true,
+            "consumedMarker": false,
         })
+    }
+
+    /// `row` as the export states it when its out point has neither a live
+    /// nor a consumed marker: a row that names no cell (lane "scripts list",
+    /// round 4).
+    fn naming_no_cell(mut row: serde_json::Value) -> serde_json::Value {
+        row["liveMarker"] = json!(false);
+        row["consumedMarker"] = json!(false);
+        row
     }
 
     /// The API (the code index `rows`, synced to the node) and the node
@@ -11039,6 +11052,16 @@ mod tests {
         rows: Vec<serde_json::Value>,
         rows_late: Option<Vec<serde_json::Value>>,
     ) -> CheckResult {
+        run_code_index_check_sampling(rows, rows_late, None)
+    }
+
+    /// [`run_code_index_check_through`] with `--sample-count` `samples` (the
+    /// mock context's when `None`).
+    fn run_code_index_check_sampling(
+        rows: Vec<serde_json::Value>,
+        rows_late: Option<Vec<serde_json::Value>>,
+        samples: Option<usize>,
+    ) -> CheckResult {
         let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
         let server = runtime.block_on(MockServer::start());
         runtime.block_on(async {
@@ -11051,8 +11074,13 @@ mod tests {
                 .mount(&server)
                 .await;
         });
+        let ctx = rpc_ctx(&server);
+        let ctx = CheckContext {
+            sample_count: samples.unwrap_or(ctx.sample_count),
+            ..ctx
+        };
         CodeIndexValuesMatchChain
-            .run(&rpc_ctx(&server), &ProgressReporter::new(None))
+            .run(&ctx, &ProgressReporter::new(None))
             .unwrap()
     }
 
@@ -11165,6 +11193,68 @@ mod tests {
             Some(vec![code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME + 1)]),
         );
         assert_one_code_index_finding(&result, 0xd1, "the row's timestamp");
+    }
+
+    /// Lane "scripts list", round 4, 1: every code index row names a cell
+    /// (a live or a consumed marker at its out point) on a store whose bulk
+    /// build has finalized; the API skips a row that names none (the bulk
+    /// window's state), so verify holds it. The walk reads every row's
+    /// markers, so every row is held, not only the sample: with a sample of
+    /// one, both rows that name no cell are findings, each naming the row.
+    #[test]
+    fn code_index_check_finds_every_row_that_names_no_cell_in_the_whole_index() {
+        let result = run_code_index_check_sampling(
+            vec![
+                code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME),
+                naming_no_cell(code_row(CODE_Y, 0xd2, 1, 2, CODE_INDEX_TIME)),
+                naming_no_cell(code_row(CODE_X, 0xd3, 0, 3, CODE_INDEX_TIME)),
+            ],
+            None,
+            Some(1),
+        );
+        assert!(!result.passed(), "{:?}", result.detail);
+        assert_eq!(result.items_checked, 1, "one row held to the node");
+        assert_eq!(result.findings.len(), 2, "{:?}", result.findings);
+        for tx in [0xd2u8, 0xd3] {
+            assert!(
+                result.findings.iter().any(|finding| {
+                    finding.entity.contains(&hex::encode([tx; 32]))
+                        && finding
+                            .details
+                            .iter()
+                            .any(|detail| detail.contains("names no cell"))
+                }),
+                "{tx:#x}: {:?}",
+                result.findings
+            );
+        }
+    }
+
+    /// Round 4, 1: a row that names no cell at the first walk and whose cell
+    /// has its marker at the second (a bulk build that finalized, the
+    /// indexer caught up) is no finding, live or consumed; one that still
+    /// names none stands.
+    #[test]
+    fn code_index_check_drops_a_row_whose_cell_gains_its_marker_before_the_second_walk() {
+        let mut consumed = code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME);
+        consumed["liveMarker"] = json!(false);
+        consumed["consumedMarker"] = json!(true);
+        for late in [code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME), consumed] {
+            let result = run_code_index_check_through(
+                vec![naming_no_cell(code_row(
+                    CODE_X,
+                    0xd1,
+                    0,
+                    1,
+                    CODE_INDEX_TIME,
+                ))],
+                Some(vec![late]),
+            );
+            assert!(result.passed(), "{:?}", result.findings);
+        }
+        let still = naming_no_cell(code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME));
+        let result = run_code_index_check_through(vec![still.clone()], Some(vec![still]));
+        assert_one_code_index_finding(&result, 0xd1, "names no cell");
     }
 
     /// Lane "scripts list", S44: rows that state the place and time the

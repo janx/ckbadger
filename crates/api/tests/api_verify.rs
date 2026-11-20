@@ -1405,14 +1405,20 @@ async fn live_code_cells_export_reads_the_index_under_a_type_and_from_a_key() {
 // ── `GET /api/v1/verify/code-cells` (lane "scripts list") ─────────────────
 
 /// The export reads the code index (`cell_by_data_hash`) raw in key order:
-/// each row's binary, block and out point and its place and time, from the
-/// first row or after a full key, `complete` when no row follows; a limit
-/// within the cap, a key of the code index's width (lane "scripts list",
-/// round 2: it took a 32-byte `from` and could not page inside a binary).
+/// each row's binary, block and out point and its place and time, and which
+/// marker its out point holds (round 4: a live one, a consumed one, or
+/// neither), from the first row or after a full key, `complete` when no row
+/// follows; a limit within the cap, a key of the code index's width (lane
+/// "scripts list", round 2: it took a 32-byte `from` and could not page
+/// inside a binary).
 #[tokio::test]
 async fn code_cells_export_reads_the_code_index_after_a_key_with_each_rows_place() {
     let store = test_store();
     let mut batch = StoreBatch::new(&store);
+    // the first row's cell is live, the second's consumed, the third's
+    // out point holds neither marker
+    batch.put_live_cell_marker_by_outpoint(&[0x01; 32], 0, 7);
+    batch.put_consumed_cell_meta(&[0x02; 32], 1, 9, 12, 0);
     batch.put_cell_by_data_hash(
         &[0xa1; 32],
         7,
@@ -1444,9 +1450,11 @@ async fn code_cells_export_reads_the_code_index_after_a_key_with_each_rows_place
         serde_json::json!({
             "rows": [
                 {"dataHash": hex0x(&[0xa1; 32]), "blockNumber": 7, "txHash": hex0x(&[0x01; 32]),
-                 "outputIndex": 0, "txIndex": 2, "timestampMs": 1_700_000_007_000i64},
+                 "outputIndex": 0, "txIndex": 2, "timestampMs": 1_700_000_007_000i64,
+                 "liveMarker": true, "consumedMarker": false},
                 {"dataHash": hex0x(&[0xa1; 32]), "blockNumber": 9, "txHash": hex0x(&[0x02; 32]),
-                 "outputIndex": 1, "txIndex": 0, "timestampMs": 1_700_000_009_000i64},
+                 "outputIndex": 1, "txIndex": 0, "timestampMs": 1_700_000_009_000i64,
+                 "liveMarker": false, "consumedMarker": true},
             ],
             "complete": false,
         })
@@ -1462,6 +1470,8 @@ async fn code_cells_export_reads_the_code_index_after_a_key_with_each_rows_place
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["rows"][0]["dataHash"], hex0x(&[0xb2; 32]), "{body}");
     assert_eq!(body["rows"][0]["txIndex"], 5, "{body}");
+    assert_eq!(body["rows"][0]["liveMarker"], false, "{body}");
+    assert_eq!(body["rows"][0]["consumedMarker"], false, "{body}");
     assert_eq!(body["complete"], true, "{body}");
     for bad in [
         "/verify/code-cells?limit=65".to_string(),
