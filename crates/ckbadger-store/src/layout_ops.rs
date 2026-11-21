@@ -101,12 +101,37 @@ use rocksdb::DB;
 ///   binary, the Type ID flag and the cell's lock (`LiveCodeCellValue`). A
 ///   store stamped 8 holds empty code index values and indexes neither a
 ///   Type ID code cell nor any lock. No column family is added.
+/// - 10: the rows of xUDT-compatible tokens (lane "compatible amount"): a
+///   cell of a deployment of the registry's compatible list has its amount,
+///   the first 16 bytes of its data, on both sync paths. The list is a rule,
+///   not a set of names: every family of the registry's `udt` category but
+///   sUDT and xUDT, on every network (mainnet's are the Stable++ asset of
+///   RUSD, ccBTC and wCKB; testnet's include the USDI binary too), so a
+///   testnet store stamped 9 is affected as a mainnet one is. Layout 9's bulk
+///   sync read no amount for such a cell (resync fix round 4, item 1 gave it
+///   its own tag, which the bulk amount parser's `_` arm took). What it wrote,
+///   in both stores:
+///   - the append-only store: each such cell's payload (`cells`) has no
+///     `udt_amount`. A payload is written once, when its cell is created, and
+///     never updated or deleted, so a layout-9 payload stays without its
+///     amount, and the live path, which reads a consumed input's amount from
+///     it after the take-over, reads none: only a re-sync repairs the store;
+///   - the domain store: no token row, holder or transfer of such a token
+///     (on mainnet RUSD, ccBTC and wCKB), no transfer count
+///     (`TOKEN_TRANSFERS`) or `TOKEN_HOURLY` row; its `TOKEN_DAILY` rows
+///     exist (every cell of the token counted, capacity and transactions)
+///     with no mint, burn or transfer facts; activity rows that read the
+///     consumed cells as no amount (a transfer read as a mint, the Stable++
+///     supply direction wrong).
+///
+///   The API answers 500 on their cells. No row format and no column family
+///   changes.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 9;
+pub const STORE_LAYOUT: u32 = 10;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -117,7 +142,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      row only once the chain holds the token and holding what the chain says, \
      an xUDT extension's Unique Cell bound by its pair, the live code cells indexed by their type \
      script, each code cell's place and time in the code index, every live code cell with a type \
-     script indexed with its lock and whether its type is Type ID";
+     script indexed with its lock and whether its type is Type ID, the amounts of xUDT-compatible \
+     tokens on both sync paths";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

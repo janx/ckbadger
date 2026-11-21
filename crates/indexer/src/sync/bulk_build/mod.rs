@@ -3284,6 +3284,28 @@ impl BulkBuildRuntimeState {
         Ok((batch_stats, timings, pending))
     }
 
+    /// Apply a test seam's JSON-RPC blocks through the facts builder `facts`
+    /// names: the seams' own ([`Self::apply_blocks_hex`]) or the production
+    /// batch ([`Self::apply_blocks`]) over the blocks as the node's molecule
+    /// blocks.
+    fn apply_seam_blocks(
+        &mut self,
+        blocks: &[BlockResponseWithCycles],
+        is_mainnet: bool,
+        facts: SeamFacts,
+    ) -> Result<(BatchExecutionStats, BatchBuildTimings, PendingFlush)> {
+        match facts {
+            SeamFacts::Json => self.apply_blocks_hex(blocks, is_mainnet),
+            SeamFacts::Molecule => {
+                let raw_blocks = blocks
+                    .iter()
+                    .map(binary_facts::raw_block_from_rpc)
+                    .collect::<Result<Vec<_>>>()?;
+                self.apply_blocks(&raw_blocks, is_mainnet)
+            }
+        }
+    }
+
     /// Apply blocks from hex-based RPC fixtures (used by test helpers and integration tests).
     fn apply_blocks_hex(
         &mut self,
@@ -3962,17 +3984,38 @@ pub struct DotCellArtifacts {
     pub collection_activities: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
+/// Which facts builder a bulk test seam runs over its JSON-RPC blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeamFacts {
+    /// The seams' own builder over the JSON fields
+    /// (`pipeline::build_bulk_facts_arena_from_blocks`), which every seam ran
+    /// until lane "compatible amount". Their fixtures hold blocks no node
+    /// serves (a first transaction that is no cellbase, a witness without its
+    /// `0x`), which the production builder reads otherwise or refuses.
+    Json,
+    /// The production builder (`binary_facts`), what a bulk sync runs, over
+    /// the blocks as the node's molecule blocks
+    /// (`binary_facts::raw_block_from_rpc`). A bulk-only regression shipped
+    /// past every seam on [`SeamFacts::Json`]: this builder recorded no amount
+    /// for an xUDT-compatible cell (lane "compatible amount").
+    Molecule,
+}
+
 #[doc(hidden)]
-/// Every token row both sync paths write, raw: `CF_TOKENS` and the whole
-/// `CF_STATS_TOKEN` (transfer counts, `TOKEN_HOURLY`, `TOKEN_DAILY`). Scanned
-/// whole rather than per listed token, so a token that has daily rows but no
-/// token row still shows up.
+/// Every token row both sync paths write, raw: `CF_TOKENS`, the whole
+/// `CF_STATS_TOKEN` (transfer counts, `TOKEN_HOURLY`, `TOKEN_DAILY`), the
+/// transfers and the holders by each of their three indexes. Scanned whole
+/// rather than per listed token, so a token that has daily rows but no token
+/// row still shows up.
 #[doc(hidden)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TokenRawRows {
     pub tokens: BTreeMap<Vec<u8>, Vec<u8>>,
     pub stats_token: BTreeMap<Vec<u8>, Vec<u8>>,
     pub token_transfers: BTreeMap<Vec<u8>, Vec<u8>>,
+    pub token_holders: BTreeMap<Vec<u8>, Vec<u8>>,
+    pub token_holders_by_balance: BTreeMap<Vec<u8>, Vec<u8>>,
+    pub addr_tokens_by_balance: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
 pub(crate) fn collect_token_raw_rows(domain_store: &CkbadgerStore) -> Result<TokenRawRows> {
@@ -3988,6 +4031,11 @@ pub(crate) fn collect_token_raw_rows(domain_store: &CkbadgerStore) -> Result<Tok
         tokens: scan(domain_store.cf_tokens())?,
         stats_token: scan(domain_store.cf_stats_token())?,
         token_transfers: scan(domain_store.cf_token_transfers())?,
+        token_holders: scan(domain_store.cf(ckbadger_store::CF_TOKEN_HOLDERS))?,
+        token_holders_by_balance: scan(
+            domain_store.cf(ckbadger_store::CF_TOKEN_HOLDERS_BY_BALANCE),
+        )?,
+        addr_tokens_by_balance: scan(domain_store.cf(ckbadger_store::CF_ADDR_TOKENS_BY_BALANCE))?,
     })
 }
 
@@ -4124,7 +4172,12 @@ pub(crate) fn materialize_core_owner_state_for_test(
 pub(crate) fn materialize_bulk_artifacts_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], false, |_| Ok(()))
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(
+        &[blocks],
+        false,
+        SeamFacts::Json,
+        |_| Ok(()),
+    )
 }
 
 #[doc(hidden)]
@@ -4136,16 +4189,85 @@ pub(crate) fn materialize_bulk_artifacts_with_script_label_for_test(
     family_id: &str,
     family: &ckbadger_store::ScriptFamilyInfo,
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], false, |store| {
-        // The rows label import writes for one labeled version.
-        store.put_script_version(version_hash, version)?;
-        store.put_script_family_direct(family_id, family)?;
-        store.put_script_version_by_family_direct(family_id, version_hash)?;
-        if let Some(name) = &version.name {
-            store.insert_script_version_by_label(name, version_hash)?;
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(
+        &[blocks],
+        false,
+        SeamFacts::Json,
+        |store| {
+            // The rows label import writes for one labeled version.
+            store.put_script_version(version_hash, version)?;
+            store.put_script_family_direct(family_id, family)?;
+            store.put_script_version_by_family_direct(family_id, version_hash)?;
+            if let Some(name) = &version.name {
+                store.insert_script_version_by_label(name, version_hash)?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Bulk artifacts of `blocks` through the production facts builder, the
+/// blocks as the node's molecule blocks ([`SeamFacts::Molecule`]): what a
+/// bulk sync writes for them.
+#[cfg(test)]
+pub(crate) fn materialize_bulk_artifacts_from_node_blocks_for_test(
+    blocks: &[BlockResponseWithCycles],
+) -> Result<BulkArtifactSnapshot> {
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(
+        &[blocks],
+        false,
+        SeamFacts::Molecule,
+        |_| Ok(()),
+    )
+}
+
+/// One `CF_CELLS` row a batch emits: the batch's block, the key, the value.
+#[cfg(test)]
+pub(crate) type CellPayloadWrite = (i64, Vec<u8>, Vec<u8>);
+
+/// Every `CF_CELLS` row the production batch emits for `blocks` (the blocks
+/// as the node's molecule blocks, one block a batch), as `(the batch's block,
+/// key, value)` in emission order: the append-only rows a bulk sync streams,
+/// before any store sees them. Finalize writes none (its sinks refuse an
+/// append-only CF: `materialize`'s
+/// `materializer_rejects_append_only_rows_in_final_snapshot`).
+#[cfg(test)]
+pub(crate) fn cell_payload_writes_from_node_blocks_for_test(
+    blocks: &[BlockResponseWithCycles],
+) -> Result<Vec<CellPayloadWrite>> {
+    let mut runtime = BulkBuildRuntimeState::default();
+    runtime
+        .owners
+        .dao
+        .set_secondary_epoch_reward(61_369_863_013_698);
+    // Mid-chain fixture: seed the parent DAO C/U for the miner split.
+    runtime
+        .owners
+        .dao
+        .seed_prev_dao_cu(3_360_000_000_000_000_000, 100_000_000_000_000);
+    let mut writes = Vec::new();
+    for block in blocks {
+        let (batch_stats, _timings, pending) =
+            runtime.apply_seam_blocks(std::slice::from_ref(block), true, SeamFacts::Molecule)?;
+        let block_number = batch_stats
+            .last_block_number
+            .ok_or_else(|| anyhow!("cell payload test batch has no block"))?;
+        for row in &pending.sealed_rows {
+            anyhow::ensure!(
+                row.cf_name != ckbadger_store::CF_CELLS,
+                "a sealed row targets CF_CELLS at block {block_number}"
+            );
         }
-        Ok(())
-    })
+        for chunk in pending.history_chunks {
+            chunk.consume(|cf_name, key, value| {
+                if cf_name == ckbadger_store::CF_CELLS {
+                    writes.push((block_number, key.to_vec(), value.to_vec()));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(writes)
 }
 
 /// Bulk artifacts over a store `seed` prepared first — the state a fresh
@@ -4156,14 +4278,24 @@ pub(crate) fn materialize_bulk_artifacts_with_seed_for_test(
     blocks: &[BlockResponseWithCycles],
     seed: impl FnOnce(&CkbadgerStore) -> Result<()>,
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], false, seed)
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(
+        &[blocks],
+        false,
+        SeamFacts::Json,
+        seed,
+    )
 }
 
 #[doc(hidden)]
 pub(crate) fn materialize_bulk_artifacts_with_latest_dao_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], true, |_| Ok(()))
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(
+        &[blocks],
+        true,
+        SeamFacts::Json,
+        |_| Ok(()),
+    )
 }
 
 #[doc(hidden)]
@@ -4171,7 +4303,12 @@ pub(crate) fn materialize_bulk_artifacts_from_batches_for_test(
     batches: &[Vec<BlockResponseWithCycles>],
 ) -> Result<BulkArtifactSnapshot> {
     let batch_slices = batches.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(&batch_slices, false, |_| Ok(()))
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(
+        &batch_slices,
+        false,
+        SeamFacts::Json,
+        |_| Ok(()),
+    )
 }
 
 #[doc(hidden)]
@@ -4291,6 +4428,7 @@ where
             blocks,
             chain_tip,
             bulk_sync_threshold,
+            SeamFacts::Json,
         )?;
         finish(domain_store.as_ref(), append_store.as_ref(), state)?
     };
@@ -4307,6 +4445,7 @@ pub(crate) fn bulk_build_into_stores_for_test(
     domain_store: &Arc<CkbadgerStore>,
     append_store: &Arc<CkbadgerStore>,
     blocks: &[BlockResponseWithCycles],
+    facts: SeamFacts,
 ) -> Result<()> {
     let last = blocks
         .last()
@@ -4318,7 +4457,15 @@ pub(crate) fn bulk_build_into_stores_for_test(
         .dao
         .set_secondary_epoch_reward(required_secondary_epoch_reward(domain_store.as_ref())?);
     // A chain tip one above the last block puts every block behind it.
-    let state = run_bulk_stage_on_stores(runtime, domain_store, append_store, blocks, tip + 1, 0)?;
+    let state = run_bulk_stage_on_stores(
+        runtime,
+        domain_store,
+        append_store,
+        blocks,
+        tip + 1,
+        0,
+        facts,
+    )?;
     anyhow::ensure!(
         state.processed_blocks == blocks.len(),
         "bulk build test seam built {} of {} blocks",
@@ -4338,6 +4485,7 @@ fn run_bulk_stage_on_stores(
     blocks: &[BlockResponseWithCycles],
     chain_tip: u64,
     bulk_sync_threshold: u64,
+    facts: SeamFacts,
 ) -> Result<BulkStageTestState> {
     let mut sync_totals = BulkBuildSyncTotals::default();
     domain_store.update_sync_status(|status| status.init_sync_start(0, true))?;
@@ -4352,7 +4500,7 @@ fn run_bulk_stage_on_stores(
         }
 
         let (batch_stats, _timings, pending) =
-            runtime.apply_blocks_hex(std::slice::from_ref(block), true)?;
+            runtime.apply_seam_blocks(std::slice::from_ref(block), true, facts)?;
         let history_count = pending.history_row_count();
         let sealed_count = pending.sealed_rows.len();
         let prepared = materialize::prepare_flush(
@@ -4459,6 +4607,7 @@ fn apply_pipeline_sync_status_for_test(
 fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
     block_batches: &[&[BlockResponseWithCycles]],
     include_latest_dao: bool,
+    facts: SeamFacts,
     seed: impl FnOnce(&CkbadgerStore) -> Result<()>,
 ) -> Result<BulkArtifactSnapshot> {
     let first = block_batches
@@ -4553,7 +4702,7 @@ fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
         let mut materializer =
             materialize::Materializer::new(domain_store.as_ref(), append_store.as_ref());
         for batch in block_batches {
-            let (batch_stats, _timings, pending) = runtime.apply_blocks_hex(batch, true)?;
+            let (batch_stats, _timings, pending) = runtime.apply_seam_blocks(batch, true, facts)?;
             let history_count = pending.history_row_count();
             let sealed_count = pending.sealed_rows.len();
             let prepared = materialize::prepare_flush(
@@ -5008,7 +5157,22 @@ pub(in crate::sync) fn bulk_input_dotbit_account_id(
             hex::encode(input.outpoint.tx_hash),
             input.outpoint.index
         ),
-        _ => Ok(&[]),
+        // Every other tag by name (lane "compatible amount": no `_` arm on
+        // the tag), its facts any but `.bit`'s: no account.
+        (
+            facts::CellSemanticTag::Plain
+            | facts::CellSemanticTag::Dao
+            | facts::CellSemanticTag::Sudt
+            | facts::CellSemanticTag::Xudt
+            | facts::CellSemanticTag::XudtCompatible
+            | facts::CellSemanticTag::BitCell
+            | facts::CellSemanticTag::DidCkb
+            | facts::CellSemanticTag::Mnft
+            | facts::CellSemanticTag::Spore
+            | facts::CellSemanticTag::Cluster
+            | facts::CellSemanticTag::DotCell,
+            _,
+        ) => Ok(&[]),
     }
 }
 
@@ -6232,9 +6396,9 @@ fn parsed_udt_cell_from_parts(
             context
         )
     })?;
-    // xUDT-compatible cells can carry non-amount payloads (e.g. owner-mode cells).
-    // These are legitimately tagged Xudt by semantic classification but have no
-    // fungible amount — skip them for token transfer processing.
+    // A UDT-tagged cell (sUDT, xUDT or xUDT-compatible: `udt_standard` above)
+    // can carry a non-amount payload (an owner-mode cell, data shorter than an
+    // amount): it moves no fungible amount, so it takes no part in transfers.
     let Some(amount) = udt_amount else {
         return Ok(None);
     };

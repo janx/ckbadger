@@ -14,10 +14,12 @@ use crate::parser::dao::{DaoParser, DaoState};
 use crate::parser::dotbit::DotbitWitnessBundle;
 use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use crate::parser::script::ScriptParser;
-use crate::parser::udt::UdtParser;
+use crate::parser::udt::{UdtParser, UdtStandard};
 use crate::sync::dao_helpers::occupied_capacity_shannons_i64;
 
-use super::facts::{BlockFacts, CellFacts, CellSemanticTag, DaoCellState, OutPointKey, TxFacts};
+use super::facts::{
+    BlockFacts, CellFacts, CellSemanticTag, DaoCellState, OutPointKey, ProtocolFactsSource, TxFacts,
+};
 use super::interner::IdentityInterner;
 
 use crate::sync::helpers::checked_usize_to_i16;
@@ -427,14 +429,10 @@ pub(crate) fn parse_block_to_facts(
 
             // -- Protocol facts (ParsedCell only for protocol cells) ---------
 
-            let protocol_facts = match semantic_tag {
-                CellSemanticTag::Spore
-                | CellSemanticTag::Cluster
-                | CellSemanticTag::Mnft
-                | CellSemanticTag::Dotbit
-                | CellSemanticTag::BitCell
-                | CellSemanticTag::DidCkb
-                | CellSemanticTag::DotCell => {
+            // Where they come from is the one rule both facts builders follow
+            // (`CellSemanticTag::protocol_facts_source`, exhaustive on the tag).
+            let protocol_facts = match semantic_tag.protocol_facts_source() {
+                ProtocolFactsSource::Protocol => {
                     let parsed_cell = ParsedCell {
                         capacity,
                         lock_code_hash: lock_code_hash_bytes.to_vec(),
@@ -461,11 +459,8 @@ pub(crate) fn parse_block_to_facts(
                         output_index_i16,
                     )?
                 }
-                // These tags are fully represented by the scalar fields above.
-                // Keep this match exhaustive so adding a protocol-backed semantic
-                // tag cannot silently drop its protocol facts again.
                 // Witnesses are read only for an extension in witness mode.
-                CellSemanticTag::Xudt | CellSemanticTag::XudtCompatible => {
+                ProtocolFactsSource::XudtExtensions => {
                     super::facts::xudt_extension_facts(type_args_bytes.as_deref(), || {
                         (0..witnesses.len()).map(|i| {
                             witnesses
@@ -475,7 +470,7 @@ pub(crate) fn parse_block_to_facts(
                         })
                     })
                 }
-                CellSemanticTag::Plain | CellSemanticTag::Dao | CellSemanticTag::Sudt => None,
+                ProtocolFactsSource::None => None,
             };
 
             // -- Interned identities (after protocol_facts to avoid ownership conflict) --
@@ -749,18 +744,28 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
 
 /// Extract UDT amount directly from raw cell data bytes,
 /// using the already-determined semantic tag to avoid rebuilding ParsedCell.
+/// The live rule is `token_helpers::parse_parsed_cell_udt_amount`: a cell of a
+/// UDT pair holds its first 16 bytes as its amount, shorter data none.
 ///
-/// Note: The existing `parse_parsed_cell_udt_amount` in token_helpers.rs accepts a
-/// `standard_hint: Option<&str>` parameter. In the binary_facts call path, this is
-/// always `None`, so we intentionally omit it here.
+/// Whether a tag is a UDT tag is said in ONE place,
+/// `CellSemanticTag::udt_standard` (round 2, B1): this function reads it and
+/// decides per standard, exhaustively. The compatible tag (resync fix round 4,
+/// item 1) once fell in a `_` arm here and every bulk-synced xUDT-compatible
+/// cell had no amount: no token row, holder or transfer, a consumed RUSD cell
+/// zero to the Stable++ detector (lane "compatible amount"). A list of the
+/// non-UDT tags here was a second statement of `udt_standard` that a new
+/// xUDT-layout tag could be written into and compile.
 fn parse_binary_udt_amount(
     semantic_tag: CellSemanticTag,
     data: &[u8],
     tx_hash: &[u8; 32],
     output_index: i16,
 ) -> Result<Option<u128>> {
-    match semantic_tag {
-        CellSemanticTag::Sudt => {
+    let Some(standard) = semantic_tag.udt_standard() else {
+        return Ok(None);
+    };
+    match standard {
+        UdtStandard::Sudt => {
             let amount = UdtParser::parse_amount(data);
             if amount.is_none() {
                 // A cell tagged sUDT but with data too short for a u128 amount is a
@@ -777,8 +782,9 @@ fn parse_binary_udt_amount(
             }
             Ok(amount)
         }
-        CellSemanticTag::Xudt => Ok(UdtParser::parse_amount(data)),
-        _ => Ok(None),
+        // The xUDT layout, canonical or compatible (`UdtStandard::is_xudt`):
+        // data too short for an amount is owner-mode data, no amount.
+        UdtStandard::Xudt | UdtStandard::XudtCompatible => Ok(UdtParser::parse_amount(data)),
     }
 }
 
@@ -1019,6 +1025,234 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
     Ok((arena, breakdown))
 }
 
+// ---------------------------------------------------------------------------
+// A JSON-RPC block as the node's molecule block (the test seams' way in)
+// ---------------------------------------------------------------------------
+
+/// A JSON-RPC block (`BlockResponseWithCycles`, the form the test fixtures are
+/// written in) as the molecule block this builder reads in production, every
+/// header and transaction hash kept as the block states it: a fixture's hashes
+/// are names its inputs refer to, not digests of its bytes.
+///
+/// A bulk test seam on `SeamFacts::Molecule` builds through it, so its test
+/// runs this builder, the one a bulk sync runs. The seams ran a builder of
+/// their own over the JSON fields, and a bulk-only regression shipped past
+/// every test: this builder recorded no amount for an xUDT-compatible cell
+/// while the seams' builder did (lane "compatible amount"). Every field is
+/// read strictly: one the node could not have served is an error naming it.
+///
+/// Why not `ckb-jsonrpc-types`' own conversion (`core::BlockView::from`):
+/// that one computes every hash from the bytes and resets the header's roots
+/// (`IntoBlockView::into_view`), so a fixture's stated block and transaction
+/// hashes, which its inputs name, would not survive; it also accepts only
+/// canonical JSON numbers. This one builds the same molecule block and keeps
+/// the stated hashes (`fake_hash`). No sync calls it: production bulk reads
+/// the node's own molecule blocks from its database.
+pub(crate) fn raw_block_from_rpc(
+    response: &crate::rpc::BlockResponseWithCycles,
+) -> Result<RawCkbBlock> {
+    use ckb_types::{bytes::Bytes, core, packed};
+
+    let block = &response.block;
+    let header_view = |header: &crate::rpc::HeaderView| -> Result<core::HeaderView> {
+        let raw = packed::RawHeader::new_builder()
+            .version(rpc_u32(&header.version, "header.version")?.pack())
+            .compact_target(rpc_u32(&header.compact_target, "header.compact_target")?.pack())
+            .timestamp(rpc_u64(&header.timestamp, "header.timestamp")?.pack())
+            .number(rpc_u64(&header.number, "header.number")?.pack())
+            .epoch(rpc_u64(&header.epoch, "header.epoch")?.pack())
+            .parent_hash(rpc_hash(&header.parent_hash, "header.parent_hash")?.pack())
+            .transactions_root(
+                rpc_hash(&header.transactions_root, "header.transactions_root")?.pack(),
+            )
+            .proposals_hash(rpc_hash(&header.proposals_hash, "header.proposals_hash")?.pack())
+            .extra_hash(rpc_hash(&header.extra_hash, "header.extra_hash")?.pack())
+            .dao(rpc_hash(&header.dao, "header.dao")?.pack())
+            .build();
+        let nonce = rpc_u128(&header.nonce, "header.nonce")?;
+        Ok(packed::Header::new_builder()
+            .raw(raw)
+            .nonce(nonce.pack())
+            .build()
+            .into_view()
+            .fake_hash(rpc_hash(&header.hash, "header.hash")?.pack()))
+    };
+    let proposals = |ids: &[String], field: &str| -> Result<packed::ProposalShortIdVec> {
+        let ids = ids
+            .iter()
+            .map(|id| {
+                let bytes = rpc_bytes(id, field)?;
+                packed::ProposalShortId::from_slice(&bytes)
+                    .map_err(|e| anyhow!("{field} is no 10-byte proposal id: '{id}': {e}"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(packed::ProposalShortIdVec::new_builder().set(ids).build())
+    };
+    let out_point = |out_point: &crate::rpc::OutPoint, field: &str| -> Result<packed::OutPoint> {
+        Ok(packed::OutPoint::new_builder()
+            .tx_hash(rpc_hash(&out_point.tx_hash, field)?.pack())
+            .index(rpc_u32(&out_point.index, field)?.pack())
+            .build())
+    };
+    let script = |script: &crate::rpc::Script, field: &str| -> Result<packed::Script> {
+        let hash_type =
+            ckbadger_common::hash_type_from_label(&script.hash_type).ok_or_else(|| {
+                anyhow!(
+                    "{field} hash type '{}' is no CKB hash type",
+                    script.hash_type
+                )
+            })?;
+        Ok(packed::Script::new_builder()
+            .code_hash(rpc_hash(&script.code_hash, field)?.pack())
+            .hash_type(packed::Byte::new(hash_type))
+            .args(Bytes::from(rpc_bytes(&script.args, field)?).pack())
+            .build())
+    };
+
+    let header = header_view(&block.header)?;
+    let mut uncles = Vec::with_capacity(block.uncles.len());
+    let mut uncle_hashes = Vec::with_capacity(block.uncles.len());
+    for uncle in &block.uncles {
+        let uncle_header = header_view(&uncle.header)?;
+        uncle_hashes.push(uncle_header.hash());
+        uncles.push(
+            packed::UncleBlock::new_builder()
+                .header(uncle_header.data())
+                .proposals(proposals(&uncle.proposals, "uncle.proposals")?)
+                .build(),
+        );
+    }
+    let uncles: core::UncleBlockVecView = packed::UncleBlockVecView::new_builder()
+        .data(packed::UncleBlockVec::new_builder().set(uncles).build())
+        .hashes(packed::Byte32Vec::new_builder().set(uncle_hashes).build())
+        .build()
+        .unpack();
+
+    let mut body = Vec::with_capacity(block.transactions.len());
+    for tx in &block.transactions {
+        let cell_deps = tx
+            .cell_deps
+            .iter()
+            .map(|dep| {
+                let dep_type = match dep.dep_type.as_str() {
+                    "code" => 0u8,
+                    "dep_group" => 1u8,
+                    other => return Err(anyhow!("cell dep type '{other}' is no CKB dep type")),
+                };
+                Ok(packed::CellDep::new_builder()
+                    .out_point(out_point(&dep.out_point, "cell_dep.out_point")?)
+                    .dep_type(packed::Byte::new(dep_type))
+                    .build())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let header_deps = tx
+            .header_deps
+            .iter()
+            .map(|hash| Ok(rpc_hash(hash, "header_dep")?.pack()))
+            .collect::<Result<Vec<_>>>()?;
+        let inputs = tx
+            .inputs
+            .iter()
+            .map(|input| {
+                Ok(packed::CellInput::new_builder()
+                    .since(rpc_u64(&input.since, "input.since")?.pack())
+                    .previous_output(out_point(&input.previous_output, "input.previous_output")?)
+                    .build())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let outputs = tx
+            .outputs
+            .iter()
+            .map(|output| {
+                Ok(packed::CellOutput::new_builder()
+                    .capacity(rpc_u64(&output.capacity, "output.capacity")?.pack())
+                    .lock(script(&output.lock, "output.lock")?)
+                    .type_(
+                        output
+                            .type_
+                            .as_ref()
+                            .map(|type_script| script(type_script, "output.type"))
+                            .transpose()?
+                            .pack(),
+                    )
+                    .build())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let bytes_vec = |items: &[String], field: &str| -> Result<packed::BytesVec> {
+            let items = items
+                .iter()
+                .map(|item| Ok(Bytes::from(rpc_bytes(item, field)?).pack()))
+                .collect::<Result<Vec<packed::Bytes>>>()?;
+            Ok(packed::BytesVec::new_builder().set(items).build())
+        };
+        let raw = packed::RawTransaction::new_builder()
+            .version(rpc_u32(&tx.version, "tx.version")?.pack())
+            .cell_deps(packed::CellDepVec::new_builder().set(cell_deps).build())
+            .header_deps(packed::Byte32Vec::new_builder().set(header_deps).build())
+            .inputs(packed::CellInputVec::new_builder().set(inputs).build())
+            .outputs(packed::CellOutputVec::new_builder().set(outputs).build())
+            .outputs_data(bytes_vec(&tx.outputs_data, "tx.outputs_data")?)
+            .build();
+        body.push(
+            packed::Transaction::new_builder()
+                .raw(raw)
+                .witnesses(bytes_vec(&tx.witnesses, "tx.witnesses")?)
+                .build()
+                .into_view()
+                .fake_hash(rpc_hash(&tx.hash, "tx.hash")?.pack()),
+        );
+    }
+
+    let cycles = match &response.cycles {
+        None => Vec::new(),
+        Some(cycles) => cycles
+            .iter()
+            .map(|value| rpc_u64(value, "cycles").map(Some))
+            .collect::<Result<Vec<_>>>()?,
+    };
+    Ok(RawCkbBlock {
+        block: core::BlockView::new_unchecked(
+            header,
+            uncles,
+            body,
+            proposals(&block.proposals, "block.proposals")?,
+        ),
+        cycles,
+    })
+}
+
+fn rpc_digits<'a>(value: &'a str, field: &str) -> Result<&'a str> {
+    value
+        .strip_prefix("0x")
+        .ok_or_else(|| anyhow!("{field} '{value}' lacks its 0x prefix"))
+}
+
+fn rpc_u32(value: &str, field: &str) -> Result<u32> {
+    u32::from_str_radix(rpc_digits(value, field)?, 16)
+        .map_err(|e| anyhow!("{field} '{value}' is no hex u32: {e}"))
+}
+
+fn rpc_u64(value: &str, field: &str) -> Result<u64> {
+    u64::from_str_radix(rpc_digits(value, field)?, 16)
+        .map_err(|e| anyhow!("{field} '{value}' is no hex u64: {e}"))
+}
+
+fn rpc_u128(value: &str, field: &str) -> Result<u128> {
+    u128::from_str_radix(rpc_digits(value, field)?, 16)
+        .map_err(|e| anyhow!("{field} '{value}' is no hex u128: {e}"))
+}
+
+fn rpc_bytes(value: &str, field: &str) -> Result<Vec<u8>> {
+    hex::decode(rpc_digits(value, field)?)
+        .map_err(|e| anyhow!("{field} '{value}' is no hex bytes: {e}"))
+}
+
+fn rpc_hash(value: &str, field: &str) -> Result<[u8; 32]> {
+    let bytes = rpc_bytes(value, field)?;
+    <[u8; 32]>::try_from(bytes.as_slice())
+        .map_err(|_| anyhow!("{field} '{value}' is {} bytes, not 32", bytes.len()))
+}
+
 // ===========================================================================
 // Tests
 // ===========================================================================
@@ -1238,6 +1472,586 @@ mod tests {
         let data = vec![0u8; 8];
         let result = parse_binary_udt_amount(CellSemanticTag::Sudt, &data, &[0xAA; 32], 0).unwrap();
         assert_eq!(result, None);
+    }
+
+    /// Lane "compatible amount" (1a): a cell of a deployment of the
+    /// registry's xUDT-compatible list has the xUDT layout, so its first 16
+    /// bytes are its amount, as an xUDT cell's are; shorter data is no amount.
+    /// The bulk path read no amount for any compatible cell (a `_` arm), and a
+    /// bulk-synced RUSD, ccBTC or wCKB had no token row, holder or transfer.
+    #[test]
+    fn parse_binary_udt_amount_xudt_compatible_reads_the_xudt_layout() {
+        let mut data = 77u128.to_le_bytes().to_vec();
+        assert_eq!(
+            parse_binary_udt_amount(CellSemanticTag::XudtCompatible, &data, &[0xAA; 32], 0)
+                .unwrap(),
+            Some(77)
+        );
+        data.extend_from_slice(&[0xEE; 4]); // extension data after the amount
+        assert_eq!(
+            parse_binary_udt_amount(CellSemanticTag::XudtCompatible, &data, &[0xAA; 32], 0)
+                .unwrap(),
+            Some(77)
+        );
+        assert_eq!(
+            parse_binary_udt_amount(CellSemanticTag::XudtCompatible, &[0u8; 15], &[0xAA; 32], 0)
+                .unwrap(),
+            None
+        );
+    }
+
+    const SECP256K1_CODE_HASH: &str =
+        "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+
+    /// One JSON-RPC block a node serves (its first transaction the cellbase):
+    /// block 100, a cellbase, then one transaction with `outputs`.
+    fn json_block_with_outputs(
+        outputs: Vec<(crate::rpc::CellOutput, Vec<u8>)>,
+    ) -> crate::rpc::BlockResponseWithCycles {
+        use crate::rpc::{BlockView, CellInput, HeaderView, OutPoint, Script, TransactionView};
+        let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+        let secp = Script {
+            code_hash: SECP256K1_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(&[0x11; 20]),
+        };
+        let cellbase = TransactionView {
+            hash: hex(&[0xc1; 32]),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            inputs: vec![CellInput {
+                since: "0x64".to_string(),
+                previous_output: OutPoint {
+                    tx_hash: hex(&[0; 32]),
+                    index: "0xffffffff".to_string(),
+                },
+            }],
+            outputs: vec![crate::rpc::CellOutput {
+                capacity: "0x174876e800".to_string(),
+                lock: secp.clone(),
+                type_: None,
+            }],
+            outputs_data: vec!["0x".to_string()],
+            witnesses: vec![crate::sync::TEST_CELLBASE_WITNESS.to_string()],
+        };
+        let (outputs, outputs_data): (Vec<_>, Vec<_>) = outputs
+            .into_iter()
+            .map(|(output, data)| (output, hex(&data)))
+            .unzip();
+        let tx = TransactionView {
+            hash: hex(&[0xd1; 32]),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            inputs: vec![CellInput {
+                since: "0x0".to_string(),
+                previous_output: OutPoint {
+                    tx_hash: hex(&[0xb0; 32]),
+                    index: "0x0".to_string(),
+                },
+            }],
+            outputs,
+            outputs_data,
+            witnesses: vec!["0x".to_string()],
+        };
+        crate::rpc::BlockResponseWithCycles {
+            block: BlockView {
+                header: HeaderView {
+                    version: "0x0".to_string(),
+                    compact_target: "0x1a08a97e".to_string(),
+                    timestamp: "0x18c7b3b2b00".to_string(),
+                    number: "0x64".to_string(),
+                    epoch: "0x7080006000028".to_string(),
+                    parent_hash: hex(&[0x11; 32]),
+                    transactions_root: hex(&[0x22; 32]),
+                    proposals_hash: hex(&[0x33; 32]),
+                    extra_hash: hex(&[0x44; 32]),
+                    dao: hex(&[0; 32]),
+                    nonce: "0x1".to_string(),
+                    hash: hex(&[0x55; 32]),
+                },
+                uncles: vec![],
+                transactions: vec![cellbase, tx],
+                proposals: vec![],
+            },
+            cycles: None,
+        }
+    }
+
+    /// Lane "compatible amount" (1d): the facts a cell of each UDT kind gets
+    /// from the two facts builders, the bulk sync's (this one, over the node's
+    /// molecule block) and the bulk test seams' (`pipeline`, over the JSON
+    /// fields): the same tag, amount and protocol facts. A compatible
+    /// deployment has the xUDT layout (resync fix round 4, item 1: "the xUDT
+    /// layout, its own standard"), so its amount is its first 16 bytes and an
+    /// extension its args name is read as an xUDT's is, by the live rule
+    /// (`token_helpers::extract_xudt_extension_scripts`). Before the fix this
+    /// builder read no compatible amount and the seams' builder read no
+    /// compatible extension: two spellings of the xUDT layout, each wrong
+    /// about one half.
+    #[test]
+    fn both_facts_builders_read_every_udt_kind_alike_and_a_compatible_cell_as_the_xudt_layout() {
+        use crate::rpc::{CellOutput, Script};
+        use crate::sync::bulk_build::facts::CellProtocolFacts;
+        use ckb_types::{bytes::Bytes, packed};
+
+        let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+        let (compatible_code, compatible_hash_type) =
+            crate::parser::registry::a_compatible_pair_for_test();
+        let compatible = |args: &[u8]| Script {
+            code_hash: hex(&compatible_code),
+            hash_type: ckbadger_common::hash_type_label(compatible_hash_type)
+                .expect("a CKB hash type")
+                .to_string(),
+            args: hex(args),
+        };
+        let xudt = |args: &[u8]| Script {
+            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(args),
+        };
+        let sudt = Script {
+            code_hash: crate::parser::udt::SUDT_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(&[0x5a; 32]),
+        };
+        // RFC-0052 flags 0x1: the owner lock hash, the flags, then the
+        // extension scripts as a molecule ScriptVec.
+        let extension_args = [0x7e; 20];
+        let extension = packed::Script::new_builder()
+            .code_hash([0x3c; 32].pack())
+            .hash_type(packed::Byte::new(1))
+            .args(Bytes::from(extension_args.to_vec()).pack())
+            .build();
+        let mut extended_args = vec![0x5c; 32];
+        extended_args.extend_from_slice(&1u32.to_le_bytes());
+        // A one-item molecule dynvec (the xUDT schema's ScriptVec; ckb-types
+        // has none): total size, the item's offset, the item.
+        let item = extension.as_slice();
+        extended_args.extend_from_slice(&(8 + item.len() as u32).to_le_bytes());
+        extended_args.extend_from_slice(&8u32.to_le_bytes());
+        extended_args.extend_from_slice(item);
+        let lock = Script {
+            code_hash: SECP256K1_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(&[0x22; 20]),
+        };
+        let typed = |type_script: Script, data: Vec<u8>| {
+            (
+                CellOutput {
+                    capacity: "0x34e62ce00".to_string(),
+                    lock: lock.clone(),
+                    type_: Some(type_script),
+                },
+                data,
+            )
+        };
+        let amount = |units: u128| units.to_le_bytes().to_vec();
+        let block = json_block_with_outputs(vec![
+            typed(sudt, amount(11)),
+            typed(xudt(&[0x5c; 32]), amount(22)),
+            typed(compatible(&[0x5c; 32]), amount(33)),
+            typed(compatible(&[0x5c; 32]), vec![1, 2, 3, 4, 5, 6, 7, 8]),
+            typed(compatible(&extended_args), amount(44)),
+            typed(xudt(&extended_args), amount(55)),
+        ]);
+
+        let seams = crate::sync::pipeline::build_bulk_facts_arena_from_blocks(
+            std::slice::from_ref(&block),
+            &IdentityInterner::default(),
+        )
+        .expect("the seams' facts builder")
+        .0;
+        let bulk = build_bulk_facts_arena_from_raw_blocks(
+            &[raw_block_from_rpc(&block).expect("a block a node serves")],
+            &IdentityInterner::default(),
+        )
+        .expect("the bulk sync's facts builder")
+        .0;
+        let facts = |arena: &crate::sync::bulk_build::facts::FactsArena| {
+            arena.cells[1..]
+                .iter()
+                .map(|cell| {
+                    (
+                        cell.semantic_tag,
+                        cell.udt_amount,
+                        cell.protocol_facts.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let extensions = Some(CellProtocolFacts::XudtExtensions(vec![
+            extension_args.to_vec()
+        ]));
+        let expected = vec![
+            (CellSemanticTag::Sudt, Some(11), None),
+            (CellSemanticTag::Xudt, Some(22), None),
+            (CellSemanticTag::XudtCompatible, Some(33), None),
+            (CellSemanticTag::XudtCompatible, None, None),
+            (
+                CellSemanticTag::XudtCompatible,
+                Some(44),
+                extensions.clone(),
+            ),
+            (CellSemanticTag::Xudt, Some(55), extensions),
+        ];
+        let live_rule =
+            crate::sync::token_helpers::extract_xudt_extension_scripts(&extended_args, &[])
+                .expect("the live rule reads the args' extension");
+        assert_eq!(
+            live_rule
+                .into_iter()
+                .map(|script| script.args)
+                .collect::<Vec<_>>(),
+            vec![extension_args.to_vec()],
+            "the live rule's extension args"
+        );
+        assert_eq!(
+            (facts(&bulk), facts(&seams)),
+            (expected.clone(), expected),
+            "(the bulk sync's builder, the seams' builder)"
+        );
+    }
+
+    /// Round 2, B2: for every tag, its data holds an amount exactly when the
+    /// tag is a UDT tag (`CellSemanticTag::udt_standard`, the one statement
+    /// the amount rule reads), and data shorter than an amount holds none.
+    ///
+    /// What it pins (round 3): since B1 the first half is true by
+    /// construction (the function returns none exactly when `udt_standard()`
+    /// is none), so it guards no tag's classification. What it still pins is
+    /// each standard's arms: 16 bytes are the amount, 15 bytes are none, for
+    /// sUDT, xUDT and xUDT-compatible alike.
+    #[test]
+    fn a_tags_data_holds_an_amount_exactly_when_the_tag_is_a_udt_tag() {
+        let data = 5u128.to_le_bytes();
+        for &tag in CellSemanticTag::ALL {
+            let read = parse_binary_udt_amount(tag, &data, &[0xAA; 32], 0).unwrap();
+            assert_eq!(read.is_some(), tag.udt_standard().is_some(), "{tag:?}");
+            if read.is_some() {
+                assert_eq!(read, Some(5), "{tag:?}");
+            }
+            assert_eq!(
+                parse_binary_udt_amount(tag, &data[..15], &[0xAA; 32], 0).unwrap(),
+                None,
+                "{tag:?}: 15 bytes"
+            );
+        }
+    }
+
+    /// Round 2, B4: the tag a registered pair classifies to has the standard
+    /// the pair rule gives it (`UdtParser::is_udt_code_hash_bytes`), for every
+    /// pair the registry knows by every hash type and for a pair of the
+    /// compatible list.
+    ///
+    /// What is its own (round 3, the doc corrected): a compatible pair tagged
+    /// as the canonical xUDT through `CellSemanticTag::of_udt` is also caught
+    /// by `facts::every_udt_tag_maps_to_its_standard_and_back` (`of_udt` must
+    /// invert the table); only such a mis-tag made by a short-circuit inside
+    /// `code_hash_to_semantic_tag`, before `of_udt`, is this test's alone. Its
+    /// real addition is the other direction: no non-UDT arm of the registry
+    /// match yields a UDT tag, and no UDT pair falls through to a non-UDT one.
+    #[test]
+    fn every_registered_pairs_tag_has_the_standard_its_pair_runs() {
+        let (compatible_code, compatible_hash_type) =
+            crate::parser::registry::a_compatible_pair_for_test();
+        let mut pairs: Vec<(Vec<u8>, i16)> = PROTOCOL_REGISTRY
+            .protocol_pairs()
+            .flat_map(|((code_hash, _), _)| {
+                [0i16, 1, 2, 4].map(|hash_type| (code_hash.to_vec(), hash_type))
+            })
+            .collect();
+        pairs.push((compatible_code.to_vec(), i16::from(compatible_hash_type)));
+        let mut standards = std::collections::BTreeSet::new();
+        for (code_hash, hash_type) in pairs {
+            let by_tag = code_hash_to_semantic_tag(&code_hash, hash_type).udt_standard();
+            let by_pair = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type);
+            assert_eq!(
+                by_tag,
+                by_pair,
+                "0x{} by hash type {hash_type}",
+                hex::encode(&code_hash)
+            );
+            if let Some(standard) = by_pair {
+                standards.insert(standard.as_str());
+            }
+        }
+        assert_eq!(
+            standards.into_iter().collect::<Vec<_>>(),
+            vec!["sudt", "xudt", "xudt_compatible"],
+            "every standard is among the pairs"
+        );
+    }
+
+    /// Round 3, B: the registry's own statement of which scripts are tokens,
+    /// every pair of every entry of category `udt` (sUDT and xUDT among them,
+    /// by THE pair rule, both networks; `registry::udt_category_pairs_for_test`),
+    /// held to the production facts builder: a cell of each pair whose data is
+    /// 16 bytes has that amount. This is 1d
+    /// (`both_facts_builders_read_every_udt_kind_alike_and_a_compatible_cell_as_the_xudt_layout`)
+    /// over the registry instead of over a hand list of kinds, and it is the
+    /// test that catches a tag declared for a token family with
+    /// `udt_standard() == None` (that family's cells would have no amount
+    /// here), as long as the family is registered with category `udt`.
+    #[test]
+    fn every_udt_category_pair_has_its_amount_through_the_production_builder() {
+        use crate::rpc::{CellOutput, Script};
+        let pairs = crate::parser::registry::udt_category_pairs_for_test();
+        for slug in ["simple-udt", "xudt", "stable-asset"] {
+            assert!(
+                pairs.iter().any(|(listed, ..)| listed == slug),
+                "{slug} is in the registry's udt category: {pairs:?}"
+            );
+        }
+        let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+        let lock = Script {
+            code_hash: SECP256K1_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(&[0x22; 20]),
+        };
+        let outputs = pairs
+            .iter()
+            .enumerate()
+            .map(|(place, (_, code_hash, hash_type))| {
+                (
+                    CellOutput {
+                        capacity: "0x34e62ce00".to_string(),
+                        lock: lock.clone(),
+                        type_: Some(Script {
+                            code_hash: hex(code_hash),
+                            hash_type: ckbadger_common::hash_type_label(*hash_type)
+                                .expect("a CKB hash type")
+                                .to_string(),
+                            args: hex(&[0x5c; 32]),
+                        }),
+                    },
+                    (place as u128 + 1).to_le_bytes().to_vec(),
+                )
+            })
+            .collect();
+        let block = json_block_with_outputs(outputs);
+        let arena = build_bulk_facts_arena_from_raw_blocks(
+            &[raw_block_from_rpc(&block).expect("a block a node serves")],
+            &IdentityInterner::default(),
+        )
+        .expect("the bulk sync's facts builder")
+        .0;
+        // `arena.cells[0]` is the cellbase's output.
+        for (place, (slug, code_hash, hash_type)) in pairs.iter().enumerate() {
+            let cell = &arena.cells[place + 1];
+            assert_eq!(
+                cell.udt_amount,
+                Some(place as u128 + 1),
+                "{slug} 0x{} by hash type {hash_type}: tag {:?}",
+                hex::encode(code_hash),
+                cell.semantic_tag
+            );
+        }
+    }
+
+    /// The JSON of a block a node serves, every field the converter reads
+    /// set: block 100, one uncle with a proposal, a proposal, the cellbase and
+    /// one transaction with a code and a dep-group cell dep, a header dep, a
+    /// typed and an untyped output and two witnesses. Its hashes are names,
+    /// not digests, as a fixture's are.
+    fn converter_fixture_json() -> serde_json::Value {
+        let h = |byte: u8| format!("0x{}", hex::encode([byte; 32]));
+        let header = |number: u64, hash: u8| {
+            serde_json::json!({
+                "version": "0x0",
+                "compact_target": "0x1a08a97e",
+                "timestamp": "0x18c7b3b2b00",
+                "number": format!("0x{number:x}"),
+                "epoch": "0x7080006000028",
+                "parent_hash": h(0x11),
+                "transactions_root": h(0x22),
+                "proposals_hash": h(0x33),
+                "extra_hash": h(0x44),
+                "dao": h(0x01),
+                "nonce": "0x1f",
+                "hash": h(hash),
+            })
+        };
+        let lock = serde_json::json!({
+            "code_hash": SECP256K1_CODE_HASH, "hash_type": "type", "args": format!("0x{}", "11".repeat(20)),
+        });
+        serde_json::json!({
+            "header": header(100, 0x55),
+            "uncles": [{ "header": header(99, 0x56), "proposals": ["0x0102030405060708090a"] }],
+            "transactions": [
+                {
+                    "version": "0x0", "cell_deps": [], "header_deps": [],
+                    "inputs": [{ "since": "0x64", "previous_output": { "tx_hash": h(0), "index": "0xffffffff" } }],
+                    "outputs": [{ "capacity": "0x174876e800", "lock": lock, "type": null }],
+                    "outputs_data": ["0x"],
+                    "witnesses": [crate::sync::TEST_CELLBASE_WITNESS],
+                    "hash": h(0xc1),
+                },
+                {
+                    "version": "0x0",
+                    "cell_deps": [
+                        { "out_point": { "tx_hash": h(0xd0), "index": "0x0" }, "dep_type": "code" },
+                        { "out_point": { "tx_hash": h(0xd1), "index": "0x2" }, "dep_type": "dep_group" },
+                    ],
+                    "header_deps": [h(0xe0)],
+                    "inputs": [{ "since": "0x0", "previous_output": { "tx_hash": h(0xb0), "index": "0x1" } }],
+                    "outputs": [
+                        {
+                            "capacity": "0x34e62ce00", "lock": lock,
+                            "type": { "code_hash": crate::parser::udt::XUDT_CODE_HASH_TYPE, "hash_type": "type", "args": h(0x5c) },
+                        },
+                        { "capacity": "0x2540be400", "lock": lock, "type": null },
+                    ],
+                    "outputs_data": [format!("0x{}", hex::encode(9u128.to_le_bytes())), "0x"],
+                    "witnesses": ["0x", "0xabcd"],
+                    "hash": h(0xd2),
+                },
+            ],
+            "proposals": ["0x0a0b0c0d0e0f10111213"],
+        })
+    }
+
+    /// Round 2, C: the converter against the node's own types. One JSON
+    /// block, read as the indexer's RPC block and as `ckb-jsonrpc-types`'
+    /// block: the converter's molecule block is byte for byte the block the
+    /// node's types pack from the same JSON, its block, uncle and transaction
+    /// hashes are the ones the JSON states (the node's conversion,
+    /// `core::BlockView::from`, computes others), and the cycles are read
+    /// per transaction.
+    #[test]
+    fn the_converter_packs_the_nodes_block_and_keeps_the_stated_hashes() {
+        let json = converter_fixture_json();
+        let ours: crate::rpc::BlockResponseWithCycles = serde_json::from_value(
+            serde_json::json!({ "block": json.clone(), "cycles": ["0x10"] }),
+        )
+        .unwrap();
+        let node: ckb_jsonrpc_types::BlockView = serde_json::from_value(json).unwrap();
+
+        let raw = raw_block_from_rpc(&ours).expect("a block a node serves");
+        let packed: ckb_types::packed::Block = ckb_jsonrpc_types::Block {
+            header: node.header.inner.clone(),
+            uncles: node
+                .uncles
+                .iter()
+                .map(|uncle| ckb_jsonrpc_types::UncleBlock {
+                    header: uncle.header.inner.clone(),
+                    proposals: uncle.proposals.clone(),
+                })
+                .collect(),
+            transactions: node
+                .transactions
+                .iter()
+                .map(|tx| tx.inner.clone())
+                .collect(),
+            proposals: node.proposals.clone(),
+            extension: None,
+        }
+        .into();
+        assert_eq!(
+            hex::encode(raw.block.data().as_slice()),
+            hex::encode(packed.as_slice()),
+            "the molecule block"
+        );
+
+        let stated = |hash: &ckb_types::H256| -> [u8; 32] { hash.0 };
+        let block_hash: [u8; 32] = raw.block.hash().unpack();
+        assert_eq!(block_hash, stated(&node.header.hash));
+        let uncle_hashes: Vec<[u8; 32]> = raw
+            .block
+            .uncle_hashes()
+            .into_iter()
+            .map(|hash| hash.unpack())
+            .collect();
+        assert_eq!(uncle_hashes, vec![stated(&node.uncles[0].header.hash)]);
+        let tx_hashes: Vec<[u8; 32]> = raw
+            .block
+            .transactions()
+            .iter()
+            .map(|tx| tx.hash().unpack())
+            .collect();
+        assert_eq!(
+            tx_hashes,
+            node.transactions
+                .iter()
+                .map(|tx| stated(&tx.hash))
+                .collect::<Vec<_>>()
+        );
+        let computed: [u8; 32] = ckb_types::core::BlockView::from(node.clone())
+            .hash()
+            .unpack();
+        assert_ne!(
+            computed, block_hash,
+            "the node's own conversion computes the hash, so it is no fixture's way in"
+        );
+        assert_eq!(raw.cycles, vec![Some(16)]);
+    }
+
+    /// Round 2, C: every strict-field error of the converter, raised once,
+    /// naming its field and value.
+    #[test]
+    fn the_converter_refuses_each_field_a_node_could_not_serve() {
+        let cases: [(&str, serde_json::Value, &str); 10] = [
+            (
+                "/block/header/version",
+                "0xzz".into(),
+                "header.version '0xzz' is no hex u32",
+            ),
+            (
+                "/block/header/timestamp",
+                "18c7b3b2b00".into(),
+                "header.timestamp '18c7b3b2b00' lacks its 0x prefix",
+            ),
+            (
+                "/block/header/nonce",
+                "0xg".into(),
+                "header.nonce '0xg' is no hex u128",
+            ),
+            (
+                "/block/header/dao",
+                format!("0x{}", "01".repeat(31)).into(),
+                "is 31 bytes, not 32",
+            ),
+            (
+                "/block/transactions/1/hash",
+                "0xabc".into(),
+                "tx.hash '0xabc' is no hex bytes",
+            ),
+            (
+                "/block/proposals/0",
+                "0x0102".into(),
+                "block.proposals is no 10-byte proposal id: '0x0102'",
+            ),
+            (
+                "/block/transactions/1/outputs/0/lock/hash_type",
+                "lock".into(),
+                "output.lock hash type 'lock' is no CKB hash type",
+            ),
+            (
+                "/block/transactions/1/cell_deps/0/dep_type",
+                "code_group".into(),
+                "cell dep type 'code_group' is no CKB dep type",
+            ),
+            (
+                "/block/transactions/1/inputs/0/previous_output/index",
+                "0x100000000".into(),
+                "input.previous_output '0x100000000' is no hex u32",
+            ),
+            ("/cycles/0", "0x".into(), "cycles '0x' is no hex u64"),
+        ];
+        for (pointer, value, expected) in cases {
+            let mut json =
+                serde_json::json!({ "block": converter_fixture_json(), "cycles": ["0x10"] });
+            *json
+                .pointer_mut(pointer)
+                .unwrap_or_else(|| panic!("{pointer}")) = value;
+            let block: crate::rpc::BlockResponseWithCycles = serde_json::from_value(json).unwrap();
+            let error = raw_block_from_rpc(&block)
+                .err()
+                .unwrap_or_else(|| panic!("{pointer}: accepted"))
+                .to_string();
+            assert!(error.contains(expected), "{pointer}: {error}");
+        }
     }
 
     #[test]

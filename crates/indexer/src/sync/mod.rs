@@ -179,7 +179,25 @@ pub fn bulk_build_into_stores_for_test(
     append: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<()> {
-    bulk_build::bulk_build_into_stores_for_test(domain, append, blocks)
+    bulk_build::bulk_build_into_stores_for_test(domain, append, blocks, bulk_build::SeamFacts::Json)
+}
+
+/// [`bulk_build_into_stores_for_test`] through the production facts builder:
+/// the blocks as the node's molecule blocks, what a bulk sync of them writes
+/// (lane "compatible amount"; the blocks must be ones a node serves, each
+/// block's first transaction its cellbase).
+#[doc(hidden)]
+pub fn bulk_build_node_blocks_into_stores_for_test(
+    domain: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
+    append: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
+    blocks: &[crate::rpc::BlockResponseWithCycles],
+) -> anyhow::Result<()> {
+    bulk_build::bulk_build_into_stores_for_test(
+        domain,
+        append,
+        blocks,
+        bulk_build::SeamFacts::Molecule,
+    )
 }
 
 #[doc(hidden)]

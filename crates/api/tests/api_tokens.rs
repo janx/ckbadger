@@ -2465,3 +2465,480 @@ fn the_api_reads_a_token_only_through_the_one_label_join() {
         "a token read past the label join: {bypasses:#?}"
     );
 }
+
+/// Lane "compatible amount" (4): what the API answers for a token under a
+/// deployment of the registry's xUDT-compatible list, RUSD's own pair (the
+/// Stable++ asset by type, RUSD's args), on a store the bulk sync writes (the
+/// blocks as the node's molecule blocks, through the production facts
+/// builder) and the live path then takes over (the startup steps: label
+/// import, a new indexer). Genesis funds A; block 1 mints 1000 RUSD units to
+/// A; block 2 consumes A's cell into 600 for B and 400 back to A. Real
+/// transaction and header hashes; the node database holds the same blocks.
+mod compatible_token_chain {
+    use crate::common::*;
+    use ckbadger_indexer::rpc::{
+        BlockResponseWithCycles, BlockView as RpcBlock, CellInput, CellOutput, HeaderView,
+        OutPoint, Script, TransactionView,
+    };
+    use ckbadger_indexer::sync::live_test_support::restart;
+
+    const GENESIS_C: u64 = 3_360_000_000_000_000_000;
+    const SECONDARY_EPOCH_REWARD: u64 = 61_369_863_013_698;
+    const AR_BASE: u64 = 10_000_000_000_000_000;
+    const SECP_CODE_HASH: &str =
+        "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+    /// `CellbaseWitness { lock: secp256k1 / args 0x8211…, message }`.
+    const CELLBASE_WITNESS: &str = "0x7a0000000c00000055000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000008211f1b938a107cd53b6302cc752a6fc3965638d210000000000000020302e3131332e3020283832383731613320323032342d30312d303929";
+    const T0: u64 = 1_790_038_800_000;
+    const FUND: u64 = 100_000;
+    /// RUSD's args on mainnet (`docs/metadata/tokens/rusd.toml`).
+    const RUSD_ARGS: &str = "0x360c9d87b2824c357958c23e8878f686001e88e9527a08ea229e7d9ba7fe39a7";
+    /// RUSD's type script hash on mainnet, the one the owner's store lacked.
+    pub(super) const RUSD_TYPE_HASH: &str =
+        "0x71ff665b40ba044b1981ea9a8965189559c8e01e8cdfa34a3cc565e1f870a95c";
+
+    fn hex32(bytes: [u8; 32]) -> String {
+        format!("0x{}", hex::encode(bytes))
+    }
+
+    fn secp(owner: u8) -> Script {
+        Script {
+            code_hash: SECP_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", hex::encode([owner; 20])),
+        }
+    }
+
+    pub(super) fn lock_hash(owner: u8) -> String {
+        format!(
+            "0x{}",
+            hex::encode(compute_script_hash(
+                &hex::decode(&SECP_CODE_HASH[2..]).unwrap(),
+                1,
+                &[owner; 20]
+            ))
+        )
+    }
+
+    fn rusd() -> Script {
+        Script {
+            code_hash: ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET.to_string(),
+            hash_type: "type".to_string(),
+            args: RUSD_ARGS.to_string(),
+        }
+    }
+
+    fn plain(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+        (
+            CellOutput {
+                capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
+                lock: secp(owner),
+                type_: None,
+            },
+            "0x".to_string(),
+        )
+    }
+
+    fn rusd_cell(capacity_ckb: u64, owner: u8, units: u128) -> (CellOutput, String) {
+        (
+            CellOutput {
+                capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
+                lock: secp(owner),
+                type_: Some(rusd()),
+            },
+            format!("0x{}", hex::encode(units.to_le_bytes())),
+        )
+    }
+
+    fn jsonrpc_header(h: &HeaderView) -> ckb_jsonrpc_types::HeaderView {
+        serde_json::from_value(serde_json::json!({
+            "version": h.version, "compact_target": h.compact_target,
+            "timestamp": h.timestamp, "number": h.number, "epoch": h.epoch,
+            "parent_hash": h.parent_hash, "transactions_root": h.transactions_root,
+            "proposals_hash": h.proposals_hash, "extra_hash": h.extra_hash,
+            "dao": h.dao, "nonce": h.nonce, "hash": h.hash,
+        }))
+        .unwrap()
+    }
+
+    fn tx(
+        inputs: Vec<CellInput>,
+        outputs: Vec<(CellOutput, String)>,
+        witness: &str,
+    ) -> TransactionView {
+        use ckb_types::{packed, prelude::*};
+        let (outputs, outputs_data): (Vec<_>, Vec<_>) = outputs.into_iter().unzip();
+        let mut tx = TransactionView {
+            hash: hex32([0; 32]),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            witnesses: vec![witness.to_string(); inputs.len().max(1)],
+            inputs,
+            outputs,
+            outputs_data,
+        };
+        let json: ckb_jsonrpc_types::TransactionView =
+            serde_json::from_value(serde_json::to_value(&tx).unwrap()).unwrap();
+        let hash: [u8; 32] = packed::Transaction::from(json.inner)
+            .calc_tx_hash()
+            .unpack();
+        tx.hash = hex32(hash);
+        tx
+    }
+
+    fn input(tx: &TransactionView, index: u32) -> CellInput {
+        CellInput {
+            since: "0x0".to_string(),
+            previous_output: OutPoint {
+                tx_hash: tx.hash.clone(),
+                index: format!("0x{index:x}"),
+            },
+        }
+    }
+
+    fn block(
+        number: u64,
+        parent: [u8; 32],
+        cellbase_outputs: Vec<(CellOutput, String)>,
+        txs: Vec<TransactionView>,
+    ) -> (BlockResponseWithCycles, [u8; 32]) {
+        use ckb_types::{packed, prelude::*};
+        let cellbase = tx(
+            vec![CellInput {
+                since: format!("0x{number:x}"),
+                previous_output: OutPoint {
+                    tx_hash: hex32([0; 32]),
+                    index: "0xffffffff".to_string(),
+                },
+            }],
+            cellbase_outputs,
+            CELLBASE_WITNESS,
+        );
+        let mut transactions = vec![cellbase];
+        transactions.extend(txs);
+        let mut dao = [0u8; 32];
+        dao[0..8].copy_from_slice(&GENESIS_C.to_le_bytes());
+        dao[8..16].copy_from_slice(&(AR_BASE + number * 1_000_000_000).to_le_bytes());
+        dao[16..24].copy_from_slice(&10_000_000_000u64.to_le_bytes());
+        dao[24..32].copy_from_slice(&100_000_000_000_000u64.to_le_bytes());
+        let mut header = HeaderView {
+            version: "0x0".to_string(),
+            compact_target: "0x1a08a97e".to_string(),
+            timestamp: format!("0x{:x}", T0 + number * 600_000),
+            number: format!("0x{number:x}"),
+            epoch: format!("0x{:x}", (1800u64 << 40) | (number << 24)),
+            parent_hash: hex32(parent),
+            transactions_root: hex32([0x22; 32]),
+            proposals_hash: hex32([0x33; 32]),
+            extra_hash: hex32([0x44; 32]),
+            dao: format!("0x{}", hex::encode(dao)),
+            nonce: "0x1".to_string(),
+            hash: hex32([0; 32]),
+        };
+        let hash: [u8; 32] = packed::Header::from(jsonrpc_header(&header).inner)
+            .calc_header_hash()
+            .unpack();
+        header.hash = hex32(hash);
+        (
+            BlockResponseWithCycles {
+                block: RpcBlock {
+                    header,
+                    uncles: vec![],
+                    transactions,
+                    proposals: vec![],
+                },
+                cycles: None,
+            },
+            hash,
+        )
+    }
+
+    fn node_block(block: &BlockResponseWithCycles) -> ckb_types::core::BlockView {
+        use ckb_types::{core, packed, prelude::*};
+        let header = jsonrpc_header(&block.block.header);
+        let header_view = packed::Header::from(header.inner).into_view();
+        let transactions = block
+            .block
+            .transactions
+            .iter()
+            .map(|tx| {
+                let json: ckb_jsonrpc_types::TransactionView =
+                    serde_json::from_value(serde_json::to_value(tx).unwrap()).unwrap();
+                packed::Transaction::from(json.inner).into_view()
+            })
+            .collect();
+        core::BlockView::new_unchecked(
+            header_view,
+            packed::UncleBlockVecView::default().unpack(),
+            transactions,
+            packed::ProposalShortIdVec::default(),
+        )
+    }
+
+    pub(super) struct Chain {
+        pub app: axum::Router,
+        pub mint: String,
+        pub transfer: String,
+        _dirs: (tempfile::TempDir, tempfile::TempDir),
+        _chain: TestCkbChain,
+    }
+
+    pub(super) async fn bulk_synced() -> Chain {
+        let domain_dir = tempfile::tempdir().unwrap();
+        let append_dir = tempfile::tempdir().unwrap();
+        let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
+        let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+        domain
+            .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
+                total_issuance: GENESIS_C as i128,
+                burnt: 0,
+                virtual_occupied: 0,
+            })
+            .unwrap();
+        domain
+            .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+            .unwrap();
+
+        let (genesis, genesis_hash) = block(0, [0; 32], vec![plain(FUND, 0x21)], vec![]);
+        let mint = tx(
+            vec![input(&genesis.block.transactions[0], 0)],
+            vec![rusd_cell(400, 0x21, 1000), plain(FUND - 401, 0x21)],
+            "0x",
+        );
+        let (b1, b1_hash) = block(
+            1,
+            genesis_hash,
+            vec![plain(1_000, 0x21)],
+            vec![mint.clone()],
+        );
+        let transfer = tx(
+            vec![input(&mint, 0)],
+            vec![rusd_cell(200, 0x22, 600), rusd_cell(199, 0x21, 400)],
+            "0x",
+        );
+        let (b2, _) = block(2, b1_hash, vec![plain(1_000, 0x21)], vec![transfer.clone()]);
+        let blocks = vec![genesis, b1, b2];
+
+        ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+            &domain, &append, &blocks,
+        )
+        .unwrap();
+        // The live path takes the store over: the startup steps (label import,
+        // a new indexer) on the store the bulk sync left.
+        drop(restart(domain.clone(), append.clone(), "mainnet").unwrap());
+        let chain = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
+        let app = create_router(test_config_with_ckb_db_path(
+            domain,
+            append,
+            chain.path.clone(),
+            Some(chain.cleanup.clone()),
+        ))
+        .await;
+        Chain {
+            app,
+            mint: mint.hash,
+            transfer: transfer.hash,
+            _dirs: (domain_dir, append_dir),
+            _chain: chain,
+        }
+    }
+}
+
+/// What each page of the compatible token answers on the store the bulk sync
+/// wrote (before lane "compatible amount" the bulk sync recorded no amount
+/// for a compatible cell: `/tokens` listed nothing, the token page was a 404,
+/// the cell page and the transaction detail a 500, "recognized token cell …
+/// lacks indexed TokenInfo" / "missing indexed token metadata", and search
+/// found no token).
+#[tokio::test]
+async fn a_bulk_synced_compatible_tokens_pages_answer_from_its_rows() {
+    use compatible_token_chain::{bulk_synced, lock_hash, RUSD_TYPE_HASH};
+    let chain = bulk_synced().await;
+    let app = &chain.app;
+    let (a, b) = (lock_hash(0x21), lock_hash(0x22));
+    let ok = |path: &str, (status, json): (StatusCode, serde_json::Value)| {
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+        json
+    };
+
+    let path = "/tokens".to_string();
+    let list = ok(&path, get_json(app, &path).await);
+    let rows = list["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{list}");
+    for (field, value) in [
+        ("typeScriptHash", serde_json::json!(RUSD_TYPE_HASH)),
+        ("standard", serde_json::json!("xudt_compatible")),
+        ("name", serde_json::json!("RUSD")),
+        ("holdersCount", serde_json::json!(2)),
+        ("transfersCount", serde_json::json!(2)),
+        ("totalSupply", serde_json::json!("1000")),
+        ("maximumSupplyStatus", serde_json::json!("unknown")),
+    ] {
+        assert_eq!(rows[0][field], value, "{path} {field}: {list}");
+    }
+
+    let path = format!("/tokens/{RUSD_TYPE_HASH}");
+    let token = ok(&path, get_json(app, &path).await);
+    for (field, value) in [
+        ("standard", serde_json::json!("xudt_compatible")),
+        ("symbol", serde_json::json!("RUSD")),
+        ("decimals", serde_json::json!(8)),
+        ("holdersCount", serde_json::json!(2)),
+        ("cellsCount", serde_json::json!(2)),
+        ("totalSupply", serde_json::json!("1000")),
+        ("totalCapacity", serde_json::json!("39900000000")),
+    ] {
+        assert_eq!(token[field], value, "{path} {field}: {token}");
+    }
+    assert_eq!(token["metadata"]["source"], "label", "{token}");
+
+    let path = format!("/tokens/{RUSD_TYPE_HASH}/holders");
+    let holders = ok(&path, get_json(app, &path).await);
+    let holders: Vec<_> = holders["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["lockScriptHash"].as_str().unwrap().to_string(),
+                row["balance"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        holders,
+        vec![
+            (b.clone(), "600".to_string()),
+            (a.clone(), "400".to_string())
+        ],
+        "{path}"
+    );
+
+    let path = format!("/tokens/{RUSD_TYPE_HASH}/transfers");
+    let transfers = ok(&path, get_json(app, &path).await);
+    let transfers: Vec<_> = transfers["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["txHash"].as_str().unwrap().to_string(),
+                row["fromLockHash"].as_str().map(str::to_string),
+                row["toLockHash"].as_str().unwrap().to_string(),
+                row["amount"].as_str().unwrap().to_string(),
+                row["isMint"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        transfers,
+        vec![
+            (
+                chain.transfer.clone(),
+                Some(a.clone()),
+                b.clone(),
+                "600".into(),
+                false
+            ),
+            (chain.mint.clone(), None, a.clone(), "1000".into(), true),
+        ],
+        "{path}"
+    );
+
+    // A live cell and the cell the transfer consumed: each its token display.
+    for (tx, status, amount) in [
+        (&chain.transfer, "live", "600"),
+        (&chain.mint, "dead", "1000"),
+    ] {
+        let path = format!("/cells/{tx}/0");
+        let cell = ok(&path, get_json(app, &path).await);
+        assert_eq!(cell["status"], status, "{path}: {cell}");
+        assert_eq!(cell["typeCellType"], "xudt_compatible", "{path}: {cell}");
+        assert_eq!(cell["display"]["kind"], "token", "{path}: {cell}");
+        assert_eq!(
+            cell["display"]["standard"], "xudt_compatible",
+            "{path}: {cell}"
+        );
+        assert_eq!(cell["display"]["amount"], amount, "{path}: {cell}");
+        assert_eq!(
+            cell["dataAnalysis"]["token"]["rawAmount"], amount,
+            "{path}: {cell}"
+        );
+        assert_eq!(
+            cell["dataAnalysis"]["token"]["symbol"], "RUSD",
+            "{path}: {cell}"
+        );
+        // The registry's slug of the deployment, which the cell page's
+        // inventory line does not name (lane "compatible amount", sweep).
+        assert_eq!(
+            cell["protocolScript"]["type"], "stable-asset",
+            "{path}: {cell}"
+        );
+    }
+    let path = format!("/cells/{}/0", chain.mint);
+    let consumed = ok(&path, get_json(app, &path).await);
+    assert_eq!(
+        consumed["consumedByTx"],
+        chain.transfer.as_str(),
+        "{consumed}"
+    );
+
+    // The transaction that consumes the minted cell.
+    let path = format!("/transactions/{}/detail", chain.transfer);
+    let detail = ok(&path, get_json(app, &path).await);
+    let amounts = |side: &str| -> Vec<String> {
+        detail[side]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|cell| cell["display"]["kind"] == "token")
+            .map(|cell| {
+                assert_eq!(cell["display"]["standard"], "xudt_compatible", "{cell}");
+                cell["display"]["amount"].as_str().unwrap().to_string()
+            })
+            .collect()
+    };
+    assert_eq!(amounts("inputs"), vec!["1000"], "{path}");
+    assert_eq!(amounts("outputs"), vec!["600", "400"], "{path}");
+
+    // Its activity: A sends 600, the consumed amount read; B receives it.
+    let path = format!("/addresses/{a}/activities");
+    let activities = ok(&path, get_json(app, &path).await);
+    let deltas: Vec<_> = activities["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["txHash"].as_str().unwrap().to_string(),
+                row["itemDeltas"][0]["delta"].as_str().unwrap().to_string(),
+                row["itemDeltas"][0]["movement"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![
+            (chain.transfer.clone(), "-600".into(), "transfer".into()),
+            (chain.mint.clone(), "1000".into(), "mint".into()),
+        ],
+        "{path}"
+    );
+
+    for query in ["RUSD", RUSD_TYPE_HASH] {
+        let path = format!("/search?q={query}");
+        let search = ok(&path, get_json(app, &path).await);
+        let tokens: Vec<_> = search["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| result["resultType"] == "token")
+            .map(|result| result["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(tokens, vec![RUSD_TYPE_HASH.to_string()], "{path}: {search}");
+    }
+}

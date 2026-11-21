@@ -1027,8 +1027,9 @@ impl TokenCellView {
 }
 
 /// The token a cell's capacity history belongs to: its type script hash when
-/// the cell is sUDT/xUDT-typed (`CellSemanticTag::{Sudt, Xudt}`, derived from
-/// the same `UdtParser::is_udt_code_hash_bytes` test as the live rule
+/// the cell is a UDT cell (a tag with a standard, `CellSemanticTag::udt_standard`:
+/// sUDT, xUDT or xUDT-compatible, derived from the same
+/// `UdtParser::is_udt_code_hash_bytes` test as the live rule
 /// `pipeline::token_daily_member`), whether or not its data holds an amount.
 fn token_daily_type_id(
     semantic_tag: CellSemanticTag,

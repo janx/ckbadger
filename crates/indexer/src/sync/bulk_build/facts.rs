@@ -252,9 +252,30 @@ impl std::fmt::Display for CellLocator<'_> {
     }
 }
 
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum CellSemanticTag {
+/// Declares [`CellSemanticTag`] and, for the tests, [`CellSemanticTag::ALL`]
+/// from ONE list of tags (lane "compatible amount", round 2): a tag cannot be
+/// declared without being in the list every per-tag test walks. A
+/// hand-written list beside the enum, or an exhaustive `match` mapping each
+/// tag to its place in one, still compiles when a new tag is given a place
+/// the list does not have; this cannot.
+macro_rules! declare_cell_semantic_tags {
+    ($($(#[$attr:meta])* $tag:ident,)+) => {
+        #[doc(hidden)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+        pub enum CellSemanticTag {
+            $($(#[$attr])* $tag,)+
+        }
+
+        #[cfg(test)]
+        impl CellSemanticTag {
+            /// Every tag, in declaration order, declared with the enum.
+            pub(crate) const ALL: &'static [CellSemanticTag] =
+                &[$(CellSemanticTag::$tag,)+];
+        }
+    };
+}
+
+declare_cell_semantic_tags! {
     Plain,
     Dao,
     Sudt,
@@ -284,14 +305,55 @@ impl CellSemanticTag {
     }
 
     /// The standard of a UDT cell's tag; `None` for any other tag: the one
-    /// mapping back.
+    /// mapping back. Exhaustive on purpose (lane "compatible amount"): which
+    /// tags are UDT cells decides holders, transfers and `TOKEN_DAILY`
+    /// membership, so a new tag says here whether it is one.
+    ///
+    /// What no per-tag test can catch (round 3): a new tag whose data holds an
+    /// amount, declared here with `None`. The exhaustive match only forces a
+    /// decision, the per-tag tests read this match back, and the amount rule
+    /// (`binary_facts::parse_binary_udt_amount`) follows it. The test that
+    /// does catch it holds the production facts builder to the registry:
+    /// `binary_facts::every_udt_category_pair_has_its_amount_through_the_production_builder`,
+    /// for a family the registry lists with category `udt`.
     pub fn udt_standard(self) -> Option<crate::parser::UdtStandard> {
         use crate::parser::UdtStandard;
         match self {
             Self::Sudt => Some(UdtStandard::Sudt),
             Self::Xudt => Some(UdtStandard::Xudt),
             Self::XudtCompatible => Some(UdtStandard::XudtCompatible),
-            _ => None,
+            Self::Plain
+            | Self::Dao
+            | Self::Dotbit
+            | Self::BitCell
+            | Self::DidCkb
+            | Self::Mnft
+            | Self::Spore
+            | Self::Cluster
+            | Self::DotCell => None,
+        }
+    }
+
+    /// Where a created cell's protocol facts come from: the one rule both
+    /// facts builders follow (the bulk sync's, `binary_facts`, and the test
+    /// seams', `pipeline::build_bulk_facts_arena_from_blocks`). The xUDT
+    /// layout, canonical or compatible (`UdtStandard::is_xudt`: resync fix
+    /// round 4, item 1, "the xUDT layout, its own standard"), names extension
+    /// scripts in its args, as the live rule reads them
+    /// (`token_helpers::extract_xudt_extension_scripts`); the seams' builder
+    /// read them for the canonical tag only (lane "compatible amount").
+    /// Exhaustive on purpose: a new tag says here where its facts come from.
+    pub(crate) fn protocol_facts_source(self) -> ProtocolFactsSource {
+        match self {
+            Self::Spore
+            | Self::Cluster
+            | Self::Mnft
+            | Self::Dotbit
+            | Self::BitCell
+            | Self::DidCkb
+            | Self::DotCell => ProtocolFactsSource::Protocol,
+            Self::Xudt | Self::XudtCompatible => ProtocolFactsSource::XudtExtensions,
+            Self::Plain | Self::Dao | Self::Sudt => ProtocolFactsSource::None,
         }
     }
 
@@ -314,6 +376,18 @@ impl CellSemanticTag {
             Self::DotCell => semantic_tags::DOTCELL,
         }
     }
+}
+
+/// [`CellSemanticTag::protocol_facts_source`]'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProtocolFactsSource {
+    /// The cell's scalar facts are all there is.
+    None,
+    /// The xUDT layout: the extension scripts' args its type args name
+    /// ([`xudt_extension_facts`]), read where the witnesses are at hand.
+    XudtExtensions,
+    /// A protocol cell: [`parse_protocol_facts`] over the parsed cell.
+    Protocol,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -728,6 +802,134 @@ pub(crate) fn parse_protocol_facts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every tag, for the rules that must answer for each:
+    /// [`CellSemanticTag::ALL`], declared with the enum.
+    const ALL_TAGS: &[CellSemanticTag] = CellSemanticTag::ALL;
+
+    /// Round 2, B3: the list every per-tag test walks is the enum's
+    /// declaration, in its order, each tag once (its discriminant is its
+    /// place). That it is complete is the macro's: a tag is declared in it.
+    ///
+    /// What it guards (round 3): nothing the macro does not. The list's
+    /// completeness, order and uniqueness are `declare_cell_semantic_tags!`'s
+    /// by construction, so this test restates it; and its `DotCell` pin is
+    /// no guard: it fails whenever a tag is appended, right or wrong, and is
+    /// re-pinned then. It is kept as a statement of what `ALL` is.
+    #[test]
+    fn all_is_every_tag_once_in_declaration_order() {
+        for (place, tag) in CellSemanticTag::ALL.iter().enumerate() {
+            assert_eq!(*tag as usize, place, "{tag:?}");
+        }
+        assert_eq!(
+            CellSemanticTag::ALL.last(),
+            Some(&CellSemanticTag::DotCell),
+            "the last declared tag"
+        );
+    }
+
+    /// Lane "compatible amount": the one rule of where a cell's protocol
+    /// facts come from reads the xUDT extension for exactly the tags of the
+    /// xUDT layout, by THE predicate (`UdtStandard::is_xudt` through
+    /// `udt_standard`), and parses protocol facts for no UDT tag.
+    #[test]
+    fn the_xudt_extension_is_read_for_exactly_the_xudt_layout() {
+        for &tag in ALL_TAGS {
+            let xudt_layout = tag
+                .udt_standard()
+                .is_some_and(|standard| standard.is_xudt());
+            let source = tag.protocol_facts_source();
+            assert_eq!(
+                source == ProtocolFactsSource::XudtExtensions,
+                xudt_layout,
+                "{tag:?}: {source:?}"
+            );
+            if tag.udt_standard().is_some() {
+                assert_ne!(source, ProtocolFactsSource::Protocol, "{tag:?}");
+            }
+        }
+        assert_eq!(
+            CellSemanticTag::XudtCompatible.protocol_facts_source(),
+            ProtocolFactsSource::XudtExtensions
+        );
+    }
+
+    /// Lane "compatible amount", the sweep: the tag of each UDT standard and
+    /// the standard of each tag are one mapping each way, a standard for
+    /// exactly the three UDT tags (the compatible one among them: the bulk
+    /// token owner's holders, transfers and `TOKEN_DAILY` membership ask it).
+    ///
+    /// What it guards and what it does not (round 2, B4): its table restates
+    /// `udt_standard`'s match, so it holds that table to a second, deliberate
+    /// statement (a change to one fails here until the other says the same)
+    /// and that `of_udt` inverts it. It does not say that the three UDT tags
+    /// are given to the right cells: that the tag a pair classifies to has
+    /// the standard the pair rule gives is
+    /// `binary_facts::every_registered_pairs_tag_has_the_standard_its_pair_runs`.
+    #[test]
+    fn every_udt_tag_maps_to_its_standard_and_back() {
+        use crate::parser::UdtStandard;
+        for &tag in ALL_TAGS {
+            let expected = match tag {
+                CellSemanticTag::Sudt => Some(UdtStandard::Sudt),
+                CellSemanticTag::Xudt => Some(UdtStandard::Xudt),
+                CellSemanticTag::XudtCompatible => Some(UdtStandard::XudtCompatible),
+                CellSemanticTag::Plain
+                | CellSemanticTag::Dao
+                | CellSemanticTag::Dotbit
+                | CellSemanticTag::BitCell
+                | CellSemanticTag::DidCkb
+                | CellSemanticTag::Mnft
+                | CellSemanticTag::Spore
+                | CellSemanticTag::Cluster
+                | CellSemanticTag::DotCell => None,
+            };
+            assert_eq!(tag.udt_standard(), expected, "{tag:?}");
+            if let Some(standard) = expected {
+                assert_eq!(CellSemanticTag::of_udt(standard), tag, "{tag:?}");
+            }
+        }
+    }
+
+    /// The sweep: a consumed cell of any tag but `.bit`'s, carrying no `.bit`
+    /// facts, names no `.bit` account in its activity.
+    #[test]
+    fn no_tag_but_dotbits_names_a_dotbit_account() {
+        let interner = crate::sync::bulk_build::interner::IdentityInterner::default();
+        let id = interner.intern_bytes(vec![0x01]);
+        for &tag in ALL_TAGS {
+            if tag == CellSemanticTag::Dotbit {
+                continue;
+            }
+            let input = ResolvedInputFacts {
+                outpoint: OutPointKey::new([0x0b; 32], 0),
+                created_at_block: 1,
+                created_by_block_dao_ar: 0,
+                capacity: 1,
+                occupied_capacity: 1,
+                udt_amount: None,
+                lock_script_hash_id: id,
+                lock_code_hash_id: id,
+                lock_hash_type: 1,
+                lock_args_id: id,
+                type_script_hash_id: None,
+                type_code_hash_id: None,
+                type_hash_type: None,
+                type_args_id: None,
+                data_size: 0,
+                data_hash: None,
+                semantic_tag: tag,
+                dao_state: None,
+                dao_compensation_ars: None,
+                protocol_facts: None,
+            };
+            assert_eq!(
+                crate::sync::bulk_build::bulk_input_dotbit_account_id(&input).unwrap(),
+                &[] as &[u8],
+                "{tag:?}"
+            );
+        }
+    }
 
     fn mainnet_account_cell(data_hex: &str) -> ParsedCell {
         let data = crate::rpc::parse_hex_to_bytes(data_hex);

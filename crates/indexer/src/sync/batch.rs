@@ -10980,6 +10980,437 @@ mod tests {
             }
         }
 
+        /// A token under a pair of the registry's compatible list (lane
+        /// "compatible amount"): 100 funds A; 101 mints 1000 units to A beside
+        /// an owner-mode cell; 102 consumes A's cell into 600 for B and 400
+        /// back to A; 103 consumes A's last amount cell (a burn of 400). The
+        /// blocks and the token's type script.
+        fn compatible_token_blocks() -> (Vec<BlockResponseWithCycles>, Script) {
+            let (code, hash_type) = crate::parser::registry::a_compatible_pair_for_test();
+            let compatible = Script {
+                code_hash: format!("0x{}", hex::encode(code)),
+                hash_type: ckbadger_common::hash_type_label(hash_type)
+                    .expect("a CKB hash type")
+                    .to_string(),
+                args: xudt_type().args,
+            };
+            let token_output = |capacity: u64, lock: Script| CellOutput {
+                capacity: format!("0x{capacity:x}"),
+                lock,
+                type_: Some(compatible.clone()),
+            };
+            let tx = |hash_byte: u8, inputs: Vec<CellInput>, outputs: Vec<(CellOutput, String)>| {
+                let (outputs, outputs_data) = outputs.into_iter().unzip();
+                TransactionView {
+                    hash: format!("0x{}", hex::encode([hash_byte; 32])),
+                    version: "0x0".to_string(),
+                    cell_deps: vec![],
+                    header_deps: vec![],
+                    inputs,
+                    outputs,
+                    outputs_data,
+                    witnesses: vec![],
+                }
+            };
+            let plain = |capacity: u64, lock: Script| CellOutput {
+                capacity: format!("0x{capacity:x}"),
+                lock,
+                type_: None,
+            };
+            let mint = tx(
+                0xf1,
+                vec![input(0xc0, 0)],
+                vec![
+                    (token_output(400_00000000, lock_script()), amount_data(1000)),
+                    (
+                        token_output(150_00000000, lock_script()),
+                        OWNER_MODE_DATA.to_string(),
+                    ),
+                    (
+                        plain(FUNDING_CAPACITY - 551_00000000, lock_script()),
+                        "0x".to_string(),
+                    ),
+                ],
+            );
+            let transfer = tx(
+                0xf2,
+                vec![input(0xf1, 0)],
+                vec![
+                    (
+                        token_output(200_00000000, lock_script_b()),
+                        amount_data(600),
+                    ),
+                    (token_output(199_00000000, lock_script()), amount_data(400)),
+                ],
+            );
+            let burn = tx(
+                0xf3,
+                vec![input(0xf2, 1)],
+                vec![(plain(198_00000000, lock_script()), "0x".to_string())],
+            );
+            let blocks = vec![
+                block(100, AR_DEPOSIT, vec![cellbase_tx(0xc0, FUNDING_CAPACITY)]),
+                block(101, AR_DEPOSIT, vec![cellbase_tx(0xc1, 100_000_000), mint]),
+                block(
+                    102,
+                    AR_DEPOSIT,
+                    vec![cellbase_tx(0xc2, 100_000_000), transfer],
+                ),
+                block(103, AR_DEPOSIT, vec![cellbase_tx(0xc3, 100_000_000), burn]),
+            ];
+            (blocks, compatible)
+        }
+
+        /// Lane "compatible amount" (1b): [`compatible_token_blocks`] through
+        /// the bulk build a bulk sync runs (the blocks as the node's molecule
+        /// blocks) and through the live writer. Both paths write the same cell
+        /// payloads (the append-only store: each compatible cell's payload
+        /// carries its amount, round 2, A1), token row (standard
+        /// `xudt_compatible`), holders, transfers, token statistics and
+        /// activity rows, and the activity rows carry the consumed amounts: A
+        /// -600 and B +600 in 102, A -400 in 103. The bulk path recorded no
+        /// amount for a compatible cell (`parse_binary_udt_amount`'s `_` arm):
+        /// no amount in the payload, no token row, no holder, no transfer, and
+        /// a transfer read as a mint.
+        #[tokio::test]
+        async fn a_compatible_tokens_rows_are_the_same_on_the_bulk_sync_and_the_live_path() {
+            use ckbadger_store::types::ItemKind;
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (blocks, compatible) = compatible_token_blocks();
+            let type_hash = crate::parser::ScriptParser::compute_script_hash(&compatible);
+            let lock_a = crate::parser::ScriptParser::compute_script_hash(&lock_script());
+            let lock_b = crate::parser::ScriptParser::compute_script_hash(&lock_script_b());
+
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    &blocks,
+                )
+                .expect("bulk");
+
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let indexer = indexer_for_live_write_test(store.clone());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+            for block in &blocks[1..] {
+                write_live_blocks_with_parser_token_daily(&indexer, vec![block.clone()])
+                    .await
+                    .unwrap();
+            }
+            let live_tokens =
+                crate::sync::bulk_build::collect_token_raw_rows(store.as_ref()).unwrap();
+            let live_activity =
+                crate::sync::bulk_build::collect_activity_rows_for_test(store.as_ref()).unwrap();
+
+            // What the live path writes: the token row, B the one holder.
+            let row: ckbadger_store::types::TokenInfo = bincode::deserialize(
+                live_tokens
+                    .tokens
+                    .get(&type_hash)
+                    .expect("live writes the token row"),
+            )
+            .unwrap();
+            assert_eq!(row.standard, "xudt_compatible");
+            assert_eq!(
+                store
+                    .list_token_holders(&type_hash, 10)
+                    .unwrap()
+                    .into_iter()
+                    .map(|(lock, balance)| (lock, balance.to_u128()))
+                    .collect::<Vec<_>>(),
+                vec![(lock_b.clone(), Some(600))],
+                "B holds 600; A's last amount cell is consumed"
+            );
+
+            // The bulk sync writes the same rows, byte for byte.
+            assert_eq!(bulk.token_rows.tokens, live_tokens.tokens, "CF_TOKENS");
+            assert_eq!(
+                bulk.token_rows.token_holders, live_tokens.token_holders,
+                "CF_TOKEN_HOLDERS"
+            );
+            assert_eq!(
+                bulk.token_rows.token_holders_by_balance, live_tokens.token_holders_by_balance,
+                "CF_TOKEN_HOLDERS_BY_BALANCE"
+            );
+            assert_eq!(
+                bulk.token_rows.addr_tokens_by_balance, live_tokens.addr_tokens_by_balance,
+                "CF_ADDR_TOKENS_BY_BALANCE"
+            );
+            assert_eq!(
+                bulk.token_rows.token_transfers, live_tokens.token_transfers,
+                "CF_TOKEN_TRANSFERS"
+            );
+            assert_eq!(
+                bulk.token_rows.stats_token, live_tokens.stats_token,
+                "CF_STATS_TOKEN"
+            );
+            assert_eq!(bulk.activity_rows, live_activity, "the activity rows");
+
+            // Round 2, A1: the cell payloads (`CF_CELLS`, the append-only
+            // store), the same on both paths, each compatible cell with its
+            // amount: the payload the live path reads back for a consumed
+            // input after the bulk sync hands the store over.
+            let live_payloads = store
+                .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
+                .map(|row| {
+                    let (key, value) = row.unwrap();
+                    (
+                        key.to_vec(),
+                        ckbadger_store::types::LiveCellInfo::decode(&value).unwrap(),
+                    )
+                })
+                .collect::<std::collections::HashMap<_, _>>();
+            assert_eq!(bulk.cell_payloads, live_payloads, "CF_CELLS");
+            let payload_amount = |tx_byte: u8, index: i16| {
+                bulk.cell_payloads
+                    [ckbadger_store::keys::encode_outpoint(&[tx_byte; 32], index).as_slice()]
+                .udt_amount
+            };
+            assert_eq!(payload_amount(0xf1, 0), Some(1000), "the minted cell");
+            assert_eq!(payload_amount(0xf1, 1), None, "the owner-mode cell");
+            assert_eq!(payload_amount(0xf2, 0), Some(600), "B's cell");
+            assert_eq!(payload_amount(0xf2, 1), Some(400), "A's last cell");
+
+            // The activity rows carry the consumed amounts.
+            let token_delta = |tx_byte: u8, lock: &[u8]| -> Option<(u128, bool)> {
+                let actions = bulk
+                    .tx_actions_map
+                    .values()
+                    .find(|actions| actions.tx_hash == [tx_byte; 32])
+                    .unwrap_or_else(|| panic!("tx 0x{tx_byte:02x} has its activity row"));
+                let party = actions
+                    .participants
+                    .iter()
+                    .find(|party| {
+                        party.id == ckbadger_store::types::ParticipantId::lock(lock).unwrap()
+                    })
+                    .unwrap_or_else(|| panic!("tx 0x{tx_byte:02x} names the party"));
+                party
+                    .item_deltas
+                    .iter()
+                    .find(|delta| delta.kind == ItemKind::Token && delta.item_id == type_hash)
+                    .map(|delta| (delta.magnitude, delta.negative))
+            };
+            assert_eq!(token_delta(0xf1, &lock_a), Some((1000, false)), "the mint");
+            assert_eq!(token_delta(0xf2, &lock_a), Some((600, true)), "A sends 600");
+            assert_eq!(
+                token_delta(0xf2, &lock_b),
+                Some((600, false)),
+                "B receives 600"
+            );
+            assert_eq!(token_delta(0xf3, &lock_a), Some((400, true)), "A burns 400");
+        }
+
+        /// Lane "compatible amount", round 2 (D): the append-only invariant on
+        /// the path the fix touched. The bulk sync streams each cell's payload
+        /// (`CF_CELLS`) once, in the batch of the block that creates the cell,
+        /// and never again: not when a later block consumes it (102 and 103
+        /// consume the minted cell and A's last cell), not as a sealed row, and
+        /// finalize cannot (its sinks refuse an append-only CF,
+        /// `materialize`'s `materializer_rejects_append_only_rows_in_final_snapshot`
+        /// and `bounded_sink_push_decides_each_row_from_its_cf_spec`). A
+        /// compatible cell's one payload carries its amount, so a layout-9
+        /// payload without it is never rewritten: only a re-sync repairs it.
+        #[test]
+        fn a_bulk_sync_writes_each_cell_payload_once_when_the_cell_is_created() {
+            let (blocks, _) = compatible_token_blocks();
+            let writes =
+                crate::sync::bulk_build::cell_payload_writes_from_node_blocks_for_test(&blocks)
+                    .expect("bulk");
+            let mut created = Vec::new();
+            for block in &blocks {
+                let number = i64::from_str_radix(&block.block.header.number[2..], 16).unwrap();
+                for tx in &block.block.transactions {
+                    let hash = crate::rpc::parse_hex_to_bytes(&tx.hash);
+                    for index in 0..tx.outputs.len() {
+                        created.push((
+                            number,
+                            ckbadger_store::keys::encode_outpoint(&hash, index as i16).to_vec(),
+                        ));
+                    }
+                }
+            }
+            assert_eq!(
+                writes
+                    .iter()
+                    .map(|(block, key, _)| (*block, key.clone()))
+                    .collect::<Vec<_>>(),
+                created,
+                "one payload per created cell, in its creation block, none at consumption"
+            );
+            let amount = |tx_byte: u8, index: i16| {
+                let key = ckbadger_store::keys::encode_outpoint(&[tx_byte; 32], index).to_vec();
+                let (_, _, value) = writes.iter().find(|(_, k, _)| *k == key).unwrap();
+                ckbadger_store::types::LiveCellInfo::decode(value)
+                    .unwrap()
+                    .udt_amount
+            };
+            assert_eq!(amount(0xf1, 0), Some(1000));
+            assert_eq!(amount(0xf1, 1), None, "owner-mode data holds no amount");
+            assert_eq!(amount(0xf2, 0), Some(600));
+            assert_eq!(amount(0xf2, 1), Some(400));
+        }
+
+        /// Lane "compatible amount" (1c), the Stable++ shape: RUSD is a
+        /// deployment of the compatible list. 101 opens a vault beside 500
+        /// RUSD; 102 consumes the vault and the RUSD cell and recreates both,
+        /// the 500 unchanged. Bulk-built (the blocks as the node's molecule
+        /// blocks), the consumed asset cell carries its amount into the
+        /// detector, so its supply in is 500 and 102 is an `adjust` with
+        /// supply direction `flat`, as the live path says. The bulk path read
+        /// no amount for the consumed cell (the detector warned "has no
+        /// resolved xUDT amount; treating it as zero", 5,259 times on the
+        /// owner's re-sync) and called 102 a `borrow` that minted 500. The
+        /// warning itself is not captured here: the bulk reducers log on the
+        /// rayon pool's threads, which a thread-local capture does not see;
+        /// the verdict is the detector's reading of its supply in.
+        #[tokio::test]
+        async fn a_bulk_built_stablepp_transaction_reads_the_consumed_rusd_amount() {
+            let (asset_code, asset_hash_type) = (
+                crate::rpc::parse_hex_to_bytes(crate::parser::stablepp::ASSET_CODE_HASH_MAINNET),
+                1i16,
+            );
+            assert_eq!(
+                crate::parser::UdtParser::is_udt_code_hash_bytes(&asset_code, asset_hash_type),
+                Some(crate::parser::UdtStandard::XudtCompatible),
+                "RUSD's asset is a deployment of the compatible list"
+            );
+            let rusd = Script {
+                code_hash: crate::parser::stablepp::ASSET_CODE_HASH_MAINNET.to_string(),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", "36".repeat(32)),
+            };
+            let vault_lock = Script {
+                code_hash: "0x4ed68fcb7eaa4ff78d46a2fad88a32ce9caffd4b96a0a4bba96ff4871f018675"
+                    .to_string(),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", "01".repeat(20)),
+            };
+            let output = |capacity: u64, lock: Script, type_: Option<Script>| CellOutput {
+                capacity: format!("0x{capacity:x}"),
+                lock,
+                type_,
+            };
+            let tx = |hash_byte: u8, inputs: Vec<CellInput>, outputs: Vec<(CellOutput, String)>| {
+                let (outputs, outputs_data) = outputs.into_iter().unzip();
+                TransactionView {
+                    hash: format!("0x{}", hex::encode([hash_byte; 32])),
+                    version: "0x0".to_string(),
+                    cell_deps: vec![],
+                    header_deps: vec![],
+                    inputs,
+                    outputs,
+                    outputs_data,
+                    witnesses: vec![],
+                }
+            };
+            let open = tx(
+                0xf1,
+                vec![input(0xc0, 0)],
+                vec![
+                    (
+                        output(500_00000000, vault_lock.clone(), None),
+                        "0x".to_string(),
+                    ),
+                    (
+                        output(200_00000000, lock_script(), Some(rusd.clone())),
+                        amount_data(500),
+                    ),
+                    (
+                        output(FUNDING_CAPACITY - 701_00000000, lock_script(), None),
+                        "0x".to_string(),
+                    ),
+                ],
+            );
+            let adjust = tx(
+                0xf2,
+                vec![input(0xf1, 0), input(0xf1, 1)],
+                vec![
+                    (output(500_00000000, vault_lock, None), "0x".to_string()),
+                    (
+                        output(199_00000000, lock_script(), Some(rusd)),
+                        amount_data(500),
+                    ),
+                ],
+            );
+            let blocks = vec![
+                block(100, AR_DEPOSIT, vec![cellbase_tx(0xc0, FUNDING_CAPACITY)]),
+                block(101, AR_DEPOSIT, vec![cellbase_tx(0xc1, 100_000_000), open]),
+                block(
+                    102,
+                    AR_DEPOSIT,
+                    vec![cellbase_tx(0xc2, 100_000_000), adjust],
+                ),
+            ];
+            let stablepp = |actions: &ckbadger_store::types::TxActions| {
+                actions
+                    .protocol_actions
+                    .iter()
+                    .filter(|action| action.protocol == "stablepp")
+                    .map(|action| {
+                        let metadata = action.metadata_value().unwrap();
+                        (
+                            action.action.clone(),
+                            metadata["supplyDirection"].as_str().map(str::to_string),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    &blocks,
+                )
+                .expect("bulk");
+            let bulk_actions = |tx_byte: u8| {
+                stablepp(
+                    bulk.tx_actions_map
+                        .values()
+                        .find(|actions| actions.tx_hash == [tx_byte; 32])
+                        .unwrap_or_else(|| panic!("bulk: tx 0x{tx_byte:02x} has its activity row")),
+                )
+            };
+
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let indexer = indexer_for_live_write_test(store.clone());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+            for block in &blocks[1..] {
+                write_live_blocks_with_parser_token_daily(&indexer, vec![block.clone()])
+                    .await
+                    .unwrap();
+            }
+            let live_actions = |tx_byte: u8| {
+                let (block_number, tx_index) = store
+                    .get_tx_location(&[tx_byte; 32])
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("live: tx 0x{tx_byte:02x} is indexed"));
+                stablepp(
+                    &store
+                        .get_tx_actions(block_number, tx_index, &[tx_byte; 32])
+                        .unwrap()
+                        .unwrap_or_else(|| panic!("live: tx 0x{tx_byte:02x} has its activity row")),
+                )
+            };
+
+            let open_vault = vec![("open_vault".to_string(), Some("mint".to_string()))];
+            let adjust_flat = vec![("adjust".to_string(), Some("flat".to_string()))];
+            assert_eq!(live_actions(0xf1), open_vault, "live: 101");
+            assert_eq!(live_actions(0xf2), adjust_flat, "live: 102");
+            assert_eq!(bulk_actions(0xf1), open_vault, "bulk: 101");
+            assert_eq!(
+                bulk_actions(0xf2),
+                adjust_flat,
+                "bulk: 102 consumes 500 RUSD and recreates 500"
+            );
+        }
+
         #[tokio::test]
         async fn token_daily_counts_each_transaction_once_on_both_paths() {
             let _guard =

@@ -224,8 +224,9 @@ impl BatchFailureTracker {
 /// short for a u128 amount still occupies the token's capacity and counts.
 /// Returns the token's type script hash for a member cell.
 ///
-/// Bulk build reaches the same set through `CellSemanticTag::{Sudt, Xudt}`,
-/// which `classify_type_script_semantic_tag` derives from the same
+/// Bulk build reaches the same set through the tags with a standard
+/// (`CellSemanticTag::udt_standard`: sUDT, xUDT, xUDT-compatible), which
+/// `classify_type_script_semantic_tag` derives from the same
 /// `UdtParser::is_udt_code_hash_bytes` test.
 pub(crate) fn token_daily_member<'a>(
     type_script_hash: Option<&'a [u8]>,
@@ -439,7 +440,9 @@ fn parse_bulk_dao_cell_state(
     }))
 }
 
-use super::bulk_build::facts::{parse_fixed_protocol_id, parse_protocol_facts};
+use super::bulk_build::facts::{
+    parse_fixed_protocol_id, parse_protocol_facts, ProtocolFactsSource,
+};
 
 pub(crate) fn build_bulk_facts_arena_from_blocks(
     blocks: &[BlockResponseWithCycles],
@@ -723,25 +726,31 @@ fn parse_single_block(
                     &parsed_tx.hash,
                     output_index_i16,
                 )?,
-                protocol_facts: if matches!(semantic_tag, CellSemanticTag::Xudt) {
-                    // Witnesses are read only for an extension in witness mode.
-                    crate::sync::bulk_build::facts::xudt_extension_facts(
-                        cell.type_args.as_deref(),
-                        || {
-                            tx.witnesses
-                                .iter()
-                                .map(|witness| crate::rpc::parse_hex_to_bytes(witness))
-                        },
-                    )
-                } else {
-                    parse_protocol_facts(
+                // The one rule of where they come from, the bulk sync's builder's
+                // too (`CellSemanticTag::protocol_facts_source`): the xUDT layout,
+                // canonical or compatible, reads its extension (lane "compatible
+                // amount": this builder read it for the canonical tag only).
+                protocol_facts: match semantic_tag.protocol_facts_source() {
+                    ProtocolFactsSource::XudtExtensions => {
+                        // Witnesses are read only for an extension in witness mode.
+                        crate::sync::bulk_build::facts::xudt_extension_facts(
+                            cell.type_args.as_deref(),
+                            || {
+                                tx.witnesses
+                                    .iter()
+                                    .map(|witness| crate::rpc::parse_hex_to_bytes(witness))
+                            },
+                        )
+                    }
+                    ProtocolFactsSource::Protocol => parse_protocol_facts(
                         cell,
                         semantic_tag,
                         &witness_bundle,
                         own_witness.as_deref(),
                         &parsed_tx.hash,
                         output_index_i16,
-                    )?
+                    )?,
+                    ProtocolFactsSource::None => None,
                 },
             });
         }
