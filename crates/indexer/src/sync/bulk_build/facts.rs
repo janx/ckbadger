@@ -295,6 +295,29 @@ impl CellSemanticTag {
         }
     }
 
+    /// Where a created cell's protocol facts come from: the one rule both
+    /// facts builders follow (the bulk sync's, `binary_facts`, and the test
+    /// seams', `pipeline::build_bulk_facts_arena_from_blocks`). The xUDT
+    /// layout, canonical or compatible (`UdtStandard::is_xudt`: resync fix
+    /// round 4, item 1, "the xUDT layout, its own standard"), names extension
+    /// scripts in its args, as the live rule reads them
+    /// (`token_helpers::extract_xudt_extension_scripts`); the seams' builder
+    /// read them for the canonical tag only (lane "compatible amount").
+    /// Exhaustive on purpose: a new tag says here where its facts come from.
+    pub(crate) fn protocol_facts_source(self) -> ProtocolFactsSource {
+        match self {
+            Self::Spore
+            | Self::Cluster
+            | Self::Mnft
+            | Self::Dotbit
+            | Self::BitCell
+            | Self::DidCkb
+            | Self::DotCell => ProtocolFactsSource::Protocol,
+            Self::Xudt | Self::XudtCompatible => ProtocolFactsSource::XudtExtensions,
+            Self::Plain | Self::Dao | Self::Sudt => ProtocolFactsSource::None,
+        }
+    }
+
     /// Convert to bitmask bit for `TxIndexEntry.semantic_tags`.
     pub fn to_bit(self) -> u16 {
         use ckbadger_store::types::semantic_tags;
@@ -314,6 +337,18 @@ impl CellSemanticTag {
             Self::DotCell => semantic_tags::DOTCELL,
         }
     }
+}
+
+/// [`CellSemanticTag::protocol_facts_source`]'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProtocolFactsSource {
+    /// The cell's scalar facts are all there is.
+    None,
+    /// The xUDT layout: the extension scripts' args its type args name
+    /// ([`xudt_extension_facts`]), read where the witnesses are at hand.
+    XudtExtensions,
+    /// A protocol cell: [`parse_protocol_facts`] over the parsed cell.
+    Protocol,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -728,6 +763,48 @@ pub(crate) fn parse_protocol_facts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every tag, for the rules that must answer for each.
+    const ALL_TAGS: [CellSemanticTag; 12] = [
+        CellSemanticTag::Plain,
+        CellSemanticTag::Dao,
+        CellSemanticTag::Sudt,
+        CellSemanticTag::Xudt,
+        CellSemanticTag::XudtCompatible,
+        CellSemanticTag::Dotbit,
+        CellSemanticTag::BitCell,
+        CellSemanticTag::DidCkb,
+        CellSemanticTag::Mnft,
+        CellSemanticTag::Spore,
+        CellSemanticTag::Cluster,
+        CellSemanticTag::DotCell,
+    ];
+
+    /// Lane "compatible amount": the one rule of where a cell's protocol
+    /// facts come from reads the xUDT extension for exactly the tags of the
+    /// xUDT layout, by THE predicate (`UdtStandard::is_xudt` through
+    /// `udt_standard`), and parses protocol facts for no UDT tag.
+    #[test]
+    fn the_xudt_extension_is_read_for_exactly_the_xudt_layout() {
+        for tag in ALL_TAGS {
+            let xudt_layout = tag
+                .udt_standard()
+                .is_some_and(|standard| standard.is_xudt());
+            let source = tag.protocol_facts_source();
+            assert_eq!(
+                source == ProtocolFactsSource::XudtExtensions,
+                xudt_layout,
+                "{tag:?}: {source:?}"
+            );
+            if tag.udt_standard().is_some() {
+                assert_ne!(source, ProtocolFactsSource::Protocol, "{tag:?}");
+            }
+        }
+        assert_eq!(
+            CellSemanticTag::XudtCompatible.protocol_facts_source(),
+            ProtocolFactsSource::XudtExtensions
+        );
+    }
 
     fn mainnet_account_cell(data_hex: &str) -> ParsedCell {
         let data = crate::rpc::parse_hex_to_bytes(data_hex);

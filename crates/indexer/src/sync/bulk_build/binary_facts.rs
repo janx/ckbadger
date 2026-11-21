@@ -17,7 +17,9 @@ use crate::parser::script::ScriptParser;
 use crate::parser::udt::UdtParser;
 use crate::sync::dao_helpers::occupied_capacity_shannons_i64;
 
-use super::facts::{BlockFacts, CellFacts, CellSemanticTag, DaoCellState, OutPointKey, TxFacts};
+use super::facts::{
+    BlockFacts, CellFacts, CellSemanticTag, DaoCellState, OutPointKey, ProtocolFactsSource, TxFacts,
+};
 use super::interner::IdentityInterner;
 
 use crate::sync::helpers::checked_usize_to_i16;
@@ -427,14 +429,10 @@ pub(crate) fn parse_block_to_facts(
 
             // -- Protocol facts (ParsedCell only for protocol cells) ---------
 
-            let protocol_facts = match semantic_tag {
-                CellSemanticTag::Spore
-                | CellSemanticTag::Cluster
-                | CellSemanticTag::Mnft
-                | CellSemanticTag::Dotbit
-                | CellSemanticTag::BitCell
-                | CellSemanticTag::DidCkb
-                | CellSemanticTag::DotCell => {
+            // Where they come from is the one rule both facts builders follow
+            // (`CellSemanticTag::protocol_facts_source`, exhaustive on the tag).
+            let protocol_facts = match semantic_tag.protocol_facts_source() {
+                ProtocolFactsSource::Protocol => {
                     let parsed_cell = ParsedCell {
                         capacity,
                         lock_code_hash: lock_code_hash_bytes.to_vec(),
@@ -461,11 +459,8 @@ pub(crate) fn parse_block_to_facts(
                         output_index_i16,
                     )?
                 }
-                // These tags are fully represented by the scalar fields above.
-                // Keep this match exhaustive so adding a protocol-backed semantic
-                // tag cannot silently drop its protocol facts again.
                 // Witnesses are read only for an extension in witness mode.
-                CellSemanticTag::Xudt | CellSemanticTag::XudtCompatible => {
+                ProtocolFactsSource::XudtExtensions => {
                     super::facts::xudt_extension_facts(type_args_bytes.as_deref(), || {
                         (0..witnesses.len()).map(|i| {
                             witnesses
@@ -475,7 +470,7 @@ pub(crate) fn parse_block_to_facts(
                         })
                     })
                 }
-                CellSemanticTag::Plain | CellSemanticTag::Dao | CellSemanticTag::Sudt => None,
+                ProtocolFactsSource::None => None,
             };
 
             // -- Interned identities (after protocol_facts to avoid ownership conflict) --
@@ -749,10 +744,14 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
 
 /// Extract UDT amount directly from raw cell data bytes,
 /// using the already-determined semantic tag to avoid rebuilding ParsedCell.
+/// The live rule is `token_helpers::parse_parsed_cell_udt_amount`: a cell of a
+/// UDT pair holds its first 16 bytes as its amount, shorter data none.
 ///
-/// Note: The existing `parse_parsed_cell_udt_amount` in token_helpers.rs accepts a
-/// `standard_hint: Option<&str>` parameter. In the binary_facts call path, this is
-/// always `None`, so we intentionally omit it here.
+/// Exhaustive on purpose: no `_` arm. The compatible tag (resync fix round 4,
+/// item 1) fell in one and every bulk-synced xUDT-compatible cell had no
+/// amount: no token row, holder or transfer, a consumed RUSD cell zero to the
+/// Stable++ detector (lane "compatible amount"). A new tag must say here
+/// whether its data holds an amount.
 fn parse_binary_udt_amount(
     semantic_tag: CellSemanticTag,
     data: &[u8],
@@ -777,8 +776,20 @@ fn parse_binary_udt_amount(
             }
             Ok(amount)
         }
-        CellSemanticTag::Xudt => Ok(UdtParser::parse_amount(data)),
-        _ => Ok(None),
+        // The xUDT layout, canonical or compatible (`UdtStandard::is_xudt`):
+        // data too short for an amount is owner-mode data, no amount.
+        CellSemanticTag::Xudt | CellSemanticTag::XudtCompatible => {
+            Ok(UdtParser::parse_amount(data))
+        }
+        CellSemanticTag::Plain
+        | CellSemanticTag::Dao
+        | CellSemanticTag::Dotbit
+        | CellSemanticTag::BitCell
+        | CellSemanticTag::DidCkb
+        | CellSemanticTag::Mnft
+        | CellSemanticTag::Spore
+        | CellSemanticTag::Cluster
+        | CellSemanticTag::DotCell => Ok(None),
     }
 }
 
