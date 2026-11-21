@@ -232,19 +232,26 @@ impl TxFacts {
 ///
 /// A consumed cell reaches the detector without its data on both sync paths.
 /// What it has is the amount recorded when the cell was created (`udt_amount`)
-/// and the cell's data length (`data_size`). The asset is an xUDT-compatible
+/// and the cell's data length (`data_size`); the API's pool mirror, the third
+/// caller of the production detectors, hands over the same two, read by the
+/// same rule from the node's copy of the cell. The asset is an xUDT-compatible
 /// token: every pair of it is a UDT pair of the amount rule
 /// (`registry::tests::every_pair_of_the_stablepp_asset_is_a_udt_pair_of_the_amount_rule`),
 /// and that rule records an amount for exactly the cells whose data is long
 /// enough to hold one ([`UdtParser::parse_amount`], [`UdtParser::AMOUNT_BYTES`]).
 /// So:
 ///
-/// - a recorded amount is the amount;
-/// - none recorded, and data shorter than an amount: the cell held none (an
-///   owner-mode cell, for one). That is the cell's own state, not a repair,
-///   and it adds nothing to the supply that entered;
-/// - none recorded, and data that holds one: the indexer lost the amount. It
-///   is an error that stops the block, naming the cell. Read as zero it labels
+/// - a recorded amount is the amount (the data size is not asked: the amount
+///   is the rule's own reading of the data);
+/// - none recorded, and data shorter than an amount (0 to 15 bytes): the cell
+///   held none (an owner-mode cell, for one). That is the cell's own state,
+///   not a repair, and it adds nothing to the supply that entered;
+/// - none recorded, and any other data size (one that holds an amount, or no
+///   size at all: a negative number): the indexer lost the amount, or the
+///   size. It is an error naming the cell. A sync path stops its block there
+///   (the bulk sync ends; the live batch is rolled back whole and the indexer
+///   exits, to stop at the same block when it is started again); the pool
+///   mirror records the pending transaction as failed. Read as zero it labels
 ///   the transaction from a supply that never entered it: the bulk sync of
 ///   the re-sync set recorded no amount for an xUDT-compatible cell, this
 ///   function's predecessor wrote a warning and went on, and 662 mainnet
@@ -259,12 +266,13 @@ fn consumed_asset_amount(
     if let Some(amount) = input.udt_amount {
         return Ok(Some(amount));
     }
-    if i64::from(input.data_size) < UdtParser::AMOUNT_BYTES as i64 {
+    if usize::try_from(input.data_size).is_ok_and(|len| len < UdtParser::AMOUNT_BYTES) {
         return Ok(None);
     }
     anyhow::bail!(
-        "consumed Stable++ asset cell has data that holds an xUDT amount and no amount \
-         recorded for it (the amount written when the cell was created is lost): \
+        "consumed Stable++ asset cell has no xUDT amount recorded, and its data size is \
+         not that of a cell that holds none (0 to 15 bytes): the amount written when the \
+         cell was created is lost: \
          block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
          data_size={}",
         tx.block_number,
@@ -1587,6 +1595,58 @@ mod tests {
                 "data of {short} bytes"
             );
             assert_eq!(logs, "", "data of {short} bytes");
+        }
+    }
+
+    /// The rule itself, over every case of a consumed asset cell: what the
+    /// detector is handed (the recorded amount, the data size) and what it
+    /// reads. A size that is no size (negative) is not "shorter than an
+    /// amount": nothing says such a cell holds none.
+    #[test]
+    fn a_consumed_asset_cells_amount_by_its_recorded_amount_and_data_size() {
+        let asset = |udt_amount: Option<u128>, data_size: i32| OwnedInput {
+            lock_script_hash: vec![0x01; 32],
+            lock_code_hash: parse_hex_to_bytes(SECP_LOCK),
+            lock_args: parse_hex_to_bytes(REPAYER_ARGS),
+            type_code_hash: Some(parse_hex_to_bytes(RUSD_TYPE)),
+            type_script_hash: Some(vec![0x40; 32]),
+            type_args: Some(Vec::new()),
+            udt_amount,
+            capacity: 14200000000,
+            data_size,
+            data: Vec::new(),
+        };
+        let tx = TxView {
+            tx_hash: &[0x9A; 32],
+            block_hash: &[0x9B; 32],
+            tx_index: 1,
+            block_number: 14_000_000,
+            timestamp: 1_700_000_000,
+            is_cellbase: false,
+            dotbit_action: None,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        };
+        let read = |udt_amount, data_size| {
+            consumed_asset_amount(&tx, 3, &asset(udt_amount, data_size).view())
+                .map_err(|error| format!("{error:#}"))
+        };
+
+        // A recorded amount is the amount.
+        for data_size in [16, 48, i32::MAX] {
+            assert_eq!(read(Some(7), data_size), Ok(Some(7)));
+            assert_eq!(read(Some(0), data_size), Ok(Some(0)));
+        }
+        // None recorded, data shorter than an amount: the cell holds none.
+        for data_size in [0, 1, 15] {
+            assert_eq!(read(None, data_size), Ok(None), "data size {data_size}");
+        }
+        // None recorded and any other size: lost, an error naming the cell.
+        for data_size in [16, 17, 48, i32::MAX, -1, i32::MIN] {
+            let error = read(None, data_size).expect_err("a lost amount");
+            for part in ["input_index=3", &format!("data_size={data_size}")] {
+                assert!(error.contains(part), "the error names {part}: {error}");
+            }
         }
     }
 

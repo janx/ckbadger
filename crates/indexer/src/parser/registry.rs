@@ -666,19 +666,23 @@ mod tests {
     /// by which the live path, the bulk path and the pool mirror record a
     /// cell's amount): an asset pair outside the registry's `udt` category
     /// would have no amount recorded for any of its cells, and every Stable++
-    /// transaction of that network would stop its block.
+    /// transaction of that network that consumes one would stop its block.
+    ///
+    /// The pairs are the registry's own ([`ProtocolRegistry::protocol_pairs`],
+    /// what `is_stablepp_asset` answers from), not a list rebuilt from the
+    /// asset's metadata file: a second file mapped to the asset, of another
+    /// category, is seen here.
     #[test]
     fn every_pair_of_the_stablepp_asset_is_a_udt_pair_of_the_amount_rule() {
         use crate::parser::{UdtParser, UdtStandard};
 
-        let slug = ProtocolScript::StablePpAsset.slug();
-        let mut pairs = Vec::new();
-        for meta in script_labels() {
-            if meta.metadata_slug.as_deref() == Some(slug) {
-                pairs.extend(registered_pairs(&meta, slug));
-            }
-        }
-        // Both networks' references, and each one's binary by the data hash types.
+        let pairs: Vec<([u8; 32], u8)> = PROTOCOL_REGISTRY
+            .protocol_pairs()
+            .filter(|(_, protocol)| *protocol == ProtocolScript::StablePpAsset)
+            .map(|((code_hash, hash_type), _)| (code_hash.try_into().unwrap(), hash_type))
+            .collect();
+        // Both networks' references by type, and each one's binary by the
+        // three data hash types.
         for reference in [
             crate::parser::stablepp::ASSET_CODE_HASH_MAINNET,
             crate::parser::stablepp::ASSET_CODE_HASH_TESTNET,
