@@ -1717,6 +1717,12 @@ mod tests {
     /// Round 2, B2: for every tag, its data holds an amount exactly when the
     /// tag is a UDT tag (`CellSemanticTag::udt_standard`, the one statement
     /// the amount rule reads), and data shorter than an amount holds none.
+    ///
+    /// What it pins (round 3): since B1 the first half is true by
+    /// construction (the function returns none exactly when `udt_standard()`
+    /// is none), so it guards no tag's classification. What it still pins is
+    /// each standard's arms: 16 bytes are the amount, 15 bytes are none, for
+    /// sUDT, xUDT and xUDT-compatible alike.
     #[test]
     fn a_tags_data_holds_an_amount_exactly_when_the_tag_is_a_udt_tag() {
         let data = 5u128.to_le_bytes();
@@ -1737,10 +1743,15 @@ mod tests {
     /// Round 2, B4: the tag a registered pair classifies to has the standard
     /// the pair rule gives it (`UdtParser::is_udt_code_hash_bytes`), for every
     /// pair the registry knows by every hash type and for a pair of the
-    /// compatible list. A tag given to the wrong cells (a compatible pair
-    /// tagged as the canonical xUDT, say), which the per-tag table of
-    /// `facts::every_udt_tag_maps_to_its_standard_and_back` cannot see, fails
-    /// here.
+    /// compatible list.
+    ///
+    /// What is its own (round 3, the doc corrected): a compatible pair tagged
+    /// as the canonical xUDT through `CellSemanticTag::of_udt` is also caught
+    /// by `facts::every_udt_tag_maps_to_its_standard_and_back` (`of_udt` must
+    /// invert the table); only such a mis-tag made by a short-circuit inside
+    /// `code_hash_to_semantic_tag`, before `of_udt`, is this test's alone. Its
+    /// real addition is the other direction: no non-UDT arm of the registry
+    /// match yields a UDT tag, and no UDT pair falls through to a non-UDT one.
     #[test]
     fn every_registered_pairs_tag_has_the_standard_its_pair_runs() {
         let (compatible_code, compatible_hash_type) =
@@ -1771,6 +1782,72 @@ mod tests {
             vec!["sudt", "xudt", "xudt_compatible"],
             "every standard is among the pairs"
         );
+    }
+
+    /// Round 3, B: the registry's own statement of which scripts are tokens,
+    /// every pair of every entry of category `udt` (sUDT and xUDT among them,
+    /// by THE pair rule, both networks; `registry::udt_category_pairs_for_test`),
+    /// held to the production facts builder: a cell of each pair whose data is
+    /// 16 bytes has that amount. This is 1d
+    /// (`both_facts_builders_read_every_udt_kind_alike_and_a_compatible_cell_as_the_xudt_layout`)
+    /// over the registry instead of over a hand list of kinds, and it is the
+    /// test that catches a tag declared for a token family with
+    /// `udt_standard() == None` (that family's cells would have no amount
+    /// here), as long as the family is registered with category `udt`.
+    #[test]
+    fn every_udt_category_pair_has_its_amount_through_the_production_builder() {
+        use crate::rpc::{CellOutput, Script};
+        let pairs = crate::parser::registry::udt_category_pairs_for_test();
+        for slug in ["simple-udt", "xudt", "stable-asset"] {
+            assert!(
+                pairs.iter().any(|(listed, ..)| listed == slug),
+                "{slug} is in the registry's udt category: {pairs:?}"
+            );
+        }
+        let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+        let lock = Script {
+            code_hash: SECP256K1_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(&[0x22; 20]),
+        };
+        let outputs = pairs
+            .iter()
+            .enumerate()
+            .map(|(place, (_, code_hash, hash_type))| {
+                (
+                    CellOutput {
+                        capacity: "0x34e62ce00".to_string(),
+                        lock: lock.clone(),
+                        type_: Some(Script {
+                            code_hash: hex(code_hash),
+                            hash_type: ckbadger_common::hash_type_label(*hash_type)
+                                .expect("a CKB hash type")
+                                .to_string(),
+                            args: hex(&[0x5c; 32]),
+                        }),
+                    },
+                    (place as u128 + 1).to_le_bytes().to_vec(),
+                )
+            })
+            .collect();
+        let block = json_block_with_outputs(outputs);
+        let arena = build_bulk_facts_arena_from_raw_blocks(
+            &[raw_block_from_rpc(&block).expect("a block a node serves")],
+            &IdentityInterner::default(),
+        )
+        .expect("the bulk sync's facts builder")
+        .0;
+        // `arena.cells[0]` is the cellbase's output.
+        for (place, (slug, code_hash, hash_type)) in pairs.iter().enumerate() {
+            let cell = &arena.cells[place + 1];
+            assert_eq!(
+                cell.udt_amount,
+                Some(place as u128 + 1),
+                "{slug} 0x{} by hash type {hash_type}: tag {:?}",
+                hex::encode(code_hash),
+                cell.semantic_tag
+            );
+        }
     }
 
     /// The JSON of a block a node serves, every field the converter reads

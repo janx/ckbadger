@@ -456,6 +456,30 @@ static XUDT_COMPATIBLE_PAIRS: LazyLock<HashSet<([u8; 32], u8)>> = LazyLock::new(
     pairs
 });
 
+/// Every pair of every registry entry of category `udt`, sUDT and xUDT among
+/// them, as `(slug, code hash, hash type)`, sorted, both networks, by THE
+/// pair rule ([`registered_pairs`]): the registry's own statement of which
+/// scripts are tokens, for a test that holds the production facts builder to
+/// it (lane "compatible amount", round 3).
+#[cfg(test)]
+pub(crate) fn udt_category_pairs_for_test() -> Vec<(String, [u8; 32], u8)> {
+    let mut pairs = Vec::new();
+    for meta in script_labels() {
+        let Some(slug) = meta.metadata_slug.as_deref() else {
+            continue;
+        };
+        if meta.category.as_deref() != Some(UDT_CATEGORY) {
+            continue;
+        }
+        for (code_hash, hash_type) in registered_pairs(&meta, slug) {
+            pairs.push((slug.to_string(), code_hash, hash_type));
+        }
+    }
+    pairs.sort();
+    pairs.dedup();
+    pairs
+}
+
 /// One pair of the registry's compatible list, the same in every run (the
 /// smallest), for a test's token under a compatible deployment.
 #[cfg(test)]

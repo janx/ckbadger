@@ -308,6 +308,14 @@ impl CellSemanticTag {
     /// mapping back. Exhaustive on purpose (lane "compatible amount"): which
     /// tags are UDT cells decides holders, transfers and `TOKEN_DAILY`
     /// membership, so a new tag says here whether it is one.
+    ///
+    /// What no per-tag test can catch (round 3): a new tag whose data holds an
+    /// amount, declared here with `None`. The exhaustive match only forces a
+    /// decision, the per-tag tests read this match back, and the amount rule
+    /// (`binary_facts::parse_binary_udt_amount`) follows it. The test that
+    /// does catch it holds the production facts builder to the registry:
+    /// `binary_facts::every_udt_category_pair_has_its_amount_through_the_production_builder`,
+    /// for a family the registry lists with category `udt`.
     pub fn udt_standard(self) -> Option<crate::parser::UdtStandard> {
         use crate::parser::UdtStandard;
         match self {
@@ -802,6 +810,12 @@ mod tests {
     /// Round 2, B3: the list every per-tag test walks is the enum's
     /// declaration, in its order, each tag once (its discriminant is its
     /// place). That it is complete is the macro's: a tag is declared in it.
+    ///
+    /// What it guards (round 3): nothing the macro does not. The list's
+    /// completeness, order and uniqueness are `declare_cell_semantic_tags!`'s
+    /// by construction, so this test restates it; and its `DotCell` pin is
+    /// no guard: it fails whenever a tag is appended, right or wrong, and is
+    /// re-pinned then. It is kept as a statement of what `ALL` is.
     #[test]
     fn all_is_every_tag_once_in_declaration_order() {
         for (place, tag) in CellSemanticTag::ALL.iter().enumerate() {
