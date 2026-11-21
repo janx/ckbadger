@@ -659,6 +659,55 @@ mod tests {
     use super::*;
     use crate::rpc::parse_hex_to_bytes;
 
+    /// The Stable++ detector stops a block at a consumed asset cell whose data
+    /// holds an amount and for which none is recorded (`stablepp_detector`).
+    /// That is a lost row only while every pair the detector calls the asset
+    /// is a UDT pair of the amount rule (`UdtParser::is_udt_code_hash_bytes`,
+    /// by which the live path, the bulk path and the pool mirror record a
+    /// cell's amount): an asset pair outside the registry's `udt` category
+    /// would have no amount recorded for any of its cells, and every Stable++
+    /// transaction of that network that consumes one would stop its block.
+    ///
+    /// The pairs are the registry's own ([`ProtocolRegistry::protocol_pairs`],
+    /// what `is_stablepp_asset` answers from), not a list rebuilt from the
+    /// asset's metadata file: a second file mapped to the asset, of another
+    /// category, is seen here.
+    #[test]
+    fn every_pair_of_the_stablepp_asset_is_a_udt_pair_of_the_amount_rule() {
+        use crate::parser::{UdtParser, UdtStandard};
+
+        let pairs: Vec<([u8; 32], u8)> = PROTOCOL_REGISTRY
+            .protocol_pairs()
+            .filter(|(_, protocol)| *protocol == ProtocolScript::StablePpAsset)
+            .map(|((code_hash, hash_type), _)| (code_hash.try_into().unwrap(), hash_type))
+            .collect();
+        // Both networks' references by type, and each one's binary by the
+        // three data hash types.
+        for reference in [
+            crate::parser::stablepp::ASSET_CODE_HASH_MAINNET,
+            crate::parser::stablepp::ASSET_CODE_HASH_TESTNET,
+        ] {
+            let reference: [u8; 32] = parse_hex_to_bytes(reference).try_into().unwrap();
+            assert!(
+                pairs.contains(&(reference, 1)),
+                "0x{}",
+                hex::encode(reference)
+            );
+        }
+        for (code_hash, hash_type) in pairs {
+            let pair = format!("0x{}, hash type {hash_type}", hex::encode(code_hash));
+            assert!(
+                crate::parser::stablepp::is_stablepp_asset(&code_hash, i16::from(hash_type)),
+                "{pair}"
+            );
+            assert_eq!(
+                UdtParser::is_udt_code_hash_bytes(&code_hash, i16::from(hash_type)),
+                Some(UdtStandard::XudtCompatible),
+                "{pair}"
+            );
+        }
+    }
+
     /// resync fix round 2, C: asking whether a typed output is the Unique Cell
     /// hashes no pair for another code hash.
     #[test]

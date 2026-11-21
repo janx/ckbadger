@@ -109,6 +109,14 @@ impl UdtParser {
         }
     }
 
+    /// The length of a UDT cell's amount: the first 16 bytes of its data, a
+    /// little-endian `u128` (sUDT and the xUDT layout alike). Data shorter
+    /// than this holds no amount ([`Self::parse_amount`], which the test
+    /// `parse_amount_reads_an_amount_from_exactly_amount_bytes_or_more` holds
+    /// to this length). For a reader that has a cell's data length and not
+    /// its data.
+    pub const AMOUNT_BYTES: usize = 16;
+
     pub fn parse_amount(data: &[u8]) -> Option<u128> {
         if data.len() < 16 {
             return None;
@@ -577,6 +585,21 @@ mod tests {
                 "the Stable++ Asset reference by hash type {data_type}"
             );
         }
+    }
+
+    #[test]
+    fn parse_amount_reads_an_amount_from_exactly_amount_bytes_or_more() {
+        let data = [0x01u8; UdtParser::AMOUNT_BYTES + 1];
+        assert_eq!(
+            UdtParser::parse_amount(&data[..UdtParser::AMOUNT_BYTES - 1]),
+            None
+        );
+        let amount = u128::from_le_bytes([0x01; 16]);
+        assert_eq!(
+            UdtParser::parse_amount(&data[..UdtParser::AMOUNT_BYTES]),
+            Some(amount)
+        );
+        assert_eq!(UdtParser::parse_amount(&data), Some(amount));
     }
 
     #[test]

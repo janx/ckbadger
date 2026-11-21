@@ -1389,6 +1389,113 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
     );
 }
 
+/// The Stable++ detector is one of the production detectors, so it interprets
+/// a pending transaction here as it does a committed one, and it refuses a
+/// consumed asset cell whose data holds an amount and for which none was
+/// resolved: such a pool entry would be a failed one. The resolver has the
+/// node's copy of each consumed cell, data included: for the asset's pair the
+/// amount is resolved exactly when the data is 16 bytes or more, and the view
+/// hands the data's length over beside it. So a pending repay is a repay, and
+/// a consumed asset cell too short for an amount holds none.
+#[test]
+fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_one() {
+    use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
+    use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
+
+    /// The corrected Stable++ vault lock (registry-mapped), by type.
+    const VAULT_LOCK: &str = "0x4ed68fcb7eaa4ff78d46a2fad88a32ce9caffd4b96a0a4bba96ff4871f018675";
+    let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
+    let asset_cell = |data: Vec<u8>| {
+        ResolvedCell::new(
+            14_200_000_000,
+            code(SECP_LOCK_CODE_HASH),
+            1,
+            vec![0xAA; 20],
+            Some((code(ASSET_CODE_HASH_MAINNET), 1, vec![0x77; 32])),
+            data,
+        )
+        .unwrap()
+    };
+
+    for short in [0, 8, 15] {
+        assert_eq!(
+            asset_cell(vec![0xD7; short]).udt_amount,
+            None,
+            "{short} bytes"
+        );
+    }
+    let mut with_extension = 500u128.to_le_bytes().to_vec();
+    assert_eq!(asset_cell(with_extension.clone()).udt_amount, Some(500));
+    with_extension.extend_from_slice(&[0xD7; 32]);
+    assert_eq!(asset_cell(with_extension).udt_amount, Some(500));
+
+    // A vault consumed and recreated; 500 RUSD and an asset cell of 8 bytes in,
+    // 200 RUSD out: a repay.
+    let mut builder = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .input(&hex32(0xF1), 0)
+        .input(&hex32(0xF2), 0);
+    builder.outputs.push((
+        57_800_000_000,
+        script(VAULT_LOCK, 0x01),
+        None,
+        "0x".to_string(),
+    ));
+    builder.outputs.push((
+        14_200_000_000,
+        script(SECP_LOCK_CODE_HASH, 0xBB),
+        Some(RpcScript {
+            code_hash: ASSET_CODE_HASH_MAINNET.to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", hex::encode([0x77; 32])),
+        }),
+        format!("0x{}", hex::encode(200u128.to_le_bytes())),
+    ));
+    let tx = builder.build();
+
+    let mut previous_outputs = std::collections::HashMap::new();
+    previous_outputs.insert(
+        ([0xF0; 32], 0u32),
+        ResolvedCell::new(
+            57_800_000_000,
+            code(VAULT_LOCK),
+            1,
+            vec![0x01; 20],
+            None,
+            vec![],
+        )
+        .unwrap(),
+    );
+    previous_outputs.insert(
+        ([0xF1; 32], 0u32),
+        asset_cell(500u128.to_le_bytes().to_vec()),
+    );
+    previous_outputs.insert(([0xF2; 32], 0u32), asset_cell(vec![0xD7; 8]));
+    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let zero_block_hash = [0u8; 32];
+    let view = resolved
+        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .expect("all inputs resolved");
+    assert_eq!(
+        view.inputs
+            .iter()
+            .map(|input| (input.udt_amount, input.data_size))
+            .collect::<Vec<_>>(),
+        vec![(None, 0), (Some(500), 16), (None, 8)]
+    );
+
+    let actions = build_tx_actions_with_production_detectors(&[view], true).unwrap();
+    let stablepp: Vec<(String, serde_json::Value)> = actions[0]
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "stablepp")
+        .map(|action| (action.action.clone(), action.metadata_value().unwrap()))
+        .collect();
+    assert_eq!(stablepp.len(), 1, "{stablepp:?}");
+    assert_eq!(stablepp[0].0, "repay");
+    assert_eq!(stablepp[0].1["supplyDirection"], "burn");
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier
