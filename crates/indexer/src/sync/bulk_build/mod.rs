@@ -4221,6 +4221,55 @@ pub(crate) fn materialize_bulk_artifacts_from_node_blocks_for_test(
     )
 }
 
+/// One `CF_CELLS` row a batch emits: the batch's block, the key, the value.
+#[cfg(test)]
+pub(crate) type CellPayloadWrite = (i64, Vec<u8>, Vec<u8>);
+
+/// Every `CF_CELLS` row the production batch emits for `blocks` (the blocks
+/// as the node's molecule blocks, one block a batch), as `(the batch's block,
+/// key, value)` in emission order: the append-only rows a bulk sync streams,
+/// before any store sees them. Finalize writes none (its sinks refuse an
+/// append-only CF: `materialize`'s
+/// `materializer_rejects_append_only_rows_in_final_snapshot`).
+#[cfg(test)]
+pub(crate) fn cell_payload_writes_from_node_blocks_for_test(
+    blocks: &[BlockResponseWithCycles],
+) -> Result<Vec<CellPayloadWrite>> {
+    let mut runtime = BulkBuildRuntimeState::default();
+    runtime
+        .owners
+        .dao
+        .set_secondary_epoch_reward(61_369_863_013_698);
+    // Mid-chain fixture: seed the parent DAO C/U for the miner split.
+    runtime
+        .owners
+        .dao
+        .seed_prev_dao_cu(3_360_000_000_000_000_000, 100_000_000_000_000);
+    let mut writes = Vec::new();
+    for block in blocks {
+        let (batch_stats, _timings, pending) =
+            runtime.apply_seam_blocks(std::slice::from_ref(block), true, SeamFacts::Molecule)?;
+        let block_number = batch_stats
+            .last_block_number
+            .ok_or_else(|| anyhow!("cell payload test batch has no block"))?;
+        for row in &pending.sealed_rows {
+            anyhow::ensure!(
+                row.cf_name != ckbadger_store::CF_CELLS,
+                "a sealed row targets CF_CELLS at block {block_number}"
+            );
+        }
+        for chunk in pending.history_chunks {
+            chunk.consume(|cf_name, key, value| {
+                if cf_name == ckbadger_store::CF_CELLS {
+                    writes.push((block_number, key.to_vec(), value.to_vec()));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(writes)
+}
+
 /// Bulk artifacts over a store `seed` prepared first — the state a fresh
 /// bulk run meets after label import, for example.
 #[doc(hidden)]

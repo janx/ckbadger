@@ -10980,23 +10980,12 @@ mod tests {
             }
         }
 
-        /// Lane "compatible amount" (1b): a token under a pair of the
-        /// registry's compatible list, through the bulk build a bulk sync
-        /// runs (the blocks as the node's molecule blocks) and through the
-        /// live writer. 100 funds A; 101 mints 1000 units to A beside an
-        /// owner-mode cell; 102 consumes A's cell into 600 for B and 400 back
-        /// to A; 103 consumes A's last amount cell (a burn of 400). Both paths
-        /// write the same token row (standard `xudt_compatible`), holders,
-        /// transfers, token statistics and activity rows, byte for byte, and
-        /// the activity rows carry the consumed amounts: A -600 and B +600 in
-        /// 102, A -400 in 103. The bulk path recorded no amount for a
-        /// compatible cell (`parse_binary_udt_amount`'s `_` arm): no token
-        /// row, no holder, no transfer, and a transfer read as a mint.
-        #[tokio::test]
-        async fn a_compatible_tokens_rows_are_the_same_on_the_bulk_sync_and_the_live_path() {
-            use ckbadger_store::types::ItemKind;
-            let _guard =
-                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+        /// A token under a pair of the registry's compatible list (lane
+        /// "compatible amount"): 100 funds A; 101 mints 1000 units to A beside
+        /// an owner-mode cell; 102 consumes A's cell into 600 for B and 400
+        /// back to A; 103 consumes A's last amount cell (a burn of 400). The
+        /// blocks and the token's type script.
+        fn compatible_token_blocks() -> (Vec<BlockResponseWithCycles>, Script) {
             let (code, hash_type) = crate::parser::registry::a_compatible_pair_for_test();
             let compatible = Script {
                 code_hash: format!("0x{}", hex::encode(code)),
@@ -11069,6 +11058,26 @@ mod tests {
                 ),
                 block(103, AR_DEPOSIT, vec![cellbase_tx(0xc3, 100_000_000), burn]),
             ];
+            (blocks, compatible)
+        }
+
+        /// Lane "compatible amount" (1b): [`compatible_token_blocks`] through
+        /// the bulk build a bulk sync runs (the blocks as the node's molecule
+        /// blocks) and through the live writer. Both paths write the same cell
+        /// payloads (the append-only store: each compatible cell's payload
+        /// carries its amount, round 2, A1), token row (standard
+        /// `xudt_compatible`), holders, transfers, token statistics and
+        /// activity rows, and the activity rows carry the consumed amounts: A
+        /// -600 and B +600 in 102, A -400 in 103. The bulk path recorded no
+        /// amount for a compatible cell (`parse_binary_udt_amount`'s `_` arm):
+        /// no amount in the payload, no token row, no holder, no transfer, and
+        /// a transfer read as a mint.
+        #[tokio::test]
+        async fn a_compatible_tokens_rows_are_the_same_on_the_bulk_sync_and_the_live_path() {
+            use ckbadger_store::types::ItemKind;
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (blocks, compatible) = compatible_token_blocks();
             let type_hash = crate::parser::ScriptParser::compute_script_hash(&compatible);
             let lock_a = crate::parser::ScriptParser::compute_script_hash(&lock_script());
             let lock_b = crate::parser::ScriptParser::compute_script_hash(&lock_script_b());
@@ -11140,6 +11149,31 @@ mod tests {
             );
             assert_eq!(bulk.activity_rows, live_activity, "the activity rows");
 
+            // Round 2, A1: the cell payloads (`CF_CELLS`, the append-only
+            // store), the same on both paths, each compatible cell with its
+            // amount: the payload the live path reads back for a consumed
+            // input after the bulk sync hands the store over.
+            let live_payloads = store
+                .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
+                .map(|row| {
+                    let (key, value) = row.unwrap();
+                    (
+                        key.to_vec(),
+                        ckbadger_store::types::LiveCellInfo::decode(&value).unwrap(),
+                    )
+                })
+                .collect::<std::collections::HashMap<_, _>>();
+            assert_eq!(bulk.cell_payloads, live_payloads, "CF_CELLS");
+            let payload_amount = |tx_byte: u8, index: i16| {
+                bulk.cell_payloads
+                    [ckbadger_store::keys::encode_outpoint(&[tx_byte; 32], index).as_slice()]
+                .udt_amount
+            };
+            assert_eq!(payload_amount(0xf1, 0), Some(1000), "the minted cell");
+            assert_eq!(payload_amount(0xf1, 1), None, "the owner-mode cell");
+            assert_eq!(payload_amount(0xf2, 0), Some(600), "B's cell");
+            assert_eq!(payload_amount(0xf2, 1), Some(400), "A's last cell");
+
             // The activity rows carry the consumed amounts.
             let token_delta = |tx_byte: u8, lock: &[u8]| -> Option<(u128, bool)> {
                 let actions = bulk
@@ -11168,6 +11202,56 @@ mod tests {
                 "B receives 600"
             );
             assert_eq!(token_delta(0xf3, &lock_a), Some((400, true)), "A burns 400");
+        }
+
+        /// Lane "compatible amount", round 2 (D): the append-only invariant on
+        /// the path the fix touched. The bulk sync streams each cell's payload
+        /// (`CF_CELLS`) once, in the batch of the block that creates the cell,
+        /// and never again: not when a later block consumes it (102 and 103
+        /// consume the minted cell and A's last cell), not as a sealed row, and
+        /// finalize cannot (its sinks refuse an append-only CF,
+        /// `materialize`'s `materializer_rejects_append_only_rows_in_final_snapshot`
+        /// and `bounded_sink_push_decides_each_row_from_its_cf_spec`). A
+        /// compatible cell's one payload carries its amount, so a layout-9
+        /// payload without it is never rewritten: only a re-sync repairs it.
+        #[test]
+        fn a_bulk_sync_writes_each_cell_payload_once_when_the_cell_is_created() {
+            let (blocks, _) = compatible_token_blocks();
+            let writes =
+                crate::sync::bulk_build::cell_payload_writes_from_node_blocks_for_test(&blocks)
+                    .expect("bulk");
+            let mut created = Vec::new();
+            for block in &blocks {
+                let number = i64::from_str_radix(&block.block.header.number[2..], 16).unwrap();
+                for tx in &block.block.transactions {
+                    let hash = crate::rpc::parse_hex_to_bytes(&tx.hash);
+                    for index in 0..tx.outputs.len() {
+                        created.push((
+                            number,
+                            ckbadger_store::keys::encode_outpoint(&hash, index as i16).to_vec(),
+                        ));
+                    }
+                }
+            }
+            assert_eq!(
+                writes
+                    .iter()
+                    .map(|(block, key, _)| (*block, key.clone()))
+                    .collect::<Vec<_>>(),
+                created,
+                "one payload per created cell, in its creation block, none at consumption"
+            );
+            let amount = |tx_byte: u8, index: i16| {
+                let key = ckbadger_store::keys::encode_outpoint(&[tx_byte; 32], index).to_vec();
+                let (_, _, value) = writes.iter().find(|(_, k, _)| *k == key).unwrap();
+                ckbadger_store::types::LiveCellInfo::decode(value)
+                    .unwrap()
+                    .udt_amount
+            };
+            assert_eq!(amount(0xf1, 0), Some(1000));
+            assert_eq!(amount(0xf1, 1), None, "owner-mode data holds no amount");
+            assert_eq!(amount(0xf2, 0), Some(600));
+            assert_eq!(amount(0xf2, 1), Some(400));
         }
 
         /// Lane "compatible amount" (1c), the Stable++ shape: RUSD is a

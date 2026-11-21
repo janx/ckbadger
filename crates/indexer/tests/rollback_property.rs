@@ -2375,6 +2375,162 @@ async fn bulk_handoff_then_live_past_the_floor_writes_the_activity_rows_of_a_liv
     .unwrap_or_else(|report| panic!("{report}"));
 }
 
+/// RUSD's mainnet type script: the Stable++ asset by type, a deployment of the
+/// registry's xUDT-compatible list.
+fn rusd_type() -> Script {
+    Script {
+        code_hash: ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET.to_string(),
+        hash_type: "type".to_string(),
+        args: "0x360c9d87b2824c357958c23e8878f686001e88e9527a08ea229e7d9ba7fe39a7".to_string(),
+    }
+}
+
+/// A compatible token's chain: genesis funds owner 1 (A); block 1 mints 1000
+/// RUSD units to A beside an owner-mode RUSD cell (8 bytes, no amount);
+/// block 2 consumes A's 1000 into 600 for owner 2 (B) and 400 back to A;
+/// block 3 consumes A's last amount cell (a burn of 400).
+fn compatible_token_chain() -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(T0, vec![(output(10_000, lock(1), None), "0x".to_string())]);
+    let rusd = |capacity_ckb: u64, owner: u8, units: u128| {
+        (
+            output(capacity_ckb, lock(owner), Some(rusd_type())),
+            data(&units.to_le_bytes()),
+        )
+    };
+    chain.push(
+        T0 + 10 * MINUTE,
+        vec![tx(
+            0x6001,
+            vec![input(tx_hash(0xc000), 0)],
+            vec![
+                rusd(400, 1, 1000),
+                (
+                    output(150, lock(1), Some(rusd_type())),
+                    data(&[1, 2, 3, 4, 5, 6, 7, 8]),
+                ),
+                (output(10_000 - 551, lock(1), None), "0x".to_string()),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 20 * MINUTE,
+        vec![tx(
+            0x6002,
+            vec![input(tx_hash(0x6001), 0)],
+            vec![rusd(200, 2, 600), rusd(199, 1, 400)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 30 * MINUTE,
+        vec![tx(
+            0x6003,
+            vec![input(tx_hash(0x6002), 1)],
+            vec![(output(198, lock(1), None), "0x".to_string())],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Lane "compatible amount", round 2 (A2): the hand-over. The bulk sync
+/// (the production batch over the blocks as the node's molecule blocks)
+/// builds [`compatible_token_chain`] to block 1, where the compatible cells
+/// are created, completes, and the live path takes the store over (the
+/// startup steps) and consumes them: block 2's transfer and block 3's burn of
+/// A's last cell, reading the consumed inputs' amounts back from the payloads
+/// the bulk sync wrote. The token rows, holders, transfers, token statistics,
+/// activity rows and address rows of the domain store, and every cell payload
+/// of the append-only store, are byte-equal to those of the same blocks synced
+/// live from genesis. The bulk sync wrote no amount into a compatible cell's
+/// payload and no token row, so the live path read the consumed RUSD as no
+/// token at all.
+#[tokio::test]
+async fn a_compatible_token_bulk_synced_then_consumed_live_writes_the_rows_of_a_live_chain() {
+    let chain = compatible_token_chain();
+    let (handoff, tip) = (1usize, 3usize);
+    let plan = single_block_plan(chain.len());
+
+    let live = open_stores();
+    sync_prefix(&live, &chain, &plan, 0, tip).await;
+
+    let FixtureStores {
+        domain,
+        _append: append,
+        _dirs,
+    } = open_fixture_stores();
+    ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+        &domain,
+        &append,
+        &chain[..=handoff],
+    )
+    .unwrap_or_else(|e| panic!("bulk build to {handoff}: {e:#}"));
+    let indexer = restart(domain.clone(), append.clone(), NETWORK)
+        .unwrap_or_else(|e| panic!("restart after the bulk build: {e:#}"));
+    let bulk = Stores {
+        domain,
+        _append: append,
+        indexer,
+        _dirs,
+    };
+    sync_prefix(&bulk, &chain, &plan, handoff + 1, tip).await;
+
+    let token_cfs = [
+        ckbadger_store::CF_TOKENS,
+        ckbadger_store::CF_TOKEN_HOLDERS,
+        ckbadger_store::CF_TOKEN_HOLDERS_BY_BALANCE,
+        ckbadger_store::CF_ADDR_TOKENS_BY_BALANCE,
+        ckbadger_store::store::CF_TOKEN_TRANSFERS,
+        ckbadger_store::CF_STATS_TOKEN,
+        ckbadger_store::CF_TX_ACTIONS,
+        ckbadger_store::CF_ADDR_TXS,
+        ckbadger_store::CF_ADDR_BALANCE,
+    ];
+    let token_rows = |store: &CkbadgerStore| -> Dump {
+        dump_domain(store)
+            .into_iter()
+            .filter(|((cf, _), _)| token_cfs.contains(cf))
+            .collect()
+    };
+    let expected = token_rows(&live.domain);
+    let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&rusd_type());
+    assert!(
+        expected.contains_key(&(ckbadger_store::CF_TOKENS, type_hash.clone())),
+        "the live chain holds the token row"
+    );
+    compare_dumps(
+        &token_rows(&bulk.domain),
+        &expected,
+        &format!("bulk to {handoff} then live to {tip} vs live from genesis"),
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    let payloads = |store: &CkbadgerStore| -> BTreeMap<Vec<u8>, Vec<u8>> {
+        store
+            .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
+            .map(|row| {
+                let (key, value) = row.expect("iterate cells");
+                (key.to_vec(), value.to_vec())
+            })
+            .collect()
+    };
+    let (bulk_payloads, live_payloads) = (payloads(&bulk._append), payloads(&live._append));
+    assert_eq!(
+        bulk_payloads, live_payloads,
+        "CF_CELLS, byte for byte, the bulk-written payloads among them"
+    );
+    let minted = keys::encode_outpoint(&tx_hash(0x6001), 0).to_vec();
+    assert_eq!(
+        ckbadger_store::types::LiveCellInfo::decode(&bulk_payloads[&minted])
+            .unwrap()
+            .udt_amount,
+        Some(1000),
+        "the bulk-written payload of the minted cell carries its amount"
+    );
+}
+
 #[tokio::test]
 async fn plain_transfers_fork_inside_a_multi_block_batch_roll_back_byte_equal() {
     let chain = transfer_chain(14);
