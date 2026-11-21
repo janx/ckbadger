@@ -708,6 +708,57 @@ pub(crate) struct GenericTypeCodeChange {
     /// The cell: the output created, or the input's previous output consumed.
     pub tx_hash: Vec<u8>,
     pub output_index: i16,
+    /// A created code cell's lock, its row's (lane "scripts list"); `None`
+    /// for a consumed cell, whose row the key alone names.
+    pub lock: Option<ckbadger_store::CodeCellLock>,
+}
+
+/// A code cell under the consensus Type ID script created or consumed in a
+/// block (lane "scripts list"): its `live_code_cells_by_type` row is written
+/// when it is created (with its lock and the Type ID flag) and deleted when
+/// it is consumed, in that block's scope. A Type ID input is a code cell
+/// exactly when its data hash is the reference's binding (the binding is the
+/// live Type ID code cell's binary while it lives: lineage binds it when the
+/// cell is created and retires it when the cell is consumed), the condition
+/// the lineage retires the binding on. It moves no generic reference: a Type
+/// ID reference is not generic.
+#[derive(Debug, Clone)]
+pub(crate) struct TypeIdCodeCellChange {
+    pub reference_hash: Vec<u8>,
+    pub binary: [u8; 32],
+    pub block_number: i64,
+    pub tx_hash: Vec<u8>,
+    pub output_index: i16,
+    /// `Some(lock)`: created under that lock; `None`: consumed.
+    pub created: Option<ckbadger_store::CodeCellLock>,
+}
+
+/// A created cell's lock as its code cell row holds it; an error names the
+/// cell (block, transaction, output).
+fn code_cell_lock_of(
+    cell: &crate::parser::cell::ParsedCell,
+    block_number: i64,
+    tx_hash: &[u8],
+    output_index: usize,
+) -> Result<ckbadger_store::CodeCellLock> {
+    let code_hash: [u8; 32] = cell.lock_code_hash.as_slice().try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "code cell lock code hash is {} bytes: block={} cell=0x{}:{}",
+            cell.lock_code_hash.len(),
+            block_number,
+            hex::encode(tx_hash),
+            output_index
+        )
+    })?;
+    ckbadger_store::CodeCellLock::new(code_hash, cell.lock_hash_type, cell.lock_args.clone())
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "{e}: block={} cell=0x{}:{}",
+                block_number,
+                hex::encode(tx_hash),
+                output_index
+            )
+        })
 }
 
 /// Whether a script reference names its binary by data hash (`data` /
@@ -1309,6 +1360,7 @@ impl BatchWriter {
         // cells it creates or consumes under any other type script.
         let mut lineage = Vec::new();
         let mut generic_changes: Vec<GenericTypeCodeChange> = Vec::new();
+        let mut type_id_cells: Vec<TypeIdCodeCellChange> = Vec::new();
         let mut chain_mappings: HashMap<Vec<u8>, Option<Vec<u8>>> = HashMap::new();
         for tx in txs {
             if !tx.is_cellbase {
@@ -1344,6 +1396,7 @@ impl BatchWriter {
                             block_number: tx.block_number,
                             tx_hash: input.previous_tx_hash.to_vec(),
                             output_index: index,
+                            lock: None,
                         });
                     }
                     // A type-id input's reference is its type script hash.
@@ -1362,15 +1415,29 @@ impl BatchWriter {
                     if current.is_some() && cell.data_hash.is_none() {
                         return Err(super::corrupt_stored_row(format!("active type-id input lacks data hash: reference=0x{} block={} tx=0x{} input=0x{}:{}", hex::encode(reference), tx.block_number, hex::encode(tx.hash), hex::encode(input.previous_tx_hash), index)));
                     }
-                    if current.is_some()
-                        && current.as_deref() == cell.data_hash.as_ref().map(|hash| hash.as_slice())
-                    {
+                    if let (Some(_), Some(binary)) = (
+                        current.as_ref().filter(|current| {
+                            Some(current.as_slice())
+                                == cell.data_hash.as_ref().map(|hash| hash.as_slice())
+                        }),
+                        cell.data_hash,
+                    ) {
                         lineage.push(TypeIdCodeChange {
                             reference_hash: reference.to_vec(),
                             version_hash: None,
                             block_number: tx.block_number,
                         });
                         chain_mappings.insert(reference.to_vec(), None);
+                        // The bound binary's cell: the live Type ID code
+                        // cell, consumed; its row goes in this block.
+                        type_id_cells.push(TypeIdCodeCellChange {
+                            reference_hash: reference.to_vec(),
+                            binary,
+                            block_number: tx.block_number,
+                            tx_hash: input.previous_tx_hash.to_vec(),
+                            output_index: index,
+                            created: None,
+                        });
                     }
                 }
             }
@@ -1399,6 +1466,7 @@ impl BatchWriter {
                                 output_index
                             )
                         })?,
+                        lock: Some(code_cell_lock_of(cell, tx.block_number, &tx.hash, output_index)?),
                     });
                 }
                 if !cell
@@ -1423,6 +1491,21 @@ impl BatchWriter {
                     block_number: tx.block_number,
                 });
                 chain_mappings.insert(reference.clone(), Some(cell.data_hash.to_vec()));
+                type_id_cells.push(TypeIdCodeCellChange {
+                    reference_hash: reference.clone(),
+                    binary: cell.data_hash,
+                    block_number: tx.block_number,
+                    tx_hash: tx.hash.to_vec(),
+                    output_index: i16::try_from(output_index).map_err(|_| {
+                        anyhow::anyhow!(
+                            "Type ID code cell output index exceeds storage range: block={} tx=0x{} output={}",
+                            tx.block_number,
+                            hex::encode(tx.hash),
+                            output_index
+                        )
+                    })?,
+                    created: Some(code_cell_lock_of(cell, tx.block_number, &tx.hash, output_index)?),
+                });
             }
         }
 
@@ -1430,6 +1513,7 @@ impl BatchWriter {
             updated_references.iter().map(|(block, _)| *block).collect();
         blocks.extend(lineage.iter().map(|change| change.block_number));
         blocks.extend(generic_changes.iter().map(|change| change.block_number));
+        blocks.extend(type_id_cells.iter().map(|change| change.block_number));
 
         // The committed state, then advanced block by block.
         let mut state = RollupSteps {
@@ -1454,7 +1538,7 @@ impl BatchWriter {
             // Nothing moved: the rollup of the committed state must equal the
             // committed rows, so this stages nothing (a difference is drift,
             // and a journaled batch refuses an unscoped write).
-            return self.rollup_step(&mut state, &[], &[], &[], batch);
+            return self.rollup_step(&mut state, &[], &[], &[], &[], batch);
         }
         for block in blocks {
             // References this block observes for the first time.
@@ -1481,10 +1565,16 @@ impl BatchWriter {
                 .filter(|change| change.block_number == block)
                 .cloned()
                 .collect();
+            let block_type_id_cells: Vec<TypeIdCodeCellChange> = type_id_cells
+                .iter()
+                .filter(|change| change.block_number == block)
+                .cloned()
+                .collect();
             self.rollup_step(
                 &mut state,
                 &block_lineage,
                 &block_generic,
+                &block_type_id_cells,
                 &first_seen,
                 &mut batch.at(block),
             )?;
@@ -1527,8 +1617,20 @@ impl BatchWriter {
         reference: &[u8],
     ) -> Result<std::collections::BTreeMap<Vec<u8>, u32>> {
         let mut live = std::collections::BTreeMap::new();
-        for (_, _, binary) in self.store.list_live_code_cells_by_type(reference)? {
-            let count: &mut u32 = live.entry(binary.to_vec()).or_insert(0);
+        for row in self.store.list_live_code_cells_by_type(reference)? {
+            // Every cell under one type hash carries the one type script: a
+            // reference read as generic holds no Type ID row, or its binding
+            // is missing (lane "scripts list").
+            if row.value.native_type_id {
+                return Err(super::corrupt_stored_row(format!(
+                    "a type reference read as generic holds a live Type ID code cell 0x{}:{}: \
+                     reference=0x{}",
+                    hex::encode(&row.tx_hash),
+                    row.output_index,
+                    hex::encode(reference)
+                )));
+            }
+            let count: &mut u32 = live.entry(row.value.binary.to_vec()).or_insert(0);
             *count = count.checked_add(1).ok_or_else(|| {
                 anyhow::anyhow!(
                     "generic type reference live code count overflow: reference=0x{}",
@@ -1563,9 +1665,31 @@ impl BatchWriter {
         state: &mut RollupSteps,
         lineage: &[TypeIdCodeChange],
         generic: &[GenericTypeCodeChange],
+        type_id_cells: &[TypeIdCodeCellChange],
         first_seen: &[(Vec<u8>, u8)],
         batch: &mut StoreBatch,
     ) -> Result<()> {
+        // This block's Type ID code cells: their rows, in this block's scope
+        // (lane "scripts list"). No generic reference moves.
+        for change in type_id_cells {
+            match &change.created {
+                Some(lock) => batch.put_live_code_cell(
+                    &change.reference_hash,
+                    &change.tx_hash,
+                    change.output_index,
+                    &ckbadger_store::LiveCodeCellValue {
+                        binary: change.binary,
+                        native_type_id: true,
+                        lock: lock.clone(),
+                    },
+                ),
+                None => batch.delete_live_code_cell(
+                    &change.reference_hash,
+                    &change.tx_hash,
+                    change.output_index,
+                ),
+            }
+        }
         // This block's code cells under type scripts that are not Type ID,
         // into the reference's live code binaries and into
         // `live_code_cells_by_type` (this block's scope: the journal restores
@@ -1589,11 +1713,24 @@ impl BatchWriter {
                         change.block_number
                     )
                 })?;
+                let lock = change.lock.clone().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "a created code cell carries no lock: reference=0x{} cell=0x{}:{} block={}",
+                        hex::encode(&change.reference_hash),
+                        hex::encode(&change.tx_hash),
+                        change.output_index,
+                        change.block_number
+                    )
+                })?;
                 batch.put_live_code_cell(
                     &change.reference_hash,
                     &change.tx_hash,
                     change.output_index,
-                    &binary,
+                    &ckbadger_store::LiveCodeCellValue {
+                        binary,
+                        native_type_id: false,
+                        lock,
+                    },
                 );
             } else if let Some(count) = live.get_mut(&change.binary) {
                 // Only a code cell entered the set; a consumed state cell
@@ -3128,7 +3265,16 @@ mod tests {
                 .unwrap();
             cells.put_live_cell_marker(&outpoint, 20);
             cells.put_cell_by_type(&reference, 20, &deploy.hash, index as i16);
-            cells.put_cell_by_data_hash(&hash(data), 20, &deploy.hash, index as i16);
+            cells.put_cell_by_data_hash(
+                &hash(data),
+                20,
+                &deploy.hash,
+                index as i16,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
         }
         payloads.commit().unwrap();
         cells.commit().unwrap();
@@ -3311,7 +3457,16 @@ mod tests {
                 .unwrap();
             cells.put_live_cell_marker(&outpoint, 20);
             cells.put_cell_by_type(&reference, 20, &deploy.hash, index as i16);
-            cells.put_cell_by_data_hash(&hash(data), 20, &deploy.hash, index as i16);
+            cells.put_cell_by_data_hash(
+                &hash(data),
+                20,
+                &deploy.hash,
+                index as i16,
+                ckbadger_store::CodeCellPlace {
+                    tx_index: 0,
+                    timestamp_ms: 0,
+                },
+            );
         }
         for trap in 0..50u8 {
             let tx_hash = [0xa0u8.wrapping_add(trap); 32];
@@ -3331,7 +3486,14 @@ mod tests {
         // Tests report NOTE-4: the rows the rollup owns include
         // `live_code_cells_by_type`; the step wrote the two code cells' rows
         // at block 20 (deploy outputs 0 and 1, each by its binary).
-        let code_cell_rows = || store.list_live_code_cells_by_type(&reference).unwrap();
+        let code_cell_rows = || {
+            store
+                .list_live_code_cells_by_type(&reference)
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.tx_hash, row.output_index, row.value.binary))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             code_cell_rows(),
             vec![
@@ -4490,10 +4652,32 @@ mod tests {
                 );
                 batch.put_cell_by_type(&reference, 11, &tx, 0);
                 // the code-cell index files code only
-                batch.put_cell_by_data_hash(binary, 11, &tx, 0);
+                batch.put_cell_by_data_hash(
+                    binary,
+                    11,
+                    &tx,
+                    0,
+                    ckbadger_store::CodeCellPlace {
+                        tx_index: 0,
+                        timestamp_ms: 0,
+                    },
+                );
                 // and the live code cell by its type script, which the rollup
                 // reads (resync fix round S3)
-                batch.put_live_code_cell(&reference, &tx, 0, binary);
+                batch.put_live_code_cell(
+                    &reference,
+                    &tx,
+                    0,
+                    &ckbadger_store::LiveCodeCellValue {
+                        binary: *binary,
+                        native_type_id: false,
+                        lock: ckbadger_store::CodeCellLock {
+                            code_hash: [0x12; 32],
+                            hash_type: 1,
+                            args: vec![],
+                        },
+                    },
+                );
             }
             batch.put_script_reference_info(
                 1,

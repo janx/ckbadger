@@ -543,7 +543,7 @@ fn fiber_view(state: &AppState) -> anyhow::Result<Arc<FiberView>> {
     let channels = load_channels(&state.store)?;
     let network = aggregate_network(
         &state.store,
-        &mut crate::utils::ScriptNamer::new(&state.store, &state.append_only_store),
+        &mut crate::utils::ScriptNamer::new(&state.store),
         &state.ckb_network,
         &channels,
         tip_number,
@@ -867,7 +867,7 @@ async fn list_channels(
         } else {
             None
         };
-        let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+        let mut names = crate::utils::ScriptNamer::new(&state.store);
         let data = page
             .iter()
             .map(|(id, ch)| {
@@ -918,7 +918,7 @@ async fn get_channel(
         .ok_or_else(|| ApiError::initializing("Fiber channel requires an indexed tip"))?;
     let resp = enrich_channel(
         &state.store,
-        &mut crate::utils::ScriptNamer::new(&state.store, &state.append_only_store),
+        &mut crate::utils::ScriptNamer::new(&state.store),
         &state.ckb_network,
         &id_bytes,
         &channel,
@@ -962,7 +962,7 @@ async fn get_address_channels(
         .get_sync_tip_block()
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| ApiError::initializing("Fiber channels require an indexed tip"))?;
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let data: Vec<FiberChannelResponse> = rows
         .iter()
         .map(|(id, ch)| {

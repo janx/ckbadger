@@ -3479,8 +3479,7 @@ pub(crate) fn list_identity_items_inner(
             });
         }
     } else if identity_standard == IdentityStandard::DotCell {
-        let resolver =
-            super::identities::DotCellPartyResolver::new(store, append_only_store, network);
+        let resolver = super::identities::DotCellPartyResolver::new(store, network);
         let live_identity_ids: Vec<Vec<u8>> = page_items
             .iter()
             .filter(|(_, entry)| entry.is_live)
@@ -4088,7 +4087,7 @@ async fn list_object_collection_holders(
         None
     };
 
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let rows: Vec<CollectionHolderResponse> = page
         .into_iter()
         .map(|(lock_hash, count)| {

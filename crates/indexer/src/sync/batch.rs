@@ -1732,7 +1732,12 @@ impl Indexer {
             &dao_compensations,
         )?;
 
-        let mut all_cells: Vec<(&[u8], i16, &crate::parser::cell::ParsedCell, i64)> = Vec::new();
+        let mut all_cells: Vec<(
+            &[u8],
+            i16,
+            &crate::parser::cell::ParsedCell,
+            crate::db::CreatedAt,
+        )> = Vec::new();
         // (previous tx hash, output index, created at block, consuming tx hash,
         // consuming block, consuming tx index)
         let mut all_consumptions: Vec<(&[u8], i16, i64, &[u8], i64, i32)> = Vec::new();
@@ -1754,7 +1759,11 @@ impl Indexer {
                     tx_data.hash.as_slice(),
                     output_index_i16,
                     cell,
-                    tx_data.block_number,
+                    crate::db::CreatedAt {
+                        block_number: tx_data.block_number,
+                        tx_index: tx_data.tx_index,
+                        timestamp_ms: tx_data.timestamp.timestamp_millis(),
+                    },
                 ));
             }
 
@@ -15988,7 +15997,7 @@ mod tests {
             live_rows.sort();
             let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all)
                 .expect("bulk build must succeed");
-            let mut bulk_rows: Vec<Vec<u8>> = bulk.cell_by_data_hash.into_iter().collect();
+            let mut bulk_rows: Vec<Vec<u8>> = bulk.cell_by_data_hash.into_keys().collect();
             bulk_rows.sort();
 
             let code_cell_row = ckbadger_store::keys::encode_cell_index_key(
@@ -16005,6 +16014,397 @@ mod tests {
                 live_rows.iter().map(hex::encode).collect::<Vec<_>>(),
                 "bulk must file exactly the rows live files"
             );
+        }
+
+        /// Lane "scripts list", part A: a code cell's `cell_by_data_hash` row
+        /// states where and when the cell was created, the creating
+        /// transaction's index in its block and the block's timestamp, on
+        /// both write paths, the same bytes. The fixture's code cell is
+        /// created by the second transaction of block 101 (index 1, after the
+        /// cellbase).
+        #[tokio::test]
+        async fn a_code_cell_row_states_its_creating_transaction_and_block_time_on_both_paths() {
+            let all = blocks();
+            let live = write_live(&all).await;
+            let timestamp_ms = live.get_block_header(101).unwrap().unwrap().timestamp;
+            let expected = ckbadger_store::CodeCellPlace::new(1, timestamp_ms).unwrap();
+            let live_rows: Vec<(Vec<u8>, Vec<u8>)> = live
+                .iterator_cf(live.cf_cell_by_data_hash(), rocksdb::IteratorMode::Start)
+                .map(|item| {
+                    let (key, value) = item.unwrap();
+                    (key.to_vec(), value.to_vec())
+                })
+                .collect();
+            assert_eq!(live_rows.len(), 1, "fixture: one code cell");
+            let (key, value) = &live_rows[0];
+            assert_eq!(
+                ckbadger_store::CodeCellPlace::decode(key, value).unwrap(),
+                expected,
+                "live: the row states the creating transaction's index and the block's time"
+            );
+            let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all)
+                .expect("bulk build must succeed");
+            let bulk_rows: Vec<(Vec<u8>, Vec<u8>)> = bulk.cell_by_data_hash.into_iter().collect();
+            assert_eq!(
+                bulk_rows, live_rows,
+                "bulk writes the same key and the same value bytes as live"
+            );
+        }
+
+        /// The consensus Type ID script with `args`.
+        fn type_id_script(args: u8) -> Script {
+            Script {
+                code_hash: format!("0x{}", hex::encode(ckbadger_store::keys::TYPE_ID_CODE_HASH)),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", hex::encode([args; 32])),
+            }
+        }
+
+        /// A type script that is not Type ID.
+        fn generic_type_script() -> Script {
+            Script {
+                code_hash: format!("0x{}", "61".repeat(32)),
+                hash_type: "type".to_string(),
+                args: "0x07".to_string(),
+            }
+        }
+
+        fn lock_with_args(args: u8) -> Script {
+            Script {
+                args: format!("0x{}", hex::encode([args; 20])),
+                ..lock_script()
+            }
+        }
+
+        fn typed_output(capacity: u64, lock: Script, type_: Script) -> CellOutput {
+            CellOutput {
+                type_: Some(type_),
+                ..output(capacity, lock)
+            }
+        }
+
+        const TYPE_ID_V1: &str = "0x7f454c460201010001";
+        const TYPE_ID_V2: &str = "0x7f454c460201010002";
+        const GENERIC_CODE: &str = "0x7f454c460201010003";
+        const CODE_CAPACITY: u64 = 1000_00000000;
+
+        /// Block 101 deploys a Type ID code cell (lock args 0x11) and a code
+        /// cell under a type script that is not Type ID (lock args 0x22);
+        /// block 102 upgrades the Type ID cell to another binary under
+        /// another lock (args 0x33); block 103 consumes the Type ID cell and
+        /// leaves no cell under its type.
+        fn type_id_blocks() -> Vec<BlockResponseWithCycles> {
+            let deploy = tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    (
+                        typed_output(CODE_CAPACITY, lock_with_args(0x11), type_id_script(0xa1)),
+                        TYPE_ID_V1,
+                    ),
+                    (
+                        typed_output(CODE_CAPACITY, lock_with_args(0x22), generic_type_script()),
+                        GENERIC_CODE,
+                    ),
+                    (
+                        output(FUNDING_CAPACITY - 2 * CODE_CAPACITY - FEE, lock_script()),
+                        "0x",
+                    ),
+                ],
+            );
+            let upgrade = tx(
+                0xe2,
+                vec![input(0xe1, 0)],
+                vec![(
+                    typed_output(
+                        CODE_CAPACITY - FEE,
+                        lock_with_args(0x33),
+                        type_id_script(0xa1),
+                    ),
+                    TYPE_ID_V2,
+                )],
+            );
+            let consume = tx(
+                0xe3,
+                vec![input(0xe2, 0)],
+                vec![(output(CODE_CAPACITY - 2 * FEE, lock_script()), "0x")],
+            );
+            vec![
+                block(100, AR, vec![cellbase_tx(0xc0, FUNDING_CAPACITY)]),
+                block(101, AR, vec![cellbase_tx(0xc1, 500_00000000), deploy]),
+                block(102, AR, vec![cellbase_tx(0xc2, 500_00000000), upgrade]),
+                block(103, AR, vec![cellbase_tx(0xc3, 500_00000000), consume]),
+            ]
+        }
+
+        /// Every `live_code_cells_by_type` row, decoded.
+        fn live_code_cell_rows(
+            store: &CkbadgerStore,
+        ) -> Vec<(Vec<u8>, ckbadger_store::LiveCodeCellValue)> {
+            store
+                .iterator_cf(
+                    store.cf_live_code_cells_by_type(),
+                    rocksdb::IteratorMode::Start,
+                )
+                .map(|item| {
+                    let (key, value) = item.unwrap();
+                    let value = ckbadger_store::LiveCodeCellValue::decode(&key, &value).unwrap();
+                    (key.to_vec(), value)
+                })
+                .collect()
+        }
+
+        fn raw_live_code_cell_rows(
+            rows: &crate::sync::bulk_build::RawCfRows,
+        ) -> Vec<(Vec<u8>, Vec<u8>)> {
+            rows.iter()
+                .filter(|(cf, _, _)| *cf == ckbadger_store::CF_LIVE_CODE_CELLS_BY_TYPE)
+                .map(|(_, key, value)| (key.clone(), value.clone()))
+                .collect()
+        }
+
+        /// Lane "scripts list", part B: `live_code_cells_by_type` holds a row
+        /// for every live code cell with a type script, Type ID included: its
+        /// binary, whether the type is the consensus Type ID script, and its
+        /// lock. A Type ID code cell gets its row when created and loses it
+        /// when consumed (an upgrade: the old row goes, the new one comes with
+        /// the new cell's lock); the generic code cell's row carries its lock.
+        /// Bulk writes the same keys and value bytes at every tip, and a
+        /// rollback restores the rows of the fork point exactly.
+        #[tokio::test]
+        async fn every_live_code_cell_with_a_type_has_its_row_with_its_lock_and_type_id_flag() {
+            let all = type_id_blocks();
+            let data_hash = |data: &str| {
+                crate::parser::ScriptParser::compute_data_hash(&crate::rpc::parse_hex_to_bytes(
+                    data,
+                ))
+            };
+            let type_id_hash = ckbadger_common::script_hash(
+                &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+                1,
+                &[0xa1; 32],
+            );
+            let generic_hash = ckbadger_common::script_hash(&[0x61; 32], 1, &[0x07]);
+            let secp: [u8; 32] = crate::rpc::parse_hex_to_bytes(&lock_script().code_hash)
+                .try_into()
+                .unwrap();
+            let lock = |args: u8| ckbadger_store::CodeCellLock {
+                code_hash: secp,
+                hash_type: 1,
+                args: vec![args; 20],
+            };
+            let row = |type_hash: [u8; 32], tx: u8, index: i16, value| {
+                (
+                    ckbadger_store::keys::encode_live_code_cell_key(&type_hash, &[tx; 32], index)
+                        .to_vec(),
+                    value,
+                )
+            };
+            let generic_row = row(
+                generic_hash,
+                0xe1,
+                1,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: data_hash(GENERIC_CODE),
+                    native_type_id: false,
+                    lock: lock(0x22),
+                },
+            );
+            let v1_row = row(
+                type_id_hash,
+                0xe1,
+                0,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: data_hash(TYPE_ID_V1),
+                    native_type_id: true,
+                    lock: lock(0x11),
+                },
+            );
+            let v2_row = row(
+                type_id_hash,
+                0xe2,
+                0,
+                ckbadger_store::LiveCodeCellValue {
+                    binary: data_hash(TYPE_ID_V2),
+                    native_type_id: true,
+                    lock: lock(0x33),
+                },
+            );
+            let sorted = |mut rows: Vec<(Vec<u8>, ckbadger_store::LiveCodeCellValue)>| {
+                rows.sort_by(|a, b| a.0.cmp(&b.0));
+                rows
+            };
+            let expected = [
+                (101, sorted(vec![generic_row.clone(), v1_row])),
+                (102, sorted(vec![generic_row.clone(), v2_row])),
+                (103, vec![generic_row]),
+            ];
+            for (tip, rows) in &expected {
+                let through = (*tip - 99) as usize;
+                let live = write_live(&all[..through]).await;
+                assert_eq!(
+                    live_code_cell_rows(&live),
+                    *rows,
+                    "live through block {tip}"
+                );
+                let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all[..through])
+                    .expect("bulk build must succeed");
+                let live_raw: Vec<(Vec<u8>, Vec<u8>)> = live
+                    .iterator_cf(
+                        live.cf_live_code_cells_by_type(),
+                        rocksdb::IteratorMode::Start,
+                    )
+                    .map(|item| {
+                        let (key, value) = item.unwrap();
+                        (key.to_vec(), value.to_vec())
+                    })
+                    .collect();
+                assert_eq!(
+                    raw_live_code_cell_rows(&bulk.activity_rows),
+                    live_raw,
+                    "bulk through block {tip}: the same keys and value bytes as live"
+                );
+            }
+            // Reorg: synced through 103, rolled back to each fork point, the
+            // rows and values are those of a store synced to it.
+            for (fork_point, rows) in [(102, &expected[1].1), (101, &expected[0].1)] {
+                let store = write_live(&all).await;
+                rollback_to(&store, fork_point);
+                assert_eq!(
+                    live_code_cell_rows(&store),
+                    *rows,
+                    "rolled back to block {fork_point}"
+                );
+            }
+            let store = write_live(&all).await;
+            rollback_to(&store, 100);
+            assert!(
+                live_code_cell_rows(&store).is_empty(),
+                "rolled back to block 100: no code cell lives"
+            );
+        }
+
+        /// The live code cell rows through ONE live batch of several blocks
+        /// (lane "scripts list", round 2): the B chain (deploy, upgrade
+        /// under another lock, consume) and block 104, where a Type ID code
+        /// cell is created and consumed in one block, all written by one
+        /// batch, as live catch-up writes up to 5,000 blocks. The batch's
+        /// in-batch reads (`chain_mappings` for the current binding,
+        /// `batch_cells` for an input created earlier in the batch), a row
+        /// put in one block and deleted in the next inside one journaled
+        /// batch, and a row put and deleted in one block: at every tip the
+        /// rows of both code-cell indexes, key and value bytes, equal those
+        /// of a store synced block by block; at the last tip they equal
+        /// bulk's; rolled back into the middle of the batch, those of a store
+        /// synced to the fork point.
+        #[tokio::test]
+        async fn live_code_cell_rows_written_in_one_batch_match_block_by_block_bulk_and_rollback() {
+            let mut all = type_id_blocks();
+            let create = tx(
+                0xe4,
+                vec![input(0xe1, 2)],
+                vec![
+                    (
+                        typed_output(500_00000000, lock_with_args(0x44), type_id_script(0xa4)),
+                        "0x7f454c460201010004",
+                    ),
+                    (
+                        output(
+                            FUNDING_CAPACITY - 2 * CODE_CAPACITY - 2 * FEE - 500_00000000,
+                            lock_script(),
+                        ),
+                        "0x",
+                    ),
+                ],
+            );
+            let consume = tx(
+                0xe5,
+                vec![input(0xe4, 0)],
+                vec![(output(500_00000000 - FEE, lock_script()), "0x")],
+            );
+            all.push(block(
+                104,
+                AR,
+                vec![cellbase_tx(0xc4, 500_00000000), create, consume],
+            ));
+            async fn write_one_batch(blocks: &[BlockResponseWithCycles]) -> Arc<CkbadgerStore> {
+                let store = Arc::new(CkbadgerStore::open_test_unified_temp().unwrap());
+                store
+                    .set_secondary_epoch_reward(61_369_863_013_698)
+                    .unwrap();
+                super::live_dao_fee::seed_pre_parent_header(store.as_ref());
+                let indexer = indexer_for_live_write_test(store.clone());
+                super::live_dao_fee::write_live_blocks_with_parser_token_daily(
+                    &indexer,
+                    blocks.to_vec(),
+                )
+                .await
+                .unwrap();
+                store
+            }
+            let rows = |store: &CkbadgerStore| -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
+                let mut rows = Vec::new();
+                for (name, cf) in [
+                    (
+                        "live_code_cells_by_type",
+                        store.cf_live_code_cells_by_type(),
+                    ),
+                    ("cell_by_data_hash", store.cf_cell_by_data_hash()),
+                ] {
+                    for item in store.iterator_cf(cf, rocksdb::IteratorMode::Start) {
+                        let (key, value) = item.unwrap();
+                        rows.push((name, key.to_vec(), value.to_vec()));
+                    }
+                }
+                rows
+            };
+            for tip in 101..=104i64 {
+                let through = (tip - 99) as usize;
+                let one_batch = write_one_batch(&all[..through]).await;
+                let block_by_block = write_live(&all[..through]).await;
+                assert_eq!(
+                    rows(&one_batch),
+                    rows(&block_by_block),
+                    "one batch through block {tip} vs a block at a time"
+                );
+            }
+            let one_batch = write_one_batch(&all).await;
+            assert_eq!(
+                live_code_cell_rows(&one_batch).len(),
+                1,
+                "fixture: the generic code cell alone lives at 104 (the Type ID cell of 104 was \
+                 created and consumed in it)"
+            );
+            let bulk = crate::sync::materialize_bulk_artifacts_for_test(&all)
+                .expect("bulk build must succeed");
+            let bulk_rows: Vec<(&'static str, Vec<u8>, Vec<u8>)> =
+                raw_live_code_cell_rows(&bulk.activity_rows)
+                    .into_iter()
+                    .map(|(key, value)| ("live_code_cells_by_type", key, value))
+                    .chain({
+                        let mut index: Vec<(Vec<u8>, Vec<u8>)> =
+                            bulk.cell_by_data_hash.into_iter().collect();
+                        index.sort();
+                        index
+                            .into_iter()
+                            .map(|(key, value)| ("cell_by_data_hash", key, value))
+                    })
+                    .collect();
+            assert_eq!(
+                rows(&one_batch),
+                bulk_rows,
+                "one batch vs bulk at block 104"
+            );
+            for fork_point in [102i64, 103] {
+                let store = write_one_batch(&all).await;
+                rollback_to(&store, fork_point);
+                let synced = write_live(&all[..(fork_point - 99) as usize]).await;
+                assert_eq!(
+                    rows(&store),
+                    rows(&synced),
+                    "one batch rolled back to block {fork_point}"
+                );
+            }
         }
     }
     mod all_stats_dao_parity {

@@ -11,9 +11,9 @@ use crate::types::{
 
 use crate::bytes_to_hex;
 
-/// One `live_code_cells_by_type` row read back: `(tx_hash, output_index,
-/// binary)`.
-pub type LiveCodeCellRow = (Vec<u8>, i16, [u8; 32]);
+use crate::code_cells::{
+    CodeCellPlace, CodeIndexRow, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue,
+};
 use crate::types::{LockScriptEntry, TokenCellStats};
 
 /// One stored `cell_by_data_hash` row and the cell it names.
@@ -46,8 +46,15 @@ enum CellIndex {
     /// `cell_by_type`: same lifetime as `cell_by_lock`.
     Type,
     /// `cell_by_data_hash`: kept when the cell is consumed (code-cell
-    /// resolution reads consumed deployments), so every row names a live or a
-    /// consumed cell; only live ones are listed.
+    /// resolution reads consumed deployments). Every row names a live or a
+    /// consumed cell once a bulk build has finalized and at every block of
+    /// live sync: live sync writes the row with the cell's live marker, a
+    /// consumption replaces that marker with a consumed one, and a rollback
+    /// deletes or restores row and markers in one batch. During a bulk build
+    /// the rows land with each batch's history and the live markers only at
+    /// finalize, so a row there may name a cell with neither marker yet. S44
+    /// (`code_index_values_match_chain`) holds the invariant on every row
+    /// (lane "scripts list", round 4). Only live ones are listed.
     DataHash,
 }
 
@@ -109,6 +116,26 @@ impl CodeIndexSide {
             CodeIndexSide::Type => "type",
         }
     }
+}
+
+/// A `live_code_cells_by_type` row: its key (`type_hash ‖ outpoint`) of
+/// the one width, its value by the one codec. Anything else is an error
+/// naming the key.
+fn decode_live_code_cell_row(key: &[u8], value: &[u8]) -> anyhow::Result<LiveCodeCellRow> {
+    anyhow::ensure!(
+        key.len() == keys::LIVE_CODE_CELL_KEY_SIZE,
+        "live_code_cells_by_type row of {} bytes, expected {}: key=0x{}",
+        key.len(),
+        keys::LIVE_CODE_CELL_KEY_SIZE,
+        bytes_to_hex(key)
+    );
+    let value = LiveCodeCellValue::decode(key, value)?;
+    let (tx_hash, output_index) = keys::decode_outpoint(&key[32..]);
+    Ok(LiveCodeCellRow {
+        tx_hash,
+        output_index,
+        value,
+    })
 }
 
 impl CkbadgerStore {
@@ -570,8 +597,10 @@ impl CkbadgerStore {
     ///
     /// Fails fast (J8) instead of returning a short page: a key of any other
     /// width, and a row whose cell is not live (or, for `cell_by_data_hash`,
-    /// neither live nor consumed), is an indexer bug. The error names the CF,
-    /// the key, the outpoint and the block.
+    /// neither live nor consumed), is an error naming the CF, the key, the
+    /// outpoint and the block: an indexer bug on a finished store, and for
+    /// `cell_by_data_hash` the state of a bulk build that has not finalized
+    /// (see [`CellIndex::DataHash`]).
     fn list_cells_by_hash_cf(
         &self,
         cf: &rocksdb::ColumnFamily,
@@ -663,7 +692,8 @@ impl CkbadgerStore {
     /// consumed alike, for the verifier (at most `limit`; `complete` says no
     /// further row exists). Each row must name a live or a consumed cell — a
     /// dangling or malformed row is an error naming it, as in
-    /// [`Self::list_cells_by_data_hash`].
+    /// [`Self::list_cells_by_data_hash`] (a row of a bulk build that has not
+    /// finalized may name no cell yet: see `CellIndex::DataHash`).
     pub fn list_data_hash_index_rows(
         &self,
         data_hash: &[u8],
@@ -715,10 +745,10 @@ impl CkbadgerStore {
     }
 
     /// The live code cells under the type script whose hash is `type_hash`
-    /// (`live_code_cells_by_type`, resync fix round S3): `(tx_hash,
-    /// output_index, binary)` in key order. One prefix seek over that type's
-    /// code cells, never its other live cells. A malformed row is an error
-    /// naming it.
+    /// (`live_code_cells_by_type`, resync fix round S3; Type ID included, lane
+    /// "scripts list"), each with its binary, Type ID flag and lock, in key
+    /// order. One prefix seek over that type's code cells, never its other
+    /// live cells. A malformed row is an error naming it.
     pub fn list_live_code_cells_by_type(
         &self,
         type_hash: &[u8],
@@ -751,22 +781,7 @@ impl CkbadgerStore {
             if !key.starts_with(type_hash) {
                 break;
             }
-            anyhow::ensure!(
-                key.len() == keys::LIVE_CODE_CELL_KEY_SIZE,
-                "live_code_cells_by_type row of {} bytes, expected {}: key=0x{}",
-                key.len(),
-                keys::LIVE_CODE_CELL_KEY_SIZE,
-                bytes_to_hex(&key)
-            );
-            let binary: [u8; 32] = value.as_ref().try_into().map_err(|_| {
-                anyhow::anyhow!(
-                    "live_code_cells_by_type value of {} bytes, expected a 32-byte binary: key=0x{}",
-                    value.len(),
-                    bytes_to_hex(&key)
-                )
-            })?;
-            let (tx_hash, output_index) = keys::decode_outpoint(&key[32..]);
-            rows.push((tx_hash, output_index, binary));
+            rows.push(decode_live_code_cell_row(&key, &value)?);
         }
         Ok(rows)
     }
@@ -791,30 +806,17 @@ impl CkbadgerStore {
             }
             let (key, value) =
                 item.map_err(|e| anyhow::anyhow!("failed to scan live_code_cells_by_type: {e}"))?;
-            anyhow::ensure!(
-                key.len() == keys::LIVE_CODE_CELL_KEY_SIZE,
-                "live_code_cells_by_type row of {} bytes, expected {}: key=0x{}",
-                key.len(),
-                keys::LIVE_CODE_CELL_KEY_SIZE,
-                bytes_to_hex(&key)
-            );
-            let binary: [u8; 32] = value.as_ref().try_into().map_err(|_| {
-                anyhow::anyhow!(
-                    "live_code_cells_by_type value of {} bytes, expected a 32-byte binary: key=0x{}",
-                    value.len(),
-                    bytes_to_hex(&key)
-                )
-            })?;
-            let (tx_hash, output_index) = keys::decode_outpoint(&key[32..]);
-            rows.push((key[..32].to_vec(), (tx_hash, output_index, binary)));
+            let row = decode_live_code_cell_row(&key, &value)?;
+            rows.push((key[..32].to_vec(), row));
         }
         Ok(rows)
     }
 
-    /// Whether the data under `data_hash` is code: `cell_by_data_hash` holds a
-    /// row exactly for each cell whose data is code (`keys::is_code_cell`),
-    /// and cells with the same data hash carry the same bytes, so one seek
-    /// answers for every cell with that data. A row of another width is
+    /// Whether the data under `data_hash` is code, "a code cell carries this
+    /// binary": `cell_by_data_hash` holds a row exactly for each cell whose
+    /// data is code (`keys::is_code_cell`), live or consumed, and cells with
+    /// the same data hash carry the same bytes, so one seek answers for every
+    /// cell with that data. No cell is read. A row of another shape is
     /// corruption.
     pub fn is_code_data_hash(&self, data_hash: &[u8]) -> anyhow::Result<bool> {
         let mut iter = self.iterator_cf(
@@ -823,7 +825,7 @@ impl CkbadgerStore {
         );
         match iter.next() {
             Some(item) => {
-                let (key, _) = item.map_err(|e| {
+                let (key, value) = item.map_err(|e| {
                     anyhow::anyhow!(
                         "failed to seek cell_by_data_hash for data hash 0x{}: {e}",
                         bytes_to_hex(data_hash)
@@ -833,10 +835,102 @@ impl CkbadgerStore {
                     return Ok(false);
                 }
                 CellIndex::DataHash.decode_row_key(&key)?;
+                CodeCellPlace::decode(&key, &value)?;
                 Ok(true)
             }
             None => Ok(false),
         }
+    }
+
+    /// Up to `limit` rows of the code index (`cell_by_data_hash`) in key
+    /// order: from its first row, or after the full key `after` (the row at
+    /// it is not repeated), each with its place and which markers the domain
+    /// store holds at its out point, raw (round 4: two point reads per row,
+    /// `live_cells` and `consumed_cells`, no payload read). The verifier walks
+    /// the whole index this way (`/verify/code-cells`, lane "scripts list",
+    /// round 2) and holds that every row names a cell (S44), and every row's
+    /// value is decoded on the way: a malformed key or value anywhere is an
+    /// error naming it.
+    pub fn list_code_index_rows_after(
+        &self,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<CodeIndexRow>> {
+        let mode = match after {
+            Some(key) => rocksdb::IteratorMode::From(key, rocksdb::Direction::Forward),
+            None => rocksdb::IteratorMode::Start,
+        };
+        let mut rows = Vec::new();
+        for item in self.iterator_cf(self.cf_cell_by_data_hash(), mode) {
+            if rows.len() == limit {
+                break;
+            }
+            let (key, value) =
+                item.map_err(|e| anyhow::anyhow!("failed to scan cell_by_data_hash: {e}"))?;
+            if after.is_some_and(|after| key.as_ref() == after) {
+                continue;
+            }
+            let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            let outpoint = &key[40..74];
+            rows.push(CodeIndexRow {
+                binary: key[..32].try_into().expect("a 74-byte key holds a binary"),
+                block_number,
+                tx_hash,
+                output_index,
+                place: CodeCellPlace::decode(&key, &value)?,
+                live_marker: self.get_cf(self.cf_live_cells(), outpoint)?.is_some(),
+                consumed_marker: self.get_cf(self.cf_consumed_cells(), outpoint)?.is_some(),
+            });
+        }
+        Ok(rows)
+    }
+
+    /// The first code cell that carried `data_hash` (live or consumed): the
+    /// earliest `cell_by_data_hash` row by block, transaction index and output
+    /// index, from the code index alone (lane "scripts list": no payload, no
+    /// transaction lookup, no header). The key orders a binary's rows by block
+    /// and then by out point, and the value holds the transaction index, so
+    /// the read covers the rows of the first block only: a binary a stranger
+    /// copied a thousand times costs the rows of one block. A malformed row is
+    /// an error naming it.
+    pub fn first_code_cell_of_version(
+        &self,
+        data_hash: &[u8],
+    ) -> anyhow::Result<Option<FirstCodeCell>> {
+        let mut first: Option<FirstCodeCell> = None;
+        for item in self.iterator_cf(
+            self.cf_cell_by_data_hash(),
+            rocksdb::IteratorMode::From(data_hash, rocksdb::Direction::Forward),
+        ) {
+            let (key, value) = item.map_err(|e| {
+                anyhow::anyhow!(
+                    "failed to seek cell_by_data_hash for version 0x{}: {e}",
+                    bytes_to_hex(data_hash)
+                )
+            })?;
+            if !key.starts_with(data_hash) {
+                break;
+            }
+            let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            if first
+                .as_ref()
+                .is_some_and(|first| first.block_number != block_number)
+            {
+                break;
+            }
+            let row = FirstCodeCell {
+                block_number,
+                tx_hash,
+                output_index,
+                place: CodeCellPlace::decode(&key, &value)?,
+            };
+            if first.as_ref().is_none_or(|first| {
+                (row.place.tx_index, row.output_index) < (first.place.tx_index, first.output_index)
+            }) {
+                first = Some(row);
+            }
+        }
+        Ok(first)
     }
 
     /// Find a cell (live or consumed) by data hash.
@@ -891,14 +985,23 @@ impl CkbadgerStore {
     /// List all cells (live and consumed) matching a data hash.
     ///
     /// Returns cells sorted by creation block (ascending, matching index key order).
-    /// Each result includes a `bool` indicating whether the cell is live (`true`) or consumed (`false`).
-    /// Used by the code-cells endpoint to show all deployment cells for a script.
+    /// Each result includes a `bool` indicating whether the cell is live (`true`) or consumed (`false`),
+    /// and the code cell's place and time, its row's value (lane "scripts list", round 2: the one
+    /// source of a code cell's creating transaction index and block time in the API). A row filed
+    /// at another block than its cell's creation block is refused, naming the key and both blocks.
+    /// Read by the API only, through `list_version_code_cells`: `GET /scripts/{name}` (a family's
+    /// deployments and history), `POST /scripts/lookup` (and the script identifier resolution it
+    /// shares), the capacity-history chart by code hash, and the cell page
+    /// (`GET /cells/{tx_hash}/{output_index}`) by two paths: its spend requirements
+    /// (`current_spend_requirements`) and a code cell's Type ID versions
+    /// (`code_cell_type_id_versions` → `script_type_id_history` → `script_history_for_versions`
+    /// → `versions_code_cells`); the refusals reach each of them. No sync path reads it.
     #[allow(clippy::type_complexity)]
     pub fn list_all_cells_by_data_hash(
         &self,
         data_hash: &[u8],
         cells_store: &CkbadgerStore,
-    ) -> anyhow::Result<Vec<(Vec<u8>, i16, PositionedCellInfo, bool)>> {
+    ) -> anyhow::Result<Vec<(Vec<u8>, i16, PositionedCellInfo, bool, CodeCellPlace)>> {
         let mut results = Vec::new();
 
         let iter = self.iterator_cf(
@@ -907,7 +1010,7 @@ impl CkbadgerStore {
         );
 
         for item in iter {
-            let (key, _) = item.map_err(|e| {
+            let (key, value) = item.map_err(|e| {
                 anyhow::anyhow!(
                     "failed to iterate cell index in list_all_cells_by_data_hash: {}",
                     e
@@ -916,16 +1019,33 @@ impl CkbadgerStore {
             if !key.starts_with(data_hash) {
                 break;
             }
-            if key.len() >= 74 {
-                let (tx_hash, output_index) = keys::decode_outpoint(&key[40..74]);
-                if let Some(cell) = self.get_cell(&tx_hash, output_index, cells_store)? {
-                    results.push((tx_hash, output_index, cell, true));
-                } else if let Some(cell) =
-                    self.get_consumed_cell(&tx_hash, output_index, cells_store)?
-                {
-                    results.push((tx_hash, output_index, cell, false));
-                }
+            let (block_number, tx_hash, output_index) = CellIndex::DataHash.decode_row_key(&key)?;
+            let place = CodeCellPlace::decode(&key, &value)?;
+            let (cell, live) = match self.get_cell(&tx_hash, output_index, cells_store)? {
+                Some(cell) => (cell, true),
+                None => match self.get_consumed_cell(&tx_hash, output_index, cells_store)? {
+                    Some(cell) => (cell, false),
+                    // A row whose cell has neither marker is skipped: the
+                    // state of a bulk build that has not finalized (see
+                    // `CellIndex::DataHash`). On a finished store it would
+                    // hide a deployment; S44 holds that no row is so.
+                    None => continue,
+                },
+            };
+            // The row is the one source of the creating transaction's index
+            // and the block's time, the cell of its creation block: one block
+            // (lane "scripts list", round 3, C1).
+            if cell.created_at_block != block_number {
+                anyhow::bail!(
+                    "cell_by_data_hash row is filed at block {block_number}, its cell was created \
+                     at block {}: key=0x{}, outpoint=0x{}:{}",
+                    cell.created_at_block,
+                    bytes_to_hex(&key),
+                    bytes_to_hex(&tx_hash),
+                    output_index
+                );
             }
+            results.push((tx_hash, output_index, cell, live, place));
         }
 
         Ok(results)
@@ -1963,18 +2083,86 @@ mod tests {
             .contains("failed to decode consumed cell meta"));
     }
 
+    /// Lane "scripts list", round 2: a version's first deployment is the
+    /// lowest (transaction index, output index) among the rows of its FIRST
+    /// block, where key order (by out point) disagrees with transaction
+    /// order, never a later block's row though its transaction index is
+    /// lower; and the read stops at the first block (a malformed value at the
+    /// head of the next block is never read), while a malformed value inside
+    /// the first block is still refused.
+    #[test]
+    fn first_code_cell_of_version_picks_the_lowest_transaction_of_the_first_block_only() {
+        let (_dir, store) = test_store();
+        let put = |version: &[u8; 32], block: i64, tx: u8, index: i16, value: &[u8]| {
+            store
+                .put_cf(
+                    store.cf_cell_by_data_hash(),
+                    &keys::encode_cell_index_key(version, block, &[tx; 32], index),
+                    value,
+                )
+                .unwrap();
+        };
+        let place = |tx_index: u32, timestamp_ms: u64| {
+            crate::CodeCellPlace {
+                tx_index,
+                timestamp_ms,
+            }
+            .encode()
+        };
+        let version = [0x6a; 32];
+        // block 5, in key order: 0x01:0 (transaction 3), 0x02:1 (transaction
+        // 1, output 1), 0x03:0 (transaction 1, output 0): the pick is 0x03:0
+        put(&version, 5, 0x01, 0, &place(3, 5_000));
+        put(&version, 5, 0x02, 1, &place(1, 5_000));
+        put(&version, 5, 0x03, 0, &place(1, 5_000));
+        // block 9 heads with a malformed value, then a lower transaction index
+        put(&version, 9, 0x00, 0, &[1, 2, 3]);
+        put(&version, 9, 0x04, 0, &place(0, 9_000));
+        assert_eq!(
+            store.first_code_cell_of_version(&version).unwrap(),
+            Some(crate::FirstCodeCell {
+                block_number: 5,
+                tx_hash: vec![0x03; 32],
+                output_index: 0,
+                place: crate::CodeCellPlace {
+                    tx_index: 1,
+                    timestamp_ms: 5_000,
+                },
+            })
+        );
+        // a malformed value inside the first block is refused, named
+        let other = [0x6b; 32];
+        put(&other, 5, 0x01, 0, &place(2, 5_000));
+        put(&other, 5, 0x02, 0, &[1, 2, 3]);
+        let refused = store
+            .first_code_cell_of_version(&other)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("cell_by_data_hash value of 3 bytes, expected 12"),
+            "{refused}"
+        );
+        assert_eq!(store.first_code_cell_of_version(&[0x6c; 32]).unwrap(), None);
+    }
+
     /// Finding 8: whether a data hash names code is the code-cell index's
-    /// answer; a row of the wrong width is corruption.
+    /// answer; a row of the wrong width is corruption (lane "scripts list":
+    /// the row's value is its place and time, and a value of another width
+    /// is corruption too).
     #[test]
     fn is_code_data_hash_answers_from_the_code_cell_index() {
         let (_dir, store) = test_store();
         let code = [0x5au8; 32];
         let other = [0x5bu8; 32];
+        let place = crate::CodeCellPlace {
+            tx_index: 1,
+            timestamp_ms: 1_700_000_005_000,
+        };
         store
             .put_cf(
                 store.cf_cell_by_data_hash(),
                 &keys::encode_cell_index_key(&code, 5, &[0x21; 32], 0),
-                &[],
+                &place.encode(),
             )
             .unwrap();
         assert!(store.is_code_data_hash(&code).unwrap());
@@ -1983,9 +2171,119 @@ mod tests {
         let mut bad = other.to_vec();
         bad.extend_from_slice(&[1, 2, 3]);
         store
-            .put_cf(store.cf_cell_by_data_hash(), &bad, &[])
+            .put_cf(store.cf_cell_by_data_hash(), &bad, &place.encode())
             .unwrap();
         assert!(store.is_code_data_hash(&other).is_err());
+        let empty_valued = [0x5cu8; 32];
+        store
+            .put_cf(
+                store.cf_cell_by_data_hash(),
+                &keys::encode_cell_index_key(&empty_valued, 5, &[0x22; 32], 0),
+                &[],
+            )
+            .unwrap();
+        let refused = store
+            .is_code_data_hash(&empty_valued)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("cell_by_data_hash value of 0 bytes, expected 12"),
+            "{refused}"
+        );
+    }
+
+    /// Lane "scripts list", round 3, C1: the code index row is the API's one
+    /// source of a code cell's creating transaction index and block time, and
+    /// its key holds the creating block too; the cell's stored creation block
+    /// (a deployment's `createdAtBlock`, the history creation event's block)
+    /// must be that block. A row filed at another block is refused, naming
+    /// the key and both blocks, live or consumed. It was listed with the
+    /// cell's block and the row's transaction index and time.
+    #[test]
+    fn a_code_index_row_filed_at_another_block_than_its_cells_creation_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let cell = LiveCellInfo {
+            capacity: 100_00000000,
+            lock_code_hash: [0x22; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x33; 20],
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data_size: 50,
+            udt_amount: None,
+            data_hash: None,
+        };
+        let place = crate::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        };
+        let mut batch = StoreBatch::new(&store);
+        // binary 0xa1: a live cell created at block 6, its row filed at block 5
+        batch.put_live_cell_marker_by_outpoint(&[0x01; 32], 0, 6);
+        batch
+            .put_cell_payload_by_outpoint(&[0x01; 32], 0, &cell)
+            .unwrap();
+        batch.put_cell_by_data_hash(&[0xa1; 32], 5, &[0x01; 32], 0, place);
+        // binary 0xa2: a consumed cell created at block 6, its row at block 7
+        batch
+            .put_cell_payload_by_outpoint(&[0x02; 32], 0, &cell)
+            .unwrap();
+        batch.put_consumed_cell(&[0x02; 32], 0, &cell, 6, 9, 0);
+        batch.put_cell_by_data_hash(&[0xa2; 32], 7, &[0x02; 32], 0, place);
+        batch.commit().unwrap();
+
+        for (binary, tx, filed) in [(0xa1, 0x01, 5), (0xa2, 0x02, 7)] {
+            let refused = store
+                .list_all_cells_by_data_hash(&[binary; 32], &store)
+                .unwrap_err()
+                .to_string();
+            let key = keys::encode_cell_index_key(&[binary; 32], filed, &[tx; 32], 0);
+            assert!(
+                refused.contains(&bytes_to_hex(&key))
+                    && refused.contains(&format!("block {filed}"))
+                    && refused.contains("block 6"),
+                "{refused}"
+            );
+        }
+    }
+
+    /// Lane "scripts list", round 4, 4: the deployments reader decodes each
+    /// row key through `CellIndex::DataHash.decode_row_key` (round 3, C1): a
+    /// key of any width but 74 bytes is refused, naming the key and its
+    /// width, short or long. It skipped a short key and read bytes 40..74 of
+    /// a long one.
+    #[test]
+    fn a_code_index_key_of_another_width_is_refused_by_the_deployments_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let place = crate::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        };
+        let short = [[0xa1u8; 32].as_slice(), &[0; 8], &[1, 2, 3]].concat();
+        let long = [
+            keys::encode_cell_index_key(&[0xa2; 32], 5, &[0x01; 32], 0).as_slice(),
+            &[9, 9],
+        ]
+        .concat();
+        for key in [&short, &long] {
+            store
+                .put_cf(store.cf_cell_by_data_hash(), key, &place.encode())
+                .unwrap();
+        }
+        for (binary, key) in [([0xa1u8; 32], &short), ([0xa2; 32], &long)] {
+            let refused = store
+                .list_all_cells_by_data_hash(&binary, &store)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains(&format!("{} bytes, expected 74", key.len()))
+                    && refused.contains(&bytes_to_hex(key)),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -2013,14 +2311,32 @@ mod tests {
         let mut batch = StoreBatch::new(&store);
         batch.put_live_cell_marker_by_outpoint(&tx1, 0, 5);
         batch.put_cell_payload_by_outpoint(&tx1, 0, &cell).unwrap();
-        batch.put_cell_by_data_hash(&data_hash, 5, &tx1, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            5,
+            &tx1,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         // Cell 2: consumed (created block 10, consumed block 20)
         let mut batch = StoreBatch::new(&store);
         batch.put_cell_payload_by_outpoint(&tx2, 0, &cell).unwrap();
         batch.put_consumed_cell(&tx2, 0, &cell, 10, 20, 1);
-        batch.put_cell_by_data_hash(&data_hash, 10, &tx2, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            10,
+            &tx2,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let results = store
@@ -2143,12 +2459,30 @@ mod tests {
         let cell = plain_cell(None);
         let mut batch = StoreBatch::new(&store);
         batch.put_cell(&live_tx, 0, &cell, 5);
-        batch.put_cell_by_data_hash(&data_hash, 5, &live_tx, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            5,
+            &live_tx,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch
             .put_cell_payload_by_outpoint(&consumed_tx, 0, &cell)
             .unwrap();
         batch.put_consumed_cell(&consumed_tx, 0, &cell, 10, 20, 1);
-        batch.put_cell_by_data_hash(&data_hash, 10, &consumed_tx, 0);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            10,
+            &consumed_tx,
+            0,
+            crate::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let listed = store

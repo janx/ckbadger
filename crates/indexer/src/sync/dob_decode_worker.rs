@@ -1994,7 +1994,16 @@ mod tests {
 
         let mut domain_batch = StoreBatch::new(store.as_ref());
         domain_batch.put_live_cell_marker_by_outpoint(&tx_hash, output_index, created_at_block);
-        domain_batch.put_cell_by_data_hash(&code_hash, created_at_block, &tx_hash, output_index);
+        domain_batch.put_cell_by_data_hash(
+            &code_hash,
+            created_at_block,
+            &tx_hash,
+            output_index,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         domain_batch.commit().unwrap();
 
         let server = MockServer::start().await;

@@ -63,7 +63,6 @@ pub struct ReferenceFormFamily<'m> {
 /// `observed_type_id` says the reference is an observed native Type ID.
 pub fn reference_form_family<'m>(
     store: &CkbadgerStore,
-    cells_store: &CkbadgerStore,
     membership: &'m ScriptFamilyMembershipIndex,
     is_allowed_version: &dyn Fn(&[u8]) -> bool,
     observed_type_id: bool,
@@ -72,7 +71,6 @@ pub fn reference_form_family<'m>(
 ) -> anyhow::Result<ReferenceFormFamily<'m>> {
     let code = reference_form_member_version_with_lineage(
         store,
-        cells_store,
         hash_type,
         reference_hash,
         is_allowed_version,
@@ -181,13 +179,11 @@ impl ScriptRegistry {
     pub fn family<'r>(
         &'r self,
         store: &CkbadgerStore,
-        cells_store: &CkbadgerStore,
         reference_hash: &[u8],
         hash_type: u8,
     ) -> anyhow::Result<ReferenceFormFamily<'r>> {
         reference_form_family(
             store,
-            cells_store,
             &self.membership,
             &|hash| self.is_family_version(hash),
             self.is_observed_type_id(reference_hash),
@@ -201,7 +197,6 @@ impl ScriptRegistry {
     pub fn name(
         &self,
         store: &CkbadgerStore,
-        cells_store: &CkbadgerStore,
         code_hash: &[u8],
         hash_type: u8,
     ) -> anyhow::Result<Option<ScriptName>> {
@@ -212,7 +207,7 @@ impl ScriptRegistry {
             )
         })?;
         let pseudo = self.pseudo.get(&(code_hash.to_vec(), hash_type));
-        let form = self.family(store, cells_store, code_hash, hash_type)?;
+        let form = self.family(store, code_hash, hash_type)?;
         match (pseudo, form.family_id) {
             // Label import writes a label row for a pseudo deployment only,
             // and a pseudo deployment has no code: a pair that is both is a
@@ -271,16 +266,14 @@ impl ScriptRegistry {
 /// name, each pair named once ([`ScriptRegistry::name`]).
 pub struct ScriptNamer<'a> {
     store: &'a CkbadgerStore,
-    cells_store: &'a CkbadgerStore,
     registry: Option<ScriptRegistry>,
     names: HashMap<(Vec<u8>, u8), Option<ScriptName>>,
 }
 
 impl<'a> ScriptNamer<'a> {
-    pub fn new(store: &'a CkbadgerStore, cells_store: &'a CkbadgerStore) -> Self {
+    pub fn new(store: &'a CkbadgerStore) -> Self {
         Self {
             store,
-            cells_store,
             registry: None,
             names: HashMap::new(),
         }
@@ -299,7 +292,7 @@ impl<'a> ScriptNamer<'a> {
             .registry
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the script registry was not loaded"))?;
-        let name = registry.name(self.store, self.cells_store, code_hash, hash_type)?;
+        let name = registry.name(self.store, code_hash, hash_type)?;
         self.names.insert(key, name.clone());
         Ok(name)
     }
@@ -381,7 +374,7 @@ mod tests {
         let type_id = [0x9b; 32];
         let binary = [0x70; 32];
         let (_dir, store) = seeded(type_id, binary);
-        let mut names = ScriptNamer::new(&store, &store);
+        let mut names = ScriptNamer::new(&store);
         let named = |name: &str, by: Option<&'static str>| ScriptName {
             name: name.to_string(),
             by,
@@ -425,7 +418,7 @@ mod tests {
     #[test]
     fn a_named_pair_is_not_read_again() {
         let (_dir, store) = seeded([0x9b; 32], [0x70; 32]);
-        let mut names = ScriptNamer::new(&store, &store);
+        let mut names = ScriptNamer::new(&store);
         names.name(&[0x9b; 32], 1).unwrap();
         store.reset_read_call_counters();
         names.name(&[0x9b; 32], 1).unwrap();
@@ -448,7 +441,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let error = ScriptNamer::new(&store, &store)
+        let error = ScriptNamer::new(&store)
             .name(&[0x9b; 32], 1)
             .unwrap_err()
             .to_string();

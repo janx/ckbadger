@@ -123,6 +123,13 @@ impl ProgressReporter {
         }
     }
 
+    /// The real total, once a check knows it (a sample drawn after a walk).
+    pub fn set_length(&self, n: u64) {
+        if let Some(ref bar) = self.bar {
+            bar.set_length(n);
+        }
+    }
+
     pub fn set_message(&self, msg: &str) {
         if let Some(ref bar) = self.bar {
             bar.set_message(msg.to_string());
@@ -830,6 +837,7 @@ mod status_model_tests {
             "participant_sent_matches_input_locks",
             "activity_recognized_types_match_cells",
             "live_code_cells_index_matches_chain",
+            "code_index_values_match_chain",
             "global_activity_bucket_index_consistency",
             "address_cellbase_count_consistency",
             "token_live_cells_consistency",

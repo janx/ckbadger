@@ -653,7 +653,7 @@ async fn get_token(
                     .expect("validated owner hash width");
                 let owner = super::assets::owner_lock(
                     &state.store,
-                    &mut crate::utils::ScriptNamer::new(&state.store, &state.append_only_store),
+                    &mut crate::utils::ScriptNamer::new(&state.store),
                     &lock,
                     &state.ckb_network,
                 )?;
@@ -741,7 +741,7 @@ async fn get_token_holders(
 
     // Only the rendered rows: the `limit + 1`-th row existed solely to detect
     // `has_more` and was truncated away above.
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let holders: Vec<TokenHolderResponse> = page
         .into_iter()
         .map(|(lock_script_hash, balance)| {

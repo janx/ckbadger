@@ -38,6 +38,7 @@ mod background_task_ops;
 mod block_ops;
 mod cell_ops;
 mod cluster_ops;
+pub mod code_cells;
 mod dao_ops;
 pub mod derive_ops;
 mod dotbit_ops;
@@ -79,6 +80,10 @@ pub use block_overlay::{
     BlockOverlay, JournalStats, JournalValue, SharedBlockOverlay,
 };
 pub use cell_ops::{DataHashIndexPage, DataHashIndexRow};
+pub use code_cells::{
+    CodeCellLock, CodeCellPlace, CodeIndexRow, FirstCodeCell, LiveCodeCellRow, LiveCodeCellValue,
+    CODE_CELL_PLACE_SIZE, LIVE_CODE_CELL_VALUE_FIXED_SIZE,
+};
 pub use dao_ops::{dao_compensation_for_entry_at, dao_frozen_request_compensation};
 pub use global_bucket::{classify_global_bucket, ClassifiedTxActions, GlobalBucket};
 #[cfg(any(test, feature = "test-store"))]

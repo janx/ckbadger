@@ -165,7 +165,7 @@ pub(crate) fn canonical_versions_at(
             format!("consumed_cells row of {}", consumed[i].0)
         })?
         .into_iter();
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let mut versions = Vec::with_capacity(outpoints.len());
     for ((tx_hash, index), (context, marker)) in outpoints.iter().zip(markers) {
         let consumer = match &marker {

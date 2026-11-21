@@ -475,7 +475,7 @@ fn gallery_read(
         .store
         .get_block_headers_batch(&mint_blocks)
         .map_err(|e| ApiError::internal(format!("gallery minting headers: {e:#}")))?;
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let mut data = Vec::new();
     for (item_id, entry, traits) in selected {
         let mint_header = headers.get(&entry.created_at_block).ok_or_else(|| {

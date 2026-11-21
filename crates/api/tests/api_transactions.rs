@@ -4387,7 +4387,16 @@ fn seed_code_cell_family(store: &Arc<CkbadgerStore>) -> [Vec<u8>; 3] {
             },
             block,
         );
-        batch.put_cell_by_data_hash(hash, block, &tx, 0);
+        batch.put_cell_by_data_hash(
+            hash,
+            block,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.put_tx_hash_map(&tx, block, 0);
         batch.put_tx_index(
             block,

@@ -687,7 +687,7 @@ fn build_supply_events(
     cursor: Option<(i64, i32)>,
 ) -> anyhow::Result<CursorPaginatedResponse<SupplyEvent>> {
     let store = &state.store;
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let days = TokenDays::load(store, hash)?;
     let total = days.days.iter().try_fold(0u64, |sum, (_, delta, ..)| {
         sum.checked_add(delta.mint_count)

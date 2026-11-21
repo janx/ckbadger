@@ -1216,12 +1216,7 @@ async fn get_most_utilized_scripts_chart(
         .map_err(|e| ApiError::internal(e.to_string()))?
     {
         let name = registry
-            .name(
-                &state.store,
-                &state.append_only_store,
-                &reference_hash,
-                hash_type,
-            )
+            .name(&state.store, &reference_hash, hash_type)
             .map_err(|e| ApiError::internal(format!("{e:#}")))?;
 
         // Aggregation keys are identities, never display names: a family bucket
@@ -4960,7 +4955,7 @@ async fn get_daily_activity_stats(
     };
 
     // Each script by its pair, named once per pair across the selected days.
-    let mut namer = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut namer = crate::utils::ScriptNamer::new(&state.store);
 
     let result: Vec<DailyActivityStatsResponse> = selected
         .into_iter()
@@ -5028,7 +5023,7 @@ async fn get_activity_summary_24h(
     // by the pair (code hash, then hash type: `script_count_entries`), so the
     // five named and the rest are one partition.
     let script_counts = script_count_entries(
-        &mut crate::utils::ScriptNamer::new(&state.store, &state.append_only_store),
+        &mut crate::utils::ScriptNamer::new(&state.store),
         &agg.script_counts,
     )?;
     let script_calls = script_counts.iter().map(|e| u64::from(e.count)).sum();

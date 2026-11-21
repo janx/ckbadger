@@ -44,8 +44,12 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// The store layout the rows below are pinned at. A row-format change re-pins
 /// a row here and raises `ckbadger_store::STORE_LAYOUT` in the same commit
 /// (a store re-synced by the old format must be refused): change both
-/// together (resync fix round, tests report NOTE-7).
-const EXPECTED_STORE_LAYOUT: u32 = 8;
+/// together (resync fix round, tests report NOTE-7). Layout 9 (lane "scripts
+/// list") changes the values of `cell_by_data_hash` and
+/// `live_code_cells_by_type`, neither pinned here (their bytes are pinned by
+/// the codecs' own tests, `ckbadger_store::code_cells`, and the bulk / live
+/// parity tests); the rows below are unchanged.
+const EXPECTED_STORE_LAYOUT: u32 = 9;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

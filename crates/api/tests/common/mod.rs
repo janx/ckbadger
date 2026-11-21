@@ -66,6 +66,57 @@ pub async fn mount_consensus_rpc(server: &MockServer, result: serde_json::Value)
         .await;
 }
 
+/// A `live_code_cells_by_type` value for a code cell under a type script that
+/// is not Type ID, held by a secp256k1 one-key lock (args 0x01 x 20).
+pub fn generic_code_cell_row(binary: &[u8]) -> ckbadger_store::LiveCodeCellValue {
+    ckbadger_store::LiveCodeCellValue {
+        binary: binary.try_into().expect("a fixture binary is 32 bytes"),
+        native_type_id: false,
+        lock: ckbadger_store::CodeCellLock {
+            code_hash: [
+                0x9b, 0xd7, 0xe0, 0x6f, 0x3e, 0xcf, 0x4b, 0xe0, 0xf2, 0xfc, 0xd2, 0x18, 0x8b, 0x23,
+                0xf1, 0xb9, 0xfc, 0xc8, 0x8e, 0x5d, 0x4b, 0x65, 0xa8, 0x63, 0x7b, 0x17, 0x72, 0x3b,
+                0xbd, 0xa3, 0xcc, 0xe8,
+            ],
+            hash_type: 1,
+            args: vec![0x01; 20],
+        },
+    }
+}
+
+/// A `live_code_cells_by_type` value as the indexer writes it for a live code
+/// cell: its binary, whether its type script is Type ID, its lock.
+pub fn code_cell_row(
+    binary: &[u8],
+    native_type_id: bool,
+    lock_code_hash: &[u8],
+    lock_hash_type: u8,
+    lock_args: &[u8],
+) -> ckbadger_store::LiveCodeCellValue {
+    ckbadger_store::LiveCodeCellValue {
+        binary: binary.try_into().expect("a fixture binary is 32 bytes"),
+        native_type_id,
+        lock: ckbadger_store::CodeCellLock {
+            code_hash: lock_code_hash
+                .try_into()
+                .expect("a fixture lock code hash is 32 bytes"),
+            hash_type: lock_hash_type,
+            args: lock_args.to_vec(),
+        },
+    }
+}
+
+/// A code cell's `cell_by_data_hash` value as the indexer writes it: the
+/// creating transaction's index in its block and the block's timestamp.
+pub fn code_cell_place(tx_index: u32, timestamp_ms: i64) -> ckbadger_store::CodeCellPlace {
+    ckbadger_store::CodeCellPlace {
+        tx_index,
+        timestamp_ms: timestamp_ms
+            .try_into()
+            .expect("a fixture time is not negative"),
+    }
+}
+
 pub fn test_store() -> Arc<CkbadgerStore> {
     Arc::new(CkbadgerStore::open_test_unified_temp().unwrap())
 }

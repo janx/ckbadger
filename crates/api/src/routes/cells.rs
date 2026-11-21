@@ -2483,17 +2483,12 @@ fn current_spend_requirements(
             let (resolution, hashes) = if built_in_type_id {
                 ("builtin", Vec::new())
             } else {
-                let resolved = resolve_script_form_by_hash(
-                    &state.store,
-                    &state.append_only_store,
-                    hash_type as u8,
-                    hash,
-                )
-                .map_err(|error| {
-                    ApiError::internal(format!(
-                        "cell {outpoint} current {kind} reference resolution: {error:#}"
-                    ))
-                })?;
+                let resolved = resolve_script_form_by_hash(&state.store, hash_type as u8, hash)
+                    .map_err(|error| {
+                        ApiError::internal(format!(
+                            "cell {outpoint} current {kind} reference resolution: {error:#}"
+                        ))
+                    })?;
                 match resolved {
                     CurrentScriptVersionResolution::NotFound => ("not_found", Vec::new()),
                     CurrentScriptVersionResolution::Resolved(version) => {
@@ -2543,7 +2538,7 @@ fn eligible_reference_cells(
 ) -> (Vec<CellSpendCandidate>, Vec<CellSpendCandidate>) {
     let mut live = Vec::new();
     let mut historical = Vec::new();
-    for (tx_hash, output_index, cell, is_live) in entries {
+    for (tx_hash, output_index, cell, is_live, _) in entries {
         if hash_type == 1
             && !cell
                 .type_script_hash()
@@ -3019,7 +3014,7 @@ async fn list_live_cells(
     };
 
     let virtual_occupied = state.genesis_baseline()?.virtual_occupied;
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let cells: Vec<CellResponse> = raw_cells
         .iter()
         .map(|(tx_hash, output_index, info)| {
@@ -3400,7 +3395,7 @@ async fn list_cells_by_script(
     };
 
     let virtual_occupied = state.genesis_baseline()?.virtual_occupied;
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     let cells: Vec<CellResponse> = rows
         .iter()
         .map(|(phase, tx_hash, output_index, info)| {
@@ -3538,12 +3533,10 @@ async fn get_address(
         // (`utils::ScriptNamer`): a lock on a registered code hash by another
         // hash type runs that code only where its data hash is the binary's.
         let store = state.store.clone();
-        let cells_store = state.append_only_store.clone();
         let code_hash_c = entry.code_hash.clone();
         let hash_type_c = entry.hash_type;
         let script_info = tokio::task::spawn_blocking(move || {
-            crate::utils::ScriptNamer::new(&store, &cells_store)
-                .name_stored(&code_hash_c, hash_type_c)
+            crate::utils::ScriptNamer::new(&store).name_stored(&code_hash_c, hash_type_c)
         })
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?
@@ -3684,12 +3677,7 @@ fn lookup_code_cell_scripts(
             continue;
         }
         let name = registry
-            .name(
-                &state.store,
-                &state.append_only_store,
-                reference_hash,
-                hash_type,
-            )
+            .name(&state.store, reference_hash, hash_type)
             .map_err(|e| ApiError::internal(format!("{}: {e:#}", context())))?;
         let hash_type_label = hash_type_to_str(i16::from(hash_type))
             .ok_or_else(|| ApiError::internal(format!("{}: not a CKB hash type", context())))?;
@@ -5231,10 +5219,14 @@ mod tests {
             .type_script_hash()
             .unwrap()
             .to_vec();
+        let place = ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        };
         let entries = vec![
-            (vec![1; 32], 0, typed(other_args), true),
-            (vec![2; 32], 0, typed(wanted_args.clone()), false),
-            (vec![3; 32], 0, typed(wanted_args), true),
+            (vec![1; 32], 0, typed(other_args), true, place),
+            (vec![2; 32], 0, typed(wanted_args.clone()), false, place),
+            (vec![3; 32], 0, typed(wanted_args), true, place),
         ];
         let (live, historical) = eligible_reference_cells(1, &wanted, &version, entries);
         assert_eq!(live.len(), 1);

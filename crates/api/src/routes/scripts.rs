@@ -22,8 +22,7 @@ use crate::response::{
     ScriptVersionDeploymentResponse, ScriptVersionDetailResponse,
 };
 use crate::utils::script_resolution::{
-    has_observed_type_id_lineage, observed_type_id_references_from_versions,
-    reference_form_member_version_with_lineage, resolve_dep_cells_for_transaction,
+    observed_type_id_references_from_versions, resolve_dep_cells_for_transaction,
     resolve_live_type_reference,
 };
 use crate::utils::{
@@ -255,16 +254,15 @@ const MULTISIG_DATA1_HASH: &str =
 
 fn custody_without_witness(
     class: &str,
-    cell: Option<&ckbadger_store::types::LiveCellInfo>,
+    lock: Option<&ckbadger_store::CodeCellLock>,
 ) -> ScriptCustodyResponse {
     ScriptCustodyResponse {
         class: class.to_string(),
-        lock_code_hash: cell.map(|c| format!("0x{}", hex::encode(c.lock_code_hash))),
-        lock_hash_type: cell
-            .and_then(|c| u8::try_from(c.lock_hash_type).ok())
-            .and_then(hash_type_to_string)
+        lock_code_hash: lock.map(|lock| format!("0x{}", hex::encode(lock.code_hash))),
+        lock_hash_type: lock
+            .and_then(|lock| hash_type_to_string(lock.hash_type))
             .map(str::to_string),
-        lock_args: cell.map(|c| format!("0x{}", hex::encode(&c.lock_args))),
+        lock_args: lock.map(|lock| format!("0x{}", hex::encode(&lock.args))),
         threshold: None,
         key_count: None,
         require_first_n: None,
@@ -281,50 +279,58 @@ fn custody_without_witness(
     }
 }
 
+/// THE custody class of a code cell, from its lock alone (lane "scripts
+/// list": the lock is in the cell's `live_code_cells_by_type` row, and a
+/// deployment row's cell gives the same lock).
 fn classify_code_cell_lock(
-    cell: &ckbadger_store::types::LiveCellInfo,
+    lock: &ckbadger_store::CodeCellLock,
 ) -> Result<ScriptCustodyResponse, ApiRouteError> {
-    let kind = match (cell.lock_code_hash.as_slice(), cell.lock_hash_type) {
+    let kind = match (lock.code_hash.as_slice(), lock.hash_type) {
         (hash, 0) if hash == [0u8; 32] => "unspendable",
         // D6: secp256k1 over 20 zero bytes names no key anyone holds (the
         // multisig v2 Type ID code cell's lock), so the cell can never be
         // spent and its code is effectively immutable.
         (hash, 1)
             if hex::encode(hash) == SECP_TYPE_HASH
-                && cell.lock_args.len() == 20
-                && cell.lock_args.iter().all(|byte| *byte == 0) =>
+                && lock.args.len() == 20
+                && lock.args.iter().all(|byte| *byte == 0) =>
         {
             "unspendable"
         }
-        (hash, 1) if hex::encode(hash) == SECP_TYPE_HASH && cell.lock_args.len() == 20 => "one_key",
+        (hash, 1) if hex::encode(hash) == SECP_TYPE_HASH && lock.args.len() == 20 => "one_key",
         (hash, 1)
             if MULTISIG_TYPE_HASHES.contains(&hex::encode(hash).as_str())
-                && matches!(cell.lock_args.len(), 20 | 28) =>
+                && matches!(lock.args.len(), 20 | 28) =>
         {
             "multisig"
         }
         (hash, 2)
-            if hex::encode(hash) == MULTISIG_DATA1_HASH
-                && matches!(cell.lock_args.len(), 20 | 28) =>
+            if hex::encode(hash) == MULTISIG_DATA1_HASH && matches!(lock.args.len(), 20 | 28) =>
         {
             "multisig"
         }
         _ => "unsupported",
     };
-    if hash_type_to_string(u8::try_from(cell.lock_hash_type).map_err(|_| {
-        ApiError::internal(format!(
-            "invalid code-cell lock hash type {}",
-            cell.lock_hash_type
-        ))
-    })?)
-    .is_none()
-    {
+    if hash_type_to_string(lock.hash_type).is_none() {
         return Err(ApiError::internal(format!(
             "invalid code-cell lock hash type {}",
-            cell.lock_hash_type
+            lock.hash_type
         )));
     }
-    Ok(custody_without_witness(kind, Some(cell)))
+    Ok(custody_without_witness(kind, Some(lock)))
+}
+
+/// The lock of a code cell read whole (a deployment row's): custody's one
+/// input, as a live code cell's row holds it.
+fn code_cell_lock(
+    cell: &ckbadger_store::types::LiveCellInfo,
+) -> Result<ckbadger_store::CodeCellLock, ApiRouteError> {
+    ckbadger_store::CodeCellLock::new(
+        cell.lock_code_hash,
+        cell.lock_hash_type,
+        cell.lock_args.clone(),
+    )
+    .map_err(|e| ApiError::internal(format!("code cell lock: {e}")))
 }
 
 /// A lock cannot have supplied a signing witness if none of its cells has ever
@@ -332,28 +338,26 @@ fn classify_code_cell_lock(
 /// hash, including non-code cells; a missing row is insufficient evidence.
 fn mark_never_signed_if_proven(
     state: &AppState,
-    cell: &ckbadger_store::types::LiveCellInfo,
+    lock: &ckbadger_store::CodeCellLock,
     custody: &mut ScriptCustodyResponse,
 ) -> Result<(), ApiRouteError> {
     if custody.class != "multisig" {
         return Ok(());
     }
-    let balance = state
-        .store
-        .get_addr_balance(&cell.lock_script_hash())
-        .map_err(|e| {
-            ApiError::internal(format!(
-                "custodian address balance 0x{}: {e}",
-                hex::encode(cell.lock_script_hash())
-            ))
-        })?;
+    let lock_hash = lock.script_hash();
+    let balance = state.store.get_addr_balance(&lock_hash).map_err(|e| {
+        ApiError::internal(format!(
+            "custodian address balance 0x{}: {e}",
+            hex::encode(lock_hash)
+        ))
+    })?;
     if let Some(balance) = balance {
         if balance.total_cells_count < i64::from(balance.live_cells_count)
             || balance.live_cells_count < 0
         {
             return Err(ApiError::internal(format!(
                 "invalid custodian cell counts at lock 0x{}: total={} live={}",
-                hex::encode(cell.lock_script_hash()),
+                hex::encode(lock_hash),
                 balance.total_cells_count,
                 balance.live_cells_count
             )));
@@ -574,83 +578,44 @@ fn attach_multisig_witness(
     Ok(())
 }
 
+/// How much of a reference's custody a caller shows: its class (the class
+/// totals of the list and of a family page), or the class with the evidence
+/// a custody row carries beyond it (a multisig owner that never signed), read
+/// where the full custody is shown (lane "scripts list").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CustodyEvidence {
+    ClassOnly,
+    Full,
+}
+
+/// A reference's custody: from its form (resolved once, with the member) and
+/// its live code cells' rows (binary, Type ID flag, lock), one prefix seek
+/// and no cell read (lane "scripts list"); the class by the one rule,
+/// [`classify_code_cell_lock`], fed from each row's lock.
 fn reference_custody(
     state: &AppState,
-    reference_hash: &[u8],
-    hash_type: u8,
-    observed_type_id: Option<bool>,
+    member: &FamilyMemberForm,
+    observed_type_id: bool,
+    evidence: CustodyEvidence,
 ) -> Result<ScriptCustodyResponse, ApiRouteError> {
-    match hash_type {
+    let reference_hash = member.reference_hash.as_slice();
+    match member.hash_type {
         0 | 2 | 4 => Ok(custody_without_witness("fixed", None)),
         1 => {
-            let observed_type_id = match observed_type_id {
-                Some(observed) => observed,
-                None => has_observed_type_id_lineage(&state.store, reference_hash)
-                    .map_err(|e| ApiError::internal(e.to_string()))?,
-            };
-            let current = reference_form_member_version_with_lineage(
-                &state.store,
-                &state.append_only_store,
-                hash_type,
-                reference_hash,
-                &|_| true,
-                Some(observed_type_id),
-            )
-            .map_err(|e| {
+            let live = resolve_live_type_reference(&state.store, reference_hash).map_err(|e| {
                 ApiError::internal(format!(
-                    "current code binding for type reference 0x{}: {e}",
+                    "code cells for type reference 0x{}: {e}",
                     hex::encode(reference_hash)
                 ))
-            })?
-            .current()
-            .map(<[u8]>::to_vec);
-            // The reference's live code cells (or its one live Type ID cell),
-            // read bounded: never the type's whole live set (resync fix round
-            // S3, the read `resolve_live_type_reference` makes).
-            let live =
-                resolve_live_type_reference(&state.store, &state.append_only_store, reference_hash)
-                    .map_err(|e| {
-                        ApiError::internal(format!(
-                            "code cells for type reference 0x{}: {e}",
-                            hex::encode(reference_hash)
-                        ))
-                    })?;
-            let mut cells = Vec::with_capacity(live.matches.len());
-            for candidate in &live.matches {
-                let cell = state
-                    .store
-                    .get_cell(
-                        &candidate.tx_hash,
-                        candidate.output_index,
-                        &state.append_only_store,
-                    )
-                    .map_err(|e| ApiError::internal(e.to_string()))?
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "indexed live code cell 0x{}:{} of type reference 0x{} is not live",
-                            hex::encode(&candidate.tx_hash),
-                            candidate.output_index,
-                            hex::encode(reference_hash)
-                        ))
-                    })?;
-                cells.push((candidate.tx_hash.clone(), candidate.output_index, cell));
-            }
-            // A cell whose type script is the consensus Type ID script: the
-            // one rule, `keys::is_type_id_script`.
-            let is_type_id_cell = |cell: &ckbadger_store::PositionedCellInfo| {
-                cell.type_code_hash.zip(cell.type_hash_type).is_some_and(
-                    |(code_hash, hash_type)| {
-                        ckbadger_store::keys::is_type_id_script(&code_hash, hash_type)
-                    },
-                )
-            };
-            let Some(current) = current else {
-                if cells.iter().any(|(_, _, cell)| is_type_id_cell(cell)) {
+            })?;
+            let Some(current) = member.current_version_hash.as_deref() else {
+                if live.native_type_id {
                     return Ok(custody_without_witness("retired", None));
                 }
-                let unique: HashSet<[u8; 32]> = cells
+                let unique: HashSet<&[u8]> = live
+                    .matches
                     .iter()
-                    .filter_map(|(_, _, cell)| cell.data_hash)
+                    .map(|candidate| candidate.version_hash.as_slice())
                     .collect();
                 return Ok(custody_without_witness(
                     if unique.len() > 1 {
@@ -661,76 +626,60 @@ fn reference_custody(
                     None,
                 ));
             };
-            if cells.is_empty() {
+            if live.matches.is_empty() {
                 if observed_type_id {
-                    return Err(ApiError::internal(format!("persisted native Type ID binding 0x{} for reference 0x{} has no live code cell", hex::encode(&current), hex::encode(reference_hash))));
+                    return Err(ApiError::internal(format!("persisted native Type ID binding 0x{} for reference 0x{} has no live code cell", hex::encode(current), hex::encode(reference_hash))));
                 }
                 return Ok(custody_without_witness("retired", None));
             }
-            let mut version = None;
-            let mut owners: BTreeMap<(Vec<u8>, i16, Vec<u8>), (String, Vec<String>, bool)> =
+            let mut version: Option<&[u8]> = None;
+            let mut owners: BTreeMap<&ckbadger_store::CodeCellLock, (String, Vec<String>, bool)> =
                 BTreeMap::new();
-            for (tx_hash, output_index, cell) in cells {
-                let data_hash = cell.data_hash.as_ref().ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "live code cell 0x{}:{} for type reference 0x{} lacks data hash",
-                        hex::encode(&tx_hash),
-                        output_index,
-                        hex::encode(reference_hash)
-                    ))
-                })?;
-                if is_type_id_cell(&cell) && current != *data_hash {
+            for candidate in &live.matches {
+                if live.native_type_id && current != candidate.version_hash.as_slice() {
                     return Err(ApiError::internal(format!(
                         "persisted binding 0x{} for type reference 0x{} conflicts with live native Type ID code 0x{} at 0x{}:{}",
-                        hex::encode(&current), hex::encode(reference_hash),
-                        hex::encode(data_hash), hex::encode(&tx_hash), output_index
+                        hex::encode(current), hex::encode(reference_hash),
+                        hex::encode(&candidate.version_hash), hex::encode(&candidate.tx_hash), candidate.output_index
                     )));
                 }
-                if version
-                    .as_ref()
-                    .is_some_and(|previous| previous != data_hash)
-                {
+                if version.is_some_and(|previous| previous != candidate.version_hash.as_slice()) {
                     return Ok(custody_without_witness("ambiguous", None));
                 }
-                version = Some(*data_hash);
-                let mut custody = classify_code_cell_lock(&cell.cell)?;
-                mark_never_signed_if_proven(state, &cell.cell, &mut custody)?;
-                let key = (
-                    cell.lock_code_hash.to_vec(),
-                    cell.lock_hash_type,
-                    cell.lock_args.clone(),
-                );
-                let entry = owners.entry(key).or_insert_with(|| {
+                version = Some(candidate.version_hash.as_slice());
+                let mut custody = classify_code_cell_lock(&candidate.lock)?;
+                if evidence == CustodyEvidence::Full {
+                    mark_never_signed_if_proven(state, &candidate.lock, &mut custody)?;
+                }
+                let entry = owners.entry(&candidate.lock).or_insert_with(|| {
                     (
                         custody.class,
                         Vec::new(),
                         custody.witness_state == "never_signed",
                     )
                 });
-                entry
-                    .1
-                    .push(format!("0x{}:{}", hex::encode(&tx_hash), output_index));
+                entry.1.push(format!(
+                    "0x{}:{}",
+                    hex::encode(&candidate.tx_hash),
+                    candidate.output_index
+                ));
             }
             let mut owner_rows = Vec::with_capacity(owners.len());
             let single_owner_never_signed =
                 owners.len() == 1 && owners.values().next().is_some_and(|(_, _, never)| *never);
-            for ((code_hash, hash_type, args), (class, code_cells, _)) in owners {
+            for (lock, (class, code_cells, _)) in owners {
                 owner_rows.push(ScriptCustodyOwnerResponse {
-                    lock_code_hash: format!("0x{}", hex::encode(code_hash)),
-                    lock_hash_type: hash_type_to_string(u8::try_from(hash_type).map_err(|_| {
-                        ApiError::internal(format!(
-                            "invalid lock hash type {hash_type} for reference 0x{}",
-                            hex::encode(reference_hash)
-                        ))
-                    })?)
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "invalid lock hash type {hash_type} for reference 0x{}",
-                            hex::encode(reference_hash)
-                        ))
-                    })?
-                    .to_string(),
-                    lock_args: format!("0x{}", hex::encode(args)),
+                    lock_code_hash: format!("0x{}", hex::encode(lock.code_hash)),
+                    lock_hash_type: hash_type_to_string(lock.hash_type)
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "invalid lock hash type {} for reference 0x{}",
+                                lock.hash_type,
+                                hex::encode(reference_hash)
+                            ))
+                        })?
+                        .to_string(),
+                    lock_args: format!("0x{}", hex::encode(&lock.args)),
                     class,
                     code_cells,
                 });
@@ -754,7 +703,8 @@ fn reference_custody(
             Ok(custody)
         }
         _ => Err(ApiError::internal(format!(
-            "unknown script reference hash type {hash_type}: 0x{}",
+            "unknown script reference hash type {}: 0x{}",
+            member.hash_type,
             hex::encode(reference_hash)
         ))),
     }
@@ -821,7 +771,7 @@ fn resolve_script_identifier(
     state: &AppState,
     hash_bytes: &[u8],
 ) -> Result<ScriptIdentifierResolution, ApiRouteError> {
-    let resolution = resolve_script_by_hash(&state.store, &state.append_only_store, hash_bytes)
+    let resolution = resolve_script_by_hash(&state.store, hash_bytes)
         .map_err(|e| ApiError::internal(e.to_string()))?;
     finish_script_identifier_resolution(state, resolution)
 }
@@ -834,13 +784,8 @@ fn resolve_script_identifier_for_form(
     hash_bytes: &[u8],
     hash_type: u8,
 ) -> Result<ScriptIdentifierResolution, ApiRouteError> {
-    let resolution = resolve_script_form_by_hash(
-        &state.store,
-        &state.append_only_store,
-        hash_type,
-        hash_bytes,
-    )
-    .map_err(|e| ApiError::internal(e.to_string()))?;
+    let resolution = resolve_script_form_by_hash(&state.store, hash_type, hash_bytes)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     finish_script_identifier_resolution(state, resolution)
 }
 
@@ -1129,17 +1074,15 @@ fn script_family_to_response(
 }
 
 /// A family's earliest code cell over all its versions: each version's first
-/// code cell from [`first_code_cell_deployment`] (the `/hardforks` marker's one
-/// path), earliest by block, transaction index and output index.
+/// code cell from [`first_code_cell_deployment`] (the code index alone),
+/// earliest by block, transaction index and output index.
 fn family_first_deployment(
     state: &AppState,
     versions: &[&(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
 ) -> anyhow::Result<Option<ScriptFirstDeploymentResponse>> {
-    let mut first: Option<(FirstCodeCellDeployment, Vec<u8>)> = None;
+    let mut first: Option<(FirstCodeCellDeployment, &[u8])> = None;
     for (version_hash, _) in versions {
-        let code_cells =
-            list_version_code_cells(&state.store, &state.append_only_store, version_hash)?;
-        let Some(deployment) = first_code_cell_deployment(state, version_hash, &code_cells)? else {
+        let Some(deployment) = first_code_cell_deployment(state, version_hash)? else {
             continue;
         };
         let key = |d: &FirstCodeCellDeployment| (d.block_number, d.tx_index, d.output_index);
@@ -1147,7 +1090,7 @@ fn family_first_deployment(
             .as_ref()
             .is_none_or(|(best, _)| key(&deployment) < key(best))
         {
-            first = Some((deployment, version_hash.clone()));
+            first = Some((deployment, version_hash.as_slice()));
         }
     }
     Ok(
@@ -1244,9 +1187,9 @@ fn reference_info_to_response(
             .map(|hash| format!("0x{}", hex::encode(hash))),
         custody: reference_custody(
             state,
-            &member.reference_hash,
-            member.hash_type,
-            Some(observed_type_ids.contains(&member.reference_hash)),
+            member,
+            observed_type_ids.contains(&member.reference_hash),
+            CustodyEvidence::Full,
         )?,
     })
 }
@@ -1266,11 +1209,12 @@ fn class_totals_for_members(
                 member.hash_type
             )));
         }
+        // The class alone: a class total needs no evidence beyond it.
         let custody = reference_custody(
             state,
-            &member.reference_hash,
-            member.hash_type,
-            Some(observed_type_ids.contains(&member.reference_hash)),
+            member,
+            observed_type_ids.contains(&member.reference_hash),
+            CustodyEvidence::ClassOnly,
         )?;
         let entry = totals.entry(custody.class).or_default();
         entry.0 = entry
@@ -1419,20 +1363,23 @@ fn checked_version_totals(
     ))
 }
 
-fn code_cell_timestamp(
+/// The time of the block that consumed a code cell of `version_hash` (the
+/// history's consumption event; a creation's time is its code index row's).
+fn consumption_timestamp(
     state: &AppState,
     version_hash: &[u8],
-    created_at_block: i64,
+    consumed_at_block: i64,
 ) -> Result<i64, ApiRouteError> {
     let header = state
         .store
-        .get_block_header(created_at_block)
+        .get_block_header(consumed_at_block)
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| {
             ApiError::internal(format!(
-                "missing block header while building script family detail: version_hash=0x{}, created_at_block={}",
+                "missing block header of a code cell's consuming block while building script \
+                 history: version_hash=0x{}, consumed_at_block={}",
                 hex::encode(version_hash),
-                created_at_block
+                consumed_at_block
             ))
         })?;
 
@@ -1445,85 +1392,45 @@ pub(crate) struct FirstCodeCellDeployment {
     pub output_index: i16,
     pub block_number: i64,
     pub timestamp_ms: i64,
-    pub epoch_number: i64,
 }
 
+/// THE first deployment of a version (the list, the family page, the
+/// `/hardforks` marker): its earliest code cell by block, transaction index
+/// and output index, from the code index alone (lane "scripts list": no
+/// payload, no transaction lookup, no header). That the row's cell carries
+/// the version and that its transaction index lies inside its block are
+/// held against the chain by verify (`code_index_values_match_chain`).
 pub(crate) fn first_code_cell_deployment(
     state: &AppState,
     version_hash: &[u8],
-    code_cells: &[VersionCodeCell],
 ) -> anyhow::Result<Option<FirstCodeCellDeployment>> {
-    let mut ordered = Vec::with_capacity(code_cells.len());
-    for (tx_hash, output_index, cell, _) in code_cells {
-        if cell.data_hash.as_ref().map(|hash| hash.as_slice()) != Some(version_hash) {
-            anyhow::bail!(
-                "script deployment data hash mismatch: version_hash=0x{}, code_cell=0x{}:{}, block={}, cell_data_hash={:?}",
-                hex::encode(version_hash),
-                hex::encode(tx_hash),
-                output_index,
-                cell.created_at_block,
-                cell.data_hash.as_ref().map(hex::encode)
-            );
-        }
-        let tx_index = canonical_code_cell_tx_index(
-            state,
-            tx_hash,
-            cell.created_at_block,
-            i32::from(*output_index),
-        )?;
-        let header = state
-            .store
-            .get_block_header(cell.created_at_block)
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    "script deployment header read failed: version_hash=0x{}, code_cell=0x{}:{}, block={}, error={error}",
-                    hex::encode(version_hash),
-                    hex::encode(tx_hash),
-                    output_index,
-                    cell.created_at_block
-                )
-            })?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "script deployment header missing: version_hash=0x{}, code_cell=0x{}:{}, block={}",
-                    hex::encode(version_hash),
-                    hex::encode(tx_hash),
-                    output_index,
-                    cell.created_at_block
-                )
-            })?;
-        anyhow::ensure!(
-            tx_index >= 0 && tx_index < header.transactions_count,
-            "script deployment transaction index out of block bounds: version_hash=0x{}, code_cell=0x{}:{}, block={}, tx_index={}, block_tx_count={}",
-            hex::encode(version_hash),
-            hex::encode(tx_hash),
-            output_index,
-            cell.created_at_block,
-            tx_index,
-            header.transactions_count
-        );
-        ordered.push((
-            cell.created_at_block,
-            tx_index,
-            *output_index,
-            tx_hash,
-            header.timestamp,
-            header.epoch_number,
-        ));
-    }
-    let Some((block_number, tx_index, output_index, tx_hash, timestamp_ms, epoch_number)) = ordered
-        .into_iter()
-        .min_by(|left, right| (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2)))
-    else {
+    let Some(first) = state.store.first_code_cell_of_version(version_hash)? else {
         return Ok(None);
     };
+    let tx_index = i32::try_from(first.place.tx_index).map_err(|_| {
+        anyhow::anyhow!(
+            "script deployment transaction index {} exceeds i32: version_hash=0x{}, code_cell=0x{}:{}",
+            first.place.tx_index,
+            hex::encode(version_hash),
+            hex::encode(&first.tx_hash),
+            first.output_index
+        )
+    })?;
+    let timestamp_ms = i64::try_from(first.place.timestamp_ms).map_err(|_| {
+        anyhow::anyhow!(
+            "script deployment timestamp {} exceeds i64: version_hash=0x{}, code_cell=0x{}:{}",
+            first.place.timestamp_ms,
+            hex::encode(version_hash),
+            hex::encode(&first.tx_hash),
+            first.output_index
+        )
+    })?;
     Ok(Some(FirstCodeCellDeployment {
-        tx_hash: tx_hash.clone(),
+        tx_hash: first.tx_hash,
         tx_index,
-        output_index,
-        block_number,
+        output_index: first.output_index,
+        block_number: first.block_number,
         timestamp_ms,
-        epoch_number,
     }))
 }
 
@@ -1596,7 +1503,7 @@ fn consumed_code_cells(
 ) -> Result<Vec<Option<ckbadger_store::ConsumedCellInfo>>, ApiRouteError> {
     code_cells
         .iter()
-        .map(|(tx_hash, output_index, _, is_live)| {
+        .map(|(tx_hash, output_index, _, is_live, _)| {
             if *is_live {
                 return Ok(None);
             }
@@ -1633,7 +1540,7 @@ fn script_version_deployments(
         .zip(&cells.consumed)
         .zip(&cells.consumers)
         .map(
-            |(((tx_hash, output_index, cell, is_live), consumed), consumer)| {
+            |(((tx_hash, output_index, cell, is_live, place), consumed), consumer)| {
                 let type_script_hash = cell.type_script_hash();
                 let hash_type = if type_script_hash.is_some() {
                     "type".to_string()
@@ -1643,8 +1550,9 @@ fn script_version_deployments(
                 let type_reference_hash =
                     type_script_hash.map(|hash| format!("0x{}", hex::encode(hash)));
 
-                let mut custody = classify_code_cell_lock(&cell.cell)?;
-                mark_never_signed_if_proven(state, &cell.cell, &mut custody)?;
+                let lock = code_cell_lock(&cell.cell)?;
+                let mut custody = classify_code_cell_lock(&lock)?;
+                mark_never_signed_if_proven(state, &lock, &mut custody)?;
                 attach_multisig_witness(
                     state,
                     tx_hash,
@@ -1660,13 +1568,27 @@ fn script_version_deployments(
                     data_reference_hash: format!("0x{}", hex::encode(version_hash)),
                     code_cell_tx_hash: format!("0x{}", hex::encode(tx_hash)),
                     code_cell_output_index: i32::from(*output_index),
-                    deployed_at: code_cell_timestamp(state, version_hash, cell.created_at_block)?,
+                    // the code cell's creation time: its code index row's
+                    deployed_at: i64::try_from(place.timestamp_ms).map_err(|_| {
+                        ApiError::internal(format!(
+                            "code cell 0x{}:{output_index} block time {} exceeds i64",
+                            hex::encode(tx_hash),
+                            place.timestamp_ms
+                        ))
+                    })?,
                     created_at_block: cell.created_at_block,
                     status: if *is_live { "live" } else { "consumed" }.to_string(),
                     consumed_at_block: consumed.as_ref().map(|c| c.consumed_at_block),
                     consumed_by_tx: consumer.map(|hash| format!("0x{}", hex::encode(hash))),
                     custody,
                     consumed_tx_index: consumed.as_ref().map(|c| c.consumer_position().1),
+                    created_tx_index: i32::try_from(place.tx_index).map_err(|_| {
+                        ApiError::internal(format!(
+                            "code cell 0x{}:{output_index} transaction index {} exceeds i32",
+                            hex::encode(tx_hash),
+                            place.tx_index
+                        ))
+                    })?,
                 })
             },
         )
@@ -1701,7 +1623,6 @@ fn resolve_member_form(
     // usage; that binding is never presented as the current executable.
     let form = crate::utils::reference_form_family(
         &state.store,
-        &state.append_only_store,
         membership,
         &|hash| allowed_versions.contains(hash),
         observed_type_ids.contains(&reference_hash),
@@ -2009,10 +1930,7 @@ pub(crate) fn family_version_numbers(
 ) -> Result<HashMap<Vec<u8>, usize>, ApiRouteError> {
     let mut deployed = Vec::new();
     for (version_hash, _) in load_family_versions(state, family_id)? {
-        let code_cells =
-            list_version_code_cells(&state.store, &state.append_only_store, &version_hash)
-                .map_err(|e| ApiError::internal(e.to_string()))?;
-        if let Some(first) = first_code_cell_deployment(state, &version_hash, &code_cells)
+        if let Some(first) = first_code_cell_deployment(state, &version_hash)
             .map_err(|e| ApiError::internal(e.to_string()))?
         {
             deployed.push((
@@ -2071,32 +1989,18 @@ fn script_version_to_detail_response(
         checked_version_totals(version_hash, info, "script family detail")?;
     let code_cells = &cells.code_cells;
 
-    let deployed_at = first_code_cell_deployment(state, version_hash, code_cells)
-        .map_err(|error| ApiError::internal(error.to_string()))?
-        .map(|deployment| deployment.timestamp_ms);
+    let first = first_code_cell_deployment(state, version_hash)
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    let deployed_at = first.as_ref().map(|deployment| deployment.timestamp_ms);
+    let first_position = first
+        .as_ref()
+        .map(|deployment| (deployment.block_number, deployment.tx_index));
     let code_cells_live_count = code_cells
         .iter()
-        .filter(|(_, _, _, is_live)| *is_live)
+        .filter(|(_, _, _, is_live, _)| *is_live)
         .count() as i64;
     let code_cells_total = code_cells.len() as i64;
     let deployments = script_version_deployments(state, version_hash, &cells)?;
-    let first_position = deployments
-        .iter()
-        .map(|deployment| {
-            Ok((
-                deployment.created_at_block,
-                required_script_tx_index(
-                    state,
-                    &deployment.code_cell_tx_hash,
-                    deployment.created_at_block,
-                    "code cell creation",
-                    Some(deployment.code_cell_output_index),
-                )?,
-            ))
-        })
-        .collect::<Result<Vec<_>, ApiRouteError>>()?
-        .into_iter()
-        .min();
 
     Ok(ScriptVersionDetailResponse {
         version_hash: format!("0x{}", hex::encode(version_hash)),
@@ -2130,82 +2034,6 @@ fn script_version_to_detail_response(
         deployments,
         references: observed_references,
     })
-}
-
-fn canonical_code_cell_tx_index(
-    state: &AppState,
-    tx_hash: &[u8],
-    expected_block: i64,
-    output_index: i32,
-) -> anyhow::Result<i32> {
-    let (block, index, tx) = state.store.get_tx_by_hash(tx_hash)?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "code cell 0x{}:{} at block {} lacks canonical transaction location",
-            hex::encode(tx_hash),
-            output_index,
-            expected_block
-        )
-    })?;
-    anyhow::ensure!(
-        block == expected_block,
-        "code cell 0x{}:{} indexed at block {} but canonical transaction is at block {}",
-        hex::encode(tx_hash),
-        output_index,
-        expected_block,
-        block
-    );
-    anyhow::ensure!(
-        tx.tx_hash.as_slice() == tx_hash,
-        "code cell 0x{}:{} canonical transaction index points to 0x{}",
-        hex::encode(tx_hash),
-        output_index,
-        hex::encode(tx.tx_hash)
-    );
-    anyhow::ensure!(
-        output_index >= 0 && output_index < i32::from(tx.outputs_count),
-        "code cell 0x{}:{} is outside canonical transaction output count {}",
-        hex::encode(tx_hash),
-        output_index,
-        tx.outputs_count
-    );
-    Ok(index)
-}
-
-fn required_script_tx_index(
-    state: &AppState,
-    tx_hash: &str,
-    expected_block: i64,
-    event: &str,
-    output_index: Option<i32>,
-) -> Result<i32, ApiRouteError> {
-    let bytes = hex::decode(tx_hash.trim_start_matches("0x")).map_err(|e| {
-        ApiError::internal(format!(
-            "{event} transaction {tx_hash} has invalid hash: {e}"
-        ))
-    })?;
-    let (block, index, tx) = state
-        .store
-        .get_tx_by_hash(&bytes)
-        .map_err(|e| ApiError::internal(format!("{event} transaction {tx_hash}: {e}")))?
-        .ok_or_else(|| {
-            ApiError::internal(format!(
-                "{event} transaction {tx_hash} at block {expected_block} lacks canonical tx location"
-            ))
-        })?;
-    if block != expected_block {
-        return Err(ApiError::internal(format!(
-            "{event} transaction {tx_hash} location block {block} differs from code cell block {expected_block}"
-        )));
-    }
-    if let Some(output_index) = output_index {
-        if output_index < 0 || output_index >= i32::from(tx.outputs_count) {
-            return Err(ApiError::internal(format!(
-                "{event} transaction {tx_hash} output {output_index} is outside canonical output count {}",
-                tx.outputs_count
-            )));
-        }
-    }
-    Ok(index)
 }
 
 fn script_history(
@@ -2271,13 +2099,8 @@ fn script_history(
             }
             for (reference_hash, hash_type) in references {
                 let (chain_time_ms, indexed_day) = calendar(state, deployment.created_at_block)?;
-                let tx_index = required_script_tx_index(
-                    state,
-                    &deployment.code_cell_tx_hash,
-                    deployment.created_at_block,
-                    "code cell creation",
-                    Some(deployment.code_cell_output_index),
-                )?;
+                // the creating transaction's index: the code index row's
+                let tx_index = deployment.created_tx_index;
                 history.push(ScriptHistoryMarkerResponse {
                     reference_hash: reference_hash.clone(),
                     hash_type: hash_type.clone(),
@@ -2320,7 +2143,7 @@ fn script_history(
                         event: "consumed".to_string(),
                         block_number,
                         tx_index: Some(consumed_tx_index),
-                        timestamp: code_cell_timestamp(state, version_hash, block_number)?,
+                        timestamp: consumption_timestamp(state, version_hash, block_number)?,
                         chain_time_ms,
                         indexed_day,
                         code_cell_tx_hash: deployment.code_cell_tx_hash.clone(),
@@ -2532,7 +2355,7 @@ fn build_lookup_info(
     let reference_hash = pair.reference_hash.as_slice();
     let mut code_cells: Vec<VersionCodeCell> = code_cells
         .into_iter()
-        .filter(|(_, _, cell, _)| {
+        .filter(|(_, _, cell, _, _)| {
             reference_hash == version_hash
                 || cell
                     .type_script_hash()
@@ -2568,15 +2391,16 @@ fn build_lookup_info(
         deployment_type_hash: deployment_type_hash.map(|h| format!("0x{}", hex::encode(h))),
         deployment_data_hash: deployment_data_hash.map(|h| format!("0x{}", hex::encode(h))),
         code_cell_tx_hash: code_cell
-            .map(|(tx_hash, _, _, _)| format!("0x{}", hex::encode(tx_hash))),
-        code_cell_output_index: code_cell.map(|(_, output_index, _, _)| i32::from(*output_index)),
+            .map(|(tx_hash, _, _, _, _)| format!("0x{}", hex::encode(tx_hash))),
+        code_cell_output_index: code_cell
+            .map(|(_, output_index, _, _, _)| i32::from(*output_index)),
         cells_count,
         live_cells_count,
         owned_capacity_sum: owned_capacity_sum.to_string(),
         owned_knowledge_sum: owned_knowledge.to_string(),
         code_cells_live_count: code_cells
             .iter()
-            .filter(|(_, _, _, is_live)| *is_live)
+            .filter(|(_, _, _, is_live, _)| *is_live)
             .count() as i64,
         code_cells_total: code_cells.len() as i64,
         resolution_state: "resolved".to_string(),
@@ -2655,7 +2479,7 @@ async fn lookup_scripts(
         None => None,
     };
 
-    let mut names = crate::utils::ScriptNamer::new(&state.store, &state.append_only_store);
+    let mut names = crate::utils::ScriptNamer::new(&state.store);
     for (code_hash, hash_type_label) in pairs {
         let pair = LookupPair::read(&state, &mut names, code_hash, hash_type_label)?;
         let key = pair.key();
@@ -2813,10 +2637,10 @@ async fn get_code_cell(
             sort_code_cells(&mut code_cells);
             let tx_hash = code_cells
                 .first()
-                .map(|(tx_hash, _, _, _)| format!("0x{}", hex::encode(tx_hash)));
+                .map(|(tx_hash, _, _, _, _)| format!("0x{}", hex::encode(tx_hash)));
             let output_index = code_cells
                 .first()
-                .map(|(_, output_index, _, _)| i32::from(*output_index));
+                .map(|(_, output_index, _, _, _)| i32::from(*output_index));
             ok(CodeCellResponse {
                 tx_hash,
                 output_index,
@@ -2845,12 +2669,12 @@ async fn get_code_cells(
             sort_code_cells(&mut code_cells);
             let live_count = code_cells
                 .iter()
-                .filter(|(_, _, _, is_live)| *is_live)
+                .filter(|(_, _, _, is_live, _)| *is_live)
                 .count() as i64;
             let total_count = code_cells.len() as i64;
             let code_cells = code_cells
                 .into_iter()
-                .map(|(tx_hash, output_index, cell, is_live)| CodeCellEntry {
+                .map(|(tx_hash, output_index, cell, is_live, _)| CodeCellEntry {
                     tx_hash: format!("0x{}", hex::encode(&tx_hash)),
                     output_index: i32::from(output_index),
                     status: if is_live { "live" } else { "consumed" },
@@ -3892,7 +3716,16 @@ mod tests {
 
         // Write CF_CELL_BY_DATA_HASH index entry (preserved on consumption).
         let mut batch = StoreBatch::new(&store);
-        batch.put_cell_by_data_hash(&data_hash, block_num, &tx_hash, output_index);
+        batch.put_cell_by_data_hash(
+            &data_hash,
+            block_num,
+            &tx_hash,
+            output_index,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
         batch.commit().unwrap();
 
         let (resolved_tx, resolved_idx, _) = store

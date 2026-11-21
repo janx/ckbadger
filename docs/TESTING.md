@@ -19,7 +19,7 @@ Data integrity verification. Calls the API and optionally the official CKB explo
 
 ```bash
 ckbadger verify --depth fast              # 10 checks, seconds
-ckbadger verify --depth sampling          # 79 checks, minutes
+ckbadger verify --depth sampling          # 80 checks, minutes
 ckbadger verify --list-checks             # List all checks
 ```
 
@@ -29,11 +29,11 @@ declaration order. Point `-C` at a network subdirectory (for example,
 
 ### Check Tiers
 
-| Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------- | ------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Fast** (F1-F10)     | 10     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **Sampling** (S1-S43) | 43     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample) |
-| **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------- | ------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fast** (F1-F10)     | 10     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| **Sampling** (S1-S44) | 44     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample), the code index's place and time vs the node's blocks |
+| **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 Explorer `burnt` and `treasury_amount` are not compared raw: the official explorer leaves phase-1
 frozen DAO interest in treasury while also including it in deposit compensation. The verifier
@@ -136,7 +136,7 @@ unbounded scan.
 
 > **Scope:** `verify` covers only chain-derived data (the domain + append-only stores). The
 > **network store** (`net_nodes` / `net_stats` / `net_crawl`, written by the opt-in `ckbadger-crawler`) is
-> **outside** all 79 checks — it holds observational, non-chain p2p-crawler data that is
+> **outside** all 80 checks — it holds observational, non-chain p2p-crawler data that is
 > non-deterministic and not subject to chain-integrity invariants, so none of these checks apply
 > to it.
 
@@ -398,8 +398,11 @@ cellbase is outside this check. It needs no RPC and reads no `--sample-count`.
 
 `participant_sent_matches_input_locks` proves the indexer's senders bit (`TAG_INPUT`, the API's
 `sent`) against the transaction's inputs as ckbadger's own cells hold them: for up to 50 recent
-activities (`/activities`, `--sample-count`), each `/transactions/{hash}` input's lock script is
-hashed here, and every party of the transaction's own activity (`/transactions/{hash}/activity`,
+activities (`/activities`, `--sample-count`), each input's lock script on
+`/transactions/{hash}/detail` (the input's cell as the domain and append-only stores hold it; the
+route reads the transaction itself, its inputs' out points, from the node's own store through the
+API's CKB RocksDB reader, which must be open: otherwise the route answers 500 "CKB RocksDB reader
+is not open" and that is the check's error) is hashed here, and every party of the transaction's own activity (`/transactions/{hash}/activity`,
 which draws every party; a feed row draws at most six) must state `sent` exactly when its lock is
 one of those input locks; every input's lock must be a party that sent. The feed row's own
 statement of the bit, the tags of every party it names in `partyIds` (the bit a folded run counts
@@ -411,25 +414,37 @@ before the bit existed reads as "nobody sent" and fails on every activity. It ne
 ### Recognised Type Codes vs Cells (S42)
 
 `activity_recognized_types_match_cells` proves an activity's recognised type codes (C7: the row's
-`recognized_type_codes`, the API's `recognizedTypes`) against the transaction's cells as
-ckbadger's own stores hold them: for up to 50 recent activities (`/activities`, `--sample-count`),
-the type script of each `/transactions/{hash}` input and output is taken, and the codes the
-activity builder recognises by their pair (`is_recognized_type`, its one classification through
-the one registry a protocol's pair is read by) must be exactly the codes the row states, each
-(code hash, hash type). A recognised code on a cell the row does
-not state, a stated code no cell carries, or an input whose cell the store does not hold is a
-finding naming the transaction and the code. A store synced before the list reads as rows in
-which no recognised type ran and fails on every activity whose cells carry one. It needs no RPC.
+`recognized_type_codes`, the API's `recognizedTypes`) against the transaction's cells: for up to
+50 recent activities (`/activities`, `--sample-count`), the type script of each input and output on
+`/transactions/{hash}/detail` is taken (an input's as ckbadger's stores hold the consumed cell, an
+output's as the node's own transaction states it, read by the API's CKB RocksDB reader, which must
+be open: otherwise the route answers 500 "CKB RocksDB reader is not open" and that is the check's
+error), and the codes the activity builder recognises by their pair (`is_recognized_type`, its one
+classification through the one registry a protocol's pair is read by) must be exactly the codes
+the row states, each (code hash, hash type). A recognised code on a cell the row does not state,
+or a stated code no cell carries, is a finding naming the transaction and the code. An input whose
+cell the store does not hold is the route's 500 (no input is answered without its cell), so the
+check's error, not a finding; the feed holds no cellbase row. A store synced before the list reads
+as rows in which no recognised type ran and fails on every activity whose cells carry one. It needs
+no RPC.
+
+Its limit: it recognises codes through the builder's own `is_recognized_type`, so it shares the
+builder's recognition rule. It catches a row that does not hold what the builder recognises (a
+writer, a decode or a route fault), never a wrong recognition rule: a code the classifier wrongly
+recognises, or wrongly does not, is wrong on both sides alike and passes. The rule itself is pinned
+only by the builder's and the registry's own tests.
 
 ### Live Code Cells by Type vs the Node (S43)
 
 `live_code_cells_index_matches_chain` holds `live_code_cells_by_type` (resync fix round S3, the
-index a generic type reference is settled from) to the node, both ways on a sample. The rows are
+index a generic type reference is settled from; since lane "scripts list" a row for every live
+code cell with a type script, Type ID included, with its Type ID flag and its lock, from which
+the script list reads custody) to the node, both ways on a sample. The rows are
 sampled from `--sample-count` random keys (at most 32), each the first row at or after its key
 (`GET /verify/live-code-cells?from=`). Each sampled row must name a cell the node holds live
-(`get_live_cell`), under a type script whose hash is the row's and which is not Type ID, whose
-data hashes to the row's binary and is code (`keys::is_code_cell`): a row that fails one is a stale
-row. For each sampled row's type script, every live code cell the node lists under it
+(`get_live_cell`), under a type script whose hash is the row's and which is the consensus Type ID
+script exactly when the row's flag says so, under the row's lock, whose data hashes to the row's
+binary and is code (`keys::is_code_cell`): a row that fails one is a stale row. For each sampled row's type script, every live code cell the node lists under it
 (`get_cells`, up to 1,000 cells) must have its row (`GET /verify/live-code-cells?type_hash=`): a
 cell without one is a missing row; and every row under the type must be one of those cells or
 pass the sampled row's test: a stale row at any position of its type is found, not only its
@@ -438,14 +453,51 @@ caught up with the node (the API's synced block at or past the node's tip, read 
 second apart; an index that does not catch up is an error naming both blocks): the type's rows
 read again, and a missing cell read again at the node. So a code cell created or consumed in a
 block the node has and the indexer had not reached is not reported. A type whose cells or rows
-exceed one walk is named as not compared. A type that lost every row is never sampled (the
-check's blind spot). It needs RPC.
+exceed one walk is named as not compared. A type that lost every row is not reached by the row
+sample, so the check also walks the code index whole, every code cell ever created
+(`GET /verify/code-cells`, page by page, each answer continuing after the last row's full key:
+API reads only, one request per 64 rows), and draws a uniform sample of its rows: `--sample-count`
+rows by the run's seed, every row when the index holds no more (the default 1000 holds mainnet's
+whole index, 903 rows at block 21,065,524), any row drawable, not only the first row of a binary: each
+sampled code cell the node holds live under a type script must have its row under that type (a
+Type ID reference's one cell, or a cell that is not the first to carry its binary, is found
+missing this way), confirmed at the second read as a missing cell is. Each sampled code index row
+is one `get_live_cell` with its data (the test that the cell is code reads it): on the bed with
+mainnet's whole index, 903 rows, 174 of them live under a type, held in 271 ms. The rows it holds to the
+node are both samples (its progress and its checked count: the row sample, then the code index
+sample, live under a type or not, its total set to the real number once both are drawn); the pass
+detail names how many code index rows were held to the node of how many walked, and how many of
+them live under a type. It needs RPC.
 
-Its limit: it recognises codes through the builder's own `is_recognized_type`, so it shares the
-builder's recognition rule. It catches a row that does not hold what the builder recognises (a
-writer, a decode or a route fault), never a wrong recognition rule: a code the classifier wrongly
-recognises, or wrongly does not, is wrong on both sides alike and passes. The rule itself is pinned
-only by the builder's and the registry's own tests.
+### Code Index Place and Time vs the Node (S44)
+
+`code_index_values_match_chain` holds the code index's values (lane "scripts list": each
+`cell_by_data_hash` row states the creating transaction's index in its block and the block's
+timestamp, from which the script list, a family page and the `/hardforks` marker read a version's
+first deployment without reading the transaction or the header) to the node. The index holds one
+row per code cell ever created, live or consumed (903 on mainnet at block 21,065,524). It is walked
+whole through the API (`GET /verify/code-cells`, page by page after each answer's last full key, one
+request per 64 rows: 15 for mainnet's index), and every row's value is decoded on
+the way, so a malformed value anywhere fails the walk. The rows held to the node are a uniform
+sample of all of them: `--sample-count` rows drawn by the run's seed, every row when the index
+holds no more (the default 1000 holds mainnet's whole index: 903 rows in 810 blocks, each block read
+once for all its sampled rows, about 3 ms a block at the node), every row of every binary drawable,
+the rows of a binary's first block that decide its first deployment among them. Its progress and
+its pass detail state the real numbers ("903 of 903 rows"). Each sampled row is held to its
+block (`get_block_by_number`): the header's
+timestamp is the row's, the row's transaction is in the block at the row's index, and its output
+carries data that hashes to the row's binary and is code (the checks the list made on every
+request before the lane). A finding stands only if the row is still filed as it was when the index
+is walked again, once the indexer has caught up with the node. Every walked row, sampled or not,
+must also name a cell: the export states which markers its out point holds, raw (two point reads of
+the domain store per row, no payload), and a row with neither a live nor a consumed marker is a
+finding if it still names none at the second walk (lane "scripts list", round 4). The API skips such
+a row when it lists a version's code cells, since a bulk build that has not finalized holds rows
+whose live markers it writes only at finalize; on a finished store the row would hide a deployment
+from the family page, `/scripts/lookup` and the cell page. A run during a bulk build does not
+report the bulk window: the API's synced block is the sync status tip, which a bulk build writes
+only at its last finalize step, after the live markers, so the wait before the second walk ends in
+the error naming both blocks. It needs RPC.
 
 ### DAO Lifecycle vs Live DAO Cells (S31)
 

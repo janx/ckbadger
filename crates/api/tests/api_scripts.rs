@@ -129,8 +129,19 @@ async fn test_multisig_never_signed_requires_complete_custodian_spend_evidence()
             10,
         );
         batch.put_cell_by_type(reference, 10, &tx, 0);
-        batch.put_cell_by_data_hash(&version, 10, &tx, 0);
-        batch.put_live_code_cell(reference, &tx, 0, &version);
+        batch.put_cell_by_data_hash(
+            &version,
+            10,
+            &tx,
+            0,
+            code_cell_place(i as u32, utc_ms("2024-01-01T23:59:59Z")),
+        );
+        batch.put_live_code_cell(
+            reference,
+            &tx,
+            0,
+            &code_cell_row(&version, false, &multisig, 1, &[0x45 + i as u8; 20]),
+        );
         if i < 2 {
             batch.put_addr_balance(
                 &lock_hash,
@@ -263,8 +274,25 @@ async fn test_type_reference_keeps_same_binary_multiple_holders_but_flags_differ
             } else {
                 version
             };
-            batch.put_cell_by_data_hash(&binary, 10, &tx, 0);
-            batch.put_live_code_cell(&reference, &tx, 0, &binary);
+            batch.put_cell_by_data_hash(
+                &binary,
+                10,
+                &tx,
+                0,
+                code_cell_place(u32::from(i), 1_700_000_000_000),
+            );
+            batch.put_live_code_cell(
+                &reference,
+                &tx,
+                0,
+                &code_cell_row(
+                    &binary,
+                    false,
+                    &default_lock_code_hash(),
+                    1,
+                    &[0x51 + i; 20],
+                ),
+            );
         }
         batch.commit().unwrap();
         let app = create_router(test_config(store)).await;
@@ -415,8 +443,19 @@ fn seed_custody_reference(
         put_canonical_script_tx(&mut batch, &tx, 10, i32::from(i), 1);
         batch.put_cell(&tx, 0, &cell(0x51, version), 10);
         batch.put_cell_by_type(&reference, 10, &tx, 0);
-        batch.put_cell_by_data_hash(&version, 10, &tx, 0);
-        batch.put_live_code_cell(&reference, &tx, 0, &version);
+        batch.put_cell_by_data_hash(
+            &version,
+            10,
+            &tx,
+            0,
+            code_cell_place(u32::from(i), 1_700_000_000_000),
+        );
+        batch.put_live_code_cell(
+            &reference,
+            &tx,
+            0,
+            &code_cell_row(&version, false, &default_lock_code_hash(), 1, &[0x51; 20]),
+        );
     }
     for (i, data_hash) in non_code_data.iter().enumerate() {
         let tx = vec![0x61 + i as u8; 32];
@@ -603,8 +642,19 @@ async fn d6_secp_lock_with_all_zero_args_is_unspendable_code_custody() {
     );
     batch.put_cell_by_type(&type_ref, 10, &outpoint, 0);
     put_canonical_script_tx(&mut batch, &outpoint, 10, 1, 1);
-    batch.put_cell_by_data_hash(&version, 10, &outpoint, 0);
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &outpoint,
+        0,
+        code_cell_place(1, utc_ms("2024-01-01T23:59:59Z")),
+    );
+    batch.put_live_code_cell(
+        &type_ref,
+        &outpoint,
+        0,
+        &code_cell_row(&version, false, &default_lock_code_hash(), 1, &[0x00; 20]),
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -737,8 +787,19 @@ async fn script_list_rows_carry_first_deployment_family_counts_and_code_hash_sea
     );
     batch.put_cell_by_type(&type_ref, 10, &outpoint, 0);
     put_canonical_script_tx(&mut batch, &outpoint, 10, 1, 1);
-    batch.put_cell_by_data_hash(&version, 10, &outpoint, 0);
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &outpoint,
+        0,
+        code_cell_place(1, utc_ms("2024-01-01T23:59:59Z")),
+    );
+    batch.put_live_code_cell(
+        &type_ref,
+        &outpoint,
+        0,
+        &code_cell_row(&version, false, &default_lock_code_hash(), 1, &[0x81; 20]),
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -873,8 +934,14 @@ async fn test_script_family_exposes_exact_reference_classes_and_chain_history() 
     );
     batch.put_cell_by_type(&type_ref, 10, &outpoint, 0);
     put_canonical_script_tx(&mut batch, &outpoint, 10, 1, 1);
-    batch.put_cell_by_data_hash(&version, 10, &outpoint, 0);
-    batch.put_live_code_cell(&type_ref, &outpoint, 0, &version);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &outpoint,
+        0,
+        code_cell_place(1, utc_ms("2024-01-01T23:59:59Z")),
+    );
+    batch.put_live_code_cell(&type_ref, &outpoint, 0, &generic_code_cell_row(&version));
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -1458,6 +1525,10 @@ async fn test_script_lookup_and_code_cell_resolve_data_reference() {
         123,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.commit().unwrap();
 
@@ -1561,12 +1632,16 @@ async fn test_script_code_cells_resolve_unique_type_reference() {
         123,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &type_hash,
         &code_cell_tx_hash,
         code_cell_output_index,
-        &version_hash,
+        &generic_code_cell_row(&version_hash),
     );
     batch.commit().unwrap();
 
@@ -1651,12 +1726,16 @@ async fn test_script_lookup_and_code_cells_allow_unlabeled_resolved_type_referen
         234,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &type_hash,
         &code_cell_tx_hash,
         code_cell_output_index,
-        &version_hash,
+        &generic_code_cell_row(&version_hash),
     );
     batch.commit().unwrap();
 
@@ -1791,12 +1870,16 @@ async fn test_code_cell_endpoints_resolve_exact_form_when_hash_type_given() {
         123,
         &code_cell_tx_hash,
         code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
     );
     batch.put_live_code_cell(
         &type_hash,
         &code_cell_tx_hash,
         code_cell_output_index,
-        &version_hash,
+        &generic_code_cell_row(&version_hash),
     );
     batch.commit().unwrap();
 
@@ -2019,7 +2102,16 @@ async fn test_unknown_data_hash_script_resolves_code_cell_via_data_hash_index() 
         },
         123,
     );
-    batch.put_cell_by_data_hash(&data_hash, 123, &code_cell_tx_hash, code_cell_output_index);
+    batch.put_cell_by_data_hash(
+        &data_hash,
+        123,
+        &code_cell_tx_hash,
+        code_cell_output_index,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
 
     let config = test_config(store);
@@ -2145,7 +2237,16 @@ async fn test_script_lookup_and_code_cells_resolve_unique_reference_without_hash
         },
         123,
     );
-    batch.put_cell_by_data_hash(&reference_hash, 123, &code_cell_tx_hash, 1);
+    batch.put_cell_by_data_hash(
+        &reference_hash,
+        123,
+        &code_cell_tx_hash,
+        1,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -2238,8 +2339,22 @@ async fn test_script_lookup_and_code_cells_surface_type_reference_ambiguity() {
     batch.put_cell_by_type(&reference_hash, 100, &[0xd1; 32], 0);
     // a code cell: filed in the code-cell index (only code is a binary; lane
     // rd/api-lock-names, the lead's ruling)
-    batch.put_cell_by_data_hash(&version_hash_a, 100, &[0xd1; 32], 0);
-    batch.put_live_code_cell(&reference_hash, &[0xd1; 32], 0, &version_hash_a);
+    batch.put_cell_by_data_hash(
+        &version_hash_a,
+        100,
+        &[0xd1; 32],
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
+    batch.put_live_code_cell(
+        &reference_hash,
+        &[0xd1; 32],
+        0,
+        &generic_code_cell_row(&version_hash_a),
+    );
     batch.put_cell(
         &[0xd2; 32],
         0,
@@ -2258,8 +2373,22 @@ async fn test_script_lookup_and_code_cells_surface_type_reference_ambiguity() {
         101,
     );
     batch.put_cell_by_type(&reference_hash, 101, &[0xd2; 32], 0);
-    batch.put_cell_by_data_hash(&version_hash_b, 101, &[0xd2; 32], 0);
-    batch.put_live_code_cell(&reference_hash, &[0xd2; 32], 0, &version_hash_b);
+    batch.put_cell_by_data_hash(
+        &version_hash_b,
+        101,
+        &[0xd2; 32],
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
+    batch.put_live_code_cell(
+        &reference_hash,
+        &[0xd2; 32],
+        0,
+        &generic_code_cell_row(&version_hash_b),
+    );
     batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
@@ -2816,8 +2945,19 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         older_block,
     );
     batch.put_cell_by_type(&older_type_hash, older_block, &older_tx_hash, 0);
-    batch.put_cell_by_data_hash(&older_version_hash, older_block, &older_tx_hash, 0);
-    batch.put_live_code_cell(&older_type_hash, &older_tx_hash, 0, &older_version_hash);
+    batch.put_cell_by_data_hash(
+        &older_version_hash,
+        older_block,
+        &older_tx_hash,
+        0,
+        code_cell_place(0, older_timestamp),
+    );
+    batch.put_live_code_cell(
+        &older_type_hash,
+        &older_tx_hash,
+        0,
+        &code_cell_row(&older_version_hash, false, &[0x20; 32], 1, &[]),
+    );
     batch.put_cell(
         &newer_earliest_tx_hash,
         0,
@@ -2846,12 +2986,13 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         newer_earliest_block,
         &newer_earliest_tx_hash,
         0,
+        code_cell_place(0, newer_earliest_timestamp),
     );
     batch.put_live_code_cell(
         &newer_type_hash,
         &newer_earliest_tx_hash,
         0,
-        &newer_version_hash,
+        &code_cell_row(&newer_version_hash, false, &[0x22; 32], 1, &[]),
     );
     batch.put_cell(
         &newer_tx_hash,
@@ -2871,8 +3012,19 @@ async fn test_get_script_returns_versions_sorted_by_deployed_at() {
         newer_block,
     );
     batch.put_cell_by_type(&newer_type_hash, newer_block, &newer_tx_hash, 1);
-    batch.put_cell_by_data_hash(&newer_version_hash, newer_block, &newer_tx_hash, 1);
-    batch.put_live_code_cell(&newer_type_hash, &newer_tx_hash, 1, &newer_version_hash);
+    batch.put_cell_by_data_hash(
+        &newer_version_hash,
+        newer_block,
+        &newer_tx_hash,
+        1,
+        code_cell_place(0, newer_timestamp),
+    );
+    batch.put_live_code_cell(
+        &newer_type_hash,
+        &newer_tx_hash,
+        1,
+        &code_cell_row(&newer_version_hash, false, &[0x21; 32], 1, &[]),
+    );
     put_canonical_script_tx(&mut batch, &older_tx_hash, older_block, 0, 3);
     put_canonical_script_tx(
         &mut batch,
@@ -3393,7 +3545,19 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
         30,
     );
     batch.put_cell_by_type(&reference, 30, &active_tx, 0);
-    batch.put_cell_by_data_hash(&active_binary, 30, &active_tx, 0);
+    batch.put_cell_by_data_hash(
+        &active_binary,
+        30,
+        &active_tx,
+        0,
+        code_cell_place(1, utc_ms("2024-01-15T02:00:00Z") + 30 * 1000),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &active_tx,
+        0,
+        &code_cell_row(&active_binary, true, &[0x12; 32], 1, &[]),
+    );
     put_canonical_script_tx(&mut batch, &active_tx, 30, 1, 1);
     batch.put_script_family(
         "retired-family",
@@ -3498,6 +3662,7 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
     batch.put_script_reference_to_version(1, &reference, &binary);
     batch.delete_cell(&[0x72; 32], 0);
     batch.delete_cell_by_type(&reference, 30, &[0x72; 32], 0);
+    batch.delete_live_code_cell(&reference, &[0x72; 32], 0);
     let consuming_tx = vec![0x74; 32];
     // Consumed by `consuming_tx`, indexed at (40, 0) below.
     batch.put_consumed_cell_meta(&[0x72; 32], 0, 30, 40, 0);
@@ -3521,7 +3686,19 @@ async fn assert_type_id_history_without_current_binding(retired_payload: bool) {
         40,
     );
     batch.put_cell_by_type(&reference, 40, &reactivated_tx, 0);
-    batch.put_cell_by_data_hash(&binary, 40, &reactivated_tx, 0);
+    batch.put_cell_by_data_hash(
+        &binary,
+        40,
+        &reactivated_tx,
+        0,
+        code_cell_place(1, utc_ms("2024-01-17T02:00:00Z")),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &reactivated_tx,
+        0,
+        &code_cell_row(&binary, true, &[0x12; 32], 1, &[]),
+    );
     put_canonical_script_tx(&mut batch, &reactivated_tx, 40, 1, 1);
     batch.commit().unwrap();
     assert_retired_family_usage_and_utilization(&app, true).await;
@@ -4271,7 +4448,16 @@ async fn test_deprecated_script_labels_resolve_by_name_and_api_flag() {
         },
         77,
     );
-    batch.put_cell_by_data_hash(&binary, 77, &code_cell_tx, 0);
+    batch.put_cell_by_data_hash(
+        &binary,
+        77,
+        &code_cell_tx,
+        0,
+        ckbadger_store::CodeCellPlace {
+            tx_index: 0,
+            timestamp_ms: 0,
+        },
+    );
     seed_tx_at(&mut batch, &code_cell_tx, 77, 0);
     batch.commit().unwrap();
     seed_block_headers_at(&store, &[(77, 1_700_000_000_000)]);
@@ -4469,8 +4655,17 @@ async fn test_script_lookup_serves_queried_references_own_stats_for_shared_bytec
             block,
         );
         batch.put_cell_by_type(type_hash, block, tx_hash, 0);
-        batch.put_cell_by_data_hash(&version_hash, block, tx_hash, 0);
-        batch.put_live_code_cell(type_hash, tx_hash, 0, &version_hash);
+        batch.put_cell_by_data_hash(
+            &version_hash,
+            block,
+            tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
+        batch.put_live_code_cell(type_hash, tx_hash, 0, &generic_code_cell_row(&version_hash));
     }
     batch.commit().unwrap();
 
@@ -4603,8 +4798,22 @@ async fn test_script_lookup_ambiguous_reference_reports_reference_deprecated() {
             block,
         );
         batch.put_cell_by_type(&reference_hash, block, &tx_hash, 0);
-        batch.put_cell_by_data_hash(data_hash, block, &tx_hash, 0);
-        batch.put_live_code_cell(&reference_hash, &tx_hash, 0, data_hash);
+        batch.put_cell_by_data_hash(
+            data_hash,
+            block,
+            &tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
+        batch.put_live_code_cell(
+            &reference_hash,
+            &tx_hash,
+            0,
+            &generic_code_cell_row(data_hash),
+        );
     }
     batch.commit().unwrap();
 
@@ -4746,8 +4955,22 @@ async fn test_script_lookup_serves_the_references_description() {
             block,
         );
         batch.put_cell_by_type(type_hash, block, &tx_hash, 0);
-        batch.put_cell_by_data_hash(&version_hash, block, &tx_hash, 0);
-        batch.put_live_code_cell(type_hash, &tx_hash, 0, &version_hash);
+        batch.put_cell_by_data_hash(
+            &version_hash,
+            block,
+            &tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
+        batch.put_live_code_cell(
+            type_hash,
+            &tx_hash,
+            0,
+            &generic_code_cell_row(&version_hash),
+        );
     }
     batch.commit().unwrap();
 
@@ -4819,8 +5042,22 @@ async fn test_script_lookup_ambiguous_reference_serves_reference_description() {
             block,
         );
         batch.put_cell_by_type(&reference_hash, block, &tx_hash, 0);
-        batch.put_cell_by_data_hash(data_hash, block, &tx_hash, 0);
-        batch.put_live_code_cell(&reference_hash, &tx_hash, 0, data_hash);
+        batch.put_cell_by_data_hash(
+            data_hash,
+            block,
+            &tx_hash,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
+        batch.put_live_code_cell(
+            &reference_hash,
+            &tx_hash,
+            0,
+            &generic_code_cell_row(data_hash),
+        );
     }
     batch.commit().unwrap();
 
@@ -4965,6 +5202,7 @@ async fn test_unregistered_type_id_copy_changes_current_family_without_permanent
             // row together.
             batch.delete_cell(&previous_tx, 0);
             batch.delete_cell_by_type(&reference, 10 + previous as i64, &previous_tx, 0);
+            batch.delete_live_code_cell(&reference, &previous_tx, 0);
             // Consumed by `consuming_tx`, indexed at (11 + previous, 0) below.
             batch.put_consumed_cell_meta(
                 &previous_tx,
@@ -4995,7 +5233,22 @@ async fn test_unregistered_type_id_copy_changes_current_family_without_permanent
                 10 + index as i64,
             );
             batch.put_cell_by_type(&reference, 10 + index as i64, &tx, 0);
-            batch.put_cell_by_data_hash(&binaries[index], 10 + index as i64, &tx, 0);
+            batch.put_cell_by_data_hash(
+                &binaries[index],
+                10 + index as i64,
+                &tx,
+                0,
+                code_cell_place(
+                    1,
+                    utc_ms("2024-01-15T02:00:00Z") + (10 + index as i64) * 1000,
+                ),
+            );
+            batch.put_live_code_cell(
+                &reference,
+                &tx,
+                0,
+                &code_cell_row(&binaries[index], true, &[0x12; 32], 1, &[]),
+            );
             put_canonical_script_tx(&mut batch, &tx, 10 + index as i64, 1, 1);
         }
         for (index, family) in families.iter().enumerate() {
@@ -5219,7 +5472,13 @@ async fn test_script_versions_order_same_block_by_canonical_tx_index() {
             },
             10,
         );
-        batch.put_cell_by_data_hash(&version, 10, &tx, 0);
+        batch.put_cell_by_data_hash(
+            &version,
+            10,
+            &tx,
+            0,
+            code_cell_place(tx_index as u32, 1_704_153_601_000),
+        );
         put_canonical_script_tx(&mut batch, &tx, 10, tx_index, 1);
     }
     batch.commit().unwrap();
@@ -5312,7 +5571,18 @@ async fn chronology_error_body_with_index(
         consumed_at_block,
         consumption_location.map_or(0, |(_, index)| index),
     );
-    batch.put_cell_by_data_hash(&version, 10, &tx, 0);
+    batch.put_cell_by_data_hash(
+        &version,
+        10,
+        &tx,
+        0,
+        // the creation's place as the indexer files it: the transaction's
+        // index (its location, when the fixture gives one)
+        code_cell_place(
+            creation_location.map_or(0, |(_, index)| u32::try_from(index).unwrap()),
+            0,
+        ),
+    );
     if let Some((block, index)) = creation_location {
         if creation_indexed {
             put_canonical_script_tx(&mut batch, &tx, block, index, outputs_count);
@@ -5363,26 +5633,26 @@ async fn chronology_error_body(
     .await
 }
 
+/// The history refuses a consumption with no canonical location. A creation
+/// with none is answered (lane "scripts list", round 2, item 6): its
+/// transaction index is its code index row's, the one source of a code
+/// cell's creation place (S44 holds the row to its block at the node; this
+/// test pinned the request-time refusal it replaces).
 #[tokio::test]
-async fn test_script_history_requires_canonical_creation_and_consumption_locations() {
-    for (creation, consumption, expected) in [
-        (
-            None,
-            Some((11, 0)),
-            "code cell 0x7272727272727272727272727272727272727272727272727272727272727272:0 at block 10 lacks canonical transaction location",
-        ),
-        (
-            Some((10, 0)),
-            None,
-            // The consumed marker names its consumer by position; with no
-            // transaction there, the position does not resolve.
-            "consumed_cells points at block=11, tx_idx=0, which has no tx_index row",
-        ),
-    ] {
-        let (status, body) = chronology_error_body(creation, consumption, 11).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-        assert!(body.contains(expected), "{body}");
-    }
+async fn test_script_history_requires_a_canonical_consumption_location_not_a_creation_one() {
+    let (status, body) = chronology_error_body(None, Some((11, 0)), 11).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let detail: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(detail["history"][0]["event"], "deployed", "{body}");
+    assert_eq!(detail["history"][0]["txIndex"], 0, "{body}");
+    let (status, body) = chronology_error_body(Some((10, 0)), None, 11).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    // The consumed marker names its consumer by position; with no
+    // transaction there, the position does not resolve.
+    assert!(
+        body.contains("consumed_cells points at block=11, tx_idx=0, which has no tx_index row"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -5392,24 +5662,40 @@ async fn test_script_history_rejects_consumer_not_after_creator() {
     assert!(body.contains("does not follow creation"), "{body}");
 }
 
+/// A creation whose transaction has no `tx_index` row, or whose output lies
+/// beyond the transaction's outputs, is no longer refused at the request
+/// (lane "scripts list", round 2, item 6): the history's creation index is
+/// the code index row's, and the row against the chain's block is S44's
+/// (`code_index_values_match_chain`). This test pinned those request-time
+/// refusals ("tx_hash_map points to missing tx_index", "output 0 is outside
+/// canonical output count 0"); it now pins that the page answers with the
+/// row's index.
 #[tokio::test]
-async fn test_script_history_rejects_missing_canonical_tx_index_and_output_bound() {
-    // The consumer is indexed, so the creation side is what fails.
-    let (status, body) =
-        chronology_error_body_with_index(Some((10, 0)), Some((11, 0)), 11, false, 1).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    assert!(
-        body.contains("tx_hash_map points to missing tx_index"),
-        "{body}"
-    );
-
-    let (status, body) =
-        chronology_error_body_with_index(Some((10, 0)), Some((11, 0)), 11, true, 0).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    assert!(
-        body.contains("outside canonical transaction output count 0"),
-        "{body}"
-    );
+async fn test_script_history_answers_a_creation_without_its_tx_index_row_or_output_bound() {
+    for (creation_indexed, outputs_count) in [(false, 1), (true, 0)] {
+        let (status, body) = chronology_error_body_with_index(
+            Some((10, 0)),
+            Some((11, 0)),
+            11,
+            creation_indexed,
+            outputs_count,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let detail: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let events: Vec<(&str, i64)> = detail["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| {
+                (
+                    event["event"].as_str().unwrap(),
+                    event["txIndex"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(events, [("deployed", 0), ("consumed", 0)], "{body}");
+    }
 }
 
 #[tokio::test]
@@ -5471,6 +5757,12 @@ async fn test_native_type_id_rejects_persisted_binding_conflicting_with_live_cod
         10,
     );
     batch.put_cell_by_type(&reference, 10, &[0x61; 32], 0);
+    batch.put_live_code_cell(
+        &reference,
+        &[0x61; 32],
+        0,
+        &code_cell_row(&actual_binary, true, &[0x12; 32], 1, &[]),
+    );
     batch.commit().unwrap();
     let app = create_router(test_config(store.clone())).await;
     let response = app
@@ -5502,6 +5794,7 @@ async fn test_native_type_id_rejects_persisted_binding_conflicting_with_live_cod
     // Consumed as the live writer consumes: marker and cell_by_type row together.
     batch.delete_cell(&[0x61; 32], 0);
     batch.delete_cell_by_type(&reference, 10, &[0x61; 32], 0);
+    batch.delete_live_code_cell(&reference, &[0x61; 32], 0);
     batch.commit().unwrap();
     let response = app
         .oneshot(
@@ -5921,8 +6214,17 @@ fn seed_generic_type_reference(
         );
         batch.put_cell_by_type(&reference, 50, &tx, 0);
         // the code-cell index files code only: these cells hold code
-        batch.put_cell_by_data_hash(binary, 50, &tx, 0);
-        batch.put_live_code_cell(&reference, &tx, 0, binary);
+        batch.put_cell_by_data_hash(
+            binary,
+            50,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index: 0,
+                timestamp_ms: 0,
+            },
+        );
+        batch.put_live_code_cell(&reference, &tx, 0, &generic_code_cell_row(binary));
     }
     batch.put_script_reference_info(1, &reference, &usage);
     let lock_args = vec![0x44; 20];
@@ -6096,4 +6398,495 @@ async fn a_retired_generic_type_reference_has_no_family() {
     assert!(lock_info.is_null(), "{lock_info}");
     assert_eq!(usage_status, StatusCode::OK, "{usage}");
     assert_eq!(usage["cellsCount"], 0, "{usage}");
+}
+
+/// One family of the scripts-list fixture: its version (the binary), the
+/// reference it is registered by, and that reference's lock usage.
+struct ListedFamily {
+    id: &'static str,
+    name: &'static str,
+    version: [u8; 32],
+    reference: Vec<u8>,
+    hash_type: u8,
+    type_id: bool,
+    lock_live_cells: i64,
+    lock_capacity: i128,
+}
+
+/// Lane "scripts list", the regression test of the defect: `GET /scripts`
+/// answers from the families, the versions, the reference rows, the bindings
+/// and the two code-cell indexes alone. The store holds NO cell payload, live
+/// marker, consumed marker, header or transaction for any code cell, so a
+/// read of any of them (the list read every code cell's payload, its
+/// transaction position and its block header on every request, 4.7 s at a 4
+/// GB budget) fails here.
+///
+/// Four families: a Type ID reference with its one live code cell (one key);
+/// a generic type reference whose two live code cells have two owners
+/// (mixed); a data form (fixed); a Type ID reference retired (lineage
+/// observed, no binding, no live code cell). Each family's first deployment
+/// is its version's earliest code index row, by block then transaction index:
+/// the generic version's rows are at blocks 20 and 21, the earlier one by a
+/// later transaction of its block than the second's.
+#[tokio::test]
+async fn the_script_list_answers_from_the_code_cell_indexes_alone() {
+    let store = test_store();
+    let secp: [u8; 32] = default_lock_code_hash().try_into().unwrap();
+    let one_key = |args: u8| ckbadger_store::CodeCellLock {
+        code_hash: secp,
+        hash_type: 1,
+        args: vec![args; 20],
+    };
+    let type_id =
+        |args: u8| compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[args; 32]);
+    let generic_reference = compute_script_hash(&[0x61; 32], 1, &[0x07]);
+    let families = [
+        ListedFamily {
+            id: "upgradable-one",
+            name: "Upgradable One",
+            version: [0xc1; 32],
+            reference: type_id(0xa1),
+            hash_type: 1,
+            type_id: true,
+            lock_live_cells: 2,
+            lock_capacity: 700,
+        },
+        ListedFamily {
+            id: "generic-pair",
+            name: "Generic Pair",
+            version: [0xc2; 32],
+            reference: generic_reference.clone(),
+            hash_type: 1,
+            type_id: false,
+            lock_live_cells: 3,
+            lock_capacity: 900,
+        },
+        ListedFamily {
+            id: "data-lock",
+            name: "Data Lock",
+            version: [0xc3; 32],
+            reference: vec![0xc3; 32],
+            hash_type: 2,
+            type_id: false,
+            lock_live_cells: 1,
+            lock_capacity: 500,
+        },
+        ListedFamily {
+            id: "retired-one",
+            name: "Retired One",
+            version: [0xc4; 32],
+            reference: type_id(0xa4),
+            hash_type: 1,
+            type_id: true,
+            lock_live_cells: 1,
+            lock_capacity: 300,
+        },
+    ];
+    let mut batch = StoreBatch::new(store.as_ref());
+    for family in &families {
+        batch.put_script_family(
+            family.id,
+            &ScriptFamilyInfo {
+                family_id: family.id.to_string(),
+                name: family.name.to_string(),
+                versions_count: 1,
+                lock_cells_count: family.lock_live_cells,
+                live_cells_count: family.lock_live_cells,
+                cells_count: family.lock_live_cells,
+                owned_capacity_sum: family.lock_capacity,
+                ..Default::default()
+            },
+        );
+        batch.put_script_family_by_name(family.name, family.id);
+        batch.put_script_version_by_family(family.id, &family.version);
+        batch.put_script_version(
+            &family.version,
+            &ScriptVersionInfo {
+                version_hash: family.version.to_vec(),
+                family_id: Some(family.id.to_string()),
+                name: Some(family.name.to_string()),
+                registered_references: vec![(family.reference.clone(), family.hash_type)],
+                type_id_deployments: if family.type_id {
+                    vec![(family.reference.clone(), 5)]
+                } else {
+                    vec![]
+                },
+                canonical_reference_hash: Some(family.reference.clone()),
+                canonical_hash_type: Some(family.hash_type),
+                lock_cells_count: family.lock_live_cells,
+                lock_live_cells_count: family.lock_live_cells,
+                lock_owned_capacity_sum: family.lock_capacity,
+                ..Default::default()
+            },
+        );
+        batch.put_script_reference_info(
+            family.hash_type,
+            &family.reference,
+            &ScriptReferenceInfo {
+                reference_hash: family.reference.clone(),
+                hash_type: family.hash_type,
+                lock_cells_count: family.lock_live_cells,
+                lock_live_cells_count: family.lock_live_cells,
+                lock_owned_capacity_sum: family.lock_capacity,
+                ..Default::default()
+            },
+        );
+    }
+    // The bindings: the live Type ID's, and the data form's own binary. The
+    // retired Type ID has none; the generic reference is bound by nothing.
+    batch.put_script_reference_to_version(1, &families[0].reference, &families[0].version);
+    batch.put_script_reference_to_version(2, &families[2].reference, &families[2].version);
+    // The live code cells by type: the Type ID's one, the generic
+    // reference's two under two owners.
+    let live_rows = [
+        (&families[0], [0xd1; 32], true, one_key(0x11)),
+        (&families[1], [0xd2; 32], false, one_key(0x21)),
+        (&families[1], [0xd3; 32], false, one_key(0x22)),
+    ];
+    for (family, tx, native_type_id, lock) in &live_rows {
+        batch.put_live_code_cell(
+            &family.reference,
+            tx,
+            0,
+            &ckbadger_store::LiveCodeCellValue {
+                binary: family.version,
+                native_type_id: *native_type_id,
+                lock: lock.clone(),
+            },
+        );
+    }
+    // The code index: each code cell's binary, block, out point, and its
+    // place and time.
+    let code_rows = [
+        (families[0].version, 10, [0xd1; 32], 1, 1_700_000_010_000),
+        (families[1].version, 20, [0xd2; 32], 3, 1_700_000_020_000),
+        (families[1].version, 21, [0xd3; 32], 0, 1_700_000_021_000),
+        (families[2].version, 30, [0xe1; 32], 4, 1_700_000_030_000),
+        (families[3].version, 5, [0xf1; 32], 2, 1_700_000_005_000),
+    ];
+    for (binary, block, tx, tx_index, timestamp_ms) in code_rows {
+        batch.put_cell_by_data_hash(
+            &binary,
+            block,
+            &tx,
+            0,
+            ckbadger_store::CodeCellPlace {
+                tx_index,
+                timestamp_ms,
+            },
+        );
+    }
+    batch.commit().unwrap();
+
+    let app = create_router(test_config(store)).await;
+    let (status, list) = get_json(&app, "/scripts?limit=100").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let item = |id: &str| {
+        list["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["familyId"] == id)
+            .unwrap_or_else(|| panic!("family {id} listed: {list}"))
+            .clone()
+    };
+    let class = |class: &str, cells: i64, capacity: i128| {
+        serde_json::json!([{
+            "class": class,
+            "lockCellsCount": cells,
+            "lockOwnedCapacitySum": capacity.to_string(),
+            "referenceCount": 1
+        }])
+    };
+    let first = |block: i64, timestamp_ms: i64, version: [u8; 32]| {
+        serde_json::json!({
+            "blockNumber": block,
+            "timestampMs": timestamp_ms,
+            "versionHash": format!("0x{}", hex::encode(version))
+        })
+    };
+    for (family, expected_class, expected_first) in [
+        (
+            &families[0],
+            class("one_key", 2, 700),
+            first(10, 1_700_000_010_000, families[0].version),
+        ),
+        (
+            &families[1],
+            class("mixed", 3, 900),
+            first(20, 1_700_000_020_000, families[1].version),
+        ),
+        (
+            &families[2],
+            class("fixed", 1, 500),
+            first(30, 1_700_000_030_000, families[2].version),
+        ),
+        (
+            &families[3],
+            class("retired", 1, 300),
+            first(5, 1_700_000_005_000, families[3].version),
+        ),
+    ] {
+        let listed = item(family.id);
+        assert_eq!(
+            listed["codeClasses"], expected_class,
+            "{}: {listed}",
+            family.id
+        );
+        assert_eq!(
+            listed["firstDeployedAt"], expected_first,
+            "{}: {listed}",
+            family.id
+        );
+    }
+    assert_eq!(
+        list["classSummary"],
+        serde_json::json!([
+            {"class":"fixed","lockCellsCount":1,"lockOwnedCapacitySum":"500","referenceCount":1,"familyCount":1},
+            {"class":"mixed","lockCellsCount":3,"lockOwnedCapacitySum":"900","referenceCount":1,"familyCount":1},
+            {"class":"one_key","lockCellsCount":2,"lockOwnedCapacitySum":"700","referenceCount":1,"familyCount":1},
+            {"class":"retired","lockCellsCount":1,"lockOwnedCapacitySum":"300","referenceCount":1,"familyCount":1}
+        ]),
+        "{list}"
+    );
+}
+
+/// Lane "scripts list", the `native_type_id` change at the routes: a Type ID
+/// reference whose live Type ID cell holds data that is not code, after its
+/// code cell was consumed (lineage observed, binding retired). Custody, on
+/// the family page and on the list, says `retired`, and the code-cell
+/// endpoints resolve no binary: as when the reference's first live cell
+/// decided.
+#[tokio::test]
+async fn a_live_type_id_cell_that_is_not_code_is_retired_custody_and_resolves_no_binary() {
+    let store = test_store();
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[0x5a; 32]);
+    let binary = [0x5b; 32];
+    let tx = [0x5c; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "state-held",
+        &ScriptFamilyInfo {
+            family_id: "state-held".to_string(),
+            name: "State Held".to_string(),
+            versions_count: 1,
+            lock_cells_count: 1,
+            live_cells_count: 1,
+            cells_count: 1,
+            owned_capacity_sum: 300,
+            ..Default::default()
+        },
+    );
+    batch.put_script_family_by_name("State Held", "state-held");
+    batch.put_script_version_by_family("state-held", &binary);
+    batch.put_script_version(
+        &binary,
+        &ScriptVersionInfo {
+            version_hash: binary.to_vec(),
+            family_id: Some("state-held".to_string()),
+            name: Some("State Held".to_string()),
+            registered_references: vec![(reference.clone(), 1)],
+            type_id_deployments: vec![(reference.clone(), 10)],
+            canonical_reference_hash: Some(reference.clone()),
+            canonical_hash_type: Some(1),
+            lock_cells_count: 1,
+            lock_live_cells_count: 1,
+            lock_owned_capacity_sum: 300,
+            ..Default::default()
+        },
+    );
+    batch.put_script_reference_info(
+        1,
+        &reference,
+        &ScriptReferenceInfo {
+            reference_hash: reference.clone(),
+            hash_type: 1,
+            lock_cells_count: 1,
+            lock_live_cells_count: 1,
+            lock_owned_capacity_sum: 300,
+            ..Default::default()
+        },
+    );
+    // The reference's one live cell: Type ID, holding state, not code.
+    batch.put_cell(
+        &tx,
+        0,
+        &LiveCellInfo {
+            capacity: 300_00000000,
+            lock_code_hash: default_lock_code_hash().try_into().unwrap(),
+            lock_hash_type: 1,
+            lock_args: vec![0x01; 20],
+            type_code_hash: Some(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x5a; 32]),
+            data_size: 9,
+            udt_amount: None,
+            data_hash: Some([0x5d; 32]),
+        },
+        20,
+    );
+    batch.put_cell_by_type(&reference, 20, &tx, 0);
+    batch.commit().unwrap();
+
+    let app = create_router(test_config(store)).await;
+    let (status, detail) = get_json(&app, "/scripts/State%20Held").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["references"][0]["custody"]["class"], "retired",
+        "{detail}"
+    );
+    assert_eq!(
+        detail["codeClasses"],
+        serde_json::json!([{"class":"retired","lockCellsCount":1,"lockOwnedCapacitySum":"300","referenceCount":1}]),
+        "{detail}"
+    );
+    let (status, list) = get_json(&app, "/scripts").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        list["data"][0]["codeClasses"],
+        serde_json::json!([{"class":"retired","lockCellsCount":1,"lockOwnedCapacitySum":"300","referenceCount":1}]),
+        "{list}"
+    );
+    for query in [
+        format!("code_hash=0x{}&hash_type=type", hex::encode(&reference)),
+        format!("code_hash=0x{}", hex::encode(&reference)),
+    ] {
+        let (status, cells) = get_json(&app, &format!("/scripts/code-cells?{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {cells}");
+        assert_eq!(cells["totalCount"], 0, "{query}: {cells}");
+        assert!(cells["resolvedVersionHash"].is_null(), "{query}: {cells}");
+    }
+}
+
+/// Lane "scripts list", round 2, item 6: a code cell's creation place and
+/// time have one source in the API, its code index row. A family whose code
+/// cell has its index row and NO header at its creating block answers its
+/// deployment's time (Index Time: no history event, which would read the
+/// block's chain time); a family whose code cell's creating transaction has
+/// NO position (no `tx_hash_map` / `tx_index` row) answers its history's
+/// creation index (Index Position).
+#[tokio::test]
+async fn a_code_cells_creation_place_and_time_are_its_code_index_rows() {
+    let store = test_store();
+    let secp: [u8; 32] = default_lock_code_hash().try_into().unwrap();
+    let time_version = [0xd7; 32];
+    let reference = compute_script_hash(&[0x61; 32], 1, &[0x09]);
+    let position_version = [0xd8; 32];
+    // block 20 has its header; block 10 has none
+    seed_block_headers_at(&store, &[(20, 1_700_000_020_000)]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    for (id, name, version, registered) in [
+        (
+            "index-time",
+            "Index Time",
+            time_version,
+            (reference.clone(), 1u8),
+        ),
+        (
+            "index-position",
+            "Index Position",
+            position_version,
+            (position_version.to_vec(), 2u8),
+        ),
+    ] {
+        batch.put_script_family(
+            id,
+            &ScriptFamilyInfo {
+                family_id: id.to_string(),
+                name: name.to_string(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        );
+        batch.put_script_family_by_name(name, id);
+        batch.put_script_version_by_family(id, &version);
+        batch.put_script_version(
+            &version,
+            &ScriptVersionInfo {
+                version_hash: version.to_vec(),
+                family_id: Some(id.to_string()),
+                name: Some(name.to_string()),
+                registered_references: vec![registered.clone()],
+                canonical_reference_hash: Some(registered.0.clone()),
+                canonical_hash_type: Some(registered.1),
+                ..Default::default()
+            },
+        );
+        batch.put_script_reference_info(
+            registered.1,
+            &registered.0,
+            &ScriptReferenceInfo {
+                reference_hash: registered.0.clone(),
+                hash_type: registered.1,
+                ..Default::default()
+            },
+        );
+    }
+    batch.put_script_reference_to_version(2, &position_version, &position_version);
+    let cell = |version: [u8; 32], type_args: Option<Vec<u8>>| LiveCellInfo {
+        capacity: 100_00000000,
+        lock_code_hash: secp,
+        lock_hash_type: 1,
+        lock_args: vec![0x01; 20],
+        type_code_hash: type_args.as_ref().map(|_| [0x61; 32]),
+        type_hash_type: type_args.as_ref().map(|_| 1),
+        type_args,
+        data_size: 32,
+        udt_amount: None,
+        data_hash: Some(version),
+    };
+    // Index Time's code cell: live under the generic reference, block 10,
+    // created by transaction 2 of a block with no header
+    batch.put_cell(&[0xe7; 32], 0, &cell(time_version, Some(vec![0x09])), 10);
+    batch.put_cell_by_type(&reference, 10, &[0xe7; 32], 0);
+    batch.put_cell_by_data_hash(
+        &time_version,
+        10,
+        &[0xe7; 32],
+        0,
+        code_cell_place(2, 1_700_000_010_000),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &[0xe7; 32],
+        0,
+        &code_cell_row(&time_version, false, &secp, 1, &[0x01; 20]),
+    );
+    // Index Position's code cell: block 20, created by transaction 3, whose
+    // position no row states
+    batch.put_cell(&[0xe8; 32], 1, &cell(position_version, None), 20);
+    batch.put_cell_by_data_hash(
+        &position_version,
+        20,
+        &[0xe8; 32],
+        1,
+        code_cell_place(3, 1_700_000_020_000),
+    );
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+
+    let (status, detail) = get_json(&app, "/scripts/Index%20Time").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployedAt"], 1_700_000_010_000i64,
+        "{detail}"
+    );
+    assert_eq!(detail["versions"][0]["firstDeployedTxIndex"], 2, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployments"][0]["deployedAt"], 1_700_000_010_000i64,
+        "{detail}"
+    );
+    assert!(detail["history"].as_array().unwrap().is_empty(), "{detail}");
+
+    let (status, detail) = get_json(&app, "/scripts/Index%20Position").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let history = detail["history"].as_array().unwrap();
+    assert_eq!(history.len(), 1, "{detail}");
+    assert_eq!(history[0]["event"], "deployed", "{detail}");
+    assert_eq!(history[0]["txIndex"], 3, "{detail}");
+    assert_eq!(history[0]["timestamp"], 1_700_000_020_000i64, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployments"][0]["deployedAt"], 1_700_000_020_000i64,
+        "{detail}"
+    );
 }

@@ -610,7 +610,7 @@ pub(super) async fn get_evidence(
         };
         Ok(Ok(build_evidence(
             &state.store,
-            &mut crate::utils::ScriptNamer::new(&state.store, &state.append_only_store),
+            &mut crate::utils::ScriptNamer::new(&state.store),
             &state.ckb_network,
             tip_number,
             &tip,
