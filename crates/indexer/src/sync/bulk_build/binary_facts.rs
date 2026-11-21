@@ -1711,6 +1711,65 @@ mod tests {
         );
     }
 
+    /// Round 2, B2: for every tag, its data holds an amount exactly when the
+    /// tag is a UDT tag (`CellSemanticTag::udt_standard`, the one statement
+    /// the amount rule reads), and data shorter than an amount holds none.
+    #[test]
+    fn a_tags_data_holds_an_amount_exactly_when_the_tag_is_a_udt_tag() {
+        let data = 5u128.to_le_bytes();
+        for &tag in CellSemanticTag::ALL {
+            let read = parse_binary_udt_amount(tag, &data, &[0xAA; 32], 0).unwrap();
+            assert_eq!(read.is_some(), tag.udt_standard().is_some(), "{tag:?}");
+            if read.is_some() {
+                assert_eq!(read, Some(5), "{tag:?}");
+            }
+            assert_eq!(
+                parse_binary_udt_amount(tag, &data[..15], &[0xAA; 32], 0).unwrap(),
+                None,
+                "{tag:?}: 15 bytes"
+            );
+        }
+    }
+
+    /// Round 2, B4: the tag a registered pair classifies to has the standard
+    /// the pair rule gives it (`UdtParser::is_udt_code_hash_bytes`), for every
+    /// pair the registry knows by every hash type and for a pair of the
+    /// compatible list. A tag given to the wrong cells (a compatible pair
+    /// tagged as the canonical xUDT, say), which the per-tag table of
+    /// `facts::every_udt_tag_maps_to_its_standard_and_back` cannot see, fails
+    /// here.
+    #[test]
+    fn every_registered_pairs_tag_has_the_standard_its_pair_runs() {
+        let (compatible_code, compatible_hash_type) =
+            crate::parser::registry::a_compatible_pair_for_test();
+        let mut pairs: Vec<(Vec<u8>, i16)> = PROTOCOL_REGISTRY
+            .protocol_pairs()
+            .flat_map(|((code_hash, _), _)| {
+                [0i16, 1, 2, 4].map(|hash_type| (code_hash.to_vec(), hash_type))
+            })
+            .collect();
+        pairs.push((compatible_code.to_vec(), i16::from(compatible_hash_type)));
+        let mut standards = std::collections::BTreeSet::new();
+        for (code_hash, hash_type) in pairs {
+            let by_tag = code_hash_to_semantic_tag(&code_hash, hash_type).udt_standard();
+            let by_pair = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type);
+            assert_eq!(
+                by_tag,
+                by_pair,
+                "0x{} by hash type {hash_type}",
+                hex::encode(&code_hash)
+            );
+            if let Some(standard) = by_pair {
+                standards.insert(standard.as_str());
+            }
+        }
+        assert_eq!(
+            standards.into_iter().collect::<Vec<_>>(),
+            vec!["sudt", "xudt", "xudt_compatible"],
+            "every standard is among the pairs"
+        );
+    }
+
     #[test]
     fn parse_binary_udt_amount_plain_returns_none() {
         let result = parse_binary_udt_amount(CellSemanticTag::Plain, &[], &[0xAA; 32], 0).unwrap();

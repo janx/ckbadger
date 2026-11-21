@@ -252,9 +252,30 @@ impl std::fmt::Display for CellLocator<'_> {
     }
 }
 
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum CellSemanticTag {
+/// Declares [`CellSemanticTag`] and, for the tests, [`CellSemanticTag::ALL`]
+/// from ONE list of tags (lane "compatible amount", round 2): a tag cannot be
+/// declared without being in the list every per-tag test walks. A
+/// hand-written list beside the enum, or an exhaustive `match` mapping each
+/// tag to its place in one, still compiles when a new tag is given a place
+/// the list does not have; this cannot.
+macro_rules! declare_cell_semantic_tags {
+    ($($(#[$attr:meta])* $tag:ident,)+) => {
+        #[doc(hidden)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+        pub enum CellSemanticTag {
+            $($(#[$attr])* $tag,)+
+        }
+
+        #[cfg(test)]
+        impl CellSemanticTag {
+            /// Every tag, in declaration order, declared with the enum.
+            pub(crate) const ALL: &'static [CellSemanticTag] =
+                &[$(CellSemanticTag::$tag,)+];
+        }
+    };
+}
+
+declare_cell_semantic_tags! {
     Plain,
     Dao,
     Sudt,
@@ -774,21 +795,24 @@ pub(crate) fn parse_protocol_facts(
 mod tests {
     use super::*;
 
-    /// Every tag, for the rules that must answer for each.
-    const ALL_TAGS: [CellSemanticTag; 12] = [
-        CellSemanticTag::Plain,
-        CellSemanticTag::Dao,
-        CellSemanticTag::Sudt,
-        CellSemanticTag::Xudt,
-        CellSemanticTag::XudtCompatible,
-        CellSemanticTag::Dotbit,
-        CellSemanticTag::BitCell,
-        CellSemanticTag::DidCkb,
-        CellSemanticTag::Mnft,
-        CellSemanticTag::Spore,
-        CellSemanticTag::Cluster,
-        CellSemanticTag::DotCell,
-    ];
+    /// Every tag, for the rules that must answer for each:
+    /// [`CellSemanticTag::ALL`], declared with the enum.
+    const ALL_TAGS: &[CellSemanticTag] = CellSemanticTag::ALL;
+
+    /// Round 2, B3: the list every per-tag test walks is the enum's
+    /// declaration, in its order, each tag once (its discriminant is its
+    /// place). That it is complete is the macro's: a tag is declared in it.
+    #[test]
+    fn all_is_every_tag_once_in_declaration_order() {
+        for (place, tag) in CellSemanticTag::ALL.iter().enumerate() {
+            assert_eq!(*tag as usize, place, "{tag:?}");
+        }
+        assert_eq!(
+            CellSemanticTag::ALL.last(),
+            Some(&CellSemanticTag::DotCell),
+            "the last declared tag"
+        );
+    }
 
     /// Lane "compatible amount": the one rule of where a cell's protocol
     /// facts come from reads the xUDT extension for exactly the tags of the
@@ -796,7 +820,7 @@ mod tests {
     /// `udt_standard`), and parses protocol facts for no UDT tag.
     #[test]
     fn the_xudt_extension_is_read_for_exactly_the_xudt_layout() {
-        for tag in ALL_TAGS {
+        for &tag in ALL_TAGS {
             let xudt_layout = tag
                 .udt_standard()
                 .is_some_and(|standard| standard.is_xudt());
@@ -820,10 +844,18 @@ mod tests {
     /// the standard of each tag are one mapping each way, a standard for
     /// exactly the three UDT tags (the compatible one among them: the bulk
     /// token owner's holders, transfers and `TOKEN_DAILY` membership ask it).
+    ///
+    /// What it guards and what it does not (round 2, B4): its table restates
+    /// `udt_standard`'s match, so it holds that table to a second, deliberate
+    /// statement (a change to one fails here until the other says the same)
+    /// and that `of_udt` inverts it. It does not say that the three UDT tags
+    /// are given to the right cells: that the tag a pair classifies to has
+    /// the standard the pair rule gives is
+    /// `binary_facts::every_registered_pairs_tag_has_the_standard_its_pair_runs`.
     #[test]
     fn every_udt_tag_maps_to_its_standard_and_back() {
         use crate::parser::UdtStandard;
-        for tag in ALL_TAGS {
+        for &tag in ALL_TAGS {
             let expected = match tag {
                 CellSemanticTag::Sudt => Some(UdtStandard::Sudt),
                 CellSemanticTag::Xudt => Some(UdtStandard::Xudt),
@@ -851,7 +883,7 @@ mod tests {
     fn no_tag_but_dotbits_names_a_dotbit_account() {
         let interner = crate::sync::bulk_build::interner::IdentityInterner::default();
         let id = interner.intern_bytes(vec![0x01]);
-        for tag in ALL_TAGS {
+        for &tag in ALL_TAGS {
             if tag == CellSemanticTag::Dotbit {
                 continue;
             }
