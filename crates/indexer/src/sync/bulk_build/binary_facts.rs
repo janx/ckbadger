@@ -14,7 +14,7 @@ use crate::parser::dao::{DaoParser, DaoState};
 use crate::parser::dotbit::DotbitWitnessBundle;
 use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use crate::parser::script::ScriptParser;
-use crate::parser::udt::UdtParser;
+use crate::parser::udt::{UdtParser, UdtStandard};
 use crate::sync::dao_helpers::occupied_capacity_shannons_i64;
 
 use super::facts::{
@@ -747,19 +747,25 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
 /// The live rule is `token_helpers::parse_parsed_cell_udt_amount`: a cell of a
 /// UDT pair holds its first 16 bytes as its amount, shorter data none.
 ///
-/// Exhaustive on purpose: no `_` arm. The compatible tag (resync fix round 4,
-/// item 1) fell in one and every bulk-synced xUDT-compatible cell had no
-/// amount: no token row, holder or transfer, a consumed RUSD cell zero to the
-/// Stable++ detector (lane "compatible amount"). A new tag must say here
-/// whether its data holds an amount.
+/// Whether a tag is a UDT tag is said in ONE place,
+/// `CellSemanticTag::udt_standard` (round 2, B1): this function reads it and
+/// decides per standard, exhaustively. The compatible tag (resync fix round 4,
+/// item 1) once fell in a `_` arm here and every bulk-synced xUDT-compatible
+/// cell had no amount: no token row, holder or transfer, a consumed RUSD cell
+/// zero to the Stable++ detector (lane "compatible amount"). A list of the
+/// non-UDT tags here was a second statement of `udt_standard` that a new
+/// xUDT-layout tag could be written into and compile.
 fn parse_binary_udt_amount(
     semantic_tag: CellSemanticTag,
     data: &[u8],
     tx_hash: &[u8; 32],
     output_index: i16,
 ) -> Result<Option<u128>> {
-    match semantic_tag {
-        CellSemanticTag::Sudt => {
+    let Some(standard) = semantic_tag.udt_standard() else {
+        return Ok(None);
+    };
+    match standard {
+        UdtStandard::Sudt => {
             let amount = UdtParser::parse_amount(data);
             if amount.is_none() {
                 // A cell tagged sUDT but with data too short for a u128 amount is a
@@ -778,18 +784,7 @@ fn parse_binary_udt_amount(
         }
         // The xUDT layout, canonical or compatible (`UdtStandard::is_xudt`):
         // data too short for an amount is owner-mode data, no amount.
-        CellSemanticTag::Xudt | CellSemanticTag::XudtCompatible => {
-            Ok(UdtParser::parse_amount(data))
-        }
-        CellSemanticTag::Plain
-        | CellSemanticTag::Dao
-        | CellSemanticTag::Dotbit
-        | CellSemanticTag::BitCell
-        | CellSemanticTag::DidCkb
-        | CellSemanticTag::Mnft
-        | CellSemanticTag::Spore
-        | CellSemanticTag::Cluster
-        | CellSemanticTag::DotCell => Ok(None),
+        UdtStandard::Xudt | UdtStandard::XudtCompatible => Ok(UdtParser::parse_amount(data)),
     }
 }
 
