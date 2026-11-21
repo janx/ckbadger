@@ -105,12 +105,22 @@ use rocksdb::DB;
 ///   cell of a deployment of the registry's compatible list has its amount,
 ///   the first 16 bytes of its data, on both sync paths. Layout 9's bulk sync
 ///   read no amount for such a cell (resync fix round 4, item 1 gave it its
-///   own tag, which the bulk amount parser's `_` arm took), so a store stamped
-///   9 that a bulk sync wrote holds no token row, holder, transfer or token
-///   statistic of RUSD, ccBTC or wCKB, activity rows that read their consumed
-///   cells as no amount (a transfer read as a mint, the Stable++ supply
-///   direction wrong), and the API answers 500 on their cells. No row format
-///   and no column family changes.
+///   own tag, which the bulk amount parser's `_` arm took). What it wrote, in
+///   both stores:
+///   - the append-only store: each such cell's payload (`cells`) has no
+///     `udt_amount`. A payload is written once, when its cell is created, and
+///     never updated or deleted, so a layout-9 payload stays without its
+///     amount, and the live path, which reads a consumed input's amount from
+///     it after the take-over, reads none: only a re-sync repairs the store;
+///   - the domain store: no token row, holder or transfer of RUSD, ccBTC or
+///     wCKB, no transfer count (`TOKEN_TRANSFERS`) or `TOKEN_HOURLY` row; its
+///     `TOKEN_DAILY` rows exist (every cell of the token counted, capacity and
+///     transactions) with no mint, burn or transfer facts; activity rows that
+///     read the consumed cells as no amount (a transfer read as a mint, the
+///     Stable++ supply direction wrong).
+///
+///   The API answers 500 on their cells. No row format and no column family
+///   changes.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash

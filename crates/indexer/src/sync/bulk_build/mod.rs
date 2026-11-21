@@ -6396,9 +6396,9 @@ fn parsed_udt_cell_from_parts(
             context
         )
     })?;
-    // xUDT-compatible cells can carry non-amount payloads (e.g. owner-mode cells).
-    // These are legitimately tagged Xudt by semantic classification but have no
-    // fungible amount — skip them for token transfer processing.
+    // A UDT-tagged cell (sUDT, xUDT or xUDT-compatible: `udt_standard` above)
+    // can carry a non-amount payload (an owner-mode cell, data shorter than an
+    // amount): it moves no fungible amount, so it takes no part in transfers.
     let Some(amount) = udt_amount else {
         return Ok(None);
     };

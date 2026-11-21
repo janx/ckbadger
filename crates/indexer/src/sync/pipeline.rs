@@ -224,8 +224,9 @@ impl BatchFailureTracker {
 /// short for a u128 amount still occupies the token's capacity and counts.
 /// Returns the token's type script hash for a member cell.
 ///
-/// Bulk build reaches the same set through `CellSemanticTag::{Sudt, Xudt}`,
-/// which `classify_type_script_semantic_tag` derives from the same
+/// Bulk build reaches the same set through the tags with a standard
+/// (`CellSemanticTag::udt_standard`: sUDT, xUDT, xUDT-compatible), which
+/// `classify_type_script_semantic_tag` derives from the same
 /// `UdtParser::is_udt_code_hash_bytes` test.
 pub(crate) fn token_daily_member<'a>(
     type_script_hash: Option<&'a [u8]>,

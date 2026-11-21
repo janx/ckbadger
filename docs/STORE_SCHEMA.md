@@ -578,10 +578,13 @@ namespace includes:
   place and time (the creating transaction's index, the block's timestamp) and indexes every live
   code cell with a type script, Type ID included, with its lock and Type ID flag, so the script
   list reads those two indexes and no cell; layout 10 (lane "compatible amount") gives a cell of an
-  xUDT-compatible deployment its amount on both sync paths (layout 9's bulk sync read none, so its
-  store holds no token row, holder or transfer of such a token and activity rows that read its
-  consumed cells as no amount; no row format changes); a store stamped 2, 3, 4, 5, 6, 7, 8 or 9 is
-  refused.
+  xUDT-compatible deployment its amount on both sync paths. Layout 9's bulk sync read none, and
+  wrote that into both stores: in the append-only store each such cell's `cells` payload lacks its
+  `udt_amount` (written once at creation, never updated, so only a re-sync repairs it, and the live
+  path reads no amount from it for a consumed input after the take-over); in the domain store the
+  token has no `tokens` row, holder, transfer, transfer count or `TOKEN_HOURLY` row, its
+  `TOKEN_DAILY` rows carry no mint, burn or transfer facts, and its activity rows read the consumed
+  cells as no amount. No row format changes; a store stamped 2, 3, 4, 5, 6, 7, 8 or 9 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
