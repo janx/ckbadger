@@ -11082,6 +11082,20 @@ mod tests {
         /// caught up): `rows` when `None`.
         rows_late: Option<Vec<serde_json::Value>>,
         caught_up: std::sync::atomic::AtomicBool,
+        /// The API's synced block (the node's tip is 10).
+        synced_block: i64,
+    }
+
+    impl CodeIndexResponder {
+        /// The index `rows` (then `rows_late`), synced to the node's tip.
+        fn new(rows: Vec<serde_json::Value>, rows_late: Option<Vec<serde_json::Value>>) -> Self {
+            Self {
+                rows,
+                rows_late,
+                caught_up: std::sync::atomic::AtomicBool::new(false),
+                synced_block: 10,
+            }
+        }
     }
 
     impl Respond for CodeIndexResponder {
@@ -11089,7 +11103,8 @@ mod tests {
             if request.url.path() == "/api/v1/statistics/network" {
                 self.caught_up
                     .store(true, std::sync::atomic::Ordering::SeqCst);
-                return ResponseTemplate::new(200).set_body_json(network_stats_body(10));
+                return ResponseTemplate::new(200)
+                    .set_body_json(network_stats_body(self.synced_block));
             }
             if request.url.path() == "/api/v1/verify/code-cells" {
                 let query: HashMap<String, String> = request
@@ -11139,15 +11154,20 @@ mod tests {
         rows_late: Option<Vec<serde_json::Value>>,
         samples: Option<usize>,
     ) -> CheckResult {
+        run_code_index_responder(CodeIndexResponder::new(rows, rows_late), samples).unwrap()
+    }
+
+    /// S44 against `responder` with `--sample-count` `samples` (the mock
+    /// context's when `None`): the check's own outcome, an error included.
+    fn run_code_index_responder(
+        responder: CodeIndexResponder,
+        samples: Option<usize>,
+    ) -> anyhow::Result<CheckResult> {
         let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
         let server = runtime.block_on(MockServer::start());
         runtime.block_on(async {
             Mock::given(wiremock::matchers::any())
-                .respond_with(CodeIndexResponder {
-                    rows,
-                    rows_late,
-                    caught_up: std::sync::atomic::AtomicBool::new(false),
-                })
+                .respond_with(responder)
                 .mount(&server)
                 .await;
         });
@@ -11156,9 +11176,7 @@ mod tests {
             sample_count: samples.unwrap_or(ctx.sample_count),
             ..ctx
         };
-        CodeIndexValuesMatchChain
-            .run(&ctx, &ProgressReporter::new(None))
-            .unwrap()
+        CodeIndexValuesMatchChain.run(&ctx, &ProgressReporter::new(None))
     }
 
     /// The one finding of `result`, whose details name `reason`.
@@ -11332,6 +11350,66 @@ mod tests {
         let still = naming_no_cell(code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME));
         let result = run_code_index_check_through(vec![still.clone()], Some(vec![still]));
         assert_one_code_index_finding(&result, 0xd1, "names no cell");
+    }
+
+    /// Lane "scripts list", round 5, 1: rows that name no cell while the
+    /// API's synced block stays behind the node's tip for the whole wait (a
+    /// verify run during a bulk build, which writes the synced block only at
+    /// finalize, after the live markers) end the check in the wait's error
+    /// naming both blocks: no finding, no pass. A candidate that only names
+    /// no cell goes through the wait as a node reason does; the rows here are
+    /// right at the node, so naming no cell is their only reason.
+    #[test]
+    fn code_index_check_errs_on_rows_naming_no_cell_while_the_indexer_is_behind_the_node() {
+        let outcome = run_code_index_responder(
+            CodeIndexResponder {
+                synced_block: 9,
+                ..CodeIndexResponder::new(
+                    vec![
+                        naming_no_cell(code_row(CODE_X, 0xd1, 0, 1, CODE_INDEX_TIME)),
+                        naming_no_cell(code_row(CODE_Y, 0xd2, 1, 2, CODE_INDEX_TIME)),
+                    ],
+                    None,
+                )
+            },
+            None,
+        );
+        let words = match outcome {
+            Ok(result) => panic!(
+                "the bulk window was judged: passed={}, findings={:?}",
+                result.passed(),
+                result.findings
+            ),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(
+            words.contains("the indexer stands at block 9 and the node at 10"),
+            "{words}"
+        );
+    }
+
+    /// Round 5, 2: a node reason survives its cell's markers changing
+    /// between the walks ("markers aside", `filed_as`): a row that states a
+    /// wrong transaction index, its cell live at the first walk and consumed
+    /// at the second (the live marker gone, the consumed one there), is
+    /// still a finding.
+    #[test]
+    fn code_index_check_keeps_a_wrong_place_whose_cell_is_consumed_between_the_walks() {
+        // 0xd1 is transaction 1 of block 7; the row states 2
+        let live = code_row(CODE_X, 0xd1, 0, 2, CODE_INDEX_TIME);
+        let mut consumed = live.clone();
+        consumed["liveMarker"] = json!(false);
+        consumed["consumedMarker"] = json!(true);
+        let result = run_code_index_check_through(vec![live], Some(vec![consumed]));
+        assert_one_code_index_finding(&result, 0xd1, "the row states transaction index 2");
+        assert!(
+            !result.findings[0]
+                .details
+                .iter()
+                .any(|detail| detail.contains("names no cell")),
+            "{:?}",
+            result.findings
+        );
     }
 
     /// Lane "scripts list", S44: rows that state the place and time the

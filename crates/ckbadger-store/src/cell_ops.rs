@@ -991,9 +991,11 @@ impl CkbadgerStore {
     /// at another block than its cell's creation block is refused, naming the key and both blocks.
     /// Read by the API only, through `list_version_code_cells`: `GET /scripts/{name}` (a family's
     /// deployments and history), `POST /scripts/lookup` (and the script identifier resolution it
-    /// shares), the capacity-history chart by code hash, and the cell page's spend requirements
-    /// (`current_spend_requirements`, `GET /cells/{tx_hash}/{output_index}`); the refusals reach
-    /// each of them. No sync path reads it.
+    /// shares), the capacity-history chart by code hash, and the cell page
+    /// (`GET /cells/{tx_hash}/{output_index}`) by two paths: its spend requirements
+    /// (`current_spend_requirements`) and a code cell's Type ID versions
+    /// (`code_cell_type_id_versions` → `script_type_id_history` → `script_history_for_versions`
+    /// → `versions_code_cells`); the refusals reach each of them. No sync path reads it.
     #[allow(clippy::type_complexity)]
     pub fn list_all_cells_by_data_hash(
         &self,
