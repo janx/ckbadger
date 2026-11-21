@@ -48,8 +48,10 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// list") changes the values of `cell_by_data_hash` and
 /// `live_code_cells_by_type`, neither pinned here (their bytes are pinned by
 /// the codecs' own tests, `ckbadger_store::code_cells`, and the bulk / live
-/// parity tests); the rows below are unchanged.
-const EXPECTED_STORE_LAYOUT: u32 = 9;
+/// parity tests); the rows below are unchanged. Layout 10 (lane "compatible
+/// amount") changes what a bulk sync writes for an xUDT-compatible token, not
+/// a row format; re-pinned on purpose from 9, the rows below unchanged.
+const EXPECTED_STORE_LAYOUT: u32 = 10;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

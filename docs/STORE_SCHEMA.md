@@ -577,7 +577,11 @@ namespace includes:
   generic type reference is settled; layout 9 (lane "scripts list") gives each code index row its
   place and time (the creating transaction's index, the block's timestamp) and indexes every live
   code cell with a type script, Type ID included, with its lock and Type ID flag, so the script
-  list reads those two indexes and no cell; a store stamped 2, 3, 4, 5, 6, 7 or 8 is refused.
+  list reads those two indexes and no cell; layout 10 (lane "compatible amount") gives a cell of an
+  xUDT-compatible deployment its amount on both sync paths (layout 9's bulk sync read none, so its
+  store holds no token row, holder or transfer of such a token and activity rows that read its
+  consumed cells as no amount; no row format changes); a store stamped 2, 3, 4, 5, 6, 7, 8 or 9 is
+  refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

@@ -101,12 +101,22 @@ use rocksdb::DB;
 ///   binary, the Type ID flag and the cell's lock (`LiveCodeCellValue`). A
 ///   store stamped 8 holds empty code index values and indexes neither a
 ///   Type ID code cell nor any lock. No column family is added.
+/// - 10: the rows of xUDT-compatible tokens (lane "compatible amount"): a
+///   cell of a deployment of the registry's compatible list has its amount,
+///   the first 16 bytes of its data, on both sync paths. Layout 9's bulk sync
+///   read no amount for such a cell (resync fix round 4, item 1 gave it its
+///   own tag, which the bulk amount parser's `_` arm took), so a store stamped
+///   9 that a bulk sync wrote holds no token row, holder, transfer or token
+///   statistic of RUSD, ccBTC or wCKB, activity rows that read their consumed
+///   cells as no amount (a transfer read as a mint, the Stable++ supply
+///   direction wrong), and the API answers 500 on their cells. No row format
+///   and no column family changes.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 9;
+pub const STORE_LAYOUT: u32 = 10;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -117,7 +127,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      row only once the chain holds the token and holding what the chain says, \
      an xUDT extension's Unique Cell bound by its pair, the live code cells indexed by their type \
      script, each code cell's place and time in the code index, every live code cell with a type \
-     script indexed with its lock and whether its type is Type ID";
+     script indexed with its lock and whether its type is Type ID, the amounts of xUDT-compatible \
+     tokens on both sync paths";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
