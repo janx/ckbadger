@@ -17,7 +17,7 @@ use crate::parser::stablepp::{
 };
 use crate::parser::udt::UdtParser;
 
-use super::activities::{OwnerAccum, ProtocolDetector, TxView};
+use super::activities::{InputCellView, OwnerAccum, ProtocolDetector, TxView};
 
 pub(crate) struct StableppDetector;
 
@@ -104,7 +104,7 @@ struct TxFacts {
 }
 
 impl TxFacts {
-    fn from_tx(tx: &TxView<'_>) -> Self {
+    fn from_tx(tx: &TxView<'_>) -> anyhow::Result<Self> {
         let mut facts = Self {
             vault_in: 0,
             vault_out: 0,
@@ -114,7 +114,7 @@ impl TxFacts {
             supply_out: ExactMagnitude::default(),
         };
 
-        for input in &tx.inputs {
+        for (input_index, input) in tx.inputs.iter().enumerate() {
             if is_stablepp_vault_lock(input.lock_code_hash, input.lock_hash_type) {
                 facts.vault_in += 1;
                 facts.structure_involved = true;
@@ -135,20 +135,9 @@ impl TxFacts {
                 .zip(input.type_hash_type)
                 .is_some_and(|(code_hash, hash_type)| is_stablepp_asset(code_hash, hash_type))
             {
-                // Consumed cells carry no raw data on either sync path, so the
-                // amount must come from the pre-resolved `udt_amount` — the
-                // same value `classify_input` uses.
-                facts
-                    .supply_in
-                    .add_u128(input.udt_amount.unwrap_or_else(|| {
-                        tracing::warn!(
-                            tx_hash = %hex::encode(tx.tx_hash),
-                            block_number = tx.block_number,
-                            "consumed Stable++ asset cell has no resolved xUDT amount; \
-                             treating it as zero for supply accounting"
-                        );
-                        0
-                    }));
+                if let Some(amount) = consumed_asset_amount(tx, input_index, input)? {
+                    facts.supply_in.add_u128(amount);
+                }
             }
         }
 
@@ -172,14 +161,17 @@ impl TxFacts {
                 .zip(output.type_hash_type)
                 .is_some_and(|(code_hash, hash_type)| is_stablepp_asset(code_hash, hash_type))
             {
-                // Created cells do carry their raw data on both sync paths.
-                facts
-                    .supply_out
-                    .add_u128(stablepp_asset_amount(output.data, tx));
+                // A created cell carries its data on both sync paths: its
+                // amount is read from it by the token rule. Data shorter than
+                // an amount holds none (an owner-mode cell, for one), and such
+                // a cell adds nothing to the supply that left.
+                if let Some(amount) = UdtParser::parse_amount(output.data) {
+                    facts.supply_out.add_u128(amount);
+                }
             }
         }
 
-        facts
+        Ok(facts)
     }
 
     fn supply_direction(&self) -> SupplyDirection {
@@ -235,26 +227,54 @@ impl TxFacts {
     }
 }
 
-/// Amount held by a newly created Stable++ asset cell.
+/// The amount a consumed Stable++ asset cell held; `None` for a cell that
+/// held none.
 ///
-/// The Stable++ asset is xUDT-compatible, so a cell carrying that type script
-/// always holds a 16-byte little-endian amount; a cell that does not is a
-/// protocol violation the on-chain script would have rejected. It is reported
-/// loudly rather than silently distorting the supply totals.
-fn stablepp_asset_amount(data: &[u8], tx: &TxView<'_>) -> u128 {
-    match UdtParser::parse_amount(data) {
-        Some(amount) => amount,
-        None => {
-            tracing::warn!(
-                tx_hash = %hex::encode(tx.tx_hash),
-                block_number = tx.block_number,
-                data_len = data.len(),
-                "created Stable++ asset cell carries no readable xUDT amount; \
-                 treating it as zero for supply accounting"
-            );
-            0
-        }
+/// A consumed cell reaches the detector without its data on both sync paths.
+/// What it has is the amount recorded when the cell was created (`udt_amount`)
+/// and the cell's data length (`data_size`). The asset is an xUDT-compatible
+/// token: every pair of it is a UDT pair of the amount rule
+/// (`registry::tests::every_pair_of_the_stablepp_asset_is_a_udt_pair_of_the_amount_rule`),
+/// and that rule records an amount for exactly the cells whose data is long
+/// enough to hold one ([`UdtParser::parse_amount`], [`UdtParser::AMOUNT_BYTES`]).
+/// So:
+///
+/// - a recorded amount is the amount;
+/// - none recorded, and data shorter than an amount: the cell held none (an
+///   owner-mode cell, for one). That is the cell's own state, not a repair,
+///   and it adds nothing to the supply that entered;
+/// - none recorded, and data that holds one: the indexer lost the amount. It
+///   is an error that stops the block, naming the cell. Read as zero it labels
+///   the transaction from a supply that never entered it: the bulk sync of
+///   the re-sync set recorded no amount for an xUDT-compatible cell, this
+///   function's predecessor wrote a warning and went on, and 662 mainnet
+///   transactions (5,259 warnings) carried a repay as a borrow and an
+///   unchanged supply as a mint, to the end of a sync nothing stopped
+///   (2026-11-21).
+fn consumed_asset_amount(
+    tx: &TxView<'_>,
+    input_index: usize,
+    input: &InputCellView<'_>,
+) -> anyhow::Result<Option<u128>> {
+    if let Some(amount) = input.udt_amount {
+        return Ok(Some(amount));
     }
+    if i64::from(input.data_size) < UdtParser::AMOUNT_BYTES as i64 {
+        return Ok(None);
+    }
+    anyhow::bail!(
+        "consumed Stable++ asset cell has data that holds an xUDT amount and no amount \
+         recorded for it (the amount written when the cell was created is lost): \
+         block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
+         data_size={}",
+        tx.block_number,
+        hex::encode(tx.tx_hash),
+        tx.tx_index,
+        input_index,
+        hex::encode(input.previous_tx_hash),
+        input.previous_output_index,
+        input.data_size
+    )
 }
 
 impl StableppDetector {
@@ -317,7 +337,7 @@ impl ProtocolDetector for StableppDetector {
         _type_calls: &[TypeCallEntry],
         _lock_calls: &[LockCallEntry],
     ) -> anyhow::Result<Vec<ProtocolAction>> {
-        let facts = TxFacts::from_tx(tx);
+        let facts = TxFacts::from_tx(tx)?;
         let Some(action) = facts.classify() else {
             return Ok(vec![]);
         };
