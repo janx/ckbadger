@@ -382,6 +382,9 @@ mod tests {
         type_args: Option<Vec<u8>>,
         udt_amount: Option<u128>,
         capacity: i64,
+        /// The consumed cell's own data length, as both sync paths hand it
+        /// over beside the amount they recorded for it.
+        data_size: i32,
         data: Vec<u8>,
     }
 
@@ -403,7 +406,7 @@ mod tests {
                 udt_amount: self.udt_amount,
                 bit_cell_identity_id: None,
                 dotcell: None,
-                data_size: 0,
+                data_size: self.data_size,
                 data: &self.data,
                 is_dao_withdraw_request: false,
                 dao_compensation: None,
@@ -449,6 +452,20 @@ mod tests {
         capacity: i64,
         type_code_hash: Option<&'static str>,
         udt_amount: Option<u128>,
+        /// The cell's data length where it is NOT the 16 bytes of `udt_amount`
+        /// (none without one): see [`FixtureCell::with_data_len`].
+        data_len: Option<usize>,
+    }
+
+    impl FixtureCell {
+        /// This cell with `len` bytes of data that are not its `udt_amount`: a
+        /// cell under the asset's type script whose data is too short to hold
+        /// an amount, or, consumed, with no amount and 16 bytes or more, a
+        /// cell whose amount the indexer did not record when it was created.
+        fn with_data_len(mut self, len: usize) -> Self {
+            self.data_len = Some(len);
+            self
+        }
     }
 
     fn cell(
@@ -466,6 +483,7 @@ mod tests {
             capacity,
             type_code_hash,
             udt_amount,
+            data_len: None,
         }
     }
 
@@ -507,10 +525,13 @@ mod tests {
                 vec![i as u8 + 0x40; 32]
             });
             // UDT cells carry a 16-byte little-endian amount in their data.
-            let data = c
-                .udt_amount
-                .map(|a| a.to_le_bytes().to_vec())
-                .unwrap_or_default();
+            let data = match c.data_len {
+                Some(len) => vec![0xD7; len],
+                None => c
+                    .udt_amount
+                    .map(|a| a.to_le_bytes().to_vec())
+                    .unwrap_or_default(),
+            };
             let type_args = c.type_code_hash.map(|_| Vec::new());
 
             if c.is_input {
@@ -523,6 +544,9 @@ mod tests {
                     type_args,
                     udt_amount: c.udt_amount,
                     capacity: c.capacity,
+                    // What does reach it beside the recorded amount is the
+                    // cell's data length.
+                    data_size: data.len() as i32,
                     // Consumed cells reach the detector WITHOUT their raw data
                     // on both sync paths (`batch.rs` supplies only a resolved
                     // .bit account id, `bulk_build` supplies `&[]`). Mirroring
@@ -564,15 +588,21 @@ mod tests {
     }
 
     fn stablepp_actions_of(tx: TxView<'_>) -> Vec<(String, serde_json::Value)> {
+        try_stablepp_actions_of(tx).unwrap()
+    }
+
+    /// The Stable++ actions the activity builder gives one transaction, or the
+    /// error it stops the block with.
+    fn try_stablepp_actions_of(tx: TxView<'_>) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(StableppDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(&[tx], &detectors)?;
         assert_eq!(actions_list.len(), 1);
-        actions_list[0]
+        Ok(actions_list[0]
             .protocol_actions
             .iter()
             .filter(|a| a.protocol == "stablepp")
             .map(|a| (a.action.clone(), a.metadata_value().unwrap()))
-            .collect()
+            .collect())
     }
 
     fn only_action(cells: &[FixtureCell]) -> (String, serde_json::Value) {
@@ -1398,6 +1428,146 @@ mod tests {
         assert_eq!(meta["supplyDirection"], "burn");
         assert_eq!(meta["vaultCount"], 0);
         assert_eq!(meta["hasIntent"], true);
+    }
+
+    // --- An asset cell's amount: recorded, none to hold, or lost ------------
+
+    const REPAYER_ARGS: &str = "0x39f845ecc469baad4f1e8c2318c322a4d4538e84";
+    const VAULT_ARGS: &str = "0x0001fd17037d3dc5491e61c84caae4ed071af96b9010";
+
+    /// A vault consumed and recreated beside the given asset cells: the action
+    /// is named by the supply direction alone (borrow, repay or adjust).
+    fn vault_kept_with(asset_cells: Vec<FixtureCell>) -> Vec<FixtureCell> {
+        let mut cells = vec![
+            cell(
+                true,
+                SPP_VAULT_LOCK,
+                VAULT_ARGS,
+                57800000000,
+                Some(VAULT_DATA_TYPE),
+                None,
+            ),
+            cell(
+                false,
+                SPP_VAULT_LOCK,
+                VAULT_ARGS,
+                57800000000,
+                Some(VAULT_DATA_TYPE),
+                None,
+            ),
+        ];
+        cells.extend(asset_cells);
+        cells
+    }
+
+    fn rusd(is_input: bool, amount: Option<u128>) -> FixtureCell {
+        cell(
+            is_input,
+            SECP_LOCK,
+            REPAYER_ARGS,
+            14200000000,
+            Some(RUSD_TYPE),
+            amount,
+        )
+    }
+
+    /// The defect of the re-sync set (2026-11-21): the bulk sync recorded no
+    /// amount for an xUDT-compatible cell, the detector read each consumed RUSD
+    /// cell as zero with a warning, and 662 mainnet transactions were labelled
+    /// from a supply that never entered them: a repay as a borrow. A consumed
+    /// asset cell whose data holds an amount and for which none is recorded is
+    /// a lost row of the indexer's own; the block stops there, naming the cell.
+    #[test]
+    fn a_consumed_asset_cell_with_an_amount_in_its_data_and_none_recorded_stops_the_block() {
+        // The transaction as the chain has it: 500 RUSD in, 200 out, a repay.
+        let (action, meta) = only_action(&vault_kept_with(vec![
+            rusd(true, Some(500)),
+            rusd(false, Some(200)),
+        ]));
+        assert_eq!(
+            (action.as_str(), &meta["supplyDirection"]),
+            ("repay", &"burn".into())
+        );
+
+        // The same transaction with the consumed cell's amount lost: its data
+        // is the 16 bytes of an amount, and no amount was recorded for it.
+        let lost = vault_kept_with(vec![
+            rusd(true, None).with_data_len(16),
+            rusd(false, Some(200)),
+        ]);
+        let result = stablepp_tx_then(&lost, try_stablepp_actions_of);
+        let error = match result {
+            Ok(actions) => {
+                panic!("a consumed asset cell with a lost amount was read as zero: {actions:?}")
+            }
+            Err(error) => format!("{error:#}"),
+        };
+        for part in [
+            // the block and the transaction of the fixture harness
+            "block=14000000",
+            &format!("tx_hash=0x{}", hex::encode([0x9A; 32])),
+            // the consumed cell: the third cell is the transaction's second input
+            "input_index=1",
+            &format!("prev_outpoint=0x{}:0", hex::encode([0u8; 32])),
+            "data_size=16",
+        ] {
+            assert!(error.contains(part), "the error names {part}: {error}");
+        }
+
+        // More data than an amount (an xUDT cell may carry extension data
+        // after it) holds one all the same.
+        let lost_with_extension = vault_kept_with(vec![
+            rusd(true, None).with_data_len(48),
+            rusd(false, Some(200)),
+        ]);
+        assert!(stablepp_tx_then(&lost_with_extension, try_stablepp_actions_of).is_err());
+    }
+
+    /// A cell under the asset's type script whose data is shorter than an
+    /// amount holds none (the token rule: `parse_parsed_cell_udt_amount`
+    /// records none for it, silently, on both sync paths). Consumed, it adds
+    /// nothing to the supply that entered: that is the cell's own state, no
+    /// repair, and no warning says otherwise.
+    #[test]
+    fn a_consumed_asset_cell_too_short_for_an_amount_adds_nothing_and_warns_of_nothing() {
+        use crate::label_import::test_log_capture::capture_warnings;
+
+        for short in [0, 8, 15] {
+            let cells = vault_kept_with(vec![
+                rusd(true, Some(500)),
+                rusd(true, None).with_data_len(short),
+                rusd(false, Some(500)),
+            ]);
+            let ((action, meta), logs) = capture_warnings(|| only_action(&cells));
+            assert_eq!(
+                (action.as_str(), &meta["supplyDirection"]),
+                ("adjust", &"flat".into()),
+                "data of {short} bytes"
+            );
+            assert_eq!(logs, "", "data of {short} bytes");
+        }
+    }
+
+    /// The same of a created cell: its data is in hand, shorter than an amount
+    /// it holds none, and it adds nothing to the supply that left.
+    #[test]
+    fn a_created_asset_cell_too_short_for_an_amount_adds_nothing_and_warns_of_nothing() {
+        use crate::label_import::test_log_capture::capture_warnings;
+
+        for short in [0, 8, 15] {
+            let cells = vault_kept_with(vec![
+                rusd(true, Some(500)),
+                rusd(false, Some(500)),
+                rusd(false, None).with_data_len(short),
+            ]);
+            let ((action, meta), logs) = capture_warnings(|| only_action(&cells));
+            assert_eq!(
+                (action.as_str(), &meta["supplyDirection"]),
+                ("adjust", &"flat".into()),
+                "data of {short} bytes"
+            );
+            assert_eq!(logs, "", "data of {short} bytes");
+        }
     }
 
     // --- Exact supply arithmetic ------------------------------------------
