@@ -284,14 +284,24 @@ impl CellSemanticTag {
     }
 
     /// The standard of a UDT cell's tag; `None` for any other tag: the one
-    /// mapping back.
+    /// mapping back. Exhaustive on purpose (lane "compatible amount"): which
+    /// tags are UDT cells decides holders, transfers and `TOKEN_DAILY`
+    /// membership, so a new tag says here whether it is one.
     pub fn udt_standard(self) -> Option<crate::parser::UdtStandard> {
         use crate::parser::UdtStandard;
         match self {
             Self::Sudt => Some(UdtStandard::Sudt),
             Self::Xudt => Some(UdtStandard::Xudt),
             Self::XudtCompatible => Some(UdtStandard::XudtCompatible),
-            _ => None,
+            Self::Plain
+            | Self::Dao
+            | Self::Dotbit
+            | Self::BitCell
+            | Self::DidCkb
+            | Self::Mnft
+            | Self::Spore
+            | Self::Cluster
+            | Self::DotCell => None,
         }
     }
 
@@ -804,6 +814,75 @@ mod tests {
             CellSemanticTag::XudtCompatible.protocol_facts_source(),
             ProtocolFactsSource::XudtExtensions
         );
+    }
+
+    /// Lane "compatible amount", the sweep: the tag of each UDT standard and
+    /// the standard of each tag are one mapping each way, a standard for
+    /// exactly the three UDT tags (the compatible one among them: the bulk
+    /// token owner's holders, transfers and `TOKEN_DAILY` membership ask it).
+    #[test]
+    fn every_udt_tag_maps_to_its_standard_and_back() {
+        use crate::parser::UdtStandard;
+        for tag in ALL_TAGS {
+            let expected = match tag {
+                CellSemanticTag::Sudt => Some(UdtStandard::Sudt),
+                CellSemanticTag::Xudt => Some(UdtStandard::Xudt),
+                CellSemanticTag::XudtCompatible => Some(UdtStandard::XudtCompatible),
+                CellSemanticTag::Plain
+                | CellSemanticTag::Dao
+                | CellSemanticTag::Dotbit
+                | CellSemanticTag::BitCell
+                | CellSemanticTag::DidCkb
+                | CellSemanticTag::Mnft
+                | CellSemanticTag::Spore
+                | CellSemanticTag::Cluster
+                | CellSemanticTag::DotCell => None,
+            };
+            assert_eq!(tag.udt_standard(), expected, "{tag:?}");
+            if let Some(standard) = expected {
+                assert_eq!(CellSemanticTag::of_udt(standard), tag, "{tag:?}");
+            }
+        }
+    }
+
+    /// The sweep: a consumed cell of any tag but `.bit`'s, carrying no `.bit`
+    /// facts, names no `.bit` account in its activity.
+    #[test]
+    fn no_tag_but_dotbits_names_a_dotbit_account() {
+        let interner = crate::sync::bulk_build::interner::IdentityInterner::default();
+        let id = interner.intern_bytes(vec![0x01]);
+        for tag in ALL_TAGS {
+            if tag == CellSemanticTag::Dotbit {
+                continue;
+            }
+            let input = ResolvedInputFacts {
+                outpoint: OutPointKey::new([0x0b; 32], 0),
+                created_at_block: 1,
+                created_by_block_dao_ar: 0,
+                capacity: 1,
+                occupied_capacity: 1,
+                udt_amount: None,
+                lock_script_hash_id: id,
+                lock_code_hash_id: id,
+                lock_hash_type: 1,
+                lock_args_id: id,
+                type_script_hash_id: None,
+                type_code_hash_id: None,
+                type_hash_type: None,
+                type_args_id: None,
+                data_size: 0,
+                data_hash: None,
+                semantic_tag: tag,
+                dao_state: None,
+                dao_compensation_ars: None,
+                protocol_facts: None,
+            };
+            assert_eq!(
+                crate::sync::bulk_build::bulk_input_dotbit_account_id(&input).unwrap(),
+                &[] as &[u8],
+                "{tag:?}"
+            );
+        }
     }
 
     fn mainnet_account_cell(data_hex: &str) -> ParsedCell {

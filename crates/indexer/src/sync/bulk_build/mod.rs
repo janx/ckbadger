@@ -5108,7 +5108,22 @@ pub(in crate::sync) fn bulk_input_dotbit_account_id(
             hex::encode(input.outpoint.tx_hash),
             input.outpoint.index
         ),
-        _ => Ok(&[]),
+        // Every other tag by name (lane "compatible amount": no `_` arm on
+        // the tag), its facts any but `.bit`'s: no account.
+        (
+            facts::CellSemanticTag::Plain
+            | facts::CellSemanticTag::Dao
+            | facts::CellSemanticTag::Sudt
+            | facts::CellSemanticTag::Xudt
+            | facts::CellSemanticTag::XudtCompatible
+            | facts::CellSemanticTag::BitCell
+            | facts::CellSemanticTag::DidCkb
+            | facts::CellSemanticTag::Mnft
+            | facts::CellSemanticTag::Spore
+            | facts::CellSemanticTag::Cluster
+            | facts::CellSemanticTag::DotCell,
+            _,
+        ) => Ok(&[]),
     }
 }
 
