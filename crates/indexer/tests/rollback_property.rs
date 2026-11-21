@@ -2435,26 +2435,47 @@ fn compatible_token_chain() -> Vec<BlockResponseWithCycles> {
     chain.blocks
 }
 
-/// Lane "compatible amount", round 2 (A2): the hand-over. The bulk sync
-/// (the production batch over the blocks as the node's molecule blocks)
-/// builds [`compatible_token_chain`] to block 1, where the compatible cells
-/// are created, completes, and the live path takes the store over (the
-/// startup steps) and consumes them: block 2's transfer and block 3's burn of
-/// A's last cell, reading the consumed inputs' amounts back from the payloads
-/// the bulk sync wrote. The token rows, holders, transfers, token statistics,
-/// activity rows and address rows of the domain store, and every cell payload
-/// of the append-only store, are byte-equal to those of the same blocks synced
-/// live from genesis. The bulk sync wrote no amount into a compatible cell's
-/// payload and no token row, so the live path read the consumed RUSD as no
-/// token at all.
-#[tokio::test]
-async fn a_compatible_token_bulk_synced_then_consumed_live_writes_the_rows_of_a_live_chain() {
-    let chain = compatible_token_chain();
-    let (handoff, tip) = (1usize, 3usize);
-    let plan = single_block_plan(chain.len());
+/// The domain CFs the hand-over tests hold byte-equal: every token row, the
+/// activity rows and the address rows a compatible token's cells move.
+const HANDOVER_CFS: [&str; 9] = [
+    ckbadger_store::CF_TOKENS,
+    ckbadger_store::CF_TOKEN_HOLDERS,
+    ckbadger_store::CF_TOKEN_HOLDERS_BY_BALANCE,
+    ckbadger_store::CF_ADDR_TOKENS_BY_BALANCE,
+    ckbadger_store::store::CF_TOKEN_TRANSFERS,
+    ckbadger_store::CF_STATS_TOKEN,
+    ckbadger_store::CF_TX_ACTIONS,
+    ckbadger_store::CF_ADDR_TXS,
+    ckbadger_store::CF_ADDR_BALANCE,
+];
 
+/// Every `CF_CELLS` payload of an append-only store, raw.
+fn cell_payloads(store: &CkbadgerStore) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    store
+        .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
+        .map(|row| {
+            let (key, value) = row.expect("iterate cells");
+            (key.to_vec(), value.to_vec())
+        })
+        .collect()
+}
+
+/// The hand-over, as a bulk sync then the live path run it: the bulk sync
+/// (the production batch over the blocks as the node's molecule blocks) builds
+/// `chain` to `handoff` and completes; `after_bulk` reads the store the bulk
+/// sync left; the live path takes the store over (the startup steps) and syncs
+/// to `tip`, a block a batch. The [`HANDOVER_CFS`] rows and every `CF_CELLS`
+/// payload must be byte-equal to those of the same blocks synced live from
+/// genesis. Returns (the taken-over stores, the all-live stores).
+async fn bulk_then_live_against_all_live(
+    chain: &[BlockResponseWithCycles],
+    handoff: usize,
+    tip: usize,
+    after_bulk: impl FnOnce(&CkbadgerStore),
+) -> (Stores, Stores) {
+    let plan = single_block_plan(chain.len());
     let live = open_stores();
-    sync_prefix(&live, &chain, &plan, 0, tip).await;
+    sync_prefix(&live, chain, &plan, 0, tip).await;
 
     let FixtureStores {
         domain,
@@ -2467,6 +2488,7 @@ async fn a_compatible_token_bulk_synced_then_consumed_live_writes_the_rows_of_a_
         &chain[..=handoff],
     )
     .unwrap_or_else(|e| panic!("bulk build to {handoff}: {e:#}"));
+    after_bulk(&domain);
     let indexer = restart(domain.clone(), append.clone(), NETWORK)
         .unwrap_or_else(|e| panic!("restart after the bulk build: {e:#}"));
     let bulk = Stores {
@@ -2475,60 +2497,294 @@ async fn a_compatible_token_bulk_synced_then_consumed_live_writes_the_rows_of_a_
         indexer,
         _dirs,
     };
-    sync_prefix(&bulk, &chain, &plan, handoff + 1, tip).await;
+    sync_prefix(&bulk, chain, &plan, handoff + 1, tip).await;
 
-    let token_cfs = [
-        ckbadger_store::CF_TOKENS,
-        ckbadger_store::CF_TOKEN_HOLDERS,
-        ckbadger_store::CF_TOKEN_HOLDERS_BY_BALANCE,
-        ckbadger_store::CF_ADDR_TOKENS_BY_BALANCE,
-        ckbadger_store::store::CF_TOKEN_TRANSFERS,
-        ckbadger_store::CF_STATS_TOKEN,
-        ckbadger_store::CF_TX_ACTIONS,
-        ckbadger_store::CF_ADDR_TXS,
-        ckbadger_store::CF_ADDR_BALANCE,
-    ];
-    let token_rows = |store: &CkbadgerStore| -> Dump {
+    let rows = |store: &CkbadgerStore| -> Dump {
         dump_domain(store)
             .into_iter()
-            .filter(|((cf, _), _)| token_cfs.contains(cf))
+            .filter(|((cf, _), _)| HANDOVER_CFS.contains(cf))
             .collect()
     };
-    let expected = token_rows(&live.domain);
+    let expected = rows(&live.domain);
     let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&rusd_type());
     assert!(
-        expected.contains_key(&(ckbadger_store::CF_TOKENS, type_hash.clone())),
+        expected.contains_key(&(ckbadger_store::CF_TOKENS, type_hash)),
         "the live chain holds the token row"
     );
     compare_dumps(
-        &token_rows(&bulk.domain),
+        &rows(&bulk.domain),
         &expected,
         &format!("bulk to {handoff} then live to {tip} vs live from genesis"),
     )
     .unwrap_or_else(|report| panic!("{report}"));
-
-    let payloads = |store: &CkbadgerStore| -> BTreeMap<Vec<u8>, Vec<u8>> {
-        store
-            .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
-            .map(|row| {
-                let (key, value) = row.expect("iterate cells");
-                (key.to_vec(), value.to_vec())
-            })
-            .collect()
-    };
-    let (bulk_payloads, live_payloads) = (payloads(&bulk._append), payloads(&live._append));
     assert_eq!(
-        bulk_payloads, live_payloads,
+        cell_payloads(&bulk._append),
+        cell_payloads(&live._append),
         "CF_CELLS, byte for byte, the bulk-written payloads among them"
     );
-    let minted = keys::encode_outpoint(&tx_hash(0x6001), 0).to_vec();
+    (bulk, live)
+}
+
+/// The amount a stored payload carries.
+fn payload_amount(store: &CkbadgerStore, tx: [u8; 32], index: i16) -> Option<u128> {
+    let key = keys::encode_outpoint(&tx, index).to_vec();
+    ckbadger_store::types::LiveCellInfo::decode(&cell_payloads(store)[&key])
+        .unwrap()
+        .udt_amount
+}
+
+/// Lane "compatible amount", round 2 (A2), the doc corrected in round 3: the
+/// hand-over at block 1 of [`compatible_token_chain`], where the compatible
+/// cells are created ([`bulk_then_live_against_all_live`]). The live path
+/// consumes ONE cell the bulk sync wrote: block 2's transfer of `0x6001:0`,
+/// whose amount it reads back from the bulk-written payload. Block 3's burn
+/// consumes `0x6002:1`, a cell the live path itself created in block 2. (The
+/// doc and the commit message of round 2, 3a8eb32b, said the burn read a
+/// bulk-written payload too; it does not. The burn of a bulk-written cell, a
+/// holder row the bulk sync wrote that the live path deletes, the bulk-written
+/// owner-mode cell consumed live and a Stable++ transaction over bulk-written
+/// cells are
+/// `a_taken_over_store_consumes_each_kind_of_bulk_written_compatible_cell_as_a_live_chain`.)
+/// The bulk sync wrote no amount into a compatible cell's payload and no token
+/// row, so the live path read the consumed RUSD as no token at all.
+#[tokio::test]
+async fn a_compatible_token_bulk_synced_then_consumed_live_writes_the_rows_of_a_live_chain() {
+    let chain = compatible_token_chain();
+    let (bulk, _live) = bulk_then_live_against_all_live(&chain, 1, 3, |_| {}).await;
     assert_eq!(
-        ckbadger_store::types::LiveCellInfo::decode(&bulk_payloads[&minted])
-            .unwrap()
-            .udt_amount,
+        payload_amount(&bulk._append, tx_hash(0x6001), 0),
         Some(1000),
         "the bulk-written payload of the minted cell carries its amount"
     );
+}
+
+/// The Stable++ vault lock (by type) the detector recognises.
+fn stablepp_vault_lock(owner: u8) -> Script {
+    Script {
+        code_hash: "0x4ed68fcb7eaa4ff78d46a2fad88a32ce9caffd4b96a0a4bba96ff4871f018675".to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode([owner; 20])),
+    }
+}
+
+/// A compatible token's chain whose LIVE blocks consume what block 1 created
+/// (lane "compatible amount", round 3, A). Genesis funds owner 1 (A) twice.
+/// Block 1: tx 0x6101 mints 1000 RUSD to A, an owner-mode RUSD cell to A (8
+/// bytes, no amount) and 300 RUSD to owner 3 (C, its only cell); tx 0x6102
+/// opens a Stable++ vault beside 500 RUSD to A. Block 2 consumes A's 1000
+/// into 600 for owner 2 (B) and 400 for A; block 3 burns C's 300; block 4
+/// consumes the owner-mode cell into a plain cell; block 5 consumes the vault
+/// and A's 500 and recreates both, the 500 unchanged (a Stable++ adjust).
+fn compatible_token_takeover_chain() -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T0,
+        vec![
+            (output(10_000, lock(1), None), "0x".to_string()),
+            (output(10_000, lock(1), None), "0x".to_string()),
+        ],
+    );
+    let rusd = |capacity_ckb: u64, owner: u8, units: u128| {
+        (
+            output(capacity_ckb, lock(owner), Some(rusd_type())),
+            data(&units.to_le_bytes()),
+        )
+    };
+    let plain =
+        |capacity_ckb: u64, owner: u8| (output(capacity_ckb, lock(owner), None), "0x".to_string());
+    let vault = || (output(500, stablepp_vault_lock(1), None), "0x".to_string());
+    chain.push(
+        T0 + 10 * MINUTE,
+        vec![
+            tx(
+                0x6101,
+                vec![input(tx_hash(0xc000), 0)],
+                vec![
+                    rusd(400, 1, 1000),
+                    (
+                        output(150, lock(1), Some(rusd_type())),
+                        data(&[1, 2, 3, 4, 5, 6, 7, 8]),
+                    ),
+                    rusd(200, 3, 300),
+                    plain(10_000 - 751, 1),
+                ],
+                vec![],
+            ),
+            tx(
+                0x6102,
+                vec![input(tx_hash(0xc000), 1)],
+                vec![vault(), rusd(200, 1, 500), plain(10_000 - 701, 1)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        T0 + 20 * MINUTE,
+        vec![tx(
+            0x6201,
+            vec![input(tx_hash(0x6101), 0)],
+            vec![rusd(200, 2, 600), rusd(199, 1, 400)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 30 * MINUTE,
+        vec![tx(
+            0x6301,
+            vec![input(tx_hash(0x6101), 2)],
+            vec![plain(199, 3)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 40 * MINUTE,
+        vec![tx(
+            0x6401,
+            vec![input(tx_hash(0x6101), 1)],
+            vec![plain(149, 1)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 50 * MINUTE,
+        vec![tx(
+            0x6501,
+            vec![input(tx_hash(0x6102), 0), input(tx_hash(0x6102), 1)],
+            vec![vault(), rusd(199, 1, 500)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// A token transfer record's block, from, to, amount, mint flag and burn flag.
+type TransferFacts = (i64, Option<Vec<u8>>, Vec<u8>, u128, bool, bool);
+
+/// Lane "compatible amount", round 3 (A): a store the bulk sync built to block
+/// 1 of [`compatible_token_takeover_chain`], taken over by the live path,
+/// which then consumes each kind of compatible cell the bulk sync wrote:
+/// 1. a transfer (block 2) and a burn (block 3) of bulk-written cells, the
+///    burn taking supply from 1800 to 1500;
+/// 2. C's holder row, written by the bulk sync (300) and deleted by the live
+///    path when block 3 consumes C's only cell;
+/// 3. the bulk-written owner-mode cell (block 4): no amount, no transfer, no
+///    token delta in its activity row;
+/// 4. a Stable++ transaction over the bulk-written vault and RUSD cell (block
+///    5): the detector reads the consumed 500 back from the bulk-written
+///    payload, so the activity row says `adjust`, supply direction `flat`.
+///
+/// Every row of [`HANDOVER_CFS`] and every cell payload equal those of the
+/// same blocks synced live from genesis ([`bulk_then_live_against_all_live`]);
+/// the four facts above are asserted on the taken-over store besides.
+#[tokio::test]
+async fn a_taken_over_store_consumes_each_kind_of_bulk_written_compatible_cell_as_a_live_chain() {
+    let chain = compatible_token_takeover_chain();
+    let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&rusd_type());
+    let lock_hash =
+        |owner: u8| ckbadger_indexer::parser::ScriptParser::compute_script_hash(&lock(owner));
+    let holders = |store: &CkbadgerStore| -> BTreeMap<Vec<u8>, u128> {
+        store
+            .list_token_holders(&type_hash, 10)
+            .unwrap()
+            .into_iter()
+            .map(|(lock, balance)| (lock, balance.to_u128().unwrap()))
+            .collect()
+    };
+    let (bulk, _live) = bulk_then_live_against_all_live(&chain, 1, 5, |store| {
+        assert_eq!(
+            holders(store),
+            BTreeMap::from([(lock_hash(1), 1500), (lock_hash(3), 300)]),
+            "the bulk sync's holders: A 1000 + 500, C 300"
+        );
+    })
+    .await;
+    let store = bulk.domain.as_ref();
+
+    // 1 and 2: the burn of C's bulk-written cell; C's row is gone.
+    assert_eq!(
+        holders(store),
+        BTreeMap::from([(lock_hash(1), 900), (lock_hash(2), 600)]),
+        "A 400 + 500, B 600; C's row deleted: supply 1500"
+    );
+    let transfers: Vec<TransferFacts> = store
+        .list_token_transfers(&type_hash, 20, None)
+        .unwrap()
+        .into_iter()
+        .map(|(block, _, record)| {
+            (
+                block,
+                record.from_lock_hash,
+                record.to_lock_hash,
+                record.amount,
+                record.is_mint,
+                record.is_burn,
+            )
+        })
+        .filter(|(block, ..)| *block >= 2)
+        .collect();
+    assert!(
+        transfers.contains(&(2, Some(lock_hash(1)), lock_hash(2), 600, false, false)),
+        "block 2's transfer of the bulk-written 1000: {transfers:?}"
+    );
+    assert!(
+        transfers
+            .iter()
+            .any(|(block, from, _, amount, _, burn)| *block == 3
+                && *from == Some(lock_hash(3))
+                && *amount == 300
+                && *burn),
+        "block 3 burns C's bulk-written 300: {transfers:?}"
+    );
+    assert!(
+        transfers.iter().all(|(block, ..)| *block != 4),
+        "the owner-mode cell moves no amount: {transfers:?}"
+    );
+
+    let actions = |tag: u16| {
+        let (block, index) = store.get_tx_location(&tx_hash(tag)).unwrap().unwrap();
+        store
+            .get_tx_actions(block, index, &tx_hash(tag))
+            .unwrap()
+            .unwrap()
+    };
+    // 3: the owner-mode cell's consumption carries no token delta.
+    let owner_mode = actions(0x6401);
+    assert!(
+        owner_mode.participants.iter().all(|party| party
+            .item_deltas
+            .iter()
+            .all(|delta| delta.kind != ckbadger_store::types::ItemKind::Token)),
+        "no token delta for a cell with no amount: {:?}",
+        owner_mode.participants
+    );
+    // 4: the Stable++ verdict over the bulk-written vault and RUSD cell.
+    let stablepp = |tag: u16| -> Vec<(String, Option<String>)> {
+        actions(tag)
+            .protocol_actions
+            .iter()
+            .filter(|action| action.protocol == "stablepp")
+            .map(|action| {
+                (
+                    action.action.clone(),
+                    action.metadata_value().unwrap()["supplyDirection"]
+                        .as_str()
+                        .map(str::to_string),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        stablepp(0x6102),
+        vec![("open_vault".to_string(), Some("mint".to_string()))],
+        "block 1, written by the bulk sync"
+    );
+    assert_eq!(
+        stablepp(0x6501),
+        vec![("adjust".to_string(), Some("flat".to_string()))],
+        "block 5, live, consuming the bulk-written 500"
+    );
+    assert_eq!(payload_amount(&bulk._append, tx_hash(0x6102), 1), Some(500));
+    assert_eq!(payload_amount(&bulk._append, tx_hash(0x6101), 1), None);
 }
 
 #[tokio::test]
