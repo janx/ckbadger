@@ -274,10 +274,10 @@ pub(crate) mod tests {
 
     /// Lane "compatible amount" (layout 10): a store stamped 9 that a bulk
     /// sync wrote holds no amount for any cell of an xUDT-compatible
-    /// deployment, so no token row, holder or transfer of RUSD, ccBTC or wCKB,
-    /// and activity rows that read their consumed cells as no amount; the API
-    /// answers 500 on their cells. Refused before anything is written, both
-    /// layouts named.
+    /// deployment (on mainnet RUSD, ccBTC and wCKB; testnet's too), so no
+    /// token row, holder or transfer of such a token, and activity rows that
+    /// read their consumed cells as no amount; the API answers 500 on their
+    /// cells. Refused before anything is written, both layouts named.
     #[test]
     fn a_store_stamped_without_compatible_token_rows_is_refused_before_anything_is_written() {
         let dir = tempfile::tempdir().unwrap();
