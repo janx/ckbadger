@@ -1040,6 +1040,14 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
 /// every test: this builder recorded no amount for an xUDT-compatible cell
 /// while the seams' builder did (lane "compatible amount"). Every field is
 /// read strictly: one the node could not have served is an error naming it.
+///
+/// Why not `ckb-jsonrpc-types`' own conversion (`core::BlockView::from`):
+/// that one computes every hash from the bytes and resets the header's roots
+/// (`IntoBlockView::into_view`), so a fixture's stated block and transaction
+/// hashes, which its inputs name, would not survive; it also accepts only
+/// canonical JSON numbers. This one builds the same molecule block and keeps
+/// the stated hashes (`fake_hash`). No sync calls it: production bulk reads
+/// the node's own molecule blocks from its database.
 pub(crate) fn raw_block_from_rpc(
     response: &crate::rpc::BlockResponseWithCycles,
 ) -> Result<RawCkbBlock> {
@@ -1763,6 +1771,210 @@ mod tests {
             vec!["sudt", "xudt", "xudt_compatible"],
             "every standard is among the pairs"
         );
+    }
+
+    /// The JSON of a block a node serves, every field the converter reads
+    /// set: block 100, one uncle with a proposal, a proposal, the cellbase and
+    /// one transaction with a code and a dep-group cell dep, a header dep, a
+    /// typed and an untyped output and two witnesses. Its hashes are names,
+    /// not digests, as a fixture's are.
+    fn converter_fixture_json() -> serde_json::Value {
+        let h = |byte: u8| format!("0x{}", hex::encode([byte; 32]));
+        let header = |number: u64, hash: u8| {
+            serde_json::json!({
+                "version": "0x0",
+                "compact_target": "0x1a08a97e",
+                "timestamp": "0x18c7b3b2b00",
+                "number": format!("0x{number:x}"),
+                "epoch": "0x7080006000028",
+                "parent_hash": h(0x11),
+                "transactions_root": h(0x22),
+                "proposals_hash": h(0x33),
+                "extra_hash": h(0x44),
+                "dao": h(0x01),
+                "nonce": "0x1f",
+                "hash": h(hash),
+            })
+        };
+        let lock = serde_json::json!({
+            "code_hash": SECP256K1_CODE_HASH, "hash_type": "type", "args": format!("0x{}", "11".repeat(20)),
+        });
+        serde_json::json!({
+            "header": header(100, 0x55),
+            "uncles": [{ "header": header(99, 0x56), "proposals": ["0x0102030405060708090a"] }],
+            "transactions": [
+                {
+                    "version": "0x0", "cell_deps": [], "header_deps": [],
+                    "inputs": [{ "since": "0x64", "previous_output": { "tx_hash": h(0), "index": "0xffffffff" } }],
+                    "outputs": [{ "capacity": "0x174876e800", "lock": lock, "type": null }],
+                    "outputs_data": ["0x"],
+                    "witnesses": [crate::sync::TEST_CELLBASE_WITNESS],
+                    "hash": h(0xc1),
+                },
+                {
+                    "version": "0x0",
+                    "cell_deps": [
+                        { "out_point": { "tx_hash": h(0xd0), "index": "0x0" }, "dep_type": "code" },
+                        { "out_point": { "tx_hash": h(0xd1), "index": "0x2" }, "dep_type": "dep_group" },
+                    ],
+                    "header_deps": [h(0xe0)],
+                    "inputs": [{ "since": "0x0", "previous_output": { "tx_hash": h(0xb0), "index": "0x1" } }],
+                    "outputs": [
+                        {
+                            "capacity": "0x34e62ce00", "lock": lock,
+                            "type": { "code_hash": crate::parser::udt::XUDT_CODE_HASH_TYPE, "hash_type": "type", "args": h(0x5c) },
+                        },
+                        { "capacity": "0x2540be400", "lock": lock, "type": null },
+                    ],
+                    "outputs_data": [format!("0x{}", hex::encode(9u128.to_le_bytes())), "0x"],
+                    "witnesses": ["0x", "0xabcd"],
+                    "hash": h(0xd2),
+                },
+            ],
+            "proposals": ["0x0a0b0c0d0e0f10111213"],
+        })
+    }
+
+    /// Round 2, C: the converter against the node's own types. One JSON
+    /// block, read as the indexer's RPC block and as `ckb-jsonrpc-types`'
+    /// block: the converter's molecule block is byte for byte the block the
+    /// node's types pack from the same JSON, its block, uncle and transaction
+    /// hashes are the ones the JSON states (the node's conversion,
+    /// `core::BlockView::from`, computes others), and the cycles are read
+    /// per transaction.
+    #[test]
+    fn the_converter_packs_the_nodes_block_and_keeps_the_stated_hashes() {
+        let json = converter_fixture_json();
+        let ours: crate::rpc::BlockResponseWithCycles = serde_json::from_value(
+            serde_json::json!({ "block": json.clone(), "cycles": ["0x10"] }),
+        )
+        .unwrap();
+        let node: ckb_jsonrpc_types::BlockView = serde_json::from_value(json).unwrap();
+
+        let raw = raw_block_from_rpc(&ours).expect("a block a node serves");
+        let packed: ckb_types::packed::Block = ckb_jsonrpc_types::Block {
+            header: node.header.inner.clone(),
+            uncles: node
+                .uncles
+                .iter()
+                .map(|uncle| ckb_jsonrpc_types::UncleBlock {
+                    header: uncle.header.inner.clone(),
+                    proposals: uncle.proposals.clone(),
+                })
+                .collect(),
+            transactions: node
+                .transactions
+                .iter()
+                .map(|tx| tx.inner.clone())
+                .collect(),
+            proposals: node.proposals.clone(),
+            extension: None,
+        }
+        .into();
+        assert_eq!(
+            hex::encode(raw.block.data().as_slice()),
+            hex::encode(packed.as_slice()),
+            "the molecule block"
+        );
+
+        let stated = |hash: &ckb_types::H256| -> [u8; 32] { hash.0 };
+        let block_hash: [u8; 32] = raw.block.hash().unpack();
+        assert_eq!(block_hash, stated(&node.header.hash));
+        let uncle_hashes: Vec<[u8; 32]> = raw
+            .block
+            .uncle_hashes()
+            .into_iter()
+            .map(|hash| hash.unpack())
+            .collect();
+        assert_eq!(uncle_hashes, vec![stated(&node.uncles[0].header.hash)]);
+        let tx_hashes: Vec<[u8; 32]> = raw
+            .block
+            .transactions()
+            .iter()
+            .map(|tx| tx.hash().unpack())
+            .collect();
+        assert_eq!(
+            tx_hashes,
+            node.transactions
+                .iter()
+                .map(|tx| stated(&tx.hash))
+                .collect::<Vec<_>>()
+        );
+        let computed: [u8; 32] = ckb_types::core::BlockView::from(node.clone())
+            .hash()
+            .unpack();
+        assert_ne!(
+            computed, block_hash,
+            "the node's own conversion computes the hash, so it is no fixture's way in"
+        );
+        assert_eq!(raw.cycles, vec![Some(16)]);
+    }
+
+    /// Round 2, C: every strict-field error of the converter, raised once,
+    /// naming its field and value.
+    #[test]
+    fn the_converter_refuses_each_field_a_node_could_not_serve() {
+        let cases: [(&str, serde_json::Value, &str); 10] = [
+            (
+                "/block/header/version",
+                "0xzz".into(),
+                "header.version '0xzz' is no hex u32",
+            ),
+            (
+                "/block/header/timestamp",
+                "18c7b3b2b00".into(),
+                "header.timestamp '18c7b3b2b00' lacks its 0x prefix",
+            ),
+            (
+                "/block/header/nonce",
+                "0xg".into(),
+                "header.nonce '0xg' is no hex u128",
+            ),
+            (
+                "/block/header/dao",
+                format!("0x{}", "01".repeat(31)).into(),
+                "is 31 bytes, not 32",
+            ),
+            (
+                "/block/transactions/1/hash",
+                "0xabc".into(),
+                "tx.hash '0xabc' is no hex bytes",
+            ),
+            (
+                "/block/proposals/0",
+                "0x0102".into(),
+                "block.proposals is no 10-byte proposal id: '0x0102'",
+            ),
+            (
+                "/block/transactions/1/outputs/0/lock/hash_type",
+                "lock".into(),
+                "output.lock hash type 'lock' is no CKB hash type",
+            ),
+            (
+                "/block/transactions/1/cell_deps/0/dep_type",
+                "code_group".into(),
+                "cell dep type 'code_group' is no CKB dep type",
+            ),
+            (
+                "/block/transactions/1/inputs/0/previous_output/index",
+                "0x100000000".into(),
+                "input.previous_output '0x100000000' is no hex u32",
+            ),
+            ("/cycles/0", "0x".into(), "cycles '0x' is no hex u64"),
+        ];
+        for (pointer, value, expected) in cases {
+            let mut json =
+                serde_json::json!({ "block": converter_fixture_json(), "cycles": ["0x10"] });
+            *json
+                .pointer_mut(pointer)
+                .unwrap_or_else(|| panic!("{pointer}")) = value;
+            let block: crate::rpc::BlockResponseWithCycles = serde_json::from_value(json).unwrap();
+            let error = raw_block_from_rpc(&block)
+                .err()
+                .unwrap_or_else(|| panic!("{pointer}: accepted"))
+                .to_string();
+            assert!(error.contains(expected), "{pointer}: {error}");
+        }
     }
 
     #[test]
