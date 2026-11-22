@@ -579,7 +579,9 @@ index in one pinned read view. It returns:
   So does a cell under a token's type script whose data is too short to hold an
   amount (0 to 15 bytes; the chain admits it): it is a live cell of the address
   in the `token` class, with its capacity, and no holding of a token, whether
-  or not the token has a row (the indexer writes one from cells with an amount).
+  or not the token has a row (a token has its row from its first cell that
+  carries an amount, the amount zero included, on both sync paths; a cell too
+  short for an amount gives it none).
   A token cell with 16 bytes of data or more and no recorded amount is neither:
   the amount written when it was created is lost, and the request fails, named
   by the address and the cell's out point (`UdtParser::recorded_amount`, the

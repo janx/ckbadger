@@ -849,22 +849,19 @@ impl TokenAccum {
         Ok(())
     }
 
+    /// The token's row: the row its first cell with an amount gave it (the
+    /// one statement of both sync paths, `token_row_from_first_cell`), with
+    /// the transfers the build counted.
     fn to_info(&self, _type_hash: Vec<u8>) -> TokenInfo {
         TokenInfo {
-            type_code_hash: self.type_code_hash.clone(),
-            hash_type: self.hash_type,
-            type_args: self.type_args.clone(),
-            standard: self.standard.to_string(),
-            name: None,
-            symbol: None,
-            decimals: None,
-            max_supply: None,
-            first_seen_block: self.first_seen_block,
-            icon_url: None,
-            description: None,
             transfers_count: self.transfers_count,
-            metadata_source: None,
-            chain_metadata: None,
+            ..crate::db::writer::udt::token_row_from_first_cell(
+                &self.type_code_hash,
+                self.hash_type,
+                &self.type_args,
+                self.standard,
+                self.first_seen_block,
+            )
         }
     }
 }

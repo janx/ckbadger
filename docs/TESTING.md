@@ -709,10 +709,14 @@ calendar, with **zero tolerance** —
   token's** (exact code hash, hash type and args), with no data-length filter:
   an owner-mode or short-data cell that carries no parsable amount still moves
   the token's capacity and occupied capacity. The live and the bulk writer
-  apply this same rule to `TOKEN_DAILY`; amount-dependent facets (supply,
-  holders, transfer counts, `TOKEN_HOURLY` and the token row itself) still
-  require a parsable u128 amount on both paths and never gate capacity
-  membership. The
+  apply this same rule to `TOKEN_DAILY`. The amount-dependent facets never
+  gate capacity membership, and each has its own condition, the same on both
+  paths: the token row exists from the token's first cell that carries a
+  parsable u128 amount (16 bytes of data or more), the amount zero included,
+  and says that cell's block; supply and holders are the amounts above zero
+  (a holder row is a positive balance); transfer counts and `TOKEN_HOURLY`
+  count movements of an amount (a lock's net of zero in a transaction is
+  none). The
   oracle states the rule independently rather than borrowing the writers'
   parser, so a writer that drifts from it fails here.
 - **Selection.** `--entity token:<type_hash>` (repeatable) picks entities

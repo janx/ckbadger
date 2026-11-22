@@ -2321,10 +2321,26 @@ impl Indexer {
                         })?;
                 }
 
-                // The token rows: those the batch's transfers move, and those
-                // its claims name (`process_udt_transfers_batch_with_state`
-                // writes a claimed row in the claim's block's scope).
-                if !all_transfers.is_empty() || !max_supply_observations.is_empty() {
+                // What gives a token its row: its first cell that carries an
+                // amount, zero included (`TokenFirstCell`). Every such cell
+                // the batch creates is an `output_udts` entry
+                // (`UdtParser::parse_udt_cell`), read here in the chain's
+                // order.
+                let token_first_cells = crate::db::writer::udt::token_first_cells(
+                    udt_tx_contexts.iter().flat_map(|ctx| {
+                        ctx.output_udts
+                            .iter()
+                            .map(move |cell| (ctx.block_number, cell))
+                    }),
+                );
+                // The token rows: those the batch's first cells create, those
+                // its transfers move, and those its claims name
+                // (`process_udt_transfers_batch_with_state` writes a created
+                // or claimed row in its block's scope).
+                if !all_transfers.is_empty()
+                    || !max_supply_observations.is_empty()
+                    || !token_first_cells.is_empty()
+                {
                     let transfer_refs: Vec<_> = all_transfers
                         .iter()
                         .map(|(t, h, b)| (t, h.as_slice(), *b))
@@ -2341,6 +2357,7 @@ impl Indexer {
                     let mut udt_state = self.writer.new_udt_batch_state(entity_stats.clone());
                     self.writer.process_udt_transfers_batch_with_state(
                         &transfer_refs,
+                        &token_first_cells,
                         &max_supply_observations,
                         &onchain_token_info,
                         &block_timestamps,

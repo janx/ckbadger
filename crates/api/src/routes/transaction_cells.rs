@@ -164,9 +164,11 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
             UdtAmountReading::NoAmount { reason } => result.no_amount_reason = Some(reason),
         }
         let token = crate::token_identity::get_token(store, type_hash)?;
-        // The indexer writes a token row from amount-bearing cells only: an
-        // indexed cell with an amount must find one, while a no-amount cell
-        // may be of a type no amount ever moved in.
+        // A token has its row from its first cell that carries an amount,
+        // the amount zero included, on both sync paths (the indexer's
+        // `TokenFirstCell`): an indexed cell with an amount must find one,
+        // while a cell too short for an amount may be of a type under which
+        // no cell with an amount was ever created.
         ensure!(
             !indexed || token.is_some() || result.amount.is_none(),
             "missing indexed token metadata {}",
