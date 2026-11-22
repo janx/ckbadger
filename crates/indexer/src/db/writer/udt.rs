@@ -171,18 +171,38 @@ impl BatchWriter {
                 let hash_type = token_info.hash_type as i16;
                 let type_args = token_info.type_args.clone();
 
-                let amount = match info.udt_amount {
-                    Some(amount) => amount,
-                    None => {
-                        // Owner-mode / non-standard fungible cells (both sUDT and xUDT) can be
-                        // typed cells that do not carry a fungible amount. The type script skips
-                        // amount validation in owner mode, so these are legitimate on-chain cells
-                        // with no trackable amount — skip them from UDT transfer matching rather
-                        // than fail-fast the live writer. Consistent with the bulk reducer
-                        // (owners/token.rs) and the parse layers, which already warned when they
-                        // recorded the missing amount.
-                        continue;
-                    }
+                // The token's cell, read by the one rule
+                // (`UdtParser::recorded_amount`) from its payload: the amount
+                // recorded when the cell was created and its data length. The
+                // cell is one the amount rule read: a token row is written only
+                // under the type script hash of a cell of a UDT pair (the live
+                // row from a transfer of `UdtParser::parse_udt_cell`'s cells,
+                // the bulk row from a UDT-tagged cell), and a script hash is
+                // its pair's and no other's.
+                let recorded =
+                    crate::parser::UdtParser::recorded_amount(info.udt_amount, info.data_size)
+                        .map_err(|lost| {
+                            anyhow::anyhow!(
+                                "live token writer: consumed cell of a token: {lost}: \
+                                 prev_outpoint=0x{}:{}, created_at_block={}, \
+                                 type_script_hash=0x{}, data_size={}",
+                                hex::encode(tx_hash),
+                                output_index,
+                                info.created_at_block,
+                                hex::encode(type_script_hash),
+                                info.data_size
+                            )
+                        })?;
+                // A cell of the token whose data is shorter than an amount
+                // holds none (an owner-mode cell, for one: the type script
+                // admits it). It takes no part in transfer matching; its
+                // capacity is in the token's history all the same
+                // (`pipeline::token_daily_member`). The amount rule records
+                // none for it, in silence for the xUDT layout and with a
+                // warning for sUDT (`token_helpers::parse_parsed_cell_udt_amount`,
+                // `binary_facts::parse_binary_udt_amount`).
+                let Some(amount) = recorded else {
+                    continue;
                 };
                 result.insert(
                     (tx_hash.to_vec(), output_index),
