@@ -12325,8 +12325,11 @@ mod tests {
         /// token no transfer of the batch touches (the others took the
         /// writer's no-transfer branch, or had every token moving): the step
         /// had no test, and without it the suite stayed green while such a
-        /// token got no row. Each new token is under a pair of each
-        /// standard; both paths, a block a batch and all blocks in one.
+        /// token got no row. (Round 2 (5) made the writer's four places one
+        /// loop over every token the batch names; this is still the shape
+        /// that reaches a new token with no transfer beside one with.) Each
+        /// new token is under a pair of each standard; both paths, a block a
+        /// batch and all blocks in one.
         #[tokio::test]
         async fn a_new_tokens_first_zero_cell_beside_another_tokens_transfer_has_its_row_on_both_paths(
         ) {

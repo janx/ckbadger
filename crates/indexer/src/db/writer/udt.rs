@@ -288,41 +288,16 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut UdtBatchState,
     ) -> Result<()> {
-        if transfers.is_empty() {
-            // A batch that moves no amount still writes token rows: the row
-            // of a token whose first cell with an amount it creates (the
-            // amount zero moves nothing), and the rows its supply-info cells
-            // and on-chain token metadata name. One set of keys, so a type
-            // hash named more than once is read from the store exactly once.
-            let mut all_keys: BTreeSet<&[u8]> = BTreeSet::new();
-            all_keys.extend(first_cells.keys().copied());
-            all_keys.extend(max_supply_observations.keys().map(Vec::as_slice));
-            all_keys.extend(onchain_token_info.keys().map(Vec::as_slice));
-            for type_hash in all_keys {
-                if let Some(base) = self.token_row_base(type_hash, first_cells)? {
-                    TokenRowThroughBatch {
-                        type_hash,
-                        base,
-                        transfers: None,
-                        max_supply: claims_of(max_supply_observations, type_hash),
-                        onchain: onchain_token_info.get(type_hash),
-                    }
-                    .write(batch)?;
-                }
-            }
-            return Ok(());
-        }
-
         // Step 1: Collect unique tokens and aggregate stats.
         //
         // Every set this writer walks while it writes is walked in KEY order
-        // (the tokens, their first cells, the claimed tokens, a block's
-        // holders): the rows it writes are journaled, a journal row's place
-        // in its block is the order it was written in, and that place is a
-        // stored byte (`reorg_undo_log_by_block`). They were `HashMap`s
-        // walked as they lay, each build's own order. None of the sets has
-        // an order of its own to keep: a token's row, counter and holders
-        // are one row a key, whatever order the batch met them in.
+        // (the tokens the batch names, a block's holders): the rows it
+        // writes are journaled, a journal row's place in its block is the
+        // order it was written in, and that place is a stored byte
+        // (`reorg_undo_log_by_block`). They were `HashMap`s walked as they
+        // lay, each build's own order. None of the sets has an order of its
+        // own to keep: a token's row, counter and holders are one row a key,
+        // whatever order the batch met them in.
         let mut token_updates: BTreeMap<Vec<u8>, TokenUpdate> = BTreeMap::new();
         // Keyed by block so the overlay can record one pre-image per block —
         // a batch-flat `(type_hash, hour)` key cannot say which block moved it.
@@ -367,78 +342,72 @@ impl BatchWriter {
                 .or_insert(0) += 1;
         }
 
-        // Step 2: Upsert token metadata and transfer counts, each at every
-        // block that moves them. Live supply and holder count are derived
-        // exclusively from CF_TOKEN_HOLDERS.
-        for (type_hash, update) in &token_updates {
+        // Step 2: the row of every token the batch says something about: a
+        // transfer of it, its first cell that carries an amount, a
+        // max-supply claim, on-chain metadata. ONE loop, and each token's row
+        // is written once, through the batch, with ALL the batch says of it
+        // ([`TokenRowThroughBatch`]).
+        //
+        // It was four places, each handing on a part: a batch with no
+        // transfer wrote rows with their claims and metadata; a batch with
+        // transfers wrote the moving tokens' rows with both, the rows of
+        // tokens with a first cell and no transfer with both, and the rows
+        // of claimed tokens without their metadata; a token named by
+        // on-chain metadata alone was not visited. So what a Unique Cell
+        // said of a token with a stored row reached that row or did not,
+        // by whether an UNRELATED token moved in the batch. The bulk sync
+        // applies it always.
+        let mut named: BTreeSet<&[u8]> = BTreeSet::new();
+        named.extend(token_updates.keys().map(Vec::as_slice));
+        named.extend(first_cells.keys().copied());
+        named.extend(max_supply_observations.keys().map(Vec::as_slice));
+        named.extend(onchain_token_info.keys().map(Vec::as_slice));
+        for type_hash in named {
+            let update = token_updates.get(type_hash);
             // The stored row, or the row the token's first cell with an
-            // amount creates in this batch ([`TokenFirstCell`]). A transfer
-            // is of cells that carry an amount: its token either had such a
-            // cell before the batch (a stored row) or has one created in it.
-            let base = self
-                .token_row_base(type_hash, first_cells)?
-                .ok_or_else(|| lost_row_of_a_moving_token(type_hash, update))?;
+            // amount creates in this batch ([`TokenFirstCell`]).
+            let Some(base) = self.token_row_base(type_hash, first_cells)? else {
+                match update {
+                    // A transfer is of cells that carry an amount: its token
+                    // had such a cell before the batch (a stored row) or has
+                    // one created in it. Neither: the row is lost.
+                    Some(update) => return Err(lost_row_of_a_moving_token(type_hash, update)),
+                    // A claim or metadata naming a token the chain holds no
+                    // cell with an amount of yet: no row to write it into.
+                    None => continue,
+                }
+            };
             // The stats CF counter is the source of truth for accumulation;
             // the row's `transfers_count` is its copy.
-            let transfers = TokenTransfersThroughBatch {
-                before: self.store.get_token_transfers_count(type_hash)?,
-                by_block: &update.transfers_by_block,
+            let transfers = match update {
+                Some(update) => Some(TokenTransfersThroughBatch {
+                    before: self.store.get_token_transfers_count(type_hash)?,
+                    by_block: &update.transfers_by_block,
+                }),
+                None => None,
             };
             TokenRowThroughBatch {
                 type_hash,
                 base,
-                transfers: Some(transfers),
+                transfers,
                 max_supply: claims_of(max_supply_observations, type_hash),
                 onchain: onchain_token_info.get(type_hash),
             }
             .write(batch)?;
             // The counter as of the end of every block that moves it, in
             // that block's scope.
-            for &block_number in update.transfers_by_block.keys() {
-                batch.at(block_number).put_token_transfers_count(
-                    type_hash,
-                    transfers.through(type_hash, block_number)?,
-                );
-            }
-        }
-
-        // Step 2.4: the row of a token no transfer of the batch touches,
-        // whose first cell with an amount the batch creates (an amount of
-        // zero is no transfer), with whatever the batch's claims and
-        // on-chain metadata say of it from its first block on.
-        for (type_hash, first_cell) in first_cells {
-            if token_updates.contains_key(*type_hash) || self.store.get_token(type_hash)?.is_some()
-            {
-                continue;
-            }
-            TokenRowThroughBatch {
-                type_hash,
-                base: TokenRowBase::CreatedBy(*first_cell),
-                transfers: None,
-                max_supply: claims_of(max_supply_observations, type_hash),
-                onchain: onchain_token_info.get(*type_hash),
-            }
-            .write(batch)?;
-        }
-
-        // Step 2.5: Apply observed max_supply to tokens not touched by transfers in this batch.
-        let mut claimed: Vec<&Vec<u8>> = max_supply_observations.keys().collect();
-        claimed.sort();
-        for type_hash in claimed {
-            if token_updates.contains_key(type_hash) {
-                continue;
-            }
-
-            if let Some(info) = self.store.get_token(type_hash)? {
-                TokenRowThroughBatch {
-                    type_hash,
-                    base: TokenRowBase::Stored(Box::new(info)),
-                    transfers: None,
-                    max_supply: claims_of(max_supply_observations, type_hash),
-                    onchain: None,
+            if let Some(transfers) = &transfers {
+                for &block_number in transfers.by_block.keys() {
+                    batch.at(block_number).put_token_transfers_count(
+                        type_hash,
+                        transfers.through(type_hash, block_number)?,
+                    );
                 }
-                .write(batch)?;
             }
+        }
+        if transfers.is_empty() {
+            // no amount moved: no hourly count, holder or transfer row
+            return Ok(());
         }
 
         // Step 2.6: Update per-hour transfer counts using each transfer's block
