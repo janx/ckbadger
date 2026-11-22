@@ -1393,6 +1393,15 @@ mod tests {
         standard: "xudt_compatible",
     };
 
+    /// USDI Asset's binary by `data1`: a deployment the registry holds on
+    /// testnet only. Its code is a token's on any network it is deployed to
+    /// under a data hash type.
+    const ELSEWHERE: Pair = Pair {
+        code_hash: "0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8",
+        hash_type: "data1",
+        standard: "xudt_compatible",
+    };
+
     impl Pair {
         /// The pair as the check's detail line names it.
         fn short(&self) -> String {
@@ -1447,6 +1456,11 @@ mod tests {
         block: u64,
         tx_index: u32,
         index: u32,
+        /// The node's `get_cells` answers (counted from 1) that hold the
+        /// cell: from the first of the pair through the second. A cell
+        /// created, or spent, while the check walks is one the node holds in
+        /// some answers and not in others.
+        seen: (usize, usize),
     }
 
     fn raw_script(script: &Script) -> Vec<u8> {
@@ -1493,6 +1507,7 @@ mod tests {
                 block: first_block + at as u64,
                 tx_index: 1,
                 index: at as u32,
+                seen: (0, usize::MAX),
             })
             .collect()
     }
@@ -1515,6 +1530,12 @@ mod tests {
     }
     fn c1() -> Script {
         token(COMPATIBLE, &[0xc1; 32])
+    }
+    /// An xUDT token whose only live cell is an owner-mode cell (data too
+    /// short for an amount): not in the tests' chain, added where a test
+    /// needs a token that needs no row.
+    fn xs() -> Script {
+        token(XUDT, &[0x7f; 32])
     }
 
     /// The chain of the tests, 14 live cells of 5 tokens under 3 pairs:
@@ -1616,7 +1637,7 @@ mod tests {
                     .collect();
                 holders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
                 let script = cells[0].type_.clone();
-                let standard = [SUDT, XUDT, COMPATIBLE]
+                let standard = [SUDT, XUDT, COMPATIBLE, ELSEWHERE]
                     .into_iter()
                     .find(|pair| {
                         pair.code_hash == script.code_hash && pair.hash_type == script.hash_type
@@ -1665,6 +1686,8 @@ mod tests {
     struct Counters {
         /// `get_cells` answers that carried a token's cells with their data.
         cell_pages: AtomicUsize,
+        /// Every `get_cells` answer.
+        cells_requests: AtomicUsize,
         holder_pages: AtomicUsize,
         stats_reads: AtomicUsize,
         tip_reads: AtomicUsize,
@@ -1691,6 +1714,12 @@ mod tests {
         /// A token the node lists under its pair and lists no cell of when
         /// asked for it alone.
         exact_hides: Option<Script>,
+        /// A token whose first cell the node answers when asked for its last
+        /// (the token alone, backwards).
+        exact_lags: Option<Script>,
+        /// The most cells the node answers at once, however many are asked
+        /// (a node, or a gateway before it, with a limit of its own).
+        page_cap: Option<usize>,
         /// What the explorer answers: a correct explorer's rows for the
         /// node's cells unless a test makes one wrong.
         explorer: Explorer,
@@ -1721,6 +1750,8 @@ mod tests {
                 indexer: true,
                 cursors_are_keys: true,
                 exact_hides: None,
+                exact_lags: None,
+                page_cap: None,
                 explorer_tip: 100,
                 explorer_tip_hash: None,
                 explorer_late: None,
@@ -1882,10 +1913,11 @@ mod tests {
                 Some("asc") => false,
                 Some("desc") => true,
                 other => panic!("order {other:?}"),
-            };
+            } && !(exact && self.exact_lags.as_ref() == Some(&script));
             let limit =
                 usize::from_str_radix(params[2].as_str().unwrap().trim_start_matches("0x"), 16)
                     .unwrap();
+            let limit = self.page_cap.map_or(limit, |cap| limit.min(cap));
             let after = params
                 .get(3)
                 .and_then(Value::as_str)
@@ -1893,12 +1925,14 @@ mod tests {
             if exact && with_data {
                 self.counters.cell_pages.fetch_add(1, Ordering::SeqCst);
             }
+            let request = self.counters.cells_requests.fetch_add(1, Ordering::SeqCst) + 1;
             let mut prefix = vec![0x60];
             prefix.extend(raw_script(&script));
 
             let mut keyed: Vec<(Vec<u8>, &FakeCell)> = self
                 .node
                 .iter()
+                .filter(|cell| (cell.seen.0..=cell.seen.1).contains(&request))
                 .filter(|cell| !(exact && self.exact_hides.as_ref() == Some(&cell.type_)))
                 .map(|cell| (cell.key(), cell))
                 .collect();
@@ -3247,5 +3281,334 @@ mod tests {
         .expect_err("the node contradicts itself");
         let words = format!("{error:#}");
         assert!(words.contains("and then none of it"), "{words}");
+    }
+
+    // ── Round 2 (what an independent read found) ─────────────────────────
+
+    /// The row of a token whose live cells carry amount zero, as an explorer
+    /// states it: no supply, no holder, its live cells.
+    fn row_of_nothing(script: Script, cells: i64) -> ExplorerToken {
+        ExplorerToken {
+            script,
+            standard: "xudt".to_string(),
+            total_supply: "0".to_string(),
+            holders_count: 0,
+            cells_count: Some(cells),
+            holders: Vec::new(),
+            list_total: None,
+            list_supply: None,
+            cursor_sticks: false,
+        }
+    }
+
+    /// A loss that takes a whole pair is seen by any run, at a sample count
+    /// of one, whatever the seed: the xUDT pair holds a token that needs no
+    /// row (`xs`: an owner-mode cell alone) beside two that need one, and
+    /// the explorer has no row for any of the three. Where the seed draws
+    /// `xs` first, the draw goes on past it to a token that needs a row.
+    #[test]
+    fn token_cells_check_sees_a_pair_without_rows_whatever_the_seed_and_the_sample_count() {
+        let mut node = chain();
+        node.extend(cells(&xs(), 70, &[(9, SHORT_DATA.to_string())]));
+        let mut drew_past = 0;
+        for seed in 0..24 {
+            let mut responder = TokenCellsResponder::new(node.clone());
+            for token in [x1(), x0(), xs()] {
+                responder.explorer.tokens.remove(&hash_hex(&token));
+            }
+            let counters = responder.counters.clone();
+            let result = result_of(execute(
+                responder,
+                Run {
+                    sample_count: 1,
+                    seed,
+                    ..Run::default()
+                },
+            ));
+            assert_eq!(
+                result.status,
+                CheckStatus::Fail,
+                "seed {seed}: the xUDT pair has no row at all; detail: {:?}",
+                result.detail
+            );
+            assert_eq!(
+                result.findings.len(),
+                1,
+                "seed {seed}: {:?}",
+                result.findings
+            );
+            let entity = &result.findings[0].entity;
+            assert!(
+                entity.contains(&hash_hex(&x1())) || entity.contains(&hash_hex(&x0())),
+                "seed {seed}: {entity}"
+            );
+            if counters
+                .rows_asked
+                .lock()
+                .unwrap()
+                .contains(&hash_hex(&xs()))
+            {
+                drew_past += 1;
+                let detail = result.detail.unwrap_or_default();
+                let words = format!(
+                    "{} 2/3 (1 past the sample count, to a token that needs a row)",
+                    XUDT.short()
+                );
+                assert!(
+                    detail.contains(&words),
+                    "seed {seed}: no {words:?} in: {detail}"
+                );
+            }
+        }
+        assert!(
+            drew_past > 0,
+            "no seed drew the token that needs no row first"
+        );
+    }
+
+    /// A pair none of whose tokens needs a row is read to its end, and the
+    /// result line says so, by pair.
+    #[test]
+    fn token_cells_check_says_when_no_token_of_a_pair_needs_a_row() {
+        let mut node = cells(&s1(), 10, &[(1, amount(100))]);
+        node.extend(cells(&xs(), 70, &[(9, SHORT_DATA.to_string())]));
+        node.extend(cells(
+            &token(XUDT, &[0x7e; 32]),
+            80,
+            &[(9, SHORT_DATA.to_string())],
+        ));
+        let result = result_of(execute(
+            TokenCellsResponder::new(node),
+            Run {
+                sample_count: 1,
+                ..Run::default()
+            },
+        ));
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
+        assert_eq!(result.items_checked, 3, "the xUDT pair is read to its end");
+        let detail = result.detail.unwrap_or_default();
+        for words in [
+            format!(
+                "{} 2/2 (1 past the sample count; no token that needs a row was held to the \
+                 explorer)",
+                XUDT.short()
+            ),
+            // the sUDT pair's one token needs a row: no note beside it
+            format!("{} 1/1;", SUDT.short()),
+            "2 token(s) whose every live cell holds data under 16 bytes have no token row"
+                .to_string(),
+        ] {
+            assert!(detail.contains(&words), "no {words:?} in: {detail}");
+        }
+    }
+
+    /// A token needs a row when one of its live cells carries an amount (16
+    /// data bytes or more), and zero is an amount: `x0`'s one cell carries
+    /// amount zero, and an explorer without a row for it is a finding that
+    /// says what it is.
+    #[test]
+    fn token_cells_check_fails_when_a_token_whose_cells_carry_amount_zero_has_no_row() {
+        let mut responder = TokenCellsResponder::new(chain());
+        responder.explorer.tokens.remove(&hash_hex(&x0()));
+        let (entity, details) = one_finding(&check(responder));
+        assert_names(&entity, &details, &x0(), XUDT);
+        assert!(
+            details.contains("no token row")
+                && details.contains("1 live cell(s)")
+                && details.contains("1 carrying an amount (0 above zero)")
+                && details.contains("zero is an amount"),
+            "{details}"
+        );
+    }
+
+    /// Only a token whose every live cell holds data under 16 bytes may lack
+    /// a row, and the result line counts it; where the explorer has a row
+    /// for it, the row is held to the cells like any other.
+    #[test]
+    fn token_cells_check_lets_only_a_token_whose_every_cell_is_short_lack_a_row() {
+        let mut node = chain();
+        node.extend(cells(&xs(), 70, &[(9, SHORT_DATA.to_string())]));
+        let explorer = |row_of_xs: Option<i64>| {
+            let mut responder = TokenCellsResponder::new(node.clone());
+            let rows = &mut responder.explorer.tokens;
+            // x0's cell carries an amount (zero): its row
+            rows.insert(hash_hex(&x0()), row_of_nothing(x0(), 1));
+            match row_of_xs {
+                Some(cells) => rows.insert(hash_hex(&xs()), row_of_nothing(xs(), cells)),
+                None => rows.remove(&hash_hex(&xs())),
+            };
+            responder
+        };
+
+        let result = check(explorer(None));
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
+        assert_eq!(result.items_checked, 6);
+        let detail = result.detail.unwrap_or_default();
+        assert!(
+            detail.contains(
+                "1 token(s) whose every live cell holds data under 16 bytes have no token row"
+            ),
+            "{detail}"
+        );
+
+        let result = check(explorer(Some(1)));
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
+        assert!(
+            !result
+                .detail
+                .unwrap_or_default()
+                .contains("have no token row"),
+            "every token has its row here"
+        );
+
+        let (entity, details) = one_finding(&check(explorer(Some(2))));
+        assert_names(&entity, &details, &xs(), XUDT);
+        assert!(
+            details.contains("live cells: the node holds 1, the token row states 2"),
+            "{details}"
+        );
+    }
+
+    /// The token row always states its live cells: a row that states none
+    /// (null or missing) is an error that names the field, not a comparison
+    /// passed over.
+    #[test]
+    fn token_cells_check_errs_on_a_token_row_that_states_no_live_cell_count() {
+        let mut responder = TokenCellsResponder::new(chain());
+        responder.explorer.token(&s1()).cells_count = None;
+        let completed = execute(responder, Run::default());
+        assert_eq!(
+            completed.status,
+            CheckStatus::Error,
+            "{:?}",
+            completed.result.and_then(|result| result.detail)
+        );
+        let reason = completed.status_reason.unwrap_or_default();
+        assert!(
+            reason.contains(&hash_hex(&s1())) && reason.contains("cellsCount"),
+            "{reason}"
+        );
+    }
+
+    /// A token's cells end at an empty answer, not at a short one: a node
+    /// that answers fewer cells than asked (here two, of the three asked)
+    /// is read to the end all the same.
+    #[test]
+    fn token_cells_check_reads_a_tokens_cells_to_an_empty_answer() {
+        let responder = TokenCellsResponder {
+            page_cap: Some(2),
+            ..TokenCellsResponder::new(chain())
+        };
+        let result = check(responder);
+        assert_eq!(
+            result.status,
+            CheckStatus::Pass,
+            "detail: {:?}, findings: {:?}",
+            result.detail,
+            result.findings
+        );
+        assert_eq!(result.items_checked, 5);
+        let detail = result.detail.unwrap_or_default();
+        assert!(detail.contains("14 live cell(s)"), "{detail}");
+    }
+
+    /// The pairs are every network's: a binary the registry holds on the
+    /// other network only is a token's code on this one too (the indexer's
+    /// pair rule is built from both), so its pair is walked, named on the
+    /// result line, and a token under it without a row is a finding.
+    #[test]
+    fn token_cells_check_walks_a_pair_the_registry_holds_on_the_other_network() {
+        let far = token(ELSEWHERE, &[0xe1; 32]);
+        let mut node = chain();
+        node.extend(cells(&far, 90, &[(1, amount(5))]));
+
+        let result = check(TokenCellsResponder::new(node.clone()));
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
+        assert_eq!(result.items_checked, 6);
+        let detail = result.detail.unwrap_or_default();
+        let words = format!("{} 1/1", ELSEWHERE.short());
+        assert!(detail.contains(&words), "no {words:?} in: {detail}");
+
+        let mut responder = TokenCellsResponder::new(node);
+        responder.explorer.tokens.remove(&hash_hex(&far));
+        let (entity, details) = one_finding(&check(responder));
+        assert_names(&entity, &details, &far, ELSEWHERE);
+        assert!(details.contains("no token row"), "{details}");
+    }
+
+    /// A holder the explorer lists and the node holds no cell for: the
+    /// finding carries the hint that a node which indexes its transaction
+    /// pool leaves out the cells pending transactions spend.
+    #[test]
+    fn token_cells_check_hints_at_a_node_that_indexes_its_pool_for_a_holder_the_node_lacks() {
+        let mut responder = TokenCellsResponder::new(chain());
+        responder
+            .explorer
+            .token(&s1())
+            .holders
+            .push((hash_hex(&lock(0xee)), "5".to_string()));
+        let (_, details) = one_finding(&check(responder));
+        assert!(details.contains("index_tx_pool"), "{details}");
+    }
+
+    /// A cell of the token made between the walk's taking its last cell and
+    /// its next request (here `x0`'s second cell, held by the node from its
+    /// third answer on) makes the node list the token again: the walk takes
+    /// the token's last cell again and goes on.
+    #[test]
+    fn the_walk_takes_a_tokens_last_cell_again_when_the_token_gains_a_cell_under_it() {
+        let mut late = cells(&x0(), 45, &[(9, amount(0))]);
+        late[0].seen = (3, usize::MAX);
+        let mut node = chain();
+        node.extend(late);
+        let listed = with_node(TokenCellsResponder::new(node), |node| {
+            node.pair_tokens(&xudt_pair())
+        })
+        .unwrap();
+        assert_eq!(listed, vec![x0(), x1()]);
+    }
+
+    /// A node that lists a token again past its last cell time after time
+    /// (asked for `x1`'s last cell it answers the first) ends the walk in an
+    /// error, after a bounded number of tries.
+    #[test]
+    fn the_walk_errs_when_the_node_lists_a_token_again_time_after_time() {
+        let error = with_node(
+            TokenCellsResponder {
+                exact_lags: Some(x1()),
+                ..TokenCellsResponder::new(chain())
+            },
+            |node| node.pair_tokens(&xudt_pair()),
+        )
+        .expect_err("the node never lets the walk past the token");
+        let words = format!("{error:#}");
+        assert!(
+            words.contains(&x1().args) && words.contains("8 times over"),
+            "{words}"
+        );
+    }
+
+    /// The last cell of a token spent between the walk's taking it as its
+    /// cursor and its next request (here `a`'s second cell, gone from the
+    /// node's third answer on): the node seeks to the cursor and skips one
+    /// cell, which is then the only cell of the next token. The walk sees
+    /// that its cursor's cell is gone, takes the token's last cell again and
+    /// asks again: no token is skipped.
+    #[test]
+    fn the_walk_does_not_skip_the_token_after_one_whose_last_cell_is_spent_under_it() {
+        let (a, b, c) = (
+            token(XUDT, &[0xa0; 32]),
+            token(XUDT, &[0xb0; 32]),
+            token(XUDT, &[0xc0; 32]),
+        );
+        let mut node = cells(&a, 10, &[(1, amount(1)), (1, amount(1))]);
+        node[1].seen = (0, 2);
+        node.extend(cells(&b, 20, &[(2, amount(2))]));
+        node.extend(cells(&c, 30, &[(3, amount(3))]));
+        let listed = with_node(TokenCellsResponder::new(node), |node| {
+            node.pair_tokens(&xudt_pair())
+        })
+        .unwrap();
+        assert_eq!(listed, vec![a, b, c]);
     }
 }
