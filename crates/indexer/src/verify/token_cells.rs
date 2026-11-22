@@ -1,12 +1,1131 @@
 //! S45: a token's rows against the node's own live cells (lane "verify token
 //! cells").
 //!
-//! Tests first: this commit holds the check's name and needs, and its tests.
-//! The check itself is not written and not registered yet.
+//! No other check holds a token's row, its supply and its holders to the
+//! chain: a store whose bulk sync recorded no amount for the cells of the
+//! xUDT-compatible deployments (the regression ca0a466f fixed) had no token
+//! row, no holder and no transfer for their three tokens, and every check
+//! passed. This one reads the chain's own
+//! statement of who holds what: the live cells of a token's type script as
+//! the node's indexer lists them, each cell's amount read here by the chain's
+//! rule ([`cell_amount`]), summed per lock script, against the token row and
+//! every holder row the explorer answers.
+//!
+//! ## The pick starts from the node
+//!
+//! A token the store lacks cannot be drawn from the store's rows, so the
+//! sample is drawn from the chain. The UDT pairs of this network are read
+//! from the registry ([`udt_pairs`]): every code hash its entries name, by
+//! each hash type, that the amount rule's pair test
+//! (`UdtParser::is_udt_code_hash_bytes`) says is a token's. Under EVERY pair
+//! the node's live cells are walked for their distinct type scripts, the
+//! tokens the chain holds ([`Node::pair_tokens`]), and at most
+//! `--sample-count` of each pair's tokens are drawn by the run's seed (all of
+//! them when the pair holds no more). So a loss that takes a whole pair is
+//! seen by any run, whatever the seed and the sample count.
+//!
+//! The walk does not read a pair's every cell. The node's type index is
+//! ordered by (type script, block, transaction index, output index), and a
+//! cursor is that key: the first cell after a cursor names the next token,
+//! and the token's last cell (its exact script, read backwards) is the cursor
+//! past all its cells. Two requests a token, whatever its cells. The order is
+//! not taken on trust: every cursor the node returns is held to the key of
+//! the cell it came with, and a node that answers otherwise (another indexer)
+//! is refused. What the walk cannot reach: a token whose args are another
+//! token's args plus bytes that sort inside that token's cells (four zero
+//! bytes, then a block number between its first and its last cell) lies
+//! between two cells of one token, where the walk does not look.
+//!
+//! ## One state on both sides
+//!
+//! The node and the explorer are read moments apart, and a token moves.
+//! Rows that agree are agreement. Rows that differ are a finding only when
+//! both sides read the same state of the token: the token is read again
+//! between the block the explorer's view stood at and the node's indexer tip,
+//! each read before and after; a difference stands when every one of those
+//! blocks is the node's block at its height and the node lists no
+//! transaction of the token between the lowest and the highest
+//! ([`standing`]). Otherwise the token is read again, up to [`REREADS`]
+//! times, each time once the explorer's indexer has reached the node's tip
+//! (what S43 waits for); a token never read standing still is named and the
+//! run is inconclusive, never a pass and never a finding. An explorer whose
+//! indexer does not follow the node is not an error here: a token that stood
+//! still since the explorer's block is still held to the node, and one that
+//! moved is named.
+//!
+//! ## The node is a declared source
+//!
+//! The comparison goes both ways, so it believes the node's list is whole: a
+//! node whose index was built from a later block, or with a filter, lists
+//! fewer cells, and each missing cell would read as a holder the chain does
+//! not have. The node is therefore qualified as S25 and S31 qualify it (the
+//! operator's `verify-source.toml` against the live node); a node that is
+//! not is inconclusive. The declaration does not cover a node that indexes
+//! its transaction pool (`index_tx_pool`, off by default): its `get_cells`
+//! leaves out the cells pending transactions spend.
+//!
+//! ## What it does not reach
+//!
+//! - A token the chain holds no live cell of: the pick starts from the
+//!   node's cells, so a row the explorer still holds for it is not read.
+//! - A pair's tokens past `--sample-count` (none on mainnet at the default).
+//! - The row of a token whose live cells hold no amount above zero: the
+//!   cells cannot say whether one is due (the result line counts them).
+//! - The token the walk does not list (above).
+//! - A token's history: transfers and their counts are not live cells.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::PathBuf;
+
+use anyhow::{anyhow, bail, ensure, Context as _};
+use ckbadger_common::TokenBalance;
+
+use super::api_checks::{api_view_anchor, indexer_reaches_node_tip, AnchorRecord};
 use super::checks::*;
+use super::entity_history::run_on_dedicated_runtime;
+use super::sampling::LcgSampler;
+use super::source::{qualify_source, SourceAnchor, SourceDeclaration, SourceQualification};
+use crate::label_import::{bundled::script_labels, ImportDeployment};
+use crate::parser::registry::HASH_TYPES;
+use crate::parser::script::ScriptParser;
+use crate::parser::udt::{UdtParser, UdtStandard};
+use crate::rpc::{parse_hex_to_bytes, CkbRpcClient, Script};
 
 pub struct TokenRowsMatchNodeCells;
+
+/// Live cells per `get_cells` answer when a token's cells are read.
+const NODE_CELLS_PAGE: usize = if cfg!(test) { 3 } else { 1_000 };
+/// Holder rows per `/tokens/{hash}/holders` answer (the route's most).
+const HOLDERS_PAGE: usize = if cfg!(test) { 2 } else { 100 };
+/// How many times a token whose rows differ is read again before it is
+/// named as never read standing still.
+const REREADS: usize = 5;
+/// The rest between two of those reads.
+const REREAD_INTERVAL: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(5)
+} else {
+    std::time::Duration::from_secs(1)
+};
+/// Holder differences listed per token; the rest are counted.
+const MAX_LISTED_HOLDERS: usize = 20;
+/// Differences listed for a token never read standing still; the rest are
+/// counted.
+const MAX_LISTED_UNSETTLED: usize = 3;
+/// The node's type index prefix (`KeyPrefix::CellTypeScript`): the first byte
+/// of a type query's cursor.
+const TYPE_INDEX_PREFIX: u8 = 0x60;
+
+/// The bytes of a UDT cell's amount.
+const AMOUNT_BYTES: usize = 16;
+
+/// A UDT cell's amount by the chain's rule (sUDT, RFC 25; the xUDT layout,
+/// RFC 52): the first 16 bytes of its data, a little-endian `u128`. Data
+/// under 16 bytes holds none. Stated here and not borrowed from the indexer's
+/// parser: the check reads the chain on its own.
+fn cell_amount(data: &[u8]) -> Option<u128> {
+    let bytes: [u8; AMOUNT_BYTES] = data.get(..AMOUNT_BYTES)?.try_into().ok()?;
+    Some(u128::from_le_bytes(bytes))
+}
+
+// ── The pairs ─────────────────────────────────────────────────────────────
+
+/// A pair (code hash, hash type) whose cells are a token's, and the standard
+/// its tokens' rows state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UdtPair {
+    code_hash: [u8; 32],
+    hash_type: u8,
+    standard: UdtStandard,
+}
+
+impl UdtPair {
+    fn code_hash_hex(&self) -> String {
+        format!("0x{}", hex::encode(self.code_hash))
+    }
+
+    fn hash_type_label(&self) -> &'static str {
+        ckbadger_common::hash_type_label(self.hash_type)
+            .expect("a pair of the registry carries a hash type CKB defines")
+    }
+
+    /// The pair's type script with `args`.
+    fn script(&self, args: &str) -> Script {
+        Script {
+            code_hash: self.code_hash_hex(),
+            hash_type: self.hash_type_label().to_string(),
+            args: args.to_string(),
+        }
+    }
+
+    /// The pair on the result line: its standard, the head of its code hash,
+    /// its hash type.
+    fn short(&self) -> String {
+        format!(
+            "{} 0x{}…:{}",
+            self.standard.as_str(),
+            hex::encode(&self.code_hash[..4]),
+            self.hash_type_label()
+        )
+    }
+}
+
+/// The UDT pairs of `network`, read from the registry itself: every code
+/// hash the network's entries name (a deployment's reference, its version's
+/// binary, a pseudo deployment's code hash), by each hash type CKB defines,
+/// that THE pair rule of the amount (`UdtParser::is_udt_code_hash_bytes`:
+/// sUDT, xUDT, every `udt`-category deployment) says is a token's. Nothing is
+/// listed here and the rule is not restated: the candidates are every entry's
+/// hashes, and the rule alone decides. Sorted by code hash, then hash type.
+fn udt_pairs(network: &str) -> anyhow::Result<Vec<UdtPair>> {
+    let mut code_hashes: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for meta in script_labels() {
+        let deployments = match network {
+            ckbadger_common::hardfork::NETWORK_MAINNET => meta.mainnet.as_ref(),
+            ckbadger_common::hardfork::NETWORK_TESTNET => meta.testnet.as_ref(),
+            other => bail!("the registry holds no deployments of network '{other}'"),
+        };
+        let Some(deployments) = deployments else {
+            continue;
+        };
+        for deployment in deployments.import_deployments() {
+            match deployment {
+                ImportDeployment::Version(version) => {
+                    code_hashes.insert(parse_hex_to_bytes(&version.canonical_ref_hash));
+                    code_hashes.insert(parse_hex_to_bytes(&version.version_hash));
+                }
+                ImportDeployment::Pseudo(pseudo) => {
+                    code_hashes.insert(parse_hex_to_bytes(&pseudo.code_hash));
+                }
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    for code_hash in code_hashes {
+        for hash_type in HASH_TYPES {
+            let Some(standard) = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type) else {
+                continue;
+            };
+            pairs.push(UdtPair {
+                code_hash: code_hash.as_slice().try_into().map_err(|_| {
+                    anyhow!(
+                        "the registry's UDT code hash 0x{} is not 32 bytes",
+                        hex::encode(&code_hash)
+                    )
+                })?,
+                hash_type: u8::try_from(hash_type)?,
+                standard,
+            });
+        }
+    }
+    Ok(pairs)
+}
+
+/// At most `count` of `tokens`, drawn by `seed`, in the order they were
+/// listed: every token of the pair can be drawn.
+fn pick_tokens(tokens: &[Script], count: usize, seed: u64) -> Vec<&Script> {
+    let mut drawn: Vec<usize> = (0..tokens.len()).collect();
+    LcgSampler::new(seed).shuffle(&mut drawn);
+    drawn.truncate(count);
+    drawn.sort_unstable();
+    drawn.into_iter().map(|at| &tokens[at]).collect()
+}
+
+/// The seed of a pair's draw: the run's, the check's number and the pair
+/// itself, so one pair's draw does not depend on how many pairs the registry
+/// lists before it.
+fn pair_seed(seed: u64, pair: &UdtPair) -> u64 {
+    let head: [u8; 8] = pair.code_hash[..8]
+        .try_into()
+        .expect("eight bytes of a code hash");
+    seed.wrapping_add(45) ^ u64::from_be_bytes(head) ^ u64::from(pair.hash_type)
+}
+
+// ── The node ──────────────────────────────────────────────────────────────
+
+/// A block a read stood at.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Block {
+    number: u64,
+    hash: String,
+}
+
+impl std::fmt::Display for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "block {} ({})", self.number, self.hash)
+    }
+}
+
+impl Block {
+    fn of_anchor(anchor: &AnchorRecord) -> anyhow::Result<Self> {
+        Ok(Self {
+            number: u64::try_from(anchor.block_number)
+                .map_err(|_| anyhow!("the explorer's view names block {}", anchor.block_number))?,
+            hash: anchor.block_hash.to_ascii_lowercase(),
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RpcAnswer {
+    #[serde(default)]
+    result: Option<serde_json::Value>,
+    #[serde(default)]
+    error: Option<RpcFault>,
+}
+
+#[derive(serde::Deserialize)]
+struct RpcFault {
+    code: i64,
+    message: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct NodeCellsPage {
+    objects: Vec<NodeCell>,
+    last_cursor: String,
+}
+
+/// One live cell as the node's indexer lists it.
+#[derive(Debug, serde::Deserialize)]
+struct NodeCell {
+    out_point: NodeOutPoint,
+    output: NodeOutput,
+    #[serde(default)]
+    output_data: Option<String>,
+    block_number: String,
+    tx_index: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct NodeOutPoint {
+    tx_hash: String,
+    index: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct NodeOutput {
+    lock: Script,
+    #[serde(rename = "type")]
+    type_: Option<Script>,
+}
+
+fn hex_u64(raw: &str, what: &str) -> anyhow::Result<u64> {
+    let digits = raw
+        .strip_prefix("0x")
+        .ok_or_else(|| anyhow!("the node's {what} '{raw}' is not 0x-prefixed hex"))?;
+    u64::from_str_radix(digits, 16).map_err(|e| anyhow!("the node's {what} '{raw}': {e}"))
+}
+
+fn hex_bytes(raw: &str, what: &str) -> anyhow::Result<Vec<u8>> {
+    let digits = raw
+        .strip_prefix("0x")
+        .ok_or_else(|| anyhow!("the node's {what} '{raw}' is not 0x-prefixed hex"))?;
+    hex::decode(digits).map_err(|e| anyhow!("the node's {what} '{raw}': {e}"))
+}
+
+/// A script as the node's index keys it: code hash, hash type byte, args.
+fn script_raw(script: &Script) -> anyhow::Result<Vec<u8>> {
+    let mut raw = hex_bytes(&script.code_hash, "code hash")?;
+    ensure!(
+        raw.len() == 32,
+        "the node's code hash {} is not 32 bytes",
+        script.code_hash
+    );
+    raw.push(
+        ckbadger_common::hash_type_from_label(&script.hash_type)
+            .ok_or_else(|| anyhow!("the node's hash type '{}'", script.hash_type))?,
+    );
+    raw.extend(hex_bytes(&script.args, "script args")?);
+    Ok(raw)
+}
+
+fn script_hash_hex(script: &Script) -> String {
+    format!(
+        "0x{}",
+        hex::encode(ScriptParser::compute_script_hash(script))
+    )
+}
+
+impl NodeCell {
+    fn out_point(&self) -> String {
+        format!("{}:{}", self.out_point.tx_hash, self.out_point.index)
+    }
+
+    fn type_script(&self) -> anyhow::Result<&Script> {
+        self.output.type_.as_ref().ok_or_else(|| {
+            anyhow!(
+                "the node listed cell {} without a type script for a type script query",
+                self.out_point()
+            )
+        })
+    }
+
+    /// The cell's key in the node's type index: the index's prefix byte, the
+    /// type script, the block (8 bytes, big endian), the transaction's index
+    /// in it (4), the output's index (4).
+    fn type_index_key(&self) -> anyhow::Result<Vec<u8>> {
+        let mut key = vec![TYPE_INDEX_PREFIX];
+        key.extend(script_raw(self.type_script()?)?);
+        key.extend(hex_u64(&self.block_number, "block number")?.to_be_bytes());
+        key.extend(u32::try_from(hex_u64(&self.tx_index, "transaction index")?)?.to_be_bytes());
+        key.extend(u32::try_from(hex_u64(&self.out_point.index, "output index")?)?.to_be_bytes());
+        Ok(key)
+    }
+}
+
+/// A token's live cells as the node lists them, summed per lock.
+#[derive(Debug, Default)]
+struct NodeTokenCells {
+    /// Every live cell of the type script, whatever its data.
+    cells: u64,
+    /// Those whose data is under 16 bytes: live cells that hold no amount.
+    short_cells: u64,
+    /// Those that hold an amount above zero.
+    funded_cells: u64,
+    /// Lock script hash → the sum of its cells' amounts (a lock whose cells
+    /// all hold zero is here with zero, and is no holder).
+    balances: BTreeMap<String, TokenBalance>,
+    /// Lock script hash → its cells with data under 16 bytes.
+    short_by_lock: BTreeMap<String, u64>,
+}
+
+impl NodeTokenCells {
+    fn add(&mut self, lock: &Script, data: &[u8]) -> anyhow::Result<()> {
+        self.cells += 1;
+        let lock = script_hash_hex(lock);
+        let Some(amount) = cell_amount(data) else {
+            self.short_cells += 1;
+            *self.short_by_lock.entry(lock).or_default() += 1;
+            return Ok(());
+        };
+        if amount > 0 {
+            self.funded_cells += 1;
+        }
+        let held = self.balances.entry(lock).or_default();
+        *held = held
+            .checked_add(&TokenBalance::from(amount))
+            .ok_or_else(|| anyhow!("a lock's amounts sum past 256 bits"))?;
+        Ok(())
+    }
+
+    /// The holders: the locks that hold an amount above zero.
+    fn holders(&self) -> impl Iterator<Item = (&String, &TokenBalance)> {
+        self.balances.iter().filter(|(_, held)| !held.is_zero())
+    }
+
+    fn supply(&self) -> anyhow::Result<TokenBalance> {
+        self.balances
+            .values()
+            .try_fold(TokenBalance::zero(), |supply, held| {
+                supply.checked_add(held)
+            })
+            .ok_or_else(|| anyhow!("the token's amounts sum past 256 bits"))
+    }
+}
+
+/// The node's JSON-RPC, read as S43 and S44 read it (a blocking request per
+/// call), with the node's own error kept: a method the node does not know is
+/// an error that says so, not an empty answer.
+struct Node<'a> {
+    ctx: &'a CheckContext,
+    url: &'a str,
+}
+
+impl Node<'_> {
+    fn call(
+        &self,
+        method: &'static str,
+        params: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        let answer: RpcAnswer = self
+            .ctx
+            .http
+            .post(self.url)
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+            }))
+            .send()
+            .with_context(|| format!("the node's {method}"))?
+            .error_for_status()
+            .with_context(|| format!("the node's {method}"))?
+            .json()
+            .with_context(|| format!("the node's {method} answer"))?;
+        if let Some(fault) = answer.error {
+            bail!(
+                "the node's {method} answered RPC error {}: {}",
+                fault.code,
+                fault.message
+            );
+        }
+        Ok(answer.result.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// The block the node's indexer stands at.
+    fn tip(&self) -> anyhow::Result<Block> {
+        let tip = self.call("get_indexer_tip", serde_json::json!([]))?;
+        Ok(Block {
+            number: hex_u64(
+                tip["block_number"].as_str().unwrap_or_default(),
+                "indexer tip block number",
+            )?,
+            hash: tip["block_hash"]
+                .as_str()
+                .ok_or_else(|| anyhow!("the node's indexer tip names no block hash"))?
+                .to_ascii_lowercase(),
+        })
+    }
+
+    /// The hash of the node's block at `number`, if it holds one.
+    fn block_hash(&self, number: u64) -> anyhow::Result<Option<String>> {
+        let hash = self.call(
+            "get_block_hash",
+            serde_json::json!([format!("0x{number:x}")]),
+        )?;
+        Ok(hash.as_str().map(str::to_ascii_lowercase))
+    }
+
+    /// One answer of `get_cells` for the type script `script`: by `prefix`
+    /// (every script that starts with it) or `exact`, in the type index's
+    /// order (`asc`) or against it (`desc`), after `after`.
+    fn cells(
+        &self,
+        script: &Script,
+        mode: &str,
+        with_data: bool,
+        order: &str,
+        limit: usize,
+        after: Option<&str>,
+    ) -> anyhow::Result<NodeCellsPage> {
+        let page = self.call(
+            "get_cells",
+            serde_json::json!([
+                {
+                    "script": script,
+                    "script_type": "type",
+                    "script_search_mode": mode,
+                    "with_data": with_data,
+                },
+                order,
+                format!("0x{limit:x}"),
+                after,
+            ]),
+        )?;
+        let page: NodeCellsPage =
+            serde_json::from_value(page).context("the node's get_cells answer")?;
+        ensure!(
+            page.objects.len() <= limit,
+            "the node's get_cells answered {} cells for a limit of {limit}",
+            page.objects.len()
+        );
+        Ok(page)
+    }
+
+    /// The cursor `cell` came with is its key in the type index. The walk of
+    /// a pair's tokens rests on that order; a node that names its cursors
+    /// otherwise is not read wrongly, it is refused.
+    fn hold_cursor_to_key(cursor: &str, cell: &NodeCell) -> anyhow::Result<Vec<u8>> {
+        let key = cell.type_index_key()?;
+        ensure!(
+            cursor
+                .strip_prefix("0x")
+                .is_some_and(|cursor| cursor.eq_ignore_ascii_case(&hex::encode(&key))),
+            "the node's get_cells cursor {cursor} is not the type index key of the cell it came \
+             with ({}, key 0x{}): this check walks a pair's tokens in the order of the node's \
+             type index (type script, block, transaction index, output index), which a node whose \
+             indexer orders its answers or names its cursors otherwise (a rich indexer) does not \
+             offer",
+            cell.out_point(),
+            hex::encode(&key)
+        );
+        Ok(key)
+    }
+
+    /// The tokens the node holds live cells of under `pair`: the distinct
+    /// type scripts of its cells, in the type index's order, without reading
+    /// every cell. The first cell after the cursor names the next token; the
+    /// token's last cell (its exact script, read backwards) is the cursor
+    /// past all its cells. Two requests a token.
+    fn pair_tokens(&self, pair: &UdtPair) -> anyhow::Result<Vec<Script>> {
+        let every_args = pair.script("0x");
+        let mut tokens: Vec<Script> = Vec::new();
+        let mut listed: HashSet<String> = HashSet::new();
+        let mut after: Option<(String, Vec<u8>)> = None;
+        // a token whose cells were all consumed between its two requests
+        let mut vanished = 0usize;
+        loop {
+            let page = self.cells(
+                &every_args,
+                "prefix",
+                false,
+                "asc",
+                1,
+                after.as_ref().map(|(cursor, _)| cursor.as_str()),
+            )?;
+            let Some(first) = page.objects.first() else {
+                return Ok(tokens);
+            };
+            let first_key = Self::hold_cursor_to_key(&page.last_cursor, first)?;
+            let token = first.type_script()?.clone();
+            ensure!(
+                token.code_hash.eq_ignore_ascii_case(&every_args.code_hash)
+                    && token.hash_type == every_args.hash_type,
+                "the node listed cell {} of {} {} for the pair {} {}",
+                first.out_point(),
+                token.code_hash,
+                token.hash_type,
+                every_args.code_hash,
+                every_args.hash_type
+            );
+            if let Some((cursor, key)) = &after {
+                ensure!(
+                    first_key > *key,
+                    "the node's get_cells answered cell {} at or before the cursor {cursor}",
+                    first.out_point()
+                );
+            }
+            let last = self.cells(&token, "exact", false, "desc", 1, None)?;
+            let Some(last_cell) = last.objects.first() else {
+                vanished += 1;
+                ensure!(
+                    vanished <= 8,
+                    "the node listed a cell of token {} {} {} and then none of it, {vanished} \
+                     times over",
+                    token.code_hash,
+                    token.hash_type,
+                    token.args
+                );
+                continue;
+            };
+            ensure!(
+                last_cell.type_script()? == &token,
+                "the node listed cell {} for another type script than the one asked",
+                last_cell.out_point()
+            );
+            let last_key = Self::hold_cursor_to_key(&last.last_cursor, last_cell)?;
+            ensure!(
+                listed.insert(token.args.to_ascii_lowercase()),
+                "the node listed token {} {} {} again past its last cell",
+                token.code_hash,
+                token.hash_type,
+                token.args
+            );
+            tokens.push(token);
+            // the token's first cell when it was consumed between the two
+            // requests and its last cell now sorts before it: the walk never
+            // steps back
+            after = Some(if last_key >= first_key {
+                (last.last_cursor, last_key)
+            } else {
+                (page.last_cursor, first_key)
+            });
+        }
+    }
+
+    /// Every live cell of `token`, all pages, summed per lock.
+    fn token_cells(&self, token: &Script) -> anyhow::Result<NodeTokenCells> {
+        let mut cells = NodeTokenCells::default();
+        let mut after: Option<String> = None;
+        loop {
+            let page = self.cells(
+                token,
+                "exact",
+                true,
+                "asc",
+                NODE_CELLS_PAGE,
+                after.as_deref(),
+            )?;
+            for cell in &page.objects {
+                ensure!(
+                    cell.type_script()? == token,
+                    "the node listed cell {} for another type script than the one asked",
+                    cell.out_point()
+                );
+                let data = cell.output_data.as_deref().ok_or_else(|| {
+                    anyhow!("the node listed cell {} without its data", cell.out_point())
+                })?;
+                cells.add(&cell.output.lock, &hex_bytes(data, "cell data")?)?;
+            }
+            if page.objects.len() < NODE_CELLS_PAGE {
+                return Ok(cells);
+            }
+            ensure!(
+                after.as_deref() != Some(page.last_cursor.as_str()),
+                "the node's get_cells did not move past cursor {}",
+                page.last_cursor
+            );
+            after = Some(page.last_cursor);
+        }
+    }
+
+    /// The block of a transaction of `token` in blocks `after + 1 ..=
+    /// through`, if the node lists one.
+    fn token_moved_in(
+        &self,
+        token: &Script,
+        after: u64,
+        through: u64,
+    ) -> anyhow::Result<Option<u64>> {
+        let page = self.call(
+            "get_transactions",
+            serde_json::json!([
+                {
+                    "script": token,
+                    "script_type": "type",
+                    "script_search_mode": "exact",
+                    "filter": {
+                        "block_range": [format!("0x{:x}", after + 1), format!("0x{:x}", through + 1)],
+                    },
+                },
+                "asc",
+                "0x1",
+                null,
+            ]),
+        )?;
+        let objects = page["objects"]
+            .as_array()
+            .ok_or_else(|| anyhow!("the node's get_transactions answered no objects"))?;
+        objects
+            .first()
+            .map(|record| {
+                hex_u64(
+                    record["block_number"].as_str().unwrap_or_default(),
+                    "transaction block number",
+                )
+            })
+            .transpose()
+    }
+}
+
+// ── The explorer ──────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TokenRowRecord {
+    type_code_hash: String,
+    type_hash_type: String,
+    type_args: String,
+    standard: String,
+    total_supply: String,
+    holders_count: i64,
+    /// The row's live cells, where the answer states them.
+    #[serde(default)]
+    cells_count: Option<i64>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HolderRowRecord {
+    lock_script_hash: String,
+    balance: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HoldersPageRecord {
+    data: Vec<HolderRowRecord>,
+    total: Option<i64>,
+    next_cursor: Option<String>,
+    total_supply: String,
+}
+
+/// What the explorer answers for a token: its row and every holder row.
+struct ExplorerToken {
+    row: TokenRowRecord,
+    /// (lock script hash, balance) as listed, every page.
+    holders: Vec<(String, TokenBalance)>,
+    /// The holders list's own count and supply (its first page's).
+    list_total: Option<i64>,
+    list_supply: TokenBalance,
+}
+
+fn parse_balance(raw: &str, what: &str) -> anyhow::Result<TokenBalance> {
+    raw.parse::<TokenBalance>()
+        .map_err(|e| anyhow!("the explorer's {what} '{raw}': {e}"))
+}
+
+/// The token row and every holder row of `type_hash`; `None` when the
+/// explorer has no row for it (a 404, and nothing else).
+fn explorer_token(ctx: &CheckContext, type_hash: &str) -> anyhow::Result<Option<ExplorerToken>> {
+    let Some(row) = api_get_or_not_found::<TokenRowRecord>(ctx, &format!("tokens/{type_hash}"))?
+    else {
+        return Ok(None);
+    };
+    let mut holders = Vec::new();
+    let mut first: Option<(Option<i64>, TokenBalance)> = None;
+    let mut cursors: HashSet<String> = HashSet::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let path = match &cursor {
+            None => format!("tokens/{type_hash}/holders?limit={HOLDERS_PAGE}"),
+            Some(cursor) => {
+                format!("tokens/{type_hash}/holders?limit={HOLDERS_PAGE}&cursor={cursor}")
+            }
+        };
+        // the row left between two requests (a rollback): no row
+        let Some(page) = api_get_or_not_found::<HoldersPageRecord>(ctx, &path)? else {
+            return Ok(None);
+        };
+        if first.is_none() {
+            first = Some((
+                page.total,
+                parse_balance(&page.total_supply, "holders list totalSupply")?,
+            ));
+        }
+        for holder in page.data {
+            holders.push((
+                holder.lock_script_hash.to_ascii_lowercase(),
+                parse_balance(&holder.balance, "holder balance")?,
+            ));
+        }
+        let Some(next) = page.next_cursor else {
+            break;
+        };
+        ensure!(
+            cursors.insert(next.clone()),
+            "GET tokens/{type_hash}/holders did not move past cursor {next}"
+        );
+        cursor = Some(next);
+    }
+    let (list_total, list_supply) = first.expect("the holders list answered a page");
+    Ok(Some(ExplorerToken {
+        row,
+        holders,
+        list_total,
+        list_supply,
+    }))
+}
+
+/// Everything on which the explorer's answer for `token` is not the node's
+/// cells: nothing when they agree. A token whose live cells hold no amount
+/// above zero may have no row: a row is made by a token's first movement of
+/// an amount, and cells that only ever held zero, or no amount, moved none.
+/// Its live cells cannot say whether it ever held one, so its missing row is
+/// no difference (the result line counts such tokens).
+fn token_differences(
+    pair: &UdtPair,
+    token: &Script,
+    node: &NodeTokenCells,
+    explorer: Option<&ExplorerToken>,
+) -> anyhow::Result<Vec<String>> {
+    let supply = node.supply()?;
+    let holders: BTreeMap<&str, &TokenBalance> = node
+        .holders()
+        .map(|(lock, held)| (lock.as_str(), held))
+        .collect();
+    let Some(explorer) = explorer else {
+        if node.funded_cells == 0 {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![format!(
+            "the explorer has no token row (its /tokens route answers 404): the node holds {} \
+             live cell(s) of this type script, {} with an amount above zero, under {} holder(s), \
+             {supply} in all",
+            node.cells,
+            node.funded_cells,
+            holders.len()
+        )]);
+    };
+    let row = &explorer.row;
+    let mut differences = Vec::new();
+    if row.standard != pair.standard.as_str() {
+        differences.push(format!(
+            "standard: the pair's is {}, the token row states {}",
+            pair.standard.as_str(),
+            row.standard
+        ));
+    }
+    if !(row.type_code_hash.eq_ignore_ascii_case(&token.code_hash)
+        && row.type_hash_type == token.hash_type
+        && row.type_args.eq_ignore_ascii_case(&token.args))
+    {
+        differences.push(format!(
+            "type script: the node's is {} {} {}, the token row states {} {} {}",
+            token.code_hash,
+            token.hash_type,
+            token.args,
+            row.type_code_hash,
+            row.type_hash_type,
+            row.type_args
+        ));
+    }
+    let row_supply = parse_balance(&row.total_supply, "token row totalSupply")?;
+    if row_supply != supply {
+        differences.push(format!(
+            "supply: the node holds {supply}, the token row states {row_supply}"
+        ));
+    }
+    if explorer.list_supply != supply {
+        differences.push(format!(
+            "supply: the node holds {supply}, the holders list states {}",
+            explorer.list_supply
+        ));
+    }
+    let holders_count = i64::try_from(holders.len())?;
+    if row.holders_count != holders_count {
+        differences.push(format!(
+            "holders: the node holds {holders_count}, the token row states {}",
+            row.holders_count
+        ));
+    }
+    match explorer.list_total {
+        Some(total) if total == holders_count => {}
+        Some(total) => differences.push(format!(
+            "holders: the node holds {holders_count}, the holders list states {total} in all"
+        )),
+        None => differences.push(format!(
+            "holders: the node holds {holders_count}, the holders list states no total"
+        )),
+    }
+    if let Some(cells_count) = row.cells_count {
+        if i64::try_from(node.cells)? != cells_count {
+            differences.push(format!(
+                "live cells: the node holds {}, the token row states {cells_count}",
+                node.cells
+            ));
+        }
+    }
+
+    // every holder row, both ways
+    let mut by_holder = Vec::new();
+    let mut listed: BTreeMap<&str, &TokenBalance> = BTreeMap::new();
+    for (lock, balance) in &explorer.holders {
+        if listed.insert(lock.as_str(), balance).is_some() {
+            by_holder.push(format!("holder {lock}: the explorer lists it twice"));
+        }
+    }
+    for (lock, held) in &holders {
+        match listed.get(lock) {
+            None => by_holder.push(format!(
+                "holder {lock}: the node holds {held}, the explorer lists no holder row"
+            )),
+            Some(balance) if balance != held => by_holder.push(format!(
+                "holder {lock}: the node holds {held}, the explorer lists {balance}"
+            )),
+            Some(_) => {}
+        }
+    }
+    for (lock, balance) in &listed {
+        if holders.contains_key(lock) {
+            continue;
+        }
+        by_holder.push(
+            match (node.short_by_lock.get(*lock), node.balances.get(*lock)) {
+                (_, Some(_)) => format!(
+                "holder {lock}: the explorer lists {balance}, the node's live cells under this \
+                 lock hold amount zero"
+            ),
+                (Some(short), None) => format!(
+                    "holder {lock}: the explorer lists {balance}, the node's {short} live cell(s) \
+                 under this lock carry data under 16 bytes, which holds no amount"
+                ),
+                (None, None) => format!(
+                "holder {lock}: the explorer lists {balance}, the node holds no live cell of the \
+                 token under this lock"
+            ),
+            },
+        );
+    }
+    let more = by_holder.len().saturating_sub(MAX_LISTED_HOLDERS);
+    by_holder.truncate(MAX_LISTED_HOLDERS);
+    differences.extend(by_holder);
+    if more > 0 {
+        differences.push(format!("{more} more holder(s) differ"));
+    }
+    Ok(differences)
+}
+
+// ── One token, read on both sides ─────────────────────────────────────────
+
+/// One read of a token: the node's cells, then the explorer's rows.
+struct Reading {
+    node: NodeTokenCells,
+    /// The explorer answered a token row.
+    has_row: bool,
+    /// The holder rows the explorer listed.
+    holder_rows: usize,
+    differences: Vec<String>,
+}
+
+fn read_token(
+    node: &Node,
+    pair: &UdtPair,
+    token: &Script,
+    type_hash: &str,
+) -> anyhow::Result<Reading> {
+    let cells = node.token_cells(token)?;
+    let explorer = explorer_token(node.ctx, type_hash)?;
+    let differences = token_differences(pair, token, &cells, explorer.as_ref())?;
+    Ok(Reading {
+        node: cells,
+        has_row: explorer.is_some(),
+        holder_rows: explorer.map_or(0, |explorer| explorer.holders.len()),
+        differences,
+    })
+}
+
+/// Whether a read of both sides read one state of the token.
+enum Standing {
+    /// It did; the words say where each side stood.
+    Still(String),
+    /// It did not, or it cannot be told; the words say why.
+    Not(String),
+}
+
+/// Whether the token stood still across a read: `explorer` is the block the
+/// explorer's view stood at before and after it, `node_tips` the node's
+/// indexer tip before and after. It did when every one of those blocks is
+/// the node's block at its height now (no reorg passed under the read), the
+/// node's index reaches the highest, and the node lists no transaction of
+/// the token above the lowest through the highest. The tips themselves may
+/// move during the read: only the token must not.
+fn standing(
+    node: &Node,
+    token: &Script,
+    explorer: [&Option<AnchorRecord>; 2],
+    node_tips: [&Block; 2],
+) -> anyhow::Result<Standing> {
+    let (Some(before), Some(after)) = (explorer[0], explorer[1]) else {
+        return Ok(Standing::Not(
+            "the explorer's store view names no block".to_string(),
+        ));
+    };
+    let explorer = [Block::of_anchor(before)?, Block::of_anchor(after)?];
+    let span = |blocks: [&Block; 2]| {
+        if blocks[0] == blocks[1] {
+            blocks[0].to_string()
+        } else {
+            format!("{} to {}", blocks[0], blocks[1])
+        }
+    };
+    let stood = format!(
+        "the explorer at {}, the node at {}",
+        span([&explorer[0], &explorer[1]]),
+        span(node_tips)
+    );
+    let blocks: BTreeSet<&Block> = explorer.iter().chain(node_tips).collect();
+    if blocks.len() == 1 {
+        return Ok(Standing::Still(format!("every read at {}", explorer[0])));
+    }
+    let lowest = blocks.iter().map(|block| block.number).min().unwrap_or(0);
+    let highest = blocks.iter().map(|block| block.number).max().unwrap_or(0);
+    let node_reach = node_tips[0].number.max(node_tips[1].number);
+    if highest > node_reach {
+        return Ok(Standing::Not(format!(
+            "the node's indexer at {} is behind the explorer at {}: it cannot say yet whether \
+             the token moved in between",
+            node_tips[1],
+            span([&explorer[0], &explorer[1]])
+        )));
+    }
+    for block in &blocks {
+        let now = node.block_hash(block.number)?;
+        if now.as_deref() != Some(block.hash.as_str()) {
+            return Ok(Standing::Not(format!(
+                "{block} is not the node's block at that height now ({}): a reorg passed under \
+                 the read ({stood})",
+                now.as_deref().unwrap_or("it holds none")
+            )));
+        }
+    }
+    // two blocks of one height are not both the node's: the heights differ here
+    if let Some(block) = node.token_moved_in(token, lowest, highest)? {
+        return Ok(Standing::Not(format!(
+            "the token moved in block {block}, between the two sides ({stood})"
+        )));
+    }
+    Ok(Standing::Still(format!(
+        "{stood}, no transaction of the token in blocks {}..={highest}",
+        lowest + 1
+    )))
+}
+
+/// How a token came out.
+enum Settled {
+    /// The rows are the node's cells.
+    Equal { reading: Reading, reread: bool },
+    /// They differ, both sides read with the token standing still.
+    Differs { reading: Reading, stood: String },
+    /// They differ, and no read was taken with the token standing still.
+    Unsettled(String),
+}
+
+/// Read `token` on both sides until the rows agree or a difference stands.
+///
+/// The first read is not bracketed: rows that agree are agreement. Rows that
+/// differ are read again, each read between the explorer's view block and
+/// the node's indexer tip, taken once the explorer's indexer has reached the
+/// node's tip (`lag` remembers, for the rest of the run, that it does not:
+/// the wait is not paid twice). A difference stands when the token stood
+/// still across such a read ([`standing`]).
+fn settle_token(
+    node: &Node,
+    pair: &UdtPair,
+    token: &Script,
+    type_hash: &str,
+    lag: &mut Option<String>,
+) -> anyhow::Result<Settled> {
+    let first = read_token(node, pair, token, type_hash)?;
+    if first.differences.is_empty() {
+        return Ok(Settled::Equal {
+            reading: first,
+            reread: false,
+        });
+    }
+    let mut last = (first.differences, String::new());
+    let mut readings = 1usize;
+    for reread in 0..REREADS {
+        if reread > 0 {
+            std::thread::sleep(REREAD_INTERVAL);
+        }
+        if lag.is_none() {
+            if let Err(behind) = indexer_reaches_node_tip(node.ctx, node.url)? {
+                *lag = Some(behind);
+            }
+        }
+        let explorer_before = api_view_anchor(node.ctx)?;
+        let node_before = node.tip()?;
+        let reading = read_token(node, pair, token, type_hash)?;
+        let node_after = node.tip()?;
+        let explorer_after = api_view_anchor(node.ctx)?;
+        readings += 1;
+        if reading.differences.is_empty() {
+            return Ok(Settled::Equal {
+                reading,
+                reread: true,
+            });
+        }
+        match standing(
+            node,
+            token,
+            [&explorer_before, &explorer_after],
+            [&node_before, &node_after],
+        )? {
+            Standing::Still(stood) => return Ok(Settled::Differs { reading, stood }),
+            Standing::Not(why) => {
+                last = (reading.differences, why);
+                // an explorer that does not follow the node reads the same
+                // again
+                if lag.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    let more = last.0.len().saturating_sub(MAX_LISTED_UNSETTLED);
+    last.0.truncate(MAX_LISTED_UNSETTLED);
+    if more > 0 {
+        last.0.push(format!("{more} more difference(s)"));
+    }
+    Ok(Settled::Unsettled(format!(
+        "{type_hash} ({}): {} — never read with the token standing still in {readings} \
+         reading(s); last: {}",
+        pair.short(),
+        last.0.join("; "),
+        last.1
+    )))
+}
+
+// ── The check ─────────────────────────────────────────────────────────────
 
 impl Check for TokenRowsMatchNodeCells {
     fn name(&self) -> &'static str {
@@ -27,25 +1146,219 @@ impl Check for TokenRowsMatchNodeCells {
     fn requires_sampling(&self) -> bool {
         true
     }
-    fn run(
-        &self,
-        _ctx: &CheckContext,
-        _progress: &ProgressReporter,
-    ) -> anyhow::Result<CheckResult> {
-        Ok(CheckResult::inconclusive(
-            "token_rows_match_node_cells is not written yet (its tests come first)",
-        ))
+    /// At most `--sample-count` tokens of one pair until the pairs are
+    /// walked; the real number then (`ProgressReporter::set_length`).
+    fn estimated_total(&self, ctx: &CheckContext) -> Option<u64> {
+        Some(ctx.sample_count as u64)
+    }
+    fn run(&self, ctx: &CheckContext, progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
+        let rpc_url = ctx
+            .rpc_url
+            .as_deref()
+            .ok_or_else(|| anyhow!("token_rows_match_node_cells needs --rpc-url"))?;
+        if ctx.sample_count == 0 {
+            bail!(
+                "token_rows_match_node_cells was run with --sample-count 0: an empty sample \
+                 verifies nothing"
+            );
+        }
+
+        // The node: its indexer answers, and its index is the whole chain's
+        // by the operator's declaration (as S25 and S31 qualify it).
+        let declaration_path = ctx
+            .verify_source_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("verify-source.toml"));
+        let declaration = SourceDeclaration::load(&declaration_path)?;
+        let client = CkbRpcClient::new(rpc_url);
+        let mut budget = ctx.entity_budget.to_run_budget();
+        progress.set_message("the node's index");
+        let (node_tip, qualification) = run_on_dedicated_runtime(async {
+            let tip = client.get_indexer_tip().await.with_context(|| {
+                format!(
+                    "the node at {rpc_url} does not answer get_indexer_tip: this check reads the \
+                     node's own live cells, so the node must run its Indexer module (\"Indexer\" \
+                     in the `modules` of `[rpc]` in its ckb.toml)"
+                )
+            })?;
+            let anchor = SourceAnchor {
+                block_number: tip.block_number,
+                block_hash: tip.block_hash,
+            };
+            let qualification = qualify_source(
+                &client,
+                &mut budget,
+                declaration.as_ref(),
+                &declaration_path,
+                &anchor,
+            )
+            .await?;
+            Ok::<_, anyhow::Error>((anchor, qualification))
+        })?;
+        {
+            let mut profile = ctx
+                .source_profile
+                .lock()
+                .expect("verify source profile lock poisoned");
+            if profile.is_none() {
+                *profile = Some(qualification.to_report());
+            }
+        }
+        if let SourceQualification::Inconclusive(reason) = &qualification {
+            return Ok(CheckResult::inconclusive(format!(
+                "chain source not qualified: {reason}"
+            )));
+        }
+
+        // The pick: every pair, at most --sample-count of its tokens.
+        let node = Node { ctx, url: rpc_url };
+        let pairs = udt_pairs(ctx.network)?;
+        ensure!(
+            !pairs.is_empty(),
+            "the registry names no UDT pair on {}",
+            ctx.network
+        );
+        progress.set_message("the tokens under each pair");
+        let mut picked: Vec<(&UdtPair, Script)> = Vec::new();
+        let mut held: Vec<String> = Vec::new();
+        let mut none: Vec<String> = Vec::new();
+        let mut tokens_listed = 0usize;
+        for pair in &pairs {
+            let tokens = node
+                .pair_tokens(pair)
+                .with_context(|| format!("the tokens under {}", pair.short()))?;
+            if tokens.is_empty() {
+                none.push(pair.short());
+                continue;
+            }
+            let drawn = pick_tokens(&tokens, ctx.sample_count, pair_seed(ctx.seed, pair));
+            held.push(format!("{} {}/{}", pair.short(), drawn.len(), tokens.len()));
+            tokens_listed += tokens.len();
+            picked.extend(drawn.into_iter().map(|token| (pair, token.clone())));
+        }
+        if picked.is_empty() {
+            return Ok(CheckResult::not_applicable(format!(
+                "the node (indexer at block {}) holds no live cell under any of the {} UDT \
+                 pair(s) of the registry on {}",
+                node_tip.block_number,
+                pairs.len(),
+                ctx.network
+            )));
+        }
+        let explorer_tip = api_view_anchor(ctx)?;
+        progress.set_length(picked.len() as u64);
+        progress.set_message("token rows against the node's cells");
+
+        let mut findings = Vec::new();
+        let mut unsettled = Vec::new();
+        let mut lag: Option<String> = None;
+        let mut checked = 0u64;
+        let (mut cells, mut short_cells, mut holder_rows) = (0u64, 0u64, 0usize);
+        let (mut reread, mut rowless) = (0usize, 0usize);
+        for (pair, token) in &picked {
+            let type_hash = script_hash_hex(token);
+            let settled = settle_token(&node, pair, token, &type_hash, &mut lag)
+                .with_context(|| format!("token {type_hash} ({})", pair.short()))?;
+            progress.inc(1);
+            let reading = match settled {
+                Settled::Unsettled(words) => {
+                    unsettled.push(words);
+                    continue;
+                }
+                Settled::Equal {
+                    reading,
+                    reread: again,
+                } => {
+                    reread += usize::from(again);
+                    rowless += usize::from(!reading.has_row);
+                    reading
+                }
+                Settled::Differs { reading, stood } => {
+                    let mut details = reading.differences.clone();
+                    details.push(format!("read with the token standing still: {stood}"));
+                    findings.push(Finding {
+                        entity: format!(
+                            "token {type_hash} ({} pair {}:{}, args {})",
+                            pair.standard.as_str(),
+                            pair.code_hash_hex(),
+                            pair.hash_type_label(),
+                            token.args
+                        ),
+                        details,
+                    });
+                    reading
+                }
+            };
+            checked += 1;
+            cells += reading.node.cells;
+            short_cells += reading.node.short_cells;
+            holder_rows += reading.holder_rows;
+        }
+
+        let mut summary =
+            format!(
+            "{} UDT pair(s) of the registry on {}: {} hold live cells at the node, {} hold none \
+             ({}); {} token(s) of {} held to the node's {} live cell(s) ({} with data under 16 \
+             bytes) and {} holder row(s) of the explorer; per pair, tokens read of tokens held: \
+             {}; node at block {}, explorer at block {}",
+            pairs.len(),
+            ctx.network,
+            held.len(),
+            none.len(),
+            none.join(", "),
+            checked,
+            tokens_listed,
+            cells,
+            short_cells,
+            holder_rows,
+            held.join(", "),
+            node_tip.block_number,
+            explorer_tip
+                .map_or_else(|| "none".to_string(), |anchor| anchor.block_number.to_string()),
+        );
+        if reread > 0 {
+            summary.push_str(&format!(
+                "; {reread} token(s) agreed on a re-read (the first read caught the two sides \
+                 at two states)"
+            ));
+        }
+        if rowless > 0 {
+            summary.push_str(&format!(
+                "; {rowless} token(s) whose live cells hold no amount above zero have no token \
+                 row (live cells that hold nothing cannot say one is due)"
+            ));
+        }
+        let unsettled = (!unsettled.is_empty()).then(|| {
+            format!(
+                "{} token(s) differ and were never read with the token standing still{} — rerun: \
+                 {}",
+                unsettled.len(),
+                lag.as_ref()
+                    .map(|behind| format!(" ({behind})"))
+                    .unwrap_or_default(),
+                unsettled.join(" | ")
+            )
+        });
+        if !findings.is_empty() {
+            return Ok(CheckResult {
+                detail: Some(match unsettled {
+                    Some(unsettled) => format!("{unsettled}; {summary}"),
+                    None => summary,
+                }),
+                ..CheckResult::fail(checked, findings)
+            });
+        }
+        if let Some(unsettled) = unsettled {
+            return Ok(CheckResult::inconclusive(format!("{unsettled}; {summary}")));
+        }
+        Ok(CheckResult::pass_with_detail(checked, summary))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::script::ScriptParser;
-    use crate::rpc::Script;
-    use ckbadger_common::TokenBalance;
     use serde_json::{json, Value};
-    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -136,7 +1449,7 @@ mod tests {
         index: u32,
     }
 
-    fn script_raw(script: &Script) -> Vec<u8> {
+    fn raw_script(script: &Script) -> Vec<u8> {
         let mut raw = hex::decode(script.code_hash.trim_start_matches("0x")).unwrap();
         raw.push(ckbadger_common::hash_type_from_label(&script.hash_type).unwrap());
         raw.extend(hex::decode(script.args.trim_start_matches("0x")).unwrap());
@@ -148,7 +1461,7 @@ mod tests {
         /// the type script, the block, the transaction's index, the output's.
         fn key(&self) -> Vec<u8> {
             let mut key = vec![0x60];
-            key.extend(script_raw(&self.type_));
+            key.extend(raw_script(&self.type_));
             key.extend(self.block.to_be_bytes());
             key.extend(self.tx_index.to_be_bytes());
             key.extend(self.index.to_be_bytes());
@@ -254,6 +1567,12 @@ mod tests {
         cells_count: Option<i64>,
         /// (lock script hash, balance), ranked.
         holders: Vec<(String, String)>,
+        /// The holders list's own `total` and `totalSupply`, where a test
+        /// makes them differ from the row's.
+        list_total: Option<i64>,
+        list_supply: Option<String>,
+        /// The holders list hands out one cursor for ever.
+        cursor_sticks: bool,
     }
 
     #[derive(Clone, Default)]
@@ -317,6 +1636,9 @@ mod tests {
                             .into_iter()
                             .map(|(lock, held)| (lock, held.to_string()))
                             .collect(),
+                        list_total: None,
+                        list_supply: None,
+                        cursor_sticks: false,
                     },
                 );
             }
@@ -366,6 +1688,9 @@ mod tests {
         /// The node's cursors are its type index keys (the RocksDB
         /// indexer's).
         cursors_are_keys: bool,
+        /// A token the node lists under its pair and lists no cell of when
+        /// asked for it alone.
+        exact_hides: Option<Script>,
         /// What the explorer answers: a correct explorer's rows for the
         /// node's cells unless a test makes one wrong.
         explorer: Explorer,
@@ -395,6 +1720,7 @@ mod tests {
                 moved: Vec::new(),
                 indexer: true,
                 cursors_are_keys: true,
+                exact_hides: None,
                 explorer_tip: 100,
                 explorer_tip_hash: None,
                 explorer_late: None,
@@ -513,10 +1839,11 @@ mod tests {
             };
             let page: Vec<&(String, String)> =
                 token.holders.iter().skip(start).take(limit).collect();
-            let has_more = start + page.len() < token.holders.len();
-            let next_cursor = has_more.then(|| {
-                let (lock, balance) = page.last().unwrap();
-                format!("{balance}:{}", lock.trim_start_matches("0x"))
+            let has_more = token.cursor_sticks || start + page.len() < token.holders.len();
+            let next_cursor = has_more.then(|| match page.last() {
+                Some((lock, balance)) => format!("{balance}:{}", lock.trim_start_matches("0x")),
+                // past the last row, a cursor that sticks is the one asked
+                None => query["cursor"].clone(),
             });
             ResponseTemplate::new(200).set_body_json(json!({
                 "data": page
@@ -527,12 +1854,12 @@ mod tests {
                         "lockKindBy": null,
                     }))
                     .collect::<Vec<_>>(),
-                "total": token.holders_count,
+                "total": token.list_total.unwrap_or(token.holders_count),
                 "limit": limit,
                 "hasMore": has_more,
                 "nextCursor": next_cursor,
                 "firstRank": start + 1,
-                "totalSupply": token.total_supply,
+                "totalSupply": token.list_supply.as_ref().unwrap_or(&token.total_supply),
                 "anchor": anchor,
             }))
         }
@@ -567,10 +1894,14 @@ mod tests {
                 self.counters.cell_pages.fetch_add(1, Ordering::SeqCst);
             }
             let mut prefix = vec![0x60];
-            prefix.extend(script_raw(&script));
+            prefix.extend(raw_script(&script));
 
-            let mut keyed: Vec<(Vec<u8>, &FakeCell)> =
-                self.node.iter().map(|cell| (cell.key(), cell)).collect();
+            let mut keyed: Vec<(Vec<u8>, &FakeCell)> = self
+                .node
+                .iter()
+                .filter(|cell| !(exact && self.exact_hides.as_ref() == Some(&cell.type_)))
+                .map(|cell| (cell.key(), cell))
+                .collect();
             let (listed, last_cursor): (Vec<&FakeCell>, String) = if self.cursors_are_keys {
                 keyed.sort_by(|a, b| a.0.cmp(&b.0));
                 if descending {
@@ -936,6 +2267,9 @@ mod tests {
                 holders_count: 0,
                 cells_count: Some(1),
                 holders: Vec::new(),
+                list_total: None,
+                list_supply: None,
+                cursor_sticks: false,
             },
         );
         let result = check(responder);
@@ -958,6 +2292,9 @@ mod tests {
                 holders_count: 0,
                 cells_count: Some(0),
                 holders: Vec::new(),
+                list_total: None,
+                list_supply: None,
+                cursor_sticks: false,
             },
         );
         let (entity, details) = one_finding(&check(responder));
@@ -1304,6 +2641,12 @@ mod tests {
                 && detail.contains("block 99"),
             "{detail}"
         );
+        // its six differences: the first three, the rest counted
+        assert!(
+            detail.contains("supply: the node holds 157, the token row states 150")
+                && detail.contains("3 more difference(s)"),
+            "{detail}"
+        );
     }
 
     /// The explorer one block behind the node, and no transaction of the
@@ -1523,5 +2866,386 @@ mod tests {
             reason.contains("cursor") && reason.contains("type index key"),
             "{reason}"
         );
+    }
+
+    // ── The parts ────────────────────────────────────────────────────────
+
+    /// The chain's rule, stated in the check itself: the first 16 bytes of a
+    /// cell's data, little endian; data under 16 bytes holds no amount.
+    #[test]
+    fn cell_amount_is_the_first_sixteen_bytes_little_endian() {
+        assert_eq!(cell_amount(&[]), None);
+        assert_eq!(cell_amount(&[0xff; 15]), None);
+        let mut data = vec![0u8; 16];
+        data[0] = 0x01;
+        data[1] = 0x02;
+        assert_eq!(cell_amount(&data), Some(0x0201));
+        // what follows the amount (an xUDT cell's extension data) is not it
+        data.extend([0xff; 8]);
+        assert_eq!(cell_amount(&data), Some(0x0201));
+        assert_eq!(cell_amount(&[0xff; 16]), Some(u128::MAX));
+    }
+
+    /// The pairs are the registry's own: over both networks, exactly the
+    /// pairs of its `udt`-category entries by THE pair rule (the registry's
+    /// statement, `udt_category_pairs_for_test`); and a network's pairs are
+    /// the ones its own entries name: mainnet's hold the three deployments
+    /// of the regression, by their standard, and not testnet's xUDT
+    /// reference.
+    #[test]
+    fn udt_pairs_are_the_registrys_token_pairs_of_the_network() {
+        let mainnet = udt_pairs(ckbadger_common::hardfork::NETWORK_MAINNET).unwrap();
+        let testnet = udt_pairs(ckbadger_common::hardfork::NETWORK_TESTNET).unwrap();
+        let ours: BTreeSet<([u8; 32], u8)> = mainnet
+            .iter()
+            .chain(&testnet)
+            .map(|pair| (pair.code_hash, pair.hash_type))
+            .collect();
+        let registrys: BTreeSet<([u8; 32], u8)> =
+            crate::parser::registry::udt_category_pairs_for_test()
+                .into_iter()
+                .map(|(_, code_hash, hash_type)| (code_hash, hash_type))
+                .collect();
+        assert_eq!(ours, registrys);
+
+        let standard_of = |pairs: &[UdtPair], pair: Pair| {
+            pairs
+                .iter()
+                .find(|listed| {
+                    listed.code_hash_hex() == pair.code_hash
+                        && listed.hash_type_label() == pair.hash_type
+                })
+                .map(|listed| listed.standard.as_str())
+        };
+        for pair in [SUDT, XUDT, COMPATIBLE] {
+            assert_eq!(
+                standard_of(&mainnet, pair),
+                Some(pair.standard),
+                "{}",
+                pair.short()
+            );
+        }
+        // ccBTC's and wCKB's deployments, the regression's other two
+        for reference in [
+            "0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3",
+            "0x42a0b2aacc836c0fc2bbd421a9020de42b8411584190f30be547fdf54214acc3",
+        ] {
+            let pair = Pair {
+                code_hash: reference,
+                hash_type: "type",
+                standard: "xudt_compatible",
+            };
+            assert_eq!(
+                standard_of(&mainnet, pair),
+                Some("xudt_compatible"),
+                "{reference}"
+            );
+            assert_eq!(standard_of(&testnet, pair), None, "{reference}");
+        }
+        let testnet_xudt = Pair {
+            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE,
+            hash_type: "type",
+            standard: "xudt",
+        };
+        assert_eq!(standard_of(&testnet, testnet_xudt), Some("xudt"));
+        assert_eq!(standard_of(&mainnet, testnet_xudt), None);
+        // sorted, each once
+        for pairs in [&mainnet, &testnet] {
+            let keys: Vec<([u8; 32], u8)> = pairs
+                .iter()
+                .map(|pair| (pair.code_hash, pair.hash_type))
+                .collect();
+            let mut sorted = keys.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(keys, sorted);
+        }
+        assert!(udt_pairs("devnet").is_err());
+    }
+
+    #[test]
+    fn pick_tokens_draws_by_the_seed_at_most_the_count_in_listing_order() {
+        let tokens: Vec<Script> = (0u8..9).map(|at| token(SUDT, &[at; 32])).collect();
+        let every = pick_tokens(&tokens, 1_000, 7);
+        assert_eq!(every.len(), 9);
+        assert!(every
+            .iter()
+            .zip(&tokens)
+            .all(|(drawn, token)| *drawn == token));
+        let three = pick_tokens(&tokens, 3, 7);
+        assert_eq!(three.len(), 3);
+        assert_eq!(three, pick_tokens(&tokens, 3, 7), "one seed, one draw");
+        let places: Vec<usize> = three
+            .iter()
+            .map(|drawn| tokens.iter().position(|token| token == *drawn).unwrap())
+            .collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "{places:?}"
+        );
+        let draws: BTreeSet<Vec<String>> = (0..16)
+            .map(|seed| {
+                pick_tokens(&tokens, 3, seed)
+                    .into_iter()
+                    .map(|token| token.args.clone())
+                    .collect()
+            })
+            .collect();
+        assert!(draws.len() > 1, "every seed drew the same tokens");
+        assert!(pick_tokens(&[], 3, 7).is_empty());
+    }
+
+    /// `run` with a node of the tests answering `responder`.
+    fn with_node<T>(responder: TokenCellsResponder, run: impl FnOnce(&Node) -> T) -> T {
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let server = runtime.block_on(MockServer::start());
+        runtime.block_on(async {
+            Mock::given(wiremock::matchers::any())
+                .respond_with(responder)
+                .mount(&server)
+                .await;
+        });
+        let url = server.uri();
+        let ctx = CheckContext {
+            network: ckbadger_common::hardfork::NETWORK_MAINNET,
+            api_url: format!("{url}/api/v1"),
+            rpc_url: Some(url.clone()),
+            explorer_url: None,
+            http: reqwest::blocking::Client::new(),
+            sample_count: 10,
+            seed: 42,
+            tolerance: 0.0,
+            cache_dir: None,
+            entities: Vec::new(),
+            verify_source_path: None,
+            evidence_dir: None,
+            entity_budget: Default::default(),
+            source_profile: std::sync::Mutex::new(None),
+        };
+        run(&Node {
+            ctx: &ctx,
+            url: &url,
+        })
+    }
+
+    fn xudt_pair() -> UdtPair {
+        udt_pairs(ckbadger_common::hardfork::NETWORK_MAINNET)
+            .unwrap()
+            .into_iter()
+            .find(|pair| {
+                pair.code_hash_hex() == XUDT.code_hash && pair.hash_type_label() == XUDT.hash_type
+            })
+            .expect("mainnet's xUDT pair")
+    }
+
+    /// The walk lists each token of a pair once, in the type index's order,
+    /// whatever its cells: a token of many cells, one of a single cell,
+    /// tokens whose args extend another's (an xUDT with flags, 36 bytes,
+    /// beside the same owner's token without, 32 bytes), a token of empty
+    /// args. Two requests a token and one to find the end.
+    #[test]
+    fn the_walk_lists_each_token_of_a_pair_once_whatever_its_cells() {
+        let owner = [0x71; 32];
+        let plain = token(XUDT, &owner);
+        let flags = |flags: [u8; 4]| token(XUDT, &[owner.as_slice(), flags.as_slice()].concat());
+        let empty = token(XUDT, &[]);
+        let other = token(XUDT, &[0x72; 32]);
+        let mut node = Vec::new();
+        for (script, first_block, count) in [
+            (&plain, 1_000, 7),
+            (&flags([0, 0, 0, 0]), 2_000, 2),
+            (&flags([1, 0, 0, 0]), 3_000, 1),
+            (&empty, 4_000, 3),
+            (&other, 5_000, 1),
+        ] {
+            let holdings: Vec<(u8, String)> = (0..count).map(|_| (1, amount(1))).collect();
+            node.extend(cells(script, first_block, &holdings));
+        }
+        // another pair's cells are no token of this one
+        node.extend(cells(&s1(), 10, &[(1, amount(1))]));
+        let listed = with_node(TokenCellsResponder::new(node), |node| {
+            node.pair_tokens(&xudt_pair())
+        })
+        .unwrap();
+        let args: Vec<&str> = listed.iter().map(|token| token.args.as_str()).collect();
+        assert_eq!(
+            args,
+            vec![
+                // the type index's order: the script's bytes, then the block
+                empty.args.as_str(),
+                flags([0, 0, 0, 0]).args.as_str(),
+                plain.args.as_str(),
+                flags([1, 0, 0, 0]).args.as_str(),
+                other.args.as_str(),
+            ]
+        );
+    }
+
+    /// What the walk cannot reach, held here so the limit is a stated one: a
+    /// token whose args are another token's args plus bytes that sort inside
+    /// that token's cells (here four zero bytes and block 20 in four more,
+    /// between the other token's cells of blocks 10 and 30) lies between two
+    /// cells of one token, where the walk does not look. No token on mainnet
+    /// is in that place at block 21,075,926: a walk of every cell lists the
+    /// tokens the walk lists (500 under xUDT, 94 under sUDT).
+    #[test]
+    fn the_walk_does_not_reach_a_token_whose_args_sort_inside_another_tokens_cells() {
+        let owner = [0x71; 32];
+        let outer = token(XUDT, &owner);
+        let inside = token(
+            XUDT,
+            &[owner.as_slice(), &[0, 0, 0, 0], &20u32.to_be_bytes()].concat(),
+        );
+        let mut node = cells(&outer, 10, &[(1, amount(1))]);
+        node.extend(cells(&outer, 30, &[(1, amount(1))]));
+        node.extend(cells(&inside, 25, &[(2, amount(5))]));
+        let listed = with_node(TokenCellsResponder::new(node), |node| {
+            node.pair_tokens(&xudt_pair())
+        })
+        .unwrap();
+        assert_eq!(listed, vec![outer]);
+    }
+
+    /// A token's read is its own cells only (an exact query): the cells of a
+    /// token whose args extend its args are not summed into it.
+    #[test]
+    fn a_tokens_cells_are_its_exact_type_scripts() {
+        let owner = [0x71; 32];
+        let plain = token(XUDT, &owner);
+        let extended = token(XUDT, &[owner.as_slice(), &[1, 0, 0, 0]].concat());
+        let mut node = cells(&plain, 10, &[(1, amount(4)), (2, amount(6))]);
+        node.extend(cells(&extended, 20, &[(1, amount(1_000))]));
+        let read = with_node(TokenCellsResponder::new(node), |node| {
+            node.token_cells(&plain)
+        })
+        .unwrap();
+        assert_eq!(read.cells, 2);
+        assert_eq!(read.supply().unwrap(), TokenBalance::from(10u128));
+        assert_eq!(
+            read.balances[&hash_hex(&lock(1))],
+            TokenBalance::from(4u128)
+        );
+    }
+
+    /// The holders list states its own count and supply, beside the row's.
+    #[test]
+    fn token_cells_check_fails_on_a_holders_list_that_states_another_total_or_supply() {
+        let mut responder = TokenCellsResponder::new(chain());
+        let row = responder.explorer.token(&c1());
+        row.list_total = Some(4);
+        row.list_supply = Some("61".to_string());
+        let (entity, details) = one_finding(&check(responder));
+        assert_names(&entity, &details, &c1(), COMPATIBLE);
+        assert!(
+            details.contains("holders: the node holds 3, the holders list states 4 in all")
+                && details.contains("supply: the node holds 60, the holders list states 61"),
+            "{details}"
+        );
+        assert!(!details.contains("the token row states"), "{details}");
+    }
+
+    /// The row names the type script the node's cells carry.
+    #[test]
+    fn token_cells_check_fails_on_a_row_of_another_type_script() {
+        let mut responder = TokenCellsResponder::new(chain());
+        responder.explorer.token(&s1()).script = s2();
+        let (entity, details) = one_finding(&check(responder));
+        assert_names(&entity, &details, &s1(), SUDT);
+        assert!(
+            details.contains(&format!(
+                "type script: the node's is {} type {}, the token row states {} type {}",
+                SUDT.code_hash,
+                s1().args,
+                SUDT.code_hash,
+                s2().args
+            )),
+            "{details}"
+        );
+    }
+
+    /// A lock whose cells hold amount zero is no holder, and a holder row
+    /// listed twice is two rows.
+    #[test]
+    fn token_cells_check_fails_on_a_holder_row_of_a_lock_that_holds_zero_and_on_a_row_listed_twice()
+    {
+        let mut responder = TokenCellsResponder::new(chain());
+        let empty = hash_hex(&lock(4));
+        responder
+            .explorer
+            .token(&x1())
+            .holders
+            .push((empty.clone(), "0".to_string()));
+        let (entity, details) = one_finding(&check(responder));
+        assert_names(&entity, &details, &x1(), XUDT);
+        assert!(
+            details.contains(&format!(
+                "holder {empty}: the explorer lists 0, the node's live cells under this lock hold \
+                 amount zero"
+            )),
+            "{details}"
+        );
+
+        let mut responder = TokenCellsResponder::new(chain());
+        let twice = hash_hex(&lock(3));
+        responder
+            .explorer
+            .token(&x1())
+            .holders
+            .push((twice.clone(), "1000".to_string()));
+        let (_, details) = one_finding(&check(responder));
+        assert!(
+            details.contains(&format!("holder {twice}: the explorer lists it twice")),
+            "{details}"
+        );
+    }
+
+    /// Twenty holders that differ are listed, the rest counted.
+    #[test]
+    fn token_cells_check_lists_twenty_holders_that_differ_and_counts_the_rest() {
+        let many = token(SUDT, &[0x5f; 32]);
+        let holdings: Vec<(u8, String)> = (1..=25).map(|owner| (owner, amount(10))).collect();
+        let mut responder = TokenCellsResponder::new(cells(&many, 10, &holdings));
+        for (_, balance) in &mut responder.explorer.token(&many).holders {
+            *balance = "11".to_string();
+        }
+        let (_, details) = one_finding(&check(responder));
+        assert_eq!(
+            details
+                .matches("the node holds 10, the explorer lists 11")
+                .count(),
+            20
+        );
+        assert!(details.contains("5 more holder(s) differ"), "{details}");
+    }
+
+    /// A holders list whose cursor does not move ends the check with an
+    /// error, not a walk without end.
+    #[test]
+    fn token_cells_check_errs_on_a_holders_cursor_that_does_not_move() {
+        let mut responder = TokenCellsResponder::new(chain());
+        responder.explorer.token(&c1()).cursor_sticks = true;
+        let completed = execute(responder, Run::default());
+        assert_eq!(completed.status, CheckStatus::Error);
+        let reason = completed.status_reason.unwrap_or_default();
+        assert!(
+            reason.contains(&hash_hex(&c1())) && reason.contains("did not move past cursor"),
+            "{reason}"
+        );
+    }
+
+    /// A node that lists a token's cell under its pair and none of it when
+    /// asked for the token alone, time after time, is an error.
+    #[test]
+    fn the_walk_errs_on_a_token_the_node_lists_and_then_does_not() {
+        let error = with_node(
+            TokenCellsResponder {
+                exact_hides: Some(x1()),
+                ..TokenCellsResponder::new(chain())
+            },
+            |node| node.pair_tokens(&xudt_pair()),
+        )
+        .expect_err("the node contradicts itself");
+        let words = format!("{error:#}");
+        assert!(words.contains("and then none of it"), "{words}");
     }
 }

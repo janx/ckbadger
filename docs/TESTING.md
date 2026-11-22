@@ -19,7 +19,7 @@ Data integrity verification. Calls the API and optionally the official CKB explo
 
 ```bash
 ckbadger verify --depth fast              # 10 checks, seconds
-ckbadger verify --depth sampling          # 80 checks, minutes
+ckbadger verify --depth sampling          # 81 checks, minutes
 ckbadger verify --list-checks             # List all checks
 ```
 
@@ -29,11 +29,11 @@ declaration order. Point `-C` at a network subdirectory (for example,
 
 ### Check Tiers
 
-| Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------------- | ------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Fast** (F1-F10)     | 10     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| **Sampling** (S1-S44) | 44     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample), the code index's place and time vs the node's blocks |
-| **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------- | ------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fast** (F1-F10)     | 10     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **Sampling** (S1-S45) | 45     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample), the code index's place and time vs the node's blocks, each sampled token's row and holder rows vs the node's own live cells of its type script (tokens drawn from the node's cells under every UDT pair) |
+| **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Explorer `burnt` and `treasury_amount` are not compared raw: the official explorer leaves phase-1
 frozen DAO interest in treasury while also including it in deposit compensation. The verifier
@@ -136,7 +136,7 @@ unbounded scan.
 
 > **Scope:** `verify` covers only chain-derived data (the domain + append-only stores). The
 > **network store** (`net_nodes` / `net_stats` / `net_crawl`, written by the opt-in `ckbadger-crawler`) is
-> **outside** all 80 checks — it holds observational, non-chain p2p-crawler data that is
+> **outside** all 81 checks — it holds observational, non-chain p2p-crawler data that is
 > non-deterministic and not subject to chain-integrity invariants, so none of these checks apply
 > to it.
 
@@ -499,6 +499,91 @@ report the bulk window: the API's synced block is the sync status tip, which a b
 only at its last finalize step, after the live markers, so the wait before the second walk ends in
 the error naming both blocks. It needs RPC.
 
+### Token Rows vs the Node's Live Cells (S45)
+
+`token_rows_match_node_cells` holds a token's row, its supply and its holders to the chain (lane
+"verify token cells"). No other check does: a store whose bulk sync recorded no amount for the cells
+of the xUDT-compatible deployments had no token row, no holder and no transfer for their three
+tokens (RUSD, ccBTC, wCKB), and every check passed. The sample is drawn from the node, never from
+the store's token rows (a token the store lacks cannot be drawn from them): the UDT pairs of the
+network are read from the registry (every code hash its entries name, by each hash type, that the
+amount rule's pair test `UdtParser::is_udt_code_hash_bytes` says is a token's: sUDT, xUDT, every
+`udt`-category deployment; 20 pairs on mainnet), and under every pair the node's live cells are
+walked for their distinct type scripts, the tokens the chain holds. Every pair is read in every run,
+by at most `--sample-count` of its tokens drawn by the run's seed, all of them when the pair holds
+no more: the default 1000 holds every token of mainnet (598 at block 21,076,156: 500 under xUDT, 94
+under sUDT, one each under the xUDT Type ID reference and the three compatible deployments). So a
+loss that takes a whole pair is seen whatever the seed and the sample count. A pair the node holds
+no live cell under is named on the result line (14 on mainnet, binaries by a data hash type), and a
+node with no live cell under any pair is `notApplicable`.
+
+For a picked token every live cell of its exact type script is read from the node (`get_cells`,
+all pages), each cell's amount by the chain's rule stated in the check itself (the first 16 bytes
+of its data, little endian; shorter data holds none), summed per lock script, and held to what the
+explorer answers for the type script's hash:
+
+| The explorer's answer                                          | The node's live cells                                                                                                             |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `/tokens/{hash}` answers a row, with its `standard` and script | a cell holds an amount above zero; the pair's standard; the script                                                                |
+| `totalSupply` (the row's and the holders list's)               | the sum of every cell's amount                                                                                                    |
+| `holdersCount` (the row's) and `total` (the holders list's)    | the locks whose cells sum above zero                                                                                              |
+| every row of `/tokens/{hash}/holders`, all pages               | each lock's sum, both ways: a holder the node has and the list lacks, one the list has and the node lacks, a balance that differs |
+| `cellsCount`                                                   | every live cell of the type script, whatever its data                                                                             |
+
+A cell with data under 16 bytes (an owner-mode cell) is a live cell and holds no amount: it counts
+in `cellsCount` and makes no holder; a lock whose cells sum to zero is no holder. A token whose
+live cells hold no amount above zero may have no row (a row is made by a token's first movement of
+an amount), and its live cells cannot say whether one is due: its missing row is no finding, and
+the result line counts such tokens.
+
+The two sides are read moments apart, and a token moves. Rows that agree are agreement. Rows that
+differ are a finding only when both sides read one state of the token: the token is read again
+between the block the explorer's view stood at (`/assets/summary` `anchor`) and the node's indexer
+tip, each read before and after, and the difference stands when each of those blocks is the node's
+block at its height (`get_block_hash`: no reorg passed under the read), the node's index reaches
+the highest, and the node lists no transaction of the token above the lowest through the highest
+(`get_transactions` on the exact type script). The tips may move during the read; only the token
+must not. Otherwise the token is read again, up to five times, each once the explorer's indexer
+has reached the node's tip (what S43 waits for); a token never read standing still is named and
+the run is `inconclusive`, never a finding and never a pass. An index that does not follow the
+node (a store served with its indexer stopped) is no error here: a token that stood still since
+the explorer's block is still held to the node, and one that moved since is named. A finding names
+the token's type script hash, its pair and its args, each difference (the holder, the node's sum,
+the explorer's figure; at most 20 holders, the rest counted) and the blocks both sides stood at.
+
+The pick does not read a pair's every cell. The node's type index is ordered by (type script,
+block, transaction index, output index) and a `get_cells` cursor is that key, so the first cell
+after a cursor names the next token, and the token's last cell (its exact script, read backwards)
+is the cursor past all its cells: two requests a token, whatever its cells. The order is not taken
+on trust: every cursor the walk uses is held to the key of the cell it came with, and a node that
+answers otherwise (a rich indexer) is an error. What the walk cannot reach: a token whose args are
+another token's args plus bytes that sort inside that token's cells (four zero bytes, then a block
+number between its first and its last cell); none on mainnet at block 21,075,926, where a walk of
+every cell lists the same 500 and 94 tokens. The check as a whole does not reach a token the chain
+holds no live cell of (the pick starts from the node's cells, so a row the explorer still holds
+for it is not read), a pair's tokens past `--sample-count`, nor a token's history (transfers and
+their counts are not live cells).
+
+The comparison goes both ways, so it believes the node's list is whole: the node is qualified
+through `verify-source.toml` as S25 and S31 qualify it (an index built from a later block, or with
+a filter, lists fewer cells, and each missing cell would read as a holder the chain does not
+have), and a node that is not is `inconclusive`. The declaration does not cover a node that
+indexes its transaction pool (`index_tx_pool`, off by default), whose `get_cells` leaves out the
+cells pending transactions spend. It needs RPC and the node's Indexer module: without
+`--rpc-url` it is skipped, and a node that does not know `get_indexer_tip` is an error that names
+the module.
+
+Cost at the default `--sample-count 1000` on mainnet (598 tokens, 62,648 live cells, 36,488
+holders at block 21,076,238): the node answers 1,860 `get_cells` (1,216 of one cell for the walk,
+which lists every token whatever the sample count, and 644 pages of up to 1,000 cells with their
+data: 38 MB, 2 s of the node's time), two `get_indexer_tip` and the qualification's three calls;
+the API answers one `/assets/summary`, 598 token rows and 918 holder pages (100 rows a page; each
+page scans its token's holders). Measured with the real node behind a stand-in explorer that
+answers at once, the check took 9 s; with `--sample-count 1` (six tokens), 1.2 s. A token whose
+rows differ costs its re-reads: the wait for the indexer, the token's cells and rows again between
+two `/assets/summary` and two `get_indexer_tip`, and up to four `get_block_hash` and one
+`get_transactions`.
+
 ### DAO Lifecycle vs Live DAO Cells (S31)
 
 `dao_live_cells_match_node` proves the DAO lifecycle cell by cell against the
@@ -678,19 +763,20 @@ HTTP failure, stale data is used with a warning.
 
 ### File Locations
 
-| What                         | Where                                         |
-| ---------------------------- | --------------------------------------------- |
-| Public CLI/target resolver   | `crates/cli/src/main.rs`                      |
-| Verification engine          | `crates/indexer/src/verify/mod.rs`            |
-| Check trait & types          | `crates/indexer/src/verify/checks.rs`         |
-| API checks (F+S)             | `crates/indexer/src/verify/api_checks.rs`     |
-| Explorer checks (X)          | `crates/indexer/src/verify/explorer.rs`       |
-| Chain-history oracle (S25)   | `crates/indexer/src/verify/entity_history.rs` |
-| History source qualification | `crates/indexer/src/verify/source.rs`         |
-| Coverage manifest            | `crates/indexer/src/verify/manifest.rs`       |
-| Report rendering             | `crates/indexer/src/verify/report.rs`         |
-| LCG sampler                  | `crates/indexer/src/verify/sampling.rs`       |
-| Typed export endpoint        | `crates/api/src/routes/verify.rs`             |
+| What                           | Where                                         |
+| ------------------------------ | --------------------------------------------- |
+| Public CLI/target resolver     | `crates/cli/src/main.rs`                      |
+| Verification engine            | `crates/indexer/src/verify/mod.rs`            |
+| Check trait & types            | `crates/indexer/src/verify/checks.rs`         |
+| API checks (F+S)               | `crates/indexer/src/verify/api_checks.rs`     |
+| Explorer checks (X)            | `crates/indexer/src/verify/explorer.rs`       |
+| Chain-history oracle (S25)     | `crates/indexer/src/verify/entity_history.rs` |
+| Token rows vs node cells (S45) | `crates/indexer/src/verify/token_cells.rs`    |
+| History source qualification   | `crates/indexer/src/verify/source.rs`         |
+| Coverage manifest              | `crates/indexer/src/verify/manifest.rs`       |
+| Report rendering               | `crates/indexer/src/verify/report.rs`         |
+| LCG sampler                    | `crates/indexer/src/verify/sampling.rs`       |
+| Typed export endpoint          | `crates/api/src/routes/verify.rs`             |
 
 ---
 
