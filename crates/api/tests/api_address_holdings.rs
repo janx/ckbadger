@@ -1915,6 +1915,93 @@ mod short_data_token_chain {
         live_spends: &[usize],
         live_cells: &[(Option<Token>, usize, u128)],
     ) -> Chain {
+        synced_chain(bulk_cells, vec![], live_spends, live_cells, vec![]).await
+    }
+
+    /// A cell of the holder's with this type script and data (400 CKB), for
+    /// a chain that needs a cell the three tokens' specs cannot say.
+    pub(super) fn holder_cell(type_: Script, data: String) -> (CellOutput, String) {
+        (
+            CellOutput {
+                capacity: format!("0x{:x}", 400u64 * 100_000_000),
+                lock: secp(HOLDER),
+                type_: Some(type_),
+            },
+            data,
+        )
+    }
+
+    /// An xUDT whose args carry its extension scripts (flags 0x1): the one
+    /// extension names the Unique Cell of [`unique_cell_type`] by its args,
+    /// which binds that cell's token info to the token.
+    pub(super) fn extension_xudt() -> Script {
+        fn molecule_table(items: &[Vec<u8>]) -> Vec<u8> {
+            let header = 4 + 4 * items.len();
+            let total = header + items.iter().map(Vec::len).sum::<usize>();
+            let mut out = u32::try_from(total).unwrap().to_le_bytes().to_vec();
+            let mut offset = header;
+            for item in items {
+                out.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+                offset += item.len();
+            }
+            for item in items {
+                out.extend_from_slice(item);
+            }
+            out
+        }
+        let unique_args = [0x9au8; 20];
+        // Molecule `Bytes`: the header is the content length.
+        let mut args_bytes = u32::try_from(unique_args.len())
+            .unwrap()
+            .to_le_bytes()
+            .to_vec();
+        args_bytes.extend_from_slice(&unique_args);
+        let extension = molecule_table(&[vec![0xcc; 32], vec![1], args_bytes]);
+        let mut args = vec![0xa7u8; 32];
+        args.extend_from_slice(&1u32.to_le_bytes());
+        args.extend_from_slice(&molecule_table(&[extension]));
+        Script {
+            code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", hex::encode(args)),
+        }
+    }
+
+    /// The Unique Cell by its registered pair (the mainnet binary by `data1`),
+    /// with the args [`extension_xudt`] names.
+    pub(super) fn unique_cell_type() -> Script {
+        Script {
+            code_hash: "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628"
+                .to_string(),
+            hash_type: "data1".to_string(),
+            args: format!("0x{}", "9a".repeat(20)),
+        }
+    }
+
+    /// The type script hash of a script, `0x`-prefixed.
+    pub(super) fn script_hash(script: &Script) -> String {
+        let hash_type = ckbadger_common::hash_type_from_label(&script.hash_type).unwrap();
+        format!(
+            "0x{}",
+            hex::encode(compute_script_hash(
+                &hex::decode(&script.code_hash[2..]).unwrap(),
+                hash_type,
+                &hex::decode(&script.args[2..]).unwrap(),
+            ))
+        )
+    }
+
+    /// [`synced_spending`], with more cells of the holder's after each
+    /// block's cells and before its change (`bulk_extra` in block 1,
+    /// `live_extra` in block 2), each of 400 CKB. `live_spends` counts
+    /// block 1's cells and then its extra ones.
+    pub(super) async fn synced_chain(
+        bulk_cells: &[(Option<Token>, usize, u128)],
+        bulk_extra: Vec<(CellOutput, String)>,
+        live_spends: &[usize],
+        live_cells: &[(Option<Token>, usize, u128)],
+        live_extra: Vec<(CellOutput, String)>,
+    ) -> Chain {
         let domain_dir = tempfile::tempdir().unwrap();
         let append_dir = tempfile::tempdir().unwrap();
         let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
@@ -1930,7 +2017,9 @@ mod short_data_token_chain {
             .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
             .unwrap();
 
-        let outputs = |cells: &[(Option<Token>, usize, u128)], change_ckb: u64| {
+        let outputs = |cells: &[(Option<Token>, usize, u128)],
+                       extra: Vec<(CellOutput, String)>,
+                       change_ckb: u64| {
             let mut outputs: Vec<(CellOutput, String)> = cells
                 .iter()
                 .map(|(token, data_len, amount)| match token {
@@ -1938,15 +2027,18 @@ mod short_data_token_chain {
                     None => plain(400, HOLDER),
                 })
                 .collect();
+            outputs.extend(extra);
             outputs.push(plain(change_ckb, FUNDER));
             outputs
         };
+        let bulk_count = bulk_cells.len() + bulk_extra.len();
+        let live_count = live_cells.len() + live_extra.len();
 
         let (genesis, genesis_hash) = block(0, [0; 32], vec![plain(FUND, FUNDER)], vec![]);
-        let first_change = FUND - 400 * bulk_cells.len() as u64 - 1;
+        let first_change = FUND - 400 * bulk_count as u64 - 1;
         let first = tx(
             vec![input(&genesis.block.transactions[0], 0)],
-            outputs(bulk_cells, first_change),
+            outputs(bulk_cells, bulk_extra, first_change),
             "0x",
         );
         let (b1, b1_hash) = block(
@@ -1955,13 +2047,14 @@ mod short_data_token_chain {
             vec![plain(1_000, FUNDER)],
             vec![first.clone()],
         );
-        let mut second_inputs = vec![input(&first, bulk_cells.len() as u32)];
+        let mut second_inputs = vec![input(&first, bulk_count as u32)];
         second_inputs.extend(live_spends.iter().map(|place| input(&first, *place as u32)));
         let second = tx(
             second_inputs,
             outputs(
                 live_cells,
-                first_change + 400 * live_spends.len() as u64 - 400 * live_cells.len() as u64 - 1,
+                live_extra,
+                first_change + 400 * live_spends.len() as u64 - 400 * live_count as u64 - 1,
             ),
             "0x",
         );
@@ -2453,4 +2546,52 @@ async fn the_live_path_consumes_a_zero_amount_cell_the_bulk_sync_wrote_and_its_t
     let (status, holdings) = get(app, &format!("/api/v1/addresses/{owner}/holdings")).await;
     assert_eq!(status, StatusCode::OK, "{holdings}");
     assert_eq!(holdings["classes"]["token"]["cellCount"], 1, "{holdings}");
+}
+
+/// Lane "token row and delta order", round 2 (5): what the API answers for a
+/// token whose Unique Cell is created, by the live path, in a block where
+/// another token moves and its own does not. Block 1 (the bulk sync) issues
+/// token T, an xUDT whose extension names a Unique Cell, to the holder: its
+/// row, unnamed. Block 2 (the live path) consumes T's cell and creates it
+/// again for the holder with the same amount, creates the Unique Cell (name
+/// "RGB++ Protocol", symbol "RGB++", decimals 8) and mints 1,000 units of
+/// another token. `/tokens/{T}` then states what the chain says of T: the
+/// live writer handed a stored row its on-chain metadata only for a transfer
+/// of that token (or in a batch without any transfer), so T stayed unnamed.
+#[tokio::test]
+async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served_with_its_name() {
+    use short_data_token_chain::{
+        extension_xudt, holder_cell, script_hash, synced_chain, unique_cell_type, Token,
+    };
+    let amount = format!("0x{}", hex::encode(1_000_000u128.to_le_bytes()));
+    let chain = synced_chain(
+        &[],
+        vec![holder_cell(extension_xudt(), amount.clone())],
+        &[0],
+        &[(Some(Token::Minted), 16, 1000)],
+        vec![
+            holder_cell(
+                unique_cell_type(),
+                // decimals 8, "RGB++ Protocol", "RGB++": the real mainnet payload
+                "0x080e5247422b2b2050726f746f636f6c055247422b2b".to_string(),
+            ),
+            holder_cell(extension_xudt(), amount),
+        ],
+    )
+    .await;
+    let token = script_hash(&extension_xudt());
+    let (status, page) = get(&chain.app, &format!("/api/v1/tokens/{token}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["totalSupply"], "1000000", "{page}");
+    // T did not move in block 2: its one transfer is its issuance
+    assert_eq!(page["transfersCount"], 1, "{page}");
+    assert_eq!(
+        (&page["name"], &page["symbol"], &page["decimals"]),
+        (
+            &serde_json::json!("RGB++ Protocol"),
+            &serde_json::json!("RGB++"),
+            &serde_json::json!(8)
+        ),
+        "the token's name, symbol and decimals are its Unique Cell's: {page}"
+    );
 }

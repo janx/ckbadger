@@ -16398,6 +16398,106 @@ mod tests {
             assert_eq!(other.name, None, "no Unique Cell names the other token");
         }
 
+        /// Block 102 of the two chains below: it consumes the extension
+        /// token's cell of 101 and creates it again for the SAME lock with
+        /// the same amount (no net movement, no transfer of the token),
+        /// creates the Unique Cell the token's extension names, with a total
+        /// supply or without one, and mints 1,000,000 units of a plain xUDT
+        /// to lock B (another token moves: the batch has a transfer).
+        fn ext_naming_block_without_a_movement(unique_data: String) -> BlockResponseWithCycles {
+            let tx = TransactionView {
+                hash: format!("0x{}", hex::encode([0xe2; 32])),
+                version: "0x0".to_string(),
+                cell_deps: vec![],
+                header_deps: vec![],
+                inputs: vec![input(0xe1, 0), input(0xe1, 1)],
+                outputs: vec![
+                    output(CELL_CAPACITY, lock_script(), Some(unique_type_script())),
+                    output(
+                        EXT_CELL_CAPACITY,
+                        lock_script(),
+                        Some(xudt_ext_type_script()),
+                    ),
+                    output(CELL_CAPACITY, lock_script_b(), Some(xudt_type_script(0xb7))),
+                    output(
+                        FUNDING_CAPACITY - EXT_CELL_CAPACITY - 2 * CELL_CAPACITY,
+                        lock_script(),
+                        None,
+                    ),
+                ],
+                outputs_data: vec![
+                    unique_data,
+                    amount_data(TOKEN_AMOUNT),
+                    amount_data(TOKEN_AMOUNT),
+                    "0x".to_string(),
+                ],
+                witnesses: vec!["0x".to_string()],
+            };
+            block(102, AR, vec![cellbase_tx(0xc2, 500_00000000), tx])
+        }
+
+        /// Lane "token row and delta order", round 2 (5): what the chain
+        /// says of a token that HAS its row reaches the row whatever else
+        /// the batch holds. Token T is issued in 101 (its row: unnamed). 102
+        /// creates the Unique Cell T's extension names, with no net movement
+        /// of T, in a block where another token moves. The bulk sync writes
+        /// the cell's name, symbol and decimals into T's row. The live
+        /// writer visited a stored row only for a transfer of its own token
+        /// or a max-supply claim, and handed a claimed row no metadata: with
+        /// a total supply in the Unique Cell, T's row took the max supply
+        /// and not the name of the same cell; without one, T was not visited
+        /// at all. (With no transfer in the batch it took both.)
+        async fn assert_a_unique_cell_names_a_stored_token_beside_another_tokens_transfer(
+            unique_data: String,
+            max_supply: Option<u128>,
+        ) {
+            let blocks = vec![
+                funding_block(),
+                ext_issuance_block(),
+                ext_naming_block_without_a_movement(unique_data),
+            ];
+            // byte-equal on the bulk sync and on both ways of cutting the
+            // live batches, and by name:
+            let row = token_row_on_every_path(&blocks, &ext_type_hash()).await;
+            assert_eq!((row.first_seen_block, row.transfers_count), (101, 1));
+            assert_eq!(row.name.as_deref(), Some("RGB++ Protocol"));
+            assert_eq!(row.symbol.as_deref(), Some("RGB++"));
+            assert_eq!(row.decimals, Some(8));
+            assert_eq!(row.max_supply, max_supply);
+            assert_eq!(
+                row.metadata_source,
+                Some(ckbadger_store::types::TokenMetadataSource::Chain)
+            );
+            assert_eq!(
+                row.chain_metadata.as_ref().map(|chain| chain.binding),
+                Some(ckbadger_store::types::OnchainInfoBinding::XudtExtension)
+            );
+        }
+
+        /// The Unique Cell states a total supply: the live row took the max
+        /// supply and not the name of the same cell.
+        #[tokio::test]
+        async fn a_unique_cell_with_a_supply_names_a_stored_token_whatever_else_moves_in_its_block()
+        {
+            assert_a_unique_cell_names_a_stored_token_beside_another_tokens_transfer(
+                unique_data_with_supply(),
+                Some(TOKEN_MAX_SUPPLY),
+            )
+            .await;
+        }
+
+        /// The Unique Cell states no total supply (the mainnet payload): the
+        /// live writer did not visit the token's row at all.
+        #[tokio::test]
+        async fn a_unique_cell_without_a_supply_names_a_stored_token_whatever_else_moves_in_its_block(
+        ) {
+            assert_a_unique_cell_names_a_stored_token_beside_another_tokens_transfer(
+                format!("0x{RGBPP_UNIQUE_CELL_DATA_HEX}"),
+                None,
+            )
+            .await;
+        }
+
         // ── D-3: live ↔ bulk parity on the token row (byte-identical) ─────
 
         /// The token row each path stores, compared byte for byte.
