@@ -746,6 +746,104 @@ mod tests {
         );
     }
 
+    /// The journal's rows of one block are numbered in the order of
+    /// (cf, key), whatever order the batch wrote the keys in: a row's
+    /// sequence number is part of its stored key, and the writers of a live
+    /// batch do not all write in one order (several walk a hash map). The
+    /// same writes of two blocks in two orders, one the reverse of the
+    /// other: the same `reorg_undo_log_by_block` bytes, each block's rows
+    /// numbered from 0 in (cf, key) order, each with its own previous value.
+    #[test]
+    fn a_blocks_journal_rows_are_numbered_in_cf_key_order_whatever_order_they_were_written_in() {
+        /// (block, cf, key, value)
+        type Write = (i64, &'static str, &'static [u8], &'static [u8]);
+        /// Raw rows: (key, value).
+        type RawRows = Vec<(Vec<u8>, Vec<u8>)>;
+        /// The journal these writes leave on a store that holds `k`: its raw
+        /// rows and the same rows decoded.
+        fn journal_of(order: &[Write]) -> (RawRows, Vec<JournalRow>) {
+            let (store, _dir) = store();
+            store.put_cf(store.cf_addr_balance(), b"k", b"k0").unwrap();
+            let overlay = SharedBlockOverlay::new(&store).unwrap();
+            for (block, cf, key, value) in order {
+                overlay
+                    .with(|o| o.write(Some(*block), cf, key, Some(value.to_vec()), 0))
+                    .unwrap();
+            }
+            commit(&store, &overlay);
+            let raw = store
+                .iterator_cf(
+                    store.cf_reorg_undo_log_by_block(),
+                    rocksdb::IteratorMode::Start,
+                )
+                .map(|row| {
+                    let (key, value) = row.unwrap();
+                    (key.to_vec(), value.to_vec())
+                })
+                .collect();
+            (raw, journal_rows(&store))
+        }
+        // `k` is written by both blocks
+        let writes: [Write; 7] = [
+            (7, CF_SYNC_META, b"m", b"m7"),
+            (7, CF_LIVE_CELLS, b"z", b"z7"),
+            (7, CF_ADDR_BALANCE, b"k", b"k7"),
+            (7, CF_ADDR_BALANCE, b"b", b"b7"),
+            (8, CF_LIVE_CELLS, b"a", b"a8"),
+            (8, CF_ADDR_BALANCE, b"k", b"k8"),
+            (8, CF_ADDR_BALANCE, b"a", b"a8"),
+        ];
+        // as listed, and each block's writes in the reverse order (a key's
+        // blocks stay ascending, as the overlay requires)
+        let each_block_reversed: Vec<Write> = writes[..4]
+            .iter()
+            .rev()
+            .chain(writes[4..].iter().rev())
+            .copied()
+            .collect();
+        let (as_listed, rows) = journal_of(&writes);
+        let (reversed, _) = journal_of(&each_block_reversed);
+        assert_eq!(
+            as_listed, reversed,
+            "one set of writes, one journal, in whatever order they were written"
+        );
+        assert_eq!(
+            rows,
+            vec![
+                (7, CF_ADDR_BALANCE.into(), b"b".to_vec(), None),
+                (
+                    7,
+                    CF_ADDR_BALANCE.into(),
+                    b"k".to_vec(),
+                    Some(b"k0".to_vec())
+                ),
+                (7, CF_LIVE_CELLS.into(), b"z".to_vec(), None),
+                (7, CF_SYNC_META.into(), b"m".to_vec(), None),
+                (8, CF_ADDR_BALANCE.into(), b"a".to_vec(), None),
+                (
+                    8,
+                    CF_ADDR_BALANCE.into(),
+                    b"k".to_vec(),
+                    Some(b"k7".to_vec())
+                ),
+                (8, CF_LIVE_CELLS.into(), b"a".to_vec(), None),
+            ],
+            "each block's rows in (cf, key) order"
+        );
+        let sequences: Vec<(i64, u64)> = as_listed
+            .iter()
+            .map(|(key, _)| {
+                let (block, seq) = decode_reorg_undo_log_key(key);
+                (block, seq & UNDO_SEQ_LOCAL_MAX)
+            })
+            .collect();
+        assert_eq!(
+            sequences,
+            vec![(7, 0), (7, 1), (7, 2), (7, 3), (8, 0), (8, 1), (8, 2)],
+            "each block's rows are numbered from 0"
+        );
+    }
+
     /// A block that leaves a key as it found it — an idempotent rewrite, a
     /// key created and deleted inside the block, a delete of a missing key —
     /// journals nothing (restoring the value would be a no-op); the blocks

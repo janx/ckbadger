@@ -1833,6 +1833,95 @@ async fn protocol_chain_single_block_batches_roll_back_byte_equal() {
     assert_rollback_properties(&chain, &plan, 16, &[13, 10, 5]).await;
 }
 
+/// The `reorg_undo_log_by_block` rows of a store, raw: key (block ‖ sequence)
+/// and value, in key order.
+fn raw_journal_rows(store: &CkbadgerStore) -> Vec<(Vec<u8>, Vec<u8>)> {
+    store
+        .iterator_cf(
+            store.cf_reorg_undo_log_by_block(),
+            rocksdb::IteratorMode::Start,
+        )
+        .map(|row| {
+            let (key, value) = row.expect("iterate the undo log");
+            (key.to_vec(), value.to_vec())
+        })
+        .collect()
+}
+
+/// Lane "token row and delta order", round 3: the block journal is stored
+/// bytes, and a row's sequence number is part of its key. The journal's rows
+/// of one block are numbered in the order of (cf, key)
+/// (`BlockOverlay::finish`), not in the order the batch's writers wrote them
+/// in: twelve writers walk a hash map while they write, so the write order is
+/// each build's own. The protocol chain written by the live path several
+/// times in one process, a block a batch and all blocks in one batch: every
+/// row of `reorg_undo_log_by_block`, key and value, is the same bytes every
+/// time. A failure names the column families whose rows changed their places.
+#[tokio::test]
+async fn protocol_chain_journal_is_one_byte_string_every_time_the_live_path_writes_it() {
+    const BUILDS: usize = 8;
+    let chain = protocol_chain(4);
+    let mut failures = Vec::new();
+    for (name, plan) in [
+        ("a block a batch", single_block_plan(chain.len())),
+        ("one batch after genesis", vec![0..=0, 1..=chain.len() - 1]),
+    ] {
+        let mut builds = Vec::new();
+        for _ in 0..BUILDS {
+            let stores = open_stores();
+            sync_prefix(&stores, &chain, &plan, 0, chain.len() - 1).await;
+            builds.push(raw_journal_rows(&stores.domain));
+        }
+        let first = &builds[0];
+        let journaled_blocks: std::collections::BTreeSet<&[u8]> =
+            first.iter().map(|(key, _)| &key[..8]).collect();
+        assert_eq!(
+            journaled_blocks.len(),
+            chain.len(),
+            "{name}: every block of the chain has journal rows"
+        );
+        let cf_of = |row: &(Vec<u8>, Vec<u8>)| {
+            ckbadger_store::decode_journal_value(&row.1)
+                .expect("decode a journal row")
+                .cf
+                .to_string()
+        };
+        let mut differing_builds = 0;
+        let mut moved: BTreeMap<String, usize> = BTreeMap::new();
+        for build in &builds[1..] {
+            if build == first {
+                continue;
+            }
+            differing_builds += 1;
+            assert_eq!(
+                build.len(),
+                first.len(),
+                "{name}: two builds journal a different number of rows"
+            );
+            for (row, first_row) in build.iter().zip(first) {
+                if row != first_row {
+                    *moved.entry(cf_of(first_row)).or_insert(0) += 1;
+                }
+            }
+        }
+        if differing_builds != 0 {
+            failures.push(format!(
+                "{name}: {differing_builds} of {} more builds wrote other journal bytes than the \
+                 first ({} rows); rows that are not the same bytes at the same (block, sequence), \
+                 by the column family of the first build's row, summed over those builds: {}",
+                BUILDS - 1,
+                first.len(),
+                moved
+                    .iter()
+                    .map(|(cf, rows)| format!("{cf} {rows}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 /// C-2: the protocol chain's one code cell (block 15) is its only
 /// `cell_by_data_hash` row, kept when block 16 consumes it — so the rollback
 /// cases above restore a real row; every other cell with data (the spore,
