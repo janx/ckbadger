@@ -247,6 +247,9 @@ block of the same batch may have written — or absent when the key did not exis
   value it found (a `lock_scripts` row of a known lock, a key created and deleted in one block)
   journals nothing.
 - **One write per key**: each key is staged into the commit once, with its final value.
+- **Numbered by key**: a block's entries take their sequence numbers in the order of (cf, key)
+  when the overlay is staged, not in the order the batch's writers wrote them in, so the journal
+  of a chain is the same bytes on every sync.
 - A previous value the batch did not read is resolved by one `multi_get` per CF when the overlay
   is staged.
 

@@ -381,7 +381,10 @@ the one that first wrote it in a live batch.
 - **Key** = `block_number(8B BE i64) + seq(8B BE u64)`, with `seq = (0x0006 << 48) | local`:
   `UndoSeqScope::Journal` (`crates/ckbadger-store/src/keys.rs`, the only scope; a row with other
   scope bits is an error on every read) in the high 16 bits, and `local` counting the block's
-  entries from 0.
+  entries from 0 in the order of (cf name, key): `BlockOverlay::finish` sorts what it emits, so
+  the journal of a chain is the same bytes whichever order a batch's writers wrote in (several
+  walk a hash map). A rollback needs an order only between two rows of one key, which is by
+  block; rows of different keys restore independently.
 - **Value** = `[cf name length u8][cf name][key length u16 BE][key][tag u8]`, the tag 0 (absent)
   or 1 (present), followed when present by `[previous value length u32 BE][previous value]`.
   One encode (`encode_journal_value`, used by `BlockOverlay::finish`) and one decode
@@ -595,8 +598,9 @@ namespace includes:
   says of a token with a stored row reach the row whatever else its batch holds, stores a party's
   token deltas in the chain's order (the arrived as its created cells first show them, then the
   departed as its consumed cells do; layout 10 stored them in a hash order of the build), and
-  writes the token writer's journal rows in key order. No row format changes; a store stamped 2,
-  3, 4, 5, 6, 7, 8, 9 or 10 is refused.
+  numbers a block's journal rows in the order of (cf, key) (layout 10 numbered them as written,
+  for a dozen writers a hash order; a rollback reads both alike). No row format changes; a store
+  stamped 2, 3, 4, 5, 6, 7, 8, 9 or 10 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

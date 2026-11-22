@@ -146,8 +146,10 @@ use rocksdb::DB;
 ///     (the arrived as the party's created cells first show them, then the
 ///     departed as its consumed cells do), on both paths. Layout 10 stored
 ///     them in a hash order, each build's own;
-///   - the block journal's rows of the token writer are in key order. Layout
-///     10's were in a hash order.
+///   - the block journal's rows of a block are numbered in the order of
+///     (cf, key) (`BlockOverlay::finish`). Layout 10's were numbered in the
+///     order the batch wrote them in, which for a dozen writers was a hash
+///     order, each build's own. A rollback reads both alike.
 ///
 ///   No row format and no column family changes. The bulk sync writes the
 ///   same `tokens` rows as layout 10's; only a re-sync puts the rows an

@@ -291,13 +291,15 @@ impl BatchWriter {
         // Step 1: Collect unique tokens and aggregate stats.
         //
         // Every set this writer walks while it writes is walked in KEY order
-        // (the tokens the batch names, a block's holders): the rows it
-        // writes are journaled, a journal row's place in its block is the
-        // order it was written in, and that place is a stored byte
-        // (`reorg_undo_log_by_block`). They were `HashMap`s walked as they
-        // lay, each build's own order. None of the sets has an order of its
-        // own to keep: a token's row, counter and holders are one row a key,
-        // whatever order the batch met them in.
+        // (the tokens the batch names, a block's holders), so which token's
+        // or holder's error a bad batch meets first, and the order of its
+        // store reads, are the same on every run. They were `HashMap`s
+        // walked as they lay, each build's own order. (The walk no longer
+        // decides the journal's bytes: a block's journal rows are numbered
+        // in (cf, key) order where they are staged, `BlockOverlay::finish`.)
+        // None of the sets has an order of its own to keep: a token's row,
+        // counter and holders are one row a key, whatever order the batch
+        // met them in.
         let mut token_updates: BTreeMap<Vec<u8>, TokenUpdate> = BTreeMap::new();
         // Keyed by block so the overlay can record one pre-image per block —
         // a batch-flat `(type_hash, hour)` key cannot say which block moved it.
@@ -764,8 +766,10 @@ pub(crate) struct TokenFirstCell<'a> {
 
 /// A batch's [`TokenFirstCell`]s, by type script hash.
 ///
-/// In key order: the writer walks it while it writes journaled rows, and a
-/// row's place in its block's journal is the order it was written in.
+/// The writer looks a token's first cell up in it; what it walks is the set
+/// of every token the batch names (`named`, in key order), of which these
+/// keys are a part. An ordered map, so that whatever does walk it meets the
+/// tokens in one order on every run.
 pub(crate) type TokenFirstCells<'a> = BTreeMap<&'a [u8], TokenFirstCell<'a>>;
 
 /// The first cell of each token among `created`: every cell the batch
