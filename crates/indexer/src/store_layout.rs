@@ -300,6 +300,37 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(9));
     }
 
+    /// Lane "token row and delta order" (layout 11): a store stamped 10
+    /// that the LIVE path wrote holds a token whose first cells held zero
+    /// with no row, or with a row dated from a later block (its first block
+    /// and its claim window wrong, which nothing notices), and every party's
+    /// token deltas in a hash order of the build that wrote them. Refused
+    /// before anything is written, both layouts named.
+    #[test]
+    fn a_store_stamped_before_the_first_cell_token_rows_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(10).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 10")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "a token's row from its first cell that carries an amount on both sync paths"
+                )
+                && words.contains("a party's token deltas in the chain's order")
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(10));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();
