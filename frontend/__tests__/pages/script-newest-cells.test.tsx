@@ -7,6 +7,7 @@ import ScriptDetailPage from '@/app/scripts/[name]/client-page';
 import { api, type Cell } from '@/lib/api';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { RUSD_DISPLAY, RUSD_TYPE_HASH } from '@/__tests__/utils/compatible-token-cell';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -71,6 +72,51 @@ function serve(name: ScriptName, newest?: (key: string) => unknown) {
       createdAtBlock: 0,
     };
   });
+}
+
+/**
+ * The page of a token family that is neither xUDT nor sUDT: Stable++ Asset, the deployment of the
+ * xUDT-compatible token RUSD, by the id, the name and the category the registry gives it
+ * (`docs/metadata/scripts/stable-asset.toml`; the API serves the category on the family's detail).
+ * No such page was captured, so the rest of the family's answer (its references, versions and
+ * usage) is the captured Spore family's, and its one newest cell is the first captured Spore row
+ * and its detail, stated as the API states a RUSD cell: under RUSD's type hash and the deployment's
+ * slug, with the lead's reading of a RUSD cell's `display` (__tests__/utils/compatible-token-cell).
+ */
+function serveTokenFamily(category: string | null) {
+  const spore = fixture.scripts.Spore;
+  const page =
+    spore.newest['0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5:data1'];
+  const row = {
+    ...page.data[0],
+    typeScriptHash: RUSD_TYPE_HASH,
+    typeProtocolName: 'stable-asset',
+    typeScriptName: 'Stable++ Asset',
+  };
+  const captured = (spore.details as Record<string, object>)[`${row.txHash}:${row.outputIndex}`];
+  serve('Spore', () =>
+    pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null })
+  );
+  route.name = 'Stable++ Asset';
+  vi.mocked(api.getScriptFamilyDetail).mockResolvedValue({
+    ...spore.family,
+    familyId: 'stable-asset',
+    name: 'Stable++ Asset',
+    category,
+  } as never);
+  const codeCells = vi.mocked(api.getCell).getMockImplementation()!;
+  vi.mocked(api.getCell).mockImplementation(async (txHash, outputIndex) =>
+    txHash === row.txHash && outputIndex === row.outputIndex
+      ? ({
+          ...captured,
+          typeScriptHash: RUSD_TYPE_HASH,
+          protocolScript: { lock: null, type: 'stable-asset' },
+          dataAnalysis: undefined,
+          display: RUSD_DISPLAY,
+        } as Cell)
+      : codeCells(txHash, outputIndex)
+  );
+  return row;
 }
 
 async function renderPage() {
@@ -342,6 +388,47 @@ describe('Script page · Newest cells (lane S, S1/S2)', () => {
       '/mainnet/activities?filter=object'
     );
   });
+
+  // Lane "compatible token pages": the script page of an xUDT-compatible token's deployment had
+  // no token feed link (the link's list of token families was `xudt` and `simple-udt`), and its
+  // newest cells were named by their type script (the same two slugs were the list of token
+  // cells). A token family is one by the category the API serves (`udt`), a token cell by its
+  // `display`: no name is asked.
+  it('names a token family’s cells by their tokens and links the token feed, whatever its name', async () => {
+    const row = serveTokenFamily('udt');
+    const section = await renderPage();
+    const rows = tableRows(section);
+    expect(rows).toHaveLength(1);
+    const what = await within(rows[0]).findByRole('link', { name: '102 RUSD' });
+    expect(what).toHaveAttribute('href', `/mainnet/tokens/${RUSD_TYPE_HASH}`);
+    expect(what).toHaveAttribute('title', RUSD_TYPE_HASH);
+    expect(rows[0].getAttribute('title')).toContain(`${row.txHash}:${row.outputIndex} · 102 RUSD`);
+    // not the type script's name, which it read before
+    expect(within(rows[0]).queryByRole('link', { name: 'Stable++ Asset' })).toBeNull();
+    const footer = section.querySelector('[data-role="newest-footer"]') as HTMLElement;
+    const links = within(footer).getAllByRole('link');
+    expect(links).toHaveLength(2);
+    expect(links[1]).toHaveAccessibleName('Activity: Tokens');
+    expect(links[1]).toHaveAttribute('href', '/mainnet/activities?filter=token');
+    // a way onward, as every activity link is: the onward look and its arrow
+    expect(links[1]).toHaveTextContent(/^Activity: Tokens\s→$/);
+    expect(links[1]).toHaveClass('text-jade');
+  });
+
+  // No widening: the same family with no token category (or another) gets no link; its name is not
+  // asked. The cell is a token cell all the same: that is the cell's own display.
+  it.each([null, 'lock'])(
+    'gives a family named as a token family no token link when its category is %s',
+    async (category) => {
+      serveTokenFamily(category);
+      const section = await renderPage();
+      const rows = tableRows(section);
+      await within(rows[0]).findByRole('link', { name: '102 RUSD' });
+      const footer = section.querySelector('[data-role="newest-footer"]') as HTMLElement;
+      expect(within(footer).getAllByRole('link')).toHaveLength(1);
+      expect(section.querySelector('a[href*="/activities"]')).toBeNull();
+    }
+  );
 
   it('says so in place when the API answers out of order (one that predates order=desc)', async () => {
     // :8101 before lane S ignores order=desc and answers oldest first.

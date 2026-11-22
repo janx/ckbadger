@@ -1087,11 +1087,11 @@ export function ScriptFamilyPage({
                   {family.website && (
                     <>
                       {family.description ? ' · ' : ''}
-                      <ExternalLink
-                        href={family.website}
-                        look="inline"
-                        className="whitespace-nowrap"
-                      >
+                      {/* The address is text from the registry, with no bound: it wraps by the
+                          lede's rule (it was `whitespace-nowrap`, and a website longer than a
+                          phone's line ran out of the page: /scripts/xUDT by 288 px at 390). Its
+                          arrow is held to its end by the link itself. */}
+                      <ExternalLink href={family.website} look="inline">
                         {family.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}
                       </ExternalLink>
                     </>

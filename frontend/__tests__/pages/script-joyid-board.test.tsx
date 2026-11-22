@@ -579,6 +579,40 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     );
   });
 
+  // Lane "compatible token pages", round 3 (the lead's measurement, 2026-11-22): the website link
+  // carried `whitespace-nowrap`, so a family whose website is longer than a phone's line ran out of
+  // the page: /scripts/xUDT by 288 px at 390 px (a 647 px link in a 343 px lede that would have
+  // broken it anywhere); nine of mainnet's families have such a website. The address is text from
+  // data, with no bound: it wraps by the lede's rule, whole, and only its arrow is one unit, held
+  // to the address's end by the link's own no-break space. jsdom lays nothing out, so what is
+  // pinned is the classes and the structure that make this.
+  it('lets a website longer than a phone’s line wrap by the lede’s rule, its arrow held to its end', async () => {
+    const website =
+      'https://blog.cryptape.com/enhance-sudts-programmability-with-xudt#heading-xudt-cell';
+    vi.mocked(api.getScriptFamilyDetail).mockResolvedValue({ ...fixture.family, website } as never);
+    await renderJoyid();
+    const lede = hero().querySelector('[data-role="lede"]') as HTMLElement;
+    expect(lede).toHaveClass('[overflow-wrap:anywhere]');
+    const shown = website.replace('https://', '');
+    const link = within(lede).getByRole('link', { name: `${shown} ↗` });
+    expect(link).toHaveAttribute('href', website);
+    // the lede's own child: no box between the two could keep it on one line
+    expect(link.parentElement).toBe(lede);
+    // nothing of the link forbids a wrap or cuts the address
+    expect(link.className).not.toMatch(/(^|\s)(whitespace-nowrap|truncate)(\s|$)/);
+    // the whole address in one text node, then the arrow: its no-break space and itself, one unit
+    expect(link.childNodes).toHaveLength(2);
+    expect(link.firstChild!.nodeType).toBe(Node.TEXT_NODE);
+    expect(link.firstChild!.textContent).toBe(shown);
+    const arrow = link.lastElementChild!;
+    expect(arrow.textContent).toBe('\u00a0↗');
+    expect(arrow).toHaveClass('whitespace-nowrap');
+    // the link's look is as it was: a link inside a line, the line's ink, its underline
+    expect(link.className).toBe(
+      'underline decoration-1 underline-offset-[3px] decoration-[color:var(--c-ink-muted)]'
+    );
+  });
+
   // PA-18 (UI review 2026-11-14): on a phone "30D 90D 1Y ALL" sat between the kind line and the
   // description, about 250 px above the chart it controls. Re-pinned on purpose (readability R7,
   // lane p-assets; renamed, it was "puts the range buttons in the chart’s caption row below md, not

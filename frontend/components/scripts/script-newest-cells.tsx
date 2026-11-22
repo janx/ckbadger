@@ -235,8 +235,8 @@ interface Row {
  * type, ruling 2), read by `GET /cells/by-script?order=desc`. Live cells only: the index holds no
  * spent cell, so a row has no status and the section is not a list of transactions (ruling 3).
  * Each row: the out point (the row's one bright link), what the cell is, its owner, and the tx,
- * block and day it was created. The footer jumps to "Its cells" and, for a family the registry
- * maps to an activity class, opens that class's feed.
+ * block and day it was created. The footer jumps to "Its cells" and, for a token family (by its
+ * category) or a family listed for an activity class, opens that class's feed.
  */
 export function ScriptNewestCells({
   family,
@@ -259,7 +259,7 @@ export function ScriptNewestCells({
     detail: details[i]?.data,
     error: details[i]?.error ?? null,
   }));
-  const activity = scriptActivityLink(family.familyId);
+  const activity = scriptActivityLink(family);
   const verb = newest.kind === 'type' ? 'types' : 'locks';
   const outpoint = (cell: Cell) => `${cell.txHash}:${cell.outputIndex}`;
   const rowTitle = (row: Row) => {

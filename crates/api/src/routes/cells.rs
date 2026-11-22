@@ -2074,8 +2074,9 @@ pub struct CellDetailResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cell_type: Option<String>,
     /// The cell's protocol identity by its type script, from
-    /// [`super::transaction_structure::cell_type`]: `plain`, `sudt`, `xudt`, a
-    /// registry slug (`nervos-dao`, `spore`, `bit-account`, …) or `typed`.
+    /// [`super::transaction_structure::cell_type`]: `plain`, `sudt`, `xudt`,
+    /// `xudt_compatible`, a registry slug (`nervos-dao`, `spore`,
+    /// `bit-account`, …) or `typed`.
     /// The `cellType` the transaction detail serves for this cell, as an
     /// output and as an input — save the genesis Satoshi output, whose
     /// `cellType` there is the burn marker served here as `cell_type`.

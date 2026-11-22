@@ -24,6 +24,19 @@
     "lock": null,
     "type": "xudt"
   },
+  "display": {
+    "kind": "token",
+    "standard": "xudt",
+    "id": "0xb5fdb4e8ad52f5e3ed4a294c01ca99f7811b06baef2e7fce5b7d4ebbf006717d",
+    "name": "RGB++ Protocol",
+    "collectionId": null,
+    "collectionName": null,
+    "symbol": "RGB++",
+    "decimals": 8,
+    "amount": null,
+    "noAmountReason": "xUDT data is 0 bytes; an amount is its first 16 bytes (u128 LE)",
+    "compositionTier": null
+  },
   "dataAnalysis": {
     "token": {
       "name": "RGB++ Protocol",

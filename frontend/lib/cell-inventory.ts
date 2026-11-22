@@ -1,4 +1,4 @@
-import type { Cell } from '@/lib/api';
+import type { Cell, TransactionCellDisplay } from '@/lib/api';
 import {
   getClusterDetailHref,
   getIdentityItemDetailHref,
@@ -15,15 +15,18 @@ import type { IdentityItemKind } from '@/lib/identity-title';
  * identity — never a code hash compared here) whose cell is an inventory item the cell page names
  * in its hero. Any other slug, or none, names no item: the page shows no line rather than a guess.
  * Left out on purpose: `m-nft-issuer` (no page of its own), `ckbfs`, `dotcell-price`, the Stable++
- * cells and every lock-side protocol (they are not items someone holds).
+ * pool's cells and every lock-side protocol (they are not items someone holds).
+ *
+ * No token is in this list. A token standard has a deployment of its own per token family (sUDT,
+ * xUDT, and the xUDT-compatible ones: RUSD's, ccBTC's, wCKB's, and whichever is registered next),
+ * so no list of slugs says which cell is a token cell: the API does, in the cell's `display`
+ * (`cellInventoryItem`).
  */
 export const CELL_INVENTORY_KINDS = [
   'spore',
   'spore-cluster',
   'm-nft',
   'm-nft-class',
-  'xudt',
-  'simple-udt',
   'bit-account',
   'bit-cell',
   'did-ckb',
@@ -62,14 +65,56 @@ function isKind(slug: string): slug is CellInventoryKind {
 }
 
 /**
- * The inventory item this cell is, from its `protocolScript.type` slug; null when the slug is none
- * or one this page does not name. A handled slug whose identifying data is missing or malformed
- * throws with the out point: the line must never name a wrong item. `size` is the size of the line
- * the item is named in (U-09), for a token named by its type hash.
+ * The token item of a cell the API calls a token cell, from that one statement: the cell's
+ * `display` gives the token's type script hash (its id), the amount in base units or the reason
+ * the data holds none, the token's symbol, name and decimals. Nothing else of the cell is read
+ * (not its slug, not `dataAnalysis.token`, which the API fills from the same token row by the same
+ * amount rule), so every token standard is read alike. A display that lacks what the line shows
+ * throws, naming the standard.
+ */
+function tokenItem(
+  at: string,
+  display: TransactionCellDisplay,
+  size: ShortSize
+): CellInventoryItem {
+  const of = `${at}: ${display.standard} cell`;
+  const typeHash = display.id;
+  if (!BYTES32.test(typeHash)) throw new Error(`${of} without a type script hash`);
+  const href = getTokenDetailHref(typeHash);
+  if (display.amount === null) {
+    if (!display.noAmountReason)
+      throw new Error(`${of} with no token amount and no reason for none`);
+    return {
+      kind: 'token-without-amount',
+      typeHash,
+      unit: display.symbol || display.name || `token ${shortenHash(typeHash, size)}`,
+      reason: display.noAmountReason,
+      href,
+    };
+  }
+  if (!/^(0|[1-9][0-9]*)$/.test(display.amount))
+    throw new Error(`${of} without its decoded token amount`);
+  return {
+    kind: 'token',
+    typeHash,
+    amount: formatTokenBalanceWithRawMarker(display.amount, display.decimals),
+    unit: display.symbol || display.name || `units of token ${shortenHash(typeHash, size)}`,
+    href,
+  };
+}
+
+/**
+ * The inventory item this cell is: a token cell by the cell's `display` (the API's statement of
+ * what the cell is: `kind: 'token'`, under any slug or none), every other item by its
+ * `protocolScript.type` slug; null when the cell is no token cell and its slug is none or one this
+ * page does not name. A handled cell whose identifying data is missing or malformed throws with the
+ * out point: the line must never name a wrong item. `size` is the size of the line the item is
+ * named in (U-09), for a token named by its type hash.
  */
 export function cellInventoryItem(cell: Cell, size: ShortSize): CellInventoryItem | null {
   const at = `Cell ${cell.txHash}:${cell.outputIndex}`;
   if (!cell.protocolScript) throw new Error(`${at}: the cell detail carries no protocolScript`);
+  if (cell.display?.kind === 'token') return tokenItem(at, cell.display, size);
   const slug = cell.protocolScript.type;
   if (slug === null || !isKind(slug)) return null;
   const type = cell.type;
@@ -112,33 +157,6 @@ export function cellInventoryItem(cell: Cell, size: ShortSize): CellInventoryIte
     case 'm-nft-class': {
       const id = args(/^0x[0-9a-f]{48}$/, 'a 24-byte m-NFT class id');
       return { kind: 'm-nft-class', id, href: getMnftClassDetailHref(id) };
-    }
-    case 'xudt':
-    case 'simple-udt': {
-      const typeHash = cell.typeScriptHash;
-      if (!typeHash || !BYTES32.test(typeHash))
-        throw new Error(`${at}: ${slug} cell without a type script hash`);
-      const token = cell.dataAnalysis?.token;
-      if (token && token.rawAmount === null) {
-        if (!token.noAmountReason)
-          throw new Error(`${at}: ${slug} cell with no token amount and no reason for none`);
-        return {
-          kind: 'token-without-amount',
-          typeHash,
-          unit: token.symbol || token.name || `token ${shortenHash(typeHash, size)}`,
-          reason: token.noAmountReason,
-          href: getTokenDetailHref(typeHash),
-        };
-      }
-      if (!token || token.rawAmount === null || !/^(0|[1-9][0-9]*)$/.test(token.rawAmount))
-        throw new Error(`${at}: ${slug} cell without its decoded token amount`);
-      return {
-        kind: 'token',
-        typeHash,
-        amount: formatTokenBalanceWithRawMarker(token.rawAmount, token.decimals),
-        unit: token.symbol || token.name || `units of token ${shortenHash(typeHash, size)}`,
-        href: getTokenDetailHref(typeHash),
-      };
     }
     case 'bit-account': {
       expectKind(['dotbit_account']);

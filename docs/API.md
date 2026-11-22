@@ -513,7 +513,8 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 - `CursorPaginatedResponse<CellResponse>` — cell summary
 - `CellDetailResponse` — full cell detail with `lock`/`type_script` (`ScriptResponse`), `data`, `data_analysis`, `dep_group_items`, `code_cell_of: Vec<CodeCellScript>`, `dao_info: Option<DaoInfo>`, `used_capacity_breakdown: OccupiedCapacityBreakdown`, and the cell's class as the transaction detail serves it:
   - `typeCellType: string` — always present: the cell's class by its type script
-    (`transaction_structure::cell_type`), `plain | sudt | xudt | <registry slug> | typed` — the
+    (`transaction_structure::cell_type`),
+    `plain | sudt | xudt | xudt_compatible | <registry slug> | typed` — the
     same string the transaction detail serves as this cell's `cellType`, as an output and as an
     input (save the genesis Satoshi output, whose `cellType` there is the burn marker). `cellType`
     on this endpoint stays the genesis burn marker: `genesis_special_burn` on that output, absent
@@ -620,7 +621,7 @@ interface AddressCell {
   dataSize: number;
   createdAtBlock: number;
   class: 'dao' | 'token' | 'object' | 'identity' | 'script' | 'plain';
-  typeCellType: string; // plain | sudt | xudt | <registry slug> | typed: the transaction detail's cellType
+  typeCellType: string; // plain | sudt | xudt | xudt_compatible | <registry slug> | typed: the transaction detail's cellType
   display: TransactionCellDisplay | null;
   expiresAt: number | null; // identity Unix seconds, where the protocol has expiry
   heldSinceBlock: number | null; // identity continuous physical ownership
@@ -1318,7 +1319,15 @@ disabled or empty state. A point lookup still returns not found.
   ambiguous references too, from the reference's own record.
 - `CodeCellResponse` — `tx_hash`, `output_index` (option of either)
 - `CodeCellsResponse` — `code_cells: Vec<CodeCellEntry>`, counts, optional `resolved_version_hash`, optional ambiguity
-- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`)
+- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). `category` is the
+  family's category as the store holds it: the label label import wrote, from the bundled registry
+  (`docs/metadata/scripts/`) with the operator's overlay over it
+  (`<work_dir>/metadata/scripts/*.toml`); always sent, `null` for a family that has none. The
+  bundled registry labels its token families `udt` (`simple-udt`, `xudt`, `stable-asset`,
+  `ccbtc-asset`, `wckb-asset`, `usdi-asset`), and for those the label agrees with the API's token
+  rule, which is built from the bundled registry alone; under an overlay the two can differ, and
+  the field is the label the operator wrote. A page reads a family's label from it and compares
+  no deployment's name.
 - `ScriptCustodyResponse` (`custody`, on each observed reference, each deployment
   and each history event) — who can change a code cell: `class` (`fixed`,
   `unspendable`, `one_key`, `multisig`, `unsupported`, `retired`, `mixed` or
