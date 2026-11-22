@@ -747,6 +747,13 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
 /// The live rule is `token_helpers::parse_parsed_cell_udt_amount`: a cell of a
 /// UDT pair holds its first 16 bytes as its amount, shorter data none.
 ///
+/// What is recorded here is what every later reader of the cell has of its
+/// amount (the bulk reducers from the cell's facts and its live-cell slot,
+/// the live path from the payload this build writes): they read it with the
+/// cell's data length by `UdtParser::recorded_amount`, and a UDT-tagged cell
+/// of `UdtParser::AMOUNT_BYTES` or more with none recorded ends the sync as a
+/// lost amount (`facts::lost_udt_cell_amount`).
+///
 /// Whether a tag is a UDT tag is said in ONE place,
 /// `CellSemanticTag::udt_standard` (round 2, B1): this function reads it and
 /// decides per standard, exhaustively. The compatible tag (resync fix round 4,

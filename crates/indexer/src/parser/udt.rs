@@ -99,10 +99,12 @@ pub struct LostUdtAmount;
 
 impl std::fmt::Display for LostUdtAmount {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(
+        write!(
+            formatter,
             "no amount is recorded for the cell, and its data size is not that of a cell \
-             that holds none (0 to 15 bytes): the amount written when the cell was created \
+             that holds none (0 to {} bytes): the amount written when the cell was created \
              is lost",
+            UdtParser::AMOUNT_BYTES - 1
         )
     }
 }
@@ -132,7 +134,7 @@ impl UdtParser {
     /// than this holds no amount ([`Self::parse_amount`], which the test
     /// `parse_amount_reads_an_amount_from_exactly_amount_bytes_or_more` holds
     /// to this length). For a reader that has a cell's data length and not
-    /// its data.
+    /// its data: [`Self::recorded_amount`].
     pub const AMOUNT_BYTES: usize = 16;
 
     pub fn parse_amount(data: &[u8]) -> Option<u128> {
