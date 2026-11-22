@@ -109,13 +109,19 @@ type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 
 /// Every row of every domain CF, minus the volatile `sync_meta` keys.
 ///
-/// `reorg_undo_log_by_block` is compared per block as a sorted set of
-/// entries, keyed `block ‖ rank`: the sequence number a batch assigns to
-/// entries of independent keys follows hash-map iteration order, so it is not
-/// stable between two stores; every entry and its block are.
+/// `reorg_undo_log_by_block` is compared RAW, key by key: a row under its
+/// stored key, `block ‖ sequence`. A block's rows are numbered in the order
+/// of (cf, key) (`BlockOverlay::finish`), so two stores whose blocks journal
+/// the same entries hold them under the same keys; a row that changes its
+/// number is a difference here. (The journal was compared per block as a
+/// sorted set of entries while the numbers followed the order the batch's
+/// writers wrote in.) Every comparison of two dumps in this file is of
+/// stores written with the SAME batch plan; no comparison across plans
+/// includes the journal, whose rows depend on where the batches are cut.
+/// A value is normalised only as a `sync_meta` row is: the wall-clock
+/// fields of a previous value ([`normalize_undo_entry`]).
 fn dump_domain(store: &CkbadgerStore) -> Dump {
     let mut dump = Dump::new();
-    let mut undo: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
     for &cf in DOMAIN_CFS {
         // The reorg event history (`reorg_events`, `reorg:<ms>:<uuid>`) is
         // the record of the rollback itself, never chain state.
@@ -126,9 +132,7 @@ fn dump_domain(store: &CkbadgerStore) -> Dump {
             let (key, value) = row.expect("iterate domain CF");
             let mut value = value.to_vec();
             if cf == ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK {
-                undo.entry(key[..8].to_vec())
-                    .or_default()
-                    .push(normalize_undo_entry(&key, &value));
+                dump.insert((cf, key.to_vec()), normalize_undo_entry(&key, &value));
                 continue;
             }
             if cf == ckbadger_store::CF_SYNC_META {
@@ -141,14 +145,6 @@ fn dump_domain(store: &CkbadgerStore) -> Dump {
                 value = normalize_sync_meta(&key, &value);
             }
             dump.insert((cf, key.to_vec()), value);
-        }
-    }
-    for (block, mut entries) in undo {
-        entries.sort();
-        for (rank, entry) in entries.into_iter().enumerate() {
-            let mut key = block.clone();
-            key.extend_from_slice(&(rank as u64).to_be_bytes());
-            dump.insert((ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK, key), entry);
         }
     }
     dump
@@ -951,8 +947,7 @@ fn with_tip_summary(mut replayed: Dump) -> Dump {
     // rows are written directly.
     let stores = open_fixture_stores();
     for ((cf, key), value) in &replayed {
-        // The dump keys the undo log by `block ‖ rank`; the tip summary
-        // does not read it.
+        // The tip summary does not read the undo log.
         if *cf == ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK {
             continue;
         }
