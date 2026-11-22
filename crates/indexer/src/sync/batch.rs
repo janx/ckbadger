@@ -12470,6 +12470,146 @@ mod tests {
             assert_both_paths_wrote_alike(&bulk, &store);
         }
 
+        /// Lane "token row and delta order" (B): a party with several token
+        /// deltas in one transaction, on both paths. Six tokens (two under a
+        /// pair of each standard). 101 mints 100 units of each to P, one
+        /// transaction: six arrivals of one party. 102 consumes P's six
+        /// cells in another order and creates 150 units of two of the tokens
+        /// for P and 100 of each other one for Q: P has two arrivals and four
+        /// departures in one transaction, Q four arrivals.
+        ///
+        /// Each party's token deltas are stored in the chain's order (the
+        /// arrived as the party's created cells first show them, then the
+        /// departed as its consumed cells do), so the bulk sync and the live
+        /// path write the same activity rows, byte for byte. They were pushed
+        /// in a `HashMap`'s order, each build's own: the two paths agreed on
+        /// a party with six token deltas once in 720 times.
+        #[tokio::test]
+        async fn a_party_moving_several_tokens_in_one_transaction_has_one_row_on_both_paths() {
+            use ckbadger_store::types::{ItemKind, ParticipantId};
+            const CELL: u64 = 200_00000000;
+            const FEE: u64 = 1_00000000;
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            // Token 2n is a standard's first token, 2n + 1 its second.
+            let tokens: Vec<Script> = a_token_of_each_standard()
+                .into_iter()
+                .flat_map(|(token, _)| {
+                    let second = Script {
+                        args: format!("0x{}", "6b".repeat(32)),
+                        ..token.clone()
+                    };
+                    [token, second]
+                })
+                .collect();
+            let type_hash =
+                |token: usize| crate::parser::ScriptParser::compute_script_hash(&tokens[token]);
+            let (p, q) = (lock_of([0x9a; 20]), lock_of([0x9b; 20]));
+            let token_cell = |token: usize, lock: &Script, amount: u128| {
+                (
+                    cell_of(CELL, lock.clone(), Some(tokens[token].clone())),
+                    amount_data(amount),
+                )
+            };
+
+            // 101: 100 units of each token to P, outputs 0 to 5.
+            let mut minted: Vec<_> = (0..6).map(|token| token_cell(token, &p, 100)).collect();
+            let change = ZERO_FIRST_FUNDING - 6 * CELL - FEE;
+            minted.push((cell_of(change, lock_script(), None), "0x".to_string()));
+            let mint = tx_of(0xf1, vec![input(0xc0, 0)], minted);
+
+            // 102: P's cells consumed as tokens 3, 5, 0, 4, 1, 2; created:
+            // token 5 for P (150), 1 for Q, 4 for P (150), then 0, 3 and 2
+            // for Q.
+            let consumed_order = [3u32, 5, 0, 4, 1, 2];
+            let mut inputs: Vec<_> = consumed_order.iter().map(|at| input(0xf1, *at)).collect();
+            inputs.push(input(0xf1, 6));
+            let mut moved = vec![
+                token_cell(5, &p, 150),
+                token_cell(1, &q, 100),
+                token_cell(4, &p, 150),
+                token_cell(0, &q, 100),
+                token_cell(3, &q, 100),
+                token_cell(2, &q, 100),
+            ];
+            moved.push((cell_of(change - FEE, lock_script(), None), "0x".to_string()));
+            let move_all = tx_of(0xf2, inputs, moved);
+
+            let blocks = vec![
+                block(100, AR_DEPOSIT, vec![cellbase_tx(0xc0, ZERO_FIRST_FUNDING)]),
+                block(101, AR_DEPOSIT, vec![cellbase_tx(0xc1, 100_000_000), mint]),
+                block(
+                    102,
+                    AR_DEPOSIT,
+                    vec![cellbase_tx(0xc2, 100_000_000), move_all],
+                ),
+            ];
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    &blocks,
+                )
+                .expect("the bulk sync runs to the end");
+            let (_dir, store) = live_store_of(&blocks).await;
+
+            // The rule, by name, on both paths' rows.
+            let token_deltas = |actions: &ckbadger_store::types::TxActions, lock: &Script| {
+                let lock_hash = crate::parser::ScriptParser::compute_script_hash(lock);
+                actions
+                    .participants
+                    .iter()
+                    .find(|party| party.id == ParticipantId::lock(&lock_hash).unwrap())
+                    .expect("the party is in the transaction")
+                    .item_deltas
+                    .iter()
+                    .filter(|delta| delta.kind == ItemKind::Token)
+                    .map(|delta| {
+                        let token = (0..6)
+                            .find(|token| type_hash(*token) == delta.item_id)
+                            .expect("one of the six tokens");
+                        let amount = i128::try_from(delta.magnitude).unwrap();
+                        (token, if delta.negative { -amount } else { amount })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let rule: [(u8, usize, &Script, Vec<(usize, i128)>); 3] = [
+                // P receives the six as 101 creates them
+                (0xf1, 101, &p, (0..6).map(|token| (token, 100)).collect()),
+                // P: arrived 5 and 4 (outputs 0 and 2), then departed 3, 0,
+                // 1 and 2 as its consumed cells show them
+                (
+                    0xf2,
+                    102,
+                    &p,
+                    vec![(5, 50), (4, 50), (3, -100), (0, -100), (1, -100), (2, -100)],
+                ),
+                // Q: arrived 1, 0, 3 and 2 as its created cells show them
+                (0xf2, 102, &q, vec![(1, 100), (0, 100), (3, 100), (2, 100)]),
+            ];
+            for (tx_byte, block_number, party, expected) in &rule {
+                let live = store
+                    .get_tx_actions(*block_number as i64, 1, &[*tx_byte; 32])
+                    .unwrap()
+                    .expect("the live path's activity row");
+                assert_eq!(
+                    &token_deltas(&live, party),
+                    expected,
+                    "the live path, transaction 0x{tx_byte:02x}"
+                );
+                let bulk_row = bulk
+                    .tx_actions_map
+                    .values()
+                    .find(|actions| actions.tx_hash == [*tx_byte; 32])
+                    .expect("the bulk sync's activity row");
+                assert_eq!(
+                    &token_deltas(bulk_row, party),
+                    expected,
+                    "the bulk sync, transaction 0x{tx_byte:02x}"
+                );
+            }
+            // And every row of both paths, byte for byte.
+            assert_both_paths_wrote_alike(&bulk, &store);
+        }
+
         /// Lane "amount fail fast": the live token writer reads a consumed
         /// cell as a token's when a token row stands under its type script
         /// hash, and stops at such a cell with data of 16 bytes or more and no
