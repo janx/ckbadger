@@ -1572,3 +1572,596 @@ async fn address_dao_capacity_order_walks_the_owner_once_per_tip() {
         "{moved}"
     );
 }
+
+/// Lane "amount fail fast", round 2: a chain the indexer's own writers wrote,
+/// in which one address owns cells of tokens whose data is too short for an
+/// amount, as three mainnet addresses do (three live xUDT cells by `data1`
+/// with 0 bytes of data, 2026-11-22). Blocks 0 and 1 are bulk-synced (the
+/// blocks as the node's molecule blocks), the live path takes the store over
+/// and writes block 2.
+///
+/// The holder owns, of token `WITH_ROW` (the canonical xUDT by `data1`): a
+/// cell of 1,000 units (which gives the token its row), a cell of 0 bytes and
+/// one of 8, and from the live writer another of 0 bytes; of token `NO_ROW`
+/// (the same pair, other args: no amount ever moved in it, so it has no row):
+/// cells of 0 and 8 bytes, and from the live writer one of 15; of an sUDT
+/// token without a row: a cell of 8 bytes; and one plain cell.
+mod short_data_token_chain {
+    use crate::common::*;
+    use ckbadger_indexer::rpc::{
+        BlockResponseWithCycles, BlockView as RpcBlock, CellInput, CellOutput, HeaderView,
+        OutPoint, Script, TransactionView,
+    };
+    use ckbadger_indexer::sync::live_test_support::{restart, write_live_batch};
+
+    const GENESIS_C: u64 = 3_360_000_000_000_000_000;
+    const SECONDARY_EPOCH_REWARD: u64 = 61_369_863_013_698;
+    const AR_BASE: u64 = 10_000_000_000_000_000;
+    const SECP_CODE_HASH: &str =
+        "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+    /// `CellbaseWitness { lock: secp256k1 / args 0x8211…, message }`.
+    const CELLBASE_WITNESS: &str = "0x7a0000000c00000055000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000008211f1b938a107cd53b6302cc752a6fc3965638d210000000000000020302e3131332e3020283832383731613320323032342d30312d303929";
+    const T0: u64 = 1_790_038_800_000;
+    const FUND: u64 = 100_000;
+    const FUNDER: u8 = 0x21;
+    const HOLDER: u8 = 0x31;
+
+    /// The three tokens: by their type script.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Token {
+        /// Canonical xUDT by `data1`, with a cell that holds an amount: the
+        /// indexer wrote its token row.
+        Minted,
+        /// Canonical xUDT by `data1`: no cell of it ever held an amount, and
+        /// it has no token row.
+        Unminted,
+        /// sUDT by `type`: no cell of it ever held an amount, and it has no
+        /// token row.
+        UnmintedSudt,
+    }
+
+    impl Token {
+        fn script(self) -> Script {
+            let (code_hash, hash_type, args) = match self {
+                Token::Minted => (
+                    ckbadger_indexer::parser::udt::XUDT_CODE_HASH_DATA1,
+                    "data1",
+                    [0x5a; 32],
+                ),
+                Token::Unminted => (
+                    ckbadger_indexer::parser::udt::XUDT_CODE_HASH_DATA1,
+                    "data1",
+                    [0x5b; 32],
+                ),
+                Token::UnmintedSudt => (
+                    ckbadger_indexer::parser::udt::SUDT_CODE_HASH,
+                    "type",
+                    [0x5c; 32],
+                ),
+            };
+            Script {
+                code_hash: code_hash.to_string(),
+                hash_type: hash_type.to_string(),
+                args: format!("0x{}", hex::encode(args)),
+            }
+        }
+
+        /// The token's type script hash, `0x`-prefixed.
+        pub(super) fn type_hash(self) -> String {
+            let script = self.script();
+            let hash_type = ckbadger_common::hash_type_from_label(&script.hash_type).unwrap();
+            format!(
+                "0x{}",
+                hex::encode(compute_script_hash(
+                    &hex::decode(&script.code_hash[2..]).unwrap(),
+                    hash_type,
+                    &hex::decode(&script.args[2..]).unwrap(),
+                ))
+            )
+        }
+
+        /// The standard's name in a cell's `noAmountReason`, and its
+        /// `typeCellType` / `display.standard`.
+        pub(super) fn names(self) -> (&'static str, &'static str) {
+            match self {
+                Token::Minted | Token::Unminted => ("xUDT", "xudt"),
+                Token::UnmintedSudt => ("sUDT", "sudt"),
+            }
+        }
+    }
+
+    /// One cell of the holder: where it is, its token (none for the plain
+    /// cell), its data length, and the amount its data holds.
+    #[derive(Clone, Debug)]
+    pub(super) struct HeldCell {
+        pub tx_hash: String,
+        pub index: u32,
+        pub token: Option<Token>,
+        pub data_len: usize,
+        pub amount: Option<u128>,
+    }
+
+    fn hex32(bytes: [u8; 32]) -> String {
+        format!("0x{}", hex::encode(bytes))
+    }
+
+    fn secp(owner: u8) -> Script {
+        Script {
+            code_hash: SECP_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", hex::encode([owner; 20])),
+        }
+    }
+
+    /// The holder's lock script hash, `0x`-prefixed: the address the two
+    /// routes are asked for.
+    pub(super) fn holder() -> String {
+        format!(
+            "0x{}",
+            hex::encode(compute_script_hash(
+                &hex::decode(&SECP_CODE_HASH[2..]).unwrap(),
+                1,
+                &[HOLDER; 20]
+            ))
+        )
+    }
+
+    fn plain(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+        (
+            CellOutput {
+                capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
+                lock: secp(owner),
+                type_: None,
+            },
+            "0x".to_string(),
+        )
+    }
+
+    /// A cell of `token` for the holder, with `data_len` bytes of data: 1,000
+    /// units in the first 16 where they fit, filler otherwise.
+    fn token_cell(token: Token, data_len: usize) -> (CellOutput, String) {
+        let mut data = 1000u128.to_le_bytes().to_vec();
+        data.resize(data_len.max(16), 0xD7);
+        if data_len < 16 {
+            data = vec![0xD7; data_len];
+        }
+        (
+            CellOutput {
+                capacity: format!("0x{:x}", 400u64 * 100_000_000),
+                lock: secp(HOLDER),
+                type_: Some(token.script()),
+            },
+            format!("0x{}", hex::encode(data)),
+        )
+    }
+
+    fn jsonrpc_header(h: &HeaderView) -> ckb_jsonrpc_types::HeaderView {
+        serde_json::from_value(serde_json::json!({
+            "version": h.version, "compact_target": h.compact_target,
+            "timestamp": h.timestamp, "number": h.number, "epoch": h.epoch,
+            "parent_hash": h.parent_hash, "transactions_root": h.transactions_root,
+            "proposals_hash": h.proposals_hash, "extra_hash": h.extra_hash,
+            "dao": h.dao, "nonce": h.nonce, "hash": h.hash,
+        }))
+        .unwrap()
+    }
+
+    fn tx(
+        inputs: Vec<CellInput>,
+        outputs: Vec<(CellOutput, String)>,
+        witness: &str,
+    ) -> TransactionView {
+        use ckb_types::{packed, prelude::*};
+        let (outputs, outputs_data): (Vec<_>, Vec<_>) = outputs.into_iter().unzip();
+        let mut tx = TransactionView {
+            hash: hex32([0; 32]),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            witnesses: vec![witness.to_string(); inputs.len().max(1)],
+            inputs,
+            outputs,
+            outputs_data,
+        };
+        let json: ckb_jsonrpc_types::TransactionView =
+            serde_json::from_value(serde_json::to_value(&tx).unwrap()).unwrap();
+        let hash: [u8; 32] = packed::Transaction::from(json.inner)
+            .calc_tx_hash()
+            .unpack();
+        tx.hash = hex32(hash);
+        tx
+    }
+
+    fn input(tx: &TransactionView, index: u32) -> CellInput {
+        CellInput {
+            since: "0x0".to_string(),
+            previous_output: OutPoint {
+                tx_hash: tx.hash.clone(),
+                index: format!("0x{index:x}"),
+            },
+        }
+    }
+
+    fn block(
+        number: u64,
+        parent: [u8; 32],
+        cellbase_outputs: Vec<(CellOutput, String)>,
+        txs: Vec<TransactionView>,
+    ) -> (BlockResponseWithCycles, [u8; 32]) {
+        use ckb_types::{packed, prelude::*};
+        let cellbase = tx(
+            vec![CellInput {
+                since: format!("0x{number:x}"),
+                previous_output: OutPoint {
+                    tx_hash: hex32([0; 32]),
+                    index: "0xffffffff".to_string(),
+                },
+            }],
+            cellbase_outputs,
+            CELLBASE_WITNESS,
+        );
+        let mut transactions = vec![cellbase];
+        transactions.extend(txs);
+        let mut dao = [0u8; 32];
+        dao[0..8].copy_from_slice(&GENESIS_C.to_le_bytes());
+        dao[8..16].copy_from_slice(&(AR_BASE + number * 1_000_000_000).to_le_bytes());
+        dao[16..24].copy_from_slice(&10_000_000_000u64.to_le_bytes());
+        dao[24..32].copy_from_slice(&100_000_000_000_000u64.to_le_bytes());
+        let mut header = HeaderView {
+            version: "0x0".to_string(),
+            compact_target: "0x1a08a97e".to_string(),
+            timestamp: format!("0x{:x}", T0 + number * 600_000),
+            number: format!("0x{number:x}"),
+            epoch: format!("0x{:x}", (1800u64 << 40) | (number << 24)),
+            parent_hash: hex32(parent),
+            transactions_root: hex32([0x22; 32]),
+            proposals_hash: hex32([0x33; 32]),
+            extra_hash: hex32([0x44; 32]),
+            dao: format!("0x{}", hex::encode(dao)),
+            nonce: "0x1".to_string(),
+            hash: hex32([0; 32]),
+        };
+        let hash: [u8; 32] = packed::Header::from(jsonrpc_header(&header).inner)
+            .calc_header_hash()
+            .unpack();
+        header.hash = hex32(hash);
+        (
+            BlockResponseWithCycles {
+                block: RpcBlock {
+                    header,
+                    uncles: vec![],
+                    transactions,
+                    proposals: vec![],
+                },
+                cycles: None,
+            },
+            hash,
+        )
+    }
+
+    fn node_block(block: &BlockResponseWithCycles) -> ckb_types::core::BlockView {
+        use ckb_types::{core, packed, prelude::*};
+        let header = jsonrpc_header(&block.block.header);
+        let header_view = packed::Header::from(header.inner).into_view();
+        let transactions = block
+            .block
+            .transactions
+            .iter()
+            .map(|tx| {
+                let json: ckb_jsonrpc_types::TransactionView =
+                    serde_json::from_value(serde_json::to_value(tx).unwrap()).unwrap();
+                packed::Transaction::from(json.inner).into_view()
+            })
+            .collect();
+        core::BlockView::new_unchecked(
+            header_view,
+            packed::UncleBlockVecView::default().unpack(),
+            transactions,
+            packed::ProposalShortIdVec::default(),
+        )
+    }
+
+    pub(super) struct Chain {
+        pub app: axum::Router,
+        /// The holder's cells, in owner-index order (creation block, then out
+        /// point).
+        pub held: Vec<HeldCell>,
+        _dirs: (tempfile::TempDir, tempfile::TempDir),
+        _chain: TestCkbChain,
+    }
+
+    /// The chain, written by the indexer, and the API over its stores.
+    pub(super) async fn synced() -> Chain {
+        let domain_dir = tempfile::tempdir().unwrap();
+        let append_dir = tempfile::tempdir().unwrap();
+        let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
+        let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+        domain
+            .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
+                total_issuance: GENESIS_C as i128,
+                burnt: 0,
+                virtual_occupied: 0,
+            })
+            .unwrap();
+        domain
+            .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+            .unwrap();
+
+        // Block 1, bulk-synced: the cells of each kind.
+        let bulk_cells = [
+            (Some(Token::Minted), 16),
+            (Some(Token::Minted), 0),
+            (Some(Token::Minted), 8),
+            (Some(Token::Unminted), 0),
+            (Some(Token::Unminted), 8),
+            (Some(Token::UnmintedSudt), 8),
+            (None, 0),
+        ];
+        // Block 2, written by the live path.
+        let live_cells = [(Some(Token::Minted), 0), (Some(Token::Unminted), 15)];
+        let outputs = |cells: &[(Option<Token>, usize)], change_ckb: u64| {
+            let mut outputs: Vec<(CellOutput, String)> = cells
+                .iter()
+                .map(|(token, data_len)| match token {
+                    Some(token) => token_cell(*token, *data_len),
+                    None => plain(400, HOLDER),
+                })
+                .collect();
+            outputs.push(plain(change_ckb, FUNDER));
+            outputs
+        };
+
+        let (genesis, genesis_hash) = block(0, [0; 32], vec![plain(FUND, FUNDER)], vec![]);
+        let first_change = FUND - 400 * bulk_cells.len() as u64 - 1;
+        let first = tx(
+            vec![input(&genesis.block.transactions[0], 0)],
+            outputs(&bulk_cells, first_change),
+            "0x",
+        );
+        let (b1, b1_hash) = block(
+            1,
+            genesis_hash,
+            vec![plain(1_000, FUNDER)],
+            vec![first.clone()],
+        );
+        let second = tx(
+            vec![input(&first, bulk_cells.len() as u32)],
+            outputs(
+                &live_cells,
+                first_change - 400 * live_cells.len() as u64 - 1,
+            ),
+            "0x",
+        );
+        let (b2, _) = block(2, b1_hash, vec![plain(1_000, FUNDER)], vec![second.clone()]);
+
+        ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+            &domain,
+            &append,
+            &[genesis.clone(), b1.clone()],
+        )
+        .unwrap();
+        // The live path takes the store over (the startup steps of a new
+        // indexer on the store the bulk sync left) and writes the next block.
+        let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+        write_live_batch(&indexer, vec![b2.clone()]).await.unwrap();
+        drop(indexer);
+
+        let held: Vec<HeldCell> = [(&first, &bulk_cells[..]), (&second, &live_cells[..])]
+            .into_iter()
+            .flat_map(|(tx, cells)| {
+                cells
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (token, data_len))| HeldCell {
+                        tx_hash: tx.hash.clone(),
+                        index: index as u32,
+                        token: *token,
+                        data_len: *data_len,
+                        amount: (token.is_some() && *data_len >= 16).then_some(1000),
+                    })
+            })
+            .collect();
+
+        let chain = seed_ckb_chain(&[genesis, b1, b2].iter().map(node_block).collect::<Vec<_>>());
+        let app = create_router(test_config_with_ckb_db_path(
+            domain,
+            append,
+            chain.path.clone(),
+            Some(chain.cleanup.clone()),
+        ))
+        .await;
+        Chain {
+            app,
+            held,
+            _dirs: (domain_dir, append_dir),
+            _chain: chain,
+        }
+    }
+}
+
+/// The reason a token cell's `display` gives for holding no amount (the one
+/// `read_udt_amount`): its standard and its data length.
+fn no_amount_reason(standard: &str, data_len: usize) -> String {
+    format!(
+        "{standard} data is {data_len} byte{}; an amount is its first 16 bytes (u128 LE)",
+        if data_len == 1 { "" } else { "s" }
+    )
+}
+
+/// A cell of a token whose data is too short for an amount is a live cell of
+/// its owner that holds no amount: the chain admits it (an owner-mode cell,
+/// for one), the indexer records it with no amount, and the one rule
+/// (`UdtParser::recorded_amount`) reads "none recorded, 0 to 15 bytes" as
+/// exactly that. `/holdings` and `/cells` refused the whole address for it
+/// ("token cell missing indexed amount"; for a token no amount ever moved in,
+/// "missing indexed token metadata"), as they do for three mainnet addresses
+/// that each own a 0-byte xUDT cell.
+///
+/// On the store the indexer's own writers wrote: `/holdings` counts the cell
+/// and its capacity in the token class and in the address's balance, and
+/// counts no token for it; `/cells` lists it in the token class with the
+/// `display` its own cell detail serves, no amount and the reason why. Of
+/// tokens with a row and without one, written by the bulk sync and by the
+/// live path, 0, 8 and 15 bytes.
+#[tokio::test]
+async fn an_address_owning_token_cells_too_short_for_an_amount_is_served_with_them() {
+    use short_data_token_chain::{holder, synced, Token};
+    let chain = synced().await;
+    let app = &chain.app;
+    let owner = holder();
+    let token_cells = chain
+        .held
+        .iter()
+        .filter(|cell| cell.token.is_some())
+        .count();
+    assert_eq!((chain.held.len(), token_cells), (9, 8));
+
+    let (status, holdings) = get(app, &format!("/api/v1/addresses/{owner}/holdings")).await;
+    assert_eq!(status, StatusCode::OK, "{holdings}");
+    assert_eq!(holdings["liveCellsCount"], 9, "{holdings}");
+    assert_eq!(holdings["classes"]["token"]["cellCount"], 8, "{holdings}");
+    assert_eq!(holdings["classes"]["plain"]["cellCount"], 1, "{holdings}");
+    // Each cell is 400 CKB: the token class holds its eight cells' capacity,
+    // and the address's balance is its nine cells'.
+    assert_eq!(
+        holdings["classes"]["token"]["capacity"],
+        (8 * 400 * 100_000_000u64).to_string(),
+        "{holdings}"
+    );
+    assert_eq!(
+        holdings["balance"],
+        (9 * 400 * 100_000_000u64).to_string(),
+        "{holdings}"
+    );
+    // One token is held with a balance: the 1,000 units of the token with a
+    // row. A cell that holds no amount is no holding of a token.
+    assert_eq!(holdings["holdings"]["token"], 1, "{holdings}");
+    let (status, tokens) = get(app, &format!("/api/v1/addresses/{owner}/tokens")).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(
+        tokens["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|token| (
+                token["typeScriptHash"].as_str().unwrap().to_string(),
+                token["balance"].as_str().unwrap().to_string()
+            ))
+            .collect::<Vec<_>>(),
+        vec![(Token::Minted.type_hash(), "1000".to_string())],
+        "{tokens}"
+    );
+
+    for path in [
+        format!("/api/v1/addresses/{owner}/cells?limit=100"),
+        format!("/api/v1/addresses/{owner}/cells?class=token&limit=100"),
+    ] {
+        let (status, cells) = get(app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {cells}");
+        let rows = cells["data"].as_array().unwrap();
+        let expected: Vec<_> = chain
+            .held
+            .iter()
+            .filter(|cell| cell.token.is_some() || !path.contains("class=token"))
+            .collect();
+        // every cell of the filter on one page, and the route's own count of
+        // them: the count `/holdings` gives the class
+        assert_eq!(rows.len(), expected.len(), "{path}: {cells}");
+        assert_eq!(cells["total"], expected.len(), "{path}: {cells}");
+        for (row, cell) in rows.iter().zip(expected) {
+            let at = format!("{path}: {}:{}", cell.tx_hash, cell.index);
+            assert_eq!(
+                (row["txHash"].as_str(), row["outputIndex"].as_u64()),
+                (Some(cell.tx_hash.as_str()), Some(u64::from(cell.index))),
+                "{at}"
+            );
+            assert_eq!(row["dataSize"], cell.data_len, "{at}");
+            let Some(token) = cell.token else {
+                assert_eq!(row["class"], "plain", "{at}");
+                assert!(row["display"].is_null(), "{at}: {row}");
+                continue;
+            };
+            let (standard, cell_type) = token.names();
+            assert_eq!(row["class"], "token", "{at}");
+            assert_eq!(row["typeCellType"], cell_type, "{at}");
+            assert_eq!(row["typeScriptHash"], token.type_hash(), "{at}");
+            let display = &row["display"];
+            assert_eq!(display["kind"], "token", "{at}: {row}");
+            assert_eq!(display["standard"], cell_type, "{at}: {row}");
+            assert_eq!(display["id"], token.type_hash(), "{at}: {row}");
+            match cell.amount {
+                Some(amount) => {
+                    assert_eq!(display["amount"], amount.to_string(), "{at}: {row}");
+                    assert!(display["noAmountReason"].is_null(), "{at}: {row}");
+                }
+                None => {
+                    assert!(display["amount"].is_null(), "{at}: {row}");
+                    assert_eq!(
+                        display["noAmountReason"],
+                        no_amount_reason(standard, cell.data_len),
+                        "{at}: {row}"
+                    );
+                }
+            }
+            // What the row says of the cell is what the cell's own detail
+            // says of it: one `display`, one `typeCellType`.
+            let (status, detail) = get(
+                app,
+                &format!("/api/v1/cells/{}/{}", cell.tx_hash, cell.index),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{at}: {detail}");
+            assert_eq!(row["display"], detail["display"], "{at}");
+            assert_eq!(row["typeCellType"], detail["typeCellType"], "{at}");
+        }
+    }
+}
+
+/// A token cell whose data holds an amount and for which none is recorded is
+/// no cell that holds none: the indexer lost the amount. Both routes refuse
+/// the address, naming the cell and saying so in the rule's words
+/// (`UdtParser::recorded_amount`). Only a hand-made payload holds that state:
+/// a sync stops before it writes one, and the append-only store refuses to
+/// rewrite a payload the indexer wrote. Here the hand-made fixture's store,
+/// with one more cell of its token: 16 bytes of data, no amount recorded.
+#[tokio::test]
+async fn an_address_owning_a_token_cell_whose_amount_is_lost_is_refused_with_the_cells_place() {
+    let f = fixture().await;
+    let mut lost = f
+        .store
+        .get_cell(&f.hash, 4, &f.store)
+        .unwrap()
+        .unwrap()
+        .cell;
+    assert_eq!((lost.data_size, lost.udt_amount), (16, Some(5)));
+    lost.udt_amount = None;
+    let owner = hex::decode(&f.owner[2..]).unwrap();
+    let mut balance = f.store.get_addr_balance(&owner).unwrap().unwrap();
+    balance.balance += i128::from(lost.capacity);
+    balance.used_capacity += i128::from(lost.occupied_capacity());
+    balance.live_cells_count += 1;
+    let mut b = StoreBatch::new(&f.store);
+    b.put_cell(&[0xc1; 32], 0, &lost, 7);
+    b.put_cell_by_lock(&owner, 7, &[0xc1; 32], 0);
+    b.put_addr_balance(&owner, &balance);
+    b.commit().unwrap();
+    for route in ["holdings", "cells"] {
+        let (status, error) = get(&f.app, &format!("/api/v1/addresses/{}/{route}", f.owner)).await;
+        assert_eq!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{route}: {error}"
+        );
+        let message = error["message"].as_str().unwrap_or_default();
+        for part in [
+            format!("address {} cell 0x{}:0", f.owner, "c1".repeat(32)),
+            "the amount written when the cell was created is lost".to_string(),
+            "data_size=16".to_string(),
+        ] {
+            assert!(
+                message.contains(&part),
+                "{route}: the error names {part}: {error}"
+            );
+        }
+    }
+}
