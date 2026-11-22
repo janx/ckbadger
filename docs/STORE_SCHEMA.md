@@ -382,9 +382,12 @@ the one that first wrote it in a live batch.
   `UndoSeqScope::Journal` (`crates/ckbadger-store/src/keys.rs`, the only scope; a row with other
   scope bits is an error on every read) in the high 16 bits, and `local` counting the block's
   entries from 0 in the order of (cf name, key): `BlockOverlay::finish` sorts what it emits, so
-  the journal of a chain is the same bytes whichever order a batch's writers wrote in (several
-  walk a hash map). A rollback needs an order only between two rows of one key, which is by
-  block; rows of different keys restore independently.
+  the numbers do not depend on the order a batch's writers wrote in (several walk a hash map).
+  Which entries a block has still depends on more than the chain (where the batches are cut, the
+  retention timer, when a DOB outcome or a derived aggregate lands, label import:
+  `docs/prompts/REORG_HANDLING.md` → Write side), so two syncs of one chain do not store the same
+  journal. A rollback needs an order only between two rows of one key, which is by block; rows of
+  different keys restore independently.
 - **Value** = `[cf name length u8][cf name][key length u16 BE][key][tag u8]`, the tag 0 (absent)
   or 1 (present), followed when present by `[previous value length u32 BE][previous value]`.
   One encode (`encode_journal_value`, used by `BlockOverlay::finish`) and one decode
@@ -747,19 +750,25 @@ inline as Class C sealed aggregates:
      binding made in such a batch is dropped by the live path and kept by the bulk sync.
   3. Several bindings of one token. The bulk sync keeps ONE binding for the whole chain (the last
      extension binding, else the first co-occurrence) and merges it into a fresh row; the live
-     path merges each batch's binding into the stored row. They differ where a later binding
-     leaves empty a field an earlier one filled: an extension binding to a Unique Cell with a
-     name, then, in a later batch, one to a Unique Cell with an empty name, leaves the first name
-     in the live row and none in the bulk row (`chain_metadata` is the later binding's on both).
+     path merges each batch's binding into the stored row. They differ in both directions:
+     - a later binding leaves empty a field an earlier one filled: an extension binding to a
+       Unique Cell with a name, then, in a later batch, one to a Unique Cell with an empty name,
+       leaves the first name in the live row and none in the bulk row (`chain_metadata` is the
+       later binding's on both);
+     - a later co-occurrence fills a field an earlier binding left empty: an extension binding to
+       a Unique Cell with an empty name, then, in a later batch, a co-occurrence with a Unique
+       Cell that has a name, puts that name in the live row (a co-occurrence fills gaps) and none
+       in the bulk row, whose one binding is the extension's (`chain_metadata` is the extension
+       binding's on both).
 
   Cases 1 and 2 need an xUDT cell too short for an amount whose extension names the Unique Cell;
-  case 3 needs a second binding with an empty name or symbol. One property of the co-occurrence
-  rule is the same on both paths and is not a difference: it does not ask whether the
-  transaction's Unique Cell is bound to another token by that token's extension. A transaction
-  that creates a Unique Cell an extension xUDT names, has that token among its inputs (it moves,
-  it is not minted) and mints exactly one other xUDT type gives the minted token the same cell's
-  name, symbol and decimals too, as an `IssuanceCooccurrence` binding. The API joins the token's
-  curated label when it reads the token
+  case 3 needs two bindings of one token, one of them with an empty name or symbol. One property
+  of the co-occurrence rule is the same on both paths and is not a difference: it does not ask
+  whether the transaction's Unique Cell is bound to another token by that token's extension. A
+  transaction that creates a Unique Cell an extension xUDT names, has that token among its inputs
+  (it moves, it is not minted) and mints exactly one other xUDT type gives the minted token the
+  same cell's name, symbol and decimals too, as an `IssuanceCooccurrence` binding. The API joins
+  the token's curated label when it reads the token
   (`crates/api/src/token_identity.rs`, by `TokenInfo::attach_label`: the label wins where it states
   a field, the chain's values stay in `chain_metadata`, `metadata_source` becomes `Label`), every
   route through that one module, and reads `checked_metadata_source`, `chain_metadata_conflict` and

@@ -7,8 +7,9 @@
 //! as of the end of the last block that wrote it, and records a journal entry
 //! `(cf, key, previous)` the first time a block writes the key:
 //! the value at the end of the previous block (`None` when the key did not
-//! exist). Three properties, each pinned by a test below (they are the ones
-//! `EntityStatsOverlay` established for the entity stats buckets):
+//! exist). Four properties, each pinned by a test below (the first three are
+//! the ones `EntityStatsOverlay` established for the entity stats buckets;
+//! the fourth is the journal's own):
 //!
 //! - **Per block, not per batch.** The pre-image of block N is the value at
 //!   the end of block N-1, which may itself have been written by this batch.
@@ -18,8 +19,10 @@
 //!   final value, by [`BlockOverlay::finish`].
 //! - **Numbered by key.** A journal row's sequence number is part of its
 //!   stored key. `finish` numbers each block's rows in the order of
-//!   (cf, key), not in the order the batch wrote the keys in, so the journal
-//!   of a chain is the same bytes whichever order a batch's writers write in.
+//!   (cf, key), not in the order the batch wrote the keys in, so the numbers
+//!   do not depend on the order a batch's writers write in. (Which rows a
+//!   block has still depends on more than the chain: on where the batches
+//!   are cut, for one. `docs/prompts/REORG_HANDLING.md` lists it.)
 //!
 //! A block whose writes leave a key at the value it found (an idempotent
 //! rewrite such as a `lock_scripts` row of a known lock) journals nothing for

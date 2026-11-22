@@ -144,7 +144,7 @@ use rocksdb::DB;
 ///     claim), whether or not the token itself moves in it. Layout 10's live
 ///     path handed a stored row its on-chain metadata only when the token
 ///     itself moved in the batch, or when the batch moved no token and held
-///     a first cell or a claim;
+///     a max-supply claim (layout 10's writer had no first-cell opener);
 ///   - a party's token deltas in a `tx_actions` row are in the chain's order
 ///     (the arrived as the party's created cells first show them, then the
 ///     departed as its consumed cells do), on both paths. Layout 10 stored

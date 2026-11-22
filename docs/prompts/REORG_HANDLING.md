@@ -248,8 +248,21 @@ block of the same batch may have written — or absent when the key did not exis
   journals nothing.
 - **One write per key**: each key is staged into the commit once, with its final value.
 - **Numbered by key**: a block's entries take their sequence numbers in the order of (cf, key)
-  when the overlay is staged, not in the order the batch's writers wrote them in, so the journal
-  of a chain is the same bytes on every sync.
+  when the overlay is staged, so the NUMBERING does not depend on the order the batch's writers
+  wrote in (several walk a hash map). Only the numbering: which entries a block has, and their
+  previous values, still depend on more than the chain, so two syncs of one chain do not store
+  the same journal. They depend on where the batches are cut (a batch writes a sealed day's DAO
+  snapshot row, `stats_dao` `0x08 ‖ day` in the sealer block's scope, only when it holds blocks of
+  that day and of a later one, `write_dao_daily_snapshots`: one batch over both days journals it,
+  a block a batch never writes it and the row stays as the tip summary left it, outside the
+  journal; retention rows go in a batch's first block's scope and DOB decode outcomes in its last
+  block's, `sync/batch.rs`); on a timer and the wall clock (the hourly retention round
+  is armed every 600 s, `sync/indexer.rs`, and its journaled state row `hourly_retention_state:*`
+  holds wall-clock times, `stage_hourly_retention`, with the expired hourly rows it deletes); on
+  which batch a DOB outcome or a derived aggregate lands in (a live batch journals a derived
+  aggregate only while its meta is running or complete, `derive/live.rs`); and on label import's
+  rows (the label column families are journaled over rows written outside the journal,
+  `OUTSIDE_JOURNAL` in `store.rs`).
 - A previous value the batch did not read is resolved by one `multi_get` per CF when the overlay
   is staged.
 
@@ -447,12 +460,14 @@ serves the fields it feeds as unknown (`null`, or `503 derive_pending` for `/dao
 cluster and Spore, xUDT, mNFT, did:ckb, `.bit`, `.cell`, NervosDAO deposit / request / completion,
 Fiber open / close, UTC+8 day and UTC hour boundaries, a data cell created and consumed above the
 fork — rolls it back through `execute_reorg`, and requires every domain CF to be byte-equal, key by
-key, to a store that synced only to the fork point with the same batch boundaries: single-block
-batches, forks inside multi-block batches, 36 blocks deep, derived aggregates `Running` or
-`Complete` above and below the target, the open-day DAO snapshot at forks inside batches, and plain
-transfer chains. The rolled-back store must then replay to the tip byte-equal. The suite does not
-know which mechanism restores a row, only that every row is restored; a change to any writer or to
-the rollback is checked against it.
+key, to a store that synced only to the fork point with the same batch boundaries (the journal
+among them, each row under its stored key `block ‖ sequence`; left out of the comparison are the
+volatile `sync_meta` keys and the reorg event record, and wall-clock fields are normalised):
+single-block batches, forks inside multi-block batches, 36 blocks deep, derived aggregates
+`Running` or `Complete` above and below the target, the open-day DAO snapshot at forks inside
+batches, and plain transfer chains. The rolled-back store must then replay to the tip byte-equal.
+The suite does not know which mechanism restores a row, only that every row is restored; a change
+to any writer or to the rollback is checked against it.
 
 ### Key Insights
 

@@ -1851,7 +1851,19 @@ fn raw_journal_rows(store: &CkbadgerStore) -> Vec<(Vec<u8>, Vec<u8>)> {
 /// each build's own. The protocol chain written by the live path several
 /// times in one process, a block a batch and all blocks in one batch: every
 /// row of `reorg_undo_log_by_block`, key and value, is the same bytes every
-/// time. A failure names the column families whose rows changed their places.
+/// time the SAME plan writes it. A failure names the column families whose
+/// rows changed their places.
+///
+/// Each plan is held to itself, not to the other: which rows a block
+/// journals depends on where the batches are cut. Here the two plans differ
+/// by one row (1,371 against 1,372): `stats_dao` `0x08 ‖ "20260922"`, the
+/// sealed day's DAO snapshot, in the scope of block 6, the first block of
+/// the next day. A batch writes a sealed day's row only when it holds
+/// blocks of that day and of a later one (`write_dao_daily_snapshots`): the
+/// one batch does, and journals it; with a block a batch none does, and the
+/// row stays as the DAO tip summary left it, outside the journal. Nor does
+/// this test hold what a timer or the wall clock adds to a real sync's
+/// journal (the hourly retention round).
 #[tokio::test]
 async fn protocol_chain_journal_is_one_byte_string_every_time_the_live_path_writes_it() {
     const BUILDS: usize = 8;
