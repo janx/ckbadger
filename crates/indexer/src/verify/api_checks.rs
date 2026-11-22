@@ -13854,7 +13854,8 @@ mod tests {
 
     #[test]
     fn test_extract_activity_token_deltas_handles_amount_above_i128_max() {
-        // A canonical sUDT can have a per-tx net delta > i128::MAX (block 4743232, 2.22e38);
+        // A canonical sUDT can have a per-tx net delta > i128::MAX (2.22e38, "seen on testnet
+        // block 4743232" by commit 78aa7d1f, the datum's first record);
         // the activity delta string must parse without the old i128 error.
         let big = "222044604925031325468940491728862838784";
         let activity = AddressActivityRecord {

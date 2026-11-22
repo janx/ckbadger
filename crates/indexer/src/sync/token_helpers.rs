@@ -718,6 +718,16 @@ pub(crate) fn collect_token_onchain_info(
 /// amount-carrying xUDT output whose type is present on no input of the
 /// transaction.
 ///
+/// What the rule does not ask (the same on both paths; `owners/token.rs`
+/// applies the same rule): whether that Unique Cell is bound to ANOTHER
+/// token by that token's own extension in the same transaction. A
+/// transaction that creates a Unique Cell an extension xUDT names, has that
+/// token among its inputs (so it moves and is not minted) and mints exactly
+/// one other xUDT type binds the cell's info to the minted token as well:
+/// one Unique Cell then names two tokens, one by `XudtExtension` and one by
+/// `IssuanceCooccurrence` (seen by a probe of lane "token row and delta
+/// order", round 3; not decided whether it should).
+///
 /// The input veto set is the union of two disjoint provenances that together
 /// cover every input: cells created by this batch (`batch_output_types`) and
 /// cells created earlier and resolved from the store

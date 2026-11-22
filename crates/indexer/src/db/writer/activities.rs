@@ -2323,7 +2323,8 @@ mod tests {
     #[test]
     fn udt_item_delta_above_i128_max_is_not_wrapped() {
         // Regression: an activity-feed token delta for a valid sUDT amount > i128::MAX must
-        // not wrap. On-chain: block 4743232 sUDT amount 0x00…704ea6403c0ca7 (LE) = 2.22e38.
+        // not wrap. The amount is the one on record, 0x00…704ea6403c0ca7 (LE) = 2.22e38: "seen
+        // on testnet block 4743232" by the first fix for it (commit 78aa7d1f).
         // Under the old `delta: i128` / `amount as i128` code this stored a wrapped-negative
         // delta (~-1.18e38); now it must be magnitude = big, negative = false.
         let big: u128 = 222_044_604_925_031_325_468_940_491_728_862_838_784;

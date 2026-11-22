@@ -669,9 +669,12 @@ const LIVE_TOKEN_WRITER: &str = "live token writer: consumed cell of a token";
 /// (after genesis by the consensus rule; in genesis a chain spec gives a cell
 /// a lock alone, or a TYPE_ID type script).
 ///
-/// So the state is a store another rule wrote (a build whose live path made a
-/// row from a transfer only, and met a token whose first cells held zero) or
-/// corruption. Like a lost amount it is typed, carries the cell's out point
+/// So on a store this build opens the state means one thing: a row this
+/// build wrote, or should have written, is gone (corruption, or a defect of
+/// this build). The other cause there was, a store of a build whose live
+/// path made a row from a transfer only and met a token whose first cells
+/// held zero, is another layout's store and is refused at start
+/// (`STORE_LAYOUT` 11). Like a lost amount it is typed, carries the cell's out point
 /// for the caller to name the transaction that spends the cell (where a
 /// consumed cell read from the store showed it; the writer's own step, for a
 /// cell the process still held in memory, names the token and the

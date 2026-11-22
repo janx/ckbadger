@@ -302,7 +302,11 @@ impl UdtParser {
     /// Per-lock flow sums are accumulated in [`TokenBalance`] (U256), not `u128`:
     /// a single cell amount is a valid `u128`, but a transaction may hold several
     /// cells of the same `(type_script_hash, lock_script_hash)` whose sum exceeds
-    /// `u128::MAX` (live mainnet example: block 4,743,232). The workspace release
+    /// `u128::MAX`. No chain instance of such a sum is on record. (What is on
+    /// record is one sUDT amount above `i128::MAX`, 2.22e38, which the first
+    /// fix for it, commit 78aa7d1f, says was "seen on testnet block 4743232";
+    /// this comment called it a live mainnet example of such a sum, and it is
+    /// neither.) The workspace release
     /// profile sets no `overflow-checks`, so the previous bare `u128 +=` wrapped
     /// silently and fed garbage into the netting below.
     ///
@@ -1158,8 +1162,10 @@ mod tests {
         assert_eq!(supply_delta, -30);
     }
 
-    /// Live mainnet datum: block 4,743,232 holds an sUDT cell with this exact
-    /// amount. A single cell is a valid `u128`, but two of them in one tx sum
+    /// The one large amount on record, 2.22e38, above `i128::MAX`: the first
+    /// fix for it (commit 78aa7d1f) says it was "seen on testnet block
+    /// 4743232". (This comment said "live mainnet datum"; no record says
+    /// so.) A single cell is a valid `u128`, but two of them in one tx sum
     /// past `u128::MAX`, so per-lock flow aggregation must be wider than u128.
     const BIG_AMOUNT: u128 = 222_044_604_925_031_325_468_940_491_728_862_838_784;
 

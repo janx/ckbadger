@@ -16500,8 +16500,9 @@ mod tests {
         }
 
         /// Lane "token row and delta order", round 2 (5): what the chain
-        /// says of a token that HAS its row reaches the row whatever else
-        /// the batch holds. Token T is issued in 101 (its row: unnamed). 102
+        /// says of a token that HAS its row reaches the row whether or not
+        /// the token itself moves in the batch, and whatever other token
+        /// does. Token T is issued in 101 (its row: unnamed). 102
         /// creates the Unique Cell T's extension names, with no net movement
         /// of T, in a block where another token moves. The bulk sync writes
         /// the cell's name, symbol and decimals into T's row. The live

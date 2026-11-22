@@ -139,9 +139,12 @@ use rocksdb::DB;
 ///     amount whose token has no row; on a layout-10 store that stop would
 ///     come or not by the order of the chain;
 ///   - what a Unique Cell says of a token with a stored row reaches the row
-///     whatever else its batch holds. Layout 10's live path handed a stored
-///     row its on-chain metadata only when the token itself moved in the
-///     batch, or nothing did;
+///     in every batch the live UDT stage enters (one that creates or
+///     consumes a token cell that carries an amount, or holds a max-supply
+///     claim), whether or not the token itself moves in it. Layout 10's live
+///     path handed a stored row its on-chain metadata only when the token
+///     itself moved in the batch, or when the batch moved no token and held
+///     a first cell or a claim;
 ///   - a party's token deltas in a `tx_actions` row are in the chain's order
 ///     (the arrived as the party's created cells first show them, then the
 ///     departed as its consumed cells do), on both paths. Layout 10 stored

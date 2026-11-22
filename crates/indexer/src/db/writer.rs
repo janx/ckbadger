@@ -82,8 +82,9 @@ pub(crate) fn lost_stored_udt_amount(error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref::<udt::LostTokenRowAt>().is_some() {
         return corrupt_stored_row(format!(
             "a stored UDT cell carries an amount and its token is without the row its first \
-             cell with an amount gives it (the store was written by a build whose live path \
-             made a token's row from a transfer only, or is corrupted): {error:#}"
+             cell with an amount gives it: a row this build wrote, or should have written, is \
+             gone (the store is corrupted, or this build has a defect; an older build's store \
+             is refused at start by its layout): {error:#}"
         ));
     }
     if error
