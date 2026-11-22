@@ -1,4 +1,5 @@
 import type { GlobalActivityFilter } from '@/lib/api';
+import { isTokenFamily, type FamilyCategory } from '@/lib/token-family';
 
 type ClassFilter = Exclude<GlobalActivityFilter, 'all' | 'ckb' | 'script'>;
 
@@ -8,6 +9,9 @@ type ClassFilter = Exclude<GlobalActivityFilter, 'all' | 'ckb' | 'script'>;
  * RGB++, Fiber and UTXOSwap, so its link is labelled for what it opens, not for the one protocol.
  * A family not listed here (Default Lock, JoyID and every other generic lock, CKBFS, …) gets no
  * link: the script page then shows its cells list only.
+ *
+ * Each entry is one family. The token class is not a list: a token standard has a deployment of
+ * its own per token family, so a token family is read from its category (`scriptActivityLink`).
  */
 export const SCRIPT_ACTIVITY_FAMILIES: ReadonlyArray<readonly [string, ClassFilter]> = [
   ['nervos-dao', 'dao'],
@@ -15,8 +19,6 @@ export const SCRIPT_ACTIVITY_FAMILIES: ReadonlyArray<readonly [string, ClassFilt
   ['spore-cluster', 'object'],
   ['m-nft', 'object'],
   ['m-nft-class', 'object'],
-  ['xudt', 'token'],
-  ['simple-udt', 'token'],
   ['bit-account', 'identity'],
   ['bit-cell', 'identity'],
   ['did-ckb', 'identity'],
@@ -43,10 +45,15 @@ export interface ScriptActivityLink {
   href: string;
 }
 
-/** The activity feed a script family's cells belong to; null for a family mapped to none. */
-export function scriptActivityLink(familyId: string): ScriptActivityLink | null {
-  const entry = SCRIPT_ACTIVITY_FAMILIES.find(([id]) => id === familyId);
-  if (!entry) return null;
-  const filter = entry[1];
+/**
+ * The activity feed a script family's cells belong to: the token feed for a token family (one by
+ * the category the API serves for it, `isTokenFamily`; no name is asked), the listed class for a
+ * listed family; null for a family of neither.
+ */
+export function scriptActivityLink(family: FamilyCategory): ScriptActivityLink | null {
+  const filter = isTokenFamily(family)
+    ? 'token'
+    : SCRIPT_ACTIVITY_FAMILIES.find(([id]) => id === family.familyId)?.[1];
+  if (!filter) return null;
   return { filter, label: LABEL[filter], href: `/activities?filter=${filter}` };
 }
