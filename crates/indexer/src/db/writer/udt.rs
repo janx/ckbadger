@@ -730,6 +730,23 @@ fn lost_row_of_a_moving_token(type_hash: &[u8], update: &TokenUpdate<'_>) -> any
     })
 }
 
+/// Tests: the writer's own lost-row refusal (it names no consumed cell), for
+/// a test of what its callers do with one.
+#[cfg(test)]
+pub(crate) fn lost_row_of_a_moving_token_for_test(
+    type_hash: &[u8],
+    block_number: i64,
+    tx_hash: &[u8],
+) -> anyhow::Error {
+    lost_row_of_a_moving_token(
+        type_hash,
+        &TokenUpdate {
+            transfers_by_block: BTreeMap::from([(block_number, 1)]),
+            first_transfer: (block_number, tx_hash),
+        },
+    )
+}
+
 struct TokenUpdate<'a> {
     /// Transfers of this token per block of the batch.
     transfers_by_block: BTreeMap<i64, i64>,
@@ -1537,6 +1554,106 @@ mod tests {
             (&code_hash[..], 1, &[0x99u8; 32][..], 500),
             "the cell's code hash, hash type, args and amount"
         );
+    }
+
+    /// Round 3 (the reader's finding 7): the reader took a consumed cell's
+    /// type script from four separate options (the parser's derived type
+    /// script hash, and the payload's code hash, hash type and args) and
+    /// skipped the cell, in silence, for any combination but "all present".
+    /// A stored payload has its whole type script or none (its codec refuses
+    /// a partial one), and the parser derives the hashes from that payload,
+    /// so the two agree on a correct build: "the hash and no script" or "the
+    /// script and no hash" is a defect, and a silent skip there would drop a
+    /// token's consumed cell from its transfers. It is refused, the cell
+    /// named. An untyped cell (neither) is no token's cell, as before.
+    #[test]
+    fn test_get_udt_cells_info_batch_refuses_a_cell_whose_derived_hash_and_payload_disagree() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let code_hash: [u8; 32] =
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                .try_into()
+                .unwrap();
+        let typed = LiveCellInfo {
+            capacity: 200_00000000,
+            lock_code_hash: [0x33; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x44; 20],
+            type_code_hash: Some(code_hash),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x99; 32]),
+            data_size: 16,
+            udt_amount: Some(500),
+            data_hash: None,
+        };
+        let untyped = LiveCellInfo {
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data_size: 0,
+            udt_amount: None,
+            ..typed.clone()
+        };
+        let (typed_tx, untyped_tx) = ([0xE9u8; 32], [0xEAu8; 32]);
+        let mut batch = StoreBatch::new(&store);
+        batch.put_cell(&typed_tx, 0, &typed, 77);
+        batch.put_cell(&untyped_tx, 3, &untyped, 77);
+        batch.put_token(
+            &typed.type_script_hash().unwrap(),
+            &token_row_from_first_cell(&code_hash, 1, &[0x99; 32], "sudt", 77),
+        );
+        batch.commit().unwrap();
+        let hashes = |tx_hash: [u8; 32], index: i16, type_hash: Option<[u8; 32]>| {
+            crate::sync::types::InputScriptHashes::from([(
+                (tx_hash.to_vec(), index),
+                (typed.lock_script_hash(), type_hash),
+            )])
+        };
+
+        // agreeing: the typed cell is read, the untyped one is no token's cell
+        let read = writer
+            .get_udt_cells_info_batch(
+                &[(typed_tx.as_slice(), 0)],
+                &hashes(typed_tx, 0, typed.type_script_hash()),
+            )
+            .unwrap();
+        assert_eq!(read.len(), 1);
+        let read = writer
+            .get_udt_cells_info_batch(&[(untyped_tx.as_slice(), 3)], &hashes(untyped_tx, 3, None))
+            .unwrap();
+        assert!(read.is_empty(), "an untyped cell is no token's cell");
+
+        // disagreeing, both ways: refused, the cell named
+        for (what, tx_hash, index, type_hash, place) in [
+            (
+                "a typed payload and no derived type script hash",
+                typed_tx,
+                0i16,
+                None,
+                format!("outpoint=0x{}:0", hex::encode(typed_tx)),
+            ),
+            (
+                "a derived type script hash and an untyped payload",
+                untyped_tx,
+                3,
+                typed.type_script_hash(),
+                format!("outpoint=0x{}:3", hex::encode(untyped_tx)),
+            ),
+        ] {
+            let error = writer
+                .get_udt_cells_info_batch(
+                    &[(tx_hash.as_slice(), index)],
+                    &hashes(tx_hash, index, type_hash),
+                )
+                .expect_err(what);
+            let words = format!("{error:#}");
+            assert!(
+                words.contains("disagree on the consumed cell's type script")
+                    && words.contains(&place),
+                "{what}: {words}"
+            );
+        }
     }
 
     #[test]

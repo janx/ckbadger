@@ -12573,6 +12573,13 @@ mod tests {
             );
             for part in [
                 "live token writer",
+                // Round 3 (the reader's finding 5): the words of the
+                // WRITER's own refusal. Every other part here is also in its
+                // reader's refusal of the same store once the consumer is
+                // added ("the cell carries an amount and its token has no
+                // row"), so without this one the test could not tell which of
+                // the two fired.
+                "cells of the token that carry an amount move",
                 "its token has no row",
                 &format!("type_script_hash=0x{}", hex::encode(&type_hash)),
                 "block=103",
@@ -12583,6 +12590,42 @@ mod tests {
             }
             assert_eq!(store.get_sync_status().unwrap().tip_block_number, 102);
             assert!(store.get_tx_by_hash(&[0xf3; 32]).unwrap().is_none());
+        }
+
+        /// Round 3 (the reader's finding 7): the stage's placement of a
+        /// refused consumed cell (`lost_amount_with_its_consumer`) hands
+        /// back, as it is, a lost-row refusal that names NO cell: the
+        /// writer's own, placed already by the token and the transaction
+        /// that moves it. No consumer is looked for, the words do not
+        /// change, and it is still the typed refusal the live batch classes
+        /// rebuild-required. The stage sends only its reader's errors this
+        /// way, so nothing else reaches this arm; it is the function's
+        /// contract for an error that names no cell ("any other error passes
+        /// through as it is"), pinned here.
+        #[test]
+        fn a_lost_row_refusal_that_names_no_cell_passes_the_consumer_placement_as_it_is() {
+            let refusal = crate::db::writer::udt::lost_row_of_a_moving_token_for_test(
+                &[0x7a; 32],
+                103,
+                &[0xf3; 32],
+            );
+            let words = format!("{refusal:#}");
+            assert!(
+                words.contains("cells of the token that carry an amount move")
+                    && words.contains("block=103"),
+                "{words}"
+            );
+            let placed = lost_amount_with_its_consumer(refusal, |_, _| {
+                panic!("a refusal that names no cell has no consumer to look for")
+            });
+            assert_eq!(format!("{placed:#}"), words, "handed back as it is");
+            let lost = placed
+                .downcast_ref::<crate::db::writer::udt::LostTokenRowAt>()
+                .expect("still the typed refusal");
+            assert_eq!(lost.out_point(), None);
+            assert!(crate::lifecycle::is_rebuild_required(
+                &crate::db::writer::lost_stored_udt_amount(placed)
+            ));
         }
 
         /// A.3, what no refusal may stop: a correct store through a reorg.
