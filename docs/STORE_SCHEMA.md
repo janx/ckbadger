@@ -726,7 +726,16 @@ inline as Class C sealed aggregates:
   writer and the bulk snapshot writer both call `TokenInfo::merge_chain_metadata` through
   `udt::apply_onchain_token_info` (an extension binding overwrites and replaces the chain values;
   a co-occurrence fills gaps only and never displaces an earlier binding), on the same bytes on
-  both paths whatever labels exist. The API joins the token's curated label when it reads the token
+  both paths whatever labels exist. The live writer writes a token's row once a batch with all the
+  batch says of the token (a transfer, its first cell that carries an amount, a claim, a binding:
+  one loop, `process_udt_transfers_batch_with_state`), so a binding reaches a stored row whatever
+  else the batch holds. Two differences between the paths are open (lane "token row and delta
+  order", round 2, written answers a and b), both on the live path and both by where a batch is
+  cut: a binding made in a batch BEFORE the one that creates the token's first cell with an amount
+  is kept by the bulk sync and dropped by the live path (the token has no row to take it; with
+  both blocks in one live batch it is kept); and a live batch with no token cell that carries an
+  amount, created or consumed, and no max-supply claim does not look for bindings at all
+  (`sync::batch`, the UDT stage's gate). The API joins the token's curated label when it reads the token
   (`crates/api/src/token_identity.rs`, by `TokenInfo::attach_label`: the label wins where it states
   a field, the chain's values stay in `chain_metadata`, `metadata_source` becomes `Label`), every
   route through that one module, and reads `checked_metadata_source`, `chain_metadata_conflict` and
