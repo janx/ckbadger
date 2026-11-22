@@ -851,6 +851,23 @@ fn lost_amount_with_its_consumer(
     error: anyhow::Error,
     consumer_of: impl FnOnce(&[u8], i64) -> Option<String>,
 ) -> anyhow::Error {
+    // Every out point the writer is asked for is an input of one of the
+    // batch's transactions, so "no consumer" is no state of a correct build;
+    // the refusal stands, and says that its consumer was not found.
+    const NO_CONSUMER: &str =
+        "live UDT stage: the refused cell is an input of no transaction of the batch";
+    // The writer's other refusal of a consumed cell, a lost token row
+    // (`LostTokenRowAt`), is placed the same way.
+    let error = match error.downcast::<crate::db::writer::udt::LostTokenRowAt>() {
+        Ok(lost) => {
+            let (tx_hash, output_index) = lost.out_point();
+            return match consumer_of(tx_hash, output_index) {
+                Some(consumer) => anyhow::Error::new(lost.with_place_before(&consumer)),
+                None => anyhow::Error::new(lost).context(NO_CONSUMER),
+            };
+        }
+        Err(other) => other,
+    };
     let lost = match error.downcast::<crate::parser::udt::LostUdtAmountAt>() {
         Ok(lost) => lost,
         Err(other) => return other,
@@ -858,11 +875,7 @@ fn lost_amount_with_its_consumer(
     let (tx_hash, output_index) = lost.out_point();
     match consumer_of(tx_hash, output_index) {
         Some(consumer) => anyhow::Error::new(lost.with_place_before(&consumer)),
-        // Every out point the writer is asked for is an input of one of the
-        // batch's transactions, so this is no state of a correct build; the
-        // refusal stands, and says that its consumer was not found.
-        None => anyhow::Error::new(lost)
-            .context("live UDT stage: the refused cell is an input of no transaction of the batch"),
+        None => anyhow::Error::new(lost).context(NO_CONSUMER),
     }
 }
 
@@ -6015,13 +6028,20 @@ mod tests {
         let writer = BatchWriter::new(store.clone(), store.clone());
         let cache = DashMap::new();
 
-        let type_code_hash = [0x22; 32];
+        // A token's cell is a cell under a UDT pair. Re-pinned by lane
+        // "token row and delta order" (A.3): the writer reads what a cell is
+        // from its pair, by the amount rule's own test, and no longer from a
+        // token row standing under its type script hash. The fixture's pair
+        // was a made-up code hash by `type`, under which no sync writes a
+        // token row; it is a pair of the registry's compatible list now, the
+        // row's standard its own.
+        let (type_code_hash, hash_type) = crate::parser::registry::a_compatible_pair_for_test();
         let tx_hash = vec![0x33; 32];
         let output_index = 0i16;
 
         let token = ckbadger_store::types::TokenInfo {
             type_code_hash: type_code_hash.to_vec(),
-            hash_type: 1,
+            hash_type,
             type_args: vec![0x44; 32],
             standard: "xudt_compatible".to_string(),
             name: None,
@@ -6041,7 +6061,7 @@ mod tests {
             lock_hash_type: 1,
             lock_args: vec![0x77; 20],
             type_code_hash: Some(type_code_hash),
-            type_hash_type: Some(1),
+            type_hash_type: Some(i16::from(hash_type)),
             type_args: Some(vec![0x44; 32]),
             data_size: 16,
             udt_amount: Some(145_203),
@@ -11411,12 +11431,25 @@ mod tests {
         /// [`the_live_batch_stops_at_a_consumed_token_cell_whose_stored_amount_is_lost`]:
         /// the live path's own after 100 and 101 of
         /// [`compatible_token_blocks`], the minted cell's payload (16 bytes of
-        /// data) without its amount, the token's row there or deleted. With
-        /// the row the live token writer refuses the cell (the UDT stage runs
-        /// first); without it the writer passes the cell by and the activity
-        /// builder refuses it.
+        /// data) without its amount, the token's row there or deleted. The
+        /// live token writer refuses the cell either way (the UDT stage runs
+        /// first, and reads a cell under a UDT pair by the amount rule
+        /// before it asks for the token's row).
         async fn the_live_batch_over_a_lost_stored_amount(
             token_row: bool,
+        ) -> (tempfile::TempDir, Arc<CkbadgerStore>, anyhow::Error) {
+            the_live_batch_over_a_lost_stored_amount_read_by(token_row, false).await
+        }
+
+        /// [`the_live_batch_over_a_lost_stored_amount`], with the amounts the
+        /// process holds of earlier batches dropped (a process of its own
+        /// that takes the store over) or kept (`amount_in_memory`: the UDT
+        /// stage then finds the consumed cell's amount in its cache and does
+        /// not ask the token writer, and the activity builder, which reads
+        /// the stored payload, is the reader that meets the lost amount).
+        async fn the_live_batch_over_a_lost_stored_amount_read_by(
+            token_row: bool,
+            amount_in_memory: bool,
         ) -> (tempfile::TempDir, Arc<CkbadgerStore>, anyhow::Error) {
             let (blocks, compatible) = compatible_token_blocks();
             let type_hash = crate::parser::ScriptParser::compute_script_hash(&compatible);
@@ -11445,8 +11478,10 @@ mod tests {
             if !token_row {
                 store.delete_cf(store.cf_tokens(), &type_hash).unwrap();
             }
-            // A process of its own takes the store over: no amount in memory.
-            indexer.udt_cell_cache.clear();
+            if !amount_in_memory {
+                // A process of its own takes the store over: no amount in memory.
+                indexer.udt_cell_cache.clear();
+            }
             let error =
                 write_live_blocks_with_parser_token_daily(&indexer, vec![blocks[2].clone()])
                     .await
@@ -11470,9 +11505,10 @@ mod tests {
         /// (`classify_batch_write_failure`: no cleanup, no retry) and the
         /// process by exit 78, which the supervisor does not restart. It was
         /// a plain error: cleaned up and retried three times, exit 1, and
-        /// restarted into the same block. Whichever of the two live readers
-        /// refuses the cell (the token writer with the token's row in the
-        /// store, the activity builder without it), and nothing of the batch
+        /// restarted into the same block. With the token's row in the store
+        /// or without it (the token writer refuses the cell either way; the
+        /// activity builder's refusal, met when the process still holds the
+        /// amount, is the next test's third case), and nothing of the batch
         /// is committed.
         #[tokio::test]
         async fn a_lost_stored_amount_ends_the_live_batch_rebuild_required_and_unretried() {
@@ -11555,12 +11591,21 @@ mod tests {
         async fn both_live_refusals_of_a_lost_amount_name_the_transaction_that_spends_the_cell() {
             let _guard =
                 crate::db::writer::activities::test_detector_override::without_extra_detectors();
-            for (token_row, reader) in [
-                (true, "live token writer: consumed cell of a token"),
-                (false, "activity builder: consumed UDT cell"),
+            // Which reader meets the cell (re-pinned by lane "token row and
+            // delta order", A.3): the token writer reads every consumed cell
+            // under a UDT pair that the batch reads from the store, with its
+            // token's row there or not (it asked the row what the cell is,
+            // and passed a row-less token's cell on to the builder); the
+            // builder is the one that meets the lost amount when the process
+            // still holds the cell's amount in memory.
+            for (token_row, amount_in_memory, reader) in [
+                (true, false, "live token writer: consumed cell of a token"),
+                (false, false, "live token writer: consumed cell of a token"),
+                (true, true, "activity builder: consumed UDT cell"),
             ] {
                 let (_dir, _store, error) =
-                    the_live_batch_over_a_lost_stored_amount(token_row).await;
+                    the_live_batch_over_a_lost_stored_amount_read_by(token_row, amount_in_memory)
+                        .await;
                 let words = format!("{error:#}");
                 for part in [
                     reader,
@@ -11575,9 +11620,15 @@ mod tests {
                 ] {
                     assert!(
                         words.contains(part),
-                        "the error names {part} (token row in the store: {token_row}): {words}"
+                        "the error names {part} (token row in the store: {token_row}, the \
+                         amount in memory: {amount_in_memory}): {words}"
                     );
                 }
+                assert!(
+                    crate::lifecycle::is_rebuild_required(&error),
+                    "rebuild-required (token row in the store: {token_row}, the amount in \
+                     memory: {amount_in_memory}): {words}"
+                );
             }
         }
 

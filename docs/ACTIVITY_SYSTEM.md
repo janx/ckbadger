@@ -508,8 +508,14 @@ function, `consumed_udt_amount()` (the rule itself is `UdtParser::recorded_amoun
     layout) or is corrupted, and no retry or restart repairs it. The live batch commits nothing
     and is not retried; the error is rebuild-required (`lost_stored_udt_amount`), the indexer
     exits 78 and the supervisor does not start it again. The live token writer runs before the
-    builder and refuses the same cell first when its token has a row: it stops the same way and
-    names the same place (its caller, the UDT stage, adds the transaction that spends the cell);
+    builder and refuses the same cell first whenever the batch reads the cell from the store (it
+    reads a cell under a UDT pair by the same rule, with its token's row there or not): it stops
+    the same way and names the same place (its caller, the UDT stage, adds the transaction that
+    spends the cell). The builder is the one that meets the cell when the process still holds its
+    amount in memory. The token writer also refuses a consumed cell that carries an amount, zero
+    included, and whose token has no row, or the row of another standard than the cell's pair: a
+    token has its row from its first cell that carries an amount on both sync paths, so the row is
+    lost, and the stop is the same (`LostTokenRowAt`);
   - the pool mirror records the pending transaction as failed, with the error's words.
 
 ---

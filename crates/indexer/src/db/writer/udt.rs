@@ -149,36 +149,41 @@ impl BatchWriter {
                     })?;
                 // Only include cells that have a type script (UDT cells always have one).
                 // A payload has either its whole type script or none of it, so the
-                // type script hash and the code hash are present together.
-                let (Some(type_script_hash), Some(type_code_hash)) =
-                    (*type_script_hash, info.type_code_hash)
+                // type script hash, the code hash and the hash type are present together.
+                let (Some(type_script_hash), Some(type_code_hash), Some(type_hash_type)) =
+                    (*type_script_hash, info.type_code_hash, info.type_hash_type)
                 else {
                     continue;
                 };
 
-                // Token metadata is the source of truth for whether this typed cell should be
-                // treated as UDT input.
-                // Without this guard, arbitrary typed cells can be misclassified as UDT burns.
-                let Some(token_info) = self.store.get_token(&type_script_hash)? else {
+                // What the cell is, its pair says: a token's cell is a cell
+                // under a UDT pair, by the amount rule's own test
+                // (`UdtParser::is_udt_code_hash_bytes`), the test creation
+                // applied when it recorded the cell's amount. Any other typed
+                // cell is no UDT input. (It was "a token row stands under the
+                // cell's type script hash": that read a LOST row as "no
+                // token's cell" and passed the cell by.)
+                let Some(standard) = crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    &type_code_hash,
+                    type_hash_type,
+                ) else {
                     continue;
                 };
-                let Some(standard) =
-                    crate::parser::UdtStandard::from_standard_hint(&token_info.standard)
-                else {
-                    continue;
+                let place = || {
+                    format!(
+                        "prev_outpoint=0x{}:{}, created_at_block={}, type_script_hash=0x{}, \
+                         data_size={}",
+                        hex::encode(tx_hash),
+                        output_index,
+                        info.created_at_block,
+                        hex::encode(type_script_hash),
+                        info.data_size
+                    )
                 };
-
-                let hash_type = token_info.hash_type as i16;
-                let type_args = token_info.type_args.clone();
 
                 // The token's cell, read by the one rule
                 // (`UdtParser::recorded_amount`) from its payload: the amount
-                // recorded when the cell was created and its data length. The
-                // cell is one the amount rule read: a token row is written only
-                // under the type script hash of a cell of a UDT pair (the live
-                // row from a transfer of `UdtParser::parse_udt_cell`'s cells,
-                // the bulk row from a UDT-tagged cell), and a script hash is
-                // its pair's and no other's.
+                // recorded when the cell was created and its data length.
                 //
                 // The refusal is the rule's one typed error
                 // (`LostUdtAmountAt`), which carries the cell's out point:
@@ -190,17 +195,9 @@ impl BatchWriter {
                     crate::parser::UdtParser::recorded_amount(info.udt_amount, info.data_size)
                         .map_err(|lost| {
                             anyhow::Error::new(lost.at(
-                                "live token writer: consumed cell of a token",
+                                LIVE_TOKEN_WRITER,
                                 (tx_hash, i64::from(output_index)),
-                                format!(
-                                    "prev_outpoint=0x{}:{}, created_at_block={}, \
-                                     type_script_hash=0x{}, data_size={}",
-                                    hex::encode(tx_hash),
-                                    output_index,
-                                    info.created_at_block,
-                                    hex::encode(type_script_hash),
-                                    info.data_size
-                                ),
+                                place(),
                             ))
                         })?;
                 // A cell of the token whose data is shorter than an amount
@@ -214,6 +211,39 @@ impl BatchWriter {
                 let Some(amount) = recorded else {
                     continue;
                 };
+
+                // The cell carries an amount, zero included: its token has
+                // its row, from its first such cell (`TokenFirstCell`), on a
+                // store either sync path of this build wrote. No row, or the
+                // row of another standard than the cell's pair, is a lost
+                // row: the typed refusal ([`LostTokenRowAt`]), which the
+                // caller places and classes as it does a lost amount.
+                let lost_row = |what: String| {
+                    anyhow::Error::new(LostTokenRowAt {
+                        what,
+                        tx_hash: tx_hash.to_vec(),
+                        output_index: i64::from(output_index),
+                        place: format!("{}, amount={amount}", place()),
+                    })
+                };
+                let Some(token_info) = self.store.get_token(&type_script_hash)? else {
+                    return Err(lost_row(
+                        "the cell carries an amount and its token has no row: the row written \
+                         when the token's first cell with an amount was created is lost"
+                            .to_string(),
+                    ));
+                };
+                if token_info.standard != standard.as_str() {
+                    return Err(lost_row(format!(
+                        "the cell carries an amount and its token's row is of standard `{}` and \
+                         the cell's pair is `{}`: the row is not the one the token's first cell \
+                         with an amount wrote",
+                        token_info.standard,
+                        standard.as_str()
+                    )));
+                }
+                let hash_type = token_info.hash_type as i16;
+                let type_args = token_info.type_args.clone();
                 result.insert(
                     (tx_hash.to_vec(), output_index),
                     (
@@ -608,6 +638,76 @@ pub(crate) fn apply_observed_max_supply(
         }
     }
 }
+
+/// The live token writer's name in its refusals of a consumed cell.
+const LIVE_TOKEN_WRITER: &str = "live token writer: consumed cell of a token";
+
+/// The live token writer's refusal of a consumed cell under a UDT pair that
+/// carries an amount, zero included, and whose token's row is not there (or
+/// is the row of another standard than the cell's pair): a lost row.
+///
+/// A token has its row from its first cell that carries an amount
+/// ([`TokenFirstCell`]), on both sync paths, so on a store this build wrote
+/// every such cell finds its token's row:
+///
+/// - the bulk sync makes the token's accumulator from every UDT-tagged cell
+///   with an amount (`TokenOwner::apply_tx`) and writes a row for every
+///   accumulator (`emit_snapshot_rows`);
+/// - the live path writes the row in the batch that creates the token's
+///   first such cell, in that block's scope, with the cell's own rows: one
+///   atomic domain commit. A rollback that takes the block takes both, and
+///   the replay writes both;
+/// - after the hand-over the live path reads the rows the bulk sync wrote;
+/// - a cell created and consumed in one batch is read from the batch, not
+///   from the store, and this reader is not asked;
+/// - no writer deletes a token's row while the chain holds its first cell
+///   (the row outlives the token's last cell; label import writes no row and
+///   deletes none).
+///
+/// The one way the two paths differ is no chain a node serves: the live UDT
+/// stage reads no cellbase output, and a cellbase output has no type script
+/// (after genesis by the consensus rule; in genesis a chain spec gives a cell
+/// a lock alone, or a TYPE_ID type script).
+///
+/// So the state is a store another rule wrote (a build whose live path made a
+/// row from a transfer only, and met a token whose first cells held zero) or
+/// corruption. Like a lost amount it is typed, carries the cell's out point
+/// for the caller to name the transaction that spends the cell, and is the
+/// rebuild-required stop on the live path (`lost_stored_udt_amount`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LostTokenRowAt {
+    what: String,
+    tx_hash: Vec<u8>,
+    output_index: i64,
+    place: String,
+}
+
+impl LostTokenRowAt {
+    /// The cell whose token's row is lost: the hash of the transaction that
+    /// created it and its output index.
+    pub(crate) fn out_point(&self) -> (&[u8], i64) {
+        (&self.tx_hash, self.output_index)
+    }
+
+    /// The same refusal with more of its place, put first (the transaction
+    /// that spends the cell, which this writer's caller knows).
+    pub(crate) fn with_place_before(mut self, more: &str) -> Self {
+        self.place = format!("{more}, {}", self.place);
+        self
+    }
+}
+
+impl std::fmt::Display for LostTokenRowAt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{LIVE_TOKEN_WRITER}: {}: {}",
+            self.what, self.place
+        )
+    }
+}
+
+impl std::error::Error for LostTokenRowAt {}
 
 struct TokenUpdate {
     /// Transfers of this token per block of the batch.
@@ -1286,6 +1386,10 @@ mod tests {
                     ),
                     Err(error) => error,
                 };
+                let lost = error
+                    .downcast_ref::<LostTokenRowAt>()
+                    .unwrap_or_else(|| panic!("{standard}: the lost row's typed error: {error:#}"));
+                assert_eq!(lost.out_point(), (&tx_hash[..], 5));
                 let words = format!("{error:#}");
                 for part in [
                     "live token writer: consumed cell of a token",
@@ -1312,6 +1416,10 @@ mod tests {
                     ),
                     Err(error) => error,
                 };
+                assert!(
+                    error.downcast_ref::<LostTokenRowAt>().is_some(),
+                    "{standard}: {error:#}"
+                );
                 let words = format!("{error:#}");
                 assert!(
                     words.contains(&format!(
