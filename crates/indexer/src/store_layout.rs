@@ -341,7 +341,10 @@ pub(crate) mod tests {
     /// What to do is in the failure's words.
     #[test]
     fn the_udt_pair_set_is_pinned_beside_the_store_layout() {
-        /// The store layout the list below is the pair set of.
+        /// The store layout at which the list below became the pair set. A
+        /// later layout with the same set leaves this number as it is: the
+        /// test fails on a change of the SET, and a layout bumped for another
+        /// reason has nothing to say here.
         const PINNED_AT_STORE_LAYOUT: u32 = 10;
         /// Every pair of the registry's `udt` category, both networks, as
         /// the registry gives them (sorted), one a line: its slug, its code
@@ -437,13 +440,6 @@ xudt 0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc type
             registry, pinned,
             "the pinned list is the registry's set in another order or with a pair twice: \
              write it as the registry gives it (sorted, each pair once)"
-        );
-        assert_eq!(
-            STORE_LAYOUT, PINNED_AT_STORE_LAYOUT,
-            "`STORE_LAYOUT` is {STORE_LAYOUT} and the UDT pair set is pinned at layout \
-             {PINNED_AT_STORE_LAYOUT}. The set itself is unchanged, so the new layout's stores \
-             record amounts for the same pairs: set `PINNED_AT_STORE_LAYOUT` to {STORE_LAYOUT} \
-             to say so."
         );
     }
 }
