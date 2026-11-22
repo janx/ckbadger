@@ -141,11 +141,24 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(name.querySelector('.whitespace-nowrap')).toBeNull();
     return name;
   };
-  const lpCell = (token: Record<string, unknown>) => ({
+  // The token's name and its amount on both of the cell's token objects, `dataAnalysis.token` and
+  // `display` (__tests__/lib/cell-inventory.test.ts says where the fixture's display is from).
+  const lpCell = (token: {
+    rawAmount: string;
+    formattedAmount: string | null;
+    decimals?: null;
+  }) => ({
     ...xudt,
     dataAnalysis: {
       ...xudt.dataAnalysis,
       token: { ...xudt.dataAnalysis.token, name: LP_UNIT, symbol: LP_UNIT, ...token },
+    },
+    display: {
+      ...xudt.display,
+      name: LP_UNIT,
+      symbol: LP_UNIT,
+      amount: token.rawAmount,
+      ...('decimals' in token ? { decimals: token.decimals } : {}),
     },
   });
   /** The pair: one capped box of the amount box, one space, the unit box. */
@@ -185,6 +198,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
         ...xudtNoAmount.dataAnalysis,
         token: { ...xudtNoAmount.dataAnalysis.token, name: LP_UNIT, symbol: LP_UNIT },
       },
+      display: { ...xudtNoAmount.display, name: LP_UNIT, symbol: LP_UNIT },
     });
     const line = screen.getByTestId('cell-inventory');
     expect(line).toHaveTextContent(/^This cell holds no readable amount of LP-UTXOSwap V1 · /);
