@@ -16501,6 +16501,95 @@ mod tests {
             .await;
         }
 
+        /// Lane "token row and delta order", round 3 (the independent
+        /// reader's finding 2): on-chain metadata ALONE opens the token
+        /// writer. Token T has its row (101, where another xUDT's cell
+        /// holding zero is created too). The only token activity of 102 is
+        /// consuming that zero cell: a zero net is no transfer, nothing with
+        /// an amount is created, and there is no claim. The same transaction
+        /// creates a Unique Cell without a total supply and a cell of T too
+        /// short for an amount whose extension names it: T is bound. The
+        /// bulk sync names T. The live stage collected the binding and then
+        /// called the writer only for a transfer, a claim or a first cell, so
+        /// T stayed unnamed. (With 101 and 102 in one batch the batch has
+        /// first cells and T was named.)
+        #[tokio::test]
+        async fn a_unique_cell_names_a_stored_token_in_a_batch_whose_only_token_activity_is_a_consumed_zero_cell(
+        ) {
+            let issue = TransactionView {
+                hash: format!("0x{}", hex::encode([0xe1; 32])),
+                version: "0x0".to_string(),
+                cell_deps: vec![],
+                header_deps: vec![],
+                inputs: vec![input(0xc0, 0)],
+                outputs: vec![
+                    output(
+                        EXT_CELL_CAPACITY,
+                        lock_script(),
+                        Some(xudt_ext_type_script()),
+                    ),
+                    output(CELL_CAPACITY, lock_script(), Some(xudt_type_script(0xb7))),
+                    output(
+                        FUNDING_CAPACITY - EXT_CELL_CAPACITY - CELL_CAPACITY,
+                        lock_script(),
+                        None,
+                    ),
+                ],
+                outputs_data: vec![amount_data(TOKEN_AMOUNT), amount_data(0), "0x".to_string()],
+                witnesses: vec!["0x".to_string()],
+            };
+            let name = TransactionView {
+                hash: format!("0x{}", hex::encode([0xe2; 32])),
+                version: "0x0".to_string(),
+                cell_deps: vec![],
+                header_deps: vec![],
+                // the other token's zero cell, and the change
+                inputs: vec![input(0xe1, 1), input(0xe1, 2)],
+                outputs: vec![
+                    output(CELL_CAPACITY, lock_script(), Some(unique_type_script())),
+                    output(
+                        EXT_CELL_CAPACITY,
+                        lock_script(),
+                        Some(xudt_ext_type_script()),
+                    ),
+                    output(
+                        FUNDING_CAPACITY - 2 * EXT_CELL_CAPACITY - CELL_CAPACITY,
+                        lock_script(),
+                        None,
+                    ),
+                ],
+                outputs_data: vec![
+                    // no total supply: no claim
+                    format!("0x{RGBPP_UNIQUE_CELL_DATA_HEX}"),
+                    // 8 bytes: a cell of T that carries no amount
+                    "0x0102030405060708".to_string(),
+                    "0x".to_string(),
+                ],
+                witnesses: vec!["0x".to_string()],
+            };
+            let blocks = vec![
+                funding_block(),
+                block(101, AR, vec![cellbase_tx(0xc1, 500_00000000), issue]),
+                block(102, AR, vec![cellbase_tx(0xc2, 500_00000000), name]),
+            ];
+            // byte-equal on the bulk sync and on both ways of cutting the
+            // live batches, and by name:
+            let row = token_row_on_every_path(&blocks, &ext_type_hash()).await;
+            assert_eq!((row.first_seen_block, row.transfers_count), (101, 1));
+            assert_eq!(row.name.as_deref(), Some("RGB++ Protocol"));
+            assert_eq!(row.symbol.as_deref(), Some("RGB++"));
+            assert_eq!(row.decimals, Some(8));
+            assert_eq!(row.max_supply, None);
+            assert_eq!(
+                row.metadata_source,
+                Some(ckbadger_store::types::TokenMetadataSource::Chain)
+            );
+            assert_eq!(
+                row.chain_metadata.as_ref().map(|chain| chain.binding),
+                Some(ckbadger_store::types::OnchainInfoBinding::XudtExtension)
+            );
+        }
+
         // ── D-3: live ↔ bulk parity on the token row (byte-identical) ─────
 
         /// The token row each path stores, compared byte for byte.
