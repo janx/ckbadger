@@ -17,7 +17,7 @@ use crate::parser::stablepp::{
 };
 use crate::parser::udt::UdtParser;
 
-use super::activities::{InputCellView, OwnerAccum, ProtocolDetector, TxView};
+use super::activities::{consumed_udt_amount, InputCellView, OwnerAccum, ProtocolDetector, TxView};
 
 pub(crate) struct StableppDetector;
 
@@ -228,61 +228,28 @@ impl TxFacts {
 }
 
 /// The amount a consumed Stable++ asset cell held; `None` for a cell that
-/// held none.
+/// held none (it adds nothing to the supply that entered).
 ///
-/// A consumed cell reaches the detector without its data on both sync paths.
-/// What it has is the amount recorded when the cell was created (`udt_amount`)
-/// and the cell's data length (`data_size`); the API's pool mirror, the third
-/// caller of the production detectors, hands over the same two, read by the
-/// same rule from the node's copy of the cell. The asset is an xUDT-compatible
-/// token: every pair of it is a UDT pair of the amount rule
+/// The asset is an xUDT-compatible token: every pair of it is a UDT pair of
+/// the amount rule
 /// (`registry::tests::every_pair_of_the_stablepp_asset_is_a_udt_pair_of_the_amount_rule`),
-/// and that rule records an amount for exactly the cells whose data is long
-/// enough to hold one ([`UdtParser::parse_amount`], [`UdtParser::AMOUNT_BYTES`]).
-/// So:
+/// so its consumed cell is read as the activity builder reads every consumed
+/// UDT cell, by the one function ([`consumed_udt_amount`]: the amount recorded
+/// when the cell was created, none for a cell too short to hold one, an error
+/// naming the cell for an amount the indexer lost).
 ///
-/// - a recorded amount is the amount (the data size is not asked: the amount
-///   is the rule's own reading of the data);
-/// - none recorded, and data shorter than an amount (0 to 15 bytes): the cell
-///   held none (an owner-mode cell, for one). That is the cell's own state,
-///   not a repair, and it adds nothing to the supply that entered;
-/// - none recorded, and any other data size (one that holds an amount, or no
-///   size at all: a negative number): the indexer lost the amount, or the
-///   size. It is an error naming the cell. A sync path stops its block there
-///   (the bulk sync ends; the live batch is rolled back whole and the indexer
-///   exits, to stop at the same block when it is started again); the pool
-///   mirror records the pending transaction as failed. Read as zero it labels
-///   the transaction from a supply that never entered it: the bulk sync of
-///   the re-sync set recorded no amount for an xUDT-compatible cell, this
-///   function's predecessor wrote a warning and went on, and 662 mainnet
-///   transactions (5,259 warnings) carried a repay as a borrow and an
-///   unchanged supply as a mint, to the end of a sync nothing stopped
-///   (2026-11-21).
+/// Why a lost amount is never read as zero here: it labels the transaction
+/// from a supply that never entered it. The bulk sync of the re-sync set
+/// recorded no amount for an xUDT-compatible cell, this function's
+/// predecessor wrote a warning and went on, and 662 mainnet transactions
+/// (5,259 warnings) carried a repay as a borrow and an unchanged supply as a
+/// mint, to the end of a sync nothing stopped (2026-11-21).
 fn consumed_asset_amount(
     tx: &TxView<'_>,
     input_index: usize,
     input: &InputCellView<'_>,
 ) -> anyhow::Result<Option<u128>> {
-    if let Some(amount) = input.udt_amount {
-        return Ok(Some(amount));
-    }
-    if usize::try_from(input.data_size).is_ok_and(|len| len < UdtParser::AMOUNT_BYTES) {
-        return Ok(None);
-    }
-    anyhow::bail!(
-        "consumed Stable++ asset cell has no xUDT amount recorded, and its data size is \
-         not that of a cell that holds none (0 to 15 bytes): the amount written when the \
-         cell was created is lost: \
-         block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
-         data_size={}",
-        tx.block_number,
-        hex::encode(tx.tx_hash),
-        tx.tx_index,
-        input_index,
-        hex::encode(input.previous_tx_hash),
-        input.previous_output_index,
-        input.data_size
-    )
+    consumed_udt_amount(tx, input_index, input)
 }
 
 impl StableppDetector {

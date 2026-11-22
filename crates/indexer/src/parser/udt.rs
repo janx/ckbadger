@@ -89,6 +89,101 @@ pub struct ParsedUdtTransfer {
 
 pub struct UdtParser;
 
+/// [`UdtParser::recorded_amount`]'s refusal: a cell of a UDT pair has no
+/// amount recorded and its data size is not that of a cell that holds none.
+/// It says why; where (the block, the transaction, the cell, the data size)
+/// is each reader's to add ([`LostUdtAmount::at`]), so it is no
+/// `std::error::Error` and cannot be passed on with `?` unplaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LostUdtAmount;
+
+impl LostUdtAmount {
+    /// The refusal with its place: who read the cell (`reader`), the cell's
+    /// out point (the transaction that created it and its output index), and
+    /// the reader's words for where it met the cell (`place`: the block, the
+    /// transaction, the out point, the data size).
+    pub fn at(
+        self,
+        reader: impl Into<String>,
+        out_point: (&[u8], i64),
+        place: impl Into<String>,
+    ) -> LostUdtAmountAt {
+        LostUdtAmountAt {
+            reader: reader.into(),
+            tx_hash: out_point.0.to_vec(),
+            output_index: out_point.1,
+            place: place.into(),
+        }
+    }
+}
+
+/// [`LostUdtAmount`] with its place: the ONE error the indexer's readers of a
+/// recorded amount raise (the activity builder and through it the Stable++
+/// detector, the live token writer, the bulk token reducers), as
+/// `{reader}: {the rule's words}: {place}`.
+///
+/// It is a type so that the path a reader runs on, and not the reader, says
+/// what a lost amount means there. The activity builder is one function on
+/// three paths:
+///
+/// - the live path reads a consumed cell's amount from its stored payload, so
+///   a lost amount is a store another rule wrote (an older build past its
+///   layout stamp, a UDT pair set that grew without a new store layout,
+///   corruption). No retry and no restart repairs it: the live batch turns
+///   this error into the rebuild-required stop
+///   (`db::writer::lost_stored_udt_amount`);
+/// - the bulk sync reads it from its own in-memory facts, so a lost amount is
+///   the running build's own defect: the error ends the run as it is;
+/// - the API's pool mirror records the pending transaction as failed, with
+///   these words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostUdtAmountAt {
+    reader: String,
+    tx_hash: Vec<u8>,
+    output_index: i64,
+    place: String,
+}
+
+impl LostUdtAmountAt {
+    /// The cell whose amount is lost: the hash of the transaction that
+    /// created it and its output index.
+    pub fn out_point(&self) -> (&[u8], i64) {
+        (&self.tx_hash, self.output_index)
+    }
+
+    /// The same refusal with more of its place, put first: for a caller that
+    /// knows what its reader does not (the live token writer reads cells by
+    /// their out points; its caller knows the transaction that spends each).
+    pub fn with_place_before(mut self, more: &str) -> Self {
+        self.place = format!("{more}, {}", self.place);
+        self
+    }
+}
+
+impl std::fmt::Display for LostUdtAmountAt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: {}: {}",
+            self.reader, LostUdtAmount, self.place
+        )
+    }
+}
+
+impl std::error::Error for LostUdtAmountAt {}
+
+impl std::fmt::Display for LostUdtAmount {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "no amount is recorded for the cell, and its data size is not that of a cell \
+             that holds none (0 to {} bytes): the amount written when the cell was created \
+             is lost",
+            UdtParser::AMOUNT_BYTES - 1
+        )
+    }
+}
+
 impl UdtParser {
     pub fn is_udt_type_script(code_hash_hex: &str, hash_type: &str) -> Option<UdtStandard> {
         Self::is_udt_code_hash_bytes(
@@ -114,7 +209,7 @@ impl UdtParser {
     /// than this holds no amount ([`Self::parse_amount`], which the test
     /// `parse_amount_reads_an_amount_from_exactly_amount_bytes_or_more` holds
     /// to this length). For a reader that has a cell's data length and not
-    /// its data.
+    /// its data: [`Self::recorded_amount`].
     pub const AMOUNT_BYTES: usize = 16;
 
     pub fn parse_amount(data: &[u8]) -> Option<u128> {
@@ -123,6 +218,51 @@ impl UdtParser {
         }
         let bytes: [u8; 16] = data[..16].try_into().ok()?;
         Some(u128::from_le_bytes(bytes))
+    }
+
+    /// THE reading of a UDT cell's amount by a reader that has no data: what
+    /// it has is the amount recorded when the cell was created (`udt_amount`)
+    /// and the cell's data length (`data_size`). A consumed cell reaches every
+    /// reader so (the live path from the cell's stored payload, the bulk path
+    /// from its live-cell slot, the API's pool mirror from the node's copy of
+    /// the cell); the bulk reducers read a created cell's facts the same way.
+    ///
+    /// Only for a cell of a UDT pair ([`Self::is_udt_code_hash_bytes`]): for
+    /// such a cell the amount rule ([`Self::parse_amount`], on the live path
+    /// `token_helpers::parse_parsed_cell_udt_amount`, on the bulk path
+    /// `binary_facts::parse_binary_udt_amount`, in the pool mirror
+    /// `ResolvedCell::new`) records an amount exactly when the data is
+    /// [`Self::AMOUNT_BYTES`] long or longer. So:
+    ///
+    /// - a recorded amount is the amount (the data size is not asked: the
+    ///   amount is the rule's own reading of the data);
+    /// - none recorded and a data size of 0 to 15 bytes: the cell holds none
+    ///   (an owner-mode cell, for one). That is the cell's own state: `None`;
+    /// - none recorded and any other data size (one that holds an amount, or
+    ///   no size at all: a negative number): the indexer lost the amount, or
+    ///   the size. [`LostUdtAmount`], which the caller turns into an error
+    ///   naming its place (the block, the transaction, the cell). Skipped or
+    ///   read as zero, it is how the bulk sync of the re-sync set, which
+    ///   recorded no amount for an xUDT-compatible cell, wrote a wrong store
+    ///   to its end (2026-11-21: no token row, a transfer read as a mint, a
+    ///   Stable++ repay as a borrow).
+    ///
+    /// The test `what_the_amount_rule_records_is_never_read_as_lost` holds the
+    /// two rules together: whatever [`Self::parse_amount`] records of a
+    /// cell's data, read back beside that data's length, is that amount or
+    /// none, never lost.
+    #[inline]
+    pub fn recorded_amount(
+        udt_amount: Option<u128>,
+        data_size: i32,
+    ) -> Result<Option<u128>, LostUdtAmount> {
+        if let Some(amount) = udt_amount {
+            return Ok(Some(amount));
+        }
+        if usize::try_from(data_size).is_ok_and(|len| len < Self::AMOUNT_BYTES) {
+            return Ok(None);
+        }
+        Err(LostUdtAmount)
     }
 
     pub fn parse_udt_cells(tx: &TransactionView) -> Vec<ParsedUdtCell> {
@@ -600,6 +740,75 @@ mod tests {
             Some(amount)
         );
         assert_eq!(UdtParser::parse_amount(&data), Some(amount));
+    }
+
+    /// The one reading of a UDT cell's amount without its data, case by case:
+    /// what a reader is handed (the recorded amount, the data size) and what
+    /// it reads. A size that is no size (negative) is not "shorter than an
+    /// amount": nothing says such a cell holds none.
+    #[test]
+    fn a_udt_cells_amount_by_its_recorded_amount_and_data_size() {
+        // A recorded amount is the amount, whatever the size beside it.
+        for data_size in [0, 15, 16, 48, i32::MAX, -1, i32::MIN] {
+            for amount in [0, 7, u128::MAX] {
+                assert_eq!(
+                    UdtParser::recorded_amount(Some(amount), data_size),
+                    Ok(Some(amount)),
+                    "data size {data_size}"
+                );
+            }
+        }
+        // None recorded, data shorter than an amount: the cell holds none.
+        for data_size in 0..UdtParser::AMOUNT_BYTES as i32 {
+            assert_eq!(
+                UdtParser::recorded_amount(None, data_size),
+                Ok(None),
+                "data size {data_size}"
+            );
+        }
+        // None recorded and any other size: lost.
+        for data_size in [16, 17, 48, i32::MAX, -1, -16, i32::MIN] {
+            assert_eq!(
+                UdtParser::recorded_amount(None, data_size),
+                Err(LostUdtAmount),
+                "data size {data_size}"
+            );
+        }
+        // The refusal says why, and leaves where to its reader.
+        let why = LostUdtAmount.to_string();
+        for part in [
+            "no amount is recorded",
+            "(0 to 15 bytes)",
+            "the amount written when the cell was created is lost",
+        ] {
+            assert!(why.contains(part), "{why}");
+        }
+    }
+
+    /// Why the refusal is never a correct store's: whatever the amount rule
+    /// records of a UDT cell's data ([`UdtParser::parse_amount`], the one
+    /// reading of the data on the live path, the bulk path and in the pool
+    /// mirror), read back beside that data's length, is that amount or none.
+    /// Every length around the amount's, and the amount bytes themselves at
+    /// both ends of the range.
+    #[test]
+    fn what_the_amount_rule_records_is_never_read_as_lost() {
+        for fill in [0x00u8, 0x01, 0xFF] {
+            let data = [fill; UdtParser::AMOUNT_BYTES * 3 + 1];
+            for len in 0..=data.len() {
+                let recorded = UdtParser::parse_amount(&data[..len]);
+                assert_eq!(
+                    recorded.is_some(),
+                    len >= UdtParser::AMOUNT_BYTES,
+                    "{len} bytes"
+                );
+                assert_eq!(
+                    UdtParser::recorded_amount(recorded, i32::try_from(len).unwrap()),
+                    Ok(recorded),
+                    "{len} bytes of 0x{fill:02x}"
+                );
+            }
+        }
     }
 
     #[test]

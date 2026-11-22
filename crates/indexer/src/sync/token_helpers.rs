@@ -937,6 +937,13 @@ pub(crate) fn collect_token_max_supply_observations(
 /// standard a token row or a label states is no hint (resync fix round 2, B:
 /// a token row exists only for a UDT pair, so a hint could never change the
 /// answer).
+///
+/// What is recorded here is what every later reader of the cell has of its
+/// amount: a consumed cell is read without its data, by this amount and the
+/// cell's data length (`UdtParser::recorded_amount`), and a UDT cell of
+/// `UdtParser::AMOUNT_BYTES` or more with none recorded stops the sync as a
+/// lost amount. So this rule records an amount for every cell of a UDT pair
+/// whose data is that long, and a change to it is a change to that reading.
 pub(crate) fn parse_parsed_cell_udt_amount(
     cell: &crate::parser::cell::ParsedCell,
     tx_hash: &[u8],

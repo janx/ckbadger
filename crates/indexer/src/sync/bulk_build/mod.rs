@@ -5999,46 +5999,87 @@ fn activity_code_hash(
     })
 }
 
+/// The token-transfer rows' name in the error of a UDT cell whose amount is
+/// lost (`facts::lost_udt_cell_amount`).
+const TOKEN_TRANSFERS: &str = "bulk token transfers";
+
+/// A created cell that holds an amount of a token, for the transaction's
+/// transfer rows; `None` for any other cell. See
+/// [`parsed_udt_cell_from_input`].
 fn parsed_udt_cell_from_output(
     cell: &facts::CellFacts,
     interner: &interner::FrozenIdentityView,
     tx: &facts::ResolvedTxFacts<'_>,
 ) -> Result<Option<ParsedUdtCell>> {
+    let Some(standard) = cell.semantic_tag.udt_standard() else {
+        return Ok(None);
+    };
+    let location = facts::CellLocator::output(&cell.outpoint);
+    let Some(amount) =
+        UdtParser::recorded_amount(cell.udt_amount, cell.data_size).map_err(|lost| {
+            facts::lost_udt_cell_amount(TOKEN_TRANSFERS, lost, cell.data_size, tx, location)
+        })?
+    else {
+        return Ok(None);
+    };
     parsed_udt_cell_from_parts(
-        cell.semantic_tag,
+        standard,
+        amount,
         cell.type_script_hash_id,
         cell.type_code_hash_id,
         cell.type_hash_type,
         cell.type_args_id,
         cell.lock_script_hash_id,
-        cell.udt_amount,
         interner,
-        TransferCellLocator::new(facts::CellLocator::output(&cell.outpoint), tx),
+        TransferCellLocator::new(location, tx),
     )
+    .map(Some)
 }
 
+/// A consumed cell that holds an amount of a token, for the transaction's
+/// transfer rows; `None` for any other cell.
+///
+/// A cell is a token's by its tag (`CellSemanticTag::udt_standard`: sUDT,
+/// xUDT or xUDT-compatible), and its amount is read by the one rule
+/// (`UdtParser::recorded_amount`) from what its facts carry. A UDT-tagged
+/// cell whose data is shorter than an amount holds none (an owner-mode cell,
+/// for one): it moves no fungible amount and takes no part in transfers. A
+/// UDT-tagged cell whose amount is lost stops the build
+/// (`facts::lost_udt_cell_amount`).
 fn parsed_udt_cell_from_input(
     input: &facts::ResolvedInputFacts,
     interner: &interner::FrozenIdentityView,
     tx: &facts::ResolvedTxFacts<'_>,
 ) -> Result<Option<ParsedUdtCell>> {
+    let Some(standard) = input.semantic_tag.udt_standard() else {
+        return Ok(None);
+    };
+    let location = facts::CellLocator::input(&input.outpoint);
+    let Some(amount) =
+        UdtParser::recorded_amount(input.udt_amount, input.data_size).map_err(|lost| {
+            facts::lost_udt_cell_amount(TOKEN_TRANSFERS, lost, input.data_size, tx, location)
+        })?
+    else {
+        return Ok(None);
+    };
     parsed_udt_cell_from_parts(
-        input.semantic_tag,
+        standard,
+        amount,
         input.type_script_hash_id,
         input.type_code_hash_id,
         input.type_hash_type,
         input.type_args_id,
         input.lock_script_hash_id,
-        input.udt_amount,
         interner,
-        TransferCellLocator::new(facts::CellLocator::input(&input.outpoint), tx),
+        TransferCellLocator::new(location, tx),
     )
+    .map(Some)
 }
 
 /// Names a token-transfer cell in an error message: the cell, then its
 /// transaction (`<side> outpoint=0x…:… block=… tx=0x… tx_index=…`). Built for
-/// every UDT-candidate cell as a few copied words; formatted only when a
-/// [`parsed_udt_cell_from_parts`] arm fails.
+/// every cell of a token that holds an amount as a few copied words;
+/// formatted only when a [`parsed_udt_cell_from_parts`] arm fails.
 #[derive(Debug, Clone, Copy)]
 struct TransferCellLocator<'a> {
     cell: facts::CellLocator<'a>,
@@ -6071,22 +6112,20 @@ impl std::fmt::Display for TransferCellLocator<'_> {
     }
 }
 
+/// The transfer cell of a token cell of `standard` that holds `amount`, from
+/// its type script's parts.
 #[allow(clippy::too_many_arguments)]
 fn parsed_udt_cell_from_parts(
-    semantic_tag: facts::CellSemanticTag,
+    standard: UdtStandard,
+    amount: u128,
     type_script_hash_id: Option<crate::sync::types::InternId>,
     type_code_hash_id: Option<crate::sync::types::InternId>,
     type_hash_type: Option<i16>,
     type_args_id: Option<crate::sync::types::InternId>,
     lock_script_hash_id: crate::sync::types::InternId,
-    udt_amount: Option<u128>,
     interner: &interner::FrozenIdentityView,
     context: impl std::fmt::Display,
-) -> Result<Option<ParsedUdtCell>> {
-    let Some(standard) = udt_standard_for_semantic_tag(semantic_tag) else {
-        return Ok(None);
-    };
-
+) -> Result<ParsedUdtCell> {
     let type_script_hash_id = type_script_hash_id.ok_or_else(|| {
         anyhow!(
             "missing type_script_hash_id for bulk build token transfer cell: {}",
@@ -6111,14 +6150,7 @@ fn parsed_udt_cell_from_parts(
             context
         )
     })?;
-    // A UDT-tagged cell (sUDT, xUDT or xUDT-compatible: `udt_standard` above)
-    // can carry a non-amount payload (an owner-mode cell, data shorter than an
-    // amount): it moves no fungible amount, so it takes no part in transfers.
-    let Some(amount) = udt_amount else {
-        return Ok(None);
-    };
-
-    Ok(Some(ParsedUdtCell {
+    Ok(ParsedUdtCell {
         type_script_hash: interner.resolve_bytes(type_script_hash_id).to_vec(),
         type_code_hash: interner.resolve_bytes(type_code_hash_id).to_vec(),
         type_hash_type,
@@ -6126,11 +6158,7 @@ fn parsed_udt_cell_from_parts(
         lock_script_hash: interner.resolve_bytes(lock_script_hash_id).to_vec(),
         amount,
         standard,
-    }))
-}
-
-fn udt_standard_for_semantic_tag(semantic_tag: facts::CellSemanticTag) -> Option<UdtStandard> {
-    semantic_tag.udt_standard()
+    })
 }
 
 fn emit_final_snapshot_rows<F>(
@@ -9463,79 +9491,313 @@ mod tests {
         assert_eq!(resolved[2].resolved_inputs[0].capacity, 500_00000000);
     }
 
+    // The three tests below called `parsed_udt_cell_from_parts` with a tag and
+    // an optional amount. The tag and the amount are now read by its two
+    // callers (lane "amount fail fast"), so each test reads the same cell
+    // through them, consumed and created, and asserts what it asserted.
+
     #[test]
     fn test_xudt_owner_mode_cell_without_amount_returns_none() {
-        let interner = interner::IdentityInterner::default();
-        let script_hash_id = interner.intern_bytes(vec![0xaa; 32]);
-        let code_hash_id = interner.intern_bytes(vec![0xbb; 32]);
-        let args_id = interner.intern_bytes(vec![0xcc; 20]);
-        let lock_id = interner.intern_bytes(vec![0xdd; 32]);
-        let frozen = interner.snapshot_for_reads();
+        let cell = TransferCellOfTx::new();
+        let tx = TransferCellOfTx::tx();
 
-        // xUDT cell with no amount (owner-mode) should return Ok(None), not error
-        let result = parsed_udt_cell_from_parts(
-            CellSemanticTag::Xudt,
-            Some(script_hash_id),
-            Some(code_hash_id),
-            Some(1),
-            Some(args_id),
-            lock_id,
-            None, // no udt_amount — owner-mode cell
-            &frozen,
-            "test xudt owner-mode",
+        // xUDT cell with no amount (owner-mode: 8 bytes of data, too short for
+        // an amount) should return Ok(None), not error
+        let consumed = parsed_udt_cell_from_input(
+            &cell.consumed(CellSemanticTag::Xudt, None, 8),
+            &cell.frozen,
+            &tx,
         );
-        assert!(result.is_ok(), "should not error on xUDT without amount");
-        assert!(
-            result.unwrap().is_none(),
-            "should return None for owner-mode xUDT"
+        let created = parsed_udt_cell_from_output(
+            &cell.created(CellSemanticTag::Xudt, None, 8),
+            &cell.frozen,
+            &tx,
         );
+        for result in [consumed, created] {
+            assert!(result.is_ok(), "should not error on xUDT without amount");
+            assert!(
+                result.unwrap().is_none(),
+                "should return None for owner-mode xUDT"
+            );
+        }
     }
 
     #[test]
     fn test_xudt_cell_with_amount_returns_parsed_cell() {
-        let interner = interner::IdentityInterner::default();
-        let script_hash_id = interner.intern_bytes(vec![0xaa; 32]);
-        let code_hash_id = interner.intern_bytes(vec![0xbb; 32]);
-        let args_id = interner.intern_bytes(vec![0xcc; 20]);
-        let lock_id = interner.intern_bytes(vec![0xdd; 32]);
-        let frozen = interner.snapshot_for_reads();
+        let cell = TransferCellOfTx::new();
+        let tx = TransferCellOfTx::tx();
 
-        let result = parsed_udt_cell_from_parts(
-            CellSemanticTag::Xudt,
-            Some(script_hash_id),
-            Some(code_hash_id),
-            Some(1),
-            Some(args_id),
-            lock_id,
-            Some(1000),
-            &frozen,
-            "test xudt with amount",
+        let consumed = parsed_udt_cell_from_input(
+            &cell.consumed(CellSemanticTag::Xudt, Some(1000), 16),
+            &cell.frozen,
+            &tx,
         );
-        let cell = result
-            .unwrap()
-            .expect("should return Some for xUDT with amount");
-        assert_eq!(cell.amount, 1000);
-        assert!(matches!(cell.standard, UdtStandard::Xudt));
+        let created = parsed_udt_cell_from_output(
+            &cell.created(CellSemanticTag::Xudt, Some(1000), 16),
+            &cell.frozen,
+            &tx,
+        );
+        for result in [consumed, created] {
+            let cell = result
+                .unwrap()
+                .expect("should return Some for xUDT with amount");
+            assert_eq!(cell.amount, 1000);
+            assert!(matches!(cell.standard, UdtStandard::Xudt));
+        }
     }
 
     #[test]
     fn test_plain_cell_skipped_for_udt_processing() {
-        let interner = interner::IdentityInterner::default();
-        let lock_id = interner.intern_bytes(vec![0xdd; 32]);
-        let frozen = interner.snapshot_for_reads();
+        let cell = TransferCellOfTx::new();
+        let tx = TransferCellOfTx::tx();
 
-        let result = parsed_udt_cell_from_parts(
-            CellSemanticTag::Plain,
-            None,
-            None,
-            None,
-            None,
-            lock_id,
-            None,
-            &frozen,
-            "test plain cell",
-        );
-        assert!(result.unwrap().is_none());
+        let mut consumed = cell.consumed(CellSemanticTag::Plain, None, 0);
+        consumed.type_script_hash_id = None;
+        consumed.type_code_hash_id = None;
+        consumed.type_hash_type = None;
+        consumed.type_args_id = None;
+        let mut created = cell.created(CellSemanticTag::Plain, None, 0);
+        created.type_script_hash_id = None;
+        created.type_code_hash_id = None;
+        created.type_hash_type = None;
+        created.type_args_id = None;
+
+        assert!(parsed_udt_cell_from_input(&consumed, &cell.frozen, &tx)
+            .unwrap()
+            .is_none());
+        assert!(parsed_udt_cell_from_output(&created, &cell.frozen, &tx)
+            .unwrap()
+            .is_none());
+    }
+
+    /// A UDT-tagged cell of a transaction at block 123,456, index 9, as the
+    /// token-transfer rows read it: created (output 7 of 0xab…) or consumed
+    /// (the out point 0xef…:3), with what the facts builder recorded of its
+    /// amount and its data length.
+    struct TransferCellOfTx {
+        frozen: interner::FrozenIdentityView,
+        script_hash_id: InternId,
+        code_hash_id: InternId,
+        args_id: InternId,
+        lock_id: InternId,
+    }
+
+    impl TransferCellOfTx {
+        fn new() -> Self {
+            let interner = interner::IdentityInterner::default();
+            let script_hash_id = interner.intern_bytes(vec![0xaa; 32]);
+            let code_hash_id = interner.intern_bytes(vec![0xbb; 32]);
+            let args_id = interner.intern_bytes(vec![0xcc; 20]);
+            let lock_id = interner.intern_bytes(vec![0xdd; 32]);
+            Self {
+                frozen: interner.snapshot_for_reads(),
+                script_hash_id,
+                code_hash_id,
+                args_id,
+                lock_id,
+            }
+        }
+
+        fn created(
+            &self,
+            tag: CellSemanticTag,
+            udt_amount: Option<u128>,
+            data_size: i32,
+        ) -> CellFacts {
+            CellFacts {
+                outpoint: OutPointKey::new([0xab; 32], 7),
+                created_at_block: 123_456,
+                created_by_block_dao_ar: 0,
+                capacity: 142_00000000,
+                lock_script_hash_id: self.lock_id,
+                lock_code_hash_id: self.lock_id,
+                lock_hash_type: 1,
+                lock_args_id: self.args_id,
+                type_script_hash_id: Some(self.script_hash_id),
+                type_code_hash_id: Some(self.code_hash_id),
+                type_hash_type: Some(1),
+                type_args_id: Some(self.args_id),
+                occupied_capacity: 142_00000000,
+                data_size,
+                data: Vec::new(),
+                data_hash: None,
+                udt_amount,
+                semantic_tag: tag,
+                dao_state: None,
+                protocol_facts: None,
+            }
+        }
+
+        fn consumed(
+            &self,
+            tag: CellSemanticTag,
+            udt_amount: Option<u128>,
+            data_size: i32,
+        ) -> ResolvedInputFacts {
+            ResolvedInputFacts {
+                outpoint: OutPointKey::new([0xef; 32], 3),
+                created_at_block: 100,
+                created_by_block_dao_ar: 0,
+                capacity: 142_00000000,
+                occupied_capacity: 142_00000000,
+                udt_amount,
+                lock_script_hash_id: self.lock_id,
+                lock_code_hash_id: self.lock_id,
+                lock_hash_type: 1,
+                lock_args_id: self.args_id,
+                type_script_hash_id: Some(self.script_hash_id),
+                type_code_hash_id: Some(self.code_hash_id),
+                type_hash_type: Some(1),
+                type_args_id: Some(self.args_id),
+                data_size,
+                data_hash: None,
+                semantic_tag: tag,
+                dao_state: None,
+                dao_compensation_ars: None,
+                protocol_facts: None,
+            }
+        }
+
+        fn tx() -> ResolvedTxFacts<'static> {
+            ResolvedTxFacts {
+                tx_hash: [0xcd; 32],
+                block_number: 123_456,
+                block_hash: [0x01; 32],
+                timestamp_ms: 1_700_000_000_000,
+                chain_time_ms: 1_700_000_000_000,
+                block_dao_ar: 0,
+                tx_index: 9,
+                dotbit_action: None,
+                resolved_inputs: Vec::new(),
+                cells: Vec::new().into(),
+            }
+        }
+    }
+
+    const UDT_TAGS: [CellSemanticTag; 3] = [
+        CellSemanticTag::Sudt,
+        CellSemanticTag::Xudt,
+        CellSemanticTag::XudtCompatible,
+    ];
+
+    /// The token-transfer rows (`CF_TOKEN_TRANSFERS`) read a UDT cell's amount
+    /// from what was recorded when the cell was created. A UDT-tagged cell
+    /// with no amount and data that holds one (16 bytes, or 48: an amount and
+    /// extension data) is the indexer's own lost amount, and the bulk build
+    /// stops at it, naming the cell: consumed, its live-cell slot carries no
+    /// amount; created, this batch's own facts builder read none from data
+    /// that holds one (layout 9's builder, for every xUDT-compatible cell).
+    /// Both were skipped in silence: no transfer row, or a transfer read as a
+    /// mint.
+    #[test]
+    fn a_bulk_token_transfer_stops_at_a_udt_cell_whose_amount_is_lost() {
+        let cell = TransferCellOfTx::new();
+        let tx = TransferCellOfTx::tx();
+        for tag in UDT_TAGS {
+            for data_size in [16, 48] {
+                let sides = [
+                    (
+                        parsed_udt_cell_from_input(
+                            &cell.consumed(tag, None, data_size),
+                            &cell.frozen,
+                            &tx,
+                        ),
+                        format!("input outpoint=0x{}:3", "ef".repeat(32)),
+                    ),
+                    (
+                        parsed_udt_cell_from_output(
+                            &cell.created(tag, None, data_size),
+                            &cell.frozen,
+                            &tx,
+                        ),
+                        format!("output outpoint=0x{}:7", "ab".repeat(32)),
+                    ),
+                ];
+                for (read, side) in sides {
+                    let error = match read {
+                        Ok(read) => panic!(
+                            "a {tag:?} cell with a lost amount was skipped ({side}, {data_size} \
+                             bytes): {read:?}"
+                        ),
+                        Err(error) => format!("{error:#}"),
+                    };
+                    for part in [
+                        "bulk token transfers",
+                        "the amount written when the cell was created is lost",
+                        "block=123456",
+                        &format!("tx=0x{}", "cd".repeat(32)),
+                        "tx_index=9",
+                        side.as_str(),
+                        &format!("data_size={data_size}"),
+                    ] {
+                        assert!(error.contains(part), "the error names {part}: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A UDT-tagged cell whose data is shorter than an amount holds none (an
+    /// owner-mode cell, for one): created or consumed, it takes no part in a
+    /// transfer, and nothing is logged of it. A recorded amount is the amount.
+    #[test]
+    fn a_bulk_token_transfer_reads_a_udt_cell_by_the_one_rule() {
+        use crate::label_import::test_log_capture::capture_warnings;
+
+        let cell = TransferCellOfTx::new();
+        let tx = TransferCellOfTx::tx();
+        for tag in UDT_TAGS {
+            for short in [0, 8, 15] {
+                let (read, logs) = capture_warnings(|| {
+                    (
+                        parsed_udt_cell_from_input(
+                            &cell.consumed(tag, None, short),
+                            &cell.frozen,
+                            &tx,
+                        ),
+                        parsed_udt_cell_from_output(
+                            &cell.created(tag, None, short),
+                            &cell.frozen,
+                            &tx,
+                        ),
+                    )
+                });
+                assert!(
+                    read.0.expect("a cell that holds no amount").is_none(),
+                    "{tag:?}, {short} bytes, consumed"
+                );
+                assert!(
+                    read.1.expect("a cell that holds no amount").is_none(),
+                    "{tag:?}, {short} bytes, created"
+                );
+                assert_eq!(logs, "", "{tag:?}, {short} bytes");
+            }
+            for data_size in [16, 48] {
+                let consumed = parsed_udt_cell_from_input(
+                    &cell.consumed(tag, Some(1000), data_size),
+                    &cell.frozen,
+                    &tx,
+                )
+                .unwrap()
+                .expect("a cell with its amount");
+                let created = parsed_udt_cell_from_output(
+                    &cell.created(tag, Some(1000), data_size),
+                    &cell.frozen,
+                    &tx,
+                )
+                .unwrap()
+                .expect("a cell with its amount");
+                for read in [consumed, created] {
+                    assert_eq!(read.amount, 1000, "{tag:?}, {data_size} bytes");
+                    assert_eq!(
+                        Some(read.standard),
+                        tag.udt_standard(),
+                        "{tag:?}, {data_size} bytes"
+                    );
+                    assert_eq!(read.type_script_hash, vec![0xaa; 32]);
+                }
+            }
+        }
     }
 
     /// The UDT transfer-cell helpers build a cell from facts whose type script

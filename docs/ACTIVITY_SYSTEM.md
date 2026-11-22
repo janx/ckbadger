@@ -418,7 +418,7 @@ The builder uses an `OwnerAccum` accumulator struct per lock_hash:
 
 - Matches code_hash against `CodeHashes` type_scripts lookup
 - DAO: records deposit/withdraw flags for protocol detector consumption
-- UDT: parse amount from `udt_amount` field (pre-fetched) or cell data via `UdtParser::parse_amount()`
+- UDT: the consumed cell's amount by `consumed_udt_amount()` (see "UDT Amount Parsing" below)
 - Spore: extract type args as the object ID
 - DotBit: resolve the canonical 20-byte AccountCell ID
 - BitCell: use the pre-parsed 32-byte identity ID retained with bulk/live-cell facts; legacy cells derive it from the full CKB-personalized account-name hash, while current cells use non-zero 32-byte type args
@@ -486,9 +486,31 @@ a Transfer.
 
 ### UDT Amount Parsing
 
-For inputs, the builder consumes `InputCellView.udt_amount`, pre-computed while resolving the input
-cell from the append-only store. For outputs, amounts are parsed directly from `ParsedCell.data`
-via `UdtParser::parse_amount()` (first 16 bytes as little-endian u128).
+For outputs, amounts are parsed directly from the cell's data via `UdtParser::parse_amount()`
+(first 16 bytes as little-endian u128; shorter data holds none).
+
+An input reaches the builder without its data. It brings the amount recorded when the cell was
+created (`InputCellView.udt_amount`: the live path reads it from the cell's payload in the
+append-only store, the bulk path from the live-cell slot, the pool mirror from the node's copy of
+the cell) and the cell's data length (`InputCellView.data_size`). The two are read together by one
+function, `consumed_udt_amount()` (the rule itself is `UdtParser::recorded_amount()`):
+
+- a recorded amount is the amount;
+- none recorded and data of 0 to 15 bytes: the cell holds none (an owner-mode cell, for one) and
+  moves nothing of its owner's token position;
+- none recorded and any other data size: the indexer lost the amount. It is an error naming the
+  block, the transaction, the input, its out point and the data size, of one type on every path
+  (`LostUdtAmountAt`), and it is never skipped or read as zero. What it means is each path's:
+  - the bulk sync read the amount from its own in-memory facts, so the loss is the running
+    build's: the run ends with the error;
+  - the live path read it from the cell's stored payload, so the store was written by another
+    rule (an older build past its layout stamp, a UDT pair set that grew without a new store
+    layout) or is corrupted, and no retry or restart repairs it. The live batch commits nothing
+    and is not retried; the error is rebuild-required (`lost_stored_udt_amount`), the indexer
+    exits 78 and the supervisor does not start it again. The live token writer runs before the
+    builder and refuses the same cell first when its token has a row: it stops the same way and
+    names the same place (its caller, the UDT stage, adds the transaction that spends the cell);
+  - the pool mirror records the pending transaction as failed, with the error's words.
 
 ---
 
