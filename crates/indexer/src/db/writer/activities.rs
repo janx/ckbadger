@@ -549,6 +549,186 @@ pub fn build_tx_actions_with_production_detectors_with_io(
     build_tx_actions_for_block_with_io(txs, &production_detectors(is_mainnet))
 }
 
+/// A party's tokens in one transaction: for each token (by type script
+/// hash) what the party's consumed cells held of it and what its created
+/// cells hold, and the order in which each side's cells first show a token.
+///
+/// It gives the STORED order of the party's token deltas, the chain's, stated
+/// as its object and identity deltas are (`emit_object_item_deltas`,
+/// `emit_identity_item_deltas`): the tokens that ARRIVED (more created than
+/// consumed) first, in the order each first appears among the party's
+/// created cells; then the tokens that DEPARTED, in the order each first
+/// appears among its consumed cells. A token whose two sides are equal is no
+/// delta. An arrived token has an amount above zero on the created side, so
+/// a created cell shows it, and a departed one a consumed cell: every delta
+/// has its place by its own side, and none by a hash.
+///
+/// It was a `HashMap` iterated as it lay, and each map of a process lies in
+/// its own order: one transaction built twice stored a party's tokens in two
+/// orders, so two syncs of one chain wrote different rows, and the bulk sync
+/// and the live path agreed on such a row by chance.
+///
+/// What it costs, on the hot path of both syncs (every party of every
+/// transaction): no allocation for a party with no token, as the empty map;
+/// for a party's first token one allocation (the `Vec`), as the map's one.
+/// A cell finds its token by comparing type script hashes through the `Vec`
+/// (one or two comparisons of 32 bytes for a typical party) where the map
+/// hashed the 32 bytes and probed. Each side's order is a list threaded
+/// through the entries (the place of the next token the side showed), so
+/// reading the deltas out walks two lists and sorts nothing. A party with
+/// [`Self::INDEXED_FROM`] tokens or more in one transaction finds a token by
+/// a hash index, built at that size: its cost per cell is the map's again,
+/// and a transaction full of one party's distinct tokens stays linear.
+pub(crate) struct UdtDeltas<'a> {
+    tokens: Vec<UdtDelta<'a>>,
+    /// Per side ([`Side`]): the first and the last token the side's cells
+    /// showed, as places in `tokens`; [`NO_TOKEN`] while it showed none.
+    first: [u32; 2],
+    last: [u32; 2],
+    /// From [`Self::INDEXED_FROM`] tokens on: each token's place in `tokens`.
+    index: Option<HashMap<&'a [u8], u32>>,
+}
+
+struct UdtDelta<'a> {
+    type_script_hash: &'a [u8],
+    /// Per side: the sum of the amounts of the party's cells of this token.
+    amounts: [u128; 2],
+    /// Per side: whether a cell of that side has shown this token, and the
+    /// token the side showed for the first time after this one.
+    shown: [bool; 2],
+    next: [u32; 2],
+}
+
+/// No place in [`UdtDeltas`]'s `tokens`: the end of a side's list.
+const NO_TOKEN: u32 = u32::MAX;
+
+/// The two sides of a party's cells in a transaction.
+#[derive(Clone, Copy)]
+enum Side {
+    Consumed = 0,
+    Created = 1,
+}
+
+impl Default for UdtDeltas<'_> {
+    fn default() -> Self {
+        Self {
+            tokens: Vec::new(),
+            first: [NO_TOKEN; 2],
+            last: [NO_TOKEN; 2],
+            index: None,
+        }
+    }
+}
+
+impl<'a> UdtDeltas<'a> {
+    /// The number of a party's tokens in one transaction from which a token
+    /// is found by a hash index instead of by looking through them.
+    const INDEXED_FROM: usize = 16;
+
+    /// The token's place in `tokens`, made if this is its first cell.
+    fn place(&mut self, type_script_hash: &'a [u8]) -> usize {
+        let found = match &self.index {
+            Some(index) => index.get(type_script_hash).map(|place| *place as usize),
+            None => self
+                .tokens
+                .iter()
+                .position(|token| token.type_script_hash == type_script_hash),
+        };
+        if let Some(place) = found {
+            return place;
+        }
+        let place = self.tokens.len();
+        self.tokens.push(UdtDelta {
+            type_script_hash,
+            amounts: [0; 2],
+            shown: [false; 2],
+            next: [NO_TOKEN; 2],
+        });
+        if let Some(index) = &mut self.index {
+            index.insert(type_script_hash, place as u32);
+        } else if self.tokens.len() == Self::INDEXED_FROM {
+            self.index = Some(
+                self.tokens
+                    .iter()
+                    .enumerate()
+                    .map(|(place, token)| (token.type_script_hash, place as u32))
+                    .collect(),
+            );
+        }
+        place
+    }
+
+    /// One more cell of the token on `side`, holding `amount`; `None` when
+    /// the side's sum of the token overflows.
+    fn add(&mut self, side: Side, type_script_hash: &'a [u8], amount: u128) -> Option<()> {
+        let place = self.place(type_script_hash);
+        let side = side as usize;
+        if !self.tokens[place].shown[side] {
+            self.tokens[place].shown[side] = true;
+            match self.last[side] {
+                NO_TOKEN => self.first[side] = place as u32,
+                last => self.tokens[last as usize].next[side] = place as u32,
+            }
+            self.last[side] = place as u32;
+        }
+        let sum = &mut self.tokens[place].amounts[side];
+        *sum = sum.checked_add(amount)?;
+        Some(())
+    }
+
+    /// A consumed cell of the party holding `amount` of the token.
+    fn consumed(&mut self, type_script_hash: &'a [u8], amount: u128) -> Option<()> {
+        self.add(Side::Consumed, type_script_hash, amount)
+    }
+
+    /// A created cell of the party holding `amount` of the token.
+    fn created(&mut self, type_script_hash: &'a [u8], amount: u128) -> Option<()> {
+        self.add(Side::Created, type_script_hash, amount)
+    }
+
+    /// The tokens `side`'s cells showed, in the order of each one's first
+    /// cell on that side.
+    fn shown_by(&self, side: Side) -> impl Iterator<Item = &UdtDelta<'a>> + '_ {
+        let side = side as usize;
+        let mut next = self.first[side];
+        std::iter::from_fn(move || {
+            // `NO_TOKEN` is no place in `tokens`: the list ends
+            let token = self.tokens.get(next as usize)?;
+            next = token.next[side];
+            Some(token)
+        })
+    }
+
+    /// The party's token deltas, pushed in their stored order: the arrived
+    /// as its created cells first show them, then the departed as its
+    /// consumed cells do (net differences in `u128`, no intermediate
+    /// overflow).
+    fn push_item_deltas(&self, item_deltas: &mut Vec<ItemDelta>) {
+        for token in self.shown_by(Side::Created) {
+            let [consumed, created] = token.amounts;
+            if created > consumed {
+                item_deltas.push(ItemDelta {
+                    item_id: token.type_script_hash.to_vec(),
+                    kind: ItemKind::Token,
+                    magnitude: created - consumed,
+                    negative: false,
+                });
+            }
+        }
+        for token in self.shown_by(Side::Consumed) {
+            let [consumed, created] = token.amounts;
+            if consumed > created {
+                item_deltas.push(ItemDelta {
+                    item_id: token.type_script_hash.to_vec(),
+                    kind: ItemKind::Token,
+                    magnitude: consumed - created,
+                    negative: true,
+                });
+            }
+        }
+    }
+}
+
 /// Accumulator for per-owner position within one transaction.
 ///
 /// Public because it appears in [`ProtocolDetector::detect`]; its fields stay
@@ -567,9 +747,11 @@ pub struct OwnerAccum<'a> {
     pub(crate) has_output: bool,
     pub(crate) input_used: i64,
     pub(crate) output_used: i64,
-    /// UDT: type_script_hash -> (input_amount, output_amount). u128 amounts (per the
-    /// sUDT/xUDT standard); the signed net delta is derived at emit time.
-    pub(crate) udt_deltas: HashMap<&'a [u8], (u128, u128)>,
+    /// UDT: per token what this owner's consumed cells held and what its
+    /// created cells hold (u128 amounts, per the sUDT/xUDT standard), in the
+    /// order its cells show them; the signed net deltas are derived, in their
+    /// stored order, at emit time ([`UdtDeltas`]).
+    pub(crate) udt_deltas: UdtDeltas<'a>,
     /// DAO deposits (output cells with DAO type and data == 0x00..00)
     pub(crate) dao_deposits: Vec<i64>,
     /// DAO withdraw requests (output cells with DAO type and non-zero deposit block)
@@ -854,23 +1036,10 @@ fn build_tx_actions<'a>(
         // Build item deltas
         let mut item_deltas: Vec<ItemDelta> = Vec::new();
 
-        // UDT changes → ItemDelta (token). Net-difference (u128, no intermediate overflow).
-        for (type_script_hash, (input_amt, output_amt)) in &accum.udt_deltas {
-            if output_amt == input_amt {
-                continue;
-            }
-            let (magnitude, negative) = if output_amt >= input_amt {
-                (output_amt - input_amt, false)
-            } else {
-                (input_amt - output_amt, true)
-            };
-            item_deltas.push(ItemDelta {
-                item_id: type_script_hash.to_vec(),
-                kind: ItemKind::Token,
-                magnitude,
-                negative,
-            });
-        }
+        // UDT changes → ItemDelta (token), in the chain's order: the arrived
+        // as this owner's created cells show them, then the departed as its
+        // consumed cells do ([`UdtDeltas`]).
+        accum.udt_deltas.push_item_deltas(&mut item_deltas);
 
         // Spore/DOB changes → ItemDelta (object, +1/-1)
         emit_object_item_deltas(&accum.spore_inputs, &accum.spore_outputs, &mut item_deltas);
@@ -1296,8 +1465,7 @@ fn classify_input<'a>(
             // (`every_pair_the_builder_reads_as_a_udt_is_a_udt_pair_of_the_amount_rule`).
             let amount = consumed_udt_amount(tx, input_index, input)?;
             if let (Some(tsh), Some(amount)) = (type_script_hash, amount) {
-                let entry = accum.udt_deltas.entry(tsh).or_insert((0, 0));
-                entry.0 = entry.0.checked_add(amount).ok_or_else(|| {
+                accum.udt_deltas.consumed(tsh, amount).ok_or_else(|| {
                     anyhow::anyhow!("udt input delta overflow: type_hash=0x{}", hex::encode(tsh))
                 })?;
             }
@@ -1405,8 +1573,7 @@ fn classify_output<'a>(
         Some(AssetKind::Udt) => {
             if let Some(tsh) = type_script_hash {
                 if let Some(amount) = UdtParser::parse_amount(cell_data) {
-                    let entry = accum.udt_deltas.entry(tsh).or_insert((0, 0));
-                    entry.1 = entry.1.checked_add(amount).ok_or_else(|| {
+                    accum.udt_deltas.created(tsh, amount).ok_or_else(|| {
                         anyhow::anyhow!(
                             "udt output delta overflow: type_hash=0x{}",
                             hex::encode(tsh)
