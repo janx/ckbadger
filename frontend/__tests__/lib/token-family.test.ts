@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { isTokenFamily, TOKEN_FAMILY_CATEGORY } from '@/lib/token-family';
 
-// Lane "compatible token pages" (round 2, ruling 2): a script family is a token family exactly
-// when the category the API serves for it is `udt`, the registry's own word. The API's token rule
-// is built from the same category, so a family's cells are token cells exactly when this is true.
-// No family's name is asked: the registry holds one token deployment per token family and more are
-// registered at any time.
+// Lane "compatible token pages" (round 2, ruling 2): a script family is labelled a token family
+// exactly when the category the API serves for it is `udt`. That is the label label import wrote:
+// the bundled registry's, which labels its six token families so (and for those the label agrees
+// with the API's token rule, built from the bundled registry alone), or the operator's overlay's,
+// which the function follows as written. No family's name is asked: the registry holds one token
+// deployment per token family and more are registered at any time.
 describe('isTokenFamily', () => {
   it('reads the registry’s word for a token family', () => {
     expect(TOKEN_FAMILY_CATEGORY).toBe('udt');

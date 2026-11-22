@@ -3358,9 +3358,12 @@ interface ScriptFamilyDetailApi {
   name: string;
   description: string | null;
   /**
-   * The family's registry category as the store holds it (always sent, `null` for a family that
-   * has none): `udt` for a token family (sUDT, xUDT and every xUDT-compatible deployment alike),
-   * `lock`, `dao`, `spore`, … What a family is, is read from this, never from a deployment's name.
+   * The family's category as the store holds it (always sent, `null` for a family that has none):
+   * the label label import wrote, from the bundled registry with the operator's overlay over it.
+   * The bundled registry labels its token families `udt` (`simple-udt`, `xudt`, `stable-asset`,
+   * `ccbtc-asset`, `wckb-asset`, `usdi-asset`); other families are `lock`, `dao`, `spore`, … or
+   * have none. A page reads a family's label from this, never from a deployment's name
+   * (lib/token-family.ts says what the label does and does not tell).
    */
   category: string | null;
   scriptKind: string | null;

@@ -476,9 +476,10 @@ pub struct ScriptFamilyDetailResponse {
     pub family_id: String,
     pub name: String,
     pub description: Option<String>,
-    /// The family's registry category as the store holds it (label import
-    /// writes it from the registry entry: `udt` for a token family, sUDT,
-    /// xUDT and every xUDT-compatible deployment alike; `lock`, `dao`, …);
+    /// The family's category as the store holds it: the label label import
+    /// wrote, from the bundled registry with the operator's overlay over it
+    /// (the bundled registry labels its token families `udt`: sUDT, xUDT and
+    /// the xUDT-compatible deployments it lists; others `lock`, `dao`, …).
     /// `None` for a family that has none. Always sent, `null` included.
     pub category: Option<String>,
     pub script_kind: Option<String>,

@@ -1,8 +1,9 @@
 import { SCRIPT_ACTIVITY_FAMILIES, scriptActivityLink } from '@/lib/script-activity-link';
 
 /**
- * The category the registry gives each family named in this file (`docs/metadata/scripts/*.toml`
- * on 2026-11-22), which the API serves on the family's detail; null where it gives none.
+ * The category the bundled registry gives each family named in this file
+ * (`docs/metadata/scripts/*.toml` on 2026-11-22), null where it gives none: what the API serves on
+ * the family's detail from a store no operator's overlay has relabelled.
  */
 const REGISTRY_CATEGORY: Record<string, string | null> = {
   'nervos-dao': 'dao',

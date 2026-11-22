@@ -11,7 +11,8 @@ type ClassFilter = Exclude<GlobalActivityFilter, 'all' | 'ckb' | 'script'>;
  * link: the script page then shows its cells list only.
  *
  * Each entry is one family. The token class is not a list: a token standard has a deployment of
- * its own per token family, so a token family is read from its category (`scriptActivityLink`).
+ * its own per token family, so a token family is read from its category label
+ * (`scriptActivityLink`; lib/token-family.ts says what that label tells).
  */
 export const SCRIPT_ACTIVITY_FAMILIES: ReadonlyArray<readonly [string, ClassFilter]> = [
   ['nervos-dao', 'dao'],

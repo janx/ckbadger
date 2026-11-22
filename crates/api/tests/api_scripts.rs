@@ -3159,11 +3159,12 @@ async fn test_get_script_includes_direct_version_hash_reference_without_mapping(
 }
 
 /// Lane "compatible token pages", round 2 (ruling 1): the family detail
-/// serves the family's category as the store holds it. It is the registry's
-/// own word (`udt` for a token family: sUDT, xUDT and every xUDT-compatible
-/// deployment alike), so a page reads what a family is from it and names no
-/// deployment. Another family answers its own, and one without a category an
-/// explicit `null`: no default, no mapping, never an omitted field.
+/// serves the family's category as the store holds it, the label label
+/// import wrote (the bundled registry's, `udt` for its token families, or
+/// the operator's overlay's), so a page reads a family's label from it and
+/// names no deployment. Another family answers its own, and one without a
+/// category an explicit `null`: no default, no mapping, never an omitted
+/// field.
 #[tokio::test]
 async fn script_family_detail_serves_the_stored_category() {
     let store = test_store();

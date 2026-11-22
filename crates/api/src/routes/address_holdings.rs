@@ -249,8 +249,9 @@ struct Cell {
     /// totals. Not the class vocabulary of `type_cell_type`.
     class: Class,
     /// The cell's protocol identity by its type script, from
-    /// [`transaction_structure::cell_type`]: `plain`, `sudt`, `xudt`, a
-    /// registry slug (`nervos-dao`, `spore`, `bit-account`, …) or `typed` —
+    /// [`transaction_structure::cell_type`]: `plain`, `sudt`, `xudt`,
+    /// `xudt_compatible`, a registry slug (`nervos-dao`, `spore`,
+    /// `bit-account`, …) or `typed` —
     /// the `typeCellType` the cell detail and the `cellType` the transaction
     /// detail serve for this cell. Always present.
     type_cell_type: String,
