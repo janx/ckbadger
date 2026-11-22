@@ -1196,6 +1196,42 @@ fn dedup_protocol_actions(actions: &mut Vec<ProtocolAction>) {
     });
 }
 
+/// The amount a consumed UDT cell held, as the activity builder and its
+/// detectors read it; `None` for a cell that held none. Only for an input
+/// whose type pair is a UDT pair (`UdtParser::is_udt_code_hash_bytes`).
+///
+/// A consumed cell reaches the builder without its data on both sync paths.
+/// What it brings is the amount recorded when it was created (`udt_amount`)
+/// and its data length (`data_size`); the API's pool mirror, the third caller
+/// of the builder, hands over the same two, read by the same rule from the
+/// node's copy of the cell. The reading is the one rule's
+/// ([`UdtParser::recorded_amount`]); its refusal, an amount the indexer lost,
+/// is an error here that names the cell. A sync path stops its block there
+/// (the bulk sync ends; the live batch is rolled back whole and the indexer
+/// exits, to stop at the same block when it is started again); the pool
+/// mirror records the pending transaction as failed.
+#[inline]
+pub(crate) fn consumed_udt_amount(
+    tx: &TxView<'_>,
+    input_index: usize,
+    input: &InputCellView<'_>,
+) -> Result<Option<u128>> {
+    UdtParser::recorded_amount(input.udt_amount, input.data_size).map_err(|lost| {
+        anyhow!(
+            "activity builder: consumed UDT cell: {lost}: \
+             block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
+             data_size={}",
+            tx.block_number,
+            hex::encode(tx.tx_hash),
+            tx.tx_index,
+            input_index,
+            hex::encode(input.previous_tx_hash),
+            input.previous_output_index,
+            input.data_size
+        )
+    })
+}
+
 fn classify_input<'a>(
     accum: &mut OwnerAccum<'a>,
     type_code_hash: &'a [u8],
