@@ -252,6 +252,37 @@ impl std::fmt::Display for CellLocator<'_> {
     }
 }
 
+/// A bulk reducer's error for a UDT-tagged cell whose amount is lost
+/// (`UdtParser::recorded_amount`'s refusal): who read it (`reader`), the
+/// block, the transaction, the cell and its data size. It ends the bulk sync.
+///
+/// Why it is the build's own lost amount and never a correct chain's cell:
+/// the facts builder sets a cell's tag and its amount together, from its type
+/// pair and its data (`binary_facts`: the tag is the pair rule's standard,
+/// the amount is `UdtParser::parse_amount` of the data for a tag with a
+/// standard), so a cell with a UDT tag (`CellSemanticTag::udt_standard`) has
+/// an amount exactly when its data is long enough to hold one. Of a consumed
+/// cell, the live-cell slot lost it. Of a created cell, this batch's facts
+/// builder read none from data that holds one: what layout 9's builder did
+/// for every xUDT-compatible cell (the tag fell in its amount parser's `_`
+/// arm), and every reader skipped the cell in silence to the end of the sync.
+#[cold]
+pub(crate) fn lost_udt_cell_amount(
+    reader: &str,
+    lost: crate::parser::udt::LostUdtAmount,
+    data_size: i32,
+    tx: &ResolvedTxFacts<'_>,
+    location: CellLocator<'_>,
+) -> anyhow::Error {
+    anyhow!(
+        "{reader}: UDT cell: {lost}: block={}, tx=0x{}, tx_index={}, {location}, \
+         data_size={data_size}",
+        tx.block_number,
+        hex::encode(tx.tx_hash),
+        tx.tx_index
+    )
+}
+
 /// Declares [`CellSemanticTag`] and, for the tests, [`CellSemanticTag::ALL`]
 /// from ONE list of tags (lane "compatible amount", round 2): a tag cannot be
 /// declared without being in the list every per-tag test walks. A
