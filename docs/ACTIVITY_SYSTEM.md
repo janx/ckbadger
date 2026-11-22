@@ -515,7 +515,10 @@ function, `consumed_udt_amount()` (the rule itself is `UdtParser::recorded_amoun
     amount in memory. The token writer also refuses a consumed cell that carries an amount, zero
     included, and whose token has no row, or the row of another standard than the cell's pair: a
     token has its row from its first cell that carries an amount on both sync paths, so the row is
-    lost, and the stop is the same (`LostTokenRowAt`);
+    lost, and the stop is the same (`LostTokenRowAt`). Where the process still holds such a cell's
+    amount in memory the writer's reader is not asked; the writer itself then meets the same fact,
+    a token that moves in a batch which neither finds its row nor creates a cell of it that carries
+    an amount, and refuses the same way, naming the token and the transaction that moves it;
   - the pool mirror records the pending transaction as failed, with the error's words.
 
 ---

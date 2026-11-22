@@ -860,7 +860,10 @@ fn lost_amount_with_its_consumer(
     // (`LostTokenRowAt`), is placed the same way.
     let error = match error.downcast::<crate::db::writer::udt::LostTokenRowAt>() {
         Ok(lost) => {
-            let (tx_hash, output_index) = lost.out_point();
+            let Some((tx_hash, output_index)) = lost.out_point() else {
+                // placed already, by the token and the transaction that moves it
+                return anyhow::Error::new(lost);
+            };
             return match consumer_of(tx_hash, output_index) {
                 Some(consumer) => anyhow::Error::new(lost.with_place_before(&consumer)),
                 None => anyhow::Error::new(lost).context(NO_CONSUMER),
@@ -2386,16 +2389,20 @@ impl Indexer {
                         .map(|(p, &chain_time_ms)| (p.number, chain_time_ms))
                         .collect();
                     let mut udt_state = self.writer.new_udt_batch_state(entity_stats.clone());
-                    self.writer.process_udt_transfers_batch_with_state(
-                        &transfer_refs,
-                        &token_first_cells,
-                        &max_supply_observations,
-                        &onchain_token_info,
-                        &block_timestamps,
-                        &block_chain_times_ms,
-                        &mut data_batch,
-                        &mut udt_state,
-                    )?;
+                    self.writer
+                        .process_udt_transfers_batch_with_state(
+                            &transfer_refs,
+                            &token_first_cells,
+                            &max_supply_observations,
+                            &onchain_token_info,
+                            &block_timestamps,
+                            &block_chain_times_ms,
+                            &mut data_batch,
+                            &mut udt_state,
+                        )
+                        // the writer's own meeting with a lost token row is the
+                        // rebuild-required stop, as its reader's is
+                        .map_err(crate::db::writer::lost_stored_udt_amount)?;
                 }
             }
         }

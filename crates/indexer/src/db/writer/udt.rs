@@ -150,8 +150,17 @@ impl BatchWriter {
                 // Only include cells that have a type script (UDT cells always have one).
                 // A payload has either its whole type script or none of it, so the
                 // type script hash, the code hash and the hash type are present together.
-                let (Some(type_script_hash), Some(type_code_hash), Some(type_hash_type)) =
-                    (*type_script_hash, info.type_code_hash, info.type_hash_type)
+                let (
+                    Some(type_script_hash),
+                    Some(type_code_hash),
+                    Some(type_hash_type),
+                    Some(type_args),
+                ) = (
+                    *type_script_hash,
+                    info.type_code_hash,
+                    info.type_hash_type,
+                    info.type_args.as_deref(),
+                )
                 else {
                     continue;
                 };
@@ -221,8 +230,7 @@ impl BatchWriter {
                 let lost_row = |what: String| {
                     anyhow::Error::new(LostTokenRowAt {
                         what,
-                        tx_hash: tx_hash.to_vec(),
-                        output_index: i64::from(output_index),
+                        out_point: Some((tx_hash.to_vec(), i64::from(output_index))),
                         place: format!("{}, amount={amount}", place()),
                     })
                 };
@@ -242,15 +250,20 @@ impl BatchWriter {
                         standard.as_str()
                     )));
                 }
-                let hash_type = token_info.hash_type as i16;
-                let type_args = token_info.type_args.clone();
+                // The cell's type script is handed on from ONE source, its
+                // own payload: the code hash, the hash type and the args the
+                // pair test and the type script hash were made of. (The hash
+                // type and the args came from the token's row, unchecked
+                // against the payload's code hash beside them.) The row is
+                // asked two things only: that it is there, and that it is of
+                // the cell's standard.
                 result.insert(
                     (tx_hash.to_vec(), output_index),
                     (
                         type_script_hash.to_vec(),
                         type_code_hash.to_vec(),
-                        hash_type,
-                        type_args,
+                        type_hash_type,
+                        type_args.to_vec(),
                         lock_script_hash.to_vec(),
                         amount,
                         standard.as_str().to_string(),
@@ -311,6 +324,7 @@ impl BatchWriter {
                 .entry(transfer.type_script_hash.clone())
                 .or_insert_with(|| TokenUpdate {
                     transfers_by_block: BTreeMap::new(),
+                    first_transfer: (*block_number, *tx_hash),
                 });
             let in_block = entry.transfers_by_block.entry(*block_number).or_insert(0);
             *in_block = in_block.checked_add(1).ok_or_else(|| {
@@ -354,14 +368,7 @@ impl BatchWriter {
             // cell before the batch (a stored row) or has one created in it.
             let base = self
                 .token_row_base(type_hash, first_cells)?
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "a token moves in a batch that neither finds its row in the store nor \
-                         creates a cell of it that carries an amount: type_hash=0x{}, blocks={:?}",
-                        hex::encode(type_hash),
-                        update.transfers_by_block.keys().collect::<Vec<_>>()
-                    )
-                })?;
+                .ok_or_else(|| lost_row_of_a_moving_token(type_hash, update))?;
             // The stats CF counter is the source of truth for accumulation;
             // the row's `transfers_count` is its copy.
             let transfers = TokenTransfersThroughBatch {
@@ -672,21 +679,28 @@ const LIVE_TOKEN_WRITER: &str = "live token writer: consumed cell of a token";
 /// So the state is a store another rule wrote (a build whose live path made a
 /// row from a transfer only, and met a token whose first cells held zero) or
 /// corruption. Like a lost amount it is typed, carries the cell's out point
-/// for the caller to name the transaction that spends the cell, and is the
+/// for the caller to name the transaction that spends the cell (where a
+/// consumed cell read from the store showed it; the writer's own step, for a
+/// cell the process still held in memory, names the token and the
+/// transaction that moves it: `lost_row_of_a_moving_token`), and is the
 /// rebuild-required stop on the live path (`lost_stored_udt_amount`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LostTokenRowAt {
     what: String,
-    tx_hash: Vec<u8>,
-    output_index: i64,
+    /// The consumed cell that showed the loss, where the reader of consumed
+    /// cells met it; none where the writer's own step did (it knows the
+    /// token and the transaction that moves it, and its place says them).
+    out_point: Option<(Vec<u8>, i64)>,
     place: String,
 }
 
 impl LostTokenRowAt {
-    /// The cell whose token's row is lost: the hash of the transaction that
-    /// created it and its output index.
-    pub(crate) fn out_point(&self) -> (&[u8], i64) {
-        (&self.tx_hash, self.output_index)
+    /// The cell whose token's row is lost (the hash of the transaction that
+    /// created it and its output index), where a cell showed the loss.
+    pub(crate) fn out_point(&self) -> Option<(&[u8], i64)> {
+        self.out_point
+            .as_ref()
+            .map(|(tx_hash, output_index)| (tx_hash.as_slice(), *output_index))
     }
 
     /// The same refusal with more of its place, put first (the transaction
@@ -709,9 +723,36 @@ impl std::fmt::Display for LostTokenRowAt {
 
 impl std::error::Error for LostTokenRowAt {}
 
-struct TokenUpdate {
+/// The writer's own meeting with a lost row: a token MOVES in a batch that
+/// neither finds its row in the store nor creates a cell of it that carries
+/// an amount. What moves is cells that carry an amount, and with none
+/// created in the batch they were consumed, from before it: the token had
+/// its row ([`TokenFirstCell`]). The reader of consumed cells refuses such a
+/// cell when the batch reads it from the store; this is the same fact for a
+/// cell the process still held in memory, so it is the same typed refusal,
+/// placed by the token and the transaction that moves it, and the same
+/// rebuild-required stop on the live path.
+#[cold]
+fn lost_row_of_a_moving_token(type_hash: &[u8], update: &TokenUpdate<'_>) -> anyhow::Error {
+    let (block_number, tx_hash) = update.first_transfer;
+    anyhow::Error::new(LostTokenRowAt {
+        what: "cells of the token that carry an amount move and its token has no row: the row \
+               written when the token's first cell with an amount was created is lost"
+            .to_string(),
+        out_point: None,
+        place: format!(
+            "type_script_hash=0x{}, block={block_number}, tx_hash=0x{}",
+            hex::encode(type_hash),
+            hex::encode(tx_hash)
+        ),
+    })
+}
+
+struct TokenUpdate<'a> {
     /// Transfers of this token per block of the batch.
     transfers_by_block: BTreeMap<i64, i64>,
+    /// The token's first transfer of the batch: its block and transaction.
+    first_transfer: (i64, &'a [u8]),
 }
 
 /// What gives a token its row: its first cell that carries an amount, the
@@ -1398,7 +1439,7 @@ mod tests {
                 let lost = error
                     .downcast_ref::<LostTokenRowAt>()
                     .unwrap_or_else(|| panic!("{standard}: the lost row's typed error: {error:#}"));
-                assert_eq!(lost.out_point(), (&tx_hash[..], 5));
+                assert_eq!(lost.out_point(), Some((&tx_hash[..], 5)));
                 let words = format!("{error:#}");
                 for part in [
                     "live token writer: consumed cell of a token",
