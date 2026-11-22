@@ -2,9 +2,17 @@
 //! sync.
 //!
 //! Reads `ckb_types::core::BlockView` directly into `FactsArena` structs, with
-//! no hex string roundtrip. The bulk test seams run it too, over their
-//! JSON-RPC fixture blocks read as the node's molecule blocks
-//! ([`build_bulk_facts_arena_from_rpc_blocks`]): there is no second builder.
+//! no hex string roundtrip. The bulk test seams run it too: there is no second
+//! builder.
+//!
+//! A test's JSON-RPC fixture block reaches it through one converter,
+//! [`raw_block_from_rpc`], which reads the block as the node's molecule block.
+//! The converter has two callers: the runtime's `apply_seam_blocks`, for the
+//! seams that run the whole production batch, and
+//! [`build_bulk_facts_arena_from_rpc_blocks`], for the seams and unit tests
+//! that want the facts alone. Neither calls the other. A rule about what a
+//! fixture block may be therefore belongs in the converter, the one point
+//! every such block passes.
 
 use anyhow::{anyhow, Result};
 use ckb_types::prelude::*;
@@ -1034,11 +1042,18 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
 /// header and transaction hash kept as the block states it: a fixture's hashes
 /// are names its inputs refer to, not digests of its bytes.
 ///
-/// Every bulk test seam builds through it
-/// ([`build_bulk_facts_arena_from_rpc_blocks`], the runtime's
-/// `apply_seam_blocks`), so its test runs this builder, the one a bulk sync
-/// runs. The seams once ran a builder of their own over the JSON fields, and
-/// a bulk-only regression shipped past every test: this builder recorded no
+/// It is the one point every JSON-RPC fixture block passes on its way to
+/// this builder, so a rule about what such a block may be is added here. It
+/// has two callers, and neither calls the other: the runtime's
+/// `apply_seam_blocks` (the seams that run the whole production batch) and
+/// [`build_bulk_facts_arena_from_rpc_blocks`] (the seams and unit tests that
+/// want the facts alone); a few unit tests call it themselves. So every bulk
+/// test seam runs this builder, the one a bulk sync runs. (A unit test that
+/// packs a molecule block by hand, with `ckb-types`, passes no converter: its
+/// block is whatever it packs.)
+///
+/// The seams once ran a builder of their own over the JSON fields, and a
+/// bulk-only regression shipped past every test: this builder recorded no
 /// amount for an xUDT-compatible cell while the seams' builder did (lane
 /// "compatible amount"; lane "bulk seams" moved every seam here and removed
 /// that builder). Every field is read strictly: one the node could not have
@@ -1276,8 +1291,12 @@ fn ensure_cellbase_first_and_only(
 
 /// The facts of JSON-RPC blocks through this builder, each block read as the
 /// node's molecule block ([`raw_block_from_rpc`]): what a bulk sync builds
-/// for them. The way in of every bulk test seam and of every unit test that
-/// builds facts from fixture blocks. No sync calls it.
+/// for them. For a caller that wants the facts alone: the test seams that
+/// take a facts snapshot, a resolution or one owner's state, and unit tests.
+/// It is not the way in of every seam. The seams that run the whole batch go
+/// through the runtime's `apply_seam_blocks`, which calls the converter
+/// itself and never this function; the converter is the one point the two
+/// share, and the place for a rule about fixture blocks. No sync calls it.
 pub(crate) fn build_bulk_facts_arena_from_rpc_blocks(
     blocks: &[crate::rpc::BlockResponseWithCycles],
     interner: &IdentityInterner,
@@ -1648,13 +1667,13 @@ mod tests {
     }
 
     /// Lane "compatible amount" (1d): the facts a cell of each UDT kind gets
-    /// from this builder by its two ways in, the bulk sync's (the node's
-    /// molecule block) and the bulk test seams'
-    /// ([`build_bulk_facts_arena_from_rpc_blocks`], the JSON-RPC block): the
-    /// same tag, amount and protocol facts. A compatible deployment has the
-    /// xUDT layout (resync fix round 4, item 1: "the xUDT layout, its own
-    /// standard"), so its amount is its first 16 bytes and an extension its
-    /// args name is read as an xUDT's is, by the live rule
+    /// from this builder by two of its callers, the bulk sync's own (the
+    /// node's molecule block) and the one the facts-only test seams call
+    /// ([`build_bulk_facts_arena_from_rpc_blocks`], the JSON-RPC block through
+    /// the converter): the same tag, amount and protocol facts. A compatible
+    /// deployment has the xUDT layout (resync fix round 4, item 1: "the xUDT
+    /// layout, its own standard"), so its amount is its first 16 bytes and an
+    /// extension its args name is read as an xUDT's is, by the live rule
     /// (`token_helpers::extract_xudt_extension_scripts`).
     ///
     /// When it was written the seams ran a second builder (`pipeline`, over
@@ -1662,8 +1681,9 @@ mod tests {
     /// fix this builder read no compatible amount and the seams' builder read
     /// no compatible extension, two spellings of the xUDT layout, each wrong
     /// about one half. Lane "bulk seams" removed the second builder; the
-    /// seams' half of the assertion now runs what the seams run, which is
-    /// this builder (the test keeps its name).
+    /// seams' half of the assertion now runs the function the facts-only
+    /// seams call, which is this builder behind the converter (the test keeps
+    /// its name).
     #[test]
     fn both_facts_builders_read_every_udt_kind_alike_and_a_compatible_cell_as_the_xudt_layout() {
         use crate::rpc::{CellOutput, Script};
@@ -2236,7 +2256,9 @@ mod tests {
             assert!(error.contains(&expected), "{case}: {error}");
         }
 
-        // The seams' way into the builder refuses it with the converter.
+        // A caller behind the converter refuses with it: the function the
+        // facts-only seams call. (`apply_seam_blocks`, the converter's other
+        // caller, hands every block to the same converter.)
         let mut block = converter_fixture_json();
         block["transactions"].as_array_mut().unwrap().reverse();
         let block: crate::rpc::BlockResponseWithCycles =
