@@ -587,8 +587,16 @@ namespace includes:
   re-sync repairs it, and the live path reads no amount from it for a consumed input after the
   take-over); in the domain store the token has no `tokens` row, holder, transfer, transfer count
   or `TOKEN_HOURLY` row, its `TOKEN_DAILY` rows carry no mint, burn or transfer facts, and its
-  activity rows read the consumed cells as no amount. No row format changes; a store stamped 2,
-  3, 4, 5, 6, 7, 8 or 9 is refused.
+  activity rows read the consumed cells as no amount; layout 11 (lane "token row and delta
+  order") gives a token its `tokens` row and its `stats_token` transfer counter from its first cell
+  that carries an amount, the amount zero included, on the live path as on the bulk path (layout
+  10's live path made the row from a transfer only: a token whose first cells held zero had no
+  row, and then a row dated from a later block, with its claim window), lets what a Unique Cell
+  says of a token with a stored row reach the row whatever else its batch holds, stores a party's
+  token deltas in the chain's order (the arrived as its created cells first show them, then the
+  departed as its consumed cells do; layout 10 stored them in a hash order of the build), and
+  writes the token writer's journal rows in key order. No row format changes; a store stamped 2,
+  3, 4, 5, 6, 7, 8, 9 or 10 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

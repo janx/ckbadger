@@ -50,8 +50,12 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// the codecs' own tests, `ckbadger_store::code_cells`, and the bulk / live
 /// parity tests); the rows below are unchanged. Layout 10 (lane "compatible
 /// amount") changes what a bulk sync writes for an xUDT-compatible token, not
-/// a row format; re-pinned on purpose from 9, the rows below unchanged.
-const EXPECTED_STORE_LAYOUT: u32 = 10;
+/// a row format; re-pinned on purpose from 9, the rows below unchanged. Layout
+/// 11 (lane "token row and delta order") changes which block the LIVE path
+/// gives a token its row in, what reaches a stored row, and the order of a
+/// party's token deltas inside a `tx_actions` row, not a row format;
+/// re-pinned on purpose from 10, the rows below unchanged.
+const EXPECTED_STORE_LAYOUT: u32 = 11;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[
