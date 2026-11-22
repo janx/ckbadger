@@ -12,6 +12,7 @@ pub mod manifest;
 pub mod report;
 pub mod sampling;
 pub mod source;
+pub mod token_cells;
 
 use std::path::PathBuf;
 use std::time::Instant;
