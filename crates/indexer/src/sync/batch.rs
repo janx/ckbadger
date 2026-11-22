@@ -2367,13 +2367,21 @@ impl Indexer {
                             .map(move |cell| (ctx.block_number, cell))
                     }),
                 );
-                // The token rows: those the batch's first cells create, those
-                // its transfers move, and those its claims name
-                // (`process_udt_transfers_batch_with_state` writes a created
-                // or claimed row in its block's scope).
+                // The token rows. The writer's one loop walks every token the
+                // batch says something about, so EACH of the four things a
+                // batch can say of a token opens the writer:
+                // - a transfer of it (`all_transfers`);
+                // - its first cell that carries an amount (`token_first_cells`);
+                // - a max-supply claim (`max_supply_observations`);
+                // - on-chain metadata bound to it (`onchain_token_info`).
+                // (The fourth was missing here when the loop was made one: a
+                // binding in a batch with no transfer, first cell or claim
+                // was collected above and then not written.) Each row is
+                // written in the scope of the block that changes it.
                 if !all_transfers.is_empty()
-                    || !max_supply_observations.is_empty()
                     || !token_first_cells.is_empty()
+                    || !max_supply_observations.is_empty()
+                    || !onchain_token_info.is_empty()
                 {
                     let transfer_refs: Vec<_> = all_transfers
                         .iter()
