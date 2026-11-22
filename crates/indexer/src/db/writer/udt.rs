@@ -1157,6 +1157,173 @@ mod tests {
         assert!(result.is_empty());
     }
 
+    /// A store holding one live cell of a token, as either sync path leaves
+    /// it: the cell's payload under a real UDT pair with `data_size` bytes of
+    /// data and `udt_amount` recorded, and the token's row under the cell's
+    /// type script hash. Returns the writer, what the parser ships for the
+    /// cell consumed as an input, and the token's type script hash.
+    fn store_with_one_token_cell(
+        pair: (&[u8; 32], u8),
+        tx_hash: &[u8],
+        output_index: i16,
+        data_size: i32,
+        udt_amount: Option<u128>,
+    ) -> (
+        tempfile::TempDir,
+        BatchWriter,
+        crate::sync::types::InputScriptHashes,
+        Vec<u8>,
+    ) {
+        let (code_hash, hash_type) = pair;
+        let standard =
+            crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, i16::from(hash_type))
+                .expect("a UDT pair of the amount rule");
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let cell = LiveCellInfo {
+            capacity: 200_00000000,
+            lock_code_hash: [0x33; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x44; 20],
+            type_code_hash: Some(*code_hash),
+            type_hash_type: Some(i16::from(hash_type)),
+            type_args: Some(vec![0x21; 32]),
+            data_size,
+            udt_amount,
+            data_hash: None,
+        };
+        let type_hash = cell.type_script_hash().unwrap().to_vec();
+        let token = TokenInfo {
+            type_code_hash: code_hash.to_vec(),
+            hash_type,
+            type_args: vec![0x21; 32],
+            standard: standard.as_str().to_string(),
+            name: None,
+            symbol: None,
+            decimals: None,
+            max_supply: None,
+            first_seen_block: 70,
+            icon_url: None,
+            description: None,
+            transfers_count: 0,
+            metadata_source: None,
+            chain_metadata: None,
+        };
+        store.put_token_direct(&type_hash, &token).unwrap();
+        let mut batch = StoreBatch::new(&store);
+        batch.put_cell(tx_hash, output_index, &cell, 77);
+        batch.commit().unwrap();
+        let shipped = crate::sync::types::InputScriptHashes::from([(
+            (tx_hash.to_vec(), output_index),
+            (cell.lock_script_hash(), cell.type_script_hash()),
+        )]);
+        (dir, writer, shipped, type_hash)
+    }
+
+    /// One pair of each UDT standard: sUDT and xUDT by their mainnet
+    /// references, and a pair of the registry's compatible list.
+    fn a_pair_of_each_udt_standard() -> [([u8; 32], u8); 3] {
+        let code = |hash: &str| -> [u8; 32] {
+            crate::rpc::parse_hex_to_bytes(hash)
+                .try_into()
+                .expect("a 32-byte code hash")
+        };
+        [
+            (code(crate::parser::udt::SUDT_CODE_HASH), 1),
+            (code(crate::parser::udt::XUDT_CODE_HASH_TYPE), 1),
+            crate::parser::registry::a_compatible_pair_for_test(),
+        ]
+    }
+
+    /// The live token writer reads a consumed cell of a token from its stored
+    /// payload. A payload with no amount and data that holds one (16 bytes,
+    /// or 48: an amount and extension data) is a lost row of the indexer's
+    /// own, as the bulk sync of the re-sync set wrote for every
+    /// xUDT-compatible cell: the batch stops there, naming the cell. It was
+    /// skipped in silence, and the cell's amount left its holder's balance
+    /// unmoved (a transfer read as a mint).
+    #[test]
+    fn test_get_udt_cells_info_batch_stops_at_a_token_cell_whose_amount_is_lost() {
+        let tx_hash = vec![0xD1; 32];
+        let output_index = 3i16;
+        for (code_hash, hash_type) in a_pair_of_each_udt_standard() {
+            for data_size in [16, 48] {
+                let (_dir, writer, shipped, type_hash) = store_with_one_token_cell(
+                    (&code_hash, hash_type),
+                    &tx_hash,
+                    output_index,
+                    data_size,
+                    None,
+                );
+                let result = writer
+                    .get_udt_cells_info_batch(&[(tx_hash.as_slice(), output_index)], &shipped);
+                let error = match result {
+                    Ok(read) => panic!(
+                        "a token cell with a lost amount was skipped (0x{} by {hash_type}, \
+                         {data_size} bytes): {read:?}",
+                        hex::encode(code_hash)
+                    ),
+                    Err(error) => format!("{error:#}"),
+                };
+                for part in [
+                    "live token writer",
+                    "the amount written when the cell was created is lost",
+                    &format!("prev_outpoint=0x{}:3", hex::encode(&tx_hash)),
+                    "created_at_block=77",
+                    &format!("type_script_hash=0x{}", hex::encode(&type_hash)),
+                    &format!("data_size={data_size}"),
+                ] {
+                    assert!(error.contains(part), "the error names {part}: {error}");
+                }
+            }
+        }
+    }
+
+    /// A cell of a token whose data is shorter than an amount holds none (an
+    /// owner-mode cell, for one): consumed, it takes no part in transfer
+    /// matching, and nothing is logged of it. A recorded amount is the amount.
+    #[test]
+    fn test_get_udt_cells_info_batch_reads_a_token_cell_by_the_one_rule() {
+        use crate::label_import::test_log_capture::capture_warnings;
+
+        let tx_hash = vec![0xD2; 32];
+        let output_index = 0i16;
+        for (code_hash, hash_type) in a_pair_of_each_udt_standard() {
+            for short in [0, 8, 15] {
+                let (_dir, writer, shipped, _) = store_with_one_token_cell(
+                    (&code_hash, hash_type),
+                    &tx_hash,
+                    output_index,
+                    short,
+                    None,
+                );
+                let (result, logs) = capture_warnings(|| {
+                    writer.get_udt_cells_info_batch(&[(tx_hash.as_slice(), output_index)], &shipped)
+                });
+                assert!(
+                    result.expect("a cell that holds no amount").is_empty(),
+                    "{short} bytes"
+                );
+                assert_eq!(logs, "", "{short} bytes");
+            }
+            for data_size in [16, 48] {
+                let (_dir, writer, shipped, type_hash) = store_with_one_token_cell(
+                    (&code_hash, hash_type),
+                    &tx_hash,
+                    output_index,
+                    data_size,
+                    Some(1234),
+                );
+                let read = writer
+                    .get_udt_cells_info_batch(&[(tx_hash.as_slice(), output_index)], &shipped)
+                    .unwrap();
+                let info = &read[&(tx_hash.clone(), output_index)];
+                assert_eq!((&info.0, info.5), (&type_hash, 1234), "{data_size} bytes");
+            }
+        }
+    }
+
     #[test]
     fn test_process_udt_transfers_batch_derives_supply_from_holders() {
         let dir = tempfile::tempdir().unwrap();
