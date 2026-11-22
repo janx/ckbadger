@@ -2131,6 +2131,193 @@ mod tests {
         );
     }
 
+    /// Round 2 (4): the block journal's rows are stored bytes, and a row's
+    /// place in its block (its sequence number) is the order the batch
+    /// wrote it in. The token writer wrote while it walked hash maps and
+    /// sets (the batch's tokens with transfers, its tokens' first cells, the
+    /// keys a batch without a transfer names, the claimed tokens, the
+    /// holders of a block), so two syncs of one chain stored different
+    /// `reorg_undo_log_by_block` rows. Four batches, one for each of those
+    /// walks, each written many times over on a store of its own: the
+    /// journal of each is one byte string.
+    #[test]
+    fn test_the_token_writers_journal_rows_are_one_byte_string_every_time() {
+        use ckbadger_store::block_overlay::{journal_seq, SharedBlockOverlay};
+        const BUILDS: usize = 24;
+        const TOKENS: u8 = 6;
+
+        let mint = |token: u8, holder: u8| ParsedUdtTransfer {
+            type_script_hash: vec![0xB0 + token; 32],
+            type_code_hash: vec![0xCD; 32],
+            type_hash_type: 1,
+            type_args: vec![token; 20],
+            from_lock_hash: None,
+            to_lock_hash: vec![0x40 + token * 2 + holder; 32],
+            amount: 100 + u128::from(holder),
+            standard: crate::parser::UdtStandard::Sudt,
+            is_mint: true,
+            is_burn: false,
+        };
+        // a token's first cell that holds zero: a row, and no transfer
+        let zero_cell = |token: u8| {
+            (
+                101i64,
+                ParsedUdtCell {
+                    type_script_hash: vec![0xD0 + token; 32],
+                    type_code_hash: vec![0xCD; 32],
+                    type_hash_type: 1,
+                    type_args: vec![0x80 + token; 20],
+                    lock_script_hash: vec![0x70 + token; 32],
+                    amount: 0,
+                    standard: crate::parser::UdtStandard::Sudt,
+                },
+            )
+        };
+        struct Shape {
+            name: &'static str,
+            mints: Vec<ParsedUdtTransfer>,
+            zero_cells: Vec<(i64, ParsedUdtCell)>,
+            /// tokens that have their rows before the batch, and a
+            /// max-supply claim each in it
+            claimed: Vec<Vec<u8>>,
+        }
+        let shapes = [
+            Shape {
+                name: "six tokens, each minted to two holders (the tokens with transfers, and \
+                       the holders of a block)",
+                mints: (0..TOKENS)
+                    .flat_map(|token| (0..2u8).map(move |holder| mint(token, holder)))
+                    .collect(),
+                zero_cells: vec![],
+                claimed: vec![],
+            },
+            Shape {
+                name: "one token minted beside six tokens' first cells holding zero (the first \
+                       cells no transfer touches)",
+                mints: vec![mint(0, 0)],
+                zero_cells: (0..TOKENS).map(zero_cell).collect(),
+                claimed: vec![],
+            },
+            Shape {
+                name: "six tokens' first cells holding zero and no transfer (the keys of a batch \
+                       without a transfer)",
+                mints: vec![],
+                zero_cells: (0..TOKENS).map(zero_cell).collect(),
+                claimed: vec![],
+            },
+            Shape {
+                name: "one token minted beside the max-supply claims of six stored tokens (the \
+                       claimed tokens)",
+                mints: vec![mint(0, 0)],
+                zero_cells: vec![],
+                claimed: (0..TOKENS).map(|token| vec![0xE0 + token; 32]).collect(),
+            },
+        ];
+
+        let journal_of_one_build = |shape: &Shape| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let writer = BatchWriter::new(store.clone(), store.clone());
+            let mut stored = StoreBatch::new(&store);
+            for type_hash in &shape.claimed {
+                stored.put_token(
+                    type_hash,
+                    &token_row_from_first_cell(&[0xCD; 32], 1, &type_hash[..20], "sudt", 50),
+                );
+            }
+            stored.commit().unwrap();
+            let claims: HashMap<Vec<u8>, MaxSupplyClaims> = shape
+                .claimed
+                .iter()
+                .zip(0u32..)
+                .map(|(type_hash, output_index)| {
+                    (
+                        type_hash.clone(),
+                        vec![MaxSupplyObservation {
+                            max_supply: 21_000_000,
+                            block_number: 101,
+                            tx_index: 1,
+                            output_index,
+                            claimant: crate::sync::token_helpers::MaxSupplyClaimant::TokenExtension,
+                        }],
+                    )
+                })
+                .collect();
+
+            let tx_hash = [0x01u8; 32];
+            let transfers: Vec<_> = shape
+                .mints
+                .iter()
+                .map(|mint| (mint, tx_hash.as_slice(), 101i64))
+                .collect();
+            let mut cells = cells_of_transfers(&transfers);
+            cells.extend(shape.zero_cells.iter().cloned());
+            let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+            let overlay = SharedBlockOverlay::new(&store).unwrap();
+            let mut state = writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+            let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+            writer
+                .process_udt_transfers_batch_with_state(
+                    &transfers,
+                    &first_cells_of(&cells),
+                    &claims,
+                    &HashMap::new(),
+                    &block_times,
+                    &block_times,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            let mut counters = HashMap::new();
+            batch
+                .stage_journal(&mut |block| journal_seq(&mut counters, block))
+                .unwrap();
+            batch.commit().unwrap();
+            for type_hash in &shape.claimed {
+                assert_eq!(
+                    store.get_token(type_hash).unwrap().unwrap().max_supply,
+                    Some(21_000_000),
+                    "{}: the claim reached the stored row",
+                    shape.name
+                );
+            }
+            store
+                .iterator_cf(
+                    store.cf_reorg_undo_log_by_block(),
+                    rocksdb::IteratorMode::Start,
+                )
+                .map(|row| {
+                    let (key, value) = row.unwrap();
+                    (key.to_vec(), value.to_vec())
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut failures = Vec::new();
+        for shape in &shapes {
+            let first = journal_of_one_build(shape);
+            assert!(
+                first.len() >= usize::from(TOKENS),
+                "{}: the batch journals a row for each of its tokens: {} rows",
+                shape.name,
+                first.len()
+            );
+            let different = (1..BUILDS)
+                .filter(|_| journal_of_one_build(shape) != first)
+                .count();
+            if different != 0 {
+                failures.push(format!(
+                    "{different} of {} more builds wrote the journal's {} rows of block 101 in \
+                     another order than the first: {}",
+                    BUILDS - 1,
+                    first.len(),
+                    shape.name
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
     /// One live batch mints to one holder in two blocks: the holder row, its
     /// balance-ordered index rows, the token row and its transfer counter are
     /// journaled at each block with the value the previous block left, and
