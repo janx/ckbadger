@@ -685,20 +685,7 @@ fn build_tx_actions<'a>(
 
         if let Some(type_code_hash) = input.type_code_hash {
             accum.involved_scripts.insert(type_code_hash);
-            classify_input(
-                accum,
-                type_code_hash,
-                input.type_hash_type,
-                input.type_script_hash,
-                input.type_args,
-                input.udt_amount,
-                input.bit_cell_identity_id,
-                input.data,
-                input.is_dao_withdraw_request,
-                input.dao_compensation,
-                hashes,
-                input.capacity,
-            )?;
+            classify_input(accum, input, type_code_hash, hashes)?;
         }
     }
 
@@ -1232,20 +1219,26 @@ pub(crate) fn consumed_udt_amount(
     })
 }
 
+/// One typed input's part in its owner's position: `input`, a consumed cell
+/// whose type script's code hash is `type_code_hash`.
 fn classify_input<'a>(
     accum: &mut OwnerAccum<'a>,
+    input: &InputCellView<'a>,
     type_code_hash: &'a [u8],
-    type_hash_type: Option<i16>,
-    type_script_hash: Option<&'a [u8]>,
-    type_args: Option<&'a [u8]>,
-    udt_amount: Option<u128>,
-    bit_cell_identity_id: Option<&[u8]>,
-    data: &'a [u8],
-    is_dao_withdraw_request: bool,
-    dao_compensation: Option<i64>,
     hashes: &CodeHashes,
-    capacity: i64,
 ) -> Result<()> {
+    let InputCellView {
+        type_hash_type,
+        type_script_hash,
+        type_args,
+        udt_amount,
+        bit_cell_identity_id,
+        data,
+        is_dao_withdraw_request,
+        dao_compensation,
+        capacity,
+        ..
+    } = *input;
     accum.has_type_script = true;
     let type_hash_type = type_hash_type.ok_or_else(|| {
         anyhow!(
