@@ -1904,6 +1904,17 @@ mod short_data_token_chain {
         bulk_cells: &[(Option<Token>, usize, u128)],
         live_cells: &[(Option<Token>, usize, u128)],
     ) -> Chain {
+        synced_spending(bulk_cells, &[], live_cells).await
+    }
+
+    /// [`synced_with`], where block 2's transaction (the live path's) also
+    /// consumes the cells of `bulk_cells` at the places `live_spends`: cells
+    /// the bulk sync wrote, read back from the store by the live path.
+    pub(super) async fn synced_spending(
+        bulk_cells: &[(Option<Token>, usize, u128)],
+        live_spends: &[usize],
+        live_cells: &[(Option<Token>, usize, u128)],
+    ) -> Chain {
         let domain_dir = tempfile::tempdir().unwrap();
         let append_dir = tempfile::tempdir().unwrap();
         let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
@@ -1944,9 +1955,14 @@ mod short_data_token_chain {
             vec![plain(1_000, FUNDER)],
             vec![first.clone()],
         );
+        let mut second_inputs = vec![input(&first, bulk_cells.len() as u32)];
+        second_inputs.extend(live_spends.iter().map(|place| input(&first, *place as u32)));
         let second = tx(
-            vec![input(&first, bulk_cells.len() as u32)],
-            outputs(live_cells, first_change - 400 * live_cells.len() as u64 - 1),
+            second_inputs,
+            outputs(
+                live_cells,
+                first_change + 400 * live_spends.len() as u64 - 400 * live_cells.len() as u64 - 1,
+            ),
             "0x",
         );
         let (b2, _) = block(2, b1_hash, vec![plain(1_000, FUNDER)], vec![second.clone()]);
@@ -1969,6 +1985,10 @@ mod short_data_token_chain {
                 cells
                     .iter()
                     .enumerate()
+                    // a cell of block 1 that block 2 consumed is held no more
+                    .filter(move |(index, _)| {
+                        !(std::ptr::eq(cells, bulk_cells) && live_spends.contains(index))
+                    })
                     .map(|(index, (token, data_len, amount))| HeldCell {
                         tx_hash: tx.hash.clone(),
                         index: index as u32,
@@ -2325,4 +2345,51 @@ async fn a_new_tokens_zero_amount_cell_written_by_the_live_path_is_served_by_eve
             "{row}"
         );
     }
+}
+
+/// Lane "token row and delta order" (A.3), what the refusal of a lost token
+/// row must not stop: the hand-over. The bulk sync writes a token's row from
+/// its first cell that carries an amount, zero included; the live path, in a
+/// process of its own on that store, consumes those very cells (it reads
+/// each from the store, with its token's row) and goes on. Block 1 (bulk)
+/// creates a zero-amount cell of an xUDT and of an sUDT; block 2 (live)
+/// consumes both and creates one more of the xUDT. Each token keeps the row
+/// its first cell gave it, and the routes serve what is left.
+#[tokio::test]
+async fn the_live_path_consumes_a_zero_amount_cell_the_bulk_sync_wrote_and_its_token_keeps_its_row()
+{
+    use short_data_token_chain::{holder, synced_spending, Token};
+    // `synced_spending` unwraps the live batch: a stop is this test's failure.
+    let chain = synced_spending(
+        &[
+            (Some(Token::Unminted), 16, 0),
+            (Some(Token::UnmintedSudt), 16, 0),
+            (None, 0, 0),
+        ],
+        &[0, 1],
+        &[(Some(Token::Unminted), 16, 0)],
+    )
+    .await;
+    let app = &chain.app;
+    let owner = holder();
+    assert_eq!(
+        chain
+            .held
+            .iter()
+            .map(|cell| (cell.token, cell.amount))
+            .collect::<Vec<_>>(),
+        vec![(None, None), (Some(Token::Unminted), Some(0))],
+        "the plain cell of block 1 and the zero cell of block 2 are what the holder owns"
+    );
+    for token in [Token::Unminted, Token::UnmintedSudt] {
+        let (status, page) = get(app, &format!("/api/v1/tokens/{}", token.type_hash())).await;
+        assert_eq!(status, StatusCode::OK, "{token:?}: {page}");
+        assert_eq!(page["totalSupply"], "0", "{token:?}: {page}");
+    }
+    let (status, cells) = get(app, &format!("/api/v1/addresses/{owner}/cells")).await;
+    assert_eq!(status, StatusCode::OK, "{cells}");
+    assert_eq!(cells["data"].as_array().unwrap().len(), 2, "{cells}");
+    let (status, holdings) = get(app, &format!("/api/v1/addresses/{owner}/holdings")).await;
+    assert_eq!(status, StatusCode::OK, "{holdings}");
+    assert_eq!(holdings["classes"]["token"]["cellCount"], 1, "{holdings}");
 }

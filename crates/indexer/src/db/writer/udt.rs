@@ -1186,6 +1186,164 @@ mod tests {
         );
     }
 
+    /// A.3: what a consumed cell is to the live token writer is its pair's
+    /// to say (the amount rule's own test, `UdtParser::is_udt_code_hash_bytes`),
+    /// and a cell under a UDT pair that carries an amount has its token's row
+    /// (`TokenFirstCell`). Case by case, for a pair of each standard, a cell
+    /// with 16 bytes of data and no row of its token in the store:
+    /// an amount, zero included, is a lost row, refused with the cell's out
+    /// point; no amount recorded is a lost amount, refused as before the row
+    /// is asked for. A cell too short for an amount holds none and is passed
+    /// by, row or no row. With the row of another standard than the pair's
+    /// the row is not the token's: refused.
+    #[test]
+    fn test_get_udt_cells_info_batch_refuses_a_cell_with_an_amount_whose_token_row_is_lost() {
+        use crate::parser::udt::{LostUdtAmountAt, SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE};
+        let (compatible, compatible_hash_type) =
+            crate::parser::registry::a_compatible_pair_for_test();
+        let pairs: [([u8; 32], i16, &str); 3] = [
+            (
+                crate::rpc::parse_hex_to_bytes(SUDT_CODE_HASH)
+                    .try_into()
+                    .unwrap(),
+                1,
+                "sudt",
+            ),
+            (
+                crate::rpc::parse_hex_to_bytes(XUDT_CODE_HASH_TYPE)
+                    .try_into()
+                    .unwrap(),
+                1,
+                "xudt",
+            ),
+            (
+                compatible,
+                i16::from(compatible_hash_type),
+                "xudt_compatible",
+            ),
+        ];
+        for (code_hash, hash_type, standard) in pairs {
+            let cell_of = |data_size: i32, udt_amount: Option<u128>| LiveCellInfo {
+                capacity: 200_00000000,
+                lock_code_hash: [0x33; 32],
+                lock_hash_type: 1,
+                lock_args: vec![0x44; 20],
+                type_code_hash: Some(code_hash),
+                type_hash_type: Some(hash_type),
+                type_args: Some(vec![0x99; 32]),
+                data_size,
+                udt_amount,
+                data_hash: None,
+            };
+            let tx_hash = [0xE7u8; 32];
+            // What the writer answers for the one consumed cell, with the
+            // token row `row_standard` in the store or none.
+            let read = |cell: &LiveCellInfo, row_standard: Option<&str>| {
+                let dir = tempfile::tempdir().unwrap();
+                let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+                let writer = BatchWriter::new(store.clone(), store.clone());
+                let mut batch = StoreBatch::new(&store);
+                batch.put_cell(&tx_hash, 5, cell, 77);
+                if let Some(row_standard) = row_standard {
+                    batch.put_token(
+                        &cell.type_script_hash().unwrap(),
+                        &token_row_from_first_cell(
+                            &code_hash,
+                            hash_type as u8,
+                            &[0x99; 32],
+                            row_standard,
+                            77,
+                        ),
+                    );
+                }
+                batch.commit().unwrap();
+                let shipped = crate::sync::types::InputScriptHashes::from([(
+                    (tx_hash.to_vec(), 5),
+                    (cell.lock_script_hash(), cell.type_script_hash()),
+                )]);
+                writer.get_udt_cells_info_batch(&[(tx_hash.as_slice(), 5)], &shipped)
+            };
+
+            // The token's own row: the cell is its, with its amount.
+            for amount in [0u128, 500] {
+                let read_cell = read(&cell_of(16, Some(amount)), Some(standard)).unwrap();
+                assert_eq!(
+                    read_cell
+                        .values()
+                        .map(|cell| (cell.5, cell.6.as_str()))
+                        .collect::<Vec<_>>(),
+                    vec![(amount, standard)],
+                    "{standard}, amount {amount}, its row in the store"
+                );
+            }
+
+            // An amount, zero included, and no row: the row is lost.
+            for amount in [0u128, 500] {
+                let error = match read(&cell_of(16, Some(amount)), None) {
+                    Ok(read_cell) => panic!(
+                        "{standard}: a consumed cell with the amount {amount} and no token row \
+                         was passed by: {read_cell:?}"
+                    ),
+                    Err(error) => error,
+                };
+                let words = format!("{error:#}");
+                for part in [
+                    "live token writer: consumed cell of a token",
+                    "the cell carries an amount and its token has no row",
+                    &format!("prev_outpoint=0x{}:5", hex::encode(tx_hash)),
+                    "created_at_block=77",
+                    "data_size=16",
+                    &format!("amount={amount}"),
+                ] {
+                    assert!(
+                        words.contains(part),
+                        "{standard}: the error names {part}: {words}"
+                    );
+                }
+            }
+
+            // The row of another standard is not this token's row.
+            let other = if standard == "sudt" { "xudt" } else { "sudt" };
+            for row_standard in [other, "token"] {
+                let error = match read(&cell_of(16, Some(500)), Some(row_standard)) {
+                    Ok(read_cell) => panic!(
+                        "{standard}: a cell whose token row says `{row_standard}` was read on: \
+                         {read_cell:?}"
+                    ),
+                    Err(error) => error,
+                };
+                let words = format!("{error:#}");
+                assert!(
+                    words.contains(&format!(
+                        "its token's row is of standard `{row_standard}` and the cell's pair is \
+                         `{standard}`"
+                    )),
+                    "{standard}: {words}"
+                );
+            }
+
+            // No amount recorded for data that holds one: the lost amount,
+            // refused before the row is asked for.
+            let error = read(&cell_of(16, None), None).expect_err("a lost amount");
+            assert!(
+                error.downcast_ref::<LostUdtAmountAt>().is_some(),
+                "{standard}: {error:#}"
+            );
+
+            // Too short for an amount: the cell holds none and is passed by,
+            // with the token's row or without it.
+            for row in [None, Some(standard)] {
+                for data_size in [0, 8, 15] {
+                    let read_cell = read(&cell_of(data_size, None), row).unwrap();
+                    assert!(
+                        read_cell.is_empty(),
+                        "{standard}, {data_size} bytes, row {row:?}: {read_cell:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_get_udt_cells_info_batch_ignores_typed_cells_without_token_metadata() {
         let dir = tempfile::tempdir().unwrap();

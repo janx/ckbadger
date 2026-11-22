@@ -12238,6 +12238,187 @@ mod tests {
             .await;
         }
 
+        /// Lane "token row and delta order" (A.3): a consumed cell under a
+        /// UDT pair that carries an amount, zero included, and whose token
+        /// has no row. Since a token has its row from its first cell with an
+        /// amount on both paths, no store this build wrote holds that state:
+        /// the row is lost (a store whose live path made a row from a
+        /// transfer only, or corruption). The live token writer passed such
+        /// a cell by, as no token's (it asked the row, not the cell's pair,
+        /// what the cell is), and the batch went on: with an amount above
+        /// zero, to an activity row and holders that never counted it.
+        ///
+        /// The store is the live path's own after 100 and 101 of the
+        /// zero-first chain (101 creates, of each token, a cell holding
+        /// zero), with the row of one token deleted; 102 consumes every one
+        /// of those cells. The batch ends rebuild-required, unretried, naming
+        /// the transaction that spends the cell and the cell, and commits
+        /// nothing: for a token under a pair of each standard.
+        #[tokio::test]
+        async fn a_consumed_cell_with_an_amount_whose_token_row_is_lost_ends_the_live_batch_rebuild_required(
+        ) {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (zero_cells, change) = zero_first_cells();
+            let consume_all = zero_first_tx(
+                0xf2,
+                (0..4).map(|index| input(0xf1, index)).collect(),
+                3 * ZERO_FIRST_CELL + change,
+                &[],
+            );
+            let blocks = zero_first_chain(vec![vec![zero_cells], vec![consume_all]]);
+            for (place, (token, standard)) in a_token_of_each_standard().into_iter().enumerate() {
+                let type_hash = crate::parser::ScriptParser::compute_script_hash(&token);
+                let dir = tempfile::tempdir().unwrap();
+                let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+                let indexer = indexer_for_live_write_test(store.clone());
+                store
+                    .set_secondary_epoch_reward(61_369_863_013_698)
+                    .unwrap();
+                write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+                write_live_blocks_with_parser_token_daily(&indexer, vec![blocks[1].clone()])
+                    .await
+                    .unwrap();
+                let cell = store
+                    .get_cell(&[0xf1; 32], place as i16, &store)
+                    .unwrap()
+                    .expect("the token's zero cell is live");
+                assert_eq!((cell.udt_amount, cell.data_size), (Some(0), 16));
+                assert!(
+                    store.get_token(&type_hash).unwrap().is_some(),
+                    "the {standard} token has its row from its zero cell"
+                );
+                store.delete_cf(store.cf_tokens(), &type_hash).unwrap();
+                // A process of its own takes the store over: every consumed
+                // input is read from the store.
+                indexer.udt_cell_cache.clear();
+
+                let error =
+                    write_live_blocks_with_parser_token_daily(&indexer, vec![blocks[2].clone()])
+                        .await
+                        .err()
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "the live batch went on over a consumed {standard} cell that \
+                                 carries an amount and whose token has no row"
+                            )
+                        });
+                assert!(
+                    crate::lifecycle::is_rebuild_required(&error),
+                    "a lost token row is rebuild-required ({standard}): {error:#}"
+                );
+                assert_eq!(
+                    crate::sync::pipeline::classify_batch_write_failure(&error),
+                    crate::sync::pipeline::BatchWriteFailurePolicy::FailFastRebuildRequired,
+                    "the writer loop must not clean up and retry it ({standard}): {error:#}"
+                );
+                let words = format!("{error:#}");
+                for part in [
+                    "live token writer: consumed cell of a token",
+                    "the cell carries an amount and its token has no row",
+                    "block=102",
+                    &format!("tx_hash=0x{}", hex::encode([0xf2; 32])),
+                    "tx_index=1",
+                    &format!("input_index={place}"),
+                    &format!("prev_outpoint=0x{}:{place}", hex::encode([0xf1; 32])),
+                    "created_at_block=101",
+                    &format!("type_script_hash=0x{}", hex::encode(&type_hash)),
+                    "amount=0",
+                    "delete RocksDB and re-sync from genesis",
+                ] {
+                    assert!(
+                        words.contains(part),
+                        "the error names {part} ({standard}): {words}"
+                    );
+                }
+                // Nothing of the batch is committed.
+                assert_eq!(store.get_sync_status().unwrap().tip_block_number, 101);
+                assert!(store
+                    .get_cell(&[0xf1; 32], place as i16, &store)
+                    .unwrap()
+                    .is_some());
+                assert!(store.get_tx_by_hash(&[0xf2; 32]).unwrap().is_none());
+            }
+        }
+
+        /// A.3, what no refusal may stop: a correct store through a reorg.
+        /// The token's row is written in the scope of the block of its first
+        /// cell with an amount, so the rollback that takes that block away
+        /// takes the row with the cell, and the replay writes both again.
+        /// 101 (the zero cells) and 102 (each moved to another lock) are
+        /// written, rolled back to 100, and written again, a block a batch
+        /// with every consumed input read from the store: the live path
+        /// stops nowhere and the store is the bulk sync's, byte for byte.
+        #[tokio::test]
+        async fn a_zero_first_tokens_row_goes_and_returns_with_its_first_cell_through_a_reorg() {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (zero_cells, change) = zero_first_cells();
+            let moved: Vec<_> = (0..3)
+                .map(|token| (token, zero_first_b(token), 0))
+                .collect();
+            let move_all = zero_first_tx(
+                0xf2,
+                (0..4).map(|index| input(0xf1, index)).collect(),
+                3 * ZERO_FIRST_CELL + change,
+                &moved,
+            );
+            let blocks = zero_first_chain(vec![vec![zero_cells], vec![move_all]]);
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    &blocks,
+                )
+                .expect("the bulk sync runs to the end");
+
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let indexer = indexer_for_live_write_test(store.clone());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+            let rows = |store: &CkbadgerStore| {
+                a_token_of_each_standard()
+                    .into_iter()
+                    .map(|(token, _)| {
+                        store
+                            .get_token(&crate::parser::ScriptParser::compute_script_hash(&token))
+                            .unwrap()
+                            .map(|row| row.first_seen_block)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for round in ["first", "replayed"] {
+                for block in &blocks[1..] {
+                    indexer.udt_cell_cache.clear();
+                    write_live_blocks_with_parser_token_daily(&indexer, vec![block.clone()])
+                        .await
+                        .unwrap_or_else(|error| {
+                            panic!("the live path stopped ({round} writing): {error:#}")
+                        });
+                }
+                assert_eq!(rows(&store), vec![Some(101); 3], "{round} writing");
+                if round == "first" {
+                    indexer.writer.cleanup_batch_range(101, 102).unwrap();
+                    // as the writer loop does after a cleanup
+                    indexer.reconcile_hodl_tracker_with_tip(100).unwrap();
+                    indexer.reconcile_cell_dist_tracker_with_tip(100).unwrap();
+                    assert_eq!(
+                        rows(&store),
+                        vec![None; 3],
+                        "the rollback of 101 takes each token's row with its first cell"
+                    );
+                    for place in 0..3 {
+                        assert!(store
+                            .get_cell(&[0xf1; 32], place, &store)
+                            .unwrap()
+                            .is_none());
+                    }
+                }
+            }
+            assert_both_paths_wrote_alike(&bulk, &store);
+        }
+
         /// Lane "amount fail fast": the live token writer reads a consumed
         /// cell as a token's when a token row stands under its type script
         /// hash, and stops at such a cell with data of 16 bytes or more and no
