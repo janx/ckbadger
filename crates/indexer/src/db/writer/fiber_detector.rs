@@ -620,7 +620,18 @@ mod tests {
                 type_hash_type: Some(1),
                 type_script_hash: None,
                 type_args: self.type_args.as_deref(),
-                udt_amount: None,
+                // What a consumed cell brings on every path: for a cell of a
+                // UDT pair, the amount recorded when it was created, which is
+                // the amount rule's reading of its data (the fixture holds
+                // the data; the paths hold the recorded amount). The builder
+                // stops at a UDT cell of 16 bytes or more that brings none.
+                udt_amount: self
+                    .type_code_hash
+                    .as_deref()
+                    .and_then(|code_hash| {
+                        crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, 1)
+                    })
+                    .and_then(|_| crate::parser::UdtParser::parse_amount(&self.data)),
                 bit_cell_identity_id: None,
                 dotcell: None,
                 data_size: self.data.len() as i32,

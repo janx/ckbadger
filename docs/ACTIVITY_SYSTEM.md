@@ -418,7 +418,7 @@ The builder uses an `OwnerAccum` accumulator struct per lock_hash:
 
 - Matches code_hash against `CodeHashes` type_scripts lookup
 - DAO: records deposit/withdraw flags for protocol detector consumption
-- UDT: parse amount from `udt_amount` field (pre-fetched) or cell data via `UdtParser::parse_amount()`
+- UDT: the consumed cell's amount by `consumed_udt_amount()` (see "UDT Amount Parsing" below)
 - Spore: extract type args as the object ID
 - DotBit: resolve the canonical 20-byte AccountCell ID
 - BitCell: use the pre-parsed 32-byte identity ID retained with bulk/live-cell facts; legacy cells derive it from the full CKB-personalized account-name hash, while current cells use non-zero 32-byte type args
@@ -486,9 +486,22 @@ a Transfer.
 
 ### UDT Amount Parsing
 
-For inputs, the builder consumes `InputCellView.udt_amount`, pre-computed while resolving the input
-cell from the append-only store. For outputs, amounts are parsed directly from `ParsedCell.data`
-via `UdtParser::parse_amount()` (first 16 bytes as little-endian u128).
+For outputs, amounts are parsed directly from the cell's data via `UdtParser::parse_amount()`
+(first 16 bytes as little-endian u128; shorter data holds none).
+
+An input reaches the builder without its data. It brings the amount recorded when the cell was
+created (`InputCellView.udt_amount`: the live path reads it from the cell's payload in the
+append-only store, the bulk path from the live-cell slot, the pool mirror from the node's copy of
+the cell) and the cell's data length (`InputCellView.data_size`). The two are read together by one
+function, `consumed_udt_amount()` (the rule itself is `UdtParser::recorded_amount()`):
+
+- a recorded amount is the amount;
+- none recorded and data of 0 to 15 bytes: the cell holds none (an owner-mode cell, for one) and
+  moves nothing of its owner's token position;
+- none recorded and any other data size: the indexer lost the amount. It is an error naming the
+  block, the transaction, the input, its out point and the data size. The bulk sync ends there;
+  the live batch is rolled back whole; the pool mirror records the pending transaction as failed.
+  It is never skipped or read as zero.
 
 ---
 

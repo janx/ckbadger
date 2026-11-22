@@ -94,6 +94,10 @@ pub struct InputCellView<'a> {
     pub type_hash_type: Option<i16>,
     pub type_script_hash: Option<&'a [u8]>,
     pub type_args: Option<&'a [u8]>,
+    /// The amount recorded for the cell when it was created, for a cell of a
+    /// UDT pair whose data holds one. Read with `data_size` by the one
+    /// function ([`consumed_udt_amount`]), never alone: none recorded is a
+    /// cell that holds none only when its data is shorter than an amount.
     pub udt_amount: Option<u128>,
     /// Pre-parsed `.bit Cell` identity ID carried by the bulk live-cell arena.
     /// Live sync leaves this unset because it retains the input cell data.
@@ -105,8 +109,9 @@ pub struct InputCellView<'a> {
     pub dotcell: Option<&'a DotCellNameData>,
     /// The consumed cell's own data length. `data` is not the cell's data in
     /// every path (live and bulk pass a `.bit` account id or nothing), so a
-    /// detector that classifies a cell by its data size reads it here — the
-    /// Fiber funding-cell arbiter does, identically for inputs and outputs.
+    /// reader that needs the cell's data size reads it here: the Fiber
+    /// funding-cell arbiter, identically for inputs and outputs, and the
+    /// reading of a UDT cell's amount ([`consumed_udt_amount`]).
     pub data_size: i32,
     pub data: &'a [u8],
     pub is_dao_withdraw_request: bool,
@@ -685,7 +690,7 @@ fn build_tx_actions<'a>(
 
         if let Some(type_code_hash) = input.type_code_hash {
             accum.involved_scripts.insert(type_code_hash);
-            classify_input(accum, input, type_code_hash, hashes)?;
+            classify_input(accum, tx, input_idx, input, type_code_hash, hashes)?;
         }
     }
 
@@ -1197,32 +1202,49 @@ fn dedup_protocol_actions(actions: &mut Vec<ProtocolAction>) {
 /// (the bulk sync ends; the live batch is rolled back whole and the indexer
 /// exits, to stop at the same block when it is started again); the pool
 /// mirror records the pending transaction as failed.
+///
+/// On the path that has an amount this is one test of `udt_amount`; the data
+/// size is read only when there is none, and the error is built apart.
 #[inline]
 pub(crate) fn consumed_udt_amount(
     tx: &TxView<'_>,
     input_index: usize,
     input: &InputCellView<'_>,
 ) -> Result<Option<u128>> {
-    UdtParser::recorded_amount(input.udt_amount, input.data_size).map_err(|lost| {
-        anyhow!(
-            "activity builder: consumed UDT cell: {lost}: \
-             block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
-             data_size={}",
-            tx.block_number,
-            hex::encode(tx.tx_hash),
-            tx.tx_index,
-            input_index,
-            hex::encode(input.previous_tx_hash),
-            input.previous_output_index,
-            input.data_size
-        )
-    })
+    UdtParser::recorded_amount(input.udt_amount, input.data_size)
+        .map_err(|lost| lost_consumed_udt_amount(lost, tx, input_index, input))
 }
 
-/// One typed input's part in its owner's position: `input`, a consumed cell
-/// whose type script's code hash is `type_code_hash`.
+/// [`consumed_udt_amount`]'s error: the builder's place for a consumed cell
+/// (the block, the transaction, the input, its out point and its data size).
+#[cold]
+fn lost_consumed_udt_amount(
+    lost: crate::parser::udt::LostUdtAmount,
+    tx: &TxView<'_>,
+    input_index: usize,
+    input: &InputCellView<'_>,
+) -> anyhow::Error {
+    anyhow!(
+        "activity builder: consumed UDT cell: {lost}: \
+         block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
+         data_size={}",
+        tx.block_number,
+        hex::encode(tx.tx_hash),
+        tx.tx_index,
+        input_index,
+        hex::encode(input.previous_tx_hash),
+        input.previous_output_index,
+        input.data_size
+    )
+}
+
+/// One typed input's part in its owner's position: `input`, the consumed
+/// cell at `input_index` of `tx`, whose type script's code hash is
+/// `type_code_hash`.
 fn classify_input<'a>(
     accum: &mut OwnerAccum<'a>,
+    tx: &TxView<'_>,
+    input_index: usize,
     input: &InputCellView<'a>,
     type_code_hash: &'a [u8],
     hashes: &CodeHashes,
@@ -1231,7 +1253,6 @@ fn classify_input<'a>(
         type_hash_type,
         type_script_hash,
         type_args,
-        udt_amount,
         bit_cell_identity_id,
         data,
         is_dao_withdraw_request,
@@ -1252,16 +1273,18 @@ fn classify_input<'a>(
     }
     match kind {
         Some(AssetKind::Udt) => {
-            if let Some(tsh) = type_script_hash {
-                if let Some(amount) = udt_amount {
-                    let entry = accum.udt_deltas.entry(tsh).or_insert((0, 0));
-                    entry.0 = entry.0.checked_add(amount).ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "udt input delta overflow: type_hash=0x{}",
-                            hex::encode(tsh)
-                        )
-                    })?;
-                }
+            // The one reading of a consumed UDT cell (`consumed_udt_amount`):
+            // its recorded amount; none for a cell too short to hold one,
+            // which moves nothing of its owner's; an error naming the cell
+            // for an amount the indexer lost. `classify` reads a pair as a
+            // UDT from the amount rule's own test and nothing else
+            // (`every_pair_the_builder_reads_as_a_udt_is_a_udt_pair_of_the_amount_rule`).
+            let amount = consumed_udt_amount(tx, input_index, input)?;
+            if let (Some(tsh), Some(amount)) = (type_script_hash, amount) {
+                let entry = accum.udt_deltas.entry(tsh).or_insert((0, 0));
+                entry.0 = entry.0.checked_add(amount).ok_or_else(|| {
+                    anyhow::anyhow!("udt input delta overflow: type_hash=0x{}", hex::encode(tsh))
+                })?;
             }
         }
         Some(AssetKind::Dao) => {
