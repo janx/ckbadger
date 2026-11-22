@@ -11,6 +11,13 @@ import daoWithdraw from '@/__tests__/fixtures/cell-inventory/dao-withdraw.json';
 import dotbit from '@/__tests__/fixtures/cell-inventory/dotbit.json';
 import did from '@/__tests__/fixtures/cell-inventory/did.json';
 import mnft from '@/__tests__/fixtures/cell-inventory/mnft.json';
+import {
+  compatibleTokenCell,
+  RUSD_DISPLAY,
+  RUSD_DISPLAY_NO_AMOUNT,
+  RUSD_NO_AMOUNT_REASON,
+  RUSD_TYPE_HASH,
+} from '@/__tests__/utils/compatible-token-cell';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -109,6 +116,56 @@ describe('CellInventoryLine (lane U, U6)', () => {
       '/mainnet/tokens/0xb5fdb4e8ad52f5e3ed4a294c01ca99f7811b06baef2e7fce5b7d4ebbf006717d'
     );
     expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+  });
+
+  // Lane "compatible token pages": a cell of an xUDT-compatible token (RUSD, whose deployment's
+  // slug is `stable-asset`) read "This cell carries the type script Stable++ Asset": no token, no
+  // amount, no link to the token's page. The line's list of token cells was two slugs.
+  it('says how much of which token a cell of an xUDT-compatible token holds, and links the token', () => {
+    view(compatibleTokenCell(), { typeName: 'Stable++ Asset' });
+    const line = screen.getByTestId('cell-inventory');
+    expect(line).toHaveTextContent(/^This cell holds 102 RUSD$/);
+    expect(line.querySelector('[data-class="tokens"]')).not.toBeNull();
+    const links = within(line).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAccessibleName('102 RUSD');
+    expect(links[0]).toHaveAttribute('href', `/mainnet/tokens/${RUSD_TYPE_HASH}`);
+    expect(links[0]).toHaveClass('text-text-bright');
+    // the item's line, not the sentence of a cell that is no item
+    expect(screen.queryByTestId('cell-kind')).toBeNull();
+    expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+  });
+
+  it('says a compatible token cell with no amount holds no readable amount of its token, and why', () => {
+    view(compatibleTokenCell(RUSD_DISPLAY_NO_AMOUNT), { typeName: 'Stable++ Asset' });
+    const line = screen.getByTestId('cell-inventory');
+    expect(line).toHaveTextContent(
+      `This cell holds no readable amount of RUSD · ${RUSD_NO_AMOUNT_REASON}`
+    );
+    expect(within(line).getByTestId('cell-inventory-no-amount')).toHaveTextContent(
+      RUSD_NO_AMOUNT_REASON
+    );
+    expect(within(line).getByRole('link', { name: 'RUSD' })).toHaveAttribute(
+      'href',
+      `/mainnet/tokens/${RUSD_TYPE_HASH}`
+    );
+  });
+
+  // No widening: the display decides, not a family's name. The Stable++ pool's own cell (the API
+  // gives it no display) is said by its type script, as before.
+  it('still says a cell the API does not call a token by its type script', () => {
+    view(
+      compatibleTokenCell(RUSD_DISPLAY, {
+        display: null,
+        dataAnalysis: undefined,
+        protocolScript: { lock: null, type: 'stable-pool' },
+      }),
+      { typeName: 'Stable++ Pool' }
+    );
+    expect(screen.queryByTestId('cell-inventory')).toBeNull();
+    expect(screen.getByTestId('cell-kind')).toHaveTextContent(
+      /^This cell carries the type script Stable\+\+ Pool$/
+    );
   });
 
   // Seals by kind (C8, C9): a token's unit is the token's own text, with no length bound. "5,913.45087427
