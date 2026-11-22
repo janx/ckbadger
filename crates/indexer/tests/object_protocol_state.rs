@@ -402,6 +402,29 @@ fn bulk_build_object_fixture() -> Vec<BlockResponseWithCycles> {
     ]
 }
 
+/// A cellbase with no output, as mainnet blocks 1 to 11 carry: every block a
+/// node serves has its cellbase first, and the bulk sync reads the first
+/// transaction as the cellbase by its position. It creates no cell and
+/// touches no balance.
+fn outputless_cellbase(hash_byte: u8) -> TransactionView {
+    TransactionView {
+        hash: format!("0x{}", format!("{hash_byte:02x}").repeat(32)),
+        version: "0x0".to_string(),
+        cell_deps: vec![],
+        header_deps: vec![],
+        inputs: vec![CellInput {
+            since: "0x0".to_string(),
+            previous_output: OutPoint {
+                tx_hash: format!("0x{}", "00".repeat(32)),
+                index: "0xffffffff".to_string(),
+            },
+        }],
+        outputs: vec![],
+        outputs_data: vec![],
+        witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
+    }
+}
+
 fn bulk_build_cluster_update_fixture() -> Vec<BlockResponseWithCycles> {
     let cluster_id = [0x44; 32];
     let owner_lock = fixture_lock_script(&format!("0x{}", "0c".repeat(20)));
@@ -474,7 +497,7 @@ fn bulk_build_cluster_update_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header(14_001_101, 0xa2, 1_700_001_010_000),
                 uncles: vec![],
-                transactions: vec![update_tx],
+                transactions: vec![outputless_cellbase(0xc2), update_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -604,7 +627,7 @@ fn bulk_build_mnft_object_fixture() -> Vec<BlockResponseWithCycles> {
                 // hourly transfer must stay in the parent's t* hour.
                 header: fixture_header(14_002_001, 0x92, 1_700_099_998_000),
                 uncles: vec![],
-                transactions: vec![transfer_tx],
+                transactions: vec![outputless_cellbase(0xc2), transfer_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -613,7 +636,7 @@ fn bulk_build_mnft_object_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header(14_002_002, 0x93, 1_700_100_020_000),
                 uncles: vec![],
-                transactions: vec![consume_tx],
+                transactions: vec![outputless_cellbase(0xc3), consume_tx],
                 proposals: vec![],
             },
             cycles: None,

@@ -3735,6 +3735,29 @@ mod tests {
         data
     }
 
+    /// A cellbase with no output, as mainnet blocks 1 to 11 carry: every block a
+    /// node serves has its cellbase first, and the bulk sync reads the first
+    /// transaction as the cellbase by its position. It creates no cell and
+    /// touches no balance.
+    fn outputless_cellbase(hash_byte: u8) -> TransactionView {
+        TransactionView {
+            hash: format!("0x{}", format!("{hash_byte:02x}").repeat(32)),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            inputs: vec![CellInput {
+                since: "0x0".to_string(),
+                previous_output: OutPoint {
+                    tx_hash: format!("0x{}", "00".repeat(32)),
+                    index: "0xffffffff".to_string(),
+                },
+            }],
+            outputs: vec![],
+            outputs_data: vec![],
+            witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
+        }
+    }
+
     fn bulk_build_mnft_object_fixture() -> Vec<BlockResponseWithCycles> {
         let issuer_id = [0x44; 20];
         let mut class_id = issuer_id.to_vec();
@@ -3818,8 +3841,6 @@ mod tests {
                 "0x{}",
                 hex::encode(create_mnft_token_data(&[1, 2, 3, 4, 5, 6, 7, 8], 1, 0))
             )],
-            // First tx of its fixture block: block parsing requires a valid
-            // CellbaseWitness in transactions[0].witnesses[0].
             witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
         };
 
@@ -3837,7 +3858,6 @@ mod tests {
             }],
             outputs: vec![],
             outputs_data: vec![],
-            // First tx of its fixture block (see transfer_tx note).
             witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
         };
 
@@ -3855,7 +3875,7 @@ mod tests {
                 block: BlockView {
                     header: fixture_header(14_002_001, 0x92, 1_700_100_010_000),
                     uncles: vec![],
-                    transactions: vec![transfer_tx],
+                    transactions: vec![outputless_cellbase(0xc2), transfer_tx],
                     proposals: vec![],
                 },
                 cycles: None,
@@ -3864,7 +3884,7 @@ mod tests {
                 block: BlockView {
                     header: fixture_header(14_002_002, 0x93, 1_700_100_020_000),
                     uncles: vec![],
-                    transactions: vec![consume_tx],
+                    transactions: vec![outputless_cellbase(0xc3), consume_tx],
                     proposals: vec![],
                 },
                 cycles: None,
