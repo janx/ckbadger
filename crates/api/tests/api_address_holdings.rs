@@ -2064,10 +2064,15 @@ async fn an_address_owning_token_cells_too_short_for_an_amount_is_served_with_th
             .iter()
             .filter(|cell| cell.token.is_some() || !path.contains("class=token"))
             .collect();
-        // every cell of the filter on one page, and the route's own count of
-        // them: the count `/holdings` gives the class
+        // Every cell of the filter is on the one page. The whole list carries
+        // the address's count of live cells; a class page carries no total
+        // (the route does not scan the owner's whole set to count a filter):
+        // its count is the class's in `/holdings`, asserted above.
         assert_eq!(rows.len(), expected.len(), "{path}: {cells}");
-        assert_eq!(cells["total"], expected.len(), "{path}: {cells}");
+        assert_eq!(cells["hasMore"], false, "{path}: {cells}");
+        if !path.contains("class=token") {
+            assert_eq!(cells["total"], expected.len(), "{path}: {cells}");
+        }
         for (row, cell) in rows.iter().zip(expected) {
             let at = format!("{path}: {}:{}", cell.tx_hash, cell.index);
             assert_eq!(

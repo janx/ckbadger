@@ -575,6 +575,14 @@ index in one pinned read view. It returns:
   types with a positive balance, `object` and `identity` count current items.
   A zero-amount token cell contributes capacity and a token cell count, but no
   positive-balance token holding; this agrees with `/addresses/{addr}/tokens`.
+  So does a cell under a token's type script whose data is too short to hold an
+  amount (0 to 15 bytes; the chain admits it): it is a live cell of the address
+  in the `token` class, with its capacity, and no holding of a token, whether
+  or not the token has a row (the indexer writes one from cells with an amount).
+  A token cell with 16 bytes of data or more and no recorded amount is neither:
+  the amount written when it was created is lost, and the request fails, named
+  by the address and the cell's out point (`UdtParser::recorded_amount`, the
+  one rule both routes read a token cell's amount by).
 - `depositCellsCount`, `withdrawalRequestCellsCount`, `daoUnclaimedCompensation`,
   `estimatedApc` (string, or null without current DAO cells).
 - `objectComposition`: fixed counters `pureCkb`, `btcCkb`,
@@ -631,7 +639,10 @@ interface AddressCell {
 `class` groups the page's filters and totals; `typeCellType` is the cell's class
 by its type script (`transaction_structure::cell_type`), the same value the cell
 detail serves as `typeCellType` and the transaction detail as `cellType`.
-`display` reuses the transaction-cell descriptor. Current mNFT holdings may use
+`display` reuses the transaction-cell descriptor: a token cell too short for an
+amount has `amount: null` and the `noAmountReason` its cell detail gives, and
+`name`, `symbol` and `decimals` of the token's row where it has one. Current
+mNFT holdings may use
 the current class name/composition, while historical transaction tiles retain
 their immutable-evidence rules. `createdAtBlock` is the current outpoint creation
 height; identity `heldSinceBlock` additionally follows canonical same-owner
