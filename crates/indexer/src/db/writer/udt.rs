@@ -147,23 +147,34 @@ impl BatchWriter {
                             output_index
                         )
                     })?;
-                // Only include cells that have a type script (UDT cells always have one).
-                // A payload has either its whole type script or none of it, so the
-                // type script hash, the code hash and the hash type are present together.
-                let (
-                    Some(type_script_hash),
-                    Some(type_code_hash),
-                    Some(type_hash_type),
-                    Some(type_args),
-                ) = (
-                    *type_script_hash,
-                    info.type_code_hash,
-                    info.type_hash_type,
-                    info.type_args.as_deref(),
-                )
-                else {
-                    continue;
-                };
+                // The cell's type script, whole or absent, from the payload's
+                // one accessor (`LiveCellInfo::type_script`: a stored payload
+                // has all of it or none, its codec refuses a partial one).
+                // The parser derived the script hashes from the same payload,
+                // so the two agree on whether the cell is typed. A cell
+                // without a type script is no token's cell. A disagreement is
+                // a defect of this build and is refused with the cell named.
+                // (It was one pattern over four separate options that
+                // skipped, in silence, every combination but "all present":
+                // a second path for states that cannot be, and one that would
+                // drop a token's consumed cell from its transfers.)
+                let (type_script_hash, (type_code_hash, type_hash_type, type_args)) =
+                    match (*type_script_hash, info.type_script()) {
+                        (None, None) => continue,
+                        (Some(type_script_hash), Some(type_script)) => {
+                            (type_script_hash, type_script)
+                        }
+                        (derived, payload) => anyhow::bail!(
+                            "{LIVE_TOKEN_WRITER}: the derived script hashes and the stored \
+                             payload disagree on the consumed cell's type script: \
+                             outpoint=0x{}:{}, derived type script hash present={}, payload \
+                             type script present={}",
+                            hex::encode(tx_hash),
+                            output_index,
+                            derived.is_some(),
+                            payload.is_some()
+                        ),
+                    };
 
                 // What the cell is, its pair says: a token's cell is a cell
                 // under a UDT pair, by the amount rule's own test
@@ -173,7 +184,7 @@ impl BatchWriter {
                 // cell's type script hash": that read a LOST row as "no
                 // token's cell" and passed the cell by.)
                 let Some(standard) = crate::parser::UdtParser::is_udt_code_hash_bytes(
-                    &type_code_hash,
+                    type_code_hash,
                     type_hash_type,
                 ) else {
                     continue;

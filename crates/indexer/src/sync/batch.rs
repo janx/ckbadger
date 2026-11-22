@@ -860,8 +860,17 @@ fn lost_amount_with_its_consumer(
     // (`LostTokenRowAt`), is placed the same way.
     let error = match error.downcast::<crate::db::writer::udt::LostTokenRowAt>() {
         Ok(lost) => {
+            // A lost-row refusal that names no cell is the writer's own
+            // (a token that moves without its row): placed already, by the
+            // token and the transaction that moves it, and handed back as it
+            // is. This arm stays although the stage sends only its reader's
+            // errors here, which always name their cell: one fact has one
+            // type (`LostTokenRowAt`), that type's cell is optional because
+            // the writer's own step knows none, and for an error that names
+            // no cell this function's contract is to pass it through. It
+            // computes nothing a second way, and it is reached by its test
+            // (`a_lost_row_refusal_that_names_no_cell_passes_the_consumer_placement_as_it_is`).
             let Some((tx_hash, output_index)) = lost.out_point() else {
-                // placed already, by the token and the transaction that moves it
                 return anyhow::Error::new(lost);
             };
             return match consumer_of(tx_hash, output_index) {
