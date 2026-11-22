@@ -3610,6 +3610,117 @@ mod tests {
         assert_eq!(udt_owner_token_deltas(&actions), expected);
     }
 
+    /// What the builder makes of one transaction of `UDT_OWNER` alone that
+    /// consumes and creates these cells, in these orders: each a token (by a
+    /// number: its type script hash is `[number; 32]`) and its amount.
+    fn build_tx_of_token_cells(consumed: &[(u8, u128)], created: &[(u8, u128)]) -> TxActions {
+        let (code_hash, hash_type) = a_pair_of_each_udt_standard()[1].clone();
+        let consumed: Vec<_> = consumed
+            .iter()
+            .map(|(token, amount)| {
+                let mut cell = make_input(UDT_OWNER, 142_00000000, 142_00000000);
+                cell.type_code_hash = Some(code_hash.clone());
+                cell.type_hash_type = Some(hash_type);
+                cell.type_script_hash = Some(vec![*token; 32]);
+                cell.type_args = Some(vec![*token; 32]);
+                cell.udt_amount = Some(*amount);
+                cell
+            })
+            .collect();
+        let created: Vec<_> = created
+            .iter()
+            .map(|(token, amount)| {
+                let mut cell = make_output(
+                    UDT_OWNER,
+                    142_00000000,
+                    Some(code_hash.clone()),
+                    Some(vec![*token; 32]),
+                    Some(vec![*token; 32]),
+                    amount.to_le_bytes().to_vec(),
+                );
+                cell.type_hash_type = Some(hash_type);
+                cell
+            })
+            .collect();
+        let tx = TxView {
+            tx_hash: &[0x9A; 32],
+            block_hash: &[0x9B; 32],
+            tx_index: 2,
+            block_number: 14_000_000,
+            timestamp: 1_700_000_000,
+            is_cellbase: false,
+            dotbit_action: None,
+            inputs: consumed
+                .iter()
+                .map(|cell| {
+                    let mut view = cell.view();
+                    view.data_size = 16;
+                    view
+                })
+                .collect(),
+            outputs: created.iter().map(|cell| cell.view()).collect(),
+        };
+        build_tx_actions_for_block_no_detectors(&[tx])
+            .unwrap()
+            .pop()
+            .expect("one transaction")
+    }
+
+    /// Lane "token row and delta order", round 2 (3): the structure at the
+    /// size where it changes how it finds a token. Up to fifteen tokens of a
+    /// party it looks through them; the sixteenth builds a hash index, and
+    /// every later token is put into it. A party with exactly 15, 16 and 17
+    /// tokens in one transaction: it consumes 50 units of one token it
+    /// creates none of and 4 units of token 0, and creates the others once
+    /// each (5 units) in the order of their numbers. Three are met again:
+    /// token 2 right after token 3 (before any index); token 1 after the
+    /// last one (from sixteen tokens on: a token from before the index,
+    /// found through it); and the NEWEST token once more at the very end
+    /// (with sixteen tokens it is the one whose arrival built the index;
+    /// with seventeen it was first met after the index was built, and is
+    /// found through it). The deltas are the rule's: the arrived in the
+    /// order of their first created cell, each with its net (token 0, which
+    /// a consumed cell shows first, among them), then the departed.
+    #[test]
+    fn a_party_with_15_16_and_17_tokens_has_them_in_order_with_their_nets() {
+        for tokens in [15u8, 16, 17] {
+            // one token is only consumed: the others are numbers 0..=newest
+            let newest = tokens - 2;
+            let consumed = [(200u8, 50u128), (0, 4)];
+            let mut created: Vec<(u8, u128)> = Vec::new();
+            for token in 0..=newest {
+                created.push((token, 5));
+                if token == 3 {
+                    created.push((2, 3));
+                }
+            }
+            created.push((1, 7));
+            created.push((newest, 9));
+
+            let actions = build_tx_of_token_cells(&consumed, &created);
+            let expected: Vec<([u8; 32], i128)> = (0..=newest)
+                .map(|token| {
+                    let net = match token {
+                        token if token == newest => 14,
+                        // 5 created, 4 consumed
+                        0 => 1,
+                        1 => 12,
+                        2 => 8,
+                        _ => 5,
+                    };
+                    ([token; 32], net)
+                })
+                .chain([([200u8; 32], -50)])
+                .collect();
+            assert_eq!(expected.len(), usize::from(tokens));
+            assert_eq!(
+                udt_owner_token_deltas(&actions),
+                expected,
+                "a party with {tokens} tokens in one transaction"
+            );
+        }
+    }
+
     /// `UDT_OWNER`'s token delta in `actions`, as `(magnitude, negative)`.
     fn udt_owner_token_delta(actions: &TxActions) -> Option<(u128, bool)> {
         find_participant(actions, UDT_OWNER)
