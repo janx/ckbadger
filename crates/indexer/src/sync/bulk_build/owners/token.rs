@@ -1899,6 +1899,240 @@ mod tests {
         assert!(!owner.tokens.contains_key(&vec![0xbb; 32]));
     }
 
+    /// A UDT cell of one standard in a transaction at block 500, index 4, as
+    /// the token owner is handed it: created (output 7 of the transaction) or
+    /// consumed (the out point 0xef…:3), with what the facts builder recorded
+    /// of its amount and its data length. Its type script is under a real pair
+    /// of the standard.
+    struct UdtCellOfTx {
+        tag: CellSemanticTag,
+        frozen: crate::sync::bulk_build::interner::FrozenIdentityView,
+        type_hash_id: InternId,
+        code_hash_id: InternId,
+        hash_type: i16,
+        args_id: InternId,
+        lock_id: InternId,
+    }
+
+    impl UdtCellOfTx {
+        /// One per UDT tag: sUDT and xUDT by their mainnet references, and a
+        /// pair of the registry's compatible list.
+        fn of_each_standard() -> Vec<Self> {
+            let code = |hash: &str| -> [u8; 32] {
+                crate::rpc::parse_hex_to_bytes(hash)
+                    .try_into()
+                    .expect("a 32-byte code hash")
+            };
+            let pairs = [
+                (code(crate::parser::udt::SUDT_CODE_HASH), 1u8),
+                (code(crate::parser::udt::XUDT_CODE_HASH_TYPE), 1),
+                crate::parser::registry::a_compatible_pair_for_test(),
+            ];
+            let cells: Vec<Self> = pairs
+                .into_iter()
+                .map(|(code_hash, hash_type)| {
+                    let standard =
+                        UdtParser::is_udt_code_hash_bytes(&code_hash, i16::from(hash_type))
+                            .expect("a UDT pair of the amount rule");
+                    let interner = IdentityInterner::default();
+                    let type_hash_id = interner.intern_bytes(vec![0xaa; 32]);
+                    let code_hash_id = interner.intern_bytes(code_hash.to_vec());
+                    let args_id = interner.intern_bytes(vec![0xcc; 32]);
+                    let lock_id = interner.intern_bytes(vec![0xdd; 32]);
+                    Self {
+                        tag: CellSemanticTag::of_udt(standard),
+                        frozen: interner.snapshot_for_reads(),
+                        type_hash_id,
+                        code_hash_id,
+                        hash_type: i16::from(hash_type),
+                        args_id,
+                        lock_id,
+                    }
+                })
+                .collect();
+            assert_eq!(
+                cells.iter().map(|cell| cell.tag).collect::<Vec<_>>(),
+                vec![
+                    CellSemanticTag::Sudt,
+                    CellSemanticTag::Xudt,
+                    CellSemanticTag::XudtCompatible
+                ],
+                "every UDT tag"
+            );
+            cells
+        }
+
+        fn created(&self, udt_amount: Option<u128>, data_size: i32) -> CellFacts {
+            CellFacts {
+                outpoint: OutPointKey::new([0xcd; 32], 7),
+                created_at_block: 500,
+                created_by_block_dao_ar: 1,
+                capacity: 200_00000000,
+                lock_script_hash_id: self.lock_id,
+                lock_code_hash_id: self.lock_id,
+                lock_hash_type: 1,
+                lock_args_id: self.args_id,
+                type_script_hash_id: Some(self.type_hash_id),
+                type_code_hash_id: Some(self.code_hash_id),
+                type_hash_type: Some(self.hash_type),
+                type_args_id: Some(self.args_id),
+                occupied_capacity: 142_00000000,
+                data_size,
+                data: Vec::new(),
+                data_hash: None,
+                udt_amount,
+                semantic_tag: self.tag,
+                dao_state: None,
+                protocol_facts: None,
+            }
+        }
+
+        fn consumed(&self, udt_amount: Option<u128>, data_size: i32) -> ResolvedInputFacts {
+            ResolvedInputFacts {
+                outpoint: OutPointKey::new([0xef; 32], 3),
+                created_at_block: 400,
+                created_by_block_dao_ar: 1,
+                capacity: 200_00000000,
+                occupied_capacity: 142_00000000,
+                data_size,
+                data_hash: None,
+                udt_amount,
+                lock_script_hash_id: self.lock_id,
+                lock_code_hash_id: self.lock_id,
+                lock_hash_type: 1,
+                lock_args_id: self.args_id,
+                type_script_hash_id: Some(self.type_hash_id),
+                type_code_hash_id: Some(self.code_hash_id),
+                type_hash_type: Some(self.hash_type),
+                type_args_id: Some(self.args_id),
+                semantic_tag: self.tag,
+                dao_state: None,
+                dao_compensation_ars: None,
+                protocol_facts: None,
+            }
+        }
+
+        fn tx(inputs: Vec<ResolvedInputFacts>, cells: Vec<CellFacts>) -> ResolvedTxFacts<'static> {
+            ResolvedTxFacts {
+                tx_hash: [0xcd; 32],
+                block_number: 500,
+                block_hash: [0x01; 32],
+                timestamp_ms: 1_700_000_000_000,
+                chain_time_ms: 1_700_000_000_000,
+                block_dao_ar: 1,
+                tx_index: 4,
+                dotbit_action: None,
+                resolved_inputs: inputs,
+                cells: cells.into(),
+            }
+        }
+    }
+
+    /// The token owner reads a UDT cell's amount from what was recorded when
+    /// the cell was created. A UDT-tagged cell with no amount and data that
+    /// holds one (16 bytes, or 48: an amount and extension data) is the
+    /// indexer's own lost amount, and the bulk build stops at it, naming the
+    /// cell: consumed, its live-cell slot carries no amount; created, this
+    /// batch's own facts builder read none from data that holds one, which is
+    /// what layout 9's builder did for every xUDT-compatible cell. Both were
+    /// skipped in silence (no token row, holder or transfer), to the end of a
+    /// sync nothing stopped.
+    #[test]
+    fn token_owner_stops_at_a_udt_cell_whose_amount_is_lost() {
+        for cell in UdtCellOfTx::of_each_standard() {
+            let ctx = ReducerContext::new(&cell.frozen);
+            let tag = cell.tag;
+            for data_size in [16, 48] {
+                let sides = [
+                    (
+                        UdtCellOfTx::tx(vec![cell.consumed(None, data_size)], vec![]),
+                        format!("input outpoint=0x{}:3", "ef".repeat(32)),
+                    ),
+                    (
+                        UdtCellOfTx::tx(vec![], vec![cell.created(None, data_size)]),
+                        format!("output outpoint=0x{}:7", "cd".repeat(32)),
+                    ),
+                ];
+                for (tx, side) in sides {
+                    let mut owner = TokenOwner::default();
+                    let error = match owner.apply_tx(&tx, &ctx) {
+                        Ok(()) => panic!(
+                            "a {tag:?} cell with a lost amount was skipped ({side}, {data_size} \
+                             bytes): tokens {:?}",
+                            owner.tokens.keys().collect::<Vec<_>>()
+                        ),
+                        Err(error) => format!("{error:#}"),
+                    };
+                    for part in [
+                        "bulk token owner",
+                        "the amount written when the cell was created is lost",
+                        "block=500",
+                        &format!("tx=0x{}", "cd".repeat(32)),
+                        "tx_index=4",
+                        side.as_str(),
+                        &format!("data_size={data_size}"),
+                    ] {
+                        assert!(error.contains(part), "the error names {part}: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A UDT-tagged cell whose data is shorter than an amount holds none (an
+    /// owner-mode cell, for one): created or consumed, it is no holder and
+    /// moves no supply, and nothing is logged of it. A recorded amount is the
+    /// amount.
+    #[test]
+    fn token_owner_reads_a_udt_cell_by_the_one_rule() {
+        use crate::label_import::test_log_capture::capture_warnings;
+
+        for cell in UdtCellOfTx::of_each_standard() {
+            let ctx = ReducerContext::new(&cell.frozen);
+            let tag = cell.tag;
+            for short in [0, 8, 15] {
+                for tx in [
+                    UdtCellOfTx::tx(vec![cell.consumed(None, short)], vec![]),
+                    UdtCellOfTx::tx(vec![], vec![cell.created(None, short)]),
+                ] {
+                    let mut owner = TokenOwner::default();
+                    let (result, logs) = capture_warnings(|| owner.apply_tx(&tx, &ctx));
+                    result.expect("a cell that holds no amount");
+                    assert!(owner.tokens.is_empty(), "{tag:?}, {short} bytes");
+                    assert_eq!(logs, "", "{tag:?}, {short} bytes");
+                }
+            }
+            for data_size in [16, 48] {
+                // Created with 1000, then consumed: the holder, then no holder.
+                let mut owner = TokenOwner::default();
+                owner
+                    .apply_tx(
+                        &UdtCellOfTx::tx(vec![], vec![cell.created(Some(1000), data_size)]),
+                        &ctx,
+                    )
+                    .unwrap();
+                let balance = |owner: &TokenOwner| {
+                    owner.tokens[&vec![0xaa; 32]]
+                        .holders
+                        .get(&vec![0xdd; 32])
+                        .cloned()
+                };
+                assert_eq!(
+                    balance(&owner),
+                    Some(TokenBalance::from(1000u128)),
+                    "{tag:?}, {data_size} bytes"
+                );
+                owner
+                    .apply_tx(
+                        &UdtCellOfTx::tx(vec![cell.consumed(Some(1000), data_size)], vec![]),
+                        &ctx,
+                    )
+                    .unwrap();
+                assert_eq!(balance(&owner), None, "{tag:?}, {data_size} bytes");
+            }
+        }
+    }
+
     /// #11 / R3: a cell under the token's type script belongs to the token's
     /// capacity history whether or not its data carries a u128 amount (the
     /// live rule, `pipeline::token_daily_member`). Only the amount facets —
