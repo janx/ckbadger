@@ -346,7 +346,9 @@ describe('CellInventoryLine (lane U, U6)', () => {
   });
 
   it('says in place, never a guess, when a handled cell does not name its item', () => {
-    view({ ...xudt, dataAnalysis: undefined });
+    // an amount that did not decode, on both of the cell's token objects (`dataAnalysis.token`
+    // and `display`; __tests__/lib/cell-inventory.test.ts says where the fixture's display is from)
+    view({ ...xudt, dataAnalysis: undefined, display: { ...xudt.display, amount: '1e11' } });
     expect(screen.queryByTestId('cell-inventory')).toBeNull();
     expect(screen.getByTestId('cell-inventory-error')).toHaveTextContent(
       'xudt cell without its decoded token amount'

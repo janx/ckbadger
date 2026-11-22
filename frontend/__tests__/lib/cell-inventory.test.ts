@@ -15,6 +15,12 @@ import mnft from '@/__tests__/fixtures/cell-inventory/mnft.json';
 // Real cells from the local mainnet API (2026-11-03): the user's Nervape Mask object, an RGB++
 // token cell, a DAO deposit and a withdraw request, one cell of each identity standard and an
 // m-NFT token. Only the fields the line reads are kept.
+// The two token cells also carry the cell detail's `display` (lane "compatible token pages", round
+// 2). The captures are older than that field, so it is written here by the API's one rule
+// (`transaction_cells.rs`, `display()`) from the capture's own values: the token row's name, symbol
+// and decimals, the amount of the first 16 data bytes or the reason there is none, the type script
+// hash as its id. The API fills `display` and `dataAnalysis.token` from the same token row by the
+// same amount rule, and a real answer holds both.
 const cell = (fixture: unknown, patch: Partial<Cell> = {}) =>
   ({ ...(fixture as Cell), ...patch }) as Cell;
 
@@ -69,6 +75,7 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
         ...xudtNoAmount.dataAnalysis,
         token: { ...xudtNoAmount.dataAnalysis.token, noAmountReason: null },
       } as Cell['dataAnalysis'],
+      display: { ...xudtNoAmount.display, noAmountReason: null } as Cell['display'],
     });
     expect(() => cellInventoryItem(noReason, 'row')).toThrow(
       /xudt cell with no token amount and no reason for none/
@@ -81,10 +88,111 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
         ...xudt.dataAnalysis,
         token: { ...xudt.dataAnalysis.token, decimals: null, symbol: null, name: null },
       } as Cell['dataAnalysis'],
+      display: { ...xudt.display, decimals: null, symbol: null, name: null } as Cell['display'],
     });
     expect(cellInventoryItem(raw, 'row')).toMatchObject({
       amount: '100,000,000,000 (raw)',
       unit: 'units of token 0xb5fdb4e8…06717d',
+    });
+  });
+
+  // Lane "compatible token pages", round 2 (ruling 3): the cell detail states a token cell twice,
+  // in `display` and in `dataAnalysis.token`. These cells carry both, each saying the same, so the
+  // item below is the item whichever of the two the line reads: written and green while the line
+  // read `dataAnalysis.token` under the slugs `xudt` and `simple-udt`, and not touched by the change
+  // that reads `display`. Every form of the item: an amount, none, a token with no symbol, one with
+  // no name either, at both sizes of the short type hash.
+  describe.each([
+    ['xudt', 'xudt', 'xUDT'],
+    ['simple-udt', 'sudt', 'sUDT'],
+  ])('a %s cell that carries both of the API’s token objects', (slug, standard, word) => {
+    const TOKEN = '0xb5fdb4e8ad52f5e3ed4a294c01ca99f7811b06baef2e7fce5b7d4ebbf006717d';
+    const href = `/tokens/${TOKEN}`;
+    const reason = `${word} data is 0 bytes; an amount is its first 16 bytes (u128 LE)`;
+    type Names = { name: string | null; symbol: string | null; decimals: number | null };
+    /** The fixture cell under `slug`, its token named `names` in both objects. */
+    const both = (fixture: typeof xudt | typeof xudtNoAmount, names: Partial<Names> = {}) => {
+      const none = fixture.display.amount === null;
+      return cell(fixture, {
+        protocolScript: { lock: null, type: slug },
+        dataAnalysis: {
+          ...fixture.dataAnalysis,
+          token: {
+            ...fixture.dataAnalysis.token,
+            ...names,
+            noAmountReason: none ? reason : null,
+          },
+        } as Cell['dataAnalysis'],
+        display: {
+          ...fixture.display,
+          ...names,
+          standard,
+          noAmountReason: none ? reason : null,
+        } as Cell['display'],
+      });
+    };
+
+    it('holds its amount of the token its type hash names', () => {
+      expect(cellInventoryItem(both(xudt), 'row')).toEqual({
+        kind: 'token',
+        typeHash: TOKEN,
+        amount: '1,000',
+        unit: 'RGB++',
+        href,
+      });
+      expect(cellInventoryItem(both(xudt, { symbol: null }), 'row')).toEqual({
+        kind: 'token',
+        typeHash: TOKEN,
+        amount: '1,000',
+        unit: 'RGB++ Protocol',
+        href,
+      });
+      expect(cellInventoryItem(both(xudt, { symbol: '', name: '' }), 'row')).toEqual({
+        kind: 'token',
+        typeHash: TOKEN,
+        amount: '1,000',
+        unit: 'units of token 0xb5fdb4e8…06717d',
+        href,
+      });
+      expect(
+        cellInventoryItem(both(xudt, { symbol: null, name: null, decimals: null }), 'tight')
+      ).toEqual({
+        kind: 'token',
+        typeHash: TOKEN,
+        amount: '100,000,000,000 (raw)',
+        unit: 'units of token 0xb5fd…717d',
+        href,
+      });
+      expect(cellInventoryItem(both(xudt, { decimals: 0 }), 'row')).toMatchObject({
+        amount: '100,000,000,000',
+      });
+    });
+
+    it('names its token and the reason when its data holds no amount', () => {
+      expect(cellInventoryItem(both(xudtNoAmount), 'row')).toEqual({
+        kind: 'token-without-amount',
+        typeHash: TOKEN,
+        unit: 'RGB++',
+        reason,
+        href,
+      });
+      expect(cellInventoryItem(both(xudtNoAmount, { symbol: null }), 'row')).toEqual({
+        kind: 'token-without-amount',
+        typeHash: TOKEN,
+        unit: 'RGB++ Protocol',
+        reason,
+        href,
+      });
+      // a type no amount ever moved in has no token row: no name, no symbol, no decimals
+      expect(
+        cellInventoryItem(both(xudtNoAmount, { symbol: null, name: null, decimals: null }), 'tight')
+      ).toEqual({
+        kind: 'token-without-amount',
+        typeHash: TOKEN,
+        unit: 'token 0xb5fd…717d',
+        reason,
+        href,
+      });
     });
   });
 
@@ -194,9 +302,17 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
     expect(() => cellInventoryItem(cell(spore, { dataAnalysis: undefined }), 'row')).toThrow(
       `Cell ${at}: spore cell without its decoded data (got none)`
     );
-    expect(() => cellInventoryItem(cell(xudt, { dataAnalysis: undefined }), 'row')).toThrow(
-      /xudt cell without its decoded token amount/
-    );
+    // an amount that did not decode, on both of the cell's token objects (see the head of this
+    // file): no data reading, and a display whose amount is no whole number of base units
+    expect(() =>
+      cellInventoryItem(
+        cell(xudt, {
+          dataAnalysis: undefined,
+          display: { ...xudt.display, amount: '1e11' } as Cell['display'],
+        }),
+        'row'
+      )
+    ).toThrow(/xudt cell without its decoded token amount/);
     expect(() => cellInventoryItem(cell(dao, { dataAnalysis: undefined }), 'row')).toThrow(
       /nervos-dao cell is neither a deposit nor a withdraw request \(got none\)/
     );
