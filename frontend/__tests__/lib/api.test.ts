@@ -474,6 +474,7 @@ describe('api', () => {
             familyId: 'default-lock',
             name: 'Default Lock',
             description: 'Default lock family',
+            category: null,
             scriptKind: 'lock',
             website: null,
             liveCellsCount: 10,

@@ -3,6 +3,7 @@
     "familyId": "joyid",
     "name": "JoyID",
     "description": "An universal Account Protocol for Web3 Mass-adoption",
+    "category": null,
     "scriptKind": "lock",
     "website": "https://joy.id",
     "liveCellsCount": 161049,

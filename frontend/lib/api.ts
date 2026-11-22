@@ -3356,6 +3356,12 @@ interface ScriptFamilyDetailApi {
   familyId: string;
   name: string;
   description: string | null;
+  /**
+   * The family's registry category as the store holds it (always sent, `null` for a family that
+   * has none): `udt` for a token family (sUDT, xUDT and every xUDT-compatible deployment alike),
+   * `lock`, `dao`, `spore`, … What a family is, is read from this, never from a deployment's name.
+   */
+  category: string | null;
   scriptKind: string | null;
   website: string | null;
   liveCellsCount: number;

@@ -78,7 +78,9 @@ API:
   is published.
 - Script families and references: `/scripts?role=lock|type` filters before pagination and returns
   full-filter lock-cell code-class totals. `/scripts/{name}` returns registered references,
-  observed versions, deployment chronology and custody evidence. A family name, exact `code_hash`/`hash_type`
+  observed versions, deployment chronology and custody evidence, and the family's registry
+  `category` (`udt` for a token family: sUDT, xUDT and every xUDT-compatible deployment; `null`
+  for a family that has none). A family name, exact `code_hash`/`hash_type`
   reference, binary data hash and outpoint are different identities. `/scripts/lookup` is POST,
   asked by pairs (`{"scripts":[{"codeHash":"0x…","hashType":"type"}]}`; a code hash alone names
   no script) and answered per pair with that pair's own name and figures, while `/scripts/code-cells` reads exact-reference deployments. Current cells are separately

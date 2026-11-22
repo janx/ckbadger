@@ -80,6 +80,7 @@ const mockScriptFamilyDetail = {
   familyId: 'secp256k1-blake160',
   name: 'SECP256K1_BLAKE160',
   description: 'Default lock script',
+  category: null,
   scriptKind: 'lock',
   website: null,
   liveCellsCount: 8,

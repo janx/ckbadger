@@ -1318,7 +1318,11 @@ disabled or empty state. A point lookup still returns not found.
   ambiguous references too, from the reference's own record.
 - `CodeCellResponse` — `tx_hash`, `output_index` (option of either)
 - `CodeCellsResponse` — `code_cells: Vec<CodeCellEntry>`, counts, optional `resolved_version_hash`, optional ambiguity
-- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`)
+- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). `category` is the
+  family's registry category as the store holds it (label import writes it from the family's
+  entry in `docs/metadata/scripts/`): `udt` for a token family (sUDT, xUDT and every
+  xUDT-compatible deployment alike), `lock`, `dao`, `spore`, …; always sent, `null` for a family
+  that has none. A page reads what a family is from it and compares no deployment's name.
 - `ScriptCustodyResponse` (`custody`, on each observed reference, each deployment
   and each history event) — who can change a code cell: `class` (`fixed`,
   `unspendable`, `one_key`, `multisig`, `unsupported`, `retired`, `mixed` or
