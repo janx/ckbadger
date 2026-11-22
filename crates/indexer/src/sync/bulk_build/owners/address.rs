@@ -9,11 +9,11 @@ use rustc_hash::{FxHashMap, FxHasher};
 
 use super::{BulkReducer, ReducerContext};
 use crate::rpc::BlockResponseWithCycles;
+use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{CellFacts, ResolvedInputFacts, ResolvedTxFacts};
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 use crate::sync::bulk_build::sequencer::BulkSequencer;
-use crate::sync::pipeline::build_bulk_facts_arena_from_blocks;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct AddressTxDelta {
@@ -740,7 +740,7 @@ pub(crate) fn materialize_address_balances_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<HashMap<Vec<u8>, AddressBalance>> {
     let interner = IdentityInterner::default();
-    let (arena, _) = build_bulk_facts_arena_from_blocks(blocks, &interner)?;
+    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
     let ctx = ReducerContext::new(&frozen);

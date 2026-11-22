@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 use super::{BulkReducer, ReducerContext};
 use crate::db::writer::dao::calculate_dao_compensation_from_ar;
 use crate::rpc::BlockResponseWithCycles;
+use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
     BlockFacts, CellFacts, CellLocator, CellSemanticTag, DaoCellState, OutPointKey,
     ResolvedInputFacts, ResolvedTxFacts,
@@ -24,7 +25,6 @@ use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 use crate::sync::bulk_build::sequencer::BulkSequencer;
 use crate::sync::dao_helpers::{accumulate_miner_secondary_for_block, extract_dao_csu, BatchStats};
-use crate::sync::pipeline::build_bulk_facts_arena_from_blocks;
 
 #[derive(Debug, Default)]
 pub(crate) struct DaoOwner {
@@ -1387,7 +1387,7 @@ pub(crate) fn materialize_dao_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<DaoStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (arena, _) = build_bulk_facts_arena_from_blocks(blocks, &interner)?;
+    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
     let ctx = ReducerContext::new(&frozen);

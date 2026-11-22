@@ -27,13 +27,13 @@ use super::{BulkReducer, ReducerContext};
 use crate::db::writer::dotbit::IdentityActionState;
 use crate::parser::analyze_spore_media_profile;
 use crate::rpc::BlockResponseWithCycles;
+use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
     CellFacts, CellProtocolFacts, CellSemanticTag, ResolvedInputFacts, ResolvedTxFacts,
 };
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 use crate::sync::bulk_build::sequencer::BulkSequencer;
-use crate::sync::pipeline::build_bulk_facts_arena_from_blocks;
 
 #[derive(Debug, Default)]
 pub(crate) struct ObjectOwner {
@@ -3029,7 +3029,7 @@ pub(crate) fn materialize_object_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<ObjectStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (mut arena, _) = build_bulk_facts_arena_from_blocks(blocks, &interner)?;
+    let (mut arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
     let mut previous_chain_time_ms = None;
     super::super::assign_chain_times_to_facts(&mut arena, &mut previous_chain_time_ms)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
@@ -4397,7 +4397,7 @@ mod tests {
         let blocks = bulk_build_mnft_object_fixture();
         let interner = IdentityInterner::default();
         let (arena, _) =
-            build_bulk_facts_arena_from_blocks(&blocks, &interner).expect("build facts arena");
+            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner).expect("build facts arena");
         let resolved = BulkSequencer::default()
             .resolve(&arena)
             .expect("resolve facts arena");

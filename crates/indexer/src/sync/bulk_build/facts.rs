@@ -334,14 +334,14 @@ impl CellSemanticTag {
         }
     }
 
-    /// Where a created cell's protocol facts come from: the one rule both
-    /// facts builders follow (the bulk sync's, `binary_facts`, and the test
-    /// seams', `pipeline::build_bulk_facts_arena_from_blocks`). The xUDT
-    /// layout, canonical or compatible (`UdtStandard::is_xudt`: resync fix
-    /// round 4, item 1, "the xUDT layout, its own standard"), names extension
-    /// scripts in its args, as the live rule reads them
-    /// (`token_helpers::extract_xudt_extension_scripts`); the seams' builder
-    /// read them for the canonical tag only (lane "compatible amount").
+    /// Where a created cell's protocol facts come from: the one rule of the
+    /// bulk sync's facts builder (`binary_facts`, which the bulk test seams
+    /// run too). The xUDT layout, canonical or compatible
+    /// (`UdtStandard::is_xudt`: resync fix round 4, item 1, "the xUDT layout,
+    /// its own standard"), names extension scripts in its args, as the live
+    /// rule reads them (`token_helpers::extract_xudt_extension_scripts`); a
+    /// second builder the seams once ran read them for the canonical tag only
+    /// (lane "compatible amount"; removed by lane "bulk seams").
     /// Exhaustive on purpose: a new tag says here where its facts come from.
     pub(crate) fn protocol_facts_source(self) -> ProtocolFactsSource {
         match self {

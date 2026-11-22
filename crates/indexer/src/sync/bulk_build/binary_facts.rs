@@ -1,10 +1,10 @@
-//! Binary-native CKB block facts extractor.
+//! Binary-native CKB block facts extractor: the one facts builder of the bulk
+//! sync.
 //!
-//! Reads `ckb_types::core::BlockView` directly into `FactsArena` structs,
-//! bypassing the hex string roundtrip of the RPC-based path
-//! (`block_view_to_rpc()` → `parse_single_block()`).
-//!
-//! The output is byte-identical to `parse_single_block()` in `pipeline.rs`.
+//! Reads `ckb_types::core::BlockView` directly into `FactsArena` structs, with
+//! no hex string roundtrip. The bulk test seams run it too, over their
+//! JSON-RPC fixture blocks read as the node's molecule blocks
+//! ([`build_bulk_facts_arena_from_rpc_blocks`]): there is no second builder.
 
 use anyhow::{anyhow, Result};
 use ckb_types::prelude::*;
@@ -62,8 +62,8 @@ pub(crate) struct RawCkbBlock {
 // Main entry point
 // ---------------------------------------------------------------------------
 
-/// Parse a binary `RawCkbBlock` into the same `(BlockFacts, Vec<TxFacts>, Vec<CellFacts>)`
-/// triple that `parse_single_block()` produces from hex RPC data.
+/// Parse a binary `RawCkbBlock` into its `(BlockFacts, Vec<TxFacts>, Vec<CellFacts>)`
+/// triple.
 ///
 /// Output ranges start at 0 and are remapped by the caller.
 pub(crate) fn parse_block_to_facts(
@@ -429,7 +429,7 @@ pub(crate) fn parse_block_to_facts(
 
             // -- Protocol facts (ParsedCell only for protocol cells) ---------
 
-            // Where they come from is the one rule both facts builders follow
+            // Where they come from is one rule
             // (`CellSemanticTag::protocol_facts_source`, exhaustive on the tag).
             let protocol_facts = match semantic_tag.protocol_facts_source() {
                 ProtocolFactsSource::Protocol => {
@@ -1034,12 +1034,15 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
 /// header and transaction hash kept as the block states it: a fixture's hashes
 /// are names its inputs refer to, not digests of its bytes.
 ///
-/// A bulk test seam on `SeamFacts::Molecule` builds through it, so its test
-/// runs this builder, the one a bulk sync runs. The seams ran a builder of
-/// their own over the JSON fields, and a bulk-only regression shipped past
-/// every test: this builder recorded no amount for an xUDT-compatible cell
-/// while the seams' builder did (lane "compatible amount"). Every field is
-/// read strictly: one the node could not have served is an error naming it.
+/// Every bulk test seam builds through it
+/// ([`build_bulk_facts_arena_from_rpc_blocks`], the runtime's
+/// `apply_seam_blocks`), so its test runs this builder, the one a bulk sync
+/// runs. The seams once ran a builder of their own over the JSON fields, and
+/// a bulk-only regression shipped past every test: this builder recorded no
+/// amount for an xUDT-compatible cell while the seams' builder did (lane
+/// "compatible amount"; lane "bulk seams" moved every seam here and removed
+/// that builder). Every field is read strictly: one the node could not have
+/// served is an error naming it.
 ///
 /// Why not `ckb-jsonrpc-types`' own conversion (`core::BlockView::from`):
 /// that one computes every hash from the bytes and resets the header's roots
@@ -1219,6 +1222,21 @@ pub(crate) fn raw_block_from_rpc(
         ),
         cycles,
     })
+}
+
+/// The facts of JSON-RPC blocks through this builder, each block read as the
+/// node's molecule block ([`raw_block_from_rpc`]): what a bulk sync builds
+/// for them. The way in of every bulk test seam and of every unit test that
+/// builds facts from fixture blocks. No sync calls it.
+pub(crate) fn build_bulk_facts_arena_from_rpc_blocks(
+    blocks: &[crate::rpc::BlockResponseWithCycles],
+    interner: &IdentityInterner,
+) -> Result<(super::facts::FactsArena, FactsTimingBreakdown)> {
+    let raw_blocks = blocks
+        .iter()
+        .map(raw_block_from_rpc)
+        .collect::<Result<Vec<_>>>()?;
+    build_bulk_facts_arena_from_raw_blocks(&raw_blocks, interner)
 }
 
 fn rpc_digits<'a>(value: &'a str, field: &str) -> Result<&'a str> {
@@ -1580,16 +1598,22 @@ mod tests {
     }
 
     /// Lane "compatible amount" (1d): the facts a cell of each UDT kind gets
-    /// from the two facts builders, the bulk sync's (this one, over the node's
-    /// molecule block) and the bulk test seams' (`pipeline`, over the JSON
-    /// fields): the same tag, amount and protocol facts. A compatible
-    /// deployment has the xUDT layout (resync fix round 4, item 1: "the xUDT
-    /// layout, its own standard"), so its amount is its first 16 bytes and an
-    /// extension its args name is read as an xUDT's is, by the live rule
-    /// (`token_helpers::extract_xudt_extension_scripts`). Before the fix this
-    /// builder read no compatible amount and the seams' builder read no
-    /// compatible extension: two spellings of the xUDT layout, each wrong
-    /// about one half.
+    /// from this builder by its two ways in, the bulk sync's (the node's
+    /// molecule block) and the bulk test seams'
+    /// ([`build_bulk_facts_arena_from_rpc_blocks`], the JSON-RPC block): the
+    /// same tag, amount and protocol facts. A compatible deployment has the
+    /// xUDT layout (resync fix round 4, item 1: "the xUDT layout, its own
+    /// standard"), so its amount is its first 16 bytes and an extension its
+    /// args name is read as an xUDT's is, by the live rule
+    /// (`token_helpers::extract_xudt_extension_scripts`).
+    ///
+    /// When it was written the seams ran a second builder (`pipeline`, over
+    /// the JSON fields), and this test held the two side by side: before the
+    /// fix this builder read no compatible amount and the seams' builder read
+    /// no compatible extension, two spellings of the xUDT layout, each wrong
+    /// about one half. Lane "bulk seams" removed the second builder; the
+    /// seams' half of the assertion now runs what the seams run, which is
+    /// this builder (the test keeps its name).
     #[test]
     fn both_facts_builders_read_every_udt_kind_alike_and_a_compatible_cell_as_the_xudt_layout() {
         use crate::rpc::{CellOutput, Script};
@@ -1657,11 +1681,11 @@ mod tests {
             typed(xudt(&extended_args), amount(55)),
         ]);
 
-        let seams = crate::sync::pipeline::build_bulk_facts_arena_from_blocks(
+        let seams = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
         )
-        .expect("the seams' facts builder")
+        .expect("the seams' way into the facts builder")
         .0;
         let bulk = build_bulk_facts_arena_from_raw_blocks(
             &[raw_block_from_rpc(&block).expect("a block a node serves")],
@@ -1710,7 +1734,7 @@ mod tests {
         assert_eq!(
             (facts(&bulk), facts(&seams)),
             (expected.clone(), expected),
-            "(the bulk sync's builder, the seams' builder)"
+            "(the bulk sync's way in, the seams' way in)"
         );
     }
 
@@ -2058,6 +2082,120 @@ mod tests {
     fn parse_binary_udt_amount_plain_returns_none() {
         let result = parse_binary_udt_amount(CellSemanticTag::Plain, &[], &[0xAA; 32], 0).unwrap();
         assert_eq!(result, None);
+    }
+
+    // -----------------------------------------------------------------------
+    // A built cell's DAO state and a built transaction's cycles. These four
+    // tests pinned the second facts builder's helpers in
+    // `sync::pipeline::tests` (`parse_bulk_dao_cell_state`,
+    // `parse_bulk_tx_cycles`); lane "bulk seams" removed that builder and
+    // moved them here, onto this one, under their names.
+    // -----------------------------------------------------------------------
+
+    /// One DAO-typed output holding `data`, in the transaction after the
+    /// cellbase (`json_block_with_outputs`: its hash is 0xd1…, the cell is
+    /// output 0).
+    fn json_block_with_dao_output(data: Vec<u8>) -> crate::rpc::BlockResponseWithCycles {
+        use crate::rpc::{CellOutput, Script};
+        json_block_with_outputs(vec![(
+            CellOutput {
+                capacity: format!("0x{:x}", 200_00000000u64),
+                lock: Script {
+                    code_hash: SECP256K1_CODE_HASH.to_string(),
+                    hash_type: "type".to_string(),
+                    args: format!("0x{}", "22".repeat(20)),
+                },
+                type_: Some(Script {
+                    code_hash: crate::parser::dao::DAO_CODE_HASH.to_string(),
+                    hash_type: "type".to_string(),
+                    args: "0x".to_string(),
+                }),
+            },
+            data,
+        )])
+    }
+
+    #[test]
+    fn parse_bulk_dao_cell_state_recognizes_withdraw_request_block_number() {
+        let block = json_block_with_dao_output(123u64.to_le_bytes().to_vec());
+        let arena = build_bulk_facts_arena_from_rpc_blocks(
+            std::slice::from_ref(&block),
+            &IdentityInterner::default(),
+        )
+        .expect("dao state")
+        .0;
+        // `arena.cells[0]` is the cellbase's output.
+        let cell = &arena.cells[1];
+        assert_eq!(cell.semantic_tag, CellSemanticTag::Dao);
+
+        assert_eq!(
+            cell.dao_state,
+            Some(DaoCellState::WithdrawRequest {
+                deposit_block_number: 123,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_bulk_dao_cell_state_rejects_invalid_dao_data_length() {
+        let block = json_block_with_dao_output(vec![0x11; 7]);
+        let err = build_bulk_facts_arena_from_rpc_blocks(
+            std::slice::from_ref(&block),
+            &IdentityInterner::default(),
+        )
+        .unwrap_err();
+
+        // This builder's text; the second builder's said "in bulk facts".
+        assert!(err
+            .to_string()
+            .contains("invalid DAO cell data in binary facts"));
+        // The error names the cell: its transaction and output.
+        assert!(
+            err.to_string()
+                .contains(&format!("tx=0x{}, output_index=0", "d1".repeat(32))),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn parse_bulk_tx_cycles_excludes_cellbase_and_offsets_correctly() {
+        // The cellbase (0xc1…) and one transaction (0xd1…), block 100.
+        let mut block = json_block_with_outputs(vec![]);
+        // CKB returns cycles for non-cellbase txs only (1 entry for 2 txs)
+        block.cycles = Some(vec!["0x1f4".to_string()]);
+        let raw = raw_block_from_rpc(&block).expect("a block a node serves");
+
+        let cellbase_hash = [0xc1; 32];
+        let tx1_hash = [0xd1; 32];
+
+        // Cellbase (tx_position=0) => None
+        let result = parse_binary_tx_cycles(&raw, 0, 100, &cellbase_hash).unwrap();
+        assert_eq!(result, None);
+
+        // Non-cellbase tx (tx_position=1) => Some(500) (0x1f4)
+        let result = parse_binary_tx_cycles(&raw, 1, 100, &tx1_hash).unwrap();
+        assert_eq!(result, Some(500));
+
+        // And the built transactions carry them.
+        let arena = build_bulk_facts_arena_from_raw_blocks(&[raw], &IdentityInterner::default())
+            .expect("facts")
+            .0;
+        assert_eq!(
+            arena.txs.iter().map(|tx| tx.cycles).collect::<Vec<_>>(),
+            vec![None, Some(500)]
+        );
+    }
+
+    #[test]
+    fn parse_bulk_tx_cycles_detects_length_mismatch() {
+        let mut block = json_block_with_outputs(vec![]);
+        // Wrong: 2 cycles for 2 txs (should be 1 for non-cellbase only)
+        block.cycles = Some(vec!["0x0".to_string(), "0x1f4".to_string()]);
+        let raw = raw_block_from_rpc(&block).expect("the converter reads the block");
+
+        let tx1_hash = [0xd1; 32];
+        let err = parse_binary_tx_cycles(&raw, 1, 100, &tx1_hash).unwrap_err();
+        assert!(err.to_string().contains("cycles length mismatch"));
     }
 
     // -----------------------------------------------------------------------
