@@ -1226,7 +1226,16 @@ mod tests {
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
 
-        let type_code_hash = [0xCB; 32];
+        // The token's cell is under a real UDT pair (sUDT by `type`), with
+        // its amount and its token's row: what the reader returns when it is
+        // handed the cell. Re-pinned by lane "token row and delta order",
+        // round 2: under the made-up code hash it had, the reader passed the
+        // cell by as no token's (it asks the pair first now), so the test
+        // could no longer fail if a consumed-cell fallback returned the cell.
+        let type_code_hash: [u8; 32] =
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                .try_into()
+                .unwrap();
         let tx_hash = vec![0xDC; 32];
         let output_index = 0i16;
 
@@ -1453,7 +1462,7 @@ mod tests {
     }
 
     #[test]
-    fn test_get_udt_cells_info_batch_ignores_typed_cells_without_token_metadata() {
+    fn test_get_udt_cells_info_batch_ignores_a_typed_cell_under_no_udt_pair() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -1461,7 +1470,14 @@ mod tests {
         let tx_hash = vec![0xEE; 32];
         let output_index = 0i16;
 
-        // Typed cell exists, but token metadata does not. This must NOT be treated as UDT input.
+        // A typed cell under a pair that is no UDT pair (a made-up code hash
+        // by `type`): no token's cell, whatever its data. Renamed by lane
+        // "token row and delta order", round 2 (it was
+        // `…_ignores_typed_cells_without_token_metadata`): the reader asks
+        // the cell's pair what the cell is, no longer whether a token row
+        // stands under its type script hash. A cell under a UDT pair with an
+        // amount and no row is the lost row, refused:
+        // `test_get_udt_cells_info_batch_refuses_a_cell_with_an_amount_whose_token_row_is_lost`.
         let cell = LiveCellInfo {
             capacity: 100_000_000,
             lock_code_hash: [0x33; 32],
@@ -1489,7 +1505,7 @@ mod tests {
             .unwrap();
         assert!(
             result.is_empty(),
-            "typed cell without token metadata should not be classified as UDT"
+            "a typed cell under no UDT pair is no UDT input"
         );
     }
 
@@ -1503,7 +1519,13 @@ mod tests {
         let output_index = 1i16;
 
         let token = TokenInfo {
-            type_code_hash: vec![0x50; 32],
+            // The canonical xUDT by `data1`, a real UDT pair (re-pinned by
+            // lane "token row and delta order", round 2: under the made-up
+            // code hash it had, the reader passed the cell by before it read
+            // its amount, and the test no longer reached what it names).
+            type_code_hash: crate::rpc::parse_hex_to_bytes(
+                crate::parser::udt::XUDT_CODE_HASH_DATA1,
+            ),
             hash_type: 2, // data1
             type_args: vec![0x11; 32],
             standard: "xudt".to_string(),
@@ -1524,8 +1546,12 @@ mod tests {
             lock_code_hash: [0x33; 32],
             lock_hash_type: 1,
             lock_args: vec![0x44; 20],
-            type_code_hash: Some([0x50; 32]),
-            type_hash_type: Some(1),
+            type_code_hash: Some(
+                crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_DATA1)
+                    .try_into()
+                    .unwrap(),
+            ),
+            type_hash_type: Some(2),
             type_args: Some(vec![0x11; 32]),
             data_size: 0,
             udt_amount: None,
@@ -1564,7 +1590,9 @@ mod tests {
         let output_index = 2i16;
 
         let token = TokenInfo {
-            type_code_hash: vec![0x60; 32],
+            // sUDT by `type`, a real UDT pair (re-pinned by lane "token row
+            // and delta order", round 2, as the xUDT test above).
+            type_code_hash: crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH),
             hash_type: 1,
             type_args: vec![0x21; 32],
             standard: "sudt".to_string(),
@@ -1585,7 +1613,11 @@ mod tests {
             lock_code_hash: [0x33; 32],
             lock_hash_type: 1,
             lock_args: vec![0x44; 20],
-            type_code_hash: Some([0x60; 32]),
+            type_code_hash: Some(
+                crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                    .try_into()
+                    .unwrap(),
+            ),
             type_hash_type: Some(1),
             type_args: Some(vec![0x21; 32]),
             data_size: 0,
