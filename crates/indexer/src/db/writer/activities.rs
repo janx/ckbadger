@@ -3080,6 +3080,222 @@ mod tests {
         assert_eq!(hashes.classify(&[0x99; 32], 1), None);
     }
 
+    // --- A consumed UDT cell's amount: recorded, none to hold, or lost ------
+
+    /// One pair of each UDT standard: sUDT and xUDT by their mainnet
+    /// references, and a pair of the registry's compatible list.
+    fn a_pair_of_each_udt_standard() -> [(Vec<u8>, i16); 3] {
+        use crate::parser::udt::{SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE};
+        use crate::rpc::parse_hex_to_bytes;
+        let (compatible, compatible_hash_type) =
+            crate::parser::registry::a_compatible_pair_for_test();
+        let pairs = [
+            (parse_hex_to_bytes(SUDT_CODE_HASH), 1),
+            (parse_hex_to_bytes(XUDT_CODE_HASH_TYPE), 1),
+            (compatible.to_vec(), i16::from(compatible_hash_type)),
+        ];
+        assert_eq!(
+            pairs
+                .iter()
+                .map(|(code_hash, hash_type)| {
+                    UdtParser::is_udt_code_hash_bytes(code_hash, *hash_type)
+                        .map(|standard| standard.as_str())
+                })
+                .collect::<Vec<_>>(),
+            vec![Some("sudt"), Some("xudt"), Some("xudt_compatible")]
+        );
+        pairs
+    }
+
+    const UDT_OWNER: u8 = 0xA1;
+    const UDT_TYPE_HASH: [u8; 32] = [0x7A; 32];
+
+    /// What the builder makes of a transaction of block 14,000,000 (index 2)
+    /// whose second input, the out point 0xEF…:3, is a cell of `UDT_OWNER`
+    /// under the UDT pair `pair`, as a consumed cell reaches the builder:
+    /// without its data, with the amount recorded for it and its data length.
+    /// With the production detectors (the live path, the bulk path and the
+    /// pool mirror run them) or without.
+    fn build_tx_consuming_a_udt_cell(
+        pair: &(Vec<u8>, i16),
+        udt_amount: Option<u128>,
+        data_size: i32,
+        detectors: bool,
+    ) -> Result<TxActions> {
+        let plain = make_input(UDT_OWNER, 100_00000000, 61_00000000);
+        let mut token = make_input(UDT_OWNER, 142_00000000, 142_00000000);
+        token.type_code_hash = Some(pair.0.clone());
+        token.type_hash_type = Some(pair.1);
+        token.type_script_hash = Some(UDT_TYPE_HASH.to_vec());
+        token.type_args = Some(vec![0x5C; 32]);
+        token.udt_amount = udt_amount;
+        let mut token_view = token.view();
+        token_view.previous_tx_hash = &[0xEF; 32];
+        token_view.previous_output_index = 3;
+        token_view.data_size = data_size;
+        let output = make_output(UDT_OWNER, 241_00000000, None, None, None, vec![]);
+        let tx = TxView {
+            tx_hash: &[0x9A; 32],
+            block_hash: &[0x9B; 32],
+            tx_index: 2,
+            block_number: 14_000_000,
+            timestamp: 1_700_000_000,
+            is_cellbase: false,
+            dotbit_action: None,
+            inputs: vec![plain.view(), token_view],
+            outputs: vec![output.view()],
+        };
+        let mut built = if detectors {
+            build_tx_actions_with_production_detectors(&[tx], true)?
+        } else {
+            build_tx_actions_for_block_no_detectors(&[tx])?
+        };
+        Ok(built.pop().expect("one transaction"))
+    }
+
+    /// `UDT_OWNER`'s token delta in `actions`, as `(magnitude, negative)`.
+    fn udt_owner_token_delta(actions: &TxActions) -> Option<(u128, bool)> {
+        find_participant(actions, UDT_OWNER)
+            .item_deltas
+            .iter()
+            .find(|delta| delta.kind == ItemKind::Token && delta.item_id == UDT_TYPE_HASH)
+            .map(|delta| (delta.magnitude, delta.negative))
+    }
+
+    /// The defect of the re-sync set (2026-11-21), as the builder met it: the
+    /// bulk sync recorded no amount for an xUDT-compatible cell, the builder
+    /// skipped each consumed one in silence, and its owner's position showed
+    /// no token leaving (a transfer read as a mint to the receiver alone). A
+    /// consumed cell under a UDT pair whose data holds an amount (16 bytes,
+    /// or 48: an amount and extension data) and for which none is recorded is
+    /// a lost amount of the indexer's own: the block stops there, naming the
+    /// cell, with the production detectors or without.
+    #[test]
+    fn a_consumed_udt_cell_with_an_amount_in_its_data_and_none_recorded_stops_the_block() {
+        for pair in a_pair_of_each_udt_standard() {
+            // As the chain has it: 5,000 units leave the owner.
+            let actions = build_tx_consuming_a_udt_cell(&pair, Some(5000), 16, true).unwrap();
+            assert_eq!(udt_owner_token_delta(&actions), Some((5000, true)));
+
+            for data_size in [16, 48] {
+                for detectors in [false, true] {
+                    let error =
+                        match build_tx_consuming_a_udt_cell(&pair, None, data_size, detectors) {
+                            Ok(actions) => panic!(
+                                "a consumed UDT cell with a lost amount was skipped (0x{} by hash \
+                             type {}, {data_size} bytes): the owner's token delta is {:?}",
+                                hex::encode(&pair.0),
+                                pair.1,
+                                udt_owner_token_delta(&actions)
+                            ),
+                            Err(error) => format!("{error:#}"),
+                        };
+                    for part in [
+                        "activity builder: consumed UDT cell",
+                        "the amount written when the cell was created is lost",
+                        "block=14000000",
+                        &format!("tx_hash=0x{}", hex::encode([0x9A; 32])),
+                        "tx_index=2",
+                        // the token cell is the transaction's second input
+                        "input_index=1",
+                        &format!("prev_outpoint=0x{}:3", hex::encode([0xEF; 32])),
+                        &format!("data_size={data_size}"),
+                    ] {
+                        assert!(error.contains(part), "the error names {part}: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A consumed cell under a UDT pair whose data is shorter than an amount
+    /// holds none (the token rule records none for it on both sync paths): it
+    /// adds nothing to its owner's token position, and no warning says
+    /// otherwise. A recorded amount is the amount, whatever data size the
+    /// view carries beside it.
+    #[test]
+    fn a_consumed_udt_cell_is_read_by_the_one_rule() {
+        use crate::label_import::test_log_capture::capture_warnings;
+
+        for pair in a_pair_of_each_udt_standard() {
+            for short in [0, 8, 15] {
+                let (actions, logs) = capture_warnings(|| {
+                    build_tx_consuming_a_udt_cell(&pair, None, short, true).unwrap()
+                });
+                assert_eq!(udt_owner_token_delta(&actions), None, "{short} bytes");
+                assert_eq!(logs, "", "{short} bytes");
+            }
+            for data_size in [0, 16, 48] {
+                let actions =
+                    build_tx_consuming_a_udt_cell(&pair, Some(5000), data_size, true).unwrap();
+                assert_eq!(
+                    udt_owner_token_delta(&actions),
+                    Some((5000, true)),
+                    "{data_size} bytes"
+                );
+            }
+        }
+    }
+
+    /// The builder stops a block at a consumed cell it reads as a UDT cell
+    /// when no amount is recorded for data that holds one. That is a lost
+    /// amount only while every pair the builder reads as a UDT
+    /// (`CodeHashes::classify` giving `AssetKind::Udt`) is a UDT pair of the
+    /// amount rule (`UdtParser::is_udt_code_hash_bytes`, by which the live
+    /// path, the bulk path and the pool mirror record a cell's amount): a pair
+    /// the builder called a UDT and the rule did not would have no amount
+    /// recorded for any of its cells, and every transaction consuming one of
+    /// 16 bytes or more would stop its block. The two are one set, over the
+    /// registry itself: every code hash it knows (each protocol's pairs and
+    /// the whole `udt` category, both networks) under every hash type, and a
+    /// code hash it does not know.
+    #[test]
+    fn every_pair_the_builder_reads_as_a_udt_is_a_udt_pair_of_the_amount_rule() {
+        use crate::parser::registry::{udt_category_pairs_for_test, HASH_TYPES, PROTOCOL_REGISTRY};
+
+        let mut code_hashes: Vec<Vec<u8>> = PROTOCOL_REGISTRY
+            .protocol_pairs()
+            .map(|((code_hash, _), _)| code_hash.to_vec())
+            .collect();
+        code_hashes.extend(
+            udt_category_pairs_for_test()
+                .into_iter()
+                .map(|(_, code_hash, _)| code_hash.to_vec()),
+        );
+        code_hashes.push(vec![0x99; 32]);
+        code_hashes.sort();
+        code_hashes.dedup();
+
+        let hashes = CodeHashes::new();
+        let mut standards = BTreeSet::new();
+        let mut udt_pairs = 0;
+        for code_hash in &code_hashes {
+            for hash_type in HASH_TYPES {
+                let by_rule = UdtParser::is_udt_code_hash_bytes(code_hash, hash_type);
+                assert_eq!(
+                    hashes.classify(code_hash, hash_type) == Some(AssetKind::Udt),
+                    by_rule.is_some(),
+                    "0x{} by hash type {hash_type}",
+                    hex::encode(code_hash)
+                );
+                if let Some(standard) = by_rule {
+                    standards.insert(standard.as_str());
+                    udt_pairs += 1;
+                }
+            }
+        }
+        assert_eq!(
+            standards.into_iter().collect::<Vec<_>>(),
+            vec!["sudt", "xudt", "xudt_compatible"],
+            "every standard is among the pairs"
+        );
+        assert_eq!(
+            udt_pairs,
+            udt_category_pairs_for_test().len(),
+            "the UDT pairs are the registry's `udt` category, each once"
+        );
+    }
+
     #[test]
     fn test_registry_preserves_exact_old_asset_coverage() {
         // Regression guard: every code_hash the pre-registry const `entries`

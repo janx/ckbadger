@@ -1496,6 +1496,96 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
     assert_eq!(stablepp[0].1["supplyDirection"], "burn");
 }
 
+/// The activity builder reads every consumed UDT cell by one rule
+/// (`UdtParser::recorded_amount`): the amount recorded for it, none for data
+/// shorter than an amount, and a refusal for a cell of 16 bytes or more with
+/// none recorded, which on a sync path stops the block. In the pool the
+/// consumed cell is the node's copy, data included: for a pair of each UDT
+/// standard the resolver records the amount exactly when the data is 16 bytes
+/// or more, and the view hands the data's length over beside it, so a pending
+/// transaction that consumes a UDT cell of any length is interpreted. A cell
+/// handed over without the amount its data holds (no resolver path builds
+/// one) is refused as on a sync path; the mirror records a transaction whose
+/// interpretation fails as a failed one (`build_record`).
+#[test]
+fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
+    use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
+    use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
+    use ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE;
+
+    let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
+    let zero_block_hash = [0u8; 32];
+    // sUDT, xUDT and an xUDT-compatible deployment, each by its reference.
+    for udt in [SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE, ASSET_CODE_HASH_MAINNET] {
+        let udt_cell = |data: Vec<u8>| {
+            ResolvedCell::new(
+                14_200_000_000,
+                code(SECP_LOCK_CODE_HASH),
+                1,
+                vec![0xAA; 20],
+                Some((code(udt), 1, vec![0x77; 32])),
+                data,
+            )
+            .unwrap()
+        };
+        let tx = TxBuilder::new(0x01)
+            .input(&hex32(0xF0), 0)
+            .output(14_100_000_000, 0xBB)
+            .build();
+        // What the view hands over of the consumed cell, and what the
+        // production builder makes of the transaction.
+        let interpret = |cell: ResolvedCell| {
+            let mut previous_outputs = std::collections::HashMap::new();
+            previous_outputs.insert(([0xF0; 32], 0u32), cell);
+            let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+            let view = resolved
+                .tx_view(&zero_block_hash, 1_700_000_000_000)
+                .expect("all inputs resolved");
+            let handed_over = (view.inputs[0].udt_amount, view.inputs[0].data_size);
+            (
+                handed_over,
+                build_tx_actions_with_production_detectors(&[view], true).map(|_| ()),
+            )
+        };
+
+        for len in [0usize, 8, 15, 16, 17, 48] {
+            let mut data = 500u128.to_le_bytes().to_vec();
+            data.resize(48, 0xD7);
+            data.truncate(len);
+            let (handed_over, interpreted) = interpret(udt_cell(data));
+            assert_eq!(
+                handed_over,
+                ((len >= 16).then_some(500), len as i32),
+                "{udt}, {len} bytes"
+            );
+            interpreted.unwrap_or_else(|error| panic!("{udt}, {len} bytes: {error:#}"));
+        }
+
+        let mut lost = udt_cell(500u128.to_le_bytes().to_vec());
+        lost.udt_amount = None;
+        let (handed_over, interpreted) = interpret(lost);
+        assert_eq!(handed_over, (None, 16), "{udt}");
+        let error = match interpreted {
+            Ok(()) => panic!(
+                "{udt}: a consumed UDT cell handed over without the amount its data holds \
+                 was interpreted"
+            ),
+            Err(error) => format!("{error:#}"),
+        };
+        for part in [
+            "activity builder: consumed UDT cell",
+            "the amount written when the cell was created is lost",
+            &format!("prev_outpoint=0x{}:0", hex::encode([0xF0; 32])),
+            "data_size=16",
+        ] {
+            assert!(
+                error.contains(part),
+                "{udt}: the error names {part}: {error}"
+            );
+        }
+    }
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier

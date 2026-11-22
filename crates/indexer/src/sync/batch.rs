@@ -11254,6 +11254,85 @@ mod tests {
             assert_eq!(amount(0xf2, 1), Some(400));
         }
 
+        /// Lane "amount fail fast": the live path on a store whose cell payload
+        /// lost its amount. The store is the live path's own after 100 and 101
+        /// of [`compatible_token_blocks`], with the minted cell's payload (16
+        /// bytes of data) as layout 9's bulk sync wrote every xUDT-compatible
+        /// cell's: without its amount. 102 consumes that cell. The live batch
+        /// stops there, naming the cell, and commits nothing: with the token's
+        /// row in the store and without it (layout 9 wrote no row either). It
+        /// went on in silence, and wrote the transfer as a mint of 600 to B
+        /// and of 400 to A beside A's 1,000 still held.
+        #[tokio::test]
+        async fn the_live_batch_stops_at_a_consumed_token_cell_whose_stored_amount_is_lost() {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (blocks, compatible) = compatible_token_blocks();
+            let type_hash = crate::parser::ScriptParser::compute_script_hash(&compatible);
+            for token_row in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+                let indexer = indexer_for_live_write_test(store.clone());
+                store
+                    .set_secondary_epoch_reward(61_369_863_013_698)
+                    .unwrap();
+                write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+                write_live_blocks_with_parser_token_daily(&indexer, vec![blocks[1].clone()])
+                    .await
+                    .unwrap();
+
+                let minted = store
+                    .get_cell(&[0xf1; 32], 0, &store)
+                    .unwrap()
+                    .expect("the minted cell is live");
+                assert_eq!((minted.udt_amount, minted.data_size), (Some(1000), 16));
+                let mut lost = minted.cell.clone();
+                lost.udt_amount = None;
+                let mut batch = StoreBatch::new(&store);
+                batch
+                    .put_cell_payload_by_outpoint(&[0xf1; 32], 0, &lost)
+                    .unwrap();
+                batch.commit().unwrap();
+                if !token_row {
+                    store.delete_cf(store.cf_tokens(), &type_hash).unwrap();
+                }
+
+                // The live path takes a store over in a process of its own
+                // (BULK_SYNC.md, rule 10): it holds no amount of an earlier
+                // batch in memory, and reads the consumed input from the store.
+                indexer.udt_cell_cache.clear();
+                let written =
+                    write_live_blocks_with_parser_token_daily(&indexer, vec![blocks[2].clone()])
+                        .await;
+                let error = match written {
+                    Ok(_) => panic!(
+                        "the live batch went on over a consumed token cell whose amount is \
+                         lost (token row in the store: {token_row})"
+                    ),
+                    Err(error) => format!("{error:#}"),
+                };
+                for part in [
+                    "the amount written when the cell was created is lost",
+                    &format!("prev_outpoint=0x{}:0", hex::encode([0xf1; 32])),
+                    "data_size=16",
+                ] {
+                    assert!(
+                        error.contains(part),
+                        "the error names {part} (token row in the store: {token_row}): {error}"
+                    );
+                }
+                // Nothing of the batch is committed.
+                assert!(
+                    store.get_cell(&[0xf1; 32], 0, &store).unwrap().is_some(),
+                    "the consumed cell is still live"
+                );
+                assert!(
+                    store.get_tx_by_hash(&[0xf2; 32]).unwrap().is_none(),
+                    "102's transfer is not written"
+                );
+            }
+        }
+
         /// Lane "compatible amount" (1c), the Stable++ shape: RUSD is a
         /// deployment of the compatible list. 101 opens a vault beside 500
         /// RUSD; 102 consumes the vault and the RUSD cell and recreates both,
