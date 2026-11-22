@@ -3284,250 +3284,23 @@ impl BulkBuildRuntimeState {
         Ok((batch_stats, timings, pending))
     }
 
-    /// Apply a test seam's JSON-RPC blocks through the facts builder `facts`
-    /// names: the seams' own ([`Self::apply_blocks_hex`]) or the production
-    /// batch ([`Self::apply_blocks`]) over the blocks as the node's molecule
-    /// blocks.
+    /// Apply a test seam's JSON-RPC blocks as a bulk sync applies them: each
+    /// read as the node's molecule block (`binary_facts::raw_block_from_rpc`),
+    /// then the production batch ([`Self::apply_blocks`]). There is no other
+    /// way from a fixture block into the runtime: the seams once built their
+    /// facts with a builder of their own and ran a copy of the reducer tree
+    /// (`apply_blocks_hex`), and a bulk-only regression passed every test
+    /// (lane "compatible amount"; both removed by lane "bulk seams").
     fn apply_seam_blocks(
         &mut self,
         blocks: &[BlockResponseWithCycles],
         is_mainnet: bool,
-        facts: SeamFacts,
     ) -> Result<(BatchExecutionStats, BatchBuildTimings, PendingFlush)> {
-        match facts {
-            SeamFacts::Json => self.apply_blocks_hex(blocks, is_mainnet),
-            SeamFacts::Molecule => {
-                let raw_blocks = blocks
-                    .iter()
-                    .map(binary_facts::raw_block_from_rpc)
-                    .collect::<Result<Vec<_>>>()?;
-                self.apply_blocks(&raw_blocks, is_mainnet)
-            }
-        }
-    }
-
-    /// Apply blocks from hex-based RPC fixtures (used by test helpers and integration tests).
-    fn apply_blocks_hex(
-        &mut self,
-        blocks: &[BlockResponseWithCycles],
-        is_mainnet: bool,
-    ) -> Result<(BatchExecutionStats, BatchBuildTimings, PendingFlush)> {
-        if blocks.is_empty() {
-            return Ok((
-                BatchExecutionStats::default(),
-                BatchBuildTimings::default(),
-                PendingFlush {
-                    history_chunks: Vec::new(),
-                    sealed_rows: Vec::new(),
-                },
-            ));
-        }
-        let facts_started = Instant::now();
-        let (mut arena, facts_breakdown) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(blocks, &self.interner)?;
-        self.assign_chain_times(&mut arena)?;
-        let facts_elapsed = facts_started.elapsed();
-        let frozen = self.interner.snapshot_for_reads();
-        let resolve_started = Instant::now();
-        self.interner_liveness
-            .ensure_slots(self.interner.slot_len());
-        let resolved = self
-            .sequencer
-            .resolve_with_liveness(&arena, &mut self.interner_liveness)?;
-        let resolve_elapsed = resolve_started.elapsed();
-
-        let tx_count = u64::try_from(arena.txs.len()).map_err(|_| {
-            anyhow!(
-                "bulk build tx count exceeds u64 range while applying block batch: txs={}",
-                arena.txs.len()
-            )
-        })?;
-        let cells_created = i64::try_from(arena.cells.len()).map_err(|_| {
-            anyhow!(
-                "bulk build created cell count exceeds i64 range: cells={}",
-                arena.cells.len()
-            )
-        })?;
-        let consumed_cells = i64::try_from(
-            resolved
-                .iter()
-                .map(|tx| tx.resolved_inputs.len())
-                .sum::<usize>(),
-        )
-        .map_err(|_| anyhow!("bulk build consumed cell count exceeds i64 range"))?;
-        let reduce_started = Instant::now();
-        let last_block = arena
-            .blocks
-            .last()
-            .ok_or_else(|| anyhow!("bulk build arena missing blocks for non-empty batch"))?;
-        let BulkBuildRuntimeState {
-            interner,
-            interner_liveness,
-            owners,
-            cell_dist_tracker,
-            hodl_tracker,
-            hodl_live_cells_by_lock,
-            activity_stats,
-            chain_stats,
-            block_days,
-            ..
-        } = self;
-        // The day of every block of this batch, recorded before the reducers
-        // that look days up run (a consumed cell may have been created, an
-        // address first seen, earlier in this very batch).
-        for block in &arena.blocks {
-            block_days.record(
-                block.number,
-                ckbadger_common::stats_bucket::stats_day(block.chain_time_ms)?,
-            )?;
-        }
-        let block_days = &*block_days;
-        let ctx = owners::ReducerContext::new(&frozen);
-
-        // 3-way parallel tree (same structure as apply_blocks):
-        //   LEFT:   history → activity_stats
-        //   MIDDLE: chain_stats
-        //   RIGHT:  hodl → rayon::join(address+cell_dist, 5 independent reducers)
-        let (left_result, (mid_result, right_result)) = rayon::join(
-            || -> Result<(
-                HistoryBuildResult,
-                std::time::Duration,
-                std::time::Duration,
-                Vec<materialize::MaterializedRow>,
-            )> {
-                let history_started = Instant::now();
-                let history = build_history_batches(
-                    &arena,
-                    &resolved,
-                    &frozen,
-                    interner,
-                    is_mainnet,
-                )?;
-                let history_elapsed = history_started.elapsed();
-                let activity_stats_started = Instant::now();
-                activity_stats.apply_collection_daily(&history.collection_activity_daily)?;
-                let activity_sealed_rows =
-                    activity_stats.apply_batch(&arena.blocks, &history.tx_actions_list)?;
-                let activity_stats_elapsed = activity_stats_started.elapsed();
-                Ok((
-                    history,
-                    history_elapsed,
-                    activity_stats_elapsed,
-                    activity_sealed_rows,
-                ))
-            },
-            || {
-                rayon::join(
-                || -> Result<()> { chain_stats.apply_blocks(&arena, &resolved) },
-                || -> Result<(Vec<materialize::MaterializedRow>, Vec<materialize::MaterializedRow>, std::time::Duration)> {
-                    let hodl_sealed_rows = apply_hodl_tracker_batch_standalone(hodl_tracker, hodl_live_cells_by_lock, block_days, &arena, &resolved)?;
-                    let CoreOwners { ref mut address, ref mut script, ref mut token, ref mut dao, ref mut fiber, ref mut object } = *owners;
-                    let address_started = Instant::now();
-                    let (addr_result, reducers_result) = rayon::join(
-                        || -> Result<Vec<materialize::MaterializedRow>> {
-                            let mut cell_dist_sealed_rows = Vec::new();
-                            for block in &arena.blocks {
-                                let block_date = ckbadger_common::stats_bucket::stats_day(block.chain_time_ms)?;
-                                if let Some((snapshot_date, snapshot, cohort)) = begin_cell_distribution_block(cell_dist_tracker, block.number, block_date)? {
-                                    let date_str = snapshot_date.format("%Y%m%d").to_string();
-                                    cell_dist_sealed_rows.push(materialize::MaterializedRow::new(ckbadger_store::CF_STATS_HODL, ckbadger_store::keys::encode_stats_key(ckbadger_store::keys::stats_prefix::CELL_DISTRIBUTION, date_str.as_bytes()), bincode::serialize(&snapshot)?));
-                                    cell_dist_sealed_rows.push(materialize::MaterializedRow::new(ckbadger_store::CF_STATS_HODL, ckbadger_store::keys::encode_stats_key(ckbadger_store::keys::stats_prefix::ADDR_COHORT, date_str.as_bytes()), bincode::serialize(&cohort)?));
-                                }
-                                for tx in &resolved[block.tx_range.clone()] {
-                                    for input in &tx.resolved_inputs { cell_dist_tracker.cell_consumed(input.occupied_capacity)?; }
-                                    for cell in tx.cells.iter() { cell_dist_tracker.cell_created(cell.occupied_capacity); }
-                                    let address_deltas = address.apply_tx_with_deltas(tx, &ctx)?;
-                                    apply_cell_dist_cohort_deltas(cell_dist_tracker, block_days, address, &address_deltas, tx)?;
-                                }
-                            }
-                            Ok(cell_dist_sealed_rows)
-                        },
-                        || -> Result<()> {
-                            let (r_left, r_right) = rayon::join(
-                                || -> Result<()> { for block in &arena.blocks { for tx in &resolved[block.tx_range.clone()] { script.apply_tx(tx, &ctx)?; } } for block in &arena.blocks { for tx in &resolved[block.tx_range.clone()] { token.apply_tx(tx, &ctx)?; } } Ok(()) },
-                                || -> Result<()> { for block in &arena.blocks { for tx in &resolved[block.tx_range.clone()] { dao.apply_tx(tx, &ctx)?; } dao.record_block(block)?; } let (r_fiber, r_object) = rayon::join(|| -> Result<()> { for block in &arena.blocks { for tx in &resolved[block.tx_range.clone()] { fiber.apply_tx(tx, &ctx)?; } } Ok(()) }, || -> Result<()> { for block in &arena.blocks { for tx in &resolved[block.tx_range.clone()] { object.apply_tx(tx, &ctx)?; } } Ok(()) }); r_fiber?; r_object?; Ok(()) },
-                            );
-                            r_left?; r_right?; Ok(())
-                        },
-                    );
-                    let cell_dist_sealed_rows = addr_result?;
-                    reducers_result?;
-                    let address_elapsed = address_started.elapsed();
-                    Ok((hodl_sealed_rows, cell_dist_sealed_rows, address_elapsed))
-                },
-            )
-            },
-        );
-        let (history, history_elapsed, activity_stats_elapsed, activity_sealed_rows) = left_result?;
-        mid_result?;
-        let (hodl_sealed_rows, cell_dist_sealed_rows, address_elapsed) = right_result?;
-        owners
-            .object
-            .apply_object_activity_count_deltas(&history.object_activity_count_deltas)?;
-        owners
-            .object
-            .apply_identity_activity_count_deltas(&history.identity_activity_count_deltas)?;
-        owners
-            .address
-            .add_prefix_tx_counts(&history.prefix_tx_count_deltas)?;
-        let reduce_elapsed = reduce_started.elapsed();
-
-        // Collect sealed rows (pure data, no store dependency).
-        let mut sealed_rows = hodl_sealed_rows;
-        sealed_rows.extend(cell_dist_sealed_rows);
-        sealed_rows.extend(activity_sealed_rows);
-
-        let batch_stats = BatchExecutionStats {
-            last_block_number: Some(last_block.number),
-            last_block_hash: Some(last_block.hash.to_vec()),
-            block_count: u64::try_from(arena.blocks.len()).map_err(|_| {
-                anyhow!(
-                    "bulk build block count exceeds u64 range while applying hex block batch: blocks={}",
-                    arena.blocks.len()
-                )
-            })?,
-            tx_count,
-            cells_created,
-            cells_consumed: consumed_cells,
-        };
-        let pending = PendingFlush {
-            history_chunks: history.rows,
-            sealed_rows,
-        };
-
-        drop(resolved);
-        drop(frozen);
-        drop(arena);
-        let interner_gc_started = Instant::now();
-        let reclaim_candidates = interner_liveness.drain_zero_candidates();
-        let reclaim_candidate_count = reclaim_candidates.len();
-        let reclaim_stats = interner.reclaim_zero_ref_identities(&reclaim_candidates)?;
-        let interner_gc_elapsed = interner_gc_started.elapsed();
-        tracing::debug!(
-            candidates = reclaim_candidate_count,
-            reclaimed_identities = reclaim_stats.identities,
-            reclaimed_payload_bytes = reclaim_stats.payload_bytes,
-            invalidated_lock_script_markers = reclaim_stats.invalidated_lock_script_markers,
-            active_identities = interner.len(),
-            free_identity_slots = interner.free_len(),
-            interner_gc_ms = format!("{:.1}", interner_gc_elapsed.as_secs_f64() * 1000.0),
-            "Bulk build reclaimed unused interned identities"
-        );
-
-        Ok((
-            batch_stats,
-            BatchBuildTimings {
-                facts_ms: facts_elapsed.as_secs_f64() * 1000.0,
-                facts_breakdown,
-                resolve_ms: resolve_elapsed.as_secs_f64() * 1000.0,
-                reduce_ms: reduce_elapsed.as_secs_f64() * 1000.0,
-                history_ms: history_elapsed.as_secs_f64() * 1000.0,
-                address_reduce_ms: address_elapsed.as_secs_f64() * 1000.0,
-                activity_stats_ms: activity_stats_elapsed.as_secs_f64() * 1000.0,
-                interner_gc_ms: interner_gc_elapsed.as_secs_f64() * 1000.0,
-            },
-            pending,
-        ))
+        let raw_blocks = blocks
+            .iter()
+            .map(binary_facts::raw_block_from_rpc)
+            .collect::<Result<Vec<_>>>()?;
+        self.apply_blocks(&raw_blocks, is_mainnet)
     }
 
     /// Finalize all in-memory state to RocksDB. Used by test helpers.
@@ -3984,23 +3757,6 @@ pub struct DotCellArtifacts {
     pub collection_activities: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
-/// Which facts builder a bulk test seam runs over its JSON-RPC blocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SeamFacts {
-    /// The seams' own builder over the JSON fields
-    /// (`pipeline::build_bulk_facts_arena_from_blocks`), which every seam ran
-    /// until lane "compatible amount". Their fixtures hold blocks no node
-    /// serves (a first transaction that is no cellbase, a witness without its
-    /// `0x`), which the production builder reads otherwise or refuses.
-    Json,
-    /// The production builder (`binary_facts`), what a bulk sync runs, over
-    /// the blocks as the node's molecule blocks
-    /// (`binary_facts::raw_block_from_rpc`). A bulk-only regression shipped
-    /// past every seam on [`SeamFacts::Json`]: this builder recorded no amount
-    /// for an xUDT-compatible cell (lane "compatible amount").
-    Molecule,
-}
-
 #[doc(hidden)]
 /// Every token row both sync paths write, raw: `CF_TOKENS`, the whole
 /// `CF_STATS_TOKEN` (transfer counts, `TOKEN_HOURLY`, `TOKEN_DAILY`), the
@@ -4172,12 +3928,7 @@ pub(crate) fn materialize_core_owner_state_for_test(
 pub(crate) fn materialize_bulk_artifacts_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(
-        &[blocks],
-        false,
-        SeamFacts::Json,
-        |_| Ok(()),
-    )
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], false, |_| Ok(()))
 }
 
 #[doc(hidden)]
@@ -4189,36 +3940,27 @@ pub(crate) fn materialize_bulk_artifacts_with_script_label_for_test(
     family_id: &str,
     family: &ckbadger_store::ScriptFamilyInfo,
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(
-        &[blocks],
-        false,
-        SeamFacts::Json,
-        |store| {
-            // The rows label import writes for one labeled version.
-            store.put_script_version(version_hash, version)?;
-            store.put_script_family_direct(family_id, family)?;
-            store.put_script_version_by_family_direct(family_id, version_hash)?;
-            if let Some(name) = &version.name {
-                store.insert_script_version_by_label(name, version_hash)?;
-            }
-            Ok(())
-        },
-    )
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], false, |store| {
+        // The rows label import writes for one labeled version.
+        store.put_script_version(version_hash, version)?;
+        store.put_script_family_direct(family_id, family)?;
+        store.put_script_version_by_family_direct(family_id, version_hash)?;
+        if let Some(name) = &version.name {
+            store.insert_script_version_by_label(name, version_hash)?;
+        }
+        Ok(())
+    })
 }
 
 /// Bulk artifacts of `blocks` through the production facts builder, the
-/// blocks as the node's molecule blocks ([`SeamFacts::Molecule`]): what a
-/// bulk sync writes for them.
+/// blocks as the node's molecule blocks: what a bulk sync writes for them.
+/// Since lane "bulk seams" every seam is that, and this one is
+/// [`materialize_bulk_artifacts_for_test`] under the name its callers know.
 #[cfg(test)]
 pub(crate) fn materialize_bulk_artifacts_from_node_blocks_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(
-        &[blocks],
-        false,
-        SeamFacts::Molecule,
-        |_| Ok(()),
-    )
+    materialize_bulk_artifacts_for_test(blocks)
 }
 
 /// One `CF_CELLS` row a batch emits: the batch's block, the key, the value.
@@ -4248,7 +3990,7 @@ pub(crate) fn cell_payload_writes_from_node_blocks_for_test(
     let mut writes = Vec::new();
     for block in blocks {
         let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), true, SeamFacts::Molecule)?;
+            runtime.apply_seam_blocks(std::slice::from_ref(block), true)?;
         let block_number = batch_stats
             .last_block_number
             .ok_or_else(|| anyhow!("cell payload test batch has no block"))?;
@@ -4278,24 +4020,14 @@ pub(crate) fn materialize_bulk_artifacts_with_seed_for_test(
     blocks: &[BlockResponseWithCycles],
     seed: impl FnOnce(&CkbadgerStore) -> Result<()>,
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(
-        &[blocks],
-        false,
-        SeamFacts::Json,
-        seed,
-    )
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], false, seed)
 }
 
 #[doc(hidden)]
 pub(crate) fn materialize_bulk_artifacts_with_latest_dao_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<BulkArtifactSnapshot> {
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(
-        &[blocks],
-        true,
-        SeamFacts::Json,
-        |_| Ok(()),
-    )
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(&[blocks], true, |_| Ok(()))
 }
 
 #[doc(hidden)]
@@ -4303,12 +4035,7 @@ pub(crate) fn materialize_bulk_artifacts_from_batches_for_test(
     batches: &[Vec<BlockResponseWithCycles>],
 ) -> Result<BulkArtifactSnapshot> {
     let batch_slices = batches.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    materialize_bulk_artifacts_from_block_batches_for_test_impl(
-        &batch_slices,
-        false,
-        SeamFacts::Json,
-        |_| Ok(()),
-    )
+    materialize_bulk_artifacts_from_block_batches_for_test_impl(&batch_slices, false, |_| Ok(()))
 }
 
 #[doc(hidden)]
@@ -4428,7 +4155,6 @@ where
             blocks,
             chain_tip,
             bulk_sync_threshold,
-            SeamFacts::Json,
         )?;
         finish(domain_store.as_ref(), append_store.as_ref(), state)?
     };
@@ -4437,15 +4163,14 @@ where
 
 /// Bulk-build `blocks` from genesis into `domain_store` / `append_store`
 /// (which hold the genesis baseline and the secondary epoch reward, as
-/// startup leaves them) through the production reducers, finalize and
-/// completion status: the stores end as a bulk build that reached the chain
-/// tip at the last block leaves them, ready for a restart into live sync
-/// (the bulk → live activity parity test, finding 27).
+/// startup leaves them) through the production facts builder, reducers,
+/// finalize and completion status: the stores end as a bulk build that
+/// reached the chain tip at the last block leaves them, ready for a restart
+/// into live sync (the bulk → live activity parity test, finding 27).
 pub(crate) fn bulk_build_into_stores_for_test(
     domain_store: &Arc<CkbadgerStore>,
     append_store: &Arc<CkbadgerStore>,
     blocks: &[BlockResponseWithCycles],
-    facts: SeamFacts,
 ) -> Result<()> {
     let last = blocks
         .last()
@@ -4457,15 +4182,7 @@ pub(crate) fn bulk_build_into_stores_for_test(
         .dao
         .set_secondary_epoch_reward(required_secondary_epoch_reward(domain_store.as_ref())?);
     // A chain tip one above the last block puts every block behind it.
-    let state = run_bulk_stage_on_stores(
-        runtime,
-        domain_store,
-        append_store,
-        blocks,
-        tip + 1,
-        0,
-        facts,
-    )?;
+    let state = run_bulk_stage_on_stores(runtime, domain_store, append_store, blocks, tip + 1, 0)?;
     anyhow::ensure!(
         state.processed_blocks == blocks.len(),
         "bulk build test seam built {} of {} blocks",
@@ -4485,7 +4202,6 @@ fn run_bulk_stage_on_stores(
     blocks: &[BlockResponseWithCycles],
     chain_tip: u64,
     bulk_sync_threshold: u64,
-    facts: SeamFacts,
 ) -> Result<BulkStageTestState> {
     let mut sync_totals = BulkBuildSyncTotals::default();
     domain_store.update_sync_status(|status| status.init_sync_start(0, true))?;
@@ -4500,7 +4216,7 @@ fn run_bulk_stage_on_stores(
         }
 
         let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), true, facts)?;
+            runtime.apply_seam_blocks(std::slice::from_ref(block), true)?;
         let history_count = pending.history_row_count();
         let sealed_count = pending.sealed_rows.len();
         let prepared = materialize::prepare_flush(
@@ -4607,7 +4323,6 @@ fn apply_pipeline_sync_status_for_test(
 fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
     block_batches: &[&[BlockResponseWithCycles]],
     include_latest_dao: bool,
-    facts: SeamFacts,
     seed: impl FnOnce(&CkbadgerStore) -> Result<()>,
 ) -> Result<BulkArtifactSnapshot> {
     let first = block_batches
@@ -4702,7 +4417,7 @@ fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
         let mut materializer =
             materialize::Materializer::new(domain_store.as_ref(), append_store.as_ref());
         for batch in block_batches {
-            let (batch_stats, _timings, pending) = runtime.apply_seam_blocks(batch, true, facts)?;
+            let (batch_stats, _timings, pending) = runtime.apply_seam_blocks(batch, true)?;
             let history_count = pending.history_row_count();
             let sealed_count = pending.sealed_rows.len();
             let prepared = materialize::prepare_flush(
@@ -7998,9 +7713,8 @@ mod tests {
             "02".repeat(20)
         )));
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&[block], &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
+            .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8066,9 +7780,8 @@ mod tests {
             hex::decode(&block.block.transactions[1].hash[2..]).expect("split tx hash");
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&[block], &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
+            .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8134,9 +7847,8 @@ mod tests {
     fn finalize_stores_inline_flushes_domain_and_append_memtables() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&[block], &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
+            .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8857,9 +8569,8 @@ mod tests {
         )));
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&[block], &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
+            .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8929,9 +8640,8 @@ mod tests {
     fn build_history_rows_excludes_cellbase_from_tx_actions_cf() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&[block], &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
+            .expect("facts arena");
         let mut seq = sequencer::BulkSequencer::default();
         let resolved = seq.resolve(&arena).expect("resolved txs");
         let frozen = interner.snapshot_for_reads();
@@ -9019,9 +8729,8 @@ mod tests {
         let expected_channel_id = keys::encode_fiber_channel_id(&open_tx_hash, 0);
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&[block], &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
+            .expect("facts arena");
         let frozen = interner.snapshot_for_reads();
         let mut sequencer = sequencer::BulkSequencer::default();
         let resolved = sequencer.resolve(&arena).expect("resolved txs");
@@ -9106,9 +8815,8 @@ mod tests {
         let transfer_tx_hash = vec![0xb1; 32];
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&blocks, &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner)
+            .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -9735,7 +9443,7 @@ mod tests {
         // Before the fix, block 0 was skipped and this would fail with
         // "missing live input" at block 11.
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = crate::sync::pipeline::build_bulk_facts_arena_from_blocks(
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
             &[genesis_block, block_1],
             &interner,
         )
@@ -10115,7 +9823,7 @@ mod tests {
             .seed_prev_dao_cu(3_360_000_000_000_000_000, 100_000_000_000_000);
         let block = bulk_build_addr_tx_fixture();
         runtime
-            .apply_blocks_hex(std::slice::from_ref(&block), true)
+            .apply_seam_blocks(std::slice::from_ref(&block), true)
             .unwrap();
 
         // Mainnet genesis virtual-occupied; both paths must use the same value.
@@ -11089,7 +10797,7 @@ mod tests {
     fn build_history_rows_deduplicates_lock_scripts_across_calls() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = crate::sync::pipeline::build_bulk_facts_arena_from_blocks(
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &interner,
         )
@@ -11206,7 +10914,7 @@ mod tests {
         let mut block = bulk_build_addr_tx_fixture();
         block.block.header.dao = format!("0x{}", hex::encode(genesis_dao));
         runtime
-            .apply_blocks_hex(std::slice::from_ref(&block), true)
+            .apply_seam_blocks(std::slice::from_ref(&block), true)
             .unwrap();
 
         let root = super::unique_temp_test_dir("bulk-build-final-rows");
@@ -11950,9 +11658,8 @@ mod tests {
         ];
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            crate::sync::pipeline::build_bulk_facts_arena_from_blocks(&blocks, &interner)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner)
+            .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");

@@ -9563,7 +9563,7 @@ mod tests {
                     plain_output(FUNDING_CAPACITY - NAME_CAPACITY - 100_000_000),
                 ],
                 outputs_data: vec![maria_pre_data().to_string(), "0x".to_string()],
-                witnesses: vec![fixture::T2_WITNESS_0.to_string(), String::new()],
+                witnesses: vec![fixture::T2_WITNESS_0.to_string(), "0x".to_string()],
             };
 
             // 102: the registration itself — `maria` relinks, `joaom` is born.
@@ -9586,7 +9586,7 @@ mod tests {
                 witnesses: vec![
                     fixture::T2_WITNESS_0.to_string(),
                     fixture::T2_WITNESS_1.to_string(),
-                    String::new(),
+                    "0x".to_string(),
                 ],
             };
 
@@ -9638,7 +9638,7 @@ mod tests {
                 witnesses: vec![
                     fixture::T1_RING_ROOT.witnesses[0].to_string(),
                     fixture::T2_WITNESS_0.to_string(),
-                    String::new(),
+                    "0x".to_string(),
                 ],
             };
 
@@ -9662,7 +9662,7 @@ mod tests {
                 witnesses: vec![
                     fixture::T2_WITNESS_0.to_string(),
                     fixture::T2_WITNESS_1.to_string(),
-                    String::new(),
+                    "0x".to_string(),
                 ],
             };
 
@@ -10151,7 +10151,7 @@ mod tests {
                     synthetic_name_data("lapsed", lapsed_owner, 1_000_000),
                     "0x".to_string(),
                 ],
-                witnesses: vec![witness_with_records(&[0, 0]), String::new()],
+                witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
             };
             let take = TransactionView {
                 hash: format!("0x{}", hex::encode([0xe6u8; 32])),
@@ -10167,7 +10167,7 @@ mod tests {
                     synthetic_name_data("lapsed", taker, 1_900_000_000),
                     "0x".to_string(),
                 ],
-                witnesses: vec![witness_with_records(&[0, 0]), String::new()],
+                witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
             };
             vec![
                 block(100, AR_DEPOSIT, vec![cellbase_tx(0xc0, FUNDING_CAPACITY)]),

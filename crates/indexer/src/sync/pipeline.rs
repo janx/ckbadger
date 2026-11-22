@@ -15,26 +15,19 @@ use tracing::{debug, error, info, warn};
 use ckbadger_store::types::{LiveCellInfo, MnftTypeIndex, PositionedCellInfo, SporeTypeIndex};
 
 use crate::db::writer::is_cross_store_inconsistency;
-use crate::parser::block::BlockParser;
-use crate::parser::cell::{CellParser, ParsedCell};
-use crate::parser::dao::{DaoParser, DaoState};
-use crate::parser::transaction::TransactionParser;
+use crate::parser::cell::ParsedCell;
+use crate::parser::dao::DaoParser;
 use crate::parser::{
-    dotbit::{may_contain_das_witness, parse_dotbit_witness_bundle, DotbitWitnessBundle},
     BitCellParser, DidCkbParser, DotCellParser, DotbitParser, MnftParser, SporeParser, UdtParser,
 };
 use crate::rpc::BlockResponseWithCycles;
 use ckbadger_store::types::SOLE_SPORES_SENTINEL_COLLECTION;
 
 use ckb_store_reader::CkbChainReader;
-use rayon::prelude::*;
 
 use super::adaptive::*;
 use super::batch::*;
-use super::bulk_build::facts::{
-    BlockFacts, CellFacts, CellSemanticTag, DaoCellState, FactsArena, OutPointKey, TxFacts,
-};
-use super::bulk_build::interner::IdentityInterner;
+use super::bulk_build::facts::CellSemanticTag;
 use super::dao_helpers::*;
 use super::diagnostics::*;
 use super::helpers::*;
@@ -393,491 +386,6 @@ pub(crate) fn classify_live_cell_semantic_tag(cell: &LiveCellInfo) -> CellSemant
         cell.type_code_hash.as_ref().map(|hash| hash.as_slice()),
         cell.type_hash_type,
     )
-}
-
-fn parse_bulk_dao_cell_state(
-    cell: &ParsedCell,
-    semantic_tag: CellSemanticTag,
-    tx_hash: &[u8; 32],
-    output_index: i16,
-) -> Result<Option<DaoCellState>> {
-    if !matches!(semantic_tag, CellSemanticTag::Dao) {
-        return Ok(None);
-    }
-
-    let state = DaoParser::parse_dao_state(&cell.data).ok_or_else(|| {
-        anyhow!(
-            "invalid DAO cell data in bulk facts: tx=0x{}, output_index={}, data_len={}",
-            hex::encode(tx_hash),
-            output_index,
-            cell.data.len()
-        )
-    })?;
-
-    Ok(Some(match state {
-        DaoState::Deposit => DaoCellState::Deposit,
-        DaoState::WithdrawRequest => {
-            let deposit_block_number =
-                DaoParser::parse_deposit_block_number(&cell.data).ok_or_else(|| {
-                    anyhow!(
-                        "missing DAO deposit block number in withdraw request: tx=0x{}, output_index={}, data_len={}",
-                        hex::encode(tx_hash),
-                        output_index,
-                        cell.data.len()
-                    )
-                })?;
-            DaoCellState::WithdrawRequest {
-                deposit_block_number: i64::try_from(deposit_block_number).map_err(|_| {
-                    anyhow!(
-                        "DAO deposit block number exceeds i64 range in bulk facts: tx=0x{}, output_index={}, deposit_block_number={}",
-                        hex::encode(tx_hash),
-                        output_index,
-                        deposit_block_number
-                    )
-                })?,
-            }
-        }
-    }))
-}
-
-use super::bulk_build::facts::{
-    parse_fixed_protocol_id, parse_protocol_facts, ProtocolFactsSource,
-};
-
-pub(crate) fn build_bulk_facts_arena_from_blocks(
-    blocks: &[BlockResponseWithCycles],
-    interner: &IdentityInterner,
-) -> Result<(
-    FactsArena,
-    super::bulk_build::binary_facts::FactsTimingBreakdown,
-)> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Instant;
-
-    // Single O(n) pre-scan for cell counts, shared between fast-path
-    // threshold check and parallel chunking.
-    let cell_counts: Vec<usize> = blocks
-        .iter()
-        .map(|b| b.block.transactions.iter().map(|tx| tx.outputs.len()).sum())
-        .collect();
-    let total_cells_estimate: usize = cell_counts.iter().sum();
-
-    // Serial fast-path: when total cells are small, rayon overhead exceeds
-    // the parallelism benefit. Threshold from perf data: batches under ~50K
-    // cells averaged 0.30x speedup (3.3x slowdown) with par_iter.
-    if total_cells_estimate < 50_000 {
-        let start = Instant::now();
-        let mut arena = FactsArena::default();
-        let mut cell_count: u64 = 0;
-
-        for block in blocks {
-            let (block_facts, txs, cells) = parse_single_block(block, interner)?;
-            let tx_start = arena.txs.len();
-            let cell_start = arena.cells.len();
-            cell_count += cells.len() as u64;
-
-            for mut tx in txs {
-                tx.output_range =
-                    (cell_start + tx.output_range.start)..(cell_start + tx.output_range.end);
-                arena.txs.push(tx);
-            }
-            arena.cells.extend(cells);
-
-            let tx_end = arena.txs.len();
-            let mut block_f = block_facts;
-            block_f.tx_range = tx_start..tx_end;
-            arena.blocks.push(block_f);
-        }
-
-        let elapsed = start.elapsed();
-        let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
-        let (intern_total, intern_slow) = interner.drain_counters();
-        return Ok((
-            arena,
-            super::bulk_build::binary_facts::FactsTimingBreakdown {
-                par_iter_ms: elapsed_ms,
-                merge_ms: 0.0,
-                serial_equivalent_ms: elapsed_ms,
-                intern_slow_path_count: intern_slow,
-                intern_total_count: intern_total,
-                cell_count,
-            },
-        ));
-    }
-
-    // Parallel path: atomic counters only needed here.
-    let serial_equivalent_us = AtomicU64::new(0);
-    let total_cells = AtomicU64::new(0);
-
-    // Cell-weighted chunks: delegate to shared implementation.
-    let par_start = Instant::now();
-    let chunk_ranges = super::bulk_build::binary_facts::compute_cell_weighted_chunks_from_counts(
-        blocks.len(),
-        &cell_counts,
-        total_cells_estimate,
-    );
-    let chunk_results: Vec<Result<FactsArena>> = chunk_ranges
-        .par_iter()
-        .map(|&(start, end)| {
-            let chunk = &blocks[start..end];
-            let chunk_start = Instant::now();
-            let mut sub_arena = FactsArena::default();
-            let mut chunk_cells: u64 = 0;
-
-            for block in chunk {
-                let (block_facts, txs, cells) = parse_single_block(block, interner)?;
-                let tx_start = sub_arena.txs.len();
-                let cell_start = sub_arena.cells.len();
-                chunk_cells += cells.len() as u64;
-
-                for mut tx in txs {
-                    tx.output_range =
-                        (cell_start + tx.output_range.start)..(cell_start + tx.output_range.end);
-                    sub_arena.txs.push(tx);
-                }
-                sub_arena.cells.extend(cells);
-
-                let tx_end = sub_arena.txs.len();
-                let mut block_f = block_facts;
-                block_f.tx_range = tx_start..tx_end;
-                sub_arena.blocks.push(block_f);
-            }
-
-            serial_equivalent_us
-                .fetch_add(chunk_start.elapsed().as_micros() as u64, Ordering::Relaxed);
-            total_cells.fetch_add(chunk_cells, Ordering::Relaxed);
-            Ok(sub_arena)
-        })
-        .collect();
-    let par_elapsed = par_start.elapsed();
-
-    // Merge sub-arenas sequentially, remapping tx/cell offsets.
-    let merge_start = Instant::now();
-    let mut arena = FactsArena::default();
-    for result in chunk_results {
-        let sub = result?;
-        let tx_offset = arena.txs.len();
-        let cell_offset = arena.cells.len();
-
-        for mut block in sub.blocks {
-            block.tx_range = (tx_offset + block.tx_range.start)..(tx_offset + block.tx_range.end);
-            arena.blocks.push(block);
-        }
-
-        for mut tx in sub.txs {
-            tx.output_range =
-                (cell_offset + tx.output_range.start)..(cell_offset + tx.output_range.end);
-            arena.txs.push(tx);
-        }
-
-        arena.cells.extend(sub.cells);
-    }
-    let merge_elapsed = merge_start.elapsed();
-
-    let (intern_total, intern_slow) = interner.drain_counters();
-
-    let breakdown = super::bulk_build::binary_facts::FactsTimingBreakdown {
-        par_iter_ms: par_elapsed.as_secs_f64() * 1000.0,
-        merge_ms: merge_elapsed.as_secs_f64() * 1000.0,
-        serial_equivalent_ms: serial_equivalent_us.load(Ordering::Relaxed) as f64 / 1000.0,
-        intern_slow_path_count: intern_slow,
-        intern_total_count: intern_total,
-        cell_count: total_cells.load(Ordering::Relaxed),
-    };
-
-    Ok((arena, breakdown))
-}
-
-/// Parse a single block into local facts with output ranges starting at 0.
-fn parse_single_block(
-    block: &BlockResponseWithCycles,
-    interner: &IdentityInterner,
-) -> Result<(BlockFacts, Vec<TxFacts>, Vec<CellFacts>)> {
-    let parsed_block = BlockParser::parse(&block.block)?;
-    let block_hash =
-        parse_fixed_protocol_id::<32>(&parsed_block.hash, "block_hash", &[0u8; 32], -1)?;
-    let timestamp_ms = parsed_block.timestamp.timestamp_millis();
-    let block_dao_ar =
-        DaoParser::extract_ar_from_dao_field(&parsed_block.dao).ok_or_else(|| {
-            anyhow!(
-                "failed to extract block DAO AR in bulk facts: block={}, dao_len={}",
-                parsed_block.number,
-                parsed_block.dao.len()
-            )
-        })?;
-
-    let mut local_txs = Vec::with_capacity(block.block.transactions.len());
-    let mut local_cells = Vec::new();
-
-    for (tx_position, tx) in block.block.transactions.iter().enumerate() {
-        crate::parser::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        let parsed_tx = TransactionParser::parse(tx)?;
-        let parsed_inputs = TransactionParser::parse_inputs(tx)?;
-        let parsed_cells = CellParser::parse_outputs(tx)?;
-        let witness_bundle = if may_contain_das_witness(&tx.witnesses) {
-            parse_dotbit_witness_bundle(&tx.witnesses)
-        } else {
-            DotbitWitnessBundle::default()
-        };
-        let tx_index = i32::try_from(tx_position).map_err(|_| {
-            anyhow!(
-                "bulk facts tx index exceeds i32 range: block={} tx_position={}",
-                parsed_block.number,
-                tx_position
-            )
-        })?;
-        let inputs_count = i16::try_from(parsed_tx.inputs_count).map_err(|_| {
-            anyhow!(
-                "bulk facts inputs_count exceeds i16 range: block={} tx=0x{} tx_index={} inputs_count={}",
-                parsed_block.number,
-                hex::encode(parsed_tx.hash),
-                tx_index,
-                parsed_tx.inputs_count
-            )
-        })?;
-        let outputs_count = i16::try_from(parsed_tx.outputs_count).map_err(|_| {
-            anyhow!(
-                "bulk facts outputs_count exceeds i16 range: block={} tx=0x{} tx_index={} outputs_count={}",
-                parsed_block.number,
-                hex::encode(parsed_tx.hash),
-                tx_index,
-                parsed_tx.outputs_count
-            )
-        })?;
-        let cycles =
-            parse_bulk_tx_cycles(block, tx_position, parsed_block.number, &parsed_tx.hash)?;
-        let output_start = local_cells.len();
-        let input_outpoints = if parsed_tx.is_cellbase {
-            Vec::new()
-        } else {
-            parsed_inputs
-                .iter()
-                .enumerate()
-                .map(|(input_position, input)| {
-                    let output_index =
-                        u32::try_from(input.previous_output_index).map_err(|_| {
-                            anyhow!(
-                                "negative previous_output_index in bulk facts: block={} tx=0x{} tx_index={} input_index={} previous_output_index={}",
-                                parsed_block.number,
-                                hex::encode(parsed_tx.hash),
-                                tx_index,
-                                input_position,
-                                input.previous_output_index
-                            )
-                        })?;
-                    Ok(OutPointKey::new(input.previous_tx_hash, output_index))
-                })
-                .collect::<Result<Vec<_>>>()?
-        };
-
-        for (output_index, cell) in parsed_cells.iter().enumerate() {
-            let output_index_i16 =
-                checked_usize_to_i16(output_index, "bulk facts arena output index")?;
-            let semantic_tag = classify_bulk_cell_semantic_tag(cell);
-            // The witness at THIS output's own index: a `.cell` name cell keeps
-            // its records payload there (spec §1.3).
-            let own_witness = tx
-                .witnesses
-                .get(output_index)
-                .map(|witness| crate::rpc::parse_hex_to_bytes(witness));
-            local_cells.push(CellFacts {
-                outpoint: OutPointKey::new(
-                    parsed_tx.hash,
-                    u32::try_from(output_index).unwrap_or_else(|_| {
-                        panic!(
-                            "bulk facts arena output index {} exceeds u32::MAX",
-                            output_index
-                        )
-                    }),
-                ),
-                created_at_block: parsed_block.number,
-                created_by_block_dao_ar: block_dao_ar,
-                capacity: cell.capacity,
-                lock_script_hash_id: interner.intern_bytes(cell.lock_script_hash.clone()),
-                lock_code_hash_id: interner.intern_bytes(cell.lock_code_hash.clone()),
-                lock_hash_type: cell.lock_hash_type,
-                lock_args_id: interner.intern_bytes(cell.lock_args.clone()),
-                type_script_hash_id: cell
-                    .type_script_hash
-                    .clone()
-                    .map(|value| interner.intern_bytes(value)),
-                type_code_hash_id: cell
-                    .type_code_hash
-                    .clone()
-                    .map(|value| interner.intern_bytes(value)),
-                type_hash_type: cell.type_hash_type,
-                type_args_id: cell
-                    .type_args
-                    .clone()
-                    .map(|value| interner.intern_bytes(value)),
-                occupied_capacity: occupied_capacity_shannons_i64(
-                    cell.lock_args.len(),
-                    cell.type_args.as_ref().map(|args| args.len()),
-                    cell.data_size,
-                ),
-                data_size: cell.data_size,
-                data: cell.data.clone(),
-                data_hash: Some(cell.data_hash),
-                udt_amount: parse_parsed_cell_udt_amount(cell, &parsed_tx.hash, output_index_i16)?,
-                semantic_tag,
-                dao_state: parse_bulk_dao_cell_state(
-                    cell,
-                    semantic_tag,
-                    &parsed_tx.hash,
-                    output_index_i16,
-                )?,
-                // The one rule of where they come from, the bulk sync's builder's
-                // too (`CellSemanticTag::protocol_facts_source`): the xUDT layout,
-                // canonical or compatible, reads its extension (lane "compatible
-                // amount": this builder read it for the canonical tag only).
-                protocol_facts: match semantic_tag.protocol_facts_source() {
-                    ProtocolFactsSource::XudtExtensions => {
-                        // Witnesses are read only for an extension in witness mode.
-                        crate::sync::bulk_build::facts::xudt_extension_facts(
-                            cell.type_args.as_deref(),
-                            || {
-                                tx.witnesses
-                                    .iter()
-                                    .map(|witness| crate::rpc::parse_hex_to_bytes(witness))
-                            },
-                        )
-                    }
-                    ProtocolFactsSource::Protocol => parse_protocol_facts(
-                        cell,
-                        semantic_tag,
-                        &witness_bundle,
-                        own_witness.as_deref(),
-                        &parsed_tx.hash,
-                        output_index_i16,
-                    )?,
-                    ProtocolFactsSource::None => None,
-                },
-            });
-        }
-
-        local_txs.push(TxFacts {
-            hash: parsed_tx.hash,
-            block_number: parsed_block.number,
-            block_hash,
-            timestamp_ms,
-            chain_time_ms: timestamp_ms,
-            block_dao_ar,
-            tx_index,
-            is_cellbase: parsed_tx.is_cellbase,
-            inputs_count,
-            outputs_count,
-            tx_size: parsed_tx.tx_size,
-            cycles,
-            dotbit_action: witness_bundle.action.clone(),
-            input_outpoints,
-            output_range: output_start..local_cells.len(),
-        });
-    }
-
-    let block_facts = BlockFacts {
-        number: parsed_block.number,
-        hash: block_hash,
-        timestamp_ms,
-        chain_time_ms: timestamp_ms,
-        epoch_number: parsed_block.epoch_number,
-        epoch_index: parsed_block.epoch_index,
-        epoch_length: parsed_block.epoch_length,
-        dao: parsed_block.dao,
-        compact_target: u32::try_from(parsed_block.compact_target).map_err(|_| {
-            anyhow!(
-                "compact_target exceeds u32 range: block={} compact_target={}",
-                parsed_block.number,
-                parsed_block.compact_target
-            )
-        })?,
-        uncles_count: parsed_block.uncles_count,
-        proposals_count: parsed_block.proposals_count,
-        miner_lock_hash: parsed_block
-            .miner_lock_hash
-            .as_deref()
-            .map(|h| {
-                h.try_into().map_err(|_| {
-                    anyhow!(
-                        "miner lock hash length mismatch: block={} len={}",
-                        parsed_block.number,
-                        h.len()
-                    )
-                })
-            })
-            .transpose()?,
-        transactions_count: parsed_block.transactions_count,
-        // Placeholder tx_range; remapped in the merge phase.
-        tx_range: 0..local_txs.len(),
-    };
-
-    Ok((block_facts, local_txs, local_cells))
-}
-
-fn parse_bulk_tx_cycles(
-    block: &BlockResponseWithCycles,
-    tx_position: usize,
-    block_number: i64,
-    tx_hash: &[u8; 32],
-) -> Result<Option<i64>> {
-    let Some(cycles) = block.cycles.as_ref() else {
-        return Ok(None);
-    };
-
-    // Cellbase (tx_position 0) has no cycles — CKB never runs VM on cellbase
-    if tx_position == 0 {
-        return Ok(None);
-    }
-
-    // CKB returns cycles for non-cellbase transactions only, so
-    // cycles.len() == block.block.transactions.len() - 1
-    let expected_len = block.block.transactions.len().saturating_sub(1);
-    if cycles.len() != expected_len {
-        return Err(anyhow!(
-            "bulk facts cycles length mismatch: block={} tx_count={} expected_cycles={} actual_cycles={}",
-            block_number,
-            block.block.transactions.len(),
-            expected_len,
-            cycles.len()
-        ));
-    }
-
-    // cycles[0] corresponds to tx_position 1 (first non-cellbase tx)
-    let cycles_index = tx_position - 1;
-    let raw_cycles = cycles.get(cycles_index).ok_or_else(|| {
-        anyhow!(
-            "bulk facts cycles missing tx position: block={} tx=0x{} tx_position={} cycles_index={} cycles_count={}",
-            block_number,
-            hex::encode(tx_hash),
-            tx_position,
-            cycles_index,
-            cycles.len()
-        )
-    })?;
-    let parsed_cycles = parse_prefixed_hex_u64(raw_cycles).map_err(|e| {
-        anyhow!(
-            "invalid cycles hex in bulk facts: block={} tx=0x{} tx_position={} raw='{}' error={}",
-            block_number,
-            hex::encode(tx_hash),
-            tx_position,
-            raw_cycles,
-            e
-        )
-    })?;
-    // CKB node returns 0 for pre-hardfork blocks where cycles weren't tracked.
-    // Treat as unknown (None) so lazy calculation can fill it in.
-    if parsed_cycles == 0 {
-        return Ok(None);
-    }
-    let cycles_i64 = i64::try_from(parsed_cycles).map_err(|_| {
-        anyhow!(
-            "bulk facts cycles exceed i64 range: block={} tx=0x{} tx_position={} cycles={}",
-            block_number,
-            hex::encode(tx_hash),
-            tx_position,
-            parsed_cycles
-        )
-    })?;
-    Ok(Some(cycles_i64))
 }
 
 fn parser_cache_committed_tip_from_sync_tip(sync_tip: i64) -> i64 {
@@ -3709,6 +3217,7 @@ impl Indexer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
     use super::super::bulk_build::facts::{CellProtocolFacts, CellSemanticTag};
     use super::super::bulk_build::interner::IdentityInterner;
     use super::*;
@@ -4251,7 +3760,7 @@ mod tests {
         let blocks = vec![create_facts_fixture_block_with_two_txs()];
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_blocks(&blocks, &interner).expect("facts");
+            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner).expect("facts");
         let frozen = interner.snapshot_for_reads();
         let sudt_cell = arena
             .cells
@@ -4390,7 +3899,7 @@ mod tests {
 
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_blocks(&[block], &interner).expect("facts");
+            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner).expect("facts");
         let cluster_cell = arena
             .cells
             .iter()
@@ -4456,58 +3965,6 @@ mod tests {
         assert_eq!(dotbit_tx.dotbit_action.as_deref(), Some("transfer_account"));
     }
 
-    fn make_dao_parsed_cell(data: Vec<u8>) -> ParsedCell {
-        ParsedCell {
-            capacity: 200_00000000,
-            lock_code_hash: vec![0x11; 32],
-            lock_hash_type: 1,
-            lock_args: vec![0x22; 20],
-            lock_script_hash: vec![0x33; 32],
-            type_code_hash: Some(crate::rpc::parse_hex_to_bytes(
-                crate::parser::dao::DAO_CODE_HASH,
-            )),
-            type_hash_type: Some(1),
-            type_args: Some(vec![]),
-            type_script_hash: Some(vec![0x44; 32]),
-            data_hash: [0x55; 32],
-            data_size: i32::try_from(data.len()).expect("data size"),
-            data,
-        }
-    }
-
-    #[test]
-    fn parse_bulk_dao_cell_state_recognizes_withdraw_request_block_number() {
-        let state = parse_bulk_dao_cell_state(
-            &make_dao_parsed_cell(123u64.to_le_bytes().to_vec()),
-            CellSemanticTag::Dao,
-            &[0xaa; 32],
-            0,
-        )
-        .expect("dao state");
-
-        assert_eq!(
-            state,
-            Some(DaoCellState::WithdrawRequest {
-                deposit_block_number: 123,
-            })
-        );
-    }
-
-    #[test]
-    fn parse_bulk_dao_cell_state_rejects_invalid_dao_data_length() {
-        let err = parse_bulk_dao_cell_state(
-            &make_dao_parsed_cell(vec![0x11; 7]),
-            CellSemanticTag::Dao,
-            &[0xbb; 32],
-            1,
-        )
-        .unwrap_err();
-
-        assert!(err
-            .to_string()
-            .contains("invalid DAO cell data in bulk facts"));
-    }
-
     #[test]
     fn test_parser_precompute_phase_metrics_total_ms_sums_live_phases() {
         let metrics = super::ParserPrecomputePhaseMetrics {
@@ -4517,109 +3974,6 @@ mod tests {
         };
 
         assert!((metrics.total_ms() - 60.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn parse_bulk_tx_cycles_excludes_cellbase_and_offsets_correctly() {
-        use crate::rpc::*;
-
-        let block = BlockResponseWithCycles {
-            block: BlockView {
-                header: create_facts_fixture_header(100),
-                uncles: vec![],
-                transactions: vec![
-                    // tx0: cellbase
-                    TransactionView {
-                        hash: format!("0x{}", "aa".repeat(32)),
-                        version: "0x0".to_string(),
-                        cell_deps: vec![],
-                        header_deps: vec![],
-                        inputs: vec![CellInput {
-                            since: "0x0".to_string(),
-                            previous_output: OutPoint {
-                                tx_hash: format!("0x{}", "00".repeat(32)),
-                                index: "0xffffffff".to_string(),
-                            },
-                        }],
-                        outputs: vec![],
-                        outputs_data: vec![],
-                        witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
-                    },
-                    // tx1: regular tx
-                    TransactionView {
-                        hash: format!("0x{}", "bb".repeat(32)),
-                        version: "0x0".to_string(),
-                        cell_deps: vec![],
-                        header_deps: vec![],
-                        inputs: vec![CellInput {
-                            since: "0x0".to_string(),
-                            previous_output: OutPoint {
-                                tx_hash: format!("0x{}", "cc".repeat(32)),
-                                index: "0x0".to_string(),
-                            },
-                        }],
-                        outputs: vec![],
-                        outputs_data: vec![],
-                        witnesses: vec![],
-                    },
-                ],
-                proposals: vec![],
-            },
-            // CKB returns cycles for non-cellbase txs only (1 entry for 2 txs)
-            cycles: Some(vec!["0x1f4".to_string()]),
-        };
-
-        let cellbase_hash = [0xaa; 32];
-        let tx1_hash = [0xbb; 32];
-
-        // Cellbase (tx_position=0) => None
-        let result = super::parse_bulk_tx_cycles(&block, 0, 100, &cellbase_hash).unwrap();
-        assert_eq!(result, None);
-
-        // Non-cellbase tx (tx_position=1) => Some(500) (0x1f4)
-        let result = super::parse_bulk_tx_cycles(&block, 1, 100, &tx1_hash).unwrap();
-        assert_eq!(result, Some(500));
-    }
-
-    #[test]
-    fn parse_bulk_tx_cycles_detects_length_mismatch() {
-        use crate::rpc::*;
-
-        let block = BlockResponseWithCycles {
-            block: BlockView {
-                header: create_facts_fixture_header(100),
-                uncles: vec![],
-                transactions: vec![
-                    TransactionView {
-                        hash: format!("0x{}", "aa".repeat(32)),
-                        version: "0x0".to_string(),
-                        cell_deps: vec![],
-                        header_deps: vec![],
-                        inputs: vec![],
-                        outputs: vec![],
-                        outputs_data: vec![],
-                        witnesses: vec![],
-                    },
-                    TransactionView {
-                        hash: format!("0x{}", "bb".repeat(32)),
-                        version: "0x0".to_string(),
-                        cell_deps: vec![],
-                        header_deps: vec![],
-                        inputs: vec![],
-                        outputs: vec![],
-                        outputs_data: vec![],
-                        witnesses: vec![],
-                    },
-                ],
-                proposals: vec![],
-            },
-            // Wrong: 2 cycles for 2 txs (should be 1 for non-cellbase only)
-            cycles: Some(vec!["0x0".to_string(), "0x1f4".to_string()]),
-        };
-
-        let tx1_hash = [0xbb; 32];
-        let err = super::parse_bulk_tx_cycles(&block, 1, 100, &tx1_hash).unwrap_err();
-        assert!(err.to_string().contains("cycles length mismatch"));
     }
 
     #[test]
@@ -4675,7 +4029,7 @@ mod tests {
 
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_blocks(&[block], &interner).expect("should not crash");
+            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner).expect("should not crash");
 
         let dotbit_cell = arena
             .cells

@@ -13,13 +13,13 @@ use rustc_hash::FxHashMap;
 use super::{BulkReducer, ReducerContext};
 use crate::parser::{ParsedUdtCell, UdtParser};
 use crate::rpc::BlockResponseWithCycles;
+use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
     CellFacts, CellLocator, CellProtocolFacts, CellSemanticTag, ResolvedInputFacts, ResolvedTxFacts,
 };
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 use crate::sync::bulk_build::sequencer::BulkSequencer;
-use crate::sync::pipeline::build_bulk_facts_arena_from_blocks;
 use crate::sync::types::InternId;
 
 #[derive(Debug, Default)]
@@ -1229,7 +1229,7 @@ pub(crate) fn materialize_token_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<TokenStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (arena, _) = build_bulk_facts_arena_from_blocks(blocks, &interner)?;
+    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
     let ctx = ReducerContext::new(&frozen);

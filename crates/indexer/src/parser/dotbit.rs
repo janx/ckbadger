@@ -394,12 +394,6 @@ pub(crate) fn parse_dotbit_witness_bundle(witnesses: &[String]) -> DotbitWitness
     bundle
 }
 
-pub(crate) fn may_contain_das_witness(witnesses: &[String]) -> bool {
-    witnesses
-        .iter()
-        .any(|witness| witness_has_das_hex_prefix(witness))
-}
-
 fn witness_has_das_hex_prefix(witness: &str) -> bool {
     let Some(hex_body) = witness
         .strip_prefix("0x")
@@ -1261,21 +1255,26 @@ mod tests {
         assert!(bundle.accounts.is_empty());
     }
 
+    /// The predicate `parse_dotbit_witness_bundle` passes over a witness by.
+    /// (This test and the next are named for `may_contain_das_witness`, its
+    /// any-of-these wrapper, which only the bulk test seams' facts builder
+    /// called: lane "bulk seams" removed both, and the tests hold the
+    /// predicate itself.)
     #[test]
     fn test_may_contain_das_witness_detects_das_headers_without_full_decode() {
         let account_id = [0x33u8; 20];
         let account_witness = encode_dotbit_account_cell_witness(&account_id, "alice.bit");
         let action_witness = encode_das_action_witness("transfer_account");
 
-        assert!(may_contain_das_witness(&[account_witness]));
-        assert!(may_contain_das_witness(&[action_witness]));
+        assert!(witness_has_das_hex_prefix(&account_witness));
+        assert!(witness_has_das_hex_prefix(&action_witness));
     }
 
     #[test]
     fn test_may_contain_das_witness_rejects_non_das_and_too_short_witnesses() {
-        assert!(!may_contain_das_witness(&["0x".to_string()]));
-        assert!(!may_contain_das_witness(&["0x64617300000000".to_string()]));
-        assert!(!may_contain_das_witness(&["0xaabbccdd".to_string()]));
+        assert!(!witness_has_das_hex_prefix("0x"));
+        assert!(!witness_has_das_hex_prefix("0x64617300000000"));
+        assert!(!witness_has_das_hex_prefix("0xaabbccdd"));
     }
 
     // ---- parse_das_action tests ----
