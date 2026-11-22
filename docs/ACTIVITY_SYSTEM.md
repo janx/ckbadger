@@ -499,9 +499,18 @@ function, `consumed_udt_amount()` (the rule itself is `UdtParser::recorded_amoun
 - none recorded and data of 0 to 15 bytes: the cell holds none (an owner-mode cell, for one) and
   moves nothing of its owner's token position;
 - none recorded and any other data size: the indexer lost the amount. It is an error naming the
-  block, the transaction, the input, its out point and the data size. The bulk sync ends there;
-  the live batch is rolled back whole; the pool mirror records the pending transaction as failed.
-  It is never skipped or read as zero.
+  block, the transaction, the input, its out point and the data size, of one type on every path
+  (`LostUdtAmountAt`), and it is never skipped or read as zero. What it means is each path's:
+  - the bulk sync read the amount from its own in-memory facts, so the loss is the running
+    build's: the run ends with the error;
+  - the live path read it from the cell's stored payload, so the store was written by another
+    rule (an older build past its layout stamp, a UDT pair set that grew without a new store
+    layout) or is corrupted, and no retry or restart repairs it. The live batch commits nothing
+    and is not retried; the error is rebuild-required (`lost_stored_udt_amount`), the indexer
+    exits 78 and the supervisor does not start it again. The live token writer runs before the
+    builder and refuses the same cell first when its token has a row: it stops the same way and
+    names the same place (its caller, the UDT stage, adds the transaction that spends the cell);
+  - the pool mirror records the pending transaction as failed, with the error's words.
 
 ---
 

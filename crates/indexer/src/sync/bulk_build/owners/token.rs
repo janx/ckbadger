@@ -2061,6 +2061,44 @@ mod tests {
         }
     }
 
+    /// Round 3 (1): the bulk behaviour, pinned unchanged. The reducer's
+    /// refusal is the amount rule's one typed error with the cell's out point
+    /// (`LostUdtAmountAt`, the type the live path reads as a corrupt stored
+    /// row), and on the bulk path nothing gives it that class: the amount came
+    /// from the build's own facts, and the run ends with the plain error. Its
+    /// words are those of the test below.
+    #[test]
+    fn a_lost_amount_ends_the_bulk_reducer_with_the_typed_refusal_and_no_class() {
+        use crate::parser::udt::LostUdtAmountAt;
+
+        for cell in UdtCellOfTx::of_each_standard() {
+            let ctx = ReducerContext::new(&cell.frozen);
+            let sides = [
+                (
+                    UdtCellOfTx::tx(vec![cell.consumed(None, 16)], vec![]),
+                    ([0xef; 32], 3),
+                ),
+                (
+                    UdtCellOfTx::tx(vec![], vec![cell.created(None, 16)]),
+                    ([0xcd; 32], 7),
+                ),
+            ];
+            for (tx, (tx_hash, index)) in sides {
+                let error = TokenOwner::default()
+                    .apply_tx(&tx, &ctx)
+                    .expect_err("a lost amount ends the bulk sync");
+                let lost = error
+                    .downcast_ref::<LostUdtAmountAt>()
+                    .unwrap_or_else(|| panic!("the refusal is the rule's typed error: {error:#}"));
+                assert_eq!(lost.out_point(), (&tx_hash[..], index), "{error:#}");
+                assert!(
+                    !crate::lifecycle::is_rebuild_required(&error),
+                    "the bulk sync ends with the refusal as it is: {error:#}"
+                );
+            }
+        }
+    }
+
     /// The token owner reads a UDT cell's amount from what was recorded when
     /// the cell was created. A UDT-tagged cell with no amount and data that
     /// holds one (16 bytes, or 48: an amount and extension data) is the

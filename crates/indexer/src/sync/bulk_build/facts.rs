@@ -253,8 +253,10 @@ impl std::fmt::Display for CellLocator<'_> {
 }
 
 /// A bulk reducer's error for a UDT-tagged cell whose amount is lost
-/// (`UdtParser::recorded_amount`'s refusal): who read it (`reader`), the
-/// block, the transaction, the cell and its data size. It ends the bulk sync.
+/// (`UdtParser::recorded_amount`'s refusal, in its one typed form,
+/// `LostUdtAmountAt`): who read it (`reader`), the block, the transaction,
+/// the cell and its data size. It ends the bulk sync as it is: no path gives
+/// it another class here (the live path, which reads a stored payload, does).
 ///
 /// Why it is the build's own lost amount and never a correct chain's cell:
 /// the facts builder sets a cell's tag and its amount together, from its type
@@ -274,13 +276,19 @@ pub(crate) fn lost_udt_cell_amount(
     tx: &ResolvedTxFacts<'_>,
     location: CellLocator<'_>,
 ) -> anyhow::Error {
-    anyhow!(
-        "{reader}: UDT cell: {lost}: block={}, tx=0x{}, tx_index={}, {location}, \
-         data_size={data_size}",
-        tx.block_number,
-        hex::encode(tx.tx_hash),
-        tx.tx_index
-    )
+    anyhow::Error::new(lost.at(
+        format!("{reader}: UDT cell"),
+        (
+            &location.outpoint.tx_hash[..],
+            i64::from(location.outpoint.index),
+        ),
+        format!(
+            "block={}, tx=0x{}, tx_index={}, {location}, data_size={data_size}",
+            tx.block_number,
+            hex::encode(tx.tx_hash),
+            tx.tx_index
+        ),
+    ))
 }
 
 /// Declares [`CellSemanticTag`] and, for the tests, [`CellSemanticTag::ALL`]

@@ -56,6 +56,39 @@ pub(crate) fn corrupt_stored_row(diagnosis: String) -> anyhow::Error {
     anyhow::Error::new(crate::lifecycle::RebuildRequiredError::new(diagnosis))
 }
 
+/// What a lost recorded amount is on the LIVE path: a corrupt stored row.
+///
+/// `error` is what a live reader of a consumed UDT cell answered (the token
+/// writer, the activity builder and its detectors). If it is the amount
+/// rule's refusal ([`LostUdtAmountAt`](crate::parser::udt::LostUdtAmountAt)),
+/// the cell's stored payload is without the amount its creation recorded.
+/// The live path reads that payload from the store, so the store was written
+/// by another rule than this build's (an older build past its layout stamp,
+/// a UDT pair set that grew without a new store layout) or is corrupted: the
+/// same at every attempt and after every restart. It becomes
+/// [`corrupt_stored_row`], rebuild-required: the writer loop returns at once
+/// (no cleanup, no retry), the process exits 78 and the supervisor does not
+/// start it again. Any other error passes through as it is.
+///
+/// Only the live batch calls this. The readers are shared (the activity
+/// builder runs on the bulk path and in the API's pool mirror too) and do not
+/// decide the class: on the bulk path the same refusal is the running build's
+/// own defect and ends the run as a plain error, and the pool mirror records
+/// a failed pending transaction.
+pub(crate) fn lost_stored_udt_amount(error: anyhow::Error) -> anyhow::Error {
+    if error
+        .downcast_ref::<crate::parser::udt::LostUdtAmountAt>()
+        .is_none()
+    {
+        return error;
+    }
+    corrupt_stored_row(format!(
+        "a stored UDT cell is without the amount recorded when it was created (the store was \
+         written by a build with another amount rule or UDT pair set, or is corrupted): \
+         {error:#}"
+    ))
+}
+
 impl BatchWriter {
     /// Refuse any rollback that reaches below the journal coverage floor.
     ///

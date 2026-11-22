@@ -179,19 +179,29 @@ impl BatchWriter {
                 // row from a transfer of `UdtParser::parse_udt_cell`'s cells,
                 // the bulk row from a UDT-tagged cell), and a script hash is
                 // its pair's and no other's.
+                //
+                // The refusal is the rule's one typed error
+                // (`LostUdtAmountAt`), which carries the cell's out point:
+                // this writer reads cells by their out points and knows no
+                // consumer, so its caller, which does, names the transaction
+                // that spends the cell and gives the error the live path's
+                // class (`sync::batch`, the UDT stage: rebuild-required).
                 let recorded =
                     crate::parser::UdtParser::recorded_amount(info.udt_amount, info.data_size)
                         .map_err(|lost| {
-                            anyhow::anyhow!(
-                                "live token writer: consumed cell of a token: {lost}: \
-                                 prev_outpoint=0x{}:{}, created_at_block={}, \
-                                 type_script_hash=0x{}, data_size={}",
-                                hex::encode(tx_hash),
-                                output_index,
-                                info.created_at_block,
-                                hex::encode(type_script_hash),
-                                info.data_size
-                            )
+                            anyhow::Error::new(lost.at(
+                                "live token writer: consumed cell of a token",
+                                (tx_hash, i64::from(output_index)),
+                                format!(
+                                    "prev_outpoint=0x{}:{}, created_at_block={}, \
+                                     type_script_hash=0x{}, data_size={}",
+                                    hex::encode(tx_hash),
+                                    output_index,
+                                    info.created_at_block,
+                                    hex::encode(type_script_hash),
+                                    info.data_size
+                                ),
+                            ))
                         })?;
                 // A cell of the token whose data is shorter than an amount
                 // holds none (an owner-mode cell, for one: the type script

@@ -1586,6 +1586,66 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
     }
 }
 
+/// Lane "amount fail fast", round 3 (1): the pool behaviour, pinned
+/// unchanged. The builder's refusal of a consumed UDT cell handed over
+/// without the amount its data holds is the amount rule's typed error and no
+/// rebuild-required error (that class is the live sync's, for a stored
+/// payload): the mirror records the pending transaction as failed, and the
+/// words it keeps (`build_record`: "activity interpretation failed: {e}", the
+/// error's own line) say who refused, why, and which cell.
+#[test]
+fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpretation() {
+    use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
+    use ckbadger_indexer::parser::udt::{LostUdtAmountAt, XUDT_CODE_HASH_TYPE};
+
+    let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
+    let mut lost = ResolvedCell::new(
+        14_200_000_000,
+        code(SECP_LOCK_CODE_HASH),
+        1,
+        vec![0xAA; 20],
+        Some((code(XUDT_CODE_HASH_TYPE), 1, vec![0x77; 32])),
+        500u128.to_le_bytes().to_vec(),
+    )
+    .unwrap();
+    lost.udt_amount = None;
+    let tx = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .output(14_100_000_000, 0xBB)
+        .build();
+    let mut previous_outputs = std::collections::HashMap::new();
+    previous_outputs.insert(([0xF0; 32], 0u32), lost);
+    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let view = resolved
+        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .expect("all inputs resolved");
+    let error = build_tx_actions_with_production_detectors(&[view], true)
+        .expect_err("a consumed UDT cell without the amount its data holds is refused");
+
+    let refusal = error
+        .downcast_ref::<LostUdtAmountAt>()
+        .unwrap_or_else(|| panic!("the refusal is the rule's typed error: {error:#}"));
+    assert_eq!(refusal.out_point(), (&[0xF0; 32][..], 0));
+    assert!(
+        !ckbadger_indexer::lifecycle::is_rebuild_required(&error),
+        "the pool mirror gets no rebuild-required error: {error:#}"
+    );
+    // `build_record`'s words for the failed entry.
+    let recorded = format!("activity interpretation failed: {error}");
+    for part in [
+        "activity interpretation failed: activity builder: consumed UDT cell: no amount is \
+         recorded for the cell",
+        "the amount written when the cell was created is lost",
+        &format!("prev_outpoint=0x{}:0", hex::encode([0xF0; 32])),
+        "data_size=16",
+    ] {
+        assert!(
+            recorded.contains(part),
+            "the failed entry names {part}: {recorded}"
+        );
+    }
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier

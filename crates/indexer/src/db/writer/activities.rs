@@ -1198,10 +1198,19 @@ fn dedup_protocol_actions(actions: &mut Vec<ProtocolAction>) {
 /// of the builder, hands over the same two, read by the same rule from the
 /// node's copy of the cell. The reading is the one rule's
 /// ([`UdtParser::recorded_amount`]); its refusal, an amount the indexer lost,
-/// is an error here that names the cell. A sync path stops its block there
-/// (the bulk sync ends; the live batch is rolled back whole and the indexer
-/// exits, to stop at the same block when it is started again); the pool
-/// mirror records the pending transaction as failed.
+/// is an error here that names the cell, of one type on every path
+/// ([`LostUdtAmountAt`](crate::parser::udt::LostUdtAmountAt)). The builder
+/// does not say what the loss means: its caller's path does.
+///
+/// - The bulk sync ends with it: the amount came from the build's own
+///   in-memory facts, so the defect is the running build's.
+/// - The live batch turns it into the rebuild-required stop
+///   (`super::lost_stored_udt_amount`): the amount came from a stored
+///   payload, which no retry and no restart repairs. The batch commits
+///   nothing and is not retried, the indexer exits 78, and the supervisor
+///   does not start it again.
+/// - The pool mirror records the pending transaction as failed, with the
+///   error's words.
 ///
 /// On the path that has an amount this is one test of `udt_amount`; the data
 /// size is read only when there is none, and the error is built apart.
@@ -1224,18 +1233,24 @@ fn lost_consumed_udt_amount(
     input_index: usize,
     input: &InputCellView<'_>,
 ) -> anyhow::Error {
-    anyhow!(
-        "activity builder: consumed UDT cell: {lost}: \
-         block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
-         data_size={}",
-        tx.block_number,
-        hex::encode(tx.tx_hash),
-        tx.tx_index,
-        input_index,
-        hex::encode(input.previous_tx_hash),
-        input.previous_output_index,
-        input.data_size
-    )
+    anyhow::Error::new(lost.at(
+        "activity builder: consumed UDT cell",
+        (
+            input.previous_tx_hash,
+            i64::from(input.previous_output_index),
+        ),
+        format!(
+            "block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}, \
+             data_size={}",
+            tx.block_number,
+            hex::encode(tx.tx_hash),
+            tx.tx_index,
+            input_index,
+            hex::encode(input.previous_tx_hash),
+            input.previous_output_index,
+            input.data_size
+        ),
+    ))
 }
 
 /// One typed input's part in its owner's position: `input`, the consumed
@@ -3229,6 +3244,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Round 3 (1): the builder is one function on three paths, so it does
+    /// not say what a lost amount means. Its refusal is the amount rule's one
+    /// typed error with the cell's out point (`LostUdtAmountAt`) and no
+    /// rebuild-required error: the bulk sync ends with it as it is and the
+    /// pool mirror records a failed pending transaction. Only the live batch
+    /// reads it as a corrupt stored row (`lost_stored_udt_amount`):
+    /// rebuild-required, with every word of the refusal kept, under a context
+    /// layer too; and that reading leaves any other error as it is.
+    #[test]
+    fn the_builders_refusal_of_a_lost_amount_is_typed_and_only_the_live_path_gives_it_a_class() {
+        use crate::parser::udt::LostUdtAmountAt;
+
+        for pair in a_pair_of_each_udt_standard() {
+            for detectors in [false, true] {
+                let error = build_tx_consuming_a_udt_cell(&pair, None, 16, detectors)
+                    .expect_err("a lost amount stops the block");
+                let lost = error
+                    .downcast_ref::<LostUdtAmountAt>()
+                    .unwrap_or_else(|| panic!("the refusal is the rule's typed error: {error:#}"));
+                assert_eq!(lost.out_point(), (&[0xEF; 32][..], 3));
+                assert!(
+                    !crate::lifecycle::is_rebuild_required(&error),
+                    "the builder gives its refusal no class: {error:#}"
+                );
+                let said = format!("{error:#}");
+                // The pool mirror's words for a failed interpretation take
+                // the error's own line (`{e}`): all of it is there.
+                assert_eq!(error.to_string(), said);
+
+                for under_context in [false, true] {
+                    let refusal = build_tx_consuming_a_udt_cell(&pair, None, 16, detectors)
+                        .expect_err("a lost amount stops the block");
+                    let refusal = if under_context {
+                        refusal.context("live batch 102-102")
+                    } else {
+                        refusal
+                    };
+                    let live = crate::db::writer::lost_stored_udt_amount(refusal);
+                    assert!(
+                        crate::lifecycle::is_rebuild_required(&live),
+                        "on the live path it is rebuild-required: {live:#}"
+                    );
+                    let live = format!("{live:#}");
+                    assert!(live.contains(&said), "the refusal's words are kept: {live}");
+                    assert!(
+                        live.contains(
+                            "a stored UDT cell is without the amount recorded when it was created"
+                        ) && live.contains("delete RocksDB and re-sync from genesis"),
+                        "{live}"
+                    );
+                }
+            }
+        }
+
+        let other = crate::db::writer::lost_stored_udt_amount(anyhow!("udt input delta overflow"));
+        assert!(!crate::lifecycle::is_rebuild_required(&other), "{other:#}");
+        assert_eq!(other.to_string(), "udt input delta overflow");
     }
 
     /// A consumed cell under a UDT pair whose data is shorter than an amount

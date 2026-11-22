@@ -840,6 +840,32 @@ fn cached_to_udt_input_info(cached: &CachedUdtCellInfo) -> UdtInputInfo {
     )
 }
 
+/// The live token writer's refusal of a consumed cell whose amount is lost
+/// ([`LostUdtAmountAt`](crate::parser::udt::LostUdtAmountAt)), with the
+/// transaction that spends the cell put first in its place. The writer reads
+/// the batch's consumed cells by their out points and knows no consumer; the
+/// UDT stage does. `consumer_of` answers, for the refused cell's out point,
+/// "block=…, tx_hash=0x…, tx_index=…, input_index=…". Any other error passes
+/// through as it is.
+fn lost_amount_with_its_consumer(
+    error: anyhow::Error,
+    consumer_of: impl FnOnce(&[u8], i64) -> Option<String>,
+) -> anyhow::Error {
+    let lost = match error.downcast::<crate::parser::udt::LostUdtAmountAt>() {
+        Ok(lost) => lost,
+        Err(other) => return other,
+    };
+    let (tx_hash, output_index) = lost.out_point();
+    match consumer_of(tx_hash, output_index) {
+        Some(consumer) => anyhow::Error::new(lost.with_place_before(&consumer)),
+        // Every out point the writer is asked for is an input of one of the
+        // batch's transactions, so this is no state of a correct build; the
+        // refusal stands, and says that its consumer was not found.
+        None => anyhow::Error::new(lost)
+            .context("live UDT stage: the refused cell is an input of no transaction of the batch"),
+    }
+}
+
 /// Resolve input UDT cells from cache first, then DB for misses.
 /// Cache hits are safe during bulk sync: cells are consumed sequentially and same-batch outputs
 /// are guaranteed valid. Cache is populated from both output parsing and DB results.
@@ -2061,6 +2087,8 @@ impl Indexer {
             struct TxInfoForUdt {
                 tx_hash: Vec<u8>,
                 block_number: i64,
+                /// The transaction's index in its block.
+                tx_index: usize,
                 output_udts: Vec<crate::parser::ParsedUdtCell>,
                 input_outpoints: Vec<(Vec<u8>, i16)>,
             }
@@ -2120,6 +2148,7 @@ impl Indexer {
                     all_tx_infos_for_udt.push(TxInfoForUdt {
                         tx_hash: tx_data.hash.to_vec(),
                         block_number: parsed.number,
+                        tx_index: tx_idx,
                         output_udts,
                         input_outpoints,
                     });
@@ -2131,12 +2160,36 @@ impl Indexer {
                 (Vec<u8>, Vec<u8>, i16, Vec<u8>, Vec<u8>, u128, String),
             > = HashMap::new();
             if !all_input_outpoints_udt.is_empty() {
+                // A consumed token cell whose stored amount is lost: the
+                // writer's refusal gains the transaction that spends the
+                // cell, and on this path is the rebuild-required stop
+                // (`lost_stored_udt_amount`).
                 input_udt_info = resolve_input_udt_info_from_live_cells(
                     &self.writer,
                     &self.udt_cell_cache,
                     &all_input_outpoints_udt,
                     &input_script_hashes,
-                )?;
+                )
+                .map_err(|error| {
+                    crate::db::writer::lost_stored_udt_amount(lost_amount_with_its_consumer(
+                        error,
+                        |lost_tx_hash, lost_index| {
+                            all_tx_infos_for_udt.iter().find_map(|tx| {
+                                let input_index =
+                                    tx.input_outpoints.iter().position(|(tx_hash, index)| {
+                                        tx_hash.as_slice() == lost_tx_hash
+                                            && i64::from(*index) == lost_index
+                                    })?;
+                                Some(format!(
+                                    "block={}, tx_hash=0x{}, tx_index={}, input_index={input_index}",
+                                    tx.block_number,
+                                    hex::encode(&tx.tx_hash),
+                                    tx.tx_index
+                                ))
+                            })
+                        },
+                    ))
+                })?;
             }
 
             for tx_info in all_tx_infos_for_udt {
@@ -3190,10 +3243,14 @@ impl Indexer {
                     })
                     .collect::<Result<Vec<_>>>()?;
 
+                // The shared builder (and its detectors) on the live path:
+                // a consumed UDT cell whose stored amount is lost is the
+                // rebuild-required stop here (`lost_stored_udt_amount`).
                 let built_list = crate::db::writer::activities::build_tx_actions_for_block_with_io(
                     &tx_views,
                     &protocol_detectors,
-                )?;
+                )
+                .map_err(crate::db::writer::lost_stored_udt_amount)?;
 
                 for built in &built_list {
                     // The transaction's one classification: its bucket row

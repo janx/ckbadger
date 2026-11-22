@@ -92,10 +92,85 @@ pub struct UdtParser;
 /// [`UdtParser::recorded_amount`]'s refusal: a cell of a UDT pair has no
 /// amount recorded and its data size is not that of a cell that holds none.
 /// It says why; where (the block, the transaction, the cell, the data size)
-/// is each reader's to add, so it is no `std::error::Error` and cannot be
-/// passed on with `?` unplaced.
+/// is each reader's to add ([`LostUdtAmount::at`]), so it is no
+/// `std::error::Error` and cannot be passed on with `?` unplaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LostUdtAmount;
+
+impl LostUdtAmount {
+    /// The refusal with its place: who read the cell (`reader`), the cell's
+    /// out point (the transaction that created it and its output index), and
+    /// the reader's words for where it met the cell (`place`: the block, the
+    /// transaction, the out point, the data size).
+    pub fn at(
+        self,
+        reader: impl Into<String>,
+        out_point: (&[u8], i64),
+        place: impl Into<String>,
+    ) -> LostUdtAmountAt {
+        LostUdtAmountAt {
+            reader: reader.into(),
+            tx_hash: out_point.0.to_vec(),
+            output_index: out_point.1,
+            place: place.into(),
+        }
+    }
+}
+
+/// [`LostUdtAmount`] with its place: the ONE error the indexer's readers of a
+/// recorded amount raise (the activity builder and through it the Stable++
+/// detector, the live token writer, the bulk token reducers), as
+/// `{reader}: {the rule's words}: {place}`.
+///
+/// It is a type so that the path a reader runs on, and not the reader, says
+/// what a lost amount means there. The activity builder is one function on
+/// three paths:
+///
+/// - the live path reads a consumed cell's amount from its stored payload, so
+///   a lost amount is a store another rule wrote (an older build past its
+///   layout stamp, a UDT pair set that grew without a new store layout,
+///   corruption). No retry and no restart repairs it: the live batch turns
+///   this error into the rebuild-required stop
+///   (`db::writer::lost_stored_udt_amount`);
+/// - the bulk sync reads it from its own in-memory facts, so a lost amount is
+///   the running build's own defect: the error ends the run as it is;
+/// - the API's pool mirror records the pending transaction as failed, with
+///   these words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostUdtAmountAt {
+    reader: String,
+    tx_hash: Vec<u8>,
+    output_index: i64,
+    place: String,
+}
+
+impl LostUdtAmountAt {
+    /// The cell whose amount is lost: the hash of the transaction that
+    /// created it and its output index.
+    pub fn out_point(&self) -> (&[u8], i64) {
+        (&self.tx_hash, self.output_index)
+    }
+
+    /// The same refusal with more of its place, put first: for a caller that
+    /// knows what its reader does not (the live token writer reads cells by
+    /// their out points; its caller knows the transaction that spends each).
+    pub fn with_place_before(mut self, more: &str) -> Self {
+        self.place = format!("{more}, {}", self.place);
+        self
+    }
+}
+
+impl std::fmt::Display for LostUdtAmountAt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: {}: {}",
+            self.reader, LostUdtAmount, self.place
+        )
+    }
+}
+
+impl std::error::Error for LostUdtAmountAt {}
 
 impl std::fmt::Display for LostUdtAmount {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
