@@ -294,7 +294,7 @@ impl BatchWriter {
             // amount zero moves nothing), and the rows its supply-info cells
             // and on-chain token metadata name. One set of keys, so a type
             // hash named more than once is read from the store exactly once.
-            let mut all_keys: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+            let mut all_keys: BTreeSet<&[u8]> = BTreeSet::new();
             all_keys.extend(first_cells.keys().copied());
             all_keys.extend(max_supply_observations.keys().map(Vec::as_slice));
             all_keys.extend(onchain_token_info.keys().map(Vec::as_slice));
@@ -313,8 +313,17 @@ impl BatchWriter {
             return Ok(());
         }
 
-        // Step 1: Collect unique tokens and aggregate stats
-        let mut token_updates: HashMap<Vec<u8>, TokenUpdate> = HashMap::new();
+        // Step 1: Collect unique tokens and aggregate stats.
+        //
+        // Every set this writer walks while it writes is walked in KEY order
+        // (the tokens, their first cells, the claimed tokens, a block's
+        // holders): the rows it writes are journaled, a journal row's place
+        // in its block is the order it was written in, and that place is a
+        // stored byte (`reorg_undo_log_by_block`). They were `HashMap`s
+        // walked as they lay, each build's own order. None of the sets has
+        // an order of its own to keep: a token's row, counter and holders
+        // are one row a key, whatever order the batch met them in.
+        let mut token_updates: BTreeMap<Vec<u8>, TokenUpdate> = BTreeMap::new();
         // Keyed by block so the overlay can record one pre-image per block —
         // a batch-flat `(type_hash, hour)` key cannot say which block moved it.
         let mut hourly_transfer_updates: HashMap<(i64, Vec<u8>, i64), i64> = HashMap::new();
@@ -413,7 +422,9 @@ impl BatchWriter {
         }
 
         // Step 2.5: Apply observed max_supply to tokens not touched by transfers in this batch.
-        for type_hash in max_supply_observations.keys() {
+        let mut claimed: Vec<&Vec<u8>> = max_supply_observations.keys().collect();
+        claimed.sort();
+        for type_hash in claimed {
             if token_updates.contains_key(type_hash) {
                 continue;
             }
@@ -458,7 +469,7 @@ impl BatchWriter {
         // lock_hash) as exact `(received, sent)` TokenBalance sums.
         let mut balance_changes: BTreeMap<
             i64,
-            HashMap<(Vec<u8>, Vec<u8>), (TokenBalance, TokenBalance)>,
+            BTreeMap<(Vec<u8>, Vec<u8>), (TokenBalance, TokenBalance)>,
         > = BTreeMap::new();
 
         for (transfer, tx_hash, block_number) in transfers {
@@ -783,7 +794,10 @@ pub(crate) struct TokenFirstCell<'a> {
 }
 
 /// A batch's [`TokenFirstCell`]s, by type script hash.
-pub(crate) type TokenFirstCells<'a> = HashMap<&'a [u8], TokenFirstCell<'a>>;
+///
+/// In key order: the writer walks it while it writes journaled rows, and a
+/// row's place in its block's journal is the order it was written in.
+pub(crate) type TokenFirstCells<'a> = BTreeMap<&'a [u8], TokenFirstCell<'a>>;
 
 /// The first cell of each token among `created`: every cell the batch
 /// creates that carries an amount, with its block, in the chain's order.
