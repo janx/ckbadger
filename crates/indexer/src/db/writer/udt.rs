@@ -2249,15 +2249,189 @@ mod tests {
         );
     }
 
-    /// Round 2 (4): the block journal's rows are stored bytes, and a row's
-    /// place in its block (its sequence number) is the order the batch
-    /// wrote it in. The token writer wrote while it walked hash maps and
-    /// sets (the batch's tokens with transfers, its tokens' first cells, the
-    /// keys a batch without a transfer names, the claimed tokens, the
-    /// holders of a block), so two syncs of one chain stored different
-    /// `reorg_undo_log_by_block` rows. Four batches, one for each of those
-    /// walks, each written many times over on a store of its own: the
-    /// journal of each is one byte string.
+    /// Round 4 (the third reader's finding 2): what the writer's ordered
+    /// sets do, now that the journal's numbering is `BlockOverlay::finish`'s
+    /// and not the walk's. A batch that must fail for several tokens at once
+    /// fails at the same one on every run: the lowest key, the first the
+    /// loop over `named` meets. Eight tokens move with no row and no first
+    /// cell in the batch (each the lost row); they are listed in no order,
+    /// and the refusal names the lowest type script hash on every build of
+    /// many. With `named` a hash set the token named is each build's own.
+    #[test]
+    fn test_a_batch_that_must_fail_for_several_tokens_names_the_lowest_on_every_build() {
+        use ckbadger_store::block_overlay::SharedBlockOverlay;
+        const BUILDS: usize = 16;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let tokens: [u8; 8] = [5, 2, 7, 0, 3, 6, 1, 4];
+        let burns: Vec<ParsedUdtTransfer> = tokens
+            .iter()
+            .map(|token| ParsedUdtTransfer {
+                type_script_hash: vec![0xB0 + token; 32],
+                type_code_hash: vec![0xCD; 32],
+                type_hash_type: 1,
+                type_args: vec![*token; 20],
+                from_lock_hash: Some(vec![0x40 + token; 32]),
+                to_lock_hash: Vec::new(),
+                amount: 5,
+                standard: crate::parser::UdtStandard::Sudt,
+                is_mint: false,
+                is_burn: true,
+            })
+            .collect();
+        let tx_hash = [0x01u8; 32];
+        let transfers: Vec<_> = burns
+            .iter()
+            .map(|burn| (burn, tx_hash.as_slice(), 101i64))
+            .collect();
+        let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+
+        let named: Vec<u8> = (0..BUILDS)
+            .map(|_| {
+                let overlay = SharedBlockOverlay::new(&store).unwrap();
+                let mut state =
+                    writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+                let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+                let error = writer
+                    .process_udt_transfers_batch_with_state(
+                        &transfers,
+                        &first_cells_of(&[]),
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &block_times,
+                        &block_times,
+                        &mut batch,
+                        &mut state,
+                    )
+                    .expect_err("eight tokens move without a row");
+                assert!(
+                    error.downcast_ref::<LostTokenRowAt>().is_some(),
+                    "the lost row: {error:#}"
+                );
+                let words = format!("{error:#}");
+                let named: Vec<u8> = tokens
+                    .iter()
+                    .copied()
+                    .filter(|token| {
+                        words.contains(&format!(
+                            "type_script_hash=0x{}",
+                            hex::encode([0xB0 + token; 32])
+                        ))
+                    })
+                    .collect();
+                assert_eq!(named.len(), 1, "the refusal names one token: {words}");
+                named[0]
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![0u8; BUILDS],
+            "every build fails at the token of the lowest type script hash (token 0 here), which \
+             is neither the first nor the last listed"
+        );
+    }
+
+    /// Round 4 (the third reader's finding 2), the holders: a batch that must
+    /// fail for several holders of one token at once fails at the same one
+    /// on every run, the lowest (type script hash, lock hash): the first the
+    /// walk over a block's holders meets. Eight holders, listed in no order,
+    /// each burn five units they do not hold; the underflow names the lowest
+    /// lock hash on every build of many. With the block's holders in a hash
+    /// map the holder named is each build's own.
+    #[test]
+    fn test_a_batch_that_must_fail_for_several_holders_names_the_lowest_on_every_build() {
+        use ckbadger_store::block_overlay::SharedBlockOverlay;
+        const BUILDS: usize = 16;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let type_hash = vec![0xB7u8; 32];
+        let mut stored = StoreBatch::new(&store);
+        stored.put_token(
+            &type_hash,
+            &token_row_from_first_cell(&[0xCD; 32], 1, &[0x11; 20], "sudt", 50),
+        );
+        stored.commit().unwrap();
+        let holders: [u8; 8] = [5, 2, 7, 0, 3, 6, 1, 4];
+        let burns: Vec<ParsedUdtTransfer> = holders
+            .iter()
+            .map(|holder| ParsedUdtTransfer {
+                type_script_hash: type_hash.clone(),
+                type_code_hash: vec![0xCD; 32],
+                type_hash_type: 1,
+                type_args: vec![0x11; 20],
+                from_lock_hash: Some(vec![0x40 + holder; 32]),
+                to_lock_hash: Vec::new(),
+                amount: 5,
+                standard: crate::parser::UdtStandard::Sudt,
+                is_mint: false,
+                is_burn: true,
+            })
+            .collect();
+        let tx_hash = [0x01u8; 32];
+        let transfers: Vec<_> = burns
+            .iter()
+            .map(|burn| (burn, tx_hash.as_slice(), 101i64))
+            .collect();
+        let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+
+        let named: Vec<u8> = (0..BUILDS)
+            .map(|_| {
+                let overlay = SharedBlockOverlay::new(&store).unwrap();
+                let mut state =
+                    writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+                let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+                let error = writer
+                    .process_udt_transfers_batch_with_state(
+                        &transfers,
+                        &first_cells_of(&[]),
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &block_times,
+                        &block_times,
+                        &mut batch,
+                        &mut state,
+                    )
+                    .expect_err("eight holders spend what they do not hold");
+                let words = format!("{error:#}");
+                assert!(
+                    words.contains("token holder balance underflow"),
+                    "the underflow: {words}"
+                );
+                let named: Vec<u8> = holders
+                    .iter()
+                    .copied()
+                    .filter(|holder| {
+                        words.contains(&format!("lock_hash=0x{}", hex::encode([0x40 + holder; 32])))
+                    })
+                    .collect();
+                assert_eq!(named.len(), 1, "the underflow names one holder: {words}");
+                named[0]
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![0u8; BUILDS],
+            "every build fails at the holder of the lowest lock hash (holder 0 here), which is \
+             neither the first nor the last listed"
+        );
+    }
+
+    /// Round 2 (4), as it stands since round 3: the token writer's rows
+    /// through the journal's staging. Four batches (tokens with transfers
+    /// and their holders; first cells no transfer touches; a batch without a
+    /// transfer; claimed tokens), each written many times over on a store of
+    /// its own: the `reorg_undo_log_by_block` rows of each are one byte
+    /// string, whatever order the writer walked its sets in.
+    ///
+    /// When it was written a row's sequence number was the order the batch
+    /// wrote it in, and this test told an ordered walk from a hash walk.
+    /// Since round 3 `BlockOverlay::finish` numbers a block's rows by
+    /// (cf, key), so this test is green for a hash walk too (the third
+    /// reader's finding 2): it holds the writer's rows and `finish` together,
+    /// not the writer's walk. What the ordered sets still decide, the key a
+    /// failing batch fails at, is held by the two tests above.
     #[test]
     fn test_the_token_writers_journal_rows_are_one_byte_string_every_time() {
         use ckbadger_store::block_overlay::{journal_seq, SharedBlockOverlay};
