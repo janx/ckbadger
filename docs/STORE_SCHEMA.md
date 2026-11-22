@@ -472,8 +472,9 @@ those args under any other type script binds and claims nothing. The issuance co
 recognises the Unique Cell by the same pair. The rule, the same for live
 sync and bulk build (`token_helpers::token_max_supply_claim`, with the token's row), is: the first
 claim in chain order (block, transaction, output) at or after the token's first BLOCK (the block of
-its first cell that carries an amount, the amount zero included: the block its row is written in, on
-both paths), however the live path cut its batches. The rule is by block, so that it cannot
+its first cell that carries an amount, the amount zero included: the block its row says, on both
+paths; the live path writes the row in that block's scope, the bulk sync at the end of its run),
+however the live path cut its batches. The rule is by block, so that it cannot
 depend on batch cuts or on the order of transactions inside a block: a claim in a block before the
 token's first block is not the token's (it names an id nothing carries yet), and a claim earlier in
 the token's own first block, in a transaction before the one that creates its first cell, counts (a

@@ -2119,6 +2119,21 @@ impl Indexer {
                 let tx_slice = &all_tx_data[block_tx_idx..block_tx_idx + tx_count_for_block];
                 block_tx_idx += tx_count_for_block;
                 for (tx_idx, tx_data) in tx_slice.iter().enumerate() {
+                    // A cellbase creates no token cell, so this stage reads
+                    // none (the bulk token owner reads every transaction: the
+                    // one line on which the two paths differ, and no chain a
+                    // node serves shows it). The rule this leans on is the
+                    // node's: ckb v0.119.0, `verification/src/block_verifier.rs`,
+                    // `CellbaseVerifier::verify`: after genesis a cellbase has
+                    // at most one output, no output of it may have a type
+                    // script (`CellbaseError::InvalidTypeScript`) and its
+                    // output data must be empty (`InvalidOutputData`).
+                    // Genesis is exempt from the verifier, and a chain spec
+                    // builds its cells with a lock alone or a TYPE_ID type
+                    // script (`ckb-chain-spec`, `build_cellbase_transaction`),
+                    // never under a UDT pair. No fixture a node could serve
+                    // holds the shape, so no parity test can pin it: the
+                    // assumption is written here, where it is used.
                     if tx_data.is_cellbase {
                         continue;
                     }
@@ -2338,7 +2353,10 @@ impl Indexer {
                 // amount, zero included (`TokenFirstCell`). Every such cell
                 // the batch creates is an `output_udts` entry
                 // (`UdtParser::parse_udt_cell`), read here in the chain's
-                // order.
+                // order. "Every" leans on the consensus rule named at this
+                // stage's cellbase skip above: a cellbase output has no type
+                // script, so the outputs the stage does not read hold no
+                // such cell.
                 let token_first_cells = crate::db::writer::udt::token_first_cells(
                     udt_tx_contexts.iter().flat_map(|ctx| {
                         ctx.output_udts
@@ -6093,7 +6111,9 @@ mod tests {
             .expect("expected live UDT input to be resolved");
         assert_eq!(entry.0, type_hash);
         assert_eq!(entry.5, 145_203);
-        // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is its own, read from the row
+        // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is
+        // its own. (It is read from the cell's pair and held to the row's: lane "token row and
+        // delta order", A.3; this line said "read from the row".)
         assert_eq!(entry.6, "xudt_compatible");
         assert!(cache.get(&([0x33; 32], output_index)).is_some());
     }
