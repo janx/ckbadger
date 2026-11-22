@@ -2220,7 +2220,7 @@ async fn an_address_owning_a_token_cell_whose_amount_is_lost_is_refused_with_the
 /// has never seen; each route answers 200 and states the cell and the token.
 #[tokio::test]
 async fn a_new_tokens_zero_amount_cell_written_by_the_live_path_is_served_by_every_route() {
-    use short_data_token_chain::{holder, synced_with, Token};
+    use short_data_token_chain::{synced_with, Token};
     let chain = synced_with(
         &[(None, 0, 0)],
         &[
@@ -2229,12 +2229,56 @@ async fn a_new_tokens_zero_amount_cell_written_by_the_live_path_is_served_by_eve
         ],
     )
     .await;
+    assert_every_route_serves_the_zero_cells_of_new_tokens(&chain, 2).await;
+}
+
+/// Lane "token row and delta order", round 2 (1): the same, in the usual
+/// live batch: block 2 also mints 1,000 units of ANOTHER token (a mint is a
+/// transfer), so the live token writer has transfers to write and each new
+/// token's row is the work of its step for a token no transfer of the batch
+/// touches. That step had no test: without it this address and these cells
+/// answered 500 again.
+#[tokio::test]
+async fn a_new_tokens_zero_amount_cell_beside_another_tokens_transfer_is_served_by_every_route() {
+    use short_data_token_chain::{synced_with, Token};
+    let chain = synced_with(
+        &[(None, 0, 0)],
+        &[
+            (Some(Token::Minted), 16, 1000),
+            (Some(Token::Unminted), 16, 0),
+            (Some(Token::UnmintedSudt), 16, 0),
+        ],
+    )
+    .await;
+    // the other token moved in block 2: it is held, with its 1,000 units
+    let (status, tokens) = get(
+        &chain.app,
+        &format!(
+            "/api/v1/addresses/{}/tokens",
+            short_data_token_chain::holder()
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(tokens["data"][0]["balance"], "1000", "{tokens}");
+    assert_every_route_serves_the_zero_cells_of_new_tokens(&chain, 3).await;
+}
+
+/// What the two tests above ask of a chain whose block 2, written by the live
+/// path, creates 16-byte cells holding zero of tokens the chain has never
+/// seen: every route that reads such a cell or its token answers 200 and
+/// states them. `token_cells` is how many token cells the holder owns.
+async fn assert_every_route_serves_the_zero_cells_of_new_tokens(
+    chain: &short_data_token_chain::Chain,
+    token_cells: usize,
+) {
+    use short_data_token_chain::holder;
     let app = &chain.app;
     let owner = holder();
     let zero_cells: Vec<_> = chain
         .held
         .iter()
-        .filter(|cell| cell.token.is_some())
+        .filter(|cell| cell.amount == Some(0))
         .collect();
     assert_eq!(
         zero_cells
@@ -2320,9 +2364,16 @@ async fn a_new_tokens_zero_amount_cell_written_by_the_live_path_is_served_by_eve
 
     let (status, holdings) = get(app, &format!("/api/v1/addresses/{owner}/holdings")).await;
     assert_eq!(status, StatusCode::OK, "{holdings}");
-    assert_eq!(holdings["classes"]["token"]["cellCount"], 2, "{holdings}");
+    assert_eq!(
+        holdings["classes"]["token"]["cellCount"], token_cells,
+        "{holdings}"
+    );
     // an amount of zero is a token cell and no holding of a token
-    assert_eq!(holdings["holdings"]["token"], 0, "{holdings}");
+    assert_eq!(
+        holdings["holdings"]["token"],
+        token_cells - zero_cells.len(),
+        "{holdings}"
+    );
 
     let (status, cells) = get(
         app,
@@ -2330,8 +2381,18 @@ async fn a_new_tokens_zero_amount_cell_written_by_the_live_path_is_served_by_eve
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{cells}");
-    let rows = cells["data"].as_array().unwrap();
+    let rows: Vec<_> = cells["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["display"]["amount"] == "0")
+        .collect();
     assert_eq!(rows.len(), zero_cells.len(), "{cells}");
+    assert_eq!(
+        cells["data"].as_array().unwrap().len(),
+        token_cells,
+        "{cells}"
+    );
     for (row, cell) in rows.iter().zip(&zero_cells) {
         assert_eq!(
             (row["txHash"].as_str(), row["outputIndex"].as_u64()),

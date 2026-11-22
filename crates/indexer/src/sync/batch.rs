@@ -12289,6 +12289,97 @@ mod tests {
             .await;
         }
 
+        /// Lane "token row and delta order", round 2 (1): the usual live
+        /// batch. One block in which ANOTHER token moves (1,000 units of an
+        /// xUDT of its own are minted: a mint is a transfer) and which
+        /// creates the first cell of a new token, holding zero, with no
+        /// transfer of its own. The live token writer then has transfers to
+        /// write, and the new token's row is the work of its step for a
+        /// token no transfer of the batch touches (the others took the
+        /// writer's no-transfer branch, or had every token moving): the step
+        /// had no test, and without it the suite stayed green while such a
+        /// token got no row. Each new token is under a pair of each
+        /// standard; both paths, a block a batch and all blocks in one.
+        #[tokio::test]
+        async fn a_new_tokens_first_zero_cell_beside_another_tokens_transfer_has_its_row_on_both_paths(
+        ) {
+            let other = Script {
+                args: format!("0x{}", "7c".repeat(32)),
+                ..xudt_type()
+            };
+            let mut outputs = vec![(
+                cell_of(ZERO_FIRST_CELL, lock_of([0x9c; 20]), Some(other.clone())),
+                amount_data(1000),
+            )];
+            outputs.extend((0..3).map(|token| {
+                (
+                    cell_of(
+                        ZERO_FIRST_CELL,
+                        zero_first_a(token),
+                        Some(a_token_of_each_standard()[token].0.clone()),
+                    ),
+                    amount_data(0),
+                )
+            }));
+            outputs.push((
+                cell_of(
+                    ZERO_FIRST_FUNDING - 4 * ZERO_FIRST_CELL - ZERO_FIRST_FEE,
+                    lock_script(),
+                    None,
+                ),
+                "0x".to_string(),
+            ));
+            let one_block = tx_of(0xf1, vec![input(0xc0, 0)], outputs);
+            let blocks = zero_first_chain(vec![vec![one_block]]);
+
+            // The batch is one with a transfer: the other token's mint.
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    &blocks,
+                )
+                .expect("the bulk sync runs to the end");
+            let other_row: ckbadger_store::types::TokenInfo = bincode::deserialize(
+                &bulk.token_rows.tokens[&crate::parser::ScriptParser::compute_script_hash(&other)],
+            )
+            .unwrap();
+            assert_eq!(
+                (other_row.first_seen_block, other_row.transfers_count),
+                (101, 1),
+                "the other token is minted in the block of the new tokens' first cells"
+            );
+
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "zero, beside another token's mint in the same block",
+                &blocks,
+                0,
+                |_| vec![],
+            )
+            .await;
+        }
+
+        /// A token's first cell, holding zero, is created and consumed in
+        /// one block (two transactions of 101), and none of the token is
+        /// left: the token has its row from that block all the same.
+        #[tokio::test]
+        async fn a_token_whose_first_zero_cell_is_consumed_in_its_own_block_has_its_row_on_both_paths(
+        ) {
+            let (zero_cells, change) = zero_first_cells();
+            let consume_all = zero_first_tx(
+                0xf2,
+                (0..4).map(|index| input(0xf1, index)).collect(),
+                3 * ZERO_FIRST_CELL + change,
+                &[],
+            );
+            let blocks = zero_first_chain(vec![vec![zero_cells, consume_all]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "a zero cell created and consumed in one block",
+                &blocks,
+                0,
+                |_| vec![],
+            )
+            .await;
+        }
+
         /// Lane "token row and delta order" (A.3): a consumed cell under a
         /// UDT pair that carries an amount, zero included, and whose token
         /// has no row. Since a token has its row from its first cell with an
@@ -16140,6 +16231,80 @@ mod tests {
             assert_same_token_metadata(&live, bulk, "extension binding");
             assert_eq!(live.metadata_source, bulk.metadata_source);
             assert_eq!(live.chain_metadata, bulk.chain_metadata);
+        }
+
+        /// Lane "token row and delta order", round 2 (1): what the live
+        /// writer hands a new token's row beside its first cell, in a batch
+        /// where another token moves. One transaction of 101 creates the
+        /// Unique Cell the extension token names (name, symbol, decimals and
+        /// a total supply), the extension token's first cell, holding ZERO
+        /// (no transfer of it), and 1,000,000 units of a plain xUDT (the
+        /// other token's mint: the batch has a transfer). The new token's
+        /// row carries the on-chain metadata and the max-supply claim of its
+        /// own first block, the same bytes on the bulk sync and on the live
+        /// path (a block a batch, and in one batch): every zero-first fixture
+        /// so far left those fields `None`.
+        #[tokio::test]
+        async fn a_new_tokens_claim_and_metadata_of_its_first_block_reach_its_row_beside_another_tokens_transfer(
+        ) {
+            let tx = TransactionView {
+                hash: format!("0x{}", hex::encode([0xe1; 32])),
+                version: "0x0".to_string(),
+                cell_deps: vec![],
+                header_deps: vec![],
+                inputs: vec![input(0xc0, 0)],
+                outputs: vec![
+                    output(CELL_CAPACITY, lock_script(), Some(unique_type_script())),
+                    output(
+                        EXT_CELL_CAPACITY,
+                        lock_script(),
+                        Some(xudt_ext_type_script()),
+                    ),
+                    output(CELL_CAPACITY, lock_script_b(), Some(xudt_type_script(0xb7))),
+                    output(
+                        FUNDING_CAPACITY - EXT_CELL_CAPACITY - 2 * CELL_CAPACITY,
+                        lock_script(),
+                        None,
+                    ),
+                ],
+                outputs_data: vec![
+                    unique_data_with_supply(),
+                    amount_data(0),
+                    amount_data(TOKEN_AMOUNT),
+                    "0x".to_string(),
+                ],
+                witnesses: vec!["0x".to_string()],
+            };
+            let blocks = vec![
+                funding_block(),
+                block(101, AR, vec![cellbase_tx(0xc1, 500_00000000), tx]),
+            ];
+
+            // Byte-equal on the bulk sync and on both ways of cutting the
+            // live batches (`token_row_on_every_path`), and by name:
+            let row = token_row_on_every_path(&blocks, &ext_type_hash()).await;
+            assert_eq!((row.first_seen_block, row.transfers_count), (101, 0));
+            assert_eq!(row.name.as_deref(), Some("RGB++ Protocol"));
+            assert_eq!(row.symbol.as_deref(), Some("RGB++"));
+            assert_eq!(row.decimals, Some(8));
+            assert_eq!(row.max_supply, Some(TOKEN_MAX_SUPPLY));
+            assert_eq!(
+                row.metadata_source,
+                Some(ckbadger_store::types::TokenMetadataSource::Chain)
+            );
+            let chain = row
+                .chain_metadata
+                .as_ref()
+                .expect("the row keeps what the chain bound");
+            assert_eq!(
+                chain.binding,
+                ckbadger_store::types::OnchainInfoBinding::XudtExtension
+            );
+
+            // The other token moved in that batch: its row counts its mint.
+            let other = token_row_on_every_path(&blocks, &token_type_hash(0xb7)).await;
+            assert_eq!((other.first_seen_block, other.transfers_count), (101, 1));
+            assert_eq!(other.name, None, "no Unique Cell names the other token");
         }
 
         // ── D-3: live ↔ bulk parity on the token row (byte-identical) ─────
