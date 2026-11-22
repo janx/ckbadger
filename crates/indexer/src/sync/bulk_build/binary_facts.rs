@@ -1044,6 +1044,13 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
 /// that builder). Every field is read strictly: one the node could not have
 /// served is an error naming it.
 ///
+/// So is the place of the cellbase: a block a node serves holds its cellbase
+/// first and holds no other. The builder reads the first transaction as the
+/// cellbase by its position and resolves none of its inputs, so a fixture
+/// whose first transaction spends a cell would be read as something it does
+/// not say (the cell stays live, and a test that does not look passes). Such
+/// a block is refused here ([`ensure_cellbase_first_and_only`]).
+///
 /// Why not `ckb-jsonrpc-types`' own conversion (`core::BlockView::from`):
 /// that one computes every hash from the bytes and resets the header's roots
 /// (`IntoBlockView::into_view`), so a fixture's stated block and transaction
@@ -1205,6 +1212,7 @@ pub(crate) fn raw_block_from_rpc(
                 .fake_hash(rpc_hash(&tx.hash, "tx.hash")?.pack()),
         );
     }
+    ensure_cellbase_first_and_only(&header, &body)?;
 
     let cycles = match &response.cycles {
         None => Vec::new(),
@@ -1222,6 +1230,48 @@ pub(crate) fn raw_block_from_rpc(
         ),
         cycles,
     })
+}
+
+/// A block a node serves holds its cellbase as its first transaction and
+/// holds no other: the rule of [`raw_block_from_rpc`] for a fixture block.
+///
+/// A cellbase is told here by its inputs, one input that is the null out
+/// point (the zero hash, index `0xffffffff`): that is what makes the
+/// builder's reading of the first transaction true, since it resolves no
+/// input of it. The node's own test (`Transaction::is_cellbase`) also asks
+/// for exactly one witness; the witness is not this rule's (the builder reads
+/// it as the miner's and refuses a block after genesis without a valid one).
+fn ensure_cellbase_first_and_only(
+    header: &ckb_types::core::HeaderView,
+    transactions: &[ckb_types::core::TransactionView],
+) -> Result<()> {
+    fn spends_the_null_out_point_alone(tx: &ckb_types::core::TransactionView) -> bool {
+        let inputs = tx.inputs();
+        inputs.len() == 1
+            && inputs
+                .get(0)
+                .is_some_and(|input| input.previous_output().is_null())
+    }
+    let number = header.number();
+    let Some((first, rest)) = transactions.split_first() else {
+        return Err(anyhow!(
+            "block {number} holds no transaction: a block a node serves holds its cellbase"
+        ));
+    };
+    if !spends_the_null_out_point_alone(first) {
+        return Err(anyhow!(
+            "the first transaction of block {number} ({:#x}) is no cellbase: a block a node serves holds its cellbase first (one input, the null out point)",
+            first.hash()
+        ));
+    }
+    if let Some(position) = rest.iter().position(spends_the_null_out_point_alone) {
+        return Err(anyhow!(
+            "transaction {} of block {number} ({:#x}) is a second cellbase: a block a node serves holds one, its first transaction",
+            position + 1,
+            rest[position].hash()
+        ));
+    }
+    Ok(())
 }
 
 /// The facts of JSON-RPC blocks through this builder, each block read as the
@@ -2076,6 +2126,181 @@ mod tests {
                 .to_string();
             assert!(error.contains(expected), "{pointer}: {error}");
         }
+    }
+
+    /// Lane "bulk seams": the converter refuses a block whose cellbase is not
+    /// its first transaction, or not its only one, naming the block and the
+    /// transaction. A fixture of a bulk test held such a block (an update as a
+    /// block's only transaction): the builder read the update as the cellbase
+    /// (`the_builder_reads_the_first_transaction_as_the_cellbase_by_its_position`),
+    /// the cell it spent stayed live, and the test passed without seeing it.
+    #[test]
+    fn the_converter_refuses_a_block_whose_cellbase_is_not_its_first_transaction_alone() {
+        fn h(byte: u8) -> String {
+            format!("0x{}", hex::encode([byte; 32]))
+        }
+        fn null_input() -> serde_json::Value {
+            serde_json::json!({
+                "since": "0x0",
+                "previous_output": { "tx_hash": h(0), "index": "0xffffffff" },
+            })
+        }
+        fn spending_input() -> serde_json::Value {
+            serde_json::json!({
+                "since": "0x0",
+                "previous_output": { "tx_hash": h(0xb0), "index": "0x0" },
+            })
+        }
+        let convert = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut block = converter_fixture_json();
+            change(&mut block);
+            let block: crate::rpc::BlockResponseWithCycles =
+                serde_json::from_value(serde_json::json!({ "block": block, "cycles": null }))
+                    .unwrap();
+            raw_block_from_rpc(&block).map(|raw| raw.block.transactions().len())
+        };
+        // The fixture is block 100: the cellbase 0xc1… and the transaction 0xd2….
+        assert_eq!(convert(&|_| {}).expect("a block a node serves"), 2);
+
+        let first_is_no_cellbase = |hash: u8| {
+            format!(
+                "the first transaction of block 100 ({}) is no cellbase",
+                h(hash)
+            )
+        };
+        type Change = Box<dyn Fn(&mut serde_json::Value)>;
+        let cases: Vec<(&str, Change, String)> = vec![
+            (
+                "the transaction first, the cellbase after it",
+                Box::new(|block| {
+                    block["transactions"].as_array_mut().unwrap().reverse();
+                }),
+                first_is_no_cellbase(0xd2),
+            ),
+            (
+                "the first transaction spends output 0 of the zero hash",
+                Box::new(|block| {
+                    block["transactions"][0]["inputs"][0]["previous_output"]["index"] =
+                        "0x0".into();
+                }),
+                first_is_no_cellbase(0xc1),
+            ),
+            (
+                "the first transaction spends output 0xffffffff of a transaction",
+                Box::new(|block| {
+                    block["transactions"][0]["inputs"][0]["previous_output"]["tx_hash"] =
+                        h(0xb0).into();
+                }),
+                first_is_no_cellbase(0xc1),
+            ),
+            (
+                "the first transaction spends a cell beside the null out point",
+                Box::new(|block| {
+                    block["transactions"][0]["inputs"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(spending_input());
+                }),
+                first_is_no_cellbase(0xc1),
+            ),
+            (
+                "the first transaction has no input",
+                Box::new(|block| {
+                    block["transactions"][0]["inputs"] = serde_json::json!([]);
+                }),
+                first_is_no_cellbase(0xc1),
+            ),
+            (
+                "a second cellbase",
+                Box::new(|block| {
+                    block["transactions"][1]["inputs"] = serde_json::json!([null_input()]);
+                }),
+                format!(
+                    "transaction 1 of block 100 ({}) is a second cellbase",
+                    h(0xd2)
+                ),
+            ),
+            (
+                "no transaction",
+                Box::new(|block| {
+                    block["transactions"] = serde_json::json!([]);
+                }),
+                "block 100 holds no transaction".to_string(),
+            ),
+        ];
+        for (case, change, expected) in cases {
+            let error = convert(change.as_ref())
+                .err()
+                .unwrap_or_else(|| panic!("{case}: accepted"))
+                .to_string();
+            assert!(error.contains(&expected), "{case}: {error}");
+        }
+
+        // The seams' way into the builder refuses it with the converter.
+        let mut block = converter_fixture_json();
+        block["transactions"].as_array_mut().unwrap().reverse();
+        let block: crate::rpc::BlockResponseWithCycles =
+            serde_json::from_value(serde_json::json!({ "block": block, "cycles": null })).unwrap();
+        let error = build_bulk_facts_arena_from_rpc_blocks(
+            std::slice::from_ref(&block),
+            &IdentityInterner::default(),
+        )
+        .expect_err("the seams refuse the block")
+        .to_string();
+        assert!(error.contains(&first_is_no_cellbase(0xd2)), "{error}");
+    }
+
+    /// Why the converter holds the cellbase to its place: this builder tells
+    /// the cellbase by its position alone, as the node's blocks let it. Of
+    /// two transactions that each spend the same kind of input, the first is
+    /// read as the cellbase and none of its inputs is resolved; the second's
+    /// is. No node serves a block whose first transaction spends a cell, so a
+    /// sync never meets one; a fixture that did reach the builder had its
+    /// spent cell stay live.
+    #[test]
+    fn the_builder_reads_the_first_transaction_as_the_cellbase_by_its_position() {
+        use ckb_types::packed;
+        let spending = packed::CellInput::new_builder()
+            .previous_output(
+                packed::OutPoint::new_builder()
+                    .tx_hash([0xb0; 32].pack())
+                    .index(0u32.pack())
+                    .build(),
+            )
+            .build();
+        let tx = packed::Transaction::new_builder()
+            .raw(
+                packed::RawTransaction::new_builder()
+                    .inputs(packed::CellInputVec::new_builder().push(spending).build())
+                    .build(),
+            )
+            .build();
+        // Block 0: the one block whose cellbase witness the builder does not read.
+        let block = packed::Block::new_builder()
+            .header(
+                packed::Header::new_builder()
+                    .raw(packed::RawHeader::new_builder().build())
+                    .build(),
+            )
+            .transactions(
+                packed::TransactionVec::new_builder()
+                    .push(tx.clone())
+                    .push(tx)
+                    .build(),
+            )
+            .build();
+        let raw = RawCkbBlock {
+            block: block.into_view(),
+            cycles: vec![],
+        };
+        let (_, txs, _) = parse_block_to_facts(&raw, &IdentityInterner::default()).unwrap();
+        assert_eq!(
+            txs.iter()
+                .map(|tx| (tx.is_cellbase, tx.inputs_count, tx.input_outpoints.len()))
+                .collect::<Vec<_>>(),
+            vec![(true, 1, 0), (false, 1, 1)],
+            "(is the cellbase, inputs, inputs to resolve)"
+        );
     }
 
     #[test]
