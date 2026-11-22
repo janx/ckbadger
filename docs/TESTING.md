@@ -505,36 +505,44 @@ the error naming both blocks. It needs RPC.
 "verify token cells"). No other check does: a store whose bulk sync recorded no amount for the cells
 of the xUDT-compatible deployments had no token row, no holder and no transfer for their three
 tokens (RUSD, ccBTC, wCKB), and every check passed. The sample is drawn from the node, never from
-the store's token rows (a token the store lacks cannot be drawn from them): the UDT pairs of the
-network are read from the registry (every code hash its entries name, by each hash type, that the
+the store's token rows (a token the store lacks cannot be drawn from them): the UDT pairs are read
+from the registry (every code hash its entries name on either network, by each hash type, that the
 amount rule's pair test `UdtParser::is_udt_code_hash_bytes` says is a token's: sUDT, xUDT, every
-`udt`-category deployment; 20 pairs on mainnet), and under every pair the node's live cells are
-walked for their distinct type scripts, the tokens the chain holds. Every pair is read in every run,
-by at most `--sample-count` of its tokens drawn by the run's seed, all of them when the pair holds
-no more: the default 1000 holds every token of mainnet (598 at block 21,076,156: 500 under xUDT, 94
-under sUDT, one each under the xUDT Type ID reference and the three compatible deployments). So a
-loss that takes a whole pair is seen whatever the seed and the sample count. A pair the node holds
-no live cell under is named on the result line (14 on mainnet, binaries by a data hash type), and a
-node with no live cell under any pair is `notApplicable`.
+`udt`-category deployment; 37 pairs). Every network's, because that rule is built from every
+network's entries: a cell under a pair the registry holds on the other network only is filed as a
+token's on this one too. Under every pair the node's live cells are walked for their distinct type
+scripts, the tokens the chain holds. Every pair is read in every run, by at most `--sample-count`
+of its tokens drawn by the run's seed, all of them when the pair holds no more: the default 1000
+holds every token of mainnet (598 at block 21,076,156: 500 under xUDT, 94 under sUDT, one each
+under the xUDT Type ID reference and the three compatible deployments). Where no token of a pair's
+sample needs a row (below), the draw goes on past the sample, in the seed's order, until one that
+does has been held to the explorer, or the pair holds none; the result line says either, by pair.
+So a loss that takes a whole pair is seen whatever the seed and the sample count. A pair the node
+holds no live cell under is named on the result line (31 on mainnet: binaries by a data hash type,
+and testnet's references), and a node with no live cell under any pair is `notApplicable`.
 
 For a picked token every live cell of its exact type script is read from the node (`get_cells`,
-all pages), each cell's amount by the chain's rule stated in the check itself (the first 16 bytes
-of its data, little endian; shorter data holds none), summed per lock script, and held to what the
-explorer answers for the type script's hash:
+page after page until an answer holds no cell: a short page is not the end), each cell's amount by
+the chain's rule stated in the check itself (the first 16 bytes of its data, little endian; shorter
+data carries none), summed per lock script, and held to what the explorer answers for the type
+script's hash:
 
 | The explorer's answer                                          | The node's live cells                                                                                                             |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `/tokens/{hash}` answers a row, with its `standard` and script | a cell holds an amount above zero; the pair's standard; the script                                                                |
+| `/tokens/{hash}` answers a row, with its `standard` and script | a cell carries an amount, zero included; the pair's standard; the script                                                          |
 | `totalSupply` (the row's and the holders list's)               | the sum of every cell's amount                                                                                                    |
 | `holdersCount` (the row's) and `total` (the holders list's)    | the locks whose cells sum above zero                                                                                              |
 | every row of `/tokens/{hash}/holders`, all pages               | each lock's sum, both ways: a holder the node has and the list lacks, one the list has and the node lacks, a balance that differs |
-| `cellsCount`                                                   | every live cell of the type script, whatever its data                                                                             |
+| `cellsCount` (a row that states none is an error)              | every live cell of the type script, whatever its data                                                                             |
 
-A cell with data under 16 bytes (an owner-mode cell) is a live cell and holds no amount: it counts
-in `cellsCount` and makes no holder; a lock whose cells sum to zero is no holder. A token whose
-live cells hold no amount above zero may have no row (a row is made by a token's first movement of
-an amount), and its live cells cannot say whether one is due: its missing row is no finding, and
-the result line counts such tokens.
+A cell with data under 16 bytes (an owner-mode cell) is a live cell and carries no amount: it counts
+in `cellsCount` and makes no holder; a lock whose cells sum to zero is no holder. A token needs a
+row exactly when one of its live cells carries a parsable u128 amount (16 data bytes or more), and
+zero is one: such a cell is filed as the token's, and the API answers 500 for an indexed token cell
+that carries an amount and finds no row ("missing indexed token metadata"). So a missing row is a
+finding for a token whose cells all carry amount zero too, and the finding says so. Only a token
+whose every live cell holds data under 16 bytes may lack a row, and the result line counts such
+tokens.
 
 The two sides are read moments apart, and a token moves. Rows that agree are agreement. Rows that
 differ are a finding only when both sides read one state of the token: the token is read again
@@ -554,35 +562,62 @@ the explorer's figure; at most 20 holders, the rest counted) and the blocks both
 The pick does not read a pair's every cell. The node's type index is ordered by (type script,
 block, transaction index, output index) and a `get_cells` cursor is that key, so the first cell
 after a cursor names the next token, and the token's last cell (its exact script, read backwards)
-is the cursor past all its cells: two requests a token, whatever its cells. The order is not taken
-on trust: every cursor the walk uses is held to the key of the cell it came with, and a node that
-answers otherwise (a rich indexer) is an error. What the walk cannot reach: a token whose args are
-another token's args plus bytes that sort inside that token's cells (four zero bytes, then a block
-number between its first and its last cell); none on mainnet at block 21,075,926, where a walk of
-every cell lists the same 500 and 94 tokens. The check as a whole does not reach a token the chain
-holds no live cell of (the pick starts from the node's cells, so a row the explorer still holds
-for it is not read), a pair's tokens past `--sample-count`, nor a token's history (transfers and
-their counts are not live cells).
+is the cursor past all its cells. The order is not taken on trust: every cursor the walk uses is
+held to the key of the cell it came with, and a node that answers otherwise (a rich indexer) is an
+error. The node holds no view between two requests, and it seeks to a cursor and skips one cell:
+the cursor's own while it is there, the next token's first once the cursor's cell has been spent.
+So each step takes the last cell of the token before once more after asking past it, and steps on
+only when that is still the cursor (three requests a token, whatever its cells). Where it is not
+(the token gained a cell, which the node then lists as the token again, or its last cell was
+spent), the walk takes the token's last cell as it is now and asks again, eight times at one step
+before it ends in error.
+
+What the check does not reach:
+
+- A deployment the registry does not hold, or one the indexer's pair rule does not call a token's:
+  the pairs come through that rule, so the check sees the pairs the indexer sees. For the same
+  reason the `standard` comparison can only show a store written under another rule than this
+  build's, never a wrong rule.
+- A token the chain holds no live cell of: the pick starts from the node's cells, so a row the
+  explorer still holds for it is not read.
+- A pair's tokens past `--sample-count` (none on mainnet at the default).
+- The row of a token whose every live cell holds data under 16 bytes: such cells ask for none.
+- A token the walk does not list: its args are another token's args and more bytes, and those
+  bytes, with its own cells' block, transaction index and output index after them, sort between
+  that token's first and last cell, so its cells lie inside the stretch the walk steps over. Five
+  bytes `00 00 00 00 01` do under any token with cells on both sides of block 16,777,216; four zero
+  bytes and a block number between the token's first and last block do. None on mainnet at block
+  21,075,926, where a walk of every cell lists the same 500 and 94 tokens.
+- A token whose cells come and go under the walk in one way: the last cell of the token before is
+  spent after the walk asked past it and is back (a reorg) when the walk takes it again. The node
+  then skipped the next token's first cell unseen, and a next token of one live cell is not listed
+  in that run.
+- A token's history: transfers and their counts are not live cells.
 
 The comparison goes both ways, so it believes the node's list is whole: the node is qualified
 through `verify-source.toml` as S25 and S31 qualify it (an index built from a later block, or with
 a filter, lists fewer cells, and each missing cell would read as a holder the chain does not
 have), and a node that is not is `inconclusive`. The declaration does not cover a node that
 indexes its transaction pool (`index_tx_pool`, off by default), whose `get_cells` leaves out the
-cells pending transactions spend. It needs RPC and the node's Indexer module: without
-`--rpc-url` it is skipped, and a node that does not know `get_indexer_tip` is an error that names
-the module.
+cells pending transactions spend: the check cannot see the setting, and the finding of a holder
+the node lacks carries the hint. It needs RPC and the node's Indexer module: without `--rpc-url`
+it is skipped, and a node that does not know `get_indexer_tip` is an error that names the module.
 
 Cost at the default `--sample-count 1000` on mainnet (598 tokens, 62,648 live cells, 36,488
-holders at block 21,076,238): the node answers 1,860 `get_cells` (1,216 of one cell for the walk,
-which lists every token whatever the sample count, and 644 pages of up to 1,000 cells with their
-data: 38 MB, 2 s of the node's time), two `get_indexer_tip` and the qualification's three calls;
-the API answers one `/assets/summary`, 598 token rows and 918 holder pages (100 rows a page; each
-page scans its token's holders). Measured with the real node behind a stand-in explorer that
-answers at once, the check took 9 s; with `--sample-count 1` (six tokens), 1.2 s. A token whose
-rows differ costs its re-reads: the wait for the indexer, the token's cells and rows again between
-two `/assets/summary` and two `get_indexer_tip`, and up to four `get_block_hash` and one
-`get_transactions`.
+holders): the node answers 3,073 `get_cells` (1,831 of one cell for the walk, which lists every
+token whatever the sample count: three a token, one more a pair that holds any, one a pair that
+holds none; and 1,242 pages of up to 1,000 cells with their data, 598 of them the empty answer
+that ends a token: 39 MB, 3.6 s of the node's time), two `get_indexer_tip` and the qualification's
+three calls; the API answers one `/assets/summary`, 598 token rows and 930 holder pages (100 rows a
+page; each page scans its token's holders). On the owner's mainnet store and node (2026-11-22, the
+build of 6032d249, before the walk's third request and the empty answer were added: 1,860
+`get_cells` then) the check passed in 16.7 s: 598 of 598 tokens, node and explorer at block
+21,076,437. The one run on missing rows so far is a stand-in's: the real node behind an explorer
+computed from its cells, without the rows of the three compatible deployments' tokens, at
+`--sample-count 1`, failed naming RUSD, ccBTC and wCKB. A token whose rows differ costs its
+re-reads: the wait for the indexer (up to a minute, once a run, where the index does not follow
+the node), the token's cells and rows again between two `/assets/summary` and two
+`get_indexer_tip`, and up to four `get_block_hash` and one `get_transactions`.
 
 ### DAO Lifecycle vs Live DAO Cells (S31)
 
