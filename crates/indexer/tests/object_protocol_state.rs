@@ -9,7 +9,10 @@ use ckbadger_indexer::rpc::{
     BlockResponseWithCycles, BlockView, CellInput, CellOutput, HeaderView, OutPoint, Script,
     TransactionView,
 };
-use ckbadger_indexer::sync::{materialize_object_state_for_test, ObjectStateSnapshot};
+use ckbadger_indexer::sync::{
+    materialize_object_state_for_test, resolve_live_cell_snapshot_for_test, CellSemanticTag,
+    ObjectStateSnapshot,
+};
 use ckbadger_store::types::{
     IdentityExtra, IdentityStandard, ObjectStandard, BIT_CELL_SENTINEL_COLLECTION,
     DOTBIT_SENTINEL_COLLECTION,
@@ -888,6 +891,39 @@ fn bulk_build_object_owner_materializes_spore_and_cluster_daily_deltas() {
 #[test]
 fn bulk_build_object_owner_updates_cluster_cells_without_crashing() {
     let cluster_id = [0x44; 32];
+
+    // The update consumes the cluster cell the creation made and re-creates
+    // it. The object owner's state cannot say so: it keeps one entry per
+    // cluster id, which the same transaction makes live again, so the
+    // snapshot below is the same whether the old cell was consumed or not.
+    // The resolution of the same blocks says it: of the creation, block
+    // 14,001,101's cellbase and the update, the update alone consumes a cell,
+    // a 200 CKB cluster cell, and one cell is left live, not two.
+    let resolution = resolve_live_cell_snapshot_for_test(&bulk_build_cluster_update_fixture())
+        .expect("resolution");
+    let consumed: Vec<Vec<(i64, CellSemanticTag)>> = resolution
+        .txs
+        .iter()
+        .map(|tx| {
+            tx.resolved_inputs
+                .iter()
+                .map(|input| (input.capacity, input.semantic_tag))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        consumed,
+        vec![
+            vec![],
+            vec![],
+            vec![(200_00000000, CellSemanticTag::Cluster)]
+        ],
+        "the cells each transaction consumes, as (capacity, kind)"
+    );
+    assert_eq!(
+        resolution.remaining_live_cells, 1,
+        "the re-created cluster cell alone is live"
+    );
 
     let snapshot =
         materialize_object_state_for_test(&bulk_build_cluster_update_fixture()).expect("snapshot");
