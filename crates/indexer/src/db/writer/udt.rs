@@ -1461,6 +1461,56 @@ mod tests {
         }
     }
 
+    /// Round 2 (6): the reader hands on the cell's OWN type script (its
+    /// payload's code hash, hash type and args), one source for all of it.
+    /// It took the hash type and the args from the token's row and the code
+    /// hash from the payload, and checked neither against the other. Here
+    /// the row under the cell's type script hash says another hash type and
+    /// other args than the cell's script: what is handed on is the cell's.
+    #[test]
+    fn test_get_udt_cells_info_batch_hands_on_the_cells_own_type_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let code_hash: [u8; 32] =
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                .try_into()
+                .unwrap();
+        let cell = LiveCellInfo {
+            capacity: 200_00000000,
+            lock_code_hash: [0x33; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x44; 20],
+            type_code_hash: Some(code_hash),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x99; 32]),
+            data_size: 16,
+            udt_amount: Some(500),
+            data_hash: None,
+        };
+        let tx_hash = [0xE8u8; 32];
+        let mut batch = StoreBatch::new(&store);
+        batch.put_cell(&tx_hash, 0, &cell, 77);
+        batch.put_token(
+            &cell.type_script_hash().unwrap(),
+            &token_row_from_first_cell(&code_hash, 4, &[0x11; 20], "sudt", 77),
+        );
+        batch.commit().unwrap();
+        let shipped = crate::sync::types::InputScriptHashes::from([(
+            (tx_hash.to_vec(), 0),
+            (cell.lock_script_hash(), cell.type_script_hash()),
+        )]);
+        let read = writer
+            .get_udt_cells_info_batch(&[(tx_hash.as_slice(), 0)], &shipped)
+            .unwrap();
+        let read = read.values().next().expect("the token's cell");
+        assert_eq!(
+            (read.1.as_slice(), read.2, read.3.as_slice(), read.5),
+            (&code_hash[..], 1, &[0x99u8; 32][..], 500),
+            "the cell's code hash, hash type, args and amount"
+        );
+    }
+
     #[test]
     fn test_get_udt_cells_info_batch_ignores_a_typed_cell_under_no_udt_pair() {
         let dir = tempfile::tempdir().unwrap();

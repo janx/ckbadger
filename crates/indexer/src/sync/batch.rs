@@ -12503,6 +12503,70 @@ mod tests {
             }
         }
 
+        /// Round 2 (6): a token that MOVES in a batch that neither finds
+        /// its row in the store nor creates a cell of it that carries an
+        /// amount. Its consumed cells carried an amount, so the token had
+        /// its row: the same fact as a lost row, met by the writer's step
+        /// instead of its reader (the reader is not asked for a cell the
+        /// process still holds in memory). It was a plain error: retried
+        /// three times, exit 1, restarted into the same block.
+        ///
+        /// The store is the live path's own after 100 to 102 of
+        /// [`compatible_token_blocks`], with the token's row deleted and the
+        /// process's memory kept; 103 burns A's last 400 units and creates
+        /// no cell of the token. The batch ends rebuild-required, unretried,
+        /// naming the token and the transaction that moves it, and commits
+        /// nothing.
+        #[tokio::test]
+        async fn a_token_that_moves_with_no_row_and_no_cell_of_the_batch_ends_the_live_batch_rebuild_required(
+        ) {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (blocks, compatible) = compatible_token_blocks();
+            let type_hash = crate::parser::ScriptParser::compute_script_hash(&compatible);
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let indexer = indexer_for_live_write_test(store.clone());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+            for block in &blocks[1..3] {
+                write_live_blocks_with_parser_token_daily(&indexer, vec![block.clone()])
+                    .await
+                    .unwrap();
+            }
+            assert!(store.get_token(&type_hash).unwrap().is_some());
+            store.delete_cf(store.cf_tokens(), &type_hash).unwrap();
+
+            let error =
+                write_live_blocks_with_parser_token_daily(&indexer, vec![blocks[3].clone()])
+                    .await
+                    .expect_err("a token moves and has no row");
+            let words = format!("{error:#}");
+            assert!(
+                crate::lifecycle::is_rebuild_required(&error),
+                "a moving token without its row is rebuild-required: {words}"
+            );
+            assert_eq!(
+                crate::sync::pipeline::classify_batch_write_failure(&error),
+                crate::sync::pipeline::BatchWriteFailurePolicy::FailFastRebuildRequired,
+                "{words}"
+            );
+            for part in [
+                "live token writer",
+                "its token has no row",
+                &format!("type_script_hash=0x{}", hex::encode(&type_hash)),
+                "block=103",
+                &format!("tx_hash=0x{}", hex::encode([0xf3; 32])),
+                "delete RocksDB and re-sync from genesis",
+            ] {
+                assert!(words.contains(part), "the error names {part}: {words}");
+            }
+            assert_eq!(store.get_sync_status().unwrap().tip_block_number, 102);
+            assert!(store.get_tx_by_hash(&[0xf3; 32]).unwrap().is_none());
+        }
+
         /// A.3, what no refusal may stop: a correct store through a reorg.
         /// The token's row is written in the scope of the block of its first
         /// cell with an amount, so the rollback that takes that block away
