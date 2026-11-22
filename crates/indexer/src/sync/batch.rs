@@ -11880,6 +11880,347 @@ mod tests {
             assert_eq!(standards, vec!["sudt", "xudt", "xudt_compatible"]);
         }
 
+        /// Lane "token row and delta order" (A): the tokens of the zero-first
+        /// chains below, one under a pair of each standard (sUDT, xUDT, an
+        /// xUDT-compatible deployment), each with its standard's name in a
+        /// token row.
+        fn a_token_of_each_standard() -> [(Script, &'static str); 3] {
+            let (code, hash_type) = crate::parser::registry::a_compatible_pair_for_test();
+            [
+                (
+                    Script {
+                        code_hash: crate::parser::udt::SUDT_CODE_HASH.to_string(),
+                        hash_type: "type".to_string(),
+                        args: format!("0x{}", "5a".repeat(32)),
+                    },
+                    "sudt",
+                ),
+                (xudt_type(), "xudt"),
+                (
+                    Script {
+                        code_hash: format!("0x{}", hex::encode(code)),
+                        hash_type: ckbadger_common::hash_type_label(hash_type)
+                            .expect("a CKB hash type")
+                            .to_string(),
+                        args: xudt_type().args,
+                    },
+                    "xudt_compatible",
+                ),
+            ]
+        }
+
+        const ZERO_FIRST_FUNDING: u64 = 20000_00000000;
+        const ZERO_FIRST_CELL: u64 = 200_00000000;
+        const ZERO_FIRST_FEE: u64 = 1_00000000;
+
+        /// A transaction of the zero-first chains. It spends `inputs`, which
+        /// hold `capacity_in`, and creates `cells` in their order (a token of
+        /// [`a_token_of_each_standard`] by its place, the cell's lock, and
+        /// its amount in 16 bytes of data), then one plain change cell.
+        fn zero_first_tx(
+            hash_byte: u8,
+            inputs: Vec<CellInput>,
+            capacity_in: u64,
+            cells: &[(usize, Script, u128)],
+        ) -> TransactionView {
+            let tokens = a_token_of_each_standard();
+            let mut outputs: Vec<(CellOutput, String)> = cells
+                .iter()
+                .map(|(token, lock, amount)| {
+                    (
+                        cell_of(
+                            ZERO_FIRST_CELL,
+                            lock.clone(),
+                            Some(tokens[*token].0.clone()),
+                        ),
+                        amount_data(*amount),
+                    )
+                })
+                .collect();
+            outputs.push((
+                cell_of(
+                    capacity_in - cells.len() as u64 * ZERO_FIRST_CELL - ZERO_FIRST_FEE,
+                    lock_script(),
+                    None,
+                ),
+                "0x".to_string(),
+            ));
+            tx_of(hash_byte, inputs, outputs)
+        }
+
+        /// Token t's first holder and its second, locks of the token's own.
+        fn zero_first_a(token: usize) -> Script {
+            lock_of([0xa0 + token as u8; 20])
+        }
+        fn zero_first_b(token: usize) -> Script {
+            lock_of([0xb0 + token as u8; 20])
+        }
+
+        /// Transaction 0xf1 of every zero-first chain but one: of each token
+        /// a cell that carries the amount zero, its first cell, to its A
+        /// (outputs 0 to 2), and the change (output 3) with what is left.
+        fn zero_first_cells() -> (TransactionView, u64) {
+            let cells: Vec<_> = (0..3)
+                .map(|token| (token, zero_first_a(token), 0))
+                .collect();
+            (
+                zero_first_tx(0xf1, vec![input(0xc0, 0)], ZERO_FIRST_FUNDING, &cells),
+                ZERO_FIRST_FUNDING - 3 * ZERO_FIRST_CELL - ZERO_FIRST_FEE,
+            )
+        }
+
+        /// A zero-first chain: block 100 funds it, and each further block
+        /// (101, 102, …) holds the transactions given for it.
+        fn zero_first_chain(later: Vec<Vec<TransactionView>>) -> Vec<BlockResponseWithCycles> {
+            let mut blocks = vec![block(
+                100,
+                AR_DEPOSIT,
+                vec![cellbase_tx(0xc0, ZERO_FIRST_FUNDING)],
+            )];
+            for (place, txs) in later.into_iter().enumerate() {
+                let mut all = vec![cellbase_tx(0xc1 + place as u8, 100_000_000)];
+                all.extend(txs);
+                blocks.push(block(101 + place as u64, AR_DEPOSIT, all));
+            }
+            blocks
+        }
+
+        /// The store the live path writes for `blocks` with every block after
+        /// the first in ONE batch.
+        async fn live_store_of_one_batch(
+            blocks: &[BlockResponseWithCycles],
+        ) -> (tempfile::TempDir, Arc<CkbadgerStore>) {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let indexer = indexer_for_live_write_test(store.clone());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+            write_live_blocks_with_parser_token_daily(&indexer, blocks[1..].to_vec())
+                .await
+                .unwrap_or_else(|error| panic!("the live path stopped: {error:#}"));
+            (dir, store)
+        }
+
+        /// What both paths must write for a zero-first chain. A token has its
+        /// row from its first cell that carries an amount, the amount zero
+        /// included: the row says the block of that cell (`first_seen_block`,
+        /// 101 in every chain below) and the standard of its pair. The bulk
+        /// sync is the reference (every such cell makes the token's
+        /// `TokenAccum`); the live path is held to it, a block a batch (each
+        /// consumed input read from the store, as after a take-over) and with
+        /// all the blocks in one batch, by the row's named fields first and
+        /// then by every row of the token column families, the activity rows
+        /// and the cell payloads, byte for byte. `holders` is who holds which
+        /// amount of each token at the end (in a token's own order).
+        async fn assert_a_zero_first_token_has_its_row_on_both_paths(
+            chain: &str,
+            blocks: &[BlockResponseWithCycles],
+            transfers: i64,
+            holders: impl Fn(usize) -> Vec<(Script, u128)>,
+        ) {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    blocks,
+                )
+                .expect("the bulk sync runs to the end");
+            for one_batch in [false, true] {
+                let (_dir, store) = if one_batch {
+                    live_store_of_one_batch(blocks).await
+                } else {
+                    live_store_of(blocks).await
+                };
+                let batches = if one_batch {
+                    "all blocks in one live batch"
+                } else {
+                    "a block a live batch"
+                };
+                for (place, (token, standard)) in a_token_of_each_standard().into_iter().enumerate()
+                {
+                    let type_hash = crate::parser::ScriptParser::compute_script_hash(&token);
+                    let bulk_row: ckbadger_store::types::TokenInfo = bincode::deserialize(
+                        bulk.token_rows.tokens.get(&type_hash).unwrap_or_else(|| {
+                            panic!("{chain}: the bulk sync writes the {standard} token's row")
+                        }),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        (
+                            bulk_row.first_seen_block,
+                            bulk_row.standard.as_str(),
+                            bulk_row.transfers_count
+                        ),
+                        (101, standard, transfers),
+                        "{chain}: the bulk sync's row of the {standard} token"
+                    );
+                    let live_row = store.get_token(&type_hash).unwrap().unwrap_or_else(|| {
+                        panic!(
+                            "{chain} ({batches}): the live path wrote no row for the {standard} \
+                             token, whose first cell with an amount (zero) is created in block \
+                             101; the bulk sync's row: first_seen_block={}, transfers_count={}",
+                            bulk_row.first_seen_block, bulk_row.transfers_count
+                        )
+                    });
+                    assert_eq!(
+                        (
+                            live_row.first_seen_block,
+                            live_row.standard.as_str(),
+                            live_row.transfers_count
+                        ),
+                        (101, standard, transfers),
+                        "{chain} ({batches}): the live path's row of the {standard} token is \
+                         dated from the token's first cell with an amount, as the bulk sync's"
+                    );
+                    assert_eq!(
+                        store
+                            .list_token_holders(&type_hash, 10)
+                            .unwrap()
+                            .into_iter()
+                            .map(|(lock, balance)| (lock, balance.to_u128()))
+                            .collect::<Vec<_>>(),
+                        holders(place)
+                            .into_iter()
+                            .map(|(lock, amount)| (
+                                crate::parser::ScriptParser::compute_script_hash(&lock),
+                                Some(amount)
+                            ))
+                            .collect::<Vec<_>>(),
+                        "{chain} ({batches}): the holders of the {standard} token"
+                    );
+                }
+                assert_both_paths_wrote_alike(&bulk, &store);
+            }
+        }
+
+        /// A token whose first cell carries the amount zero, and nothing
+        /// moves after it. The bulk sync writes its row; the live path wrote
+        /// none (its row came from a transfer, and an amount of zero is no
+        /// transfer), and the API answers 500 for every such cell of an
+        /// indexed store ("missing indexed token metadata").
+        #[tokio::test]
+        async fn a_token_whose_first_cell_holds_zero_and_never_moves_has_its_row_on_both_paths() {
+            let (zero_cells, _) = zero_first_cells();
+            let blocks = zero_first_chain(vec![vec![zero_cells]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "zero and never moved",
+                &blocks,
+                0,
+                |_| vec![],
+            )
+            .await;
+        }
+
+        /// Zero first (101), then a mint in a later block (102): the row is
+        /// the token's from 101, not from the block that first moves an
+        /// amount.
+        #[tokio::test]
+        async fn a_token_minted_a_block_after_its_first_zero_cell_has_its_row_from_that_cell() {
+            let (zero_cells, change) = zero_first_cells();
+            let minted: Vec<_> = (0..3)
+                .map(|token| (token, zero_first_a(token), 1000))
+                .collect();
+            let mint = zero_first_tx(0xf2, vec![input(0xf1, 3)], change, &minted);
+            let blocks = zero_first_chain(vec![vec![zero_cells], vec![mint]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "zero, then a mint in the next block",
+                &blocks,
+                1,
+                |token| vec![(zero_first_a(token), 1000)],
+            )
+            .await;
+        }
+
+        /// Zero first, then a mint by a later transaction of the same block.
+        #[tokio::test]
+        async fn a_token_minted_in_the_block_of_its_first_zero_cell_has_its_row_from_that_block() {
+            let (zero_cells, change) = zero_first_cells();
+            let minted: Vec<_> = (0..3)
+                .map(|token| (token, zero_first_a(token), 1000))
+                .collect();
+            let mint = zero_first_tx(0xf2, vec![input(0xf1, 3)], change, &minted);
+            let blocks = zero_first_chain(vec![vec![zero_cells, mint]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "zero, then a mint in the same block",
+                &blocks,
+                1,
+                |token| vec![(zero_first_a(token), 1000)],
+            )
+            .await;
+        }
+
+        /// One transaction creates a token's zero cell (to its A) and, after
+        /// it, a cell with 1,000 units (to its B).
+        #[tokio::test]
+        async fn a_token_minted_in_the_transaction_of_its_first_zero_cell_has_its_row_on_both_paths(
+        ) {
+            let cells: Vec<_> = (0..3)
+                .flat_map(|token| {
+                    [
+                        (token, zero_first_a(token), 0),
+                        (token, zero_first_b(token), 1000),
+                    ]
+                })
+                .collect();
+            let both = zero_first_tx(0xf1, vec![input(0xc0, 0)], ZERO_FIRST_FUNDING, &cells);
+            let blocks = zero_first_chain(vec![vec![both]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "zero and a mint in one transaction",
+                &blocks,
+                1,
+                |token| vec![(zero_first_b(token), 1000)],
+            )
+            .await;
+        }
+
+        /// A token's zero cell moves from its A to its B (102): no amount
+        /// moves, no transfer, and the token has its row from 101.
+        #[tokio::test]
+        async fn a_token_whose_zero_cell_moves_to_another_lock_has_its_row_on_both_paths() {
+            let (zero_cells, change) = zero_first_cells();
+            let moved: Vec<_> = (0..3)
+                .map(|token| (token, zero_first_b(token), 0))
+                .collect();
+            let move_all = zero_first_tx(
+                0xf2,
+                (0..4).map(|index| input(0xf1, index)).collect(),
+                3 * ZERO_FIRST_CELL + change,
+                &moved,
+            );
+            let blocks = zero_first_chain(vec![vec![zero_cells], vec![move_all]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "a zero cell moved to another lock",
+                &blocks,
+                0,
+                |_| vec![],
+            )
+            .await;
+        }
+
+        /// A token's zero cell is consumed and none of the token is created
+        /// (102): the token keeps the row its first cell gave it.
+        #[tokio::test]
+        async fn a_token_whose_zero_cell_is_consumed_with_nothing_created_keeps_its_row_on_both_paths(
+        ) {
+            let (zero_cells, change) = zero_first_cells();
+            let consume_all = zero_first_tx(
+                0xf2,
+                (0..4).map(|index| input(0xf1, index)).collect(),
+                3 * ZERO_FIRST_CELL + change,
+                &[],
+            );
+            let blocks = zero_first_chain(vec![vec![zero_cells], vec![consume_all]]);
+            assert_a_zero_first_token_has_its_row_on_both_paths(
+                "a zero cell consumed, nothing created",
+                &blocks,
+                0,
+                |_| vec![],
+            )
+            .await;
+        }
+
         /// Lane "amount fail fast": the live token writer reads a consumed
         /// cell as a token's when a token row stands under its type script
         /// hash, and stops at such a cell with data of 16 bytes or more and no
