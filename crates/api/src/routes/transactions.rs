@@ -3215,6 +3215,16 @@ mod tests {
     fn pool_io_of_one_output(
         lock: (Vec<u8>, i16, Vec<u8>),
     ) -> Result<PendingTxIoBundle, ApiRouteError> {
+        pool_io((vec![0x41; 32], 1, vec![0x22; 20]), lock)
+    }
+
+    /// A pool transaction 0x7a… of one input (spending 0x6b…:0, under
+    /// `input_lock`) and one output (under `output_lock`), through the pool
+    /// builder.
+    fn pool_io(
+        input_lock: (Vec<u8>, i16, Vec<u8>),
+        output_lock: (Vec<u8>, i16, Vec<u8>),
+    ) -> Result<PendingTxIoBundle, ApiRouteError> {
         let cell = |capacity: i64, (code_hash, hash_type, args): (Vec<u8>, i16, Vec<u8>)| {
             crate::pool::ResolvedCell::new(capacity, code_hash, hash_type, args, None, vec![])
                 .expect("a resolved pool cell")
@@ -3225,9 +3235,9 @@ mod tests {
                 previous_tx_hash: [0x6b; 32],
                 previous_output_index: 0,
                 since: "0x0".into(),
-                cell: Some(cell(100_000_001_000, (vec![0x41; 32], 1, vec![0x22; 20]))),
+                cell: Some(cell(100_000_001_000, input_lock)),
             }],
-            outputs: vec![cell(100_000_000_000, lock)],
+            outputs: vec![cell(100_000_000_000, output_lock)],
             witnesses: vec![],
             dotbit_action: None,
             is_cellbase: false,
@@ -3284,6 +3294,60 @@ mod tests {
                 "missing `{expected}` in: {message}"
             );
         }
+    }
+
+    /// A2 at its pool INPUT site (round 3 of lane "rvom harvest, no re-sync",
+    /// item 5: the reader found A2 tested at the pool output only): a mirrored
+    /// input cell whose lock is no CKB script (a 31-byte code hash) is an error
+    /// naming the input, never `address: null`.
+    #[test]
+    fn a_pool_input_whose_lock_is_no_ckb_script_is_an_error_naming_the_input() {
+        let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
+            .unwrap();
+        let ordinary = (secp, 1, vec![0x11; 20]);
+        let broken_lock = (vec![0x41; 31], 1, vec![0x11; 20]);
+        let lock_hash =
+            crate::utils::address::compute_script_hash(&broken_lock.0, 1, &broken_lock.2);
+        let message = match pool_io(broken_lock, ordinary) {
+            Ok(io) => panic!(
+                "an input whose lock code hash is 31 bytes was served with address {:?}",
+                io.inputs[0].address
+            ),
+            Err((_, body)) => body.0.message,
+        };
+        for expected in [
+            format!(
+                "input 0x{}:0 of tx 0x{}",
+                hex::encode([0x6b; 32]),
+                hex::encode([0x7a; 32])
+            ),
+            "lock script cannot be encoded as an address".to_string(),
+            format!("lock_hash=0x{}", hex::encode(lock_hash)),
+        ] {
+            assert!(
+                message.contains(&expected),
+                "missing `{expected}` in: {message}"
+            );
+        }
+    }
+
+    /// A2's one `null`, at both pool sites (round 3, item 5): a lock with no
+    /// address form (600 bytes of args, main's ruling of 71725c86) is served
+    /// with `address: null` as an input and as an output, beside the address
+    /// of an ordinary lock.
+    #[test]
+    fn a_pool_cell_whose_lock_has_no_address_form_is_served_with_a_null_address() {
+        let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
+            .unwrap();
+        let long = (secp.clone(), 1, vec![0x11; 600]);
+        let ordinary = (secp.clone(), 1, vec![0x11; 20]);
+        let address = crate::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap();
+        let io = pool_io(long.clone(), ordinary.clone()).unwrap();
+        assert_eq!(io.inputs[0].address, None);
+        assert_eq!(io.outputs[0].address, Some(address.clone()));
+        let io = pool_io(ordinary, long).unwrap();
+        assert_eq!(io.inputs[0].address, Some(address));
+        assert_eq!(io.outputs[0].address, None);
     }
 
     /// Regression: the `txSize` a response serves and the `feeRate` it serves

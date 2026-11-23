@@ -165,6 +165,14 @@ const { sealPx: SEAL_PX, sealTilt: SEAL_TILT } = ERROR_PAGE_LAYOUT;
 function TipSeal() {
   const { data: stats } = useNetworkStats();
   if (!stats) return null;
+  // The vitals of an API older than the page (before 5efd8f73) name no tip hash and no count: the
+  // page has no block to press, the state of no vitals (the lead's ruling, round 3 of lane "rvom
+  // harvest, no re-sync", item 5), never a seal of an empty hash.
+  if (
+    typeof stats.latestBlockHash !== 'string' ||
+    typeof stats.latestBlockTransactionsCount !== 'number'
+  )
+    return null;
   const block = {
     number: stats.latestBlock,
     hash: stats.latestBlockHash,

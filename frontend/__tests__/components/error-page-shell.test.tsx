@@ -186,6 +186,30 @@ describe('ErrorPageShell', () => {
     expect(screen.getByRole('heading', { level: 1, name: VERSE_NAME })).toBeInTheDocument();
   });
 
+  // Round 3 of lane "rvom harvest, no re-sync", item 5 (the reader's F8 gap): the vitals of an API
+  // older than the page (before 5efd8f73) carry no tip hash and no transaction count. The lead's
+  // ruling: that is the page's state for no vitals, so no seal is pressed (none with an empty
+  // hash), no caption names a block, and the verse stands.
+  it('presses no seal when the vitals carry no tip hash or count (an API older than the page)', async () => {
+    const { latestBlockHash, latestBlockTransactionsCount, ...older } = networkStatsFixture;
+    expect([latestBlockHash, latestBlockTransactionsCount]).not.toContain(undefined);
+    server.use(http.get(`${API}/statistics/network`, () => HttpResponse.json(older)));
+    const client = createTestQueryClient();
+    bareRender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/mainnet/nowhere']}>
+          <ErrorPageShell status="Not found · 404" path="/nowhere" verse={VERSE}>
+            <span>facts</span>
+          </ErrorPageShell>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(client.getQueryState(['network-stats'])?.status).toBe('success'));
+    expect(screen.queryByTestId('error-seal')).toBeNull();
+    expect(document.querySelector('[data-seal], [data-hash-seal], [data-seal-caption]')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: VERSE_NAME })).toBeInTheDocument();
+  });
+
   it('presses no seal before the vitals name a tip', () => {
     server.use(http.get(`${API}/statistics/network`, () => new Promise<never>(() => {})));
     render(

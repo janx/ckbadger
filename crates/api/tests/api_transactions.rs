@@ -162,6 +162,141 @@ async fn committed_detail_uses_transaction_output_data_without_cell_data_cf() {
     assert_eq!(json["outputs"][0]["commonKnowledgeSize"], "44", "{json}");
 }
 
+/// A2 at the transaction detail's two node-DB sites (round 3 of lane "rvom
+/// harvest, no re-sync", item 5: the reader found A2 tested at the pool output
+/// only): a committed transaction's stored INPUT and node OUTPUT each go
+/// through the one lock -> address path, `null` only for a lock with no
+/// address form (600 bytes of args), the address for any other. (A lock that
+/// is no CKB script cannot reach these two sites: a node output's code hash
+/// is the packed 32 bytes and a stored cell's a fixed array, and both hash
+/// types are read through the one table before the address.)
+#[tokio::test]
+async fn committed_detail_serves_a_null_address_only_for_a_lock_with_no_address_form() {
+    use ckb_types::bytes::Bytes;
+    use ckb_types::core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder};
+    use ckb_types::packed;
+    use ckb_types::prelude::*;
+
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    let secp = default_lock_code_hash();
+    let lock = |args: &[u8]| {
+        packed::Script::new_builder()
+            .code_hash(packed::Byte32::from_slice(&secp).unwrap())
+            .hash_type(ckb_types::core::ScriptHashType::Type.into())
+            .args(Bytes::copy_from_slice(args).pack())
+            .build()
+    };
+    let output = |args: &[u8]| {
+        packed::CellOutput::new_builder()
+            .capacity(1_000_000_000_000u64.pack())
+            .lock(lock(args))
+            .build()
+    };
+    let prev = packed::OutPoint::new_builder()
+        .tx_hash(packed::Byte32::new([0x44; 32]))
+        .index(0u32.pack())
+        .build();
+    let tx = TransactionBuilder::default()
+        .input(packed::CellInput::new(prev, 0))
+        .output(output(&[0x11; 20]))
+        .output(output(&[0x11; 600]))
+        .output_data(Bytes::new().pack())
+        .output_data(Bytes::new().pack())
+        .build();
+    let tx_hash: [u8; 32] = tx.hash().unpack();
+    let block = BlockBuilder::default()
+        .number(7u64.pack())
+        .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
+        .transaction(tx)
+        .build();
+    let block_hash: [u8; 32] = block.hash().unpack();
+    let chain = seed_ckb_chain(&[block]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(
+        7,
+        &CachedBlockHeader {
+            hash: block_hash.to_vec(),
+            timestamp: 1_700_000_000_000,
+            epoch_number: 1,
+            epoch_index: 0,
+            epoch_length: 1800,
+            dao: vec![0; 32],
+            transactions_count: 1,
+            uncles_count: 0,
+            proposals_count: 0,
+            compact_target: 0x1e083126,
+            miner_lock_hash: None,
+            cycles: None,
+            chain_time_ms: 1_700_000_000_000,
+        },
+    );
+    batch.put_tx_hash_map(&tx_hash, 7, 0);
+    batch.put_tx_index(
+        7,
+        0,
+        &TxIndexEntry {
+            tx_hash,
+            is_cellbase: false,
+            timestamp: 1_700_000_000_000,
+            inputs_count: 1,
+            outputs_count: 2,
+            fee: 0,
+            tx_size: 1000,
+            cycles: None,
+            semantic_tags: 0,
+        },
+    );
+    // the spent cell, under a lock with 600 bytes of args
+    batch.put_cell(
+        &[0x44; 32],
+        0,
+        &LiveCellInfo {
+            capacity: 2_000_000_000_000,
+            lock_code_hash: secp.clone().try_into().unwrap(),
+            lock_hash_type: 1,
+            lock_args: vec![0x11; 600],
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data_size: 0,
+            udt_amount: None,
+            data_hash: None,
+        },
+        5,
+    );
+    for output in 0..2 {
+        batch.put_live_cell_marker_by_outpoint(&tx_hash, output, 7);
+    }
+    batch.commit().unwrap();
+    let app = create_router(test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        chain.path.clone(),
+        Some(chain.cleanup.clone()),
+    ))
+    .await;
+    let (status, json) = get_json(
+        &app,
+        &format!("/transactions/0x{}/detail", hex::encode(tx_hash)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let ordinary =
+        ckbadger_api::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap();
+    assert!(json["inputs"][0]["address"].is_null(), "{json}");
+    assert_eq!(
+        json["inputs"][0]["lock"]["args"],
+        format!("0x{}", "11".repeat(600))
+    );
+    assert_eq!(json["outputs"][0]["address"], ordinary, "{json}");
+    assert!(json["outputs"][1]["address"].is_null(), "{json}");
+    assert_eq!(
+        json["outputs"][1]["lock"]["args"],
+        format!("0x{}", "11".repeat(600))
+    );
+}
+
 #[tokio::test]
 async fn committed_detail_rejects_missing_indexed_input_cell() {
     use ckb_types::bytes::Bytes;
