@@ -20,7 +20,8 @@ use crate::routes::proposal_window::{
 };
 use crate::routes::tx_lookup::{fetch_transaction_lookup, pending_transaction_resource_error};
 use crate::utils::{
-    parse_hash32, parse_optional_block_tx_cursor, script_to_address, validate_block_number,
+    address::encode_lock_address, parse_hash32, parse_optional_block_tx_cursor,
+    validate_block_number,
 };
 use crate::{AppState, RequestReadView, RequestWait};
 use ckbadger_store::{ResolvedTx, TxActions};
@@ -1290,6 +1291,24 @@ fn hash_type_byte_to_i16(byte: u8) -> i16 {
     }
 }
 
+/// The owner address of a cell a transaction shows, through the API's one
+/// lock -> address encoding, [`encode_lock_address`]: the address, or `None`
+/// for a lock that has no address form (that encoder's one `Ok(None)`). A
+/// lock that is no CKB script at all (a code hash that is not 32 bytes, an
+/// unknown hash type) is a broken state of the store or the pool mirror: an
+/// error naming the cell (`cell`) and its lock hash, never `address: null`.
+fn cell_owner_address(
+    cell: &str,
+    lock_hash: &[u8],
+    code_hash: &[u8],
+    hash_type: i16,
+    args: &[u8],
+    network: &str,
+) -> Result<Option<String>, ApiRouteError> {
+    encode_lock_address(lock_hash, code_hash, hash_type, args, network)
+        .map_err(|e| ApiError::internal(format!("{cell}: {e:#}")))
+}
+
 fn parse_hash_type_label_to_i16(hash_type: &str) -> Result<i16, ApiRouteError> {
     ckbadger_common::hash_type_from_label(hash_type)
         .map(i16::from)
@@ -2086,13 +2105,19 @@ fn build_inputs_outputs_from_pool_tx(
                     type_script.as_ref(),
                 )?),
                 r#type: type_script,
-                address: script_to_address(
+                address: cell_owner_address(
+                    &format!(
+                        "input 0x{}:{} of tx 0x{}",
+                        hex::encode(input.previous_tx_hash),
+                        input.previous_output_index,
+                        hex::encode(resolved.tx_hash)
+                    ),
+                    &cell.lock_script_hash,
                     &cell.lock_code_hash,
                     cell.lock_hash_type,
                     &cell.lock_args,
                     network,
-                )
-                .ok(),
+                )?,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -2102,92 +2127,100 @@ fn build_inputs_outputs_from_pool_tx(
     let outputs = resolved
         .outputs
         .iter()
-        .map(|cell| -> Result<TransactionOutputResponse, ApiRouteError> {
-            outputs_capacity += cell.capacity as u128;
-            let occupied = occupied_capacity_bytes(
-                cell.lock_args.len(),
-                cell.type_code_hash
-                    .as_ref()
-                    .map(|_| cell.type_args.as_deref().unwrap_or(&[]).len()),
-                cell.data.len(),
-            );
-            outputs_occupied_capacity += occupied as u128;
+        .enumerate()
+        .map(
+            |(output_index, cell)| -> Result<TransactionOutputResponse, ApiRouteError> {
+                outputs_capacity += cell.capacity as u128;
+                let occupied = occupied_capacity_bytes(
+                    cell.lock_args.len(),
+                    cell.type_code_hash
+                        .as_ref()
+                        .map(|_| cell.type_args.as_deref().unwrap_or(&[]).len()),
+                    cell.data.len(),
+                );
+                outputs_occupied_capacity += occupied as u128;
 
-            let lock_hash_type_str = hash_type_to_str(cell.lock_hash_type).ok_or_else(|| {
-                ApiError::internal(format!(
-                    "unknown lock hash_type {} for pool output",
-                    cell.lock_hash_type
-                ))
-            })?;
-            let type_script = cell
-                .type_code_hash
-                .as_ref()
-                .map(|type_code_hash| -> Result<ScriptResponse, ApiRouteError> {
-                    let hash_type = cell.type_hash_type.ok_or_else(|| {
-                        ApiError::internal(
-                            "pool output has a type code_hash without a hash_type".to_string(),
-                        )
-                    })?;
-                    let hash_type_str = hash_type_to_str(hash_type).ok_or_else(|| {
+                let lock_hash_type_str =
+                    hash_type_to_str(cell.lock_hash_type).ok_or_else(|| {
                         ApiError::internal(format!(
-                            "unknown type hash_type {hash_type} for pool output"
+                            "unknown lock hash_type {} for pool output",
+                            cell.lock_hash_type
                         ))
                     })?;
-                    Ok(ScriptResponse {
-                        code_hash: format!("0x{}", hex::encode(type_code_hash)),
-                        hash_type: hash_type_str.to_string(),
-                        args: format!(
-                            "0x{}",
-                            hex::encode(cell.type_args.as_deref().unwrap_or(&[]))
-                        ),
+                let type_script = cell
+                    .type_code_hash
+                    .as_ref()
+                    .map(|type_code_hash| -> Result<ScriptResponse, ApiRouteError> {
+                        let hash_type = cell.type_hash_type.ok_or_else(|| {
+                            ApiError::internal(
+                                "pool output has a type code_hash without a hash_type".to_string(),
+                            )
+                        })?;
+                        let hash_type_str = hash_type_to_str(hash_type).ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "unknown type hash_type {hash_type} for pool output"
+                            ))
+                        })?;
+                        Ok(ScriptResponse {
+                            code_hash: format!("0x{}", hex::encode(type_code_hash)),
+                            hash_type: hash_type_str.to_string(),
+                            args: format!(
+                                "0x{}",
+                                hex::encode(cell.type_args.as_deref().unwrap_or(&[]))
+                            ),
+                        })
                     })
+                    .transpose()?;
+
+                let is_satoshi = block_number == Some(0)
+                    && ckbadger_common::burn_policy::burn_policy(network)
+                        .is_some_and(|p| cell.lock_args.as_slice() == p.lock_args);
+                let (cell_type, virtual_occupied_capacity) = if is_satoshi {
+                    (
+                        Some("genesis_special_burn".to_string()),
+                        Some(virtual_occupied.to_string()),
+                    )
+                } else {
+                    (
+                        Some(super::transaction_structure::cell_type(
+                            type_script.as_ref(),
+                        )?),
+                        None,
+                    )
+                };
+
+                Ok(TransactionOutputResponse {
+                    display: None,
+                    status: Some("pending".into()),
+                    consumed_by_tx: None,
+                    is_change: false,
+                    code_cell: None,
+                    lock_args_decoded: None,
+                    lock_args_decode_error: None,
+                    capacity: cell.capacity.to_string(),
+                    used_capacity: occupied.to_string(),
+                    virtual_used_capacity: virtual_occupied_capacity,
+                    cell_type,
+                    lock: Some(ScriptResponse {
+                        code_hash: format!("0x{}", hex::encode(&cell.lock_code_hash)),
+                        hash_type: lock_hash_type_str.to_string(),
+                        args: format!("0x{}", hex::encode(&cell.lock_args)),
+                    }),
+                    r#type: type_script,
+                    address: cell_owner_address(
+                        &format!(
+                            "output {output_index} of tx 0x{}",
+                            hex::encode(resolved.tx_hash)
+                        ),
+                        &cell.lock_script_hash,
+                        &cell.lock_code_hash,
+                        cell.lock_hash_type,
+                        &cell.lock_args,
+                        network,
+                    )?,
                 })
-                .transpose()?;
-
-            let is_satoshi = block_number == Some(0)
-                && ckbadger_common::burn_policy::burn_policy(network)
-                    .is_some_and(|p| cell.lock_args.as_slice() == p.lock_args);
-            let (cell_type, virtual_occupied_capacity) = if is_satoshi {
-                (
-                    Some("genesis_special_burn".to_string()),
-                    Some(virtual_occupied.to_string()),
-                )
-            } else {
-                (
-                    Some(super::transaction_structure::cell_type(
-                        type_script.as_ref(),
-                    )?),
-                    None,
-                )
-            };
-
-            Ok(TransactionOutputResponse {
-                display: None,
-                status: Some("pending".into()),
-                consumed_by_tx: None,
-                is_change: false,
-                code_cell: None,
-                lock_args_decoded: None,
-                lock_args_decode_error: None,
-                capacity: cell.capacity.to_string(),
-                used_capacity: occupied.to_string(),
-                virtual_used_capacity: virtual_occupied_capacity,
-                cell_type,
-                lock: Some(ScriptResponse {
-                    code_hash: format!("0x{}", hex::encode(&cell.lock_code_hash)),
-                    hash_type: lock_hash_type_str.to_string(),
-                    args: format!("0x{}", hex::encode(&cell.lock_args)),
-                }),
-                r#type: type_script,
-                address: script_to_address(
-                    &cell.lock_code_hash,
-                    cell.lock_hash_type,
-                    &cell.lock_args,
-                    network,
-                )
-                .ok(),
-            })
-        })
+            },
+        )
         .collect::<Result<Vec<_>, _>>()?;
 
     let fee = compute_tx_fee_from_io(
@@ -2381,13 +2414,14 @@ fn build_inputs_outputs_from_ckb(
                     })
                     .transpose()?;
 
-                let addr = script_to_address(
+                let addr = cell_owner_address(
+                    &input_context,
+                    &info.lock_script_hash(),
                     &info.lock_code_hash,
                     info.lock_hash_type,
                     &info.lock_args,
                     network,
-                )
-                .ok();
+                )?;
 
                 (
                     Some(cap.to_string()),
@@ -2501,7 +2535,23 @@ fn build_inputs_outputs_from_ckb(
                     args: lock.args.clone(),
                 };
 
-                let address = script_to_address(&code_hash_bytes, ht, &args_bytes, network).ok();
+                let lock_hash = crate::utils::address::compute_script_hash(
+                    &code_hash_bytes,
+                    u8::try_from(ht).map_err(|_| {
+                        ApiError::internal(format!(
+                            "lock hash_type {ht} is no byte while {output_context}"
+                        ))
+                    })?,
+                    &args_bytes,
+                );
+                let address = cell_owner_address(
+                    &output_context,
+                    &lock_hash,
+                    &code_hash_bytes,
+                    ht,
+                    &args_bytes,
+                    network,
+                )?;
 
                 let type_resp = output.type_.as_ref().map(|t| ScriptResponse {
                     code_hash: t.code_hash.clone(),
@@ -3159,6 +3209,82 @@ async fn get_transaction_lifecycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pending transaction that spends one ordinary cell into the one output
+    /// `lock` (code hash, hash type, args), read through the pool builder.
+    fn pool_io_of_one_output(
+        lock: (Vec<u8>, i16, Vec<u8>),
+    ) -> Result<PendingTxIoBundle, ApiRouteError> {
+        let cell = |capacity: i64, (code_hash, hash_type, args): (Vec<u8>, i16, Vec<u8>)| {
+            crate::pool::ResolvedCell::new(capacity, code_hash, hash_type, args, None, vec![])
+                .expect("a resolved pool cell")
+        };
+        let resolved = crate::pool::ResolvedPoolTx {
+            tx_hash: [0x7a; 32],
+            inputs: vec![crate::pool::ResolvedInput {
+                previous_tx_hash: [0x6b; 32],
+                previous_output_index: 0,
+                since: "0x0".into(),
+                cell: Some(cell(100_000_001_000, (vec![0x41; 32], 1, vec![0x22; 20]))),
+            }],
+            outputs: vec![cell(100_000_000_000, lock)],
+            witnesses: vec![],
+            dotbit_action: None,
+            is_cellbase: false,
+        };
+        let rpc_tx = RpcTransactionView {
+            hash: format!("0x{}", hex::encode([0x7a; 32])),
+            version: "0x0".into(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            inputs: vec![],
+            outputs: vec![],
+            outputs_data: vec![],
+            witnesses: vec![],
+        };
+        build_inputs_outputs_from_pool_tx(&rpc_tx, &resolved, "mainnet", None, 0)
+    }
+
+    /// A2 (the 2026-11-12 review's finding 8, harvested): the transaction
+    /// detail's cell builders turned EVERY failure to encode a cell's lock as
+    /// an address into `address: null` with `.ok()`. `null` is the answer for
+    /// one case only, a lock that has no address form (`encode_lock_address`:
+    /// the encoder's typed length error); a lock that is no CKB script at all
+    /// (here a mirrored pool cell whose lock code hash is 31 bytes) is a
+    /// broken state of the mirror or the store, and was served as a cell with
+    /// a lock and no address. It is an error naming the cell and its lock
+    /// hash.
+    #[test]
+    fn a_tx_cell_whose_lock_is_no_ckb_script_is_an_error_naming_the_cell_not_a_null_address() {
+        let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
+            .unwrap();
+        let ordinary = pool_io_of_one_output((secp.clone(), 1, vec![0x11; 20])).unwrap();
+        assert_eq!(
+            ordinary.outputs[0].address,
+            Some(crate::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap()),
+        );
+
+        let broken_lock = (vec![0x41; 31], 1, vec![0x11; 20]);
+        let lock_hash =
+            crate::utils::address::compute_script_hash(&broken_lock.0, 1, &broken_lock.2);
+        let message = match pool_io_of_one_output(broken_lock) {
+            Ok(io) => panic!(
+                "a cell whose lock code hash is 31 bytes was served with address {:?}",
+                io.outputs[0].address
+            ),
+            Err((_, body)) => body.0.message,
+        };
+        for expected in [
+            format!("output 0 of tx 0x{}", hex::encode([0x7a; 32])),
+            "lock script cannot be encoded as an address".to_string(),
+            format!("lock_hash=0x{}", hex::encode(lock_hash)),
+        ] {
+            assert!(
+                message.contains(&expected),
+                "missing `{expected}` in: {message}"
+            );
+        }
+    }
 
     /// Regression: the `txSize` a response serves and the `feeRate` it serves
     /// must be reproducible from each other. They were not — `feeRate` used the
