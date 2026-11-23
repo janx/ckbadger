@@ -1085,6 +1085,32 @@ pub struct TokenTransferRecord {
     pub timestamp: i64,
 }
 
+impl TokenTransferRecord {
+    /// Decode a `token_transfers` value, the row at `key`: THE decode of
+    /// the row, which every reader of it uses. The bytes must be exactly one
+    /// record. The row holds a variable-length field (the compact amount),
+    /// so a value of another layout can decode as a wrong record with bytes
+    /// left over: a layout-10 row whose fixed `u128` amount is 16,778,497
+    /// (`01 05 00 01 00 …`) reads as amount 5, a burn, time 0, with 14 bytes
+    /// unread. Bytes left over are therefore refused, as a value that ends
+    /// early is, and the refusal names the row (the `activities` row's
+    /// decode, [`decode_stored_tx_actions`], is strict the same way).
+    pub fn decode_stored(key: &[u8], value: &[u8]) -> anyhow::Result<Self> {
+        bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .reject_trailing_bytes()
+            .deserialize::<Self>(value)
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "token_transfers row key=0x{} of {} bytes is not a stored TokenTransferRecord \
+                     ({e}): written by another layout, re-sync required",
+                    crate::bytes_to_hex(key),
+                    value.len()
+                )
+            })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CompositionTier {

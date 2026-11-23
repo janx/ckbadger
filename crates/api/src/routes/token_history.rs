@@ -47,8 +47,8 @@ fn decode_transfer_row(
         hex::encode(key)
     );
     let (block, sequence) = keys::decode_token_transfer_key(key)?;
-    let row: TokenTransferRecord = bincode::deserialize(value)
-        .with_context(|| format!("token transfer decode key=0x{}", hex::encode(key)))?;
+    // the row's one decode: exactly one record, its refusal names the key
+    let row = TokenTransferRecord::decode_stored(key, value)?;
     ensure!(
         block >= 0
             && sequence >= 0
@@ -1137,11 +1137,48 @@ mod batch_tests {
         assert_eq!(store.read_call_counts(), (0, 0));
     }
 
+    /// Round 6 (B): the API's reader of a `token_transfers` row refuses a
+    /// row that is not exactly one record (here: the row and one byte after
+    /// it, which the lenient decode read as the row), with words that name
+    /// the row. A route answers them as it answers any stored row it cannot
+    /// decode: 500 `internal_error` with the reader's words.
+    #[test]
+    fn token_feed_refuses_a_transfer_row_with_a_byte_left_over() {
+        let (_dir, store) = fixture();
+        let key = keys::encode_token_transfer_key(&TOKEN, 2, 0);
+        let mut value = store
+            .get_cf(store.cf_token_transfers(), &key)
+            .unwrap()
+            .unwrap();
+        value.push(0);
+        store
+            .put_cf(store.cf_token_transfers(), &key, &value)
+            .unwrap();
+        let error = match walk(&store, 100) {
+            Ok(rows) => panic!(
+                "the feed read the row and its byte left over: {} rows",
+                rows.len()
+            ),
+            Err(error) => error.to_string(),
+        };
+        // `walk` prints the route's error whole: its status, its kind and
+        // the reader's words
+        assert!(
+            error.contains("500")
+                && error.contains("internal_error")
+                && error.contains("token_transfers row")
+                && error.contains(&hex::encode(&key))
+                && error.contains("re-sync required"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn token_feed_validates_every_transfer_leg() {
         let (_dir, store) = fixture();
         let key = keys::encode_token_transfer_key(&TOKEN, 2, 0);
-        let mut row: TokenTransferRecord = bincode::deserialize(
+        let mut row = TokenTransferRecord::decode_stored(
+            &key,
             &store
                 .get_cf(store.cf_token_transfers(), &key)
                 .unwrap()

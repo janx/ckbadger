@@ -166,7 +166,12 @@ COMPACT (`ckbadger_common::token::compact`): one length byte `n` (0 to 32) and t
 big-endian bytes without a leading zero byte, strict on decode. A token delta of 100,000,000 takes
 5 bytes (a fixed `u128` took 16), an object or identity delta (a count of 1) takes 2,
 `u128::MAX` 17, the widest value 33. A `token_transfers` row holds its `amount` the same way.
-`kind` is `ItemKind::{Token, Object, Identity(IdentityStandard)}`: an identity delta keeps
+The field's strict decode does not make a row strict (with a variable-length field inside, a row
+of another layout can decode as a wrong value and leave bytes over), so each of the two rows is
+decoded as exactly one record, bytes left over refused, by its one decoder, which every reader of
+the row uses: `decode_stored_tx_actions` for an `activities` value and
+`TokenTransferRecord::decode_stored` for a `token_transfers` value (its refusal names the row's
+key). `kind` is `ItemKind::{Token, Object, Identity(IdentityStandard)}`: an identity delta keeps
 the standard the builder emitted it for, because `.cell`, `.bit` and short did:ckb ids are all 20
 bytes and the id alone cannot say which standard it belongs to. `ItemKind::tag()` is the one
 kind → participant-tag mapping. The value is bincode, so this is a layout change covered by a

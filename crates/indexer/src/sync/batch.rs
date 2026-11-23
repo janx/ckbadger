@@ -13794,8 +13794,8 @@ mod tests {
             rows.token_transfers
                 .iter()
                 .filter(|(key, _)| key.starts_with(type_hash))
-                .map(|(_, value)| {
-                    bincode::deserialize::<ckbadger_store::TokenTransferRecord>(value)
+                .map(|(key, value)| {
+                    ckbadger_store::TokenTransferRecord::decode_stored(key, value)
                         .unwrap()
                         .tx_hash
                 })

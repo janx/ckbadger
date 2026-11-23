@@ -693,7 +693,7 @@ impl CkbadgerStore {
                     continue;
                 }
                 let (block_num, tx_idx) = keys::decode_token_transfer_key(&key)?;
-                let record: TokenTransferRecord = bincode::deserialize(&value)?;
+                let record = TokenTransferRecord::decode_stored(&key, &value)?;
                 results.push((block_num, tx_idx, record));
                 if results.len() >= limit {
                     break;
@@ -766,7 +766,7 @@ impl CkbadgerStore {
             }
 
             let (block_num, tx_idx) = keys::decode_token_transfer_key(&key)?;
-            let record: TokenTransferRecord = bincode::deserialize(&value)?;
+            let record = TokenTransferRecord::decode_stored(&key, &value)?;
 
             if let Some(ref prev_tx_hash) = current_tx_hash {
                 if record.tx_hash != *prev_tx_hash {
@@ -2198,6 +2198,157 @@ mod tests {
             .unwrap();
         assert_eq!(page2.len(), 1);
         assert_eq!(page2[0].2.tx_hash, tx_3.to_vec()); // block 100
+    }
+
+    /// Three `token_transfers` values that are not exactly one record, each
+    /// with what the lenient decode made of it (`bincode::deserialize` lets
+    /// bytes be left over):
+    ///
+    /// 1. a layout-10 row, its amount a fixed `u128` of 16,778,497 (little
+    ///    endian `01 05 00 01 00 …`): the compact reader took `01` for a
+    ///    length and `05` for the value, the next two bytes for the flags
+    ///    and eight zero bytes for the time, and read amount 5, a burn, time
+    ///    0, with 14 bytes left over and no error;
+    /// 2. a row of this layout with one byte after it: read as the row;
+    /// 3. a row cut inside its compact value (the length byte says four
+    ///    bytes, two follow): refused, by words that did not say which row.
+    fn transfer_rows_that_are_not_one_record() -> Vec<(&'static str, Vec<u8>)> {
+        let record = make_transfer_record(
+            &[0x01; 32],
+            100,
+            None,
+            &[0x0A; 32],
+            100_000_000,
+            true,
+            false,
+        );
+        let good = bincode::serialize(&record).unwrap();
+        // tx hash (8-byte length, 32 bytes), block, no sender (1 byte),
+        // receiver (8-byte length, 32 bytes): the amount starts at byte 89
+        let amount_at = 8 + 32 + 8 + 1 + 8 + 32;
+        assert_eq!(
+            &good[amount_at..amount_at + 5],
+            &[4, 0x05, 0xf5, 0xe1, 0x00]
+        );
+        let layout_10 = [
+            &good[..amount_at],
+            &16_778_497u128.to_le_bytes()[..],
+            &[1u8, 0u8][..],
+            &1_700_000_000_000i64.to_le_bytes()[..],
+        ]
+        .concat();
+        vec![
+            (
+                "a layout-10 row (a fixed u128 amount of 16,778,497)",
+                layout_10,
+            ),
+            (
+                "a row with one byte left over",
+                [good.clone(), vec![0u8]].concat(),
+            ),
+            (
+                "a row cut inside its compact value",
+                good[..amount_at + 3].to_vec(),
+            ),
+        ]
+    }
+
+    /// Round 6 (B): the row's one decode, directly. A record's own bytes
+    /// decode to the record; each of the three values that are not exactly
+    /// one record is refused, and the refusal says the column family, the
+    /// key, the value's size, the decoder's reason, and that a re-sync is
+    /// required.
+    #[test]
+    fn the_token_transfers_decode_takes_exactly_one_record_and_names_the_row() {
+        let key = keys::encode_token_transfer_key(&[0xA7u8; 32], 100, 0);
+        let record = make_transfer_record(
+            &[0x01; 32],
+            100,
+            None,
+            &[0x0A; 32],
+            100_000_000,
+            true,
+            false,
+        );
+        let good = bincode::serialize(&record).unwrap();
+        let decoded = TokenTransferRecord::decode_stored(&key, &good).unwrap();
+        assert_eq!(format!("{decoded:?}"), format!("{record:?}"));
+
+        let refused: Vec<(&str, usize, bool)> = transfer_rows_that_are_not_one_record()
+            .into_iter()
+            .map(|(name, value)| {
+                let words = TokenTransferRecord::decode_stored(&key, &value)
+                    .map(|record| format!("{record:?}"))
+                    .expect_err(name)
+                    .to_string();
+                let named = words.starts_with(&format!(
+                    "token_transfers row key=0x{} of {} bytes is not a stored TokenTransferRecord (",
+                    bytes_to_hex(&key),
+                    value.len()
+                )) && words.ends_with("): written by another layout, re-sync required");
+                assert!(named, "{name}: {words}");
+                (name, value.len(), named)
+            })
+            .collect();
+        assert_eq!(
+            refused,
+            vec![
+                (
+                    "a layout-10 row (a fixed u128 amount of 16,778,497)",
+                    115,
+                    true
+                ),
+                ("a row with one byte left over", 105, true),
+                ("a row cut inside its compact value", 92, true),
+            ]
+        );
+    }
+
+    /// Round 6 (B): both readers of the store refuse a `token_transfers` row
+    /// that is not exactly one record, and the refusal names the row: the
+    /// column family, the key, and that a re-sync is required.
+    #[test]
+    fn a_token_transfers_row_that_is_not_exactly_one_record_is_refused_by_both_readers() {
+        let type_hash = [0xA7u8; 32];
+        let key = keys::encode_token_transfer_key(&type_hash, 100, 0);
+        let mut failures = Vec::new();
+        for (name, value) in transfer_rows_that_are_not_one_record() {
+            let (_dir, store) = test_store();
+            store
+                .put_cf(store.cf_token_transfers(), &key, &value)
+                .unwrap();
+            let read = [
+                (
+                    "list_token_transfers",
+                    store
+                        .list_token_transfers(&type_hash, 10, None)
+                        .map(|rows| format!("{rows:?}")),
+                ),
+                (
+                    "list_token_activities",
+                    store
+                        .list_token_activities(&type_hash, 10, None)
+                        .map(|rows| format!("{rows:?}")),
+                ),
+            ];
+            for (reader, result) in read {
+                match result {
+                    Ok(rows) => failures.push(format!("{name}: {reader} read it as {rows}")),
+                    Err(error) => {
+                        let words = format!("{error:#}");
+                        if !(words.contains("token_transfers row")
+                            && words.contains(&bytes_to_hex(&key))
+                            && words.contains("re-sync required"))
+                        {
+                            failures.push(format!(
+                                "{name}: {reader} refused it without naming the row: {words}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 
     #[test]

@@ -130,8 +130,13 @@ impl<'de> serde::Deserialize<'de> for TokenBalance {
 /// for bincode's fixed-width form, where a tuple has no length prefix and a
 /// `u8` is one byte.
 ///
-/// Decoding is strict: a length above 32, or a leading zero byte (a value
-/// has ONE encoding), is an error.
+/// Decoding the field is strict: a length above 32, or a leading zero byte
+/// (a value has ONE encoding), is an error. That alone does not make a ROW
+/// strict: with a variable-length field inside, the bytes of another layout
+/// can decode as a wrong value and leave bytes over. Each row that holds
+/// this form is therefore decoded as exactly one record, bytes left over
+/// refused (the store's `decode_stored_tx_actions` and
+/// `TokenTransferRecord::decode_stored`).
 pub mod compact {
     use super::TokenBalance;
     use serde::de::{Error as _, SeqAccess, Visitor};
