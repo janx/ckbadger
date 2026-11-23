@@ -1061,13 +1061,25 @@ fn claims_of<'a>(
 /// `token_metadata.rs`), the one definition (IV-26).
 ///
 /// `info` must already carry whatever the store holds for this token: whether
-/// a co-occurrence is taken is decided against it.
+/// a co-occurrence is taken is decided against it, and the report compares
+/// with it.
 ///
-/// Whichever side wins, a *disagreement* is reported and persisted (the
-/// stored source plus `chain_metadata`, which the API serves as `conflict`).
-/// This is the only moment in the process where both values exist: label
-/// import runs before the first block is indexed, so the conflict check it
-/// performs can only compare a label against the label it wrote itself.
+/// What is reported (a warning, for the batch's final row): the binding
+/// states a name, a symbol or decimals other than `info` holds
+/// (`stored -> binding`). A stored row holds the values of one binding of
+/// the token and no label, so this is a later binding against the one the
+/// row holds. It fires on the live path, when the token's row is stored
+/// already and the batch's binding that counts states other values: an
+/// extension binding (the row then takes it, whole) or a co-occurrence (the
+/// row keeps what it holds; the co-occurrence's values are kept nowhere).
+/// It does not fire for a row the batch itself creates (a fresh row states
+/// nothing), nor in the bulk sync, which merges a token's one binding into a
+/// fresh row: so whether two bindings of a token are reported apart depends
+/// on where the live batches are cut, as no stored row does. Nothing of a
+/// disagreement is stored. A curated label against the chain is another
+/// comparison, made where the label is: label import's log line
+/// (`label_import::label_override_conflicts`) and the API's `conflict` on
+/// the row it joins the label to.
 pub(crate) fn apply_onchain_token_info(
     type_hash: &[u8],
     info: &mut TokenInfo,
@@ -1081,14 +1093,17 @@ pub(crate) fn apply_onchain_token_info(
             token_type_hash = %hex::encode(type_hash),
             binding = ?bound.binding,
             %divergence,
-            authority = match bound.binding {
-                crate::sync::token_helpers::OnchainInfoBinding::XudtExtension => "chain",
-                crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence => "stored",
+            row = match bound.binding {
+                crate::sync::token_helpers::OnchainInfoBinding::XudtExtension => {
+                    "takes the binding, whole"
+                }
+                crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence => {
+                    "keeps what it holds"
+                }
             },
-            "stored token metadata disagrees with the token's own on-chain Unique Cell \
-             (shown as `stored -> chain`); if the stored value came from a bundled label, \
-             the label contradicts the chain and the correction belongs upstream in \
-             token-labels"
+            "a binding of the token states other values than its stored row, which holds an \
+             earlier binding's (shown as `stored -> binding`): an extension binding takes the \
+             row's place, a co-occurrence leaves the row as it is"
         );
     }
 }
