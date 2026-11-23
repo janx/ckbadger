@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { formatBlockNumber } from '@/lib/format-block';
+import { blockHeight, formatBlockNumber } from '@/lib/format-block';
 
 describe('formatBlockNumber', () => {
   it('writes every block height as #N with en-US thousands separators', () => {
@@ -17,6 +17,28 @@ describe('formatBlockNumber', () => {
     expect(() => formatBlockNumber(Number.MAX_SAFE_INTEGER + 1)).toThrow('Invalid block number');
     expect(() => formatBlockNumber('0x10')).toThrow('Invalid block number "0x10"');
     expect(() => formatBlockNumber(BigInt(-3))).toThrow('Invalid block number -3');
+  });
+});
+
+// Lane "chart ticks and locale", fault 1 (2026-11-23): what needs a block's number (its link)
+// takes the height itself, never the grouped name with its commas taken out.
+describe('blockHeight', () => {
+  it('reads a height as the integer it is, from a number, a BigInt or the API’s digits', () => {
+    expect(blockHeight(0)).toBe(BigInt(0));
+    expect(blockHeight(17684111)).toBe(BigInt(17684111));
+    expect(blockHeight(BigInt('20311586'))).toBe(BigInt(20311586));
+    expect(blockHeight('11132140')).toBe(BigInt(11132140));
+    // a u64 height keeps every digit
+    expect(blockHeight('18446744073709551615').toString()).toBe('18446744073709551615');
+  });
+
+  it('refuses what formatBlockNumber refuses, in its words', () => {
+    expect(() => blockHeight(-1)).toThrow('Invalid block number -1');
+    expect(() => blockHeight(1.5)).toThrow('Invalid block number 1.5');
+    expect(() => blockHeight(Number.MAX_SAFE_INTEGER + 1)).toThrow('Invalid block number');
+    expect(() => blockHeight('0x10')).toThrow('Invalid block number "0x10"');
+    expect(() => blockHeight('20,894,845')).toThrow('Invalid block number "20,894,845"');
+    expect(() => blockHeight(BigInt(-3))).toThrow('Invalid block number -3');
   });
 });
 

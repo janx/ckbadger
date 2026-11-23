@@ -1,15 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   exactUnsignedInteger,
   formatCompactInteger,
   formatScaledInteger,
   cutScaledInteger,
+  decimalByPower,
   formatDecimal,
   exactDecimalRatio,
   exactSignedDecimalRatio,
   formatCompactRatio,
   formatExactDecimal,
 } from '@/lib/exact-integer';
+import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 
 describe('exact integer display', () => {
   // Re-pinned for the coordinator's ruling of 2026-11-19 (a shortened figure is cut, never
@@ -103,5 +105,79 @@ describe('an exact ratio cut, never rounded', () => {
     expect(() => cutScaledInteger(BigInt(-1), BigInt(1), 2)).toThrow('invalid exact integer');
     expect(() => cutScaledInteger(BigInt(1), BigInt(0), 2)).toThrow('invalid exact integer');
     expect(() => cutScaledInteger(BigInt(1), BigInt(1), -1)).toThrow('invalid exact integer');
+  });
+});
+
+// Lane "chart ticks and locale", fault 1 (2026-11-23): a chart's number is made from the value
+// itself, the API's integer and the unit's decimals, never read back out of a figure written for a
+// reader. The token page's Supply chart took `formatTokenBalance(…).replace(/,/g, '')`: the
+// figure, grouped by the browser's locale, with its commas taken out, so a browser that groups
+// with "." or a space handed the chart "1.234.567" and the chart refused it.
+describe('the exact decimal a chart takes', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const U128_MAX_TIMES_3 = '1020847100762815390390123822295304634365';
+
+  it('writes an integer of base units over 10^decimals, ungrouped, its trailing zeros dropped', () => {
+    // 0 decimals: the integer itself, no group, no point
+    expect(decimalByPower('1234567', 0, 'supply')).toBe('1234567');
+    expect(decimalByPower('10000000000000000000000', 0, 'supply')).toBe('10000000000000000000000');
+    // 8 decimals
+    expect(decimalByPower('123456789012345678', 8, 'supply')).toBe('1234567890.12345678');
+    expect(decimalByPower('150000000', 8, 'supply')).toBe('1.5');
+    expect(decimalByPower('100000000', 8, 'supply')).toBe('1');
+    // 23 decimals: 10^23 is no double (lib/format-asset.ts), the divisor is a BigInt
+    expect(decimalByPower(`1${'0'.repeat(23)}`, 23, 'supply')).toBe('1');
+    expect(decimalByPower('123456789012345678901234567', 23, 'supply')).toBe(
+      '1234.56789012345678901234567'
+    );
+    // an amount shorter than its decimals
+    expect(decimalByPower('26', 8, 'supply')).toBe('0.00000026');
+    expect(decimalByPower('1', 23, 'supply')).toBe(`0.${'0'.repeat(22)}1`);
+    expect(decimalByPower('1', 255, 'supply')).toBe(`0.${'0'.repeat(254)}1`);
+    // zero
+    expect(decimalByPower('0', 0, 'supply')).toBe('0');
+    expect(decimalByPower('0', 8, 'supply')).toBe('0');
+    // 3 × u128::MAX at 8 decimals, and at none
+    expect(decimalByPower(U128_MAX_TIMES_3, 8, 'supply')).toBe(
+      '10208471007628153903901238222953.04634365'
+    );
+    expect(decimalByPower(U128_MAX_TIMES_3, 0, 'supply')).toBe(U128_MAX_TIMES_3);
+  });
+
+  it('is the value, digit for digit: what the chart reads back is the integer over 10^decimals', () => {
+    for (const [value, decimals] of [
+      ['1234567', 0],
+      ['123456789012345678', 8],
+      ['26', 8],
+      ['0', 8],
+      ['123456789012345678901234567', 23],
+      [U128_MAX_TIMES_3, 8],
+      [U128_MAX_TIMES_3, 0],
+    ] as const) {
+      const [numerator, denominator] = exactDecimalRatio(
+        decimalByPower(value, decimals, 'supply'),
+        'chart'
+      );
+      expect(numerator * BigInt(10) ** BigInt(decimals)).toBe(BigInt(value) * denominator);
+    }
+  });
+
+  it('is the same text whatever the browser’s locale', () => {
+    germanDefaultLocale();
+    expect(decimalByPower('1234567', 0, 'supply')).toBe('1234567');
+    expect(decimalByPower('123456789012345678', 8, 'supply')).toBe('1234567890.12345678');
+    expect(decimalByPower(U128_MAX_TIMES_3, 8, 'supply')).toBe(
+      '10208471007628153903901238222953.04634365'
+    );
+  });
+
+  it('refuses what is not an integer of base units, and a unit that has no such decimals', () => {
+    for (const value of ['', '-1', '1.5', '1,234', '1.234.567', '1 234', '0x10', '1e3'])
+      expect(() => decimalByPower(value, 8, '2024-01-01 supply')).toThrow('2024-01-01 supply');
+    for (const decimals of [-1, 1.5, Number.NaN])
+      expect(() => decimalByPower('1', decimals, '2024-01-01 supply')).toThrow('2024-01-01 supply');
   });
 });
