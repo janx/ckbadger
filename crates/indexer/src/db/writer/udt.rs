@@ -3858,8 +3858,15 @@ mod tests {
 
     #[test]
     fn test_apply_onchain_token_info_extension_binding_still_overwrites() {
-        // The cryptographic extension binding keeps its long-standing
-        // always-write semantics (label import re-overwrites at startup).
+        // An extension binding takes the place of whatever the row holds,
+        // whole.
+        //
+        // (Round 2, T3: `token_with_metadata()` is a row whose fields a
+        // LABEL wrote and that holds no binding. That is not a stored row's
+        // state: a stored row is the chain's, and a label is joined when it
+        // is read. This test and the others that hand the merge such a row,
+        // here and in `label_import.rs`, hold the merge and its report on
+        // that hand-made state.)
         let type_hash = vec![0xAC; 32];
         let map = onchain_map(
             &type_hash,
@@ -3875,11 +3882,13 @@ mod tests {
 
     #[test]
     fn test_cooccurrence_binding_reports_metadata_it_is_forbidden_to_write() {
-        // The regression: a curated label that contradicts the token's own
-        // Unique Cell keeps winning here forever (label import runs before the
-        // first block is indexed, so the row is never empty by the time the
-        // chain value shows up). Silently dropping the chain value is what made
-        // the wrong RGB++ symbol survive until a human noticed it in the UI.
+        // A co-occurrence that states other values than the row holds
+        // writes nothing (the row keeps its binding) and is reported: a
+        // disagreement dropped in silence is seen by nobody. (The test began
+        // as the regression of a row a curated label had written, which won
+        // over the token's own Unique Cell unseen: how the wrong RGB++
+        // symbol survived until a human noticed it in the UI. No row holds a
+        // label any more.)
         //
         // (Re-pinned in lane "token metadata one rule", sentence 1: the row
         // was one a label had written, with no binding, and the test pinned

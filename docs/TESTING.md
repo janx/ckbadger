@@ -750,7 +750,13 @@ calendar, with **zero tolerance** —
   in the token's first block, a binding in a batch with no token amount
   and no claim, several bindings of one token, a Unique Cell one token's
   extension names beside another token's mint, and a rollback of the block
-  that changed the binding; `/tokens/{hash}` over a live-written store
+  that changed the binding, a Unique Cell a witness-mode extension names, and
+  two tokens whose extensions name one Unique Cell; the hand-over (the bulk
+  sync ends before a co-occurrence the live path then meets: the row of a
+  bulk sync of the whole chain) and rollbacks of a block that holds a binding
+  alone and of a token's first block after an earlier binding
+  (`tests/rollback_property.rs`); `/tokens/{hash}` over a store whose block 1
+  the bulk sync wrote and whose block 2 the live path wrote
   (`crates/api/tests/api_address_holdings.rs`); and the unit tests of the
   fold (`ckbadger-store`'s `token_metadata`) and of the collectors
   (`sync/token_helpers.rs`, the bulk token owner). The

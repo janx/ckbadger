@@ -995,14 +995,18 @@ pub struct TokenInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub transfers_count: i64,
-    /// Which source wrote the stored `name` / `symbol` / `decimals` (IV-26).
-    /// `None` exactly when all three are `None`. Written only by
-    /// [`TokenInfo::apply_label`] and [`TokenInfo::merge_chain_metadata`]
-    /// (`token_metadata.rs`), the one rule both sync modes and label import use.
+    /// Which source wrote the `name` / `symbol` / `decimals` (IV-26). `None`
+    /// exactly when all three are `None`. Written only by
+    /// [`TokenInfo::merge_chain_metadata`], the one rule of both sync modes
+    /// (a stored row: `Chain`), and [`TokenInfo::apply_label`], when a label
+    /// is joined to the row as it is read (`Label`; no stored row holds
+    /// one), both in `token_metadata.rs`.
     pub metadata_source: Option<TokenMetadataSource>,
-    /// The token's own bound Unique Cell values, kept even when the stored
-    /// fields kept the label (the RGB++_Jump case: label "RGB++_Jump", chain
-    /// symbol "RGB++"). `None` until a Unique Cell is bound to the token.
+    /// The values of the token's one binding (the Unique Cell bound to it).
+    /// In a stored row they are the row's `name` / `symbol` / `decimals`
+    /// too; on a row a label is joined to they stay beside the label's
+    /// fields (the RGB++_Jump case: label "RGB++_Jump", chain symbol
+    /// "RGB++"). `None` until a binding of the token counts.
     pub chain_metadata: Option<ChainTokenMetadata>,
 }
 

@@ -43,8 +43,11 @@ impl TokenInfo {
     ///
     /// A token's on-chain metadata is the values of ONE binding, whole: the
     /// last extension binding in chain order, and where there is none the
-    /// first co-occurrence (of the bindings that count: the caller hands in
-    /// only those, `token_helpers`). So:
+    /// first co-occurrence (of the bindings that count, which is each
+    /// caller's to hand in: the live writer the one
+    /// `OnchainTokenInfoTimeline::winner_through` picks, the bulk token
+    /// owner its one binding where it is from the token's first block on,
+    /// `TokenOwner::emit_snapshot_rows`). So:
     ///
     /// * `XudtExtension`: the xUDT's own args name the Unique Cell. The
     ///   binding takes the place of whatever the row held: `name`, `symbol`
@@ -228,9 +231,12 @@ mod tests {
     /// has no binding, so that order is no row a store holds. The label is
     /// joined after the binding, as the API joins it; every assertion on
     /// the joined row stands, and the divergence the merge returned is read
-    /// from the joined row.)
+    /// from the joined row. Round 2, T2: named
+    /// `cooccurrence_keeps_the_label_and_records_the_chain_values` until
+    /// then, the name of the old test: the co-occurrence meets no label
+    /// here.)
     #[test]
-    fn cooccurrence_keeps_the_label_and_records_the_chain_values() {
+    fn a_label_joined_after_a_cooccurrence_gives_the_fields_and_keeps_the_chain_values() {
         let mut row = unnamed_row();
         let observed = chain(
             Some("RGB++"),
