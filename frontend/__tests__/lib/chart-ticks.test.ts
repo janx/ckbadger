@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MINUS,
   clipToCap,
@@ -283,5 +283,257 @@ describe('tickGutter', () => {
     expect(tickGutter(['0 transactions', '5k transactions', '10k transactions'])).toBe(123.2);
     expect(tickGutter(['0', '500', '1k'])).toBe(48);
     expect(tickGutter([])).toBe(48);
+  });
+});
+
+// Lane "chart ticks and locale", fault 2 (2026-11-23; the lead's ruling: a tick is on its step's
+// grid at every magnitude). The scale built a tick as `anchor + i * step` in doubles and snapped
+// it to the grid only below the units place, and its step was the product `m * 10 ** k`. Both
+// keep a double's error where the grid has no digit: 3 × 2e30 is 6.000000000000001e30, and
+// 5 × 10 ** 76 is 5.0000000000000006e76. A tick's label is its value, so the axis of a supply of
+// 2 × u128::MAX wrote "6000000000000001000000B".
+describe('a tick is on its step’s grid at every magnitude', () => {
+  /** Doubles as they are written, shortest digits and power of ten: "6e+30". */
+  const written = (values: readonly number[]) => values.map((v) => v.toExponential());
+
+  // [what, min, max, anchor, the step, the ticks as written]
+  it.each<[string, number, number, number, number, string[]]>([
+    [
+      'a supply of 1e22 (0 decimals, inside u128), from zero',
+      0,
+      1e22,
+      0,
+      5e21,
+      ['0e+0', '5e+21', '1e+22'],
+    ],
+    ['a supply that doubled to 1e22', 5e21, 1e22, 0, 2e21, ['4e+21', '6e+21', '8e+21', '1e+22']],
+    [
+      'u128::MAX to 2 × u128::MAX at 8 decimals (3 × 2e30 was 6.000000000000001e30)',
+      3.4028236692093846e30,
+      6.805647338418769e30,
+      0,
+      2e30,
+      ['2e+30', '4e+30', '6e+30', '8e+30'],
+    ],
+    [
+      '2 × u128::MAX at 8 decimals (6.8e30), from zero',
+      0,
+      6.805647338418769e30,
+      0,
+      2.5e30,
+      ['0e+0', '2.5e+30', '5e+30', '7.5e+30'],
+    ],
+    [
+      '3 × u128::MAX at 0 decimals (1.02e39), from zero',
+      0,
+      1.0208471007628154e39,
+      0,
+      5e38,
+      ['0e+0', '5e+38', '1e+39', '1.5e+39'],
+    ],
+    [
+      'u128::MAX to 3 × u128::MAX at 0 decimals (5 × 2.5e38 was 1.2499999999999999e39)',
+      3.4028236692093846e38,
+      1.0208471007628154e39,
+      0,
+      2.5e38,
+      ['2.5e+38', '5e+38', '7.5e+38', '1e+39', '1.25e+39'],
+    ],
+    [
+      'the widest sum, 78 digits (2^256, 1.16e77), from zero (its step was 5.0000000000000006e76)',
+      0,
+      1.157920892373162e77,
+      0,
+      5e76,
+      ['0e+0', '5e+76', '1e+77', '1.5e+77'],
+    ],
+    ['1.1e77, from zero', 0, 1.1e77, 0, 5e76, ['0e+0', '5e+76', '1e+77', '1.5e+77']],
+    ['a negative axis', -6.8e30, 3.4e30, 0, 5e30, ['-1e+31', '-5e+30', '0e+0', '5e+30']],
+    [
+      'an anchored axis at a large magnitude (it was 4.999999999999999e29 … 8.500000000000001e30)',
+      1e30,
+      6.8e30,
+      2.5e30,
+      2e30,
+      ['5e+29', '2.5e+30', '4.5e+30', '6.5e+30', '8.5e+30'],
+    ],
+    [
+      'a narrow range at a large magnitude',
+      1e22,
+      1.0000000003e22,
+      0,
+      1e12,
+      ['1e+22', '1.0000000001e+22', '1.0000000002e+22', '1.0000000003e+22'],
+    ],
+  ])('%s', (_what, min, max, anchor, step, ticks) => {
+    const scale = niceTicks(min, max, 4, anchor);
+    expect(scale.step).toBe(step);
+    expect(written(scale.values)).toEqual(ticks);
+  });
+
+  it.each([13, 22, 23, 24, 30, 57, 76, 77, 100, 210, 300])(
+    'writes the ticks of 10^%i with the digits of their grid and no other',
+    (power) => {
+      const at = (mantissa: number) => Number(`${mantissa}e${power}`);
+      const ones = niceTicks(0, at(3));
+      expect(ones.step).toBe(at(1));
+      expect(ones.values).toEqual([0, at(1), at(2), at(3)]);
+      const quarters = niceTicks(0, at(6.8));
+      expect(quarters.step).toBe(at(2.5));
+      expect(quarters.values).toEqual([0, at(2.5), at(5), at(7.5)]);
+      expect(niceTicks(-at(1), at(1), 3).values).toEqual([-at(1), 0, at(1)]);
+    }
+  );
+
+  it('makes a round step and a round cap the double of its decimal, at every power of ten', () => {
+    // the product m * 10 ** k is not that double for 494 of these 2,528 steps
+    const steps: string[] = [];
+    const caps: string[] = [];
+    for (let power = -300; power <= 300; power++) {
+      for (const mantissa of [1, 2, 2.5, 5]) {
+        const round = Number(`${mantissa}e${power}`);
+        if (niceStep(round) !== round) steps.push(`${mantissa}e${power} → ${niceStep(round)}`);
+      }
+      for (const mantissa of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8]) {
+        const round = Number(`${mantissa}e${power}`);
+        if (niceCeil(round) !== round) caps.push(`${mantissa}e${power} → ${niceCeil(round)}`);
+      }
+    }
+    expect(steps).toEqual([]);
+    expect(caps).toEqual([]);
+    // the ones a page can meet today
+    expect(niceStep(0.000009)).toBe(0.00001);
+    expect(niceStep(0.000004)).toBe(0.000005);
+    expect(niceStep(0.0000024)).toBe(0.0000025);
+    expect(niceCeil(0.12)).toBe(0.15);
+    expect(niceCeil(0.28)).toBe(0.3);
+    expect(niceCeil(0.55)).toBe(0.6);
+  });
+
+  // The step 0.00001 was the product 10 * 10 ** -6, 0.000009999999999999999: a number that needs
+  // six decimals, so its axis wrote "0.000010". The step is 0.00001 and needs five.
+  it('writes a step of 0.00001 with the five decimals it needs', () => {
+    const scale = niceTicks(0, 0.000027);
+    expect(scale.step).toBe(0.00001);
+    expect(scale.values).toEqual([0, 0.00001, 0.00002, 0.00003]);
+    expect(scale.values.map((v) => formatTick(v, scale.step))).toEqual([
+      '0',
+      '0.00001',
+      '0.00002',
+      '0.00003',
+    ]);
+  });
+
+  it('places an anchored axis exactly, however far its anchor is from the data', () => {
+    // (0.001 − 5800) ÷ 0.00005 in doubles is off by more than the scale's tolerance, and the axis
+    // had a tick above its data: 0.00105
+    expect(niceTicks(0.0008, 0.001, 5, 5800).values).toEqual([
+      0.0008, 0.00085, 0.0009, 0.00095, 0.001,
+    ]);
+    // the anchored axes a page draws are unchanged (the uncle rate's target)
+    expect(niceTicks(2.42, 2.84, 4, 2.5).values).toEqual([2.3, 2.5, 2.7, 2.9]);
+  });
+
+  it('keeps an anchor that is no short decimal as a tick, its ticks apart', () => {
+    // a target of 1 in 30 is 3.3333333333333335 %: no round grid, and no refusal
+    const anchor = (1 / 30) * 100;
+    const { values } = niceTicks(2, 4.5, 4, anchor);
+    expect(values).toContain(anchor);
+    expect(values).toHaveLength(5);
+    for (let i = 1; i < values.length; i++) expect(values[i]).toBeGreaterThan(values[i - 1]);
+  });
+});
+
+// The same lane: a range of one or two of a double's last places. The scale counted its ticks in
+// a double, `for (let i = first; i <= last; i++)`, and from 2^53 `i++` adds nothing: for a supply
+// of 1e24 raw units that moved by 134,217,728 (one place), first was 20,000,000,000,000,000 and
+// the loop never ended (the page hung, then ran out of memory). And where the loop did end, a
+// grid finer than a double holds gave ticks off the grid, or two on one double.
+describe('a range of a double’s last places', () => {
+  /** The double `places` places above `x`. */
+  const above = (x: number, places = 1) => {
+    const bits = new DataView(new ArrayBuffer(8));
+    bits.setFloat64(0, x);
+    bits.setBigUint64(0, bits.getBigUint64(0) + BigInt(places));
+    return bits.getFloat64(0);
+  };
+  /** A double as the decimal it is written as: its digits × 10^exponent. */
+  const decimal = (value: number): [bigint, number] => {
+    const [mantissa, exponent = '0'] = value.toString().split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    return [BigInt(whole + fraction), Number(exponent) - fraction.length];
+  };
+  /** Whether `value` is, digit for digit, a whole multiple of `step`. */
+  const onGrid = (value: number, step: number) => {
+    const [v, ve] = decimal(value);
+    const [s, se] = decimal(step);
+    const place = Math.min(ve, se);
+    const ten = BigInt(10);
+    return (v * ten ** BigInt(ve - place)) % (s * ten ** BigInt(se - place)) === BigInt(0);
+  };
+  /**
+   * Runs a scale that must end. The old loop read a number's digits once a tick
+   * (`value.toString()`): a hundred thousand such reads fail the test, where the loop would hang
+   * the run.
+   */
+  const ending = <T>(run: () => T): T => {
+    const read = Number.prototype.toString;
+    let reads = 0;
+    const spy = vi.spyOn(Number.prototype, 'toString').mockImplementation(function (
+      this: number,
+      radix?: number
+    ) {
+      if (++reads > 100_000) throw new Error('the scale did not end: 100,000 ticks and counting');
+      return read.call(this, radix);
+    });
+    try {
+      return run();
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it('ends, with the ticks a double holds, where the supply moved by one place', () => {
+    // 1e24 raw units and the next double, 134,217,728 above
+    expect(ending(() => niceTicks(1e24, above(1e24)))).toEqual({
+      step: 1e8,
+      values: [1e24, 1.0000000000000001e24],
+    });
+    expect(ending(() => niceTicks(1e22, above(1e22, 2)))).toEqual({
+      step: 2e6,
+      values: [1e22, 1.0000000000000002e22, 1.0000000000000004e22],
+    });
+    // the first integers a double cannot all hold: 2^53 and the next
+    expect(ending(() => niceTicks(9007199254740992, 9007199254740994))).toEqual({
+      step: 2,
+      values: [9007199254740992, 9007199254740994],
+    });
+    expect(ending(() => niceTicks(0.1, above(0.1)))).toEqual({
+      step: 2e-17,
+      values: [0.1, 0.10000000000000002],
+    });
+  });
+
+  it.each([1e22, 1e24, 6.8e30, 3.4e38, 1e77, 9007199254740992, 123456.789, 1, 0.1, 3e-9])(
+    'covers a range of 1 to 100,000 places at %s with ticks on the grid, apart and in order',
+    (base) => {
+      for (const places of [1, 2, 3, 5, 10, 100, 1000, 100_000]) {
+        const [min, max] = [base, above(base, places)];
+        const { values, step } = ending(() => niceTicks(min, max));
+        const where = `${min} to ${max}: step ${step}, ticks ${values.join(', ')}`;
+        expect(values.length, where).toBeGreaterThanOrEqual(2);
+        expect(values.length, where).toBeLessThanOrEqual(6);
+        expect(values[0], where).toBeLessThanOrEqual(min);
+        expect(values[values.length - 1], where).toBeGreaterThanOrEqual(max);
+        values.forEach((value, i) => {
+          if (i > 0) expect(value, where).toBeGreaterThan(values[i - 1]);
+          expect(onGrid(value, step), `${value} is a multiple of ${step} (${where})`).toBe(true);
+        });
+      }
+    }
+  );
+
+  it('still refuses a range no double can tick', () => {
+    expect(() => niceTicks(0, Number.MAX_VALUE)).toThrow(/finite/);
   });
 });
