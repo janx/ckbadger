@@ -641,8 +641,10 @@ namespace includes:
   live path wrote was merged field by field by where its batches were cut and missed a binding
   made in a batch with no token amount and no claim; one the bulk sync wrote took a binding made
   before its token's first block; on both paths a token minted beside another token's named
-  Unique Cell took that cell's name): no row format changes. Layout 12's re-sync set carries one
-  more change with no number of its own (lane "rvom harvest, re-sync set", K1): the live path
+  Unique Cell took that cell's name, and one minted beside a named and an unnamed Unique Cell
+  had no metadata where it now has the unnamed cell's): no row format changes. Layout 12's
+  re-sync set carries one more change with no number of its own (lane "rvom harvest, re-sync
+  set", K1): the live path
   counts the hourly transfer of a Spore, an m-NFT token or a `.bit` account moved by one
   transaction, as the bulk sync does (stated under `stats_spore` and `stats_mnft` below); a
   layout-11 build's live path counted none, so a layout-11 store holds the hourly transfer rows
@@ -802,10 +804,12 @@ inline as Class C sealed aggregates:
      (`token_helpers::creates_a_unique_cell`), as it is for a batch that moves a token cell with
      an amount or holds a max-supply claim: a binding made in a batch with nothing else of a token
      reaches the token's stored row. The bulk sync reads every transaction.
-  4. **A named Unique Cell is its token's.** In one transaction, a Unique Cell output that an xUDT
-     output's extension names (the cell `bound_unique_cell` gives that extension) is that token's
-     and names no other. The co-occurrence inference (`token_helpers::issuance_cooccurrence`, the
-     one function of both paths) reads only the transaction's Unique Cell outputs that no
+  4. **A named Unique Cell is not read by the inference.** In one transaction, a Unique Cell
+     output that an xUDT output's extension names (the cell `bound_unique_cell` gives that
+     extension) is bound to that token by its extension, as it is to every token whose extension
+     names it (two tokens whose extensions name one cell are both bound to it); what it is shut
+     out of is the co-occurrence inference (`token_helpers::issuance_cooccurrence`, the one
+     function of both paths), which reads only the transaction's Unique Cell outputs that no
      extension of the transaction names: at least one of them parses as token info, the parseable
      ones agree on one info, and the transaction mints exactly one xUDT type (an xUDT output with
      an amount whose type is on no input). A token that is only among a transaction's INPUTS
@@ -824,9 +828,11 @@ inline as Class C sealed aggregates:
   `udt::apply_onchain_token_info`, on the same bytes on both paths whatever labels exist. (Layout
   11 and earlier: the live path merged field by field, batch by batch, had no place for a binding
   made before the token's row and did not look at a batch with no token amount and no claim; the
-  bulk sync kept a binding made before the token's first block; and on both paths a token minted
-  beside another token's named Unique Cell took that cell's name as a co-occurrence.) The API
-  joins the token's curated label when it reads the token
+  bulk sync kept a binding made before the token's first block; on both paths a token minted
+  beside another token's named Unique Cell took that cell's name as a co-occurrence; and on both
+  paths a token minted beside a named Unique Cell and an unnamed one that says other values had
+  no metadata, the two read together being ambiguous, where it now has the unnamed cell's.) The
+  API joins the token's curated label when it reads the token
   (`crates/api/src/token_identity.rs`, by `TokenInfo::attach_label`: the label wins where it states
   a field, the chain's values stay in `chain_metadata`, `metadata_source` becomes `Label`), every
   route through that one module, and reads `checked_metadata_source`, `chain_metadata_conflict` and

@@ -338,8 +338,16 @@ pub(crate) mod tests {
     /// another), and missed a binding made in a batch with no token amount
     /// and no claim; a row the BULK sync wrote took a binding made before
     /// its token's first block; and on both paths a token minted beside
-    /// another token's Unique Cell took that cell's name. Refused before
-    /// anything is written, both layouts named.
+    /// another token's named Unique Cell took that cell's name, and one
+    /// minted beside a named and an unnamed Unique Cell had none (it has
+    /// the unnamed cell's now). Refused before anything is written, both
+    /// layouts named.
+    ///
+    /// (Round 2, W1: the last phrase of the refusal's words read "a Unique
+    /// Cell an extension names naming no other token", which says more
+    /// than the rule: only the co-occurrence inference is shut out, and two
+    /// tokens whose extensions name one cell are both bound to it. The
+    /// phrase asserted here follows the words.)
     #[test]
     fn a_store_stamped_before_the_one_metadata_rule_is_refused_before_anything_is_written() {
         let dir = tempfile::tempdir().unwrap();
@@ -358,7 +366,9 @@ pub(crate) mod tests {
                     "a token's on-chain metadata the values of one binding, counted from the \
                      token's first block, on both sync paths"
                 )
-                && words.contains("a Unique Cell an extension names naming no other token")
+                && words.contains(
+                    "a Unique Cell an extension names not read by the co-occurrence inference"
+                )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
         );

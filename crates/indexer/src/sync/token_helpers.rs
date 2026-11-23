@@ -720,9 +720,9 @@ pub(crate) fn collect_token_onchain_info(
     for tx_data in all_tx_data {
         // -- 1. extension-script binding (cryptographic) --------------------
         let unique_candidates = live_unique_cell_candidates(&tx_data.cells);
-        // The outputs an extension of this transaction names: each is its
-        // token's Unique Cell and names no other token (the co-occurrence
-        // inference below does not read them).
+        // The outputs an extension of this transaction names: each is
+        // bound by extension to the token, or tokens, whose extension names
+        // it, and the co-occurrence inference below does not read them.
         let mut named_unique_outputs: Vec<usize> = Vec::new();
         if !unique_candidates.is_empty() {
             for cell in &tx_data.cells {
@@ -809,7 +809,9 @@ pub(crate) fn collect_token_onchain_info(
 /// 1. It reads only the transaction's Unique Cell outputs that NO extension
 ///    of the transaction names. A Unique Cell an xUDT output's extension
 ///    names (the cell [`bound_unique_cell`] gives that extension) is that
-///    token's and names no other. (The inference did not ask: a transaction
+///    token's by its extension, and no token's by inference. (Two tokens
+///    whose extensions name one cell are both bound to it: it is the
+///    inference that is shut out. The inference did not ask: a transaction
 ///    that creates a Unique Cell token A's extension names, has A among its
 ///    inputs and mints exactly one other xUDT type, B, bound A's cell to B
 ///    as well.)

@@ -178,8 +178,10 @@ use rocksdb::DB;
 ///   last extension binding in chain order among those that count, and
 ///   where none counts the first co-occurrence that counts; a binding
 ///   counts from the token's first block (the block its row says); a
-///   Unique Cell an xUDT output's extension names is that token's and
-///   names no other. What a layout-11 store holds otherwise:
+///   Unique Cell an xUDT output's extension names is not read by the
+///   co-occurrence inference (it is bound by extension to each token whose
+///   extension names it: two tokens that name one cell are both bound to
+///   it). What a layout-11 store holds otherwise:
 ///   - a row the LIVE path wrote was merged field by field, batch by batch
 ///     (an extension binding replaced only the fields it stated, a
 ///     co-occurrence filled the empty ones), so it can hold the name of one
@@ -190,9 +192,15 @@ use rocksdb::DB;
 ///   - a row the BULK sync wrote took a binding made in a block before its
 ///     token's first block (the live path took it or not by the cut);
 ///   - on both paths, a token minted in the transaction that creates
-///     another token's Unique Cell (named by that token's extension, the
-///     token itself among the inputs) took that cell's name, symbol and
-///     decimals as a co-occurrence.
+///     another token's Unique Cell (named by that token's extension, that
+///     token not minted itself: it is among the inputs, or its naming
+///     output carries no amount) took that cell's name, symbol and decimals
+///     as a co-occurrence;
+///   - on both paths, a token minted beside a NAMED Unique Cell and an
+///     UNNAMED one that says other values has no metadata (the two infos,
+///     read together, were ambiguous); in layout 12 it has the unnamed
+///     cell's, by co-occurrence. This is the one direction in which layout
+///     12 gives the inference's name where layout 11 gave none.
 ///
 ///   No row format and no column family changes: the rows differ in what
 ///   they say, and nothing in a layout-11 row tells which rule wrote it.
@@ -242,7 +250,7 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      sync paths, a party's token deltas in the chain's order, token sums exact above u128 (a \
      token delta and a transfer row hold their amount in a compact form), a token's on-chain \
      metadata the values of one binding, counted from the token's first block, on both sync \
-     paths, a Unique Cell an extension names naming no other token";
+     paths, a Unique Cell an extension names not read by the co-occurrence inference";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
