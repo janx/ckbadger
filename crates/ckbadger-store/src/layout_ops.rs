@@ -164,10 +164,13 @@ use rocksdb::DB;
 ///     (owner mode). Live holders come from cells, as the bulk sync's.
 ///
 ///   No column family changes. The row formats that change are the two
-///   named in the last item: a layout-10 `tx_actions` or `token_transfers`
-///   row does not decode. The bulk sync writes the same `tokens` rows as
-///   layout 10's; only a re-sync puts the rows an older LIVE path wrote, and
-///   every older row's token deltas, right.
+///   named in the last item: a layout-10 `tx_actions` row that holds an item
+///   delta, and every layout-10 `token_transfers` row, is not read as what
+///   it holds (the 16 fixed bytes are taken for a length byte and what
+///   follows it: the decode fails or gives another value); a `tx_actions`
+///   row without an item delta has the same bytes. The bulk sync writes the
+///   same `tokens` rows as layout 10's; only a re-sync puts the rows an
+///   older LIVE path wrote, and every older row's token deltas, right.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
