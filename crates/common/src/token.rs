@@ -137,29 +137,31 @@ pub mod compact {
     use serde::de::{Error as _, SeqAccess, Visitor};
     use serde::ser::SerializeTuple;
 
-    /// The value's big-endian bytes without leading zero bytes (none for 0).
-    pub fn significant_bytes(value: &TokenBalance) -> Vec<u8> {
+    /// Writes the length byte and the value's big-endian bytes without
+    /// leading zero bytes (none for 0), from the value's 32 bytes on the
+    /// stack: no heap allocation. A row is serialized twice for every write
+    /// (a size pass and a write pass), for every item delta and transfer row
+    /// of a sync.
+    pub fn serialize<S: serde::Serializer>(
+        value: &TokenBalance,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         let bytes = value.to_be_bytes();
         let first = bytes
             .iter()
             .position(|byte| *byte != 0)
             .unwrap_or(bytes.len());
-        bytes[first..].to_vec()
-    }
-
-    pub fn serialize<S: serde::Serializer>(
-        value: &TokenBalance,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        let significant = significant_bytes(value);
+        let significant = &bytes[first..];
         let mut tuple = serializer.serialize_tuple(1 + significant.len())?;
         tuple.serialize_element(&(significant.len() as u8))?;
-        for byte in &significant {
+        for byte in significant {
             tuple.serialize_element(byte)?;
         }
         tuple.end()
     }
 
+    /// Reads the form back into 32 bytes on the stack: no heap allocation
+    /// for a value that decodes (a refusal formats its words).
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<TokenBalance, D::Error> {
@@ -340,6 +342,81 @@ mod tests {
             let error = bincode::deserialize::<Row>(&bad).unwrap_err().to_string();
             assert!(error.contains(why), "{error}");
         }
+    }
+
+    /// Counts the heap allocations of the CURRENT thread in this test
+    /// binary (tests run in parallel: a thread's own count keeps another
+    /// test's allocations out of a measurement).
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    // SAFETY: every call is handed to the system allocator unchanged; the
+    // count touches a thread-local `Cell` only and allocates nothing.
+    unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+            std::alloc::System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+            std::alloc::System.dealloc(pointer, layout)
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: CountingAllocator = CountingAllocator;
+
+    fn allocations_of_this_thread() -> usize {
+        ALLOCATIONS.with(|count| count.get())
+    }
+
+    /// Round 6 (A): the compact form costs no heap allocation. A row that
+    /// holds one is serialized twice for every write (a size pass and a
+    /// write pass) and is written for every token, object and identity delta
+    /// and every transfer row of a sync, where the fixed `u128` it replaced
+    /// allocated nothing. Both passes into a buffer on the stack, and the
+    /// decode, for the usual value, for zero, for a count of 1, for
+    /// `u128::MAX`, for a sum above it and for the widest value: none
+    /// allocates.
+    #[test]
+    fn the_compact_form_is_written_and_read_without_a_heap_allocation() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Row(#[serde(with = "compact")] TokenBalance, u8);
+        let mut twice_max = TokenBalance::from(u128::MAX);
+        twice_max.add_cell_amount(u128::MAX);
+        let rows = [
+            Row(TokenBalance::zero(), 0xAB),
+            Row(TokenBalance::from(1), 0xAB),
+            Row(TokenBalance::from(100_000_000), 0xAB),
+            Row(TokenBalance::from(u128::MAX), 0xAB),
+            Row(twice_max, 0xAB),
+            Row(TokenBalance::from_be_bytes(&[0xFF; 32]).unwrap(), 0xAB),
+        ];
+        let mut made = Vec::new();
+        for row in &rows {
+            let mut buffer = [0u8; 34];
+            let before = allocations_of_this_thread();
+            let size = bincode::serialized_size(row).unwrap() as usize;
+            bincode::serialize_into(&mut buffer[..size], row).unwrap();
+            let after_writing = allocations_of_this_thread();
+            let decoded: Row = bincode::deserialize(&buffer[..size]).unwrap();
+            let after_reading = allocations_of_this_thread();
+            assert_eq!(&decoded, row);
+            made.push((
+                row.0.to_string(),
+                after_writing - before,
+                after_reading - after_writing,
+            ));
+        }
+        let none: Vec<(String, usize, usize)> =
+            rows.iter().map(|row| (row.0.to_string(), 0, 0)).collect();
+        assert_eq!(
+            made, none,
+            "(value, allocations of the size pass and the write pass, allocations of the decode)"
+        );
     }
 
     #[test]
