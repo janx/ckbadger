@@ -25,12 +25,13 @@ export interface ChainModeInput {
  * The mode from the same state the vitals strip reads (its query and its Live mark): OFFLINE when
  * the vitals cannot be read, or the page holds the realtime socket and it is down (the strip's "Not
  * live"); SYNCING while the indexer is behind the node; LIVE otherwise. Null until the vitals first
- * arrive — the mode is not known yet, and nothing is claimed.
+ * arrive — the mode is not known yet, and nothing is claimed. A held socket that is still
+ * connecting has not failed: the mode is then the vitals' alone, as on a page that holds none.
  */
 export function chainMode({ stats, failed, socketHeld, socket }: ChainModeInput): ChainMode | null {
   if (failed) return 'OFFLINE';
   if (stats === undefined) return null;
-  if (socketHeld && socket !== 'open') return 'OFFLINE';
+  if (socketHeld && socket === 'down') return 'OFFLINE';
   if (stats.syncStatus.isSyncing) return 'SYNCING';
   return 'LIVE';
 }

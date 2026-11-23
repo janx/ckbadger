@@ -50,7 +50,12 @@ interface WebSocketMessage {
 }
 
 interface RealtimeState {
-  /** The socket over the page's hold (lib/chain-mode.ts `SocketStatus`). */
+  /**
+   * The socket over the page's hold (lib/chain-mode.ts `SocketStatus`): `connecting` from a new
+   * hold (the first subscriber, or another network) until its first attempt has an outcome, `open`
+   * while a socket is open, `down` from a close until the next open (through the wait and every
+   * retry's handshake) and while nothing holds the socket.
+   */
   socketStatus: SocketStatus;
   /** `socketStatus === 'open'`, set with it by `setSocketStatus` and nowhere else. */
   isConnected: boolean;
@@ -128,6 +133,7 @@ function connectWebSocket(network: string) {
 
   // A socket exists but targets a different network (or is stale): tear it down
   // WITHOUT letting its onclose auto-reconnect to the old network.
+  const replaced = wsInstance !== null;
   if (wsInstance) {
     wsInstance.onclose = null;
     wsInstance.onerror = null;
@@ -146,10 +152,18 @@ function connectWebSocket(network: string) {
       chainRevision: 0,
       reorgRevision: 0,
     });
+    // A new hold (the first subscriber, or another network): its first attempt has no outcome
+    // yet, so the socket is connecting, whatever an earlier one left behind. Not down: nothing
+    // has failed.
+    useRealtimeStore.getState().setSocketStatus('connecting');
+  } else if (replaced) {
+    // The hold's own socket was found closing or closed, and its close, detached above, will
+    // never report: that attempt has ended, so the socket is down until one opens.
+    useRealtimeStore.getState().setSocketStatus('down');
   }
+  // Otherwise this is the retry after a close, which said `down`: it stays down through the
+  // retry's handshake, until an open.
   wsNetwork = network;
-  // A new socket is not live until it opens, whatever an earlier one left behind.
-  useRealtimeStore.getState().setSocketStatus('down');
 
   const wsUrl = wsUrlFor(network);
 
@@ -197,6 +211,8 @@ function connectWebSocket(network: string) {
     };
   } catch (error) {
     console.error('WebSocket connection error:', error);
+    // No socket was made, so no close will report it: the attempt ended here.
+    useRealtimeStore.getState().setSocketStatus('down');
   }
 }
 
