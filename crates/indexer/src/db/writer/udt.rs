@@ -1163,6 +1163,458 @@ mod tests {
         changes
     }
 
+    /// A cell of token `token` under lock `lock` that carries `amount`, as
+    /// the UDT stage holds it.
+    fn amount_cell(token: u8, lock: u8, amount: u128) -> ParsedUdtCell {
+        ParsedUdtCell {
+            type_script_hash: vec![token; 32],
+            type_code_hash: vec![0xCD; 32],
+            type_hash_type: 1,
+            type_args: vec![token; 20],
+            lock_script_hash: vec![lock; 32],
+            amount,
+            standard: crate::parser::UdtStandard::Sudt,
+        }
+    }
+
+    /// What a batch's holder changes come to for the writer: per block and
+    /// (token, lock), the net of the two sums as (magnitude in decimal,
+    /// negative), a net of zero left out. The holder step reads a change in
+    /// no other way: it passes a holder whose sums are equal by, and applies
+    /// the difference of the two.
+    fn nets_of(changes: &TokenHolderChanges) -> BTreeMap<(i64, u8, u8), (String, bool)> {
+        let mut nets = BTreeMap::new();
+        for (block, holders) in changes {
+            for ((token, lock), change) in holders {
+                let (magnitude, negative) = match change.created.cmp(&change.consumed) {
+                    std::cmp::Ordering::Equal => continue,
+                    std::cmp::Ordering::Greater => {
+                        (change.created.checked_sub(&change.consumed).unwrap(), false)
+                    }
+                    std::cmp::Ordering::Less => {
+                        (change.consumed.checked_sub(&change.created).unwrap(), true)
+                    }
+                };
+                nets.insert(
+                    (*block, token[0], lock[0]),
+                    (magnitude.to_string(), negative),
+                );
+            }
+        }
+        nets
+    }
+
+    /// Round 6 (C3): the production fold, directly (`fold_holder_cell` into
+    /// `TokenHolderChanges`, what the live UDT stage hands the writer's
+    /// holder step). Shape by shape:
+    ///
+    /// 1. a token cell with fewer than 16 data bytes is no amount cell (the
+    ///    token rule makes none of it), so nothing is folded; the same
+    ///    output with 16 bytes is folded;
+    /// 2. a cell holding zero is folded as zero: its holder's two sums stay
+    ///    equal;
+    /// 3. a holder that spends a cell and gets a cell of the same amount in
+    ///    one block: two equal sums, one entry;
+    /// 4. a cell made and spent in one block: the same;
+    /// 5. a cell made in one block of a batch and spent in the next: each
+    ///    block its own entry;
+    /// 6. two tokens and two locks crossed: four entries, nothing mixed;
+    /// 7. two cells of `u128::MAX` to one holder: the sum, above u128.
+    #[test]
+    fn the_holder_fold_keeps_each_blocks_created_and_consumed_sums_per_token_and_lock() {
+        use crate::rpc::{CellOutput, Script};
+        let change = |created: u128, consumed: u128| HolderChange {
+            created: created.into(),
+            consumed: consumed.into(),
+        };
+        let key = |token: u8, lock: u8| (vec![token; 32], vec![lock; 32]);
+
+        // 1
+        let output = CellOutput {
+            capacity: "0x34e62ce00".to_string(),
+            lock: Script {
+                code_hash: format!("0x{}", "9b".repeat(32)),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", "41".repeat(20)),
+            },
+            type_: Some(Script {
+                code_hash: crate::parser::udt::SUDT_CODE_HASH.to_string(),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", "11".repeat(32)),
+            }),
+        };
+        let mut changes = TokenHolderChanges::new();
+        for short in [
+            "0x",
+            "0x0102030405060708",
+            "0x010203040506070809101112131415",
+        ] {
+            if let Some(cell) = crate::parser::UdtParser::parse_udt_cell(&output, short) {
+                fold_holder_cell(&mut changes, 101, &cell, true);
+            }
+        }
+        assert!(
+            changes.is_empty(),
+            "no amount cell, nothing folded: {changes:?}"
+        );
+        let sixteen = format!("0x{}", hex::encode(9u128.to_le_bytes()));
+        let cell = crate::parser::UdtParser::parse_udt_cell(&output, &sixteen)
+            .expect("16 data bytes are an amount");
+        fold_holder_cell(&mut changes, 101, &cell, true);
+        assert_eq!(
+            changes[&101][&(cell.type_script_hash.clone(), cell.lock_script_hash.clone())],
+            change(9, 0)
+        );
+
+        // 2
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, 0), true);
+        assert_eq!(
+            changes,
+            BTreeMap::from([(101, BTreeMap::from([(key(0xB7, 0x41), change(0, 0))]))])
+        );
+        assert!(nets_of(&changes).is_empty());
+
+        // 3
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, 5), false);
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, 5), true);
+        assert_eq!(
+            changes,
+            BTreeMap::from([(101, BTreeMap::from([(key(0xB7, 0x41), change(5, 5))]))])
+        );
+        assert!(nets_of(&changes).is_empty());
+
+        // 4
+        let mut changes = TokenHolderChanges::new();
+        let cell = amount_cell(0xB7, 0x41, 12);
+        fold_holder_cell(&mut changes, 101, &cell, true);
+        fold_holder_cell(&mut changes, 101, &cell, false);
+        assert_eq!(
+            changes,
+            BTreeMap::from([(101, BTreeMap::from([(key(0xB7, 0x41), change(12, 12))]))])
+        );
+
+        // 5
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &cell, true);
+        fold_holder_cell(&mut changes, 102, &cell, false);
+        assert_eq!(
+            changes,
+            BTreeMap::from([
+                (101, BTreeMap::from([(key(0xB7, 0x41), change(12, 0))])),
+                (102, BTreeMap::from([(key(0xB7, 0x41), change(0, 12))])),
+            ])
+        );
+        assert_eq!(
+            nets_of(&changes),
+            BTreeMap::from([
+                ((101, 0xB7, 0x41), ("12".to_string(), false)),
+                ((102, 0xB7, 0x41), ("12".to_string(), true)),
+            ])
+        );
+
+        // 6
+        let mut changes = TokenHolderChanges::new();
+        for (token, lock, amount, created) in [
+            (0xB7u8, 0x41u8, 1u128, true),
+            (0xB8, 0x42, 4, true),
+            (0xB7, 0x42, 2, true),
+            (0xB8, 0x41, 3, false),
+            (0xB7, 0x42, 20, false),
+            (0xB8, 0x42, 4, true),
+        ] {
+            fold_holder_cell(
+                &mut changes,
+                101,
+                &amount_cell(token, lock, amount),
+                created,
+            );
+        }
+        assert_eq!(
+            changes,
+            BTreeMap::from([(
+                101,
+                BTreeMap::from([
+                    (key(0xB7, 0x41), change(1, 0)),
+                    (key(0xB7, 0x42), change(2, 20)),
+                    (key(0xB8, 0x41), change(0, 3)),
+                    (key(0xB8, 0x42), change(8, 0)),
+                ])
+            )])
+        );
+
+        // 7
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, u128::MAX), true);
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, u128::MAX), true);
+        assert_eq!(
+            nets_of(&changes),
+            BTreeMap::from([(
+                (101, 0xB7, 0x41),
+                ("680564733841876926926749214863536422910".to_string(), false)
+            )])
+        );
+    }
+
+    /// Round 6 (C3): the writer tests' projection is held to the production
+    /// fold. The unit tests of this module state a batch by its transfers
+    /// and feed the holder step `holder_changes_of_transfers`; production
+    /// feeds it the fold of the batch's cells. For the same transactions the
+    /// two come to the same thing for the holder step ([`nets_of`]): the
+    /// transfers here are the ones the transfer builder makes of the very
+    /// cells that are folded. Eight transactions in three blocks: a mint to
+    /// two locks, a transfer with change, a cell made and spent in one
+    /// block, a burn, a mint of two cells of `u128::MAX` to one lock, a cell
+    /// holding zero, a transfer of 2 × `u128::MAX` to two locks, and two
+    /// tokens crossed in one transaction (which leaves one holder with equal
+    /// sums in the block: no net on either side). The nets are stated, so
+    /// the comparison is not of two empty maps.
+    #[test]
+    fn the_writer_tests_projection_comes_to_the_production_folds_holder_changes() {
+        const MAX: u128 = u128::MAX;
+        let (t1, t2) = (0xB7u8, 0xB8u8);
+        let (l1, l2, l3) = (0x41u8, 0x42u8, 0x43u8);
+        // (block, consumed cells, created cells)
+        let transactions: Vec<(i64, Vec<ParsedUdtCell>, Vec<ParsedUdtCell>)> = vec![
+            (
+                101,
+                vec![],
+                vec![amount_cell(t1, l1, 100), amount_cell(t1, l2, 50)],
+            ),
+            (
+                101,
+                vec![amount_cell(t1, l1, 100)],
+                vec![amount_cell(t1, l2, 30), amount_cell(t1, l1, 70)],
+            ),
+            (
+                101,
+                vec![amount_cell(t1, l2, 30)],
+                vec![amount_cell(t1, l3, 30)],
+            ),
+            (102, vec![amount_cell(t1, l2, 50)], vec![]),
+            (
+                102,
+                vec![],
+                vec![amount_cell(t2, l1, MAX), amount_cell(t2, l1, MAX)],
+            ),
+            (102, vec![], vec![amount_cell(t2, l3, 0)]),
+            (
+                103,
+                vec![amount_cell(t2, l1, MAX), amount_cell(t2, l1, MAX)],
+                vec![amount_cell(t2, l2, MAX), amount_cell(t2, l3, MAX)],
+            ),
+            (
+                103,
+                vec![amount_cell(t1, l1, 70), amount_cell(t2, l2, MAX)],
+                vec![amount_cell(t1, l2, 70), amount_cell(t2, l1, MAX)],
+            ),
+        ];
+
+        // production: every consumed and every created amount cell, folded
+        let mut production = TokenHolderChanges::new();
+        // the tests' way: the transfers the builder makes of the same cells
+        let mut built: Vec<(ParsedUdtTransfer, [u8; 32], i64)> = Vec::new();
+        for (place, (block, consumed, created)) in transactions.iter().enumerate() {
+            for cell in consumed {
+                fold_holder_cell(&mut production, *block, cell, false);
+            }
+            for cell in created {
+                fold_holder_cell(&mut production, *block, cell, true);
+            }
+            for transfer in crate::parser::UdtParser::build_transfers_from_cells(consumed, created)
+            {
+                built.push((transfer, [place as u8 + 1; 32], *block));
+            }
+        }
+        let transfers: Vec<(&ParsedUdtTransfer, &[u8], i64)> = built
+            .iter()
+            .map(|(transfer, tx_hash, block)| (transfer, tx_hash.as_slice(), *block))
+            .collect();
+        let projection = holder_changes_of_transfers(&transfers);
+
+        let twice_max = "680564733841876926926749214863536422910".to_string();
+        let max = MAX.to_string();
+        let stated = BTreeMap::from([
+            ((101, t1, l1), ("70".to_string(), false)),
+            ((101, t1, l2), ("50".to_string(), false)),
+            ((101, t1, l3), ("30".to_string(), false)),
+            ((102, t1, l2), ("50".to_string(), true)),
+            ((102, t2, l1), (twice_max, false)),
+            ((103, t1, l1), ("70".to_string(), true)),
+            ((103, t1, l2), ("70".to_string(), false)),
+            ((103, t2, l1), (max.clone(), true)),
+            ((103, t2, l3), (max, false)),
+        ]);
+        assert_eq!(nets_of(&production), stated, "the production fold");
+        assert_eq!(nets_of(&projection), stated, "the writer tests' projection");
+        // the holder with equal sums in block 103 (token 2, lock 2: MAX in,
+        // MAX out) is an entry of both, with no net
+        for (name, changes) in [("production", &production), ("projection", &projection)] {
+            let entry = &changes[&103][&(vec![t2; 32], vec![l2; 32])];
+            assert_eq!(entry.created, entry.consumed, "{name}: {entry:?}");
+            assert!(!entry.created.is_zero(), "{name}: {entry:?}");
+        }
+    }
+
+    /// Round 6 (C3): a holder whose created and consumed sums of a block are
+    /// equal is neither read nor written. Before block 101 A holds 7 and B
+    /// holds 5 of a token. In block 101 one transaction moves B's 5 to A and
+    /// a second moves 5 from A on to C: A's cells of the block sum to 5
+    /// created and 5 consumed. The holder changes are the production fold of
+    /// those cells and the transfers are the builder's. The writer reads the
+    /// holder rows of B and C and no other; the block's journal holds B's
+    /// row (it goes) and C's (it comes) and nothing of A's, in the holder
+    /// rows and in both balance-ordered indexes; A's row is as it was.
+    #[test]
+    fn a_holder_whose_two_sums_of_a_block_are_equal_is_neither_read_nor_written() {
+        use crate::db::writer::journal_test_support::journal_entries;
+        use ckbadger_store::block_overlay::{journal_seq, SharedBlockOverlay};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let token = 0xB7u8;
+        let type_hash = vec![token; 32];
+        let (a, b, c) = (0x41u8, 0x42u8, 0x43u8);
+        store
+            .put_token_direct(
+                &type_hash,
+                &TokenInfo {
+                    type_code_hash: vec![0xCD; 32],
+                    hash_type: 1,
+                    type_args: vec![token; 20],
+                    standard: "sudt".to_string(),
+                    name: None,
+                    symbol: None,
+                    decimals: Some(8),
+                    max_supply: None,
+                    first_seen_block: 100,
+                    icon_url: None,
+                    description: None,
+                    transfers_count: 0,
+                    metadata_source: Some(ckbadger_store::types::TokenMetadataSource::Label),
+                    chain_metadata: None,
+                },
+            )
+            .unwrap();
+        let mut seed = StoreBatch::new(&store);
+        for (lock, balance) in [(a, 7u128), (b, 5u128)] {
+            seed.put_token_holder(&type_hash, &[lock; 32], balance);
+            seed.put_token_holder_by_balance(&type_hash, &[lock; 32], balance);
+            seed.put_addr_token_by_balance(&[lock; 32], &type_hash, balance);
+        }
+        seed.commit().unwrap();
+
+        let transactions = [
+            (
+                vec![amount_cell(token, b, 5)],
+                vec![amount_cell(token, a, 5)],
+            ),
+            (
+                vec![amount_cell(token, a, 5)],
+                vec![amount_cell(token, c, 5)],
+            ),
+        ];
+        let mut holder_changes = TokenHolderChanges::new();
+        let mut built: Vec<(ParsedUdtTransfer, [u8; 32])> = Vec::new();
+        let mut cells: Vec<(i64, ParsedUdtCell)> = Vec::new();
+        for (place, (consumed, created)) in transactions.iter().enumerate() {
+            for cell in consumed {
+                fold_holder_cell(&mut holder_changes, 101, cell, false);
+            }
+            for cell in created {
+                fold_holder_cell(&mut holder_changes, 101, cell, true);
+                cells.push((101, cell.clone()));
+            }
+            for transfer in crate::parser::UdtParser::build_transfers_from_cells(consumed, created)
+            {
+                built.push((transfer, [place as u8 + 1; 32]));
+            }
+        }
+        assert_eq!(
+            holder_changes[&101][&(type_hash.clone(), vec![a; 32])],
+            HolderChange {
+                created: 5.into(),
+                consumed: 5.into()
+            },
+            "A's two sums of the block are equal"
+        );
+        let transfers: Vec<(&ParsedUdtTransfer, &[u8], i64)> = built
+            .iter()
+            .map(|(transfer, tx_hash)| (transfer, tx_hash.as_slice(), 101i64))
+            .collect();
+        assert_eq!(transfers.len(), 2, "one transfer a transaction");
+        let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+
+        let overlay = SharedBlockOverlay::new(&store).unwrap();
+        let mut state = writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+        let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+        store.reset_read_call_counters();
+        writer
+            .process_udt_transfers_batch_with_state(
+                &transfers,
+                &first_cells_of(&cells),
+                &holder_changes,
+                &HashMap::new(),
+                &HashMap::new(),
+                &block_times,
+                &block_times,
+                &mut batch,
+                &mut state,
+            )
+            .unwrap();
+        assert_eq!(
+            store.point_reads(ckbadger_store::CF_TOKEN_HOLDERS),
+            2,
+            "the holder rows of B and C are read, A's is not"
+        );
+        let mut counters = HashMap::new();
+        batch
+            .stage_journal(&mut |block| journal_seq(&mut counters, block))
+            .unwrap();
+        batch.commit().unwrap();
+
+        let holder_key = |lock: u8| keys::encode_token_holder_key(&type_hash, &[lock; 32]).to_vec();
+        let balance = |amount: u128| TokenBalance::from(amount).to_be_bytes().to_vec();
+        assert_eq!(
+            journal_entries(&store, ckbadger_store::CF_TOKEN_HOLDERS),
+            vec![
+                (101, holder_key(b), Some(balance(5))),
+                (101, holder_key(c), None),
+            ],
+            "B's row goes and C's comes; nothing of A's is written"
+        );
+        for family in [
+            ckbadger_store::CF_TOKEN_HOLDERS_BY_BALANCE,
+            ckbadger_store::CF_ADDR_TOKENS_BY_BALANCE,
+        ] {
+            let of_a: Vec<_> = journal_entries(&store, family)
+                .into_iter()
+                .filter(|(_, key, _)| key.windows(32).any(|part| part == [a; 32]))
+                .collect();
+            assert!(
+                of_a.is_empty(),
+                "{family}: a row of A's is journaled: {of_a:?}"
+            );
+            assert_eq!(
+                journal_entries(&store, family).len(),
+                2,
+                "{family}: B's and C's"
+            );
+        }
+        let held = |lock: u8| {
+            store
+                .get_token_holder_balance(&type_hash, &[lock; 32])
+                .unwrap()
+                .map(|balance| balance.to_string())
+        };
+        assert_eq!(
+            (held(a), held(b), held(c)),
+            (Some("7".to_string()), None, Some("5".to_string()))
+        );
+    }
+
     fn first_cells_of(cells: &[(i64, ParsedUdtCell)]) -> TokenFirstCells<'_> {
         token_first_cells(
             cells
