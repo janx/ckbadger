@@ -1191,6 +1191,213 @@ async fn address_dotcell_ring_root_is_script_infrastructure_not_an_identity() {
     assert_eq!(j["holdings"]["identity"], 3);
 }
 
+/// What the store records of a live `.bit` AccountCell that names no account
+/// (the DAS root AccountCell): the indexer's marker, or (a lost row) nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootAccountCellRecord {
+    NoAccountMarker,
+    Nothing,
+}
+
+/// An address holding the DAS root AccountCell beside one plain cell, as the
+/// indexer leaves them on both sync paths: the root cell (account hash, the
+/// all-zero account id, a next id, `expired_at = u64::MAX`, no name) gets no
+/// account id row, only the marker that it names no account
+/// (`object_outpoints`, `DOTBIT_UNINDEXED`). Block 7, one transaction, its
+/// canonical rows written so the cell page can place the cells.
+async fn das_root_account_cell_fixture(
+    record: RootAccountCellRecord,
+) -> (axum::Router, String, Vec<u8>, i128) {
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    let lock = packed::Script::new_builder()
+        .code_hash([0x11; 32].pack())
+        .hash_type(1u8.into())
+        .args([0x22; 20].pack())
+        .build();
+    let owner = lock.calc_script_hash().as_slice().to_vec();
+    let mut root_data = vec![0x11; 32];
+    root_data.extend_from_slice(&[0; 20]);
+    root_data.extend_from_slice(&[0x22; 20]);
+    root_data.extend_from_slice(&u64::MAX.to_le_bytes());
+    let account_type = script(ProtocolScript::DotbitAccount, &[]);
+    let kinds = [(None, vec![]), (Some(account_type), root_data)];
+    let outputs: Vec<_> = kinds
+        .iter()
+        .map(|(t, _)| {
+            packed::CellOutput::new_builder()
+                .capacity(100_000_000_000u64.pack())
+                .lock(lock.clone())
+                .type_(t.clone().pack())
+                .build()
+        })
+        .collect();
+    let tx = TransactionBuilder::default()
+        .outputs(outputs)
+        .outputs_data(
+            kinds
+                .iter()
+                .map(|(_, d)| Bytes::copy_from_slice(d).pack())
+                .collect::<Vec<_>>(),
+        )
+        .build();
+    let hash = tx.hash().as_slice().to_vec();
+    let chain = seed_ckb_chain(&[BlockBuilder::default()
+        .number(7u64.pack())
+        .epoch(EpochNumberWithFraction::new(1, 0, 1000).pack())
+        .transaction(tx)
+        .build()]);
+    let mut batch = StoreBatch::new(&store);
+    let mut occupied = 0i128;
+    for (i, (t, data)) in kinds.iter().enumerate() {
+        let cell = LiveCellInfo {
+            capacity: 100_000_000_000,
+            lock_code_hash: [0x11; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x22; 20],
+            type_code_hash: (t.as_ref().map(|s| s.code_hash().as_slice().to_vec()))
+                .map(|hash| hash.try_into().unwrap()),
+            type_hash_type: t.as_ref().map(|s| i16::from(s.hash_type().as_slice()[0])),
+            type_args: t.as_ref().map(|s| s.args().raw_data().to_vec()),
+            data_size: data.len() as i32,
+            udt_amount: None,
+            data_hash: Some(ckb_hash::blake2b_256(data).to_vec().try_into().unwrap()),
+        };
+        occupied += i128::from(cell.occupied_capacity());
+        batch.put_cell(&hash, i as i16, &cell, 7);
+        batch.put_cell_by_lock(&owner, 7, &hash, i as i16);
+    }
+    if record == RootAccountCellRecord::NoAccountMarker {
+        batch.put_dotbit_unindexed_outpoint(&hash, 1);
+    }
+    batch.put_addr_balance(
+        &owner,
+        &AddressBalance {
+            balance: 200_000_000_000,
+            used_capacity: occupied,
+            live_cells_count: 2,
+            total_cells_count: 2,
+            txs_count: 1,
+            cellbase_txs_count: 0,
+            first_seen_block: 7,
+            first_seen_tx_idx: 0,
+            last_activity_block: 7,
+            last_activity_tx_idx: 0,
+        },
+    );
+    batch.put_tx_hash_map(&hash, 7, 0);
+    batch.put_tx_index(
+        7,
+        0,
+        &TxIndexEntry {
+            tx_hash: hash.clone().try_into().unwrap(),
+            is_cellbase: false,
+            timestamp: 1_700_000_001_000,
+            inputs_count: 0,
+            outputs_count: 2,
+            fee: 0,
+            tx_size: 1000,
+            cycles: None,
+            semantic_tags: 0,
+        },
+    );
+    batch.commit().unwrap();
+    seed_block_headers_at(&store, &[(7, 1_700_000_001_000)]);
+    let mut header = store.get_block_header(7).unwrap().unwrap();
+    header.dao[8..16].copy_from_slice(&10_200_000_000_000_000u64.to_le_bytes());
+    let mut tip = StoreBatch::new(&store);
+    tip.put_block_header(7, &header);
+    tip.commit().unwrap();
+    store
+        .update_sync_status(|s| {
+            s.tip_block_number = 7;
+            s.tip_block_hash = header.hash.clone();
+        })
+        .unwrap();
+    let app = create_router(test_config_with_ckb_db_path(
+        store.clone(),
+        store.clone(),
+        chain.path,
+        Some(chain.cleanup),
+    ))
+    .await;
+    (app, format!("0x{}", hex::encode(owner)), hash, occupied)
+}
+
+/// The DAS root AccountCell on the address routes (lane "rvom harvest, no
+/// re-sync", round 3, item 1; the reader's finding 1, mainnet data today):
+/// the indexer records that it names no account (the marker), so it is no
+/// item, and the address lists it as the ordinary cell it is, as the cell
+/// page and the transaction detail do (A3: no display). Both routes answered
+/// 500 "missing indexed identity outpoint".
+#[tokio::test]
+async fn address_routes_list_the_das_root_account_cell_as_the_ordinary_cell_it_is() {
+    let (app, owner, hash, occupied) =
+        das_root_account_cell_fixture(RootAccountCellRecord::NoAccountMarker).await;
+    let (s, j) = get(&app, &format!("/api/v1/addresses/{owner}/holdings")).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(
+        j["holdings"],
+        serde_json::json!({"dao":0,"token":0,"object":0,"identity":0}),
+        "{j}"
+    );
+    assert_eq!(j["liveCellsCount"], 2, "{j}");
+    assert_eq!(j["balance"], "200000000000", "{j}");
+    assert_eq!(j["occupiedCapacity"], occupied.to_string(), "{j}");
+    assert_eq!(j["classes"]["plain"]["cellCount"], 1, "{j}");
+    assert_eq!(j["classes"]["script"]["cellCount"], 1, "{j}");
+    assert_eq!(j["classes"]["identity"]["cellCount"], 0, "{j}");
+
+    let (s, j) = get(&app, &format!("/api/v1/addresses/{owner}/cells?limit=100")).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let rows = j["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{j}");
+    let root = rows
+        .iter()
+        .find(|row| row["outputIndex"] == 1)
+        .unwrap_or_else(|| panic!("the root AccountCell's row: {j}"));
+    assert_eq!(root["class"], "script", "{root}");
+    assert_eq!(root["typeCellType"], "bit-account", "{root}");
+    assert!(root["display"].is_null(), "{root}");
+    assert!(root["expiresAt"].is_null(), "{root}");
+    assert!(root["heldSinceBlock"].is_null(), "{root}");
+    assert_eq!(root["dataSize"], 80, "{root}");
+    // the cell page says the same of it
+    let (s, cell) = get(&app, &format!("/api/v1/cells/0x{}/1", hex::encode(&hash))).await;
+    assert_eq!(s, StatusCode::OK, "{cell}");
+    assert!(cell["display"].is_null(), "{cell}");
+    assert_eq!(cell["typeCellType"], root["typeCellType"], "{cell}");
+    // and the address's identities are none
+    let (s, j) = get(
+        &app,
+        &format!("/api/v1/addresses/{owner}/cells?class=identity"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["data"], serde_json::json!([]), "{j}");
+}
+
+/// A live `.bit` AccountCell whose out point the store holds neither an
+/// account id nor the no-account marker for has lost a row of the indexer's:
+/// still an error, naming the out point (round 3, item 1).
+#[tokio::test]
+async fn address_routes_refuse_a_bit_account_cell_with_neither_its_account_nor_the_marker() {
+    let (app, owner, hash, _) = das_root_account_cell_fixture(RootAccountCellRecord::Nothing).await;
+    for path in [
+        format!("/api/v1/addresses/{owner}/holdings"),
+        format!("/api/v1/addresses/{owner}/cells?limit=100"),
+    ] {
+        let (s, error) = get(&app, &path).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {error}");
+        let message = error["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(&format!("0x{}:1", hex::encode(&hash)))
+                && message.contains("neither its account id nor the marker"),
+            "{path}: {error}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn address_clusterless_spore_uses_no_fabricated_onchain_collection() {
     let f = fixture_with_cluster(false).await;

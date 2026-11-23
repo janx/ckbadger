@@ -337,6 +337,8 @@ describe('byte and DNA inspection', () => {
       owners: ['0:0', '0:1', '0:1'],
       unmapped: [],
       unsupported: [],
+      unreadable: [],
+      declaredNotRead: [],
     };
     const { container, rerender } = render(
       <SequencingGel layout={layout} subject="Object X" active={null} onActive={onHover} />

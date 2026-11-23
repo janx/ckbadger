@@ -185,6 +185,16 @@ describe('one site clock: UTC+8 (D2)', () => {
     expect(formatUtc8Time('2026-10-22T14:43:55.651Z')).toBe('22:43:55 UTC+8');
     expect(formatUnixSecondsUtc8('1700000000')).toBe('2023-11-15 06:13:20 UTC+8');
   });
+  // Lane "rvom harvest, no re-sync", round 3, item 2: the API states a time as a date up to
+  // 9999-12-31T23:59:59.999Z (an RFC 3339 year has four digits); on this clock the last eight hours
+  // of 9999 are the first of 10000, written whole (the ISO string's expanded year, "+010000-…",
+  // was cut by fixed slices into "+010000-01 01T07:59").
+  it('writes the last eight hours of 9999 as the first of 10000, whole', () => {
+    expect(formatUtc8DateTime('9999-12-31T23:59:59.999+00:00')).toBe('10000-01-01 07:59:59 UTC+8');
+    expect(formatUtc8Date('9999-12-31T23:59:59.999+00:00')).toBe('10000-01-01');
+    expect(formatUtc8Time('9999-12-31T23:59:59.999+00:00')).toBe('07:59:59 UTC+8');
+    expect(formatUtc8DateTime('9999-12-31T15:59:59.999+00:00')).toBe('9999-12-31 23:59:59 UTC+8');
+  });
   it('rejects malformed times instead of printing them', () => {
     expect(() => formatUtc8DateTime('not-a-date')).toThrow('Invalid timestamp "not-a-date"');
     expect(() => formatUtc8DateTime(-1)).toThrow('Invalid timestamp -1');

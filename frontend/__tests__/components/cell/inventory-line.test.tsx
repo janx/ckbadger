@@ -18,6 +18,7 @@ import {
   RUSD_NO_AMOUNT_REASON,
   RUSD_TYPE_HASH,
 } from '@/__tests__/utils/compatible-token-cell';
+import { dasRootAccountCell } from '@/__tests__/utils/das-root-account-cell';
 import { didCkbCellWithoutAnId } from '@/__tests__/utils/did-ckb-cell-without-an-id';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -300,6 +301,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
         {
           decoded: {
             did: 'did:ckb:almulti2h2t75bci2u6spnnslvav36s7',
+            documentUnreadable: null,
             document: { alsoKnownAs: ['at://3333.web5.bbs.fans'] },
           },
         },
@@ -428,6 +430,19 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
       /^This cell carries the type script did:ckb$/
+    );
+    expect(api.getItemProtocol).not.toHaveBeenCalled();
+  });
+
+  // Lane "rvom harvest", A3: the DAS root AccountCell (a `.bit` AccountCell naming no account;
+  // the API answers `display: null` for it) drew an in-place error where the page's first sentence
+  // stands. It is an ordinary cell under that type script, said as every such cell is.
+  it('says a .bit AccountCell with no display by its type script, not an error in place', () => {
+    view(dasRootAccountCell(), { typeName: '.bit Account' });
+    expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+    expect(screen.queryByTestId('cell-inventory')).toBeNull();
+    expect(screen.getByTestId('cell-kind')).toHaveTextContent(
+      /^This cell carries the type script \.bit Account$/
     );
     expect(api.getItemProtocol).not.toHaveBeenCalled();
   });

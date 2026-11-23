@@ -107,7 +107,8 @@ function tokenItem(
  * The inventory item this cell is: a token cell by the cell's `display` (the API's statement of
  * what the cell is: `kind: 'token'`, under any slug or none), every other item by its
  * `protocolScript.type` slug; null when the cell is no token cell and its slug is none or one this
- * page does not name. A handled cell whose identifying data is missing or malformed throws with the
+ * page does not name, and for a `.bit` AccountCell the API gives no display (it names no
+ * account). A handled cell whose identifying data is missing or malformed throws with the
  * out point: the line must never name a wrong item. `size` is the size of the line the item is
  * named in (U-09), for a token named by its type hash.
  */
@@ -159,6 +160,10 @@ export function cellInventoryItem(cell: Cell, size: ShortSize): CellInventoryIte
       return { kind: 'm-nft-class', id, href: getMnftClassDetailHref(id) };
     }
     case 'bit-account': {
+      // The API's `display` says what a cell is, and it gives a `.bit` AccountCell whose data
+      // names no account none (`display: null`: the DAS root AccountCell, which the indexer gives
+      // no identity either). Such a cell is no item: the page says it by its scripts.
+      if (cell.display === null) return null;
       expectKind(['dotbit_account']);
       const id = segment('account_id'),
         name = segment('account');

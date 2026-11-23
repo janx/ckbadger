@@ -75,6 +75,17 @@ export function parseEpoch(raw: string, block: number): EpochInfo {
  * One written form of the epoch position block `block`'s header states: `15,173 · 1,001 / 1,472`
  * (BA-41). Genesis's is what its header states, `0 · 0 / 0`; the page says why beside it.
  */
+/**
+ * An epoch's three fields as a header holds them, `5,414 · index 1,800 · length 1,800`, whatever
+ * its fraction: an uncle's header may hold one that is no position (consensus checks an uncle's
+ * epoch number only; round 3 of lane "rvom harvest, no re-sync", item 3), which `index / length`
+ * would write as one.
+ */
+export function formatEpochFields({ number, index, length }: EpochInfo): string {
+  const n = (v: number) => v.toLocaleString('en-US');
+  return `${n(number)} · index ${n(index)} · length ${n(length)}`;
+}
+
 export function formatEpochPosition(epoch: EpochInfo, block: number): string {
   const { number, index, length } = checkHeaderEpoch(epoch, block);
   const n = (v: number) => v.toLocaleString('en-US');

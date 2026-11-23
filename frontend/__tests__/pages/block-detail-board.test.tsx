@@ -65,6 +65,7 @@ const block = {
       hash: h('cc'),
       parentHash: PARENT_OF_UNCLE,
       timestamp: '2026-10-25T00:55:26.272Z',
+      timestampMs: String(Date.parse('2026-10-25T00:55:26.272Z')),
       proposalIds: [],
     },
   ],
@@ -184,6 +185,7 @@ beforeEach(() => {
     hash: h('cc'),
     parentHash: PARENT_OF_UNCLE,
     timestamp: '2026-10-25T00:55:26.272Z',
+    timestampMs: String(Date.parse('2026-10-25T00:55:26.272Z')),
     epoch: '1001/1472',
     epochNumber: 15_173,
     epochIndex: 1001,
@@ -195,7 +197,8 @@ beforeEach(() => {
     transactionsRoot: h('41'),
     proposalsHash: h('42'),
     extraHash: h('43'),
-    dao: { raw: block.rawHeader.dao, c: '0', ar: '0', s: '0', u: '0' },
+    // an AR of 0 is no rate, as the API says (round 3 of lane "rvom harvest, no re-sync", item 3)
+    dao: { raw: block.rawHeader.dao, c: '0', ar: '0', s: '0', u: '0', arIsRate: false },
     proposalIds: [],
     includedBy: { number: N, hash: block.hash, index: 0 },
     canonicalAtHeight: { number: N - 1, hash: h('95') },
@@ -735,6 +738,71 @@ describe('Block board · second tier', () => {
     expect(uncles).toHaveTextContent('92 ms after its sibling · 0 proposals');
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
     expect(await within(proposals).findByText('2 · both committed')).toBeInTheDocument();
+  });
+
+  // R6 (lane J): consensus does not check an uncle's timestamp; one that is not a date is stated
+  // as the exact value it is, and the time after its sibling is not said.
+  it('states an uncle header time that is not a date as its exact value', async () => {
+    const never = { timestamp: null, timestampMs: '18446744073709551615' };
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      uncles: [{ ...block.uncles[0], ...never }],
+    });
+    const uncle = await api.getBlockUncle(String(N), 0);
+    vi.mocked(api.getBlockUncle).mockResolvedValue({ ...uncle, ...never, msAfterSibling: null });
+    render(<BlockDetailPage />);
+    const uncles = (await screen.findByRole('heading', { name: 'Uncles' })).closest('section')!;
+    await waitFor(() =>
+      expect(uncles).toHaveTextContent(/sibling of #20,827,931 0x.+, same parent #20,827,930/)
+    );
+    expect(uncles).toHaveTextContent(
+      'header time 18446744073709551615 ms, not a date · 0 proposals'
+    );
+    expect(uncles).not.toHaveTextContent('its sibling ·');
+    // The chain position diagram's uncle tile: too narrow for the value, which is its hover.
+    const diagram = await screen.findByRole('region', { name: 'Chain position diagram' });
+    const time = diagram.querySelector('[data-uncle-time]')!;
+    expect(time).toHaveTextContent('time is not a date');
+    expect(time.querySelector('title')).toHaveTextContent('header time 18446744073709551615 ms');
+  });
+
+  // Lane "rvom harvest, no re-sync", round 3, item 2: the last date the API states for an uncle,
+  // 9999-12-31T23:59:59.999Z, is 07:59:59 on this site's UTC+8 clock (the first hours of 10000),
+  // and the row and the diagram's tile write it whole; one millisecond later is not a date.
+  it('reads an uncle header time on both sides of the last date the API states', async () => {
+    const last = { timestamp: '9999-12-31T23:59:59.999+00:00', timestampMs: '253402300799999' };
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      uncles: [{ ...block.uncles[0], ...last }],
+    });
+    const uncle = await api.getBlockUncle(String(N), 0);
+    vi.mocked(api.getBlockUncle).mockResolvedValue({
+      ...uncle,
+      ...last,
+      msAfterSibling: 251_702_300_799_999,
+    });
+    const { unmount } = render(<BlockDetailPage />);
+    const uncles = (await screen.findByRole('heading', { name: 'Uncles' })).closest('section')!;
+    await waitFor(() => expect(uncles).toHaveTextContent('07:59:59 UTC+8'));
+    const diagram = await screen.findByRole('region', { name: 'Chain position diagram' });
+    expect(diagram.querySelector('[data-uncle-time]')).toHaveTextContent('07:59:59 UTC+8');
+    unmount();
+
+    const none = { timestamp: null, timestampMs: '253402300800000' };
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      uncles: [{ ...block.uncles[0], ...none }],
+    });
+    vi.mocked(api.getBlockUncle).mockResolvedValue({ ...uncle, ...none, msAfterSibling: null });
+    render(<BlockDetailPage />);
+    const later = (await screen.findByRole('heading', { name: 'Uncles' })).closest('section')!;
+    await waitFor(() =>
+      expect(later).toHaveTextContent('header time 253402300800000 ms, not a date')
+    );
+    const tile = (
+      await screen.findByRole('region', { name: 'Chain position diagram' })
+    ).querySelector('[data-uncle-time]')!;
+    expect(tile).toHaveTextContent('time is not a date');
   });
 
   it('opens the raw header with JSON and Markdown and the decoded epoch (BA-19)', async () => {

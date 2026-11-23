@@ -1274,45 +1274,46 @@ async fn get_dotcell_item_detail(
     // A name is for sale when its owner prefix IS a Sale Lock instance's hash
     // prefix — a property of the name, never of an offer cell's existence.
     //
-    // The three cases are distinguished by what the owner's lock IS, never by
-    // a read failing: the prefix resolves to no known lock at all; it resolves
-    // to an ordinary lock; or it resolves to a Sale Lock, whose args must then
-    // decode or the name's state is unknown and saying "not for sale" would be
-    // a guess.
+    // A Sale Lock instance is the indexer's (`dotcell_detector`, PROTO-011;
+    // one rule for both): a lock with the Sale Lock's code whose args are a
+    // sale, `seller32 ‖ price` (`parse_sale_lock_args` reads them). A lock
+    // does not run when its cell is created, so a name's owner can point the
+    // prefix at a lock with the Sale Lock's code and args that are no sale;
+    // that lock is no instance, the name is not listed, and its owner is the
+    // lock it is (the `owner` field names it by the code it runs). The prefix
+    // resolving to no known lock, or to a lock with other code, is no sale
+    // either. Every case is decided by what the owner's lock IS, never by a
+    // read failing.
     let sale = match owner_lock {
-        None => None,
-        Some(ResolvedLock { entry, .. })
-            if !ckbadger_indexer::parser::DotCellParser::is_sale_lock(
+        Some(ResolvedLock { lock_hash, entry })
+            if ckbadger_indexer::parser::DotCellParser::is_sale_lock(
                 &entry.code_hash,
                 entry.hash_type,
             ) =>
         {
-            None
+            match ckbadger_indexer::parser::DotCellParser::parse_sale_lock_args(&entry.args) {
+                Ok((seller32, price)) => {
+                    let offer_out_point = store
+                        .list_cells_by_lock(&lock_hash, 1, None, state.append_only_store.as_ref())
+                        .map_err(|e| ApiError::internal(e.to_string()))?
+                        .into_iter()
+                        .next()
+                        .map(|(tx_hash, index, _)| DotCellOutPointResponse {
+                            tx_hash: format!("0x{}", hex::encode(tx_hash)),
+                            index,
+                        });
+                    Some(DotCellSaleResponse {
+                        price_shannons: price.to_string(),
+                        seller: resolver.resolve_full(&seller32)?,
+                        offer_out_point,
+                    })
+                }
+                // Args that are no sale: the Sale Lock's code, no instance.
+                Err(_) => None,
+            }
         }
-        Some(ResolvedLock { lock_hash, entry }) => {
-            let (seller32, price) =
-                ckbadger_indexer::parser::DotCellParser::parse_sale_lock_args(&entry.args)
-                    .map_err(|e| {
-                        ApiError::internal(format!(
-                            "listed .cell name has malformed sale lock args: identity_id=0x{}, {e}",
-                            hex::encode(identity_id)
-                        ))
-                    })?;
-            let offer_out_point = store
-                .list_cells_by_lock(&lock_hash, 1, None, state.append_only_store.as_ref())
-                .map_err(|e| ApiError::internal(e.to_string()))?
-                .into_iter()
-                .next()
-                .map(|(tx_hash, index, _)| DotCellOutPointResponse {
-                    tx_hash: format!("0x{}", hex::encode(tx_hash)),
-                    index,
-                });
-            Some(DotCellSaleResponse {
-                price_shannons: price.to_string(),
-                seller: resolver.resolve_full(&seller32)?,
-                offer_out_point,
-            })
-        }
+        // No known lock, or a lock with other code.
+        None | Some(_) => None,
     };
 
     let parent = match parent_id {

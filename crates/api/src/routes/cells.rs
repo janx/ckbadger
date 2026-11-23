@@ -966,26 +966,36 @@ fn maybe_parse_udt_decode(
 
 /// Layer-0 decode of a `.bit` AccountCell:
 /// `account_hash(32) ‖ account_id(20) ‖ next_account_id(20) ‖ expired_at(u64 LE) ‖ account`,
-/// where the tail is the UTF-8 account name itself (`casinox.bit`).
+/// where on an account's cell the tail is its name (`casinox.bit`).
 ///
-/// `Err` when the tail is not UTF-8: the DAS contracts only ever write the
-/// account name there, so a non-UTF-8 tail is corrupt data, not an opaque
-/// payload to be shown as bytes.
+/// Whether the cell names an account is the indexer's one rule
+/// (`DotbitParser::parse_account_id_from_data`), which reads the fields
+/// before the tail and never the tail: an account's name comes from the DAS
+/// witness. So the tail is read as a name only on a cell that names an
+/// account and only when it is UTF-8. Otherwise no segment covers it (the
+/// byte map shows it as bytes no decode labels) and the summary says why:
+/// the cell names no account (the DAS root AccountCell), or the bytes are
+/// not UTF-8. Neither is an error: the indexer keeps both cells, the first
+/// as no account, the second as the account its id names.
 fn maybe_parse_dotbit_decode(
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
-) -> anyhow::Result<Option<CellDeterministicDecode>> {
-    let (Some(type_code_hash), Some(type_hash_type)) =
-        (info.type_code_hash.as_ref(), info.type_hash_type)
-    else {
-        return Ok(None);
-    };
+) -> Option<CellDeterministicDecode> {
+    let type_code_hash = info.type_code_hash.as_ref()?;
+    let type_hash_type = info.type_hash_type?;
     if !is_dotbit_account_type_code_hash(type_code_hash, type_hash_type) {
-        return Ok(None);
+        return None;
     }
     if data.len() < 52 {
-        return Ok(None);
+        return None;
     }
+    let names_account = ckbadger_indexer::parser::dotbit::DotbitParser::parse_account_id_from_data(
+        type_code_hash,
+        type_hash_type,
+        info.type_args.as_deref(),
+        data,
+    )
+    .is_some();
 
     let mut segments = Vec::new();
     segments.push(CellDataSegment {
@@ -1041,27 +1051,42 @@ fn maybe_parse_dotbit_decode(
         });
     }
 
-    if data.len() > 80 {
-        let account = std::str::from_utf8(&data[80..]).map_err(|e| {
-            anyhow::anyhow!(
-                "dotbit account name is not UTF-8: bytes 80..{} of the AccountCell data: {e}",
-                data.len()
-            )
-        })?;
-        segments.push(CellDataSegment {
-            label: "account".to_string(),
-            start: 80,
-            end: data.len() as i32,
-            meaning: "DAS account name (UTF-8, includes .bit suffix)".to_string(),
-            human_value: account.to_string(),
-        });
+    let mut summary = "DAS account cell layout detected from type script".to_string();
+    let tail = data.get(80..).filter(|tail| !tail.is_empty());
+    let tail_bytes = |tail: &[u8]| match tail.len() {
+        1 => "its 1 byte after expired_at is".to_string(),
+        n => format!("its {n} bytes after expired_at are"),
+    };
+    if !names_account {
+        // At least 52 bytes and no account: the rule found the id all zero.
+        summary.push_str("; its account id is all zero, so it names no account");
+        if let Some(tail) = tail {
+            summary.push_str(&format!(
+                ", and {} not read as an account name",
+                tail_bytes(tail)
+            ));
+        }
+    } else if let Some(tail) = tail {
+        match std::str::from_utf8(tail) {
+            Ok(account) => segments.push(CellDataSegment {
+                label: "account".to_string(),
+                start: 80,
+                end: data.len() as i32,
+                meaning: "DAS account name (UTF-8, includes .bit suffix)".to_string(),
+                human_value: account.to_string(),
+            }),
+            Err(_) => summary.push_str(&format!(
+                "; {} not UTF-8 and not read as an account name",
+                tail_bytes(tail)
+            )),
+        }
     }
 
-    Ok(Some(CellDeterministicDecode {
+    Some(CellDeterministicDecode {
         kind: "dotbit_account".to_string(),
-        summary: "DAS account cell layout detected from type script".to_string(),
+        summary,
         segments,
-    }))
+    })
 }
 
 /// Layer-0 decode of a `.cell` name cell or the ring root: the values come
@@ -1686,16 +1711,15 @@ fn analyze_cell_data(
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> anyhow::Result<CellDataAnalysis> {
-    // The fallible decoders come first: each either decodes its protocol's
+    // The fallible decoder comes first: it either decodes its protocol's
     // cell, says it is not one, or reports the broken invariant.
     // Every decoder gates on its own registry protocol, so their order only
     // decides which kind of failure surfaces first, never which decode wins.
     let deterministic = if let Some(decode) = maybe_parse_dotcell_decode(info, data)? {
         Some(decode)
-    } else if let Some(decode) = maybe_parse_dotbit_decode(info, data)? {
-        Some(decode)
     } else {
-        maybe_parse_dao_decode(info, data)
+        maybe_parse_dotbit_decode(info, data)
+            .or_else(|| maybe_parse_dao_decode(info, data))
             .or_else(|| maybe_parse_spore_decode(info, data))
             .or_else(|| maybe_parse_cluster_decode(info, data))
             .or_else(|| maybe_parse_mnft_decode(info, data))
@@ -6105,14 +6129,109 @@ mod tests {
         );
     }
 
+    /// The fixed fields of [`dotbit_account_cell`]'s data, as the decode
+    /// states them.
+    fn dotbit_fixed_segments(account_id: &str) -> Vec<(String, i32, i32, String)> {
+        vec![
+            (
+                "account_hash".into(),
+                0,
+                32,
+                format!("0x{}", "11".repeat(32)),
+            ),
+            ("account_id".into(), 32, 52, account_id.into()),
+            (
+                "next_account_id".into(),
+                52,
+                72,
+                format!("0x{}", "33".repeat(20)),
+            ),
+            (
+                "expired_at".into(),
+                72,
+                80,
+                "2027-01-15T08:00:00+00:00".into(),
+            ),
+        ]
+    }
+
+    fn segments_of(decode: &CellDeterministicDecode) -> Vec<(String, i32, i32, String)> {
+        decode
+            .segments
+            .iter()
+            .map(|s| (s.label.clone(), s.start, s.end, s.human_value.clone()))
+            .collect()
+    }
+
+    /// Re-pinned (lane "rvom harvest, no re-sync", round 4): it was
+    /// `test_analyze_cell_data_dotbit_non_utf8_tail_is_an_error` and expected
+    /// "dotbit account name is not UTF-8". The indexer indexes such a cell as
+    /// the account its id names: its rule
+    /// (`DotbitParser::parse_account_id_from_data`) reads the hash, the id,
+    /// `next` and `expired_at`, never the bytes after them, and takes the name
+    /// from the DAS witness. So the bytes are stated, not an error: no
+    /// `account` segment (the byte map shows them as bytes no decode labels)
+    /// and a summary that says so. No lossy text.
     #[test]
-    fn test_analyze_cell_data_dotbit_non_utf8_tail_is_an_error() {
+    fn test_analyze_cell_data_dotbit_non_utf8_tail_is_not_read_as_a_name() {
         let (info, data) = dotbit_account_cell(&[0xff, 0xfe]);
 
-        let err = analyze_cell_data(&info, &data)
-            .expect_err("an AccountCell whose name is not UTF-8 is corrupt data, not a payload");
-        let text = format!("{err:#}");
-        assert!(text.contains("dotbit account name is not UTF-8"), "{text}");
+        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        assert!(analysis.heuristic_guesses.is_empty(), "{analysis:?}");
+        let decode = analysis.deterministic.expect("dotbit decode");
+        assert_eq!(decode.kind, "dotbit_account");
+        assert_eq!(
+            segments_of(&decode),
+            dotbit_fixed_segments(&format!("0x{}", "22".repeat(20)))
+        );
+        assert_eq!(
+            decode.summary,
+            "DAS account cell layout detected from type script; its 2 bytes after expired_at \
+             are not UTF-8 and not read as an account name"
+        );
+    }
+
+    /// A `.bit` AccountCell that names no account (its id all zero: the DAS
+    /// root AccountCell) has no account name to read, whatever bytes follow
+    /// `expired_at`, text or not (lane "rvom harvest, no re-sync", round 4):
+    /// round 1's cell for A3 was made by hand with a tail that read as text.
+    #[test]
+    fn test_analyze_cell_data_dotbit_naming_no_account_reads_no_name_from_its_tail() {
+        for (tail, bytes) in [
+            (&b"root.bit"[..], "its 8 bytes after expired_at are"),
+            (&[0x9f][..], "its 1 byte after expired_at is"),
+        ] {
+            let (info, mut data) = dotbit_account_cell(tail);
+            data[32..52].copy_from_slice(&[0; 20]);
+
+            let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+            let decode = analysis.deterministic.expect("dotbit decode");
+            assert_eq!(decode.kind, "dotbit_account");
+            assert_eq!(
+                segments_of(&decode),
+                dotbit_fixed_segments(&format!("0x{}", "00".repeat(20)))
+            );
+            assert_eq!(
+                decode.summary,
+                format!(
+                    "DAS account cell layout detected from type script; its account id is all \
+                     zero, so it names no account, and {bytes} not read as an account name"
+                )
+            );
+        }
+
+        // with nothing after `expired_at`, nothing more is said
+        let (info, mut data) = dotbit_account_cell(&[]);
+        data[32..52].copy_from_slice(&[0; 20]);
+        let decode = analyze_cell_data(&info, &data)
+            .expect("cell data analysis")
+            .deterministic
+            .expect("dotbit decode");
+        assert_eq!(
+            decode.summary,
+            "DAS account cell layout detected from type script; its account id is all zero, so \
+             it names no account"
+        );
     }
 
     #[test]

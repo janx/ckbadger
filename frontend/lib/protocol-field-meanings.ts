@@ -48,6 +48,8 @@ export const PROTOCOL_FIELD_MEANINGS: Record<
   did_ckb: {
     union: 'The molecule union id: which version of the DID data follows.',
     document: 'The DID document, CBOR-encoded.',
+    documentTrailing:
+      'Bytes after the document’s CBOR value; the contract reads one value and ignores them.',
   },
   dotcell: {
     layoutVersion: 'Layout version of the name data.',

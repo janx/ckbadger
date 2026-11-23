@@ -8,7 +8,7 @@ import {
   type IdentityProtocol,
 } from '@/components/identity/identity-overview';
 import { identityTerm } from '@/lib/identity-term';
-import type { ItemProtocol } from '@/lib/api';
+import type { DotbitWitnessRead, ItemProtocol, ProtocolVersion } from '@/lib/api';
 import {
   bitCellProtocolProducer,
   didProtocolProducer,
@@ -21,8 +21,13 @@ import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 const NOW = Date.parse('2026-10-25T13:54:13Z');
 const sec = (iso: string) => String(Date.parse(iso) / 1000);
 
-function valar(): Extract<ItemProtocol, { kind: 'dotbit' }> {
-  const p = structuredClone(dotbitV4ProtocolProducer) as Extract<ItemProtocol, { kind: 'dotbit' }>;
+/** A `.bit` protocol whose every version's witness was read (R3, lane J: the read variant). */
+type ReadDotbit = Extract<ItemProtocol, { kind: 'dotbit' }> & {
+  versions: ProtocolVersion<DotbitWitnessRead>[];
+};
+
+function valar(): ReadDotbit {
+  const p = structuredClone(dotbitV4ProtocolProducer) as ReadDotbit;
   const v0 = p.versions[0];
   v0.decoded.registeredAt = sec('2024-02-20T00:56:57Z');
   v0.decoded.expiredAt = sec('2025-02-20T00:56:57Z');
@@ -46,10 +51,30 @@ function valar(): Extract<ItemProtocol, { kind: 'dotbit' }> {
   return p;
 }
 
+/**
+ * What the API's item states of a `.bit` fixture's registration (round 2 of the harvest lane, the
+ * lead's ruling on J2): the stored row's, which the indexer writes from the latest cell's witness,
+ * so none where that cell's transaction carries no account data. The page takes the account's
+ * registration from the item; `undefined` for the other standards, which have none.
+ */
+function itemRegistration(protocol: IdentityProtocol): number | null | undefined {
+  if (protocol.kind !== 'dotbit') return undefined;
+  const latest = protocol.versions.at(-1)!.decoded;
+  return latest.witnessUnreadable === null ? Number(latest.registeredAt) : null;
+}
+/** The identity's term as the page reads it: a `.bit` account's with its item's registration. */
+const termOf = (protocol: IdentityProtocol, options: { graceEndsAt?: number } = {}) =>
+  identityTerm(protocol, { ...options, registeredAt: itemRegistration(protocol) });
+
 // Consistency round C7: the facts are the metrics row; rendered through it, each fact is the
-// row's item (its value, then its inline note).
+// row's item (its value, then its inline note). A `.bit` fixture's item registration is given
+// with it, as the page gives it.
 function Facts(props: Parameters<typeof identityFacts>[0]) {
-  return <AssetMetrics items={identityFacts(props)} />;
+  return (
+    <AssetMetrics
+      items={identityFacts({ registeredAt: itemRegistration(props.protocol), ...props })}
+    />
+  );
 }
 const facts = () => Array.from(document.querySelectorAll('[data-role="metrics"] dl > div'));
 const fact = (label: string) =>
@@ -67,13 +92,7 @@ it('names an owner’s lock by the one decision: nothing for the default lock', 
   last.lockName = 'SECP256K1/blake160';
   last.ownerAddress = ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, args });
   render(
-    <Facts
-      protocol={protocol}
-      term={identityTerm(protocol)}
-      now={NOW}
-      isLive
-      createdAtBlock={12260151}
-    />
+    <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={12260151} />
   );
   expect(fact('Owner')).toHaveTextContent(/owner and manager are the same key$/);
   expect(fact('Owner')).not.toHaveTextContent('SECP256K1');
@@ -86,7 +105,7 @@ describe('identity facts rail (ID-C6)', () => {
     render(
       <Facts
         protocol={protocol}
-        term={identityTerm(protocol)}
+        term={termOf(protocol)}
         now={NOW}
         isLive
         createdAtBlock={12260151}
@@ -138,13 +157,7 @@ describe('identity facts rail (ID-C6)', () => {
       expiredAt: null,
     };
     render(
-      <Facts
-        protocol={protocol}
-        term={identityTerm(protocol)}
-        now={NOW}
-        isLive
-        createdAtBlock={100}
-      />
+      <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={100} />
     );
     expect(fact('Expired')).toHaveTextContent('2026-04-24');
     // Lane P: the date is the value; how long ago is the metric's hover.
@@ -161,13 +174,7 @@ describe('identity facts rail (ID-C6)', () => {
   it('gives did:ckb no expiry and its creation and last update', () => {
     const protocol = structuredClone(didProtocolProducer) as IdentityProtocol;
     render(
-      <Facts
-        protocol={protocol}
-        term={identityTerm(protocol)}
-        now={NOW}
-        isLive
-        createdAtBlock={100}
-      />
+      <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={100} />
     );
     expect(fact('Expiry')).toHaveTextContent('none');
     expect(fact('Created')).toBeInTheDocument();
@@ -180,7 +187,7 @@ describe('identity facts rail (ID-C6)', () => {
     render(
       <Facts
         protocol={protocol}
-        term={identityTerm(protocol, { graceEndsAt: item.graceEndsAt })}
+        term={termOf(protocol, { graceEndsAt: item.graceEndsAt })}
         now={NOW}
         isLive
         createdAtBlock={100}
@@ -211,7 +218,7 @@ describe('identity facts rail (ID-C6)', () => {
     render(
       <Facts
         protocol={protocol}
-        term={identityTerm(protocol, { graceEndsAt: item.graceEndsAt })}
+        term={termOf(protocol, { graceEndsAt: item.graceEndsAt })}
         now={NOW}
         isLive
         createdAtBlock={100}
@@ -234,7 +241,7 @@ describe('identity facts draw no metric with nothing to say', () => {
     render(
       <Facts
         protocol={protocol}
-        term={identityTerm(protocol)}
+        term={termOf(protocol)}
         now={NOW}
         isLive
         createdAtBlock={12260151}
@@ -246,13 +253,76 @@ describe('identity facts draw no metric with nothing to say', () => {
   });
 });
 
+// R3 (lane J): the latest version's transaction carries no account data the API reads: the
+// rail and the summary say the records are not stated rather than "none set".
+//
+// RE-PINNED (round 2, the lead's ruling on J2): round 1's two tests here expected the
+// registration an EARLIER version's witness stated ('keeps its registration …': Registered
+// 2024-02-20; the summary "Registered on 2024-02-20 and renewed twice, it is held until …"). A
+// page derives nothing the stored row decides otherwise: the account's registration is its
+// item's, and the item of such an account states none.
+describe('.bit whose latest version has no account witness', () => {
+  function withoutWitness() {
+    const p = valar();
+    const last = p.versions[2];
+    (p.versions as ProtocolVersion<unknown>[])[2] = {
+      ...last,
+      decoded: {
+        accountId: last.decoded.accountId,
+        nextAccountId: null,
+        nextAccountName: null,
+        expiredAt: last.decoded.expiredAt,
+        owner: last.decoded.owner,
+        manager: last.decoded.manager,
+        lockUnreadable: null,
+        witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+      },
+    };
+    return p as Extract<ItemProtocol, { kind: 'dotbit' }>;
+  }
+
+  it('says its registration and its records are not stated', () => {
+    const protocol = withoutWitness();
+    render(
+      <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={1} />
+    );
+    expect(fact('Records')).toHaveTextContent(
+      'Recordsnot stated · its latest transaction carries no account data read here'
+    );
+    expect(itemRegistration(protocol)).toBe(null);
+    expect(fact('Registered')).toHaveTextContent(/^Registerednot stated$/);
+    // the expiry is the latest cell's own; no renewal is read across to the versions before it
+    expect(fact('Expires')).toHaveTextContent('2027-02-19');
+    expect(fact('Expires')).toHaveTextContent('never renewed');
+    expect(fact('Sub-accounts')).toBeNull();
+  });
+
+  it('says so in the summary', () => {
+    const protocol = withoutWitness();
+    render(
+      <IdentitySummary
+        protocol={protocol}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive
+        subject="valar.bit"
+      />
+    );
+    expect(screen.getByTestId('identity-summary')).toHaveTextContent(
+      /^Its registration date is not stated\. It is held until 2027-02-19\. Its owner has never changed\. Its latest transaction carries no account data read here, so its records are not stated\.$/
+    );
+  });
+});
+
 describe('identity summary (ID-C5)', () => {
   it('says how long a .bit is held, that its owner never changed, and its records', () => {
     const protocol = valar();
     render(
       <IdentitySummary
         protocol={protocol}
-        term={identityTerm(protocol)}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol)}
         now={NOW}
         isLive
         subject="valar.bit"
@@ -272,7 +342,8 @@ describe('identity summary (ID-C5)', () => {
     render(
       <IdentitySummary
         protocol={protocol}
-        term={identityTerm(protocol)}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol)}
         now={NOW}
         isLive
         subject="alice.test"
@@ -283,6 +354,29 @@ describe('identity summary (ID-C5)', () => {
     // has no expiry date.")
     expect(screen.getByTestId('identity-summary')).toHaveTextContent(
       /^A Web5 identity, created on 2023-11-15\. It names a personal data server at pds\.example\.$/
+    );
+  });
+
+  // R1 (lane J): a current document the API cannot read names nothing; the summary says so.
+  it('says a did:ckb document cannot be read rather than naming nothing', () => {
+    const protocol = structuredClone(didProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'did_ckb' }
+    >;
+    const { did, itemId } = protocol.versions[0].decoded;
+    protocol.versions[0].decoded = { did, itemId, documentUnreadable: 'document CBOR: x' };
+    render(
+      <IdentitySummary
+        protocol={protocol}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive
+        subject="did:ckb:x"
+      />
+    );
+    expect(screen.getByTestId('identity-summary')).toHaveTextContent(
+      /^A Web5 identity, created on 2023-11-15\. Its current document cannot be read\.$/
     );
   });
 });
@@ -306,13 +400,7 @@ describe('.bit witness facts (ID-B1, ID-C6)', () => {
   it('dates the last record edit and says since when sub-accounts are on', () => {
     const protocol = withWitness();
     render(
-      <Facts
-        protocol={protocol}
-        term={identityTerm(protocol)}
-        now={NOW}
-        isLive
-        createdAtBlock={1}
-      />
+      <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={1} />
     );
     expect(factLabels()).toEqual([
       'Owner',
@@ -332,7 +420,8 @@ describe('.bit witness facts (ID-B1, ID-C6)', () => {
     render(
       <IdentitySummary
         protocol={protocol}
-        term={identityTerm(protocol)}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol)}
         now={NOW}
         isLive
         subject="valar.bit"
@@ -357,7 +446,8 @@ describe('.bit Cell summary names its locks through the decision', () => {
       render(
         <IdentitySummary
           protocol={protocol}
-          term={identityTerm(protocol)}
+          registeredAt={itemRegistration(protocol)}
+          term={termOf(protocol)}
           now={NOW}
           isLive
           subject="888899.bit"
@@ -390,7 +480,8 @@ describe('.bit Cell summary when the term has ended', () => {
     render(
       <IdentitySummary
         protocol={protocol}
-        term={identityTerm(protocol)}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol)}
         now={NOW}
         isLive
         subject="888899.bit"
@@ -420,7 +511,7 @@ describe('.cell rail parties (visual pass)', () => {
     render(
       <Facts
         protocol={protocol}
-        term={identityTerm(protocol, { graceEndsAt: item.graceEndsAt })}
+        term={termOf(protocol, { graceEndsAt: item.graceEndsAt })}
         now={NOW}
         isLive
         createdAtBlock={100}
@@ -477,7 +568,7 @@ describe('.cell parties name their locks through the decision', () => {
       <>
         <Facts
           protocol={protocol}
-          term={identityTerm(protocol, { graceEndsAt: dotcell.graceEndsAt })}
+          term={termOf(protocol, { graceEndsAt: dotcell.graceEndsAt })}
           now={NOW}
           isLive
           createdAtBlock={100}
@@ -485,7 +576,8 @@ describe('.cell parties name their locks through the decision', () => {
         />
         <IdentitySummary
           protocol={protocol}
-          term={identityTerm(protocol, { graceEndsAt: dotcell.graceEndsAt })}
+          registeredAt={itemRegistration(protocol)}
+          term={termOf(protocol, { graceEndsAt: dotcell.graceEndsAt })}
           now={NOW}
           isLive
           subject="alice.cell"
@@ -527,7 +619,7 @@ it('says an unresolved .cell owner in one word, in the summary and the fact', ()
     <>
       <Facts
         protocol={protocol}
-        term={identityTerm(protocol, { graceEndsAt: dotcell.graceEndsAt })}
+        term={termOf(protocol, { graceEndsAt: dotcell.graceEndsAt })}
         now={NOW}
         isLive
         createdAtBlock={100}
@@ -535,7 +627,8 @@ it('says an unresolved .cell owner in one word, in the summary and the fact', ()
       />
       <IdentitySummary
         protocol={protocol}
-        term={identityTerm(protocol, { graceEndsAt: dotcell.graceEndsAt })}
+        registeredAt={itemRegistration(protocol)}
+        term={termOf(protocol, { graceEndsAt: dotcell.graceEndsAt })}
         now={NOW}
         isLive
         subject="alice.cell"

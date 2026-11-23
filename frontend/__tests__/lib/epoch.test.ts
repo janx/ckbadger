@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { checkHeaderEpoch, formatEpochPosition, isGenesisEpoch, parseEpoch } from '@/lib/epoch';
+import {
+  checkHeaderEpoch,
+  formatEpochFields,
+  formatEpochPosition,
+  isGenesisEpoch,
+  parseEpoch,
+} from '@/lib/epoch';
 
 describe('parseEpoch', () => {
   it('reads number(index/length)', () => {
@@ -50,6 +56,18 @@ describe('formatEpochPosition', () => {
     expect(() => formatEpochPosition({ number: 0, index: 0, length: 0 }, 20_000_000)).toThrow(
       'block 20000000: epoch 0(0/0) is the genesis header’s alone'
     );
+  });
+});
+
+// Lane "rvom harvest, no re-sync", round 3, item 3: an uncle's header may hold a fraction that is
+// no position (consensus checks an uncle's epoch number only); its fields are written as held,
+// never as "index / length", which reads as a position.
+describe('formatEpochFields', () => {
+  it('writes number · index · length as held, whatever the fraction', () => {
+    expect(formatEpochFields({ number: 5414, index: 1800, length: 1800 })).toBe(
+      '5,414 · index 1,800 · length 1,800'
+    );
+    expect(formatEpochFields({ number: 1, index: 7, length: 0 })).toBe('1 · index 7 · length 0');
   });
 });
 

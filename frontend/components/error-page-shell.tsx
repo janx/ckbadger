@@ -15,7 +15,6 @@
 // WebGL, nothing moves but the seal, which is the next block's when the tip moves.
 
 import { lazy, Suspense, useState, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { clsx } from 'clsx';
 import { Header } from '@/components/layout/header';
 import { PromptEnd } from '@/components/layout/prompt-end';
@@ -26,7 +25,6 @@ import { ShortId } from '@/components/ui/short-id';
 import { BlockLink } from '@/components/ui/block-link';
 import { Comment } from '@/components/ui/comment';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
-import { api } from '@/lib/api';
 
 interface ErrorPageShellProps {
   /** The eyebrow: what happened (`Not found · 404`, `Error · not a 404`). */
@@ -158,24 +156,28 @@ const { sealPx: SEAL_PX, sealTilt: SEAL_TILT } = ERROR_PAGE_LAYOUT;
 
 /**
  * The newest block's seal, pressed in its own place beside or below the text column, and a line
- * under it naming it. The tip is the vitals' (the status line's `tip #n`); the block's hash and
- * its transaction count are that block's own, read from `/blocks/{n}`. While neither has arrived,
- * or when either fails, there is no seal: the verse stands alone. The seal stays pressed until
- * the next tip's block is read.
+ * under it naming it, all from the vitals (the status line's `tip #n`): the tip's number, hash and
+ * transaction count come from the one tip header `/statistics/network` reads, so the page asks
+ * for nothing of its own (it read `/blocks/{n}` at every new tip for the last two). While the
+ * vitals have not arrived, or when they fail, there is no seal: the verse stands alone. The seal
+ * is the next block's when the vitals move.
  */
 function TipSeal() {
   const { data: stats } = useNetworkStats();
-  const tip = stats?.latestBlock;
-  const { data: block } = useQuery({
-    queryKey: ['block', tip],
-    queryFn: () => {
-      if (tip === undefined) throw new Error('tip seal: the vitals carry no tip yet');
-      return api.getBlock(tip);
-    },
-    enabled: tip !== undefined,
-    placeholderData: keepPreviousData,
-  });
-  if (!block) return null;
+  if (!stats) return null;
+  // The vitals of an API older than the page (before 5efd8f73) name no tip hash and no count: the
+  // page has no block to press, the state of no vitals (the lead's ruling, round 3 of lane "rvom
+  // harvest, no re-sync", item 5), never a seal of an empty hash.
+  if (
+    typeof stats.latestBlockHash !== 'string' ||
+    typeof stats.latestBlockTransactionsCount !== 'number'
+  )
+    return null;
+  const block = {
+    number: stats.latestBlock,
+    hash: stats.latestBlockHash,
+    transactionsCount: stats.latestBlockTransactionsCount,
+  };
   return (
     <figure data-seal-figure="" className="m-0 min-w-0">
       <div

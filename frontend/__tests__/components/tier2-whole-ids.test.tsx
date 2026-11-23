@@ -40,7 +40,7 @@ describe('whole ids in the evidence tier (items 8, 9)', () => {
 
   it('sets a .bit account’s id as a head id, so a 320 px screen holds it in two halves', () => {
     render(<DotbitAccountData protocol={dotbitV4ProtocolProducer as never} />);
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
     const row = section.querySelector<HTMLElement>('[data-row="account"]')!;
     const accountId = (
       dotbitV4ProtocolProducer as { versions: { decoded: { accountId: string } }[] }

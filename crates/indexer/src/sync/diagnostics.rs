@@ -10,7 +10,7 @@ use tracing::info;
 
 use crate::runtime_diag::{CgroupMemorySnapshot, FlightEvent};
 
-use super::helpers::duration_from_millis;
+use super::helpers::{duration_from_millis, next_fetch_start_after_batch};
 use super::indexer::next_start_block_from_db_tip;
 use super::types::CachedCellInfo;
 
@@ -1085,8 +1085,20 @@ pub(crate) enum UnresolvedInputCause {
     /// The batch extends the stored tip and nothing is in flight, yet inputs
     /// are missing: a real hole, which the retry budget exists to catch.
     MissingInputs,
-    /// The store already holds this batch's first block: the batch is stale
-    /// and the pipeline reset that discards it is pending.
+    /// The store already holds this batch's first block. Within one epoch the
+    /// fetcher sends contiguous ranges that start after the store tip it read
+    /// under that epoch, the writer takes them in order, only the writer moves
+    /// the tip (a commit of a batch it received, or a rollback, which lowers
+    /// it), and it bumps the epoch after every reset; so no path of the
+    /// pipeline puts the tip at or past a batch the parser still holds in that
+    /// batch's own epoch. The writer never receives the batch, so no writer
+    /// progress resolves it and the parser does not wait: it re-reads the
+    /// epoch, drops the batch as stale if a reset moved it, and otherwise
+    /// gives up at once, an invariant violation naming the batch, the store
+    /// tip and the epoch. Until review finding 7 the fetcher produced such
+    /// batches itself: after a failed fetch it forgot its position and started
+    /// again after the store tip, in the same epoch, under batches still in
+    /// flight.
     WriterPastBatch,
 }
 
@@ -1101,7 +1113,20 @@ impl UnresolvedInputCause {
         }
     }
 
-    /// What the parser is waiting for while it retries under this cause.
+    /// When the parser gives up on a batch under this cause: after the
+    /// budget's retries, or at once for `WriterPastBatch`, which it never
+    /// retries (its exit reason and its error line say which).
+    pub(crate) fn given_up(&self) -> &'static str {
+        match self {
+            UnresolvedInputCause::WriterPastBatch => "given up at once, without a retry,",
+            UnresolvedInputCause::WriterBehind
+            | UnresolvedInputCause::OrphanedTip { .. }
+            | UnresolvedInputCause::MissingInputs => "after max retries",
+        }
+    }
+
+    /// What the parser is waiting for while it retries under this cause;
+    /// under `WriterPastBatch` it does not retry, and says so.
     pub(crate) fn waiting_for(&self) -> &'static str {
         match self {
             UnresolvedInputCause::WriterBehind => {
@@ -1114,7 +1139,9 @@ impl UnresolvedInputCause {
                 "nothing in flight: the inputs are missing from the store the batch extends"
             }
             UnresolvedInputCause::WriterPastBatch => {
-                "a pipeline reset: the writer already holds this batch's first block"
+                "nothing: the store already holds this batch's first block in the batch's own \
+                 epoch, which no writer progress resolves (the writer never receives the batch) \
+                 and no pipeline reset came to drop, so the parser stops at once"
             }
         }
     }
@@ -1163,6 +1190,11 @@ pub(crate) fn classify_unresolved_inputs(
 /// the parser spent its budget on inputs only the replacement block creates,
 /// and the writer, which never received a batch, never compared the tip with
 /// the node.
+///
+/// One cause has nothing to wait for: a batch the store already holds in its
+/// own epoch (`WriterPastBatch`; the parser drops it before this call if the
+/// epoch moved). No path of the pipeline produces it, so the parser gives up
+/// on the first such attempt, spending no budget.
 pub(crate) fn advance_unresolved_retry_budget(
     retry_count: &mut usize,
     cause: &UnresolvedInputCause,
@@ -1171,15 +1203,67 @@ pub(crate) fn advance_unresolved_retry_budget(
         UnresolvedInputCause::OrphanedTip { .. } => {
             return UnresolvedRetryDecision::Retry;
         }
-        UnresolvedInputCause::WriterBehind
-        | UnresolvedInputCause::MissingInputs
-        | UnresolvedInputCause::WriterPastBatch => {}
+        UnresolvedInputCause::WriterPastBatch => {
+            return UnresolvedRetryDecision::GiveUp;
+        }
+        UnresolvedInputCause::WriterBehind | UnresolvedInputCause::MissingInputs => {}
     }
     *retry_count += 1;
     if *retry_count >= PARSER_UNRESOLVED_MAX_RETRIES {
         UnresolvedRetryDecision::GiveUp
     } else {
         UnresolvedRetryDecision::Retry
+    }
+}
+
+/// One batch whose unresolved-input retry budget ran out, as the parser
+/// reports it when it stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnresolvedGiveUp<'a> {
+    /// The cause of the attempt that spent the last of the budget.
+    pub(crate) cause: &'a UnresolvedInputCause,
+    pub(crate) batch_epoch: u64,
+    pub(crate) start_block: u64,
+    pub(crate) end_block: u64,
+    /// The store tip that attempt was classified against.
+    pub(crate) db_tip: i64,
+    pub(crate) retries: usize,
+    pub(crate) unresolved_count: usize,
+    pub(crate) db_lookup_failed: bool,
+}
+
+impl UnresolvedGiveUp<'_> {
+    /// The parser's exit reason: the batch, the store tip it was judged
+    /// against and the cause, and when it gave up: after the budget's
+    /// retries, or at once for `WriterPastBatch` (no retry is made), with what
+    /// that cause means.
+    pub(crate) fn reason(&self) -> String {
+        let mut reason = format!(
+            "unresolved input cells {} for range {}-{}: cause={}, batch_epoch={}, \
+             start_block={}, db_tip={}, retries={}, unresolved_count={}, db_lookup_failed={}",
+            self.cause.given_up(),
+            self.start_block,
+            self.end_block,
+            self.cause.name(),
+            self.batch_epoch,
+            self.start_block,
+            self.db_tip,
+            self.retries,
+            self.unresolved_count,
+            self.db_lookup_failed
+        );
+        if *self.cause == UnresolvedInputCause::WriterPastBatch {
+            reason.push_str(&format!(
+                "; no pipeline reset discarded the batch (the epoch had not moved when the \
+                 parser re-read it): the store already holds its first block {} (db_tip={}) in \
+                 the batch's own epoch {}, which the fetcher's contiguous batches of one epoch, \
+                 each starting after the store tip it read under that epoch, cannot produce, so \
+                 the batch overlaps blocks the store held before it was fetched or the tip was \
+                 moved outside the pipeline",
+                self.start_block, self.db_tip, self.batch_epoch
+            ));
+        }
+        reason
     }
 }
 
@@ -1191,8 +1275,8 @@ pub(crate) const PARSER_FROZEN_BUDGET_WARN_INTERVAL: Duration = Duration::from_s
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum UnresolvedRetryLog {
     /// The budget counts: warn on the attempt cadence. Only a real hole is
-    /// worth asking the node about; inputs that an earlier in-flight batch or
-    /// a pending reset will settle are not.
+    /// worth asking the node about; inputs an earlier in-flight batch will
+    /// supply, or that the store spent in blocks it already holds, are not.
     Counting { rpc_probe: bool },
     /// The budget is frozen: warn at most once per
     /// `PARSER_FROZEN_BUDGET_WARN_INTERVAL` and never ask the node. The
@@ -1255,10 +1339,10 @@ pub(crate) struct FetchCursor {
 pub(crate) enum FetchStart {
     /// At this block, right after the previous batch of the same epoch.
     Continue(u64),
-    /// Right after the store's tip, read anew: there is no cursor (the first
-    /// cycle, a failed fetch, a resume from a rebuild pause), or the cursor
-    /// belongs to an earlier epoch, so a pipeline reset happened since it was
-    /// computed and the position it holds is the one the reset discarded.
+    /// Right after the store's tip, read anew: there is no cursor (no batch
+    /// sent yet in this run), or the cursor belongs to an earlier epoch, so a
+    /// pipeline reset happened since it was computed and the position it holds
+    /// is the one the reset discarded.
     FromDbTip,
 }
 
@@ -1286,6 +1370,43 @@ pub(crate) fn plan_fetch_start(
             cursor.epoch,
             cycle_epoch
         ),
+    }
+}
+
+/// How a fetch cycle that read its range from the node ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FetchCycleOutcome {
+    /// The batch ending at `end_block` was sent, tagged with the cycle's epoch.
+    Sent { end_block: u64 },
+    /// Reading the range from the node failed; nothing was sent.
+    FetchFailed,
+}
+
+/// The cursor the fetcher carries out of the cycle that loaded `cycle_epoch`
+/// and ended with `outcome`. With `plan_fetch_start` it is the fetcher's whole
+/// position logic: the loop computes its cursor nowhere else.
+///
+/// A failed fetch sent nothing, so the cursor it started from is still where
+/// the next batch of the epoch begins, and the next cycle retries from there.
+/// Forgetting it (review finding 7) made that cycle start again after the
+/// store's tip, in the same epoch, while the batches sent after the tip were
+/// still in flight: the duplicate overlapped them, and once they committed
+/// its inputs were spent, so the parser retried it as `WriterPastBatch` until
+/// its budget ran out, with no reset coming because the writer never
+/// received it. A cycle that failed while starting from the store's tip
+/// keeps its cursor too (none, or one of an earlier epoch), so the retry
+/// reads the tip again: nothing of its epoch has been sent.
+pub(crate) fn cursor_after_fetch_cycle(
+    cycle_epoch: u64,
+    cursor: Option<FetchCursor>,
+    outcome: FetchCycleOutcome,
+) -> Option<FetchCursor> {
+    match outcome {
+        FetchCycleOutcome::Sent { end_block } => Some(FetchCursor {
+            epoch: cycle_epoch,
+            next_block: next_fetch_start_after_batch(end_block),
+        }),
+        FetchCycleOutcome::FetchFailed => cursor,
     }
 }
 
@@ -1681,13 +1802,15 @@ mod tests {
         );
     }
 
-    /// Unchanged behaviour: waiting on an earlier in-flight batch, and a batch
-    /// the writer has already passed (a reset is pending), both still count.
+    /// Waiting on an earlier in-flight batch, and a real hole, still count.
+    /// A batch the store already holds in its own epoch gives up at once,
+    /// spending nothing: no legitimate path produces it (the parser drops it
+    /// first if the epoch moved), so waiting would only hide the violation.
     #[test]
-    fn test_unresolved_retry_budget_counts_writer_behind_and_writer_past_batch() {
+    fn test_unresolved_retry_budget_counts_writer_behind_and_missing_inputs_but_gives_up_on_writer_past_batch(
+    ) {
         for cause in [
             UnresolvedInputCause::WriterBehind,
-            UnresolvedInputCause::WriterPastBatch,
             UnresolvedInputCause::MissingInputs,
         ] {
             let mut retry_count = 0usize;
@@ -1696,6 +1819,139 @@ mod tests {
                 UnresolvedRetryDecision::Retry
             );
             assert_eq!(retry_count, 1, "{} consumes budget", cause.name());
+        }
+        for spent in [0, 3] {
+            let mut retry_count = spent;
+            assert_eq!(
+                advance_unresolved_retry_budget(
+                    &mut retry_count,
+                    &UnresolvedInputCause::WriterPastBatch
+                ),
+                UnresolvedRetryDecision::GiveUp,
+                "writer_past_batch gives up on its first attempt (budget spent before: {spent})"
+            );
+            assert_eq!(retry_count, spent, "writer_past_batch spends no budget");
+        }
+    }
+
+    /// A give-up as the parser makes it: after the budget's retries, or for
+    /// `WriterPastBatch` at once, with none spent.
+    fn give_up(cause: &UnresolvedInputCause) -> UnresolvedGiveUp<'_> {
+        UnresolvedGiveUp {
+            cause,
+            batch_epoch: 5,
+            start_block: 101,
+            end_block: 104,
+            db_tip: 102,
+            retries: if *cause == UnresolvedInputCause::WriterPastBatch {
+                0
+            } else {
+                PARSER_UNRESOLVED_MAX_RETRIES
+            },
+            unresolved_count: 3,
+            db_lookup_failed: false,
+        }
+    }
+
+    /// The give-up reason locates the batch against the store for every
+    /// cause: its range and epoch, the store tip it was judged against, and
+    /// the cause; and when it gave up. RE-PINNED (round 3 of lane "rvom
+    /// harvest, no re-sync", item 6; the reader's words): every cause read
+    /// "after max retries" and the budget's count; a `WriterPastBatch`
+    /// give-up, since G2, makes no retry, so it reads "given up at once,
+    /// without a retry," and `retries=0`.
+    #[test]
+    fn test_unresolved_give_up_reason_names_the_batch_the_store_tip_and_the_cause() {
+        for cause in [
+            UnresolvedInputCause::WriterBehind,
+            UnresolvedInputCause::MissingInputs,
+            UnresolvedInputCause::WriterPastBatch,
+        ] {
+            let reason = give_up(&cause).reason();
+            let (when, retries) = if cause == UnresolvedInputCause::WriterPastBatch {
+                ("given up at once, without a retry,", 0)
+            } else {
+                ("after max retries", PARSER_UNRESOLVED_MAX_RETRIES)
+            };
+            for expected in [
+                format!("unresolved input cells {when} for range 101-104"),
+                format!("cause={}", cause.name()),
+                "batch_epoch=5".to_string(),
+                "start_block=101".to_string(),
+                "db_tip=102".to_string(),
+                format!("retries={retries}"),
+                "unresolved_count=3".to_string(),
+                "db_lookup_failed=false".to_string(),
+            ] {
+                assert!(
+                    reason.contains(&expected),
+                    "{}: missing `{expected}` in: {reason}",
+                    cause.name()
+                );
+            }
+        }
+    }
+
+    /// Review finding 7: a `WriterPastBatch` batch is never handed to the
+    /// writer, so a budget spent on it means no pipeline reset came, and the
+    /// batch overlaps blocks the store held in its own epoch. The reason says
+    /// so; the other causes do not carry that claim.
+    #[test]
+    fn test_writer_past_batch_give_up_says_no_reset_came_for_an_overlapping_batch() {
+        let reason = give_up(&UnresolvedInputCause::WriterPastBatch).reason();
+        for expected in [
+            "no pipeline reset discarded the batch",
+            "the store already holds its first block 101 (db_tip=102)",
+            "in the batch's own epoch 5",
+            "overlaps blocks the store held",
+        ] {
+            assert!(
+                reason.contains(expected),
+                "missing `{expected}` in: {reason}"
+            );
+        }
+        for cause in [
+            UnresolvedInputCause::WriterBehind,
+            UnresolvedInputCause::MissingInputs,
+        ] {
+            let reason = give_up(&cause).reason();
+            assert!(
+                !reason.contains("no pipeline reset"),
+                "{}: {reason}",
+                cause.name()
+            );
+        }
+    }
+
+    /// What the parser says it waits for under `WriterPastBatch`: nothing,
+    /// since G2 it stops at once (no writer progress resolves the batch and
+    /// no reset came). RE-PINNED (round 3 of lane "rvom harvest, no re-sync",
+    /// items 5 and 6; the reader's words): this was
+    /// `test_writer_past_batch_waits_for_a_reset_that_writer_progress_cannot_replace`,
+    /// asserting "pipeline reset" and "no writer progress can resolve", the
+    /// wait the parser made before G2; its error line logged that wait while
+    /// it stopped.
+    #[test]
+    fn test_writer_past_batch_says_the_parser_waits_for_nothing_and_stops_at_once() {
+        let waiting_for = UnresolvedInputCause::WriterPastBatch.waiting_for();
+        for expected in [
+            "nothing",
+            "in the batch's own epoch",
+            "no writer progress resolves",
+            "no pipeline reset came",
+            "the parser stops at once",
+        ] {
+            assert!(waiting_for.contains(expected), "{waiting_for}");
+        }
+        assert_eq!(
+            UnresolvedInputCause::WriterPastBatch.given_up(),
+            "given up at once, without a retry,"
+        );
+        for cause in [
+            UnresolvedInputCause::WriterBehind,
+            UnresolvedInputCause::MissingInputs,
+        ] {
+            assert_eq!(cause.given_up(), "after max retries", "{}", cause.name());
         }
     }
 
@@ -1969,8 +2225,7 @@ mod tests {
         }
     }
 
-    /// No cursor: the first cycle of a run, after a failed fetch, or after a
-    /// resume from a rebuild pause.
+    /// No cursor: no batch sent yet in this run.
     #[test]
     fn test_fetch_start_without_a_cursor_reads_the_db_tip() {
         for cycle_epoch in [0, 6] {
@@ -2010,6 +2265,88 @@ mod tests {
         assert!(message.contains("next_block=103"), "{message}");
         assert!(message.contains("epoch 7"), "{message}");
         assert!(message.contains("loaded epoch 6"), "{message}");
+    }
+
+    /// A sent batch moves the cursor to the block after it, under the epoch
+    /// the batch was tagged with, whatever the cursor held before.
+    #[test]
+    fn test_fetch_cursor_after_a_sent_batch_is_the_block_after_it_in_the_cycles_epoch() {
+        for (cycle_epoch, before, end_block, after) in [
+            (5, None, 102, cursor(5, 103)),
+            (5, cursor(5, 103), 110, cursor(5, 111)),
+            (6, cursor(5, 103), 120, cursor(6, 121)),
+        ] {
+            assert_eq!(
+                cursor_after_fetch_cycle(
+                    cycle_epoch,
+                    before,
+                    FetchCycleOutcome::Sent { end_block }
+                ),
+                after,
+                "cycle epoch {cycle_epoch}, cursor {before:?}, batch ending at {end_block}"
+            );
+        }
+    }
+
+    /// Review finding 7: a failed fetch sent nothing, so the position is
+    /// still right. Forgetting it made the next cycle of the same epoch start
+    /// again after the store's tip, under batches still in flight.
+    #[test]
+    fn test_fetch_cursor_survives_a_failed_fetch() {
+        assert_eq!(
+            cursor_after_fetch_cycle(5, cursor(5, 103), FetchCycleOutcome::FetchFailed),
+            cursor(5, 103),
+            "a failed fetch keeps the cursor of epoch 5 at block 103"
+        );
+        // A cycle that started from the DB tip and failed: still no cursor,
+        // or still one from an earlier epoch, so the next cycle reads the DB
+        // tip again (nothing of this epoch was sent).
+        assert_eq!(
+            cursor_after_fetch_cycle(5, None, FetchCycleOutcome::FetchFailed),
+            None
+        );
+        let older = cursor_after_fetch_cycle(6, cursor(5, 103), FetchCycleOutcome::FetchFailed);
+        assert_eq!(older, cursor(5, 103));
+        assert_eq!(plan_fetch_start(6, older).unwrap(), FetchStart::FromDbTip);
+    }
+
+    /// The fetcher's cycles in one epoch, with the store's tip held at 100 as
+    /// it is while the batches sent are still in flight: the cycle after a
+    /// failed fetch resumes where the failed one started, never at the
+    /// store's tip again (101, inside the batch 101–102 already sent).
+    #[test]
+    fn test_fetch_cycles_of_one_epoch_never_overlap_across_a_failed_fetch() {
+        const EPOCH: u64 = 5;
+        const DB_TIP_START: u64 = 101;
+        let mut cursor = None;
+        let mut sent: Vec<(u64, u64)> = Vec::new();
+        let start_of = |cursor| match plan_fetch_start(EPOCH, cursor).unwrap() {
+            FetchStart::Continue(next_block) => next_block,
+            FetchStart::FromDbTip => DB_TIP_START,
+        };
+
+        // Cycle 1: no cursor, start after the store's tip; send 101–102.
+        let start = start_of(cursor);
+        assert_eq!(start, 101);
+        sent.push((start, 102));
+        cursor =
+            cursor_after_fetch_cycle(EPOCH, cursor, FetchCycleOutcome::Sent { end_block: 102 });
+        // Cycle 2: fetching 103–104 fails.
+        assert_eq!(start_of(cursor), 103);
+        cursor = cursor_after_fetch_cycle(EPOCH, cursor, FetchCycleOutcome::FetchFailed);
+        // Cycle 3: the retry.
+        let start = start_of(cursor);
+        sent.push((start, 104));
+
+        assert_eq!(sent, vec![(101, 102), (103, 104)]);
+        for pair in sent.windows(2) {
+            assert!(
+                pair[1].0 > pair[0].1,
+                "epoch {EPOCH}: batch {:?} overlaps the batch {:?} sent before it",
+                pair[1],
+                pair[0]
+            );
+        }
     }
 
     fn evidence(source: &'static str) -> NoDivergenceEvidence<'static> {

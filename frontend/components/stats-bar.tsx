@@ -7,6 +7,7 @@ import { usePhosphor } from '@/hooks/usePhosphor';
 import { useRealtimeStore } from '@/hooks/useRealtimeStore';
 import type { NetworkStats } from '@/lib/api';
 import { BAR_EMPTY, BAR_FULL, blockBarCells } from '@/lib/blocks-text';
+import type { SocketStatus } from '@/lib/chain-mode';
 import { isGenesisEpoch, parseEpoch, type EpochInfo } from '@/lib/epoch';
 import { formatBlockNumber } from '@/lib/format-block';
 import { cn } from '@/lib/utils';
@@ -29,7 +30,7 @@ import { cn } from '@/lib/utils';
  */
 export function VitalsStrip() {
   const { data: stats, error } = useNetworkStats();
-  const isConnected = useRealtimeStore((s) => s.isConnected);
+  const socket = useRealtimeStore((s) => s.socketStatus);
   const held = useRealtimeStore((s) => s.socketHeld);
   const form: PhoneForm = usePathname() === '/' ? 'lines' : 'line';
 
@@ -52,7 +53,7 @@ export function VitalsStrip() {
       ) : (
         <VitalsLoading form={form} />
       )}
-      {held && <LiveMark connected={isConnected} form={form} />}
+      {held && <LiveMark status={socket} form={form} />}
     </section>
   );
 }
@@ -376,34 +377,49 @@ function VitalsLoading({ form }: { form: PhoneForm }) {
 
 /**
  * Whether the page's realtime socket is up (Main.dc.html "● Live", TX-01): a jade dot and "Live"
- * when it is, a dim dot and "Not live" while it is not yet or no longer connected. Only a page
+ * while it is open, a dim dot and "Not live" while it is down (an attempt ended in a close, until
+ * the next open). While the hold's first attempt is still connecting it claims nothing (rvom
+ * harvest F2, the old branch's ruling D7): the cell keeps its place and the box of "● Live", the
+ * state it settles into, with its content invisible and out of the accessibility tree and no
+ * title, so nothing moves when the socket opens and nothing was said that was not so. Only a page
  * that holds the socket shows it. On the one line below 640 (PA-14) it is its dot: at 360 the line
  * holds the block (134.4 px with eight digits, 142.8 with nine), the epoch and its bar (134.4 px)
  * and the dot with two 12 px gaps, 299.8 of 328 px (308.2), where "Not live" (77.4 px with its dot)
  * would make it 370.2. The word stays for a screen reader and in the title, and the status line's
  * mode block says it on every page.
  */
-function LiveMark({ connected, form }: { connected: boolean; form: PhoneForm }) {
+function LiveMark({ status, form }: { status: SocketStatus; form: PhoneForm }) {
+  const connected = status === 'open';
+  const settled = status !== 'connecting';
+  const quiet = settled ? undefined : 'invisible';
   return (
     <span
       role="status"
       data-testid="vitals-live"
-      data-live={connected}
+      data-socket={status}
+      data-live={settled ? connected : undefined}
       title={
-        connected ? 'Live: realtime updates connected' : 'Not live: realtime updates not connected'
+        !settled
+          ? undefined
+          : connected
+            ? 'Live: realtime updates connected'
+            : 'Not live: realtime updates not connected'
       }
       className={cn(
         'text-small ml-auto flex items-center gap-2',
         PLACE[form].live,
-        connected ? 'text-jade' : 'text-text-dim'
+        settled && (connected ? 'text-jade' : 'text-text-dim')
       )}
     >
       <span
         aria-hidden="true"
-        className={`${DOT_BOX} ${connected ? 'bg-jade' : 'bg-base-border'}`}
+        className={cn(DOT_BOX, connected ? 'bg-jade' : 'bg-base-border', quiet)}
       />
-      <span className={form === 'line' ? 'max-sm:sr-only' : undefined}>
-        {connected ? 'Live' : 'Not live'}
+      <span
+        aria-hidden={settled ? undefined : 'true'}
+        className={cn(form === 'line' && 'max-sm:sr-only', quiet)}
+      >
+        {status === 'down' ? 'Not live' : 'Live'}
       </span>
     </span>
   );

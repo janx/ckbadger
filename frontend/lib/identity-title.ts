@@ -21,14 +21,20 @@ export function identityTitleParts(
 ): { name: string; suffix: string; full: string } {
   if (kind === 'did') {
     const last = protocol?.kind === 'did_ckb' ? protocol.versions.at(-1)!.decoded : undefined;
-    const handle = last ? readDidDocument(last.document).handles[0] : undefined;
+    // R1 (lane J): a document that cannot be read has no handle to title by; the DID stands.
+    const handle =
+      last?.documentUnreadable === null ? readDidDocument(last.document).handles[0] : undefined;
     if (handle) return { ...splitHandle(handle), full: handle };
     return { name: last?.did ?? title, suffix: '', full: last?.did ?? title };
   }
-  const account =
-    protocol?.kind === 'dotbit' || protocol?.kind === 'bit_cell'
-      ? protocol.versions.at(-1)!.decoded.account
-      : title;
+  let account = title;
+  if (protocol?.kind === 'bit_cell') account = protocol.versions.at(-1)!.decoded.account;
+  else if (protocol?.kind === 'dotbit') {
+    // R3 (lane J): a version whose witness cannot be read states no account name; the title the
+    // caller has (the account's own) stands.
+    const last = protocol.versions.at(-1)!.decoded;
+    if (last.witnessUnreadable === null) account = last.account;
+  }
   const parts = identityNameParts(account, kind === 'dotcell' ? '.cell' : '.bit');
   return { ...parts, full: account };
 }

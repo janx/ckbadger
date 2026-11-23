@@ -105,6 +105,7 @@ describe('NetworkQueryScope', () => {
     expect(await screen.findByText('mainnet')).toBeInTheDocument();
     act(() => {
       useRealtimeStore.setState({
+        socketStatus: 'open',
         isConnected: true,
         latestBlock: {
           number: 999,

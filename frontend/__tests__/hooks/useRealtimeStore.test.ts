@@ -4,6 +4,7 @@ import { useRealtimeStore } from '@/hooks/useRealtimeStore';
 describe('useRealtimeStore', () => {
   beforeEach(() => {
     useRealtimeStore.setState({
+      socketStatus: 'down',
       isConnected: false,
       latestBlock: null,
       latestTx: null,
@@ -11,13 +12,21 @@ describe('useRealtimeStore', () => {
   });
 
   describe('store actions', () => {
-    it('setConnected updates isConnected state', () => {
-      const { setConnected } = useRealtimeStore.getState();
+    // re-pinned (rvom harvest, F2): the boolean's setter is the status's; `isConnected` is the
+    // status being open, set with it (it was "setConnected updates isConnected state": true, false)
+    it('setSocketStatus sets the status and isConnected, which is the status being open', () => {
+      const { setSocketStatus } = useRealtimeStore.getState();
 
-      setConnected(true);
+      setSocketStatus('open');
+      expect(useRealtimeStore.getState().socketStatus).toBe('open');
       expect(useRealtimeStore.getState().isConnected).toBe(true);
 
-      setConnected(false);
+      setSocketStatus('down');
+      expect(useRealtimeStore.getState().socketStatus).toBe('down');
+      expect(useRealtimeStore.getState().isConnected).toBe(false);
+
+      setSocketStatus('connecting');
+      expect(useRealtimeStore.getState().socketStatus).toBe('connecting');
       expect(useRealtimeStore.getState().isConnected).toBe(false);
     });
 
@@ -67,8 +76,8 @@ describe('useRealtimeStore', () => {
     });
 
     it('reset clears connection state and latest block/tx', () => {
-      const { setConnected, setLatestTx, reset } = useRealtimeStore.getState();
-      setConnected(true);
+      const { setSocketStatus, setLatestTx, reset } = useRealtimeStore.getState();
+      setSocketStatus('open');
       setLatestTx({
         hash: '0xdef456',
         blockNumber: 12345,
@@ -92,6 +101,7 @@ describe('useRealtimeStore', () => {
 
       const state = useRealtimeStore.getState();
       expect(state.isConnected).toBe(false);
+      expect(state.socketStatus).toBe('down');
       expect(state.latestBlock).toBeNull();
       expect(state.latestTx).toBeNull();
       // Whether the page holds the socket is the subscriber count's business, not the data reset's.

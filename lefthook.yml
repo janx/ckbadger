@@ -1,6 +1,11 @@
 # Lefthook configuration for ckbadger
 # Install: pnpm add -D lefthook && pnpm lefthook install
 
+# A checkout whose hook cannot find lefthook (a git worktree without node_modules) must fail the
+# commit, not pass it unchecked: without this the generated hook prints "Can't find lefthook in
+# PATH" and exits 0. Takes effect once the hooks are regenerated (`pnpm lefthook install`).
+assert_lefthook_installed: true
+
 pre-commit:
   parallel: true
   commands:

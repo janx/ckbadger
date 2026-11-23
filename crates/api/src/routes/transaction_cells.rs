@@ -128,6 +128,41 @@ pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
     })
 }
 
+/// Whether a `.bit` AccountCell is an account: ONE decision, the indexer's.
+/// Its rule is one parser, `DotbitParser::parse_account_parsed_cell`, run on
+/// the cell's data: a cell whose data names no account (the DAS root
+/// AccountCell, data too short to name one) is no account, so no identity and
+/// no display. Both sync paths run it when the cell is created and record its
+/// result per out point: the account's id (`object_outpoints`,
+/// `DOTBIT_ACCOUNT`), or the marker that the cell names none
+/// (`DOTBIT_UNINDEXED`). A reader with the cell's data reads the rule
+/// ([`display`]); a reader with only the out point (the address routes) reads
+/// its record here. Neither record, or both, is a row the index lost or wrote
+/// twice: an error naming the out point.
+pub(crate) fn recorded_dotbit_account(
+    store: &CkbadgerStore,
+    tx_hash: &[u8],
+    index: i16,
+) -> Result<Option<Vec<u8>>> {
+    let account = store.get_dotbit_account_id_by_outpoint(tx_hash, index)?;
+    let names_no_account = store.is_dotbit_unindexed_outpoint(tx_hash, index)?;
+    match (account, names_no_account) {
+        (Some(id), false) => Ok(Some(id)),
+        (None, true) => Ok(None),
+        (Some(id), true) => Err(anyhow!(
+            ".bit AccountCell 0x{}:{index} is recorded both as account 0x{} and with the marker \
+             that it names no account",
+            hex::encode(tx_hash),
+            hex::encode(&id)
+        )),
+        (None, false) => Err(anyhow!(
+            ".bit AccountCell 0x{}:{index} has neither its account id nor the marker that it \
+             names no account: the index lost a row",
+            hex::encode(tx_hash)
+        )),
+    }
+}
+
 pub fn from_parts(
     store: &CkbadgerStore,
     capacity: &str,
@@ -284,7 +319,15 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
             (p.identity_id, Some(p.account), IdentityStandard::BitCell)
         }
         Some(ProtocolScript::DotbitAccount) => {
-            let p = DotbitParser::parse_account_parsed_cell(cell).ok_or_else(malformed)?;
+            // The indexer's identity rule for an AccountCell, the same parser
+            // ([`recorded_dotbit_account`] reads its record): one whose data
+            // names no account (the DAS root AccountCell, data too short) is
+            // logged and skipped by both sync paths
+            // (`DotbitParser::parse_account_outputs`, bulk
+            // `parse_protocol_facts`), so it has no identity and no display.
+            let Some(p) = DotbitParser::parse_account_parsed_cell(cell) else {
+                return Ok(None);
+            };
             (p.account_id, p.account, IdentityStandard::DotBit)
         }
         Some(ProtocolScript::DotCellAccount) => {
@@ -1124,6 +1167,101 @@ mod tests {
         assert!(
             error.contains("payload variant") && error.contains(&hex::encode(id)),
             "{error}"
+        );
+    }
+
+    /// The DAS root AccountCell: account hash, the all-zero account id, a next
+    /// id, `expired_at = u64::MAX`, no name. Every registration in its slot
+    /// re-creates it.
+    fn das_root_account_cell_data() -> Vec<u8> {
+        let mut data = vec![0x11; 32];
+        data.extend_from_slice(&[0; 20]);
+        data.extend_from_slice(&[0x22; 20]);
+        data.extend_from_slice(&u64::MAX.to_le_bytes());
+        data
+    }
+
+    /// Review finding 9: a `.bit` AccountCell whose data names no account is
+    /// not an identity to the indexer (`DotbitParser::parse_account_outputs`
+    /// live, `parse_protocol_facts` bulk: logged and skipped, no identity
+    /// row), so its display is none, like any plain cell. It was reported
+    /// `malformed`, which failed the whole transaction detail and cell page
+    /// (500) for every transaction re-creating the DAS root AccountCell. An
+    /// AccountCell that does name an account is an identity, and its missing
+    /// row in an indexed transaction stays an error.
+    #[test]
+    fn dotbit_account_cell_naming_no_account_has_no_display_like_the_indexer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let script = ScriptResponse {
+            code_hash: ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID.into(),
+            hash_type: "type".into(),
+            args: "0x".into(),
+        };
+        let root = das_root_account_cell_data();
+        for indexed in [true, false] {
+            assert!(
+                from_parts(
+                    &store,
+                    "100000000000",
+                    &script,
+                    Some(&script),
+                    &root,
+                    indexed
+                )
+                .unwrap()
+                .is_none(),
+                "indexed={indexed}"
+            );
+        }
+
+        let mut named = root;
+        named[32..52].copy_from_slice(&[0x5a; 20]);
+        let error = from_parts(&store, "100000000000", &script, Some(&script), &named, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("missing indexed identity metadata") && error.contains(&"5a".repeat(20)),
+            "{error}"
+        );
+    }
+
+    /// The one decision's record (round 3 of lane "rvom harvest, no re-sync",
+    /// item 1): an out point the index records as an account is that account;
+    /// one it marks as naming no account is none; neither record, or both, is
+    /// an error naming the out point.
+    #[test]
+    fn recorded_dotbit_account_reads_the_indexers_record_and_refuses_neither_or_both() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let tx = [0x7a; 32];
+        let mut batch = ckbadger_store::StoreBatch::new(&store);
+        batch.put_dotbit_account_outpoint(&tx, 0, &[0x5a; 20]);
+        batch.put_dotbit_unindexed_outpoint(&tx, 1);
+        batch.put_dotbit_account_outpoint(&tx, 3, &[0x5b; 20]);
+        batch.put_dotbit_unindexed_outpoint(&tx, 3);
+        batch.commit().unwrap();
+        assert_eq!(
+            recorded_dotbit_account(&store, &tx, 0).unwrap(),
+            Some(vec![0x5a; 20])
+        );
+        assert_eq!(recorded_dotbit_account(&store, &tx, 1).unwrap(), None);
+        let lost = recorded_dotbit_account(&store, &tx, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            lost.contains(&format!("0x{}:2", "7a".repeat(32)))
+                && lost.contains("neither its account id nor the marker"),
+            "{lost}"
+        );
+        let twice = recorded_dotbit_account(&store, &tx, 3)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            twice.contains(&format!("0x{}:3", "7a".repeat(32)))
+                && twice.contains(&"5b".repeat(20))
+                && twice.contains("both"),
+            "{twice}"
         );
     }
 }

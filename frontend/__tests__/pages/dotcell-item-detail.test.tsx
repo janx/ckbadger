@@ -3,10 +3,12 @@ import Page from '@/app/identities/dotcell/[identityId]/client-page';
 import {
   api,
   ApiRequestError,
+  type DotCellItem,
   type ItemProtocol,
   type ItemCellVersion,
   type ItemCellVersions,
 } from '@/lib/api';
+import ownerUnderSaleLockCodeNoSale from '@/__tests__/fixtures/dotcell/owner-under-sale-lock-code-no-sale.json';
 import { mockItemReads, dotcellItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import { dotcellProtocolProducer as evidence } from '@/__tests__/msw/fixtures/item-producer';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
@@ -180,6 +182,48 @@ it('shows exact sale price, named seller, and the current sale offer only when l
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('alice.cell')
   );
   expect(screen.queryByText('For sale')).not.toBeInTheDocument();
+});
+// Lane "rvom harvest, no re-sync", round 2 (J4): a name whose owner prefix is a lock with the Sale
+// Lock's code and args that are no sale is not listed (the API's `sale` is null; it answered 500),
+// and the page is not quiet about it: the owner is that lock as it is, its address with the name of
+// the code it runs, "Cells Sale Lock", and nothing on the page says "For sale". The answer is the
+// API's own, exported by `test_assets_dotcell_owner_under_the_sale_lock_code_that_is_no_sale_is_
+// named_by_its_code` (crates/api/tests/api_assets.rs, `CKBADGER_D4_PRODUCER_DIR`). The name's
+// protocol states what that answer states of the name (its id, label, expiry and two parties, which
+// `/protocol` resolves through the same resolver); its cell is the producer's.
+it('shows an owner under the Sale Lock’s code whose args are no sale as that lock, and no listing (J4)', async () => {
+  const item = ownerUnderSaleLockCodeNoSale as DotCellItem;
+  expect(item.sale).toBeNull();
+  vi.mocked(api.getDotCellItemDetail).mockResolvedValue(item);
+  const protocol: ItemProtocol = structuredClone(evidence);
+  protocol.itemId = item.identityId;
+  const decoded = protocol.versions[0].decoded;
+  decoded.label = item.label;
+  decoded.name = item.name;
+  decoded.expiredAt = String(item.expiredAt);
+  decoded.owner = item.owner;
+  decoded.manager = item.manager;
+  vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
+  render(<Page identityId="support.cell" />);
+
+  // the Owner fact: the owner's address, its lock named by the code it runs
+  const facts = await screen.findByRole('region', { name: 'Metrics' });
+  const owner = within(facts).getByText('Owner', { selector: 'dt' }).parentElement!;
+  expect(within(owner).getByRole('link')).toHaveAttribute(
+    'href',
+    `/mainnet/address/${item.owner.address}`
+  );
+  expect(owner).toHaveTextContent('Cells Sale Lock');
+  // the role card says the same of the one who holds the name
+  const rights = screen.getByRole('region', { name: 'Owner and manager' });
+  expect(within(rights).getByLabelText('Owner · holds the name')).toHaveTextContent(
+    'Cells Sale Lock'
+  );
+  // and no listing: no sale fact, no "For sale" section, no price, no offer cell
+  expect(within(facts).queryByText('For sale', { selector: 'dt' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'For sale' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'For sale' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Sale offer cell' })).toBeNull();
 });
 it('links the parent, ring successor and sub-names to canonical name routes', async () => {
   const item = dotcellItem();

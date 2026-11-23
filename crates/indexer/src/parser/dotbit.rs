@@ -134,11 +134,12 @@ impl DotbitParser {
     /// The `.bit` account id an AccountCell OUTPUT's data names: the one
     /// identity rule shared by the activity builder and the materialization
     /// partition (`parse_account_outputs`, bulk protocol facts), both of which
-    /// go through `parse_identity_cell_data`. `None` when the cell names no
+    /// go through `parse_identity_cell_data`, and read by the API's decode of
+    /// the cell's data (the cell page). `None` when the cell names no
     /// account: data shorter than `hash(32) + id(20)`, or an all-zero id (the
     /// DAS root AccountCell). Mainnet AccountCells carry empty type args; the
     /// id sits at `data[32..52]`.
-    pub(crate) fn parse_account_id_from_data(
+    pub fn parse_account_id_from_data(
         type_code_hash: &[u8],
         type_hash_type: i16,
         type_args: Option<&[u8]>,

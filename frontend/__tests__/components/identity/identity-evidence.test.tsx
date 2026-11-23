@@ -8,7 +8,7 @@ import {
   DotcellStored,
   identityDataTitle,
 } from '@/components/identity/identity-evidence';
-import { api, type ItemProtocol } from '@/lib/api';
+import { api, type DidDocumentRead, type DotbitWitnessRead, type ItemProtocol } from '@/lib/api';
 import {
   bitCellProtocolProducer,
   didProtocolProducer,
@@ -37,6 +37,10 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     );
   });
 
+  // Re-pinned (round 3 of lane "rvom harvest, no re-sync", item 6; the reader's words): the section
+  // was titled "Account data, from the witness", untrue over a version whose witness was not read (its
+  // rows say so, its credit reads "Read from the cell itself"); it holds the cell's fields and the
+  // witness's, read or not, so it is "Account data · cell and witness" here and in every query below.
   // Lane P (lane E's leftover): a designed block, not a 14-row dl — the fields grouped in 32 px
   // rows (keys text-meta, values text-small), the witness's own field names as each item's hover.
   it('keeps .bit account internals in tier 2 as grouped rows, keys as stored', () => {
@@ -45,8 +49,8 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
         <DotbitAccountData protocol={dotbitV4ProtocolProducer as never} />
       </DetailTier2>
     );
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
-    expect(screen.getByRole('heading', { name: 'Account data, from the witness' })).toHaveClass(
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
+    expect(screen.getByRole('heading', { name: 'Account data · cell and witness' })).toHaveClass(
       'text-body'
     );
     expect(section.querySelector('dl')).toBeNull();
@@ -108,7 +112,7 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
       renewSubAccountPrice: '100000000',
     });
     render(<DotbitAccountData protocol={p} />);
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
     const changes = section.querySelector<HTMLElement>('[data-row="changes"]')!;
     expect(changes).toHaveTextContent(
       /^last changestransfer 2024-07-15 .+ · manager edit never · records edit 2024-06-04 /
@@ -134,6 +138,57 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
       'href',
       `/mainnet/tx/${cell.txHash}#${cell.txHash}-${cell.outputIndex}`
     );
+  });
+
+  // R3 (lane J): a version whose transaction carries no account data the API reads states the
+  // cell's own facts and why the witness's are missing; lock args it cannot read, likewise.
+  it('states a .bit version without its account witness: the cell, and why', () => {
+    const p = structuredClone(dotbitV4ProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'dotbit' }
+    >;
+    const read = p.versions[0].decoded as DotbitWitnessRead;
+    p.versions[0].decoded = {
+      accountId: read.accountId,
+      nextAccountId: read.nextAccountId,
+      nextAccountName: read.nextAccountName,
+      expiredAt: '1900000000',
+      owner: read.owner,
+      manager: read.manager,
+      lockUnreadable: null,
+      witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+    };
+    render(<DotbitAccountData protocol={p} />);
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
+    const row = (key: string) => section.querySelector(`[data-row="${key}"]`);
+    expect(row('witness')).toHaveTextContent(
+      'witnessnot read · the transaction carries no AccountCellData witness for output 0'
+    );
+    expect(row('term')).toHaveTextContent(/^expires/);
+    expect(row('owner')).toHaveTextContent('algorithm 3');
+    expect(row('account')).toHaveTextContent(read.accountId);
+    expect(row('records')).toBeNull();
+    expect(row('status')).toBeNull();
+    expect(section).toHaveTextContent('Read from the cell itself; its transaction is tx');
+  });
+
+  it('says why a .bit version names no owner or manager key', () => {
+    const p = structuredClone(dotbitV4ProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'dotbit' }
+    >;
+    Object.assign(p.versions[0].decoded, {
+      owner: null,
+      manager: null,
+      lockUnreadable: 'unsupported .bit lock algorithm 9',
+    });
+    render(<DotbitAccountData protocol={p} />);
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
+    expect(section.querySelector('[data-row="keys"]')).toHaveTextContent(
+      'owner · manager keysnot read · unsupported .bit lock algorithm 9'
+    );
+    expect(section.querySelector('[data-row="owner"]')).toBeNull();
+    expect(section.querySelector('[data-row="records"]')).not.toBeNull();
   });
 
   it('names the .bit account a .bit Cell points to as it is now, not as at minting', () => {
@@ -172,6 +227,28 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     expect(section.querySelector('pre')).toHaveTextContent('"alsoKnownAs"');
   });
 
+  // R1 (lane J): what the API could not read is said with its reason; bytes after the document's
+  // CBOR value are counted, not read as part of it.
+  it('says a did:ckb document cannot be read, and why, instead of a document', () => {
+    const p = structuredClone(didProtocolProducer) as Extract<ItemProtocol, { kind: 'did_ckb' }>;
+    const { did, itemId } = p.versions[0].decoded;
+    p.versions[0].decoded = { did, itemId, documentUnreadable: 'local_id is not UTF-8' };
+    render(<DidStored protocol={p} />);
+    const section = screen.getByRole('region', { name: 'Document as stored · not readable' });
+    expect(section).toHaveTextContent(`DID${did}`);
+    expect(section).toHaveTextContent('whylocal_id is not UTF-8');
+    expect(section.querySelector('pre')).toBeNull();
+  });
+
+  it('counts the bytes after a did:ckb document as not part of it', () => {
+    const p = structuredClone(didProtocolProducer) as Extract<ItemProtocol, { kind: 'did_ckb' }>;
+    (p.versions[0].decoded as DidDocumentRead).documentTrailingBytes = 2;
+    render(<DidStored protocol={p} />);
+    expect(screen.getByRole('region', { name: /Document as stored/ })).toHaveTextContent(
+      'after the document2 more bytes in the field, not part of the document'
+    );
+  });
+
   it('keeps the exact large CBOR integer and a non-map document whole (moved from IdentityDocument)', () => {
     const { unmount } = render(<DidStored protocol={didProtocolProducer as never} />);
     expect(screen.getByRole('region', { name: /Document as stored/ })).toHaveTextContent(
@@ -180,7 +257,7 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     unmount();
     const p = structuredClone(didProtocolProducer) as Extract<ItemProtocol, { kind: 'did_ckb' }>;
     const tagged = { $tag: '42', value: { $bytes: '0x00ff' } };
-    p.versions[0].decoded.document = tagged;
+    (p.versions[0].decoded as DidDocumentRead).document = tagged;
     render(<DidStored protocol={p} />);
     expect(
       screen.getByRole('region', { name: /Document as stored/ }).querySelector('pre')!.textContent

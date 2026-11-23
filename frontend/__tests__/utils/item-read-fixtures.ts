@@ -53,6 +53,9 @@ export function identityItem(
     txHash: v.cell.txHash,
     outputIndex: v.cell.outputIndex,
     expiredAt: kind === 'did' ? null : 1900000000,
+    // a `.bit` account's item states its registration, what the stored row has (the fixture's
+    // protocol's witness states the same second); the other standards' items carry none
+    ...(kind === 'dotbit' ? { registeredAt: 1600000000 } : {}),
   };
 }
 export function dotcellItem(): DotCellItem {

@@ -21930,9 +21930,18 @@ mod tests {
                 self.put(CKB_COLUMN_META, CKB_META_TIP_HEADER_KEY, &hash);
             }
 
-            /// Persist everything and close, so the indexer's secondary reader
-            /// sees it on open.
-            fn close(self) {
+            /// Name `hash` the tip at `number` with only its `hash -> number`
+            /// row: the node's tip reads as `number`, but block `number`
+            /// cannot be fetched, its `number -> hash` row being missing. The
+            /// row goes first, so no catch-up sees a tip without it.
+            fn set_tip_without_number_index(&self, number: u64, hash: [u8; 32]) {
+                self.put(CKB_COLUMN_INDEX, &hash, &number.to_le_bytes());
+                self.set_tip(hash);
+            }
+
+            /// Persist everything written so far, so the indexer's secondary
+            /// reader sees it on open or on its next catch-up.
+            fn flush(&self) {
                 for cf in 0..CKB_COLUMN_COUNT {
                     let handle = self
                         .db
@@ -21940,6 +21949,12 @@ mod tests {
                         .expect("node column exists");
                     self.db.flush_cf(&handle).expect("flush node chain store");
                 }
+            }
+
+            /// Persist everything and close, so the indexer's secondary reader
+            /// sees it on open.
+            fn close(self) {
+                self.flush();
             }
         }
 
@@ -22691,6 +22706,223 @@ mod tests {
             let error = run_pipeline_until_it_stops(&seeded.indexer).await;
 
             assert_no_divergence_bail(&error, &seeded, "stale-fork");
+        }
+
+        /// The store's tip passes the start of the batch the parser holds, in
+        /// that batch's own epoch, with no pipeline reset: a writer outside
+        /// the pipeline commits a block 102 while the parser retries the
+        /// node's 102, whose input nothing holds. No path of the pipeline does
+        /// this, so the parser must stop at once and say why, instead of
+        /// counting the rest of its 240-retry budget (two minutes) on a batch
+        /// only a reset could end.
+        #[tokio::test]
+        async fn parser_gives_up_at_once_when_the_store_passes_its_batch_in_the_same_epoch() {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let _log = scoped_test_log();
+            let StoreWithTipA {
+                store,
+                mut indexer,
+                hash_a,
+                dir: _dir,
+                ..
+            } = store_with_tip_a().await;
+            // The node's 102 extends A and spends an output no store and no
+            // batch holds: the parser retries it as missing inputs.
+            let node_102 = node_block(
+                NEXT_BLOCK,
+                hash_c(),
+                hash_a,
+                vec![
+                    node_cellbase(NEXT_BLOCK, CELLBASE_CAPACITY),
+                    node_tx(transfer_tx(
+                        0,
+                        0xee,
+                        FUNDING_CAPACITY - FEE,
+                        lock_script_b(),
+                    )),
+                ],
+            );
+            let node_dir = tempfile::tempdir().unwrap();
+            let node = NodeChain::create(node_dir.path());
+            node.put_canonical_hash(FLOOR_BLOCK, block_hash(FLOOR_BLOCK));
+            node.put_canonical_hash(FORK_POINT, block_hash(FORK_POINT));
+            node.put_canonical_hash(ORPHAN_TIP, hash_a);
+            node.put_block(&node_102);
+            node.set_tip(hash_c());
+            node.close();
+            let attached = attach_node(&mut indexer, node_dir.path()).await;
+
+            let deadline = Duration::from_secs(30);
+            let started = Instant::now();
+            let pipeline = indexer.run_pipeline();
+            tokio::pin!(pipeline);
+            // A missing-inputs attempt probes the node: the parser holds 102.
+            loop {
+                tokio::select! {
+                    result = &mut pipeline => {
+                        panic!("the pipeline stopped before the parser retried 102: {result:?}")
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(20)) => {
+                        if node_get_transaction_calls(&attached).await > 0 {
+                            break;
+                        }
+                        assert!(
+                            started.elapsed() < deadline,
+                            "the parser never retried block 102"
+                        );
+                    }
+                }
+            }
+
+            write_live_block(
+                &indexer,
+                block(
+                    NEXT_BLOCK,
+                    AR_DEPOSIT,
+                    vec![cellbase_tx(0xd2, CELLBASE_CAPACITY)],
+                ),
+            )
+            .await
+            .expect("the outside writer commits block 102");
+            assert_eq!(
+                store_tip(&store).map(|(number, _)| number),
+                Some(i64::try_from(NEXT_BLOCK).unwrap()),
+                "the store's tip is now the parser's batch start"
+            );
+
+            let error = match tokio::time::timeout(deadline, &mut pipeline).await {
+                Ok(Ok(())) => panic!("the pipeline returned Ok without a shutdown request"),
+                Ok(Err(error)) => error,
+                Err(_) => panic!(
+                    "the parser was still retrying {deadline:?} after the store passed its \
+                     batch, in pipeline epoch {}",
+                    indexer.pipeline_reset_epoch.load(Ordering::SeqCst)
+                ),
+            };
+            let message = format!("{error:#}");
+            for expected in [
+                "cause=writer_past_batch",
+                "batch_epoch=0",
+                "start_block=102",
+                "db_tip=102",
+                "no pipeline reset discarded the batch",
+            ] {
+                assert!(
+                    message.contains(expected),
+                    "missing `{expected}` in: {message}"
+                );
+            }
+            assert_eq!(
+                indexer.pipeline_reset_epoch.load(Ordering::SeqCst),
+                0,
+                "no reset was made"
+            );
+        }
+
+        /// The next batch the fetcher sends: its epoch, start and end block.
+        async fn next_fetched_range(
+            fetch_rx: &mut tokio::sync::mpsc::Receiver<crate::sync::pipeline::FetchedBatch>,
+        ) -> (u64, u64, u64) {
+            let (epoch, start_block, end_block, _chain_tip, _blocks) =
+                tokio::time::timeout(Duration::from_secs(30), fetch_rx.recv())
+                    .await
+                    .expect("the fetcher sends its next batch within 30 s")
+                    .expect("the fetcher's channel is open");
+            (epoch, start_block, end_block)
+        }
+
+        /// Review finding 7, through the real fetcher loop and the node reader
+        /// production uses. The fetcher sends 102–103 after the store's tip A
+        /// (101), and nothing takes the batch on to the writer, so the store's
+        /// tip stays at 101: the batch is in flight. The node's tip then names
+        /// 104 before 104 can be read, so the next fetch fails once. Before the
+        /// fix the fetcher forgot its position on that failure and, in the
+        /// same epoch, sent 102–104 over the batch in flight; once the
+        /// original committed, the duplicate's inputs were spent and the
+        /// parser burned its budget on it as `WriterPastBatch`. It must retry
+        /// from 104.
+        #[tokio::test]
+        async fn fetcher_retries_a_failed_fetch_from_its_position_while_its_batch_is_in_flight() {
+            let _log = scoped_test_log();
+            let StoreWithTipA {
+                store,
+                mut indexer,
+                hash_a,
+                dir: _dir,
+                ..
+            } = store_with_tip_a().await;
+            let node_block = |number: u64| {
+                block(
+                    number,
+                    AR_DEPOSIT,
+                    vec![node_cellbase(number, CELLBASE_CAPACITY)],
+                )
+            };
+            let node_dir = tempfile::tempdir().unwrap();
+            // The node holds A and two blocks on it; the primary stays open so
+            // the test can extend it while the fetcher's reader catches up.
+            let node = NodeChain::create(node_dir.path());
+            node.put_canonical_hash(ORPHAN_TIP, hash_a);
+            node.put_block(&node_block(102));
+            node.put_block(&node_block(103));
+            node.set_tip(block_hash(103));
+            node.flush();
+            let _attached = attach_node(&mut indexer, node_dir.path()).await;
+
+            let (fetch_tx, mut fetch_rx) = tokio::sync::mpsc::channel(16);
+            let exit_reason = Arc::new(std::sync::Mutex::new(None));
+            let fetcher = indexer.spawn_fetcher(fetch_tx, Arc::clone(&exit_reason));
+
+            let in_flight = next_fetched_range(&mut fetch_rx).await;
+            assert_eq!(
+                in_flight,
+                (0, 102, 103),
+                "the first batch starts after the store's tip"
+            );
+
+            // The node's tip names 104, which cannot be read yet: the cycle
+            // that sees this tip fails to fetch 104.
+            node.set_tip_without_number_index(104, block_hash(104));
+            node.flush();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while indexer.progress.target() != 104 {
+                assert!(
+                    Instant::now() < deadline,
+                    "the fetcher did not read the node's tip 104 within 10 s"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // That cycle refreshed its reader before it read the tip, so its
+            // fetch sees no block 104 whatever is written now. Complete 104
+            // for the retry, five seconds after the failure.
+            node.put_block(&node_block(104));
+            node.flush();
+
+            let retried = next_fetched_range(&mut fetch_rx).await;
+            fetcher.abort();
+
+            assert_eq!(
+                store_tip(&store),
+                Some((i64::try_from(ORPHAN_TIP).unwrap(), hash_a.to_vec())),
+                "nothing reached the writer: 102-103 was in flight throughout"
+            );
+            assert_eq!(
+                *exit_reason.lock().unwrap(),
+                None,
+                "the fetcher survives a failed fetch"
+            );
+            assert!(
+                retried.1 > in_flight.2,
+                "epoch {}: the retried batch {retried:?} overlaps the batch {in_flight:?} still in \
+                 flight",
+                retried.0
+            );
+            assert_eq!(
+                retried,
+                (0, 104, 104),
+                "the retry resumes where the failed fetch started, in the same epoch"
+            );
         }
     }
 }

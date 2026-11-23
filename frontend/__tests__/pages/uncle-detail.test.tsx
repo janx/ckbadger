@@ -246,6 +246,126 @@ describe('Uncle detail page', () => {
     expect(inkOf(await screen.findByText('This uncle proposed nothing.'))).toBe(READING);
   });
 
+  // R6 (lane J): a miner can embed an uncle with any u32 version and any u64 timestamp; the page
+  // states them as they are, and the sibling is still called the sibling.
+  it('states a header time that is not a date and a version above i32 as they are', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          version: 2_147_483_648,
+          timestamp: null,
+          timestampMs: '18446744073709551615',
+          msAfterSibling: null,
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const strip = screen.getByRole('group', { name: 'Uncle status' });
+    expect(strip).toHaveTextContent('18446744073709551615 ms');
+    expect(strip).toHaveTextContent('not a date · consensus does not check an uncle’s time');
+    expect(strip).toHaveTextContent('canonical, same parent');
+    const sentence = screen.getByText(/^Its sibling on the canonical chain/);
+    expect(sentence).toHaveTextContent(
+      /^Its sibling on the canonical chain, 0x\S+, was mined on the same parent, #8,775,636; this uncle’s header time is not a date, so the time between them is not stated\. #8,775,638 included it:/
+    );
+    expect(screen.getByText('Header version 2147483648')).toBeInTheDocument();
+  });
+
+  // Lane "rvom harvest, no re-sync", round 3, item 2: the API's answers on both sides of the last
+  // date it states (an RFC 3339 year has four digits): 253402300799999 ms is
+  // 9999-12-31T23:59:59.999Z, on this page's clock 10000-01-01 07:59:59 UTC+8; one millisecond
+  // later is not a date. The API served "+10000-01-01T00:00:00+00:00" for the second, which no
+  // reader takes, and this page threw on it.
+  it('reads an uncle time on both sides of the last date the API states', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          timestamp: '9999-12-31T23:59:59.999+00:00',
+          timestampMs: '253402300799999',
+          msAfterSibling: 251_702_300_799_999,
+        })
+      )
+    );
+    const { unmount } = render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    expect(screen.getByRole('group', { name: 'Uncle status' })).toHaveTextContent(
+      '10000-01-01 07:59:59 UTC+8'
+    );
+    unmount();
+
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          timestamp: null,
+          timestampMs: '253402300800000',
+          msAfterSibling: null,
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const strip = screen.getByRole('group', { name: 'Uncle status' });
+    expect(strip).toHaveTextContent('253402300800000 ms');
+    expect(strip).toHaveTextContent('not a date · consensus does not check an uncle’s time');
+  });
+
+  // Lane "rvom harvest, no re-sync", round 3, item 3: consensus does not check an uncle's DAO
+  // field, nor its epoch's index and length (only its number); the API states them as held, says an
+  // AR of 0 is no accumulated rate (`dao.arIsRate`) and a fraction that is no position has no
+  // `epoch`. The page says so and stands (it threw on the fraction).
+  it('states an uncle DAO AR of 0 as no accumulated rate', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          dao: {
+            ...blockUncle.dao,
+            raw: '0x28341e52bbf1665b000000000000000077f0143eecc3870a00e95a770f4f3407',
+            ar: '0',
+            arIsRate: false,
+          },
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const dao = screen.getByLabelText('Decoded DAO header');
+    expect(dao).toHaveTextContent(
+      'AR · 0 · no accumulated rate: consensus does not check an uncle’s DAO field'
+    );
+    expect(dao).not.toHaveTextContent('AR · accumulated rate');
+  });
+
+  it('states an uncle epoch fraction that is no position as its fields', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          epoch: null,
+          epochIndex: 1800,
+          epochLength: 1800,
+          rawEpoch: '0x7080708001526',
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const strip = screen.getByRole('group', { name: 'Uncle status' });
+    expect(strip).toHaveTextContent('5,414 · index 1,800 · length 1,800');
+    expect(strip).toHaveTextContent(
+      'not a position in its epoch · consensus checks an uncle’s epoch number only'
+    );
+    expect(strip).not.toHaveTextContent('1,800 / 1,800');
+  });
+
   it('refuses sibling facts that contradict each other', async () => {
     params.current = { id: '8775638', index: '0' };
     server.use(
