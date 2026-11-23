@@ -163,7 +163,12 @@ pub struct UncleDetailResponse {
     pub number: i64,
     pub hash: String,
     pub parent_hash: String,
-    pub timestamp: String,
+    /// RFC 3339 of the header's timestamp; `null` when that value is not a
+    /// date the formatter can express. Consensus does not check an uncle's
+    /// timestamp: a miner can embed one with any u64 (R6, lane J).
+    pub timestamp: Option<String>,
+    /// The header's timestamp exactly: milliseconds, a decimal string.
+    pub timestamp_ms: String,
     pub epoch: String,
     pub epoch_number: i64,
     pub epoch_index: i32,
@@ -175,7 +180,9 @@ pub struct UncleDetailResponse {
     pub compact_target: String,
     pub difficulty: String,
     pub nonce: String,
-    pub version: i32,
+    /// The header's version as the u32 it is; consensus does not check an
+    /// uncle's version (R6, lane J).
+    pub version: u32,
     pub transactions_root: String,
     pub proposals_hash: String,
     pub extra_hash: String,
@@ -188,7 +195,9 @@ pub struct UncleDetailResponse {
     /// its height is built on another parent (BA-43).
     pub same_parent_as: Option<i64>,
     /// Header timestamp of this uncle minus its sibling's, in ms (negative
-    /// when the uncle is older); `null` exactly when `sameParentAs` is.
+    /// when the uncle is older); `null` when `sameParentAs` is null or the
+    /// uncle's timestamp is not a date (`timestamp` null). Within the dates
+    /// the formatter expresses the difference is an exact JSON number.
     pub ms_after_sibling: Option<i64>,
 }
 
@@ -226,7 +235,11 @@ pub struct UncleBlockResponse {
     pub number: u64,
     pub hash: String,
     pub parent_hash: String,
-    pub timestamp: String,
+    /// RFC 3339 of the header's timestamp; `null` when it is not a date the
+    /// formatter can express (an uncle's timestamp is any u64; R6, lane J).
+    pub timestamp: Option<String>,
+    /// The header's timestamp exactly: milliseconds, a decimal string.
+    pub timestamp_ms: String,
     pub proposal_ids: Vec<String>,
 }
 
@@ -370,10 +383,17 @@ fn format_hash(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-/// RFC 3339 of a header's millisecond timestamp.
+/// RFC 3339 of a header's millisecond timestamp, when it is a date the
+/// formatter can express (chrono's range, about ±262,000 years) — the one
+/// header date formatter.
+fn header_date(ms: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(ms).map(|date| date.to_rfc3339())
+}
+
+/// RFC 3339 of a canonical header's millisecond timestamp. Consensus bounds a
+/// main-chain block's timestamp, so one that is no date is an error.
 fn format_header_timestamp(ms: i64, context: &str) -> Result<String, ApiRouteError> {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|date| date.to_rfc3339())
+    header_date(ms)
         .ok_or_else(|| ApiError::internal(format!("{context}: invalid timestamp {ms} ms")))
 }
 
@@ -409,24 +429,22 @@ fn raw_header_response(header: &ckb_types::core::HeaderView) -> RawBlockHeaderRe
 }
 
 /// The summary of an uncle embedded in a block, as block detail lists it.
-fn uncle_summary(
-    uncle: &ckb_types::core::UncleBlockView,
-    context: &str,
-) -> Result<UncleBlockResponse, ApiRouteError> {
-    let ms = i64::try_from(uncle.header().timestamp())
-        .map_err(|_| ApiError::internal(format!("{context}: uncle timestamp exceeds i64")))?;
-    Ok(UncleBlockResponse {
+/// Its timestamp is stated exactly, and as a date when it is one (R6, lane J).
+fn uncle_summary(uncle: &ckb_types::core::UncleBlockView) -> UncleBlockResponse {
+    let ms = uncle.header().timestamp();
+    UncleBlockResponse {
         number: uncle.number(),
         hash: format_hash(uncle.hash().as_slice()),
         parent_hash: format_hash(uncle.header().parent_hash().as_slice()),
-        timestamp: format_header_timestamp(ms, context)?,
+        timestamp: i64::try_from(ms).ok().and_then(header_date),
+        timestamp_ms: ms.to_string(),
         proposal_ids: uncle
             .data()
             .proposals()
             .into_iter()
             .map(|id| format_hash(id.as_slice()))
             .collect(),
-    })
+    }
 }
 
 fn cached_header_to_block_response(
@@ -801,8 +819,8 @@ fn read_block_evidence(
     let uncles = block
         .uncles()
         .into_iter()
-        .map(|uncle| uncle_summary(&uncle, &context))
-        .collect::<Result<Vec<_>, ApiRouteError>>()?;
+        .map(|uncle| uncle_summary(&uncle))
+        .collect::<Vec<_>>();
     let size = block.data().as_slice().len();
     let overhead_size = size
         .checked_sub(user_transactions_size)
@@ -1122,7 +1140,7 @@ fn read_block_uncle(
             "Block {block_num} has {uncle_count} uncle(s); no uncle at index {index}"
         ))
     })?;
-    let summary = uncle_summary(&uncle, &context)?;
+    let summary = uncle_summary(&uncle);
     let uncle_header = uncle.header();
     let number = i64::try_from(summary.number)
         .map_err(|_| error(format!("uncle number {} exceeds i64", summary.number)))?;
@@ -1161,21 +1179,25 @@ fn read_block_uncle(
         }
     };
     let sibling = canonical_parent.as_slice() == uncle_header.parent_hash().as_slice();
-    let ms_after_sibling = if sibling {
-        let uncle_ms = i64::try_from(uncle_header.timestamp()).map_err(|_| {
-            error(format!(
-                "uncle timestamp {} exceeds i64",
-                uncle_header.timestamp()
-            ))
-        })?;
-        Some(uncle_ms.checked_sub(canonical.timestamp).ok_or_else(|| {
-            error(format!(
-                "uncle/sibling timestamp difference overflows: {uncle_ms} - {}",
-                canonical.timestamp
-            ))
-        })?)
-    } else {
-        None
+    // R6 (lane J): the difference is stated only when the uncle's timestamp
+    // is a date (`timestamp` not null): it then fits i64, and the difference
+    // from a canonical (consensus-bounded) timestamp is an exact JSON number.
+    let ms_after_sibling = match (sibling, &summary.timestamp) {
+        (true, Some(_)) => {
+            let uncle_ms = i64::try_from(uncle_header.timestamp()).map_err(|_| {
+                error(format!(
+                    "uncle timestamp {} is a date but exceeds i64",
+                    uncle_header.timestamp()
+                ))
+            })?;
+            Some(uncle_ms.checked_sub(canonical.timestamp).ok_or_else(|| {
+                error(format!(
+                    "uncle/sibling timestamp difference overflows: {uncle_ms} - {}",
+                    canonical.timestamp
+                ))
+            })?)
+        }
+        _ => None,
     };
     let epoch = uncle_header.epoch();
     let (compact_target, difficulty) = format_pow(uncle_header.compact_target());
@@ -1187,6 +1209,7 @@ fn read_block_uncle(
         hash: summary.hash,
         parent_hash: summary.parent_hash,
         timestamp: summary.timestamp,
+        timestamp_ms: summary.timestamp_ms,
         epoch: format_epoch_display(epoch.index(), epoch.length()),
         epoch_number: i64::try_from(epoch.number())
             .map_err(|_| error(format!("uncle epoch {} exceeds i64", epoch.number())))?,
@@ -1197,7 +1220,7 @@ fn read_block_uncle(
         compact_target,
         difficulty,
         nonce: format_nonce(uncle_header.nonce()),
-        version: header_version(uncle_header.version(), &context)?,
+        version: uncle_header.version(),
         transactions_root: format_hash(uncle_header.transactions_root().as_slice()),
         proposals_hash: raw.proposals_hash,
         extra_hash: raw.extra_hash,

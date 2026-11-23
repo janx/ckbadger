@@ -357,12 +357,16 @@ or not a `.cell` identity is a `500` naming the parent and the child.
 - `BlockResponse` — single block
 - `BlockFeeStatsResponse` — total_size, total_cycles, fee-rate stats, `cycles_pending`
 - `UncleDetailResponse` — the uncle's header as the including block embeds it (`number`, `hash`,
-  `parentHash`, `timestamp`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`, `compactTarget`,
-  `difficulty`, `nonce`, `version`, `transactionsRoot`, `proposalsHash`, `extraHash`,
-  `dao: {raw, c, ar, s, u}`, `proposalIds`) plus `includedBy: {number, hash, index}` and
-  `canonicalAtHeight: {number, hash}` (the canonical block that won the uncle's height). Uncles are
-  not canonical blocks, so `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical
-  including block is 404
+  `parentHash`, `timestamp`, `timestampMs`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`,
+  `compactTarget`, `difficulty`, `nonce`, `version`, `transactionsRoot`, `proposalsHash`,
+  `extraHash`, `dao: {raw, c, ar, s, u}`, `proposalIds`) plus `includedBy: {number, hash, index}`
+  and `canonicalAtHeight: {number, hash}` (the canonical block that won the uncle's height).
+  Consensus checks neither an uncle's version nor its timestamp, so both are stated as the header
+  has them: `version` is its u32; `timestampMs` is the exact value (milliseconds, a decimal
+  string) and `timestamp` is its RFC 3339 date, `null` when the value is no date; a block
+  detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
+  `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so
+  `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical including block is 404
 - `Vec<BlockProposal>` — `proposalIndex`, `proposalId`, `committedTxHash`, `committedBlockNumber`.
   Commitments are resolved through the shared NC-Max commit-window scan (`+2..=+10`, first matching
   tx in chain order wins — the same `resolve_committed_txs` path `/graph/proposals` uses). A

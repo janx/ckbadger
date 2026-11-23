@@ -9,9 +9,28 @@ fn attach_block_evidence(config: AppConfig, numbers: &[i64]) -> AppConfig {
 
 /// [`attach_block_evidence`] with every cellbase witness carrying `message`.
 fn attach_block_evidence_with_message(
+    config: AppConfig,
+    numbers: &[i64],
+    message: &[u8],
+) -> AppConfig {
+    attach_block_evidence_with_uncles(config, numbers, message, &|number, i| {
+        use ckb_types::{core, prelude::*};
+        core::BlockBuilder::default()
+            .number((number as u64).pack())
+            .epoch(core::EpochNumberWithFraction::new(1, 0, 1800).pack())
+            .nonce((i as u128).pack())
+            .build()
+            .as_uncle()
+    })
+}
+
+/// [`attach_block_evidence_with_message`] with block `number`'s uncle `i`
+/// (of the header's `uncles_count`) built by `uncle(number, i)`.
+fn attach_block_evidence_with_uncles(
     mut config: AppConfig,
     numbers: &[i64],
     message: &[u8],
+    uncle: &dyn Fn(i64, i32) -> ckb_types::core::UncleBlockView,
 ) -> AppConfig {
     use ckb_types::{core, packed, prelude::*};
     let mut blocks = Vec::new();
@@ -95,16 +114,7 @@ fn attach_block_evidence_with_message(
         let proposals = (0..header.proposals_count)
             .map(|i| packed::ProposalShortId::new([i as u8; 10]))
             .collect();
-        let uncles = (0..header.uncles_count)
-            .map(|i| {
-                core::BlockBuilder::default()
-                    .number((number as u64).pack())
-                    .epoch(core::EpochNumberWithFraction::new(1, 0, 1800).pack())
-                    .nonce((i as u128).pack())
-                    .build()
-                    .as_uncle()
-            })
-            .collect();
+        let uncles = (0..header.uncles_count).map(|i| uncle(number, i)).collect();
         let block = core::BlockBuilder::default()
             .parent_hash(packed::Byte32::from_slice(&parent_hash).unwrap())
             .set_proposals(proposals)
@@ -1131,6 +1141,16 @@ async fn uncle_fixture_with_rival_parent(
     seed_canonical_height: bool,
     rival_parent: [u8; 32],
 ) -> UncleFixture {
+    uncle_fixture_with_header(seed_canonical_height, rival_parent, 0, 1_700_000_000_500).await
+}
+
+/// The uncle fixture with the uncle's header `version` and `timestamp` (ms).
+async fn uncle_fixture_with_header(
+    seed_canonical_height: bool,
+    rival_parent: [u8; 32],
+    version: u32,
+    timestamp: u64,
+) -> UncleFixture {
     use ckb_types::{core, packed, prelude::*};
     let mut dao = Vec::new();
     for word in [
@@ -1146,7 +1166,8 @@ async fn uncle_fixture_with_rival_parent(
     let uncle = core::BlockBuilder::default()
         .number(439u64.pack())
         .parent_hash(packed::Byte32::new(uncle_parent))
-        .timestamp(1_700_000_000_500u64.pack())
+        .version(version.pack())
+        .timestamp(timestamp.pack())
         .epoch(core::EpochNumberWithFraction::new(1, 5, 1800).pack())
         .compact_target(0x1a08a97eu32.pack())
         .nonce(0x0123_4567_89ab_cdef_0011_2233_4455_6677u128.pack())
@@ -1283,6 +1304,72 @@ async fn block_uncle_detail_names_its_sibling_and_the_time_after_it() {
     assert_eq!(status, StatusCode::OK, "{json}");
     assert!(json["sameParentAs"].is_null(), "{json}");
     assert!(json["msAfterSibling"].is_null(), "{json}");
+}
+
+/// R6 (lane J, J5): CKB's uncle verification checks an uncle's target,
+/// epoch, number, descendant limit, duplicates, proposals and PoW — not its
+/// header version or timestamp — so a miner can embed an uncle with any u32
+/// version and any u64 timestamp. Both made the uncle's page 500 (a version
+/// above i32, a timestamp above i64 or beyond a date). The response states the
+/// header's values: `version` the u32 it is, `timestampMs` the exact value,
+/// `timestamp` null when it is not a date, `msAfterSibling` null then.
+#[tokio::test]
+async fn an_uncle_header_with_any_version_and_timestamp_is_stated() {
+    for (timestamp, ms) in [
+        (u64::MAX, "18446744073709551615"),
+        // Fits i64, but past the last date the formatter expresses.
+        (9_000_000_000_000_000, "9000000000000000"),
+    ] {
+        let fixture = uncle_fixture_with_header(true, [0x37; 32], 0x8000_0000, timestamp).await;
+        let (status, json) = get_json(&fixture.app, "/blocks/440/uncles/0").await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["version"], 0x8000_0000u32, "{json}");
+        assert!(json["timestamp"].is_null(), "{json}");
+        assert_eq!(json["timestampMs"], ms, "{json}");
+        assert_eq!(json["sameParentAs"], 439, "{json}");
+        assert!(json["msAfterSibling"].is_null(), "{json}");
+    }
+    // A date: the exact value beside the formatted one, and the difference.
+    let fixture = uncle_fixture_with_rival_parent(true, [0x37; 32]).await;
+    let (status, json) = get_json(&fixture.app, "/blocks/440/uncles/0").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["timestampMs"], "1700000000500", "{json}");
+    assert_eq!(json["msAfterSibling"], 500, "{json}");
+}
+
+/// R6 (lane J, J5): the block page lists its uncles with their header time;
+/// an uncle whose timestamp is no date made the whole block's page 500.
+#[tokio::test]
+async fn a_block_embedding_an_uncle_whose_timestamp_is_no_date_is_served() {
+    use ckb_types::{core, prelude::*};
+    let store = test_store();
+    seed_proposer_header(&store, 500, &[0x50; 32]);
+    seed_proposer_header(&store, 489, &[0x48; 32]);
+    let server = MockServer::start().await;
+    mount_block_economic_state_not_finalized(&server).await;
+    let mut config = test_config(store);
+    config.ckb_rpc_url = server.uri();
+    let app = create_router(attach_block_evidence_with_uncles(
+        config,
+        &[500],
+        b"ckb 0.210.0",
+        &|number, _| {
+            core::BlockBuilder::default()
+                .number(((number - 1) as u64).pack())
+                .epoch(core::EpochNumberWithFraction::new(1, 0, 1800).pack())
+                .version(0x8000_0000u32.pack())
+                .timestamp(u64::MAX.pack())
+                .build()
+                .as_uncle()
+        },
+    ))
+    .await;
+    let (status, detail) = get_json(&app, "/blocks/500").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let uncle = &detail["uncles"][0];
+    assert!(uncle["timestamp"].is_null(), "{detail}");
+    assert_eq!(uncle["timestampMs"], "18446744073709551615", "{detail}");
+    assert_eq!(uncle["number"], 499, "{detail}");
 }
 
 #[tokio::test]
