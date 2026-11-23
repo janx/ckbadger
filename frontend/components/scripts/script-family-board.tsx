@@ -21,8 +21,9 @@ import type {
   ScriptHistoryMarkerApi,
   StackedAreaChartResponse,
 } from '@/lib/api';
-import { formatExactDecimal } from '@/lib/exact-integer';
-import { formatCkbAmount, formatUtc8Date } from '@/lib/utils';
+import { cutScaledInteger, exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
+import { SHANNONS_PER_CKB } from '@/lib/ckb-decimal';
+import { formatUtc8Date } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { BOARD_INKS, DATA_COLOR, HELD_CAPACITY_COLOR, inkStyle } from '@/lib/design-tokens';
@@ -338,8 +339,12 @@ export function ScriptHeroMetrics({
   );
 }
 
-function ckbDecimal(shannons: string): string {
-  return formatCkbAmount(shannons).full.replaceAll(',', '');
+/**
+ * A day's shannons as the CKB decimal its chart takes, all eight decimals (the chart's caption
+ * writes them): from the value itself, never a grouped figure read back.
+ */
+function ckbDecimal(shannons: string, context: string): string {
+  return cutScaledInteger(exactUnsignedInteger(shannons, context), SHANNONS_PER_CKB, 8);
 }
 
 /** The history's time axis: where a chart day falls (% of the plot) and the upgrade days on it. */
@@ -495,8 +500,8 @@ export function ScriptHistoryFigure({
     return {
       label: point.date,
       values: {
-        occupiedCapacity: ckbDecimal(held.occupiedCapacity),
-        freeCapacity: ckbDecimal(held.freeCapacity),
+        occupiedCapacity: ckbDecimal(held.occupiedCapacity, `${point.date} occupied`),
+        freeCapacity: ckbDecimal(held.freeCapacity, `${point.date} free`),
       },
     };
   });
