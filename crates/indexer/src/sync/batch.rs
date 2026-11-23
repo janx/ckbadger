@@ -12427,6 +12427,489 @@ mod tests {
             .await;
         }
 
+        // ── Round 5: sums above u128 (a valid transaction stops no sync) ──
+
+        /// 2 × `u128::MAX` and 3 × `u128::MAX`, in decimal.
+        const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+        const THRICE_MAX: &str = "1020847100762815390390123822295304634365";
+        const ONCE_MAX: &str = "340282366920938463463374607431768211455";
+
+        /// A token of each standard whose OWNER is the funding lock
+        /// ([`lock_script`], the lock of block 100's cellbase cell): its args
+        /// are that lock's hash. Why a node would serve the transactions
+        /// below: every one of them has an input under that lock, which is
+        /// owner mode. For sUDT (`c/simple_udt.c`) owner mode is "an input's
+        /// lock hash equals the script's args", and the script returns
+        /// success there before it reads any amount; for xUDT (RFC 52, no
+        /// flags) it is "an input's lock hash equals the first 32 bytes of
+        /// the args", and the amount check is skipped. Outside owner mode
+        /// either script sums a transaction's cells in u128 and fails on
+        /// overflow, so only the owner can make these. The compatible pair
+        /// is given the xUDT rule, the layout this code reads it by; what
+        /// that deployment's own script admits is not known from here.
+        fn owner_mode_tokens() -> [(Script, &'static str); 3] {
+            let owner = crate::parser::ScriptParser::compute_script_hash(&lock_script());
+            let args = format!("0x{}", hex::encode(owner));
+            a_token_of_each_standard().map(|(script, standard)| {
+                (
+                    Script {
+                        args: args.clone(),
+                        ..script
+                    },
+                    standard,
+                )
+            })
+        }
+
+        /// The owner's mint: for each of the three tokens, one cell per
+        /// `(lock, amount)` of `cells`, and the change back to the owner.
+        /// Its one input is the funding cell (owner mode).
+        fn wide_mint(hash_byte: u8, cells: &[(Script, u128)]) -> TransactionView {
+            let mut outputs = Vec::new();
+            for (token, _) in owner_mode_tokens() {
+                for (lock, amount) in cells {
+                    outputs.push((
+                        cell_of(ZERO_FIRST_CELL, lock.clone(), Some(token.clone())),
+                        amount_data(*amount),
+                    ));
+                }
+            }
+            let used = ZERO_FIRST_CELL * outputs.len() as u64;
+            outputs.push((
+                cell_of(
+                    ZERO_FIRST_FUNDING - used - ZERO_FIRST_FEE,
+                    lock_script(),
+                    None,
+                ),
+                "0x".to_string(),
+            ));
+            tx_of(hash_byte, vec![input(0xc0, 0)], outputs)
+        }
+
+        /// A transaction that consumes every token cell of `mint` and its
+        /// change (the owner's: owner mode) and creates, for each token, one
+        /// cell per `(lock, amount)` of `cells` (none: a burn), and the
+        /// change.
+        fn wide_spend(
+            hash_byte: u8,
+            mint_byte: u8,
+            minted_cells: u32,
+            cells: &[(Script, u128)],
+        ) -> TransactionView {
+            let mut outputs = Vec::new();
+            for (token, _) in owner_mode_tokens() {
+                for (lock, amount) in cells {
+                    outputs.push((
+                        cell_of(ZERO_FIRST_CELL, lock.clone(), Some(token.clone())),
+                        amount_data(*amount),
+                    ));
+                }
+            }
+            let used = ZERO_FIRST_CELL * outputs.len() as u64;
+            outputs.push((
+                cell_of(
+                    ZERO_FIRST_FUNDING - used - 2 * ZERO_FIRST_FEE,
+                    lock_script(),
+                    None,
+                ),
+                "0x".to_string(),
+            ));
+            tx_of(
+                hash_byte,
+                (0..=minted_cells)
+                    .map(|index| input(mint_byte, index))
+                    .collect(),
+                outputs,
+            )
+        }
+
+        /// What both paths must hold of EACH of the three tokens after a
+        /// chain: its transfer count, its holders (lock, balance in decimal)
+        /// and its transfer rows (amount in decimal, mint, burn).
+        struct WideToken {
+            transfers_count: i64,
+            holders: Vec<(Script, &'static str)>,
+            transfers: Vec<(&'static str, bool, bool)>,
+        }
+
+        /// Both paths write a chain whose sums exceed u128, stop nowhere, and
+        /// write the same store: the bulk sync and the live path (a block a
+        /// batch, each consumed input read from the store; and all blocks in
+        /// one batch), by named fields first (the row, the holders, which
+        /// are the cells' sums, the transfer rows) and then by every row of
+        /// the token column families, the activity rows and the cell
+        /// payloads, byte for byte.
+        async fn assert_a_wide_chain_is_written_alike_on_both_paths(
+            chain: &str,
+            blocks: &[BlockResponseWithCycles],
+            expect: WideToken,
+        ) {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    blocks,
+                )
+                .unwrap_or_else(|error| panic!("{chain}: the bulk sync stopped: {error:#}"));
+            let mut expected_holders: Vec<(Vec<u8>, String)> = expect
+                .holders
+                .iter()
+                .map(|(lock, balance)| {
+                    (
+                        crate::parser::ScriptParser::compute_script_hash(lock),
+                        balance.to_string(),
+                    )
+                })
+                .collect();
+            expected_holders.sort();
+            let mut expected_transfers: Vec<(String, bool, bool)> = expect
+                .transfers
+                .iter()
+                .map(|(amount, mint, burn)| (amount.to_string(), *mint, *burn))
+                .collect();
+            expected_transfers.sort();
+            for one_batch in [false, true] {
+                let batches = if one_batch {
+                    "all blocks in one live batch"
+                } else {
+                    "a block a live batch"
+                };
+                let dir = tempfile::tempdir().unwrap();
+                let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+                let indexer = indexer_for_live_write_test(store.clone());
+                store
+                    .set_secondary_epoch_reward(61_369_863_013_698)
+                    .unwrap();
+                write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+                let live_batches: Vec<Vec<BlockResponseWithCycles>> = if one_batch {
+                    vec![blocks[1..].to_vec()]
+                } else {
+                    blocks[1..]
+                        .iter()
+                        .map(|block| vec![block.clone()])
+                        .collect()
+                };
+                for (place, batch) in live_batches.into_iter().enumerate() {
+                    if place > 0 {
+                        // every consumed input is read from the store
+                        indexer.udt_cell_cache.clear();
+                    }
+                    write_live_blocks_with_parser_token_daily(&indexer, batch)
+                        .await
+                        .unwrap_or_else(|error| {
+                            panic!(
+                                "{chain} ({batches}): the live path stopped at the batch that \
+                                 begins with block {}: {error:#}",
+                                101 + place
+                            )
+                        });
+                }
+                for (token, standard) in owner_mode_tokens() {
+                    let type_hash = crate::parser::ScriptParser::compute_script_hash(&token);
+                    let row = store.get_token(&type_hash).unwrap().unwrap_or_else(|| {
+                        panic!("{chain} ({batches}): no row of the {standard} token")
+                    });
+                    assert_eq!(
+                        (
+                            row.first_seen_block,
+                            row.standard.as_str(),
+                            row.transfers_count
+                        ),
+                        (101, standard, expect.transfers_count),
+                        "{chain} ({batches}): the row of the {standard} token"
+                    );
+                    let holders: Vec<(Vec<u8>, String)> = store
+                        .list_token_holders(&type_hash, 10)
+                        .unwrap()
+                        .into_iter()
+                        .map(|(lock, balance)| (lock, balance.to_string()))
+                        .collect();
+                    assert_eq!(
+                        holders, expected_holders,
+                        "{chain} ({batches}): the holders of the {standard} token are its cells' \
+                         sums"
+                    );
+                    let mut transfers: Vec<(String, bool, bool)> = store
+                        .list_token_transfers(&type_hash, 20, None)
+                        .unwrap()
+                        .into_iter()
+                        .map(|(_, _, record)| {
+                            (record.amount.to_string(), record.is_mint, record.is_burn)
+                        })
+                        .collect();
+                    transfers.sort();
+                    assert_eq!(
+                        transfers, expected_transfers,
+                        "{chain} ({batches}): the transfer rows of the {standard} token (amount, \
+                         mint, burn)"
+                    );
+                }
+                assert_both_paths_wrote_alike(&bulk, &store);
+            }
+        }
+
+        /// The stop this round removes, on the CREATED side. The owner mints
+        /// two cells of `u128::MAX` of a new token to one lock, in one
+        /// transaction: that lock's cells of the token sum to 2 × u128::MAX.
+        /// The chain admits it ([`owner_mode_tokens`]). Both sync paths
+        /// stopped at it for good ("udt output delta overflow": a party's
+        /// side was summed in u128). A sum is exact now: the row, one mint of
+        /// 2 × MAX, the holder with 2 × MAX, and the party's token delta in
+        /// its activity row.
+        #[tokio::test]
+        async fn two_cells_of_u128_max_minted_to_one_lock_stop_neither_path() {
+            let holder = lock_of([0x91; 20]);
+            let blocks = zero_first_chain(vec![vec![wide_mint(
+                0xf1,
+                &[(holder.clone(), u128::MAX), (holder.clone(), u128::MAX)],
+            )]]);
+            assert_a_wide_chain_is_written_alike_on_both_paths(
+                "two cells of u128::MAX to one lock",
+                &blocks,
+                WideToken {
+                    transfers_count: 1,
+                    holders: vec![(holder.clone(), TWICE_MAX)],
+                    transfers: vec![(TWICE_MAX, true, false)],
+                },
+            )
+            .await;
+
+            // the party's token deltas in the transaction's activity row
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (_dir, store) = live_store_of(&blocks).await;
+            let actions = store
+                .get_tx_actions(101, 1, &[0xf1; 32])
+                .unwrap()
+                .expect("the mint's activity row");
+            let holder_hash = crate::parser::ScriptParser::compute_script_hash(&holder);
+            let party = actions
+                .participants
+                .iter()
+                .find(|party| {
+                    party.id == ckbadger_store::types::ParticipantId::lock(&holder_hash).unwrap()
+                })
+                .expect("the holder is a party of the mint");
+            let deltas: Vec<(String, bool)> = party
+                .item_deltas
+                .iter()
+                .map(|delta| (delta.magnitude.to_string(), delta.negative))
+                .collect();
+            assert_eq!(
+                deltas,
+                vec![(TWICE_MAX.to_string(), false); 3],
+                "the holder's three token deltas: + 2 × u128::MAX each"
+            );
+        }
+
+        /// The same mint to TWO locks: each party's side fits u128, the
+        /// token's supply (and the day's minted sum) does not.
+        #[tokio::test]
+        async fn u128_max_minted_to_each_of_two_locks_stops_neither_path() {
+            let (first, second) = (lock_of([0x91; 20]), lock_of([0x92; 20]));
+            let blocks = zero_first_chain(vec![vec![wide_mint(
+                0xf1,
+                &[(first.clone(), u128::MAX), (second.clone(), u128::MAX)],
+            )]]);
+            assert_a_wide_chain_is_written_alike_on_both_paths(
+                "u128::MAX to each of two locks",
+                &blocks,
+                WideToken {
+                    transfers_count: 2,
+                    holders: vec![(first, ONCE_MAX), (second, ONCE_MAX)],
+                    transfers: vec![(ONCE_MAX, true, false), (ONCE_MAX, true, false)],
+                },
+            )
+            .await;
+        }
+
+        /// Three cells of `u128::MAX` to one lock.
+        #[tokio::test]
+        async fn three_cells_of_u128_max_minted_to_one_lock_stop_neither_path() {
+            let holder = lock_of([0x91; 20]);
+            let blocks = zero_first_chain(vec![vec![wide_mint(
+                0xf1,
+                &[
+                    (holder.clone(), u128::MAX),
+                    (holder.clone(), u128::MAX),
+                    (holder.clone(), u128::MAX),
+                ],
+            )]]);
+            assert_a_wide_chain_is_written_alike_on_both_paths(
+                "three cells of u128::MAX to one lock",
+                &blocks,
+                WideToken {
+                    transfers_count: 1,
+                    holders: vec![(holder, THRICE_MAX)],
+                    transfers: vec![(THRICE_MAX, true, false)],
+                },
+            )
+            .await;
+        }
+
+        /// The CONSUMED side: the two cells are spent together in a later
+        /// block, by a burn in owner mode (the owner's change is an input).
+        /// The consumed side of the holder sums to 2 × u128::MAX ("udt input
+        /// delta overflow" before). After it: no holder, a mint and a burn of
+        /// 2 × MAX each.
+        #[tokio::test]
+        async fn two_cells_of_u128_max_burnt_together_in_a_later_block_stop_neither_path() {
+            let holder = lock_of([0x91; 20]);
+            let blocks = zero_first_chain(vec![
+                vec![wide_mint(
+                    0xf1,
+                    &[(holder.clone(), u128::MAX), (holder.clone(), u128::MAX)],
+                )],
+                vec![wide_spend(0xf2, 0xf1, 6, &[])],
+            ]);
+            assert_a_wide_chain_is_written_alike_on_both_paths(
+                "two cells of u128::MAX burnt together in a later block",
+                &blocks,
+                WideToken {
+                    transfers_count: 2,
+                    holders: vec![],
+                    transfers: vec![(TWICE_MAX, true, false), (TWICE_MAX, false, true)],
+                },
+            )
+            .await;
+        }
+
+        /// The same, with the mint and the burn in ONE block.
+        #[tokio::test]
+        async fn two_cells_of_u128_max_minted_and_burnt_in_one_block_stop_neither_path() {
+            let holder = lock_of([0x91; 20]);
+            let blocks = zero_first_chain(vec![vec![
+                wide_mint(
+                    0xf1,
+                    &[(holder.clone(), u128::MAX), (holder.clone(), u128::MAX)],
+                ),
+                wide_spend(0xf2, 0xf1, 6, &[]),
+            ]]);
+            assert_a_wide_chain_is_written_alike_on_both_paths(
+                "two cells of u128::MAX minted and burnt in one block",
+                &blocks,
+                WideToken {
+                    transfers_count: 2,
+                    holders: vec![],
+                    transfers: vec![(TWICE_MAX, true, false), (TWICE_MAX, false, true)],
+                },
+            )
+            .await;
+        }
+
+        /// A TRANSFER whose netted amount exceeds u128 (the parser's former
+        /// skip: "exceeds the u128 emission width, skipping token transfers
+        /// for this tx"): the holder's two cells move to another lock in one
+        /// transaction (owner mode: the owner's change is an input). It has
+        /// its transfer row with the exact amount, it is counted, and the
+        /// holders are the cells' sums: the first lock none, the second
+        /// 2 × MAX.
+        #[tokio::test]
+        async fn a_transfer_whose_netted_amount_exceeds_u128_has_its_row_on_both_paths() {
+            let (from, to) = (lock_of([0x91; 20]), lock_of([0x92; 20]));
+            let blocks = zero_first_chain(vec![
+                vec![wide_mint(
+                    0xf1,
+                    &[(from.clone(), u128::MAX), (from.clone(), u128::MAX)],
+                )],
+                vec![wide_spend(
+                    0xf2,
+                    0xf1,
+                    6,
+                    &[(to.clone(), u128::MAX), (to.clone(), u128::MAX)],
+                )],
+            ]);
+            assert_a_wide_chain_is_written_alike_on_both_paths(
+                "a transfer of 2 × u128::MAX",
+                &blocks,
+                WideToken {
+                    transfers_count: 2,
+                    holders: vec![(to, TWICE_MAX)],
+                    transfers: vec![(TWICE_MAX, true, false), (TWICE_MAX, false, false)],
+                },
+            )
+            .await;
+        }
+
+        /// A reorg over such blocks: 101 (the mint of two cells of
+        /// `u128::MAX` to one lock) and 102 (their transfer to another lock)
+        /// are written, rolled back to 100 and written again, a block a
+        /// batch: the live path stops nowhere and the store is the bulk
+        /// sync's, byte for byte.
+        #[tokio::test]
+        async fn a_reorg_over_sums_above_u128_rolls_back_and_replays_byte_equal() {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (from, to) = (lock_of([0x91; 20]), lock_of([0x92; 20]));
+            let blocks = zero_first_chain(vec![
+                vec![wide_mint(
+                    0xf1,
+                    &[(from.clone(), u128::MAX), (from.clone(), u128::MAX)],
+                )],
+                vec![wide_spend(
+                    0xf2,
+                    0xf1,
+                    6,
+                    &[(to.clone(), u128::MAX), (to.clone(), u128::MAX)],
+                )],
+            ]);
+            let bulk =
+                crate::sync::bulk_build::materialize_bulk_artifacts_from_node_blocks_for_test(
+                    &blocks,
+                )
+                .unwrap_or_else(|error| panic!("the bulk sync stopped: {error:#}"));
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let indexer = indexer_for_live_write_test(store.clone());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            write_live_block(&indexer, blocks[0].clone()).await.unwrap();
+            let holders = |store: &CkbadgerStore| -> Vec<Vec<String>> {
+                owner_mode_tokens()
+                    .into_iter()
+                    .map(|(token, _)| {
+                        store
+                            .list_token_holders(
+                                &crate::parser::ScriptParser::compute_script_hash(&token),
+                                10,
+                            )
+                            .unwrap()
+                            .into_iter()
+                            .map(|(_, balance)| balance.to_string())
+                            .collect()
+                    })
+                    .collect()
+            };
+            for round in ["first", "replayed"] {
+                for block in &blocks[1..] {
+                    indexer.udt_cell_cache.clear();
+                    write_live_blocks_with_parser_token_daily(&indexer, vec![block.clone()])
+                        .await
+                        .unwrap_or_else(|error| {
+                            panic!("the live path stopped ({round} writing): {error:#}")
+                        });
+                }
+                assert_eq!(
+                    holders(&store),
+                    vec![vec![TWICE_MAX.to_string()]; 3],
+                    "{round} writing"
+                );
+                if round == "first" {
+                    indexer.writer.cleanup_batch_range(101, 102).unwrap();
+                    // as the writer loop does after a cleanup
+                    indexer.reconcile_hodl_tracker_with_tip(100).unwrap();
+                    indexer.reconcile_cell_dist_tracker_with_tip(100).unwrap();
+                    assert_eq!(
+                        holders(&store),
+                        vec![Vec::<String>::new(); 3],
+                        "the rollback takes the holders with their cells"
+                    );
+                }
+            }
+            assert_both_paths_wrote_alike(&bulk, &store);
+        }
+
         /// Lane "token row and delta order" (A.3): a consumed cell under a
         /// UDT pair that carries an amount, zero included, and whose token
         /// has no row. Since a token has its row from its first cell with an
