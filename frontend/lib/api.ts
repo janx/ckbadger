@@ -1991,7 +1991,8 @@ export interface ItemFeedContext {
   actedOn: 'self' | 'neighbour';
   /**
    * F2 identities (round 2) — R2b-b-19: what changed between the consumed and created version;
-   * null without both. `ownerChanged` is null for `.cell` (its owner lives in the data).
+   * null without both. `ownerChanged` is null for `.cell` (its owner lives in the data), and for
+   * a `.bit` row where either version's lock args name no das-lock key (`lockUnreadable`).
    */
   versionDiff?: {
     ownerChanged: boolean | null;

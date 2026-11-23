@@ -1113,7 +1113,20 @@ impl UnresolvedInputCause {
         }
     }
 
-    /// What the parser is waiting for while it retries under this cause.
+    /// When the parser gives up on a batch under this cause: after the
+    /// budget's retries, or at once for `WriterPastBatch`, which it never
+    /// retries (its exit reason and its error line say which).
+    pub(crate) fn given_up(&self) -> &'static str {
+        match self {
+            UnresolvedInputCause::WriterPastBatch => "given up at once, without a retry,",
+            UnresolvedInputCause::WriterBehind
+            | UnresolvedInputCause::OrphanedTip { .. }
+            | UnresolvedInputCause::MissingInputs => "after max retries",
+        }
+    }
+
+    /// What the parser is waiting for while it retries under this cause;
+    /// under `WriterPastBatch` it does not retry, and says so.
     pub(crate) fn waiting_for(&self) -> &'static str {
         match self {
             UnresolvedInputCause::WriterBehind => {
@@ -1126,9 +1139,9 @@ impl UnresolvedInputCause {
                 "nothing in flight: the inputs are missing from the store the batch extends"
             }
             UnresolvedInputCause::WriterPastBatch => {
-                "a pipeline reset: the store already holds this batch's first block in the \
-                 batch's own epoch, and no writer progress can resolve a batch the writer \
-                 never receives"
+                "nothing: the store already holds this batch's first block in the batch's own \
+                 epoch, which no writer progress resolves (the writer never receives the batch) \
+                 and no pipeline reset came to drop, so the parser stops at once"
             }
         }
     }
@@ -1221,12 +1234,14 @@ pub(crate) struct UnresolvedGiveUp<'a> {
 
 impl UnresolvedGiveUp<'_> {
     /// The parser's exit reason: the batch, the store tip it was judged
-    /// against and the cause; for `WriterPastBatch`, also what running out of
-    /// budget on it means.
+    /// against and the cause, and when it gave up: after the budget's
+    /// retries, or at once for `WriterPastBatch` (no retry is made), with what
+    /// that cause means.
     pub(crate) fn reason(&self) -> String {
         let mut reason = format!(
-            "unresolved input cells after max retries for range {}-{}: cause={}, batch_epoch={}, \
+            "unresolved input cells {} for range {}-{}: cause={}, batch_epoch={}, \
              start_block={}, db_tip={}, retries={}, unresolved_count={}, db_lookup_failed={}",
+            self.cause.given_up(),
             self.start_block,
             self.end_block,
             self.cause.name(),
@@ -1819,6 +1834,8 @@ mod tests {
         }
     }
 
+    /// A give-up as the parser makes it: after the budget's retries, or for
+    /// `WriterPastBatch` at once, with none spent.
     fn give_up(cause: &UnresolvedInputCause) -> UnresolvedGiveUp<'_> {
         UnresolvedGiveUp {
             cause,
@@ -1826,7 +1843,11 @@ mod tests {
             start_block: 101,
             end_block: 104,
             db_tip: 102,
-            retries: PARSER_UNRESOLVED_MAX_RETRIES,
+            retries: if *cause == UnresolvedInputCause::WriterPastBatch {
+                0
+            } else {
+                PARSER_UNRESOLVED_MAX_RETRIES
+            },
             unresolved_count: 3,
             db_lookup_failed: false,
         }
@@ -1834,7 +1855,11 @@ mod tests {
 
     /// The give-up reason locates the batch against the store for every
     /// cause: its range and epoch, the store tip it was judged against, and
-    /// the cause.
+    /// the cause; and when it gave up. RE-PINNED (round 3 of lane "rvom
+    /// harvest, no re-sync", item 6; the reader's words): every cause read
+    /// "after max retries" and the budget's count; a `WriterPastBatch`
+    /// give-up, since G2, makes no retry, so it reads "given up at once,
+    /// without a retry," and `retries=0`.
     #[test]
     fn test_unresolved_give_up_reason_names_the_batch_the_store_tip_and_the_cause() {
         for cause in [
@@ -1843,13 +1868,18 @@ mod tests {
             UnresolvedInputCause::WriterPastBatch,
         ] {
             let reason = give_up(&cause).reason();
+            let (when, retries) = if cause == UnresolvedInputCause::WriterPastBatch {
+                ("given up at once, without a retry,", 0)
+            } else {
+                ("after max retries", PARSER_UNRESOLVED_MAX_RETRIES)
+            };
             for expected in [
-                "unresolved input cells after max retries for range 101-104".to_string(),
+                format!("unresolved input cells {when} for range 101-104"),
                 format!("cause={}", cause.name()),
                 "batch_epoch=5".to_string(),
                 "start_block=101".to_string(),
                 "db_tip=102".to_string(),
-                format!("retries={PARSER_UNRESOLVED_MAX_RETRIES}"),
+                format!("retries={retries}"),
                 "unresolved_count=3".to_string(),
                 "db_lookup_failed=false".to_string(),
             ] {
@@ -1893,20 +1923,36 @@ mod tests {
         }
     }
 
-    /// What the parser waits for under `WriterPastBatch`: a reset, the only
-    /// thing that ends the wait, because the writer never receives the batch.
+    /// What the parser says it waits for under `WriterPastBatch`: nothing,
+    /// since G2 it stops at once (no writer progress resolves the batch and
+    /// no reset came). RE-PINNED (round 3 of lane "rvom harvest, no re-sync",
+    /// items 5 and 6; the reader's words): this was
+    /// `test_writer_past_batch_waits_for_a_reset_that_writer_progress_cannot_replace`,
+    /// asserting "pipeline reset" and "no writer progress can resolve", the
+    /// wait the parser made before G2; its error line logged that wait while
+    /// it stopped.
     #[test]
-    fn test_writer_past_batch_waits_for_a_reset_that_writer_progress_cannot_replace() {
+    fn test_writer_past_batch_says_the_parser_waits_for_nothing_and_stops_at_once() {
         let waiting_for = UnresolvedInputCause::WriterPastBatch.waiting_for();
-        assert!(waiting_for.contains("pipeline reset"), "{waiting_for}");
-        assert!(
-            waiting_for.contains("no writer progress can resolve"),
-            "{waiting_for}"
+        for expected in [
+            "nothing",
+            "in the batch's own epoch",
+            "no writer progress resolves",
+            "no pipeline reset came",
+            "the parser stops at once",
+        ] {
+            assert!(waiting_for.contains(expected), "{waiting_for}");
+        }
+        assert_eq!(
+            UnresolvedInputCause::WriterPastBatch.given_up(),
+            "given up at once, without a retry,"
         );
-        assert!(
-            waiting_for.contains("in the batch's own epoch"),
-            "{waiting_for}"
-        );
+        for cause in [
+            UnresolvedInputCause::WriterBehind,
+            UnresolvedInputCause::MissingInputs,
+        ] {
+            assert_eq!(cause.given_up(), "after max retries", "{}", cause.name());
+        }
     }
 
     const STORED_TIP_HASH: [u8; 32] = [0x11; 32];

@@ -182,6 +182,14 @@ fn current_pattern(
     // reason and no steps — the indexer's DOB decode worker refuses the same
     // `dob` with the same two parsers and records each DOB spore of the
     // cluster as failed (`ClusterMetadataInvalid`).
+    //
+    // The description read here is the cluster's stored row, which holds the
+    // cell's bytes as the chain has them (the indexer writes it from the
+    // cluster cell). So the API cannot tell a row damaged in the store from a
+    // description its creator wrote that the parsers refuse: both read as
+    // `dobUnreadable` (a non-JSON description as `notDob`), not as a 500
+    // (round 3 of lane "rvom harvest, no re-sync", item 6; the reader's
+    // finding 6, no change).
     let unreadable =
         |e: anyhow::Error| json!({"status":"dobUnreadable","reason":format!("{e:#}"),"steps":[]});
     let version = match parse_dob_version_from_cluster(dob) {

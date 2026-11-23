@@ -37,6 +37,10 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     );
   });
 
+  // Re-pinned (round 3 of lane "rvom harvest, no re-sync", item 6; the reader's words): the section
+  // was titled "Account data, from the witness", untrue over a version whose witness was not read (its
+  // rows say so, its credit reads "Read from the cell itself"); it holds the cell's fields and the
+  // witness's, read or not, so it is "Account data · cell and witness" here and in every query below.
   // Lane P (lane E's leftover): a designed block, not a 14-row dl — the fields grouped in 32 px
   // rows (keys text-meta, values text-small), the witness's own field names as each item's hover.
   it('keeps .bit account internals in tier 2 as grouped rows, keys as stored', () => {
@@ -45,8 +49,8 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
         <DotbitAccountData protocol={dotbitV4ProtocolProducer as never} />
       </DetailTier2>
     );
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
-    expect(screen.getByRole('heading', { name: 'Account data, from the witness' })).toHaveClass(
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
+    expect(screen.getByRole('heading', { name: 'Account data · cell and witness' })).toHaveClass(
       'text-body'
     );
     expect(section.querySelector('dl')).toBeNull();
@@ -108,7 +112,7 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
       renewSubAccountPrice: '100000000',
     });
     render(<DotbitAccountData protocol={p} />);
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
     const changes = section.querySelector<HTMLElement>('[data-row="changes"]')!;
     expect(changes).toHaveTextContent(
       /^last changestransfer 2024-07-15 .+ · manager edit never · records edit 2024-06-04 /
@@ -155,7 +159,7 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
       witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
     };
     render(<DotbitAccountData protocol={p} />);
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
     const row = (key: string) => section.querySelector(`[data-row="${key}"]`);
     expect(row('witness')).toHaveTextContent(
       'witnessnot read · the transaction carries no AccountCellData witness for output 0'
@@ -179,7 +183,7 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
       lockUnreadable: 'unsupported .bit lock algorithm 9',
     });
     render(<DotbitAccountData protocol={p} />);
-    const section = screen.getByRole('region', { name: 'Account data, from the witness' });
+    const section = screen.getByRole('region', { name: 'Account data · cell and witness' });
     expect(section.querySelector('[data-row="keys"]')).toHaveTextContent(
       'owner · manager keysnot read · unsupported .bit lock algorithm 9'
     );

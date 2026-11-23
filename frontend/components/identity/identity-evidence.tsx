@@ -283,7 +283,7 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
     ];
   }
   return (
-    <Tier2Section title="Account data, from the witness">
+    <Tier2Section title="Account data · cell and witness">
       <div className="min-w-0">
         {rows.map((row) => (
           <div

@@ -328,7 +328,7 @@ it('reads like the .bit board: badge, summary, held-until bar, domain facts, int
   const tier1 = document.querySelector('[data-tier="1"]')!;
   expect(tier1).not.toHaveTextContent(/witness version|account status|algorithm \d/);
   expect(
-    screen.getByRole('region', { name: 'Account data, from the witness' }).closest('[data-tier]')
+    screen.getByRole('region', { name: 'Account data · cell and witness' }).closest('[data-tier]')
   ).toHaveAttribute('data-tier', '2');
   // No second heading repeating the name (ID-B4); no raw Unix seconds in tier 1 (ID-C7) — the
   // decoded JSON in tier 2 keeps them as the evidence they are.

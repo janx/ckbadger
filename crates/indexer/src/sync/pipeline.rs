@@ -1871,6 +1871,7 @@ impl Indexer {
                             pipeline_epoch = batch_epoch,
                             db_tip,
                             retries = unresolved_retry_count,
+                            given_up = cause.given_up(),
                             cause = cause.name(),
                             waiting_for = cause.waiting_for(),
                             unresolved_count = unresolved_outpoints.len(),
@@ -1878,7 +1879,7 @@ impl Indexer {
                             db_lookup_failed,
                             unresolved_local_probe = %unresolved_local_probe,
                             unresolved_rpc_probe = %unresolved_rpc_probe,
-                            "Parser: unresolved input cells persisted after max retries; stopping parser task"
+                            "Parser: unresolved input cells the parser gives up on; stopping parser task"
                         );
                         record_worker_exit_reason(
                             &parser_exit_reason_for_parser,
