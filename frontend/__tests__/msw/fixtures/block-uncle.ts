@@ -6,6 +6,7 @@ export const blockUncle: BlockUncle = {
   hash: `0x${'ee'.repeat(32)}`,
   parentHash: `0x${'dd'.repeat(32)}`,
   timestamp: '2026-02-21T23:59:40.123Z',
+  timestampMs: String(Date.parse('2026-02-21T23:59:40.123Z')),
   epoch: '1/1800',
   epochNumber: 5414,
   epochIndex: 1,

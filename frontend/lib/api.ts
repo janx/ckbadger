@@ -212,7 +212,13 @@ interface Block {
     number: number;
     hash: string;
     parentHash: string;
-    timestamp: string;
+    /**
+     * R6 (lane J): RFC 3339 of the uncle header's timestamp; null when that value is not a date
+     * (consensus does not check an uncle's timestamp — any u64). `timestampMs` is always exact.
+     */
+    timestamp: string | null;
+    /** The uncle header's timestamp exactly: milliseconds, a decimal string. */
+    timestampMs: string;
     proposalIds: string[];
   }>;
   number: number;
@@ -252,7 +258,10 @@ interface BlockUncle {
   number: number;
   hash: string;
   parentHash: string;
-  timestamp: string;
+  /** R6 (lane J): null when the header's timestamp is not a date; `timestampMs` is exact. */
+  timestamp: string | null;
+  /** The header's timestamp exactly: milliseconds, a decimal string. */
+  timestampMs: string;
   /** `index/length` within the epoch, as on `Block`. */
   epoch: string;
   epochNumber: number;
@@ -272,7 +281,10 @@ interface BlockUncle {
   // F2 blocks (R10, BA-43): the uncle's sibling facts, computed by the API.
   /** `canonicalAtHeight.number` when that block shares the uncle's parent; otherwise null. */
   sameParentAs: number | null;
-  /** Uncle timestamp minus its sibling's, in ms (negative if older); null exactly when `sameParentAs` is. */
+  /**
+   * Uncle timestamp minus its sibling's, in ms (negative if older); null when `sameParentAs` is
+   * null or the uncle's timestamp is not a date (`timestamp` null).
+   */
   msAfterSibling: number | null;
   // F2 blocks (R2b-a 6, BA-41): the header's packed epoch as hex, as `Block.rawHeader.epoch`.
   rawEpoch: string;

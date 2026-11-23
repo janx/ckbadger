@@ -246,6 +246,34 @@ describe('Uncle detail page', () => {
     expect(inkOf(await screen.findByText('This uncle proposed nothing.'))).toBe(READING);
   });
 
+  // R6 (lane J): a miner can embed an uncle with any u32 version and any u64 timestamp; the page
+  // states them as they are, and the sibling is still called the sibling.
+  it('states a header time that is not a date and a version above i32 as they are', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          version: 2_147_483_648,
+          timestamp: null,
+          timestampMs: '18446744073709551615',
+          msAfterSibling: null,
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const strip = screen.getByRole('group', { name: 'Uncle status' });
+    expect(strip).toHaveTextContent('18446744073709551615 ms');
+    expect(strip).toHaveTextContent('not a date · consensus does not check an uncle’s time');
+    expect(strip).toHaveTextContent('canonical, same parent');
+    const sentence = screen.getByText(/^Its sibling on the canonical chain/);
+    expect(sentence).toHaveTextContent(
+      /^Its sibling on the canonical chain, 0x\S+, was mined on the same parent, #8,775,636; this uncle’s header time is not a date, so the time between them is not stated\. #8,775,638 included it:/
+    );
+    expect(screen.getByText('Header version 2147483648')).toBeInTheDocument();
+  });
+
   it('refuses sibling facts that contradict each other', async () => {
     params.current = { id: '8775638', index: '0' };
     server.use(

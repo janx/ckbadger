@@ -83,13 +83,19 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
     );
   if (uncle.canonicalAtHeight.hash.toLowerCase() === uncle.hash.toLowerCase())
     throw new Error(`${context}: the uncle hash is the canonical block at its height`);
-  // R10: the API says whether the canonical block at this height shares the uncle's parent.
-  if ((uncle.sameParentAs === null) !== (uncle.msAfterSibling === null))
-    throw new Error(`${context}: sibling facts disagree (sameParentAs vs msAfterSibling)`);
+  // R10: the API says whether the canonical block at this height shares the uncle's parent; R6
+  // (lane J): the time after it is stated exactly when it does and the uncle's time is a date.
+  if ((uncle.msAfterSibling !== null) !== (uncle.sameParentAs !== null && uncle.timestamp !== null))
+    throw new Error(
+      `${context}: sibling facts disagree (sameParentAs, timestamp vs msAfterSibling)`
+    );
   if (uncle.sameParentAs !== null && uncle.sameParentAs !== uncle.canonicalAtHeight.number)
     throw new Error(
       `${context}: sibling ${formatBlockNumber(uncle.sameParentAs)} is not the canonical block at its height`
     );
+  // the canonical block at its height shares its parent (the API's `sameParentAs`); the time
+  // between them is stated only when the uncle's own time is a date (R6, lane J)
+  const sibling = uncle.sameParentAs !== null;
   const delay =
     uncle.msAfterSibling === null
       ? null
@@ -147,26 +153,34 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
             dot: 'text-dim',
             note: `uncle ${index}`,
           },
-          {
-            label: 'time',
-            value: <Utc8DateTime timestamp={uncle.timestamp} />,
-            note: [
-              <Utc8Age key="age" timestamp={uncle.timestamp} />,
-              delay && `${delay} its sibling`,
-            ],
-          },
+          // R6 (lane J): consensus does not check an uncle's timestamp; one that is not a date
+          // is stated as the exact value it is
+          uncle.timestamp === null
+            ? {
+                label: 'time',
+                value: <span className="[overflow-wrap:anywhere]">{uncle.timestampMs} ms</span>,
+                note: 'not a date · consensus does not check an uncle’s time',
+              }
+            : {
+                label: 'time',
+                value: <Utc8DateTime timestamp={uncle.timestamp} />,
+                note: [
+                  <Utc8Age key="age" timestamp={uncle.timestamp} />,
+                  delay && `${delay} its sibling`,
+                ],
+              },
           // the label names the block (lane P1 follow-up; review chain-a: it wrote a number and
           // its value was a bare hash): the uncle's sibling, the canonical block on the same
           // parent, or the canonical block at its height on another; a label no wider than
           // "included by", which the strip's phone grid holds at 320 beside the time
           {
-            label: delay ? 'sibling' : 'canonical',
+            label: sibling ? 'sibling' : 'canonical',
             value: (
               <Link look="inline" href={`/blocks/${uncle.canonicalAtHeight.hash}`}>
                 <Hash hash={uncle.canonicalAtHeight.hash} size="row" />
               </Link>
             ),
-            note: delay ? 'canonical, same parent' : 'another parent',
+            note: sibling ? 'canonical, same parent' : 'another parent',
           },
           { label: 'epoch', value: epoch },
         ],
@@ -177,14 +191,16 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
               line, the height said twice): the block at its height and the parent, then the
               block that included it and what an uncle is; the height is the h1's */}
           <p className="text-body leading-relaxed">
-            {delay ? (
+            {sibling ? (
               <>
                 Its sibling on the canonical chain,{' '}
                 <Link look="inline" href={`/blocks/${uncle.canonicalAtHeight.hash}`}>
                   <Hash hash={uncle.canonicalAtHeight.hash} size="row" />
                 </Link>
-                , was mined on the same parent, {blockLink(uncle.number - 1)}, and this uncle came{' '}
-                {delay} it.
+                , was mined on the same parent, {blockLink(uncle.number - 1)}
+                {delay
+                  ? `, and this uncle came ${delay} it.`
+                  : '; this uncle’s header time is not a date, so the time between them is not stated.'}
               </>
             ) : (
               <>

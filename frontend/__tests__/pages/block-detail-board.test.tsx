@@ -65,6 +65,7 @@ const block = {
       hash: h('cc'),
       parentHash: PARENT_OF_UNCLE,
       timestamp: '2026-10-25T00:55:26.272Z',
+      timestampMs: String(Date.parse('2026-10-25T00:55:26.272Z')),
       proposalIds: [],
     },
   ],
@@ -184,6 +185,7 @@ beforeEach(() => {
     hash: h('cc'),
     parentHash: PARENT_OF_UNCLE,
     timestamp: '2026-10-25T00:55:26.272Z',
+    timestampMs: String(Date.parse('2026-10-25T00:55:26.272Z')),
     epoch: '1001/1472',
     epochNumber: 15_173,
     epochIndex: 1001,
@@ -735,6 +737,32 @@ describe('Block board · second tier', () => {
     expect(uncles).toHaveTextContent('92 ms after its sibling · 0 proposals');
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
     expect(await within(proposals).findByText('2 · both committed')).toBeInTheDocument();
+  });
+
+  // R6 (lane J): consensus does not check an uncle's timestamp; one that is not a date is stated
+  // as the exact value it is, and the time after its sibling is not said.
+  it('states an uncle header time that is not a date as its exact value', async () => {
+    const never = { timestamp: null, timestampMs: '18446744073709551615' };
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      uncles: [{ ...block.uncles[0], ...never }],
+    });
+    const uncle = await api.getBlockUncle(String(N), 0);
+    vi.mocked(api.getBlockUncle).mockResolvedValue({ ...uncle, ...never, msAfterSibling: null });
+    render(<BlockDetailPage />);
+    const uncles = (await screen.findByRole('heading', { name: 'Uncles' })).closest('section')!;
+    await waitFor(() =>
+      expect(uncles).toHaveTextContent(/sibling of #20,827,931 0x.+, same parent #20,827,930/)
+    );
+    expect(uncles).toHaveTextContent(
+      'header time 18446744073709551615 ms, not a date · 0 proposals'
+    );
+    expect(uncles).not.toHaveTextContent('its sibling ·');
+    // The chain position diagram's uncle tile: too narrow for the value, which is its hover.
+    const diagram = await screen.findByRole('region', { name: 'Chain position diagram' });
+    const time = diagram.querySelector('[data-uncle-time]')!;
+    expect(time).toHaveTextContent('time is not a date');
+    expect(time.querySelector('title')).toHaveTextContent('header time 18446744073709551615 ms');
   });
 
   it('opens the raw header with JSON and Markdown and the decoded epoch (BA-19)', async () => {
