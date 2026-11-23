@@ -1703,6 +1703,106 @@ fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_abo
     );
 }
 
+/// The same transaction through the MIRROR itself, a whole refresh round:
+/// the node's pool holds a pending transaction that spends two committed
+/// cells of `u128::MAX` of an sUDT whose owner is the spender (the token's
+/// args are the hash of the spender's lock: owner mode, so the node admitted
+/// it). The mirror publishes its record, complete, with the spender's token
+/// delta of − 2 × u128::MAX, and reports no entry error. With the builder's
+/// refusal the round reported one entry error ("activity interpretation
+/// failed: udt input delta overflow: …"), kept the transaction among its
+/// failed ones and published no record of it.
+#[tokio::test]
+async fn a_pending_transaction_whose_token_cells_sum_above_u128_has_its_record_in_the_mirror() {
+    let (source, mirror, mut refresher) = setup(100);
+    let owner = 0xAA;
+    let token = RpcScript {
+        code_hash: SUDT_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(lock_hash(SECP_LOCK_CODE_HASH, owner))),
+    };
+    let max = format!("0x{}", hex::encode(u128::MAX.to_le_bytes()));
+    let mut parent = TxBuilder::new(0xF0).input(&hex32(0xEE), 0);
+    for _ in 0..2 {
+        parent.outputs.push((
+            14_200_000_000,
+            script(SECP_LOCK_CODE_HASH, owner),
+            Some(token.clone()),
+            max.clone(),
+        ));
+    }
+    let spend = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .input(&hex32(0xF0), 1)
+        .output(28_300_000_000, 0xBB)
+        .build();
+
+    source.set_info(pool_info(1));
+    source.set_raw_pool(RawTxPool {
+        pending: vec![([0x01; 32], entry(1_700_000_000_000))],
+        proposed: vec![],
+    });
+    source.set_transaction(
+        [0xF0; 32],
+        PoolTxLookup {
+            status: NodeTxStatus::Committed,
+            transaction: Some(parent.build()),
+            block_number: Some(4_000),
+            block_hash: Some([0x44; 32]),
+        },
+    );
+    source.set_transaction([0x01; 32], lookup(spend, NodeTxStatus::Pending));
+
+    let outcome = refresher.refresh_once().await;
+    assert_eq!(outcome.error, None);
+    let snapshot = mirror.load();
+    assert_eq!(
+        (
+            outcome.entry_errors,
+            snapshot
+                .status
+                .entry_errors
+                .iter()
+                .map(|error| format!("{error:?}"))
+                .collect::<Vec<_>>()
+        ),
+        (0, Vec::<String>::new()),
+        "the pending transaction is no failed entry"
+    );
+    let record = snapshot
+        .records
+        .get(&[0x01; 32])
+        .expect("the pending transaction has its record");
+    assert_eq!(record.pool_status, PoolStatus::Pending);
+    assert_eq!(record.interpretation, Interpretation::Complete);
+    let actions = record
+        .actions
+        .as_ref()
+        .expect("a complete record has actions");
+    let deltas: Vec<(Vec<u8>, String, bool)> = actions
+        .participants
+        .iter()
+        .flat_map(|party| {
+            party.item_deltas.iter().map(|delta| {
+                (
+                    party.id.as_bytes().to_vec(),
+                    delta.magnitude.to_string(),
+                    delta.negative,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![(
+            lock_hash(SECP_LOCK_CODE_HASH, owner).to_vec(),
+            "680564733841876926926749214863536422910".to_string(),
+            true
+        )],
+        "the spender's one token delta, − 2 × u128::MAX"
+    );
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier
