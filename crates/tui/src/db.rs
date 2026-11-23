@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use ckbadger_common::epoch::{header_epoch, HeaderEpoch, HeaderEpochError};
 use ckbadger_common::{
     format_duration_smart, BackgroundTaskEntry, BackgroundTasksData, BulkBuildProgressData,
     MemoryStatsData, PipelineProgressData, SyncProgressData, SyncStatusData,
@@ -41,8 +42,9 @@ struct ApiNetworkStats {
 }
 
 /// The tip header's epoch from `/statistics/network`, block `block`'s (`latestBlock`), by the one
-/// header-epoch rule: an index inside its epoch, or the zero epoch CKB builds the genesis header
-/// with (`0(0/0)`, number, index and length 0), which is block 0's alone.
+/// header-epoch rule, [`header_epoch`]: an index inside its epoch, or the zero epoch CKB builds
+/// the genesis header with (`0(0/0)`, number, index and length 0), which is block 0's alone. The
+/// rule's errors become this reader's, naming the epoch string as served.
 fn parse_epoch_string(epoch: &str, block: i64) -> Result<(i64, i32, i32)> {
     let invalid = || {
         anyhow::anyhow!(
@@ -55,18 +57,18 @@ fn parse_epoch_string(epoch: &str, block: i64) -> Result<(i64, i32, i32)> {
     let epoch_number: i64 = number.parse().map_err(|_| invalid())?;
     let epoch_index: i32 = index.parse().map_err(|_| invalid())?;
     let epoch_length: i32 = length.parse().map_err(|_| invalid())?;
-    if (epoch_number, epoch_index, epoch_length) == (0, 0, 0) {
-        if block != 0 {
-            return Err(anyhow::anyhow!(
-                "network epoch {epoch:?} at block {block}: the zero epoch is the genesis header's alone"
-            ));
-        }
-        return Ok((0, 0, 0));
+    match header_epoch(block, epoch_number, epoch_index, epoch_length) {
+        Ok(HeaderEpoch::Genesis) => Ok((0, 0, 0)),
+        Ok(HeaderEpoch::InEpoch {
+            number,
+            index,
+            length,
+        }) => Ok((number, index, length)),
+        Err(HeaderEpochError::ZeroEpochAfterGenesis { .. }) => Err(anyhow::anyhow!(
+            "network epoch {epoch:?} at block {block}: the zero epoch is the genesis header's alone"
+        )),
+        Err(HeaderEpochError::Malformed { .. }) => Err(invalid()),
     }
-    if epoch_number < 0 || epoch_index < 0 || epoch_length <= 0 || epoch_index >= epoch_length {
-        return Err(invalid());
-    }
-    Ok((epoch_number, epoch_index, epoch_length))
 }
 
 #[derive(Debug, Clone)]

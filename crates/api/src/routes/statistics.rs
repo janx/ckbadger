@@ -7,6 +7,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use ckb_types::utilities::compact_to_difficulty as ckb_compact_to_difficulty;
+use ckbadger_common::epoch::{header_epoch, HeaderEpoch};
 use ckbadger_common::sync::{format_duration_smart, BackgroundTaskEntry, SyncProgressData};
 use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::types::{CachedBlockHeader, DailyAddressCohort, DailyCellDistribution};
@@ -2858,11 +2859,8 @@ fn require_node_tip(result: Result<u64, String>) -> Result<u64, ApiRouteError> {
 }
 
 /// Blocks left in block `block`'s epoch, counting itself, by the one rule for the epoch a header
-/// states (the frontend's `checkHeaderEpoch`). Every header after genesis passes CKB's header
-/// verifier, whose `EpochNumberWithFraction::is_well_formed` asks index < length; the genesis
-/// header carries the zero epoch (`build_genesis`: `new_unchecked(0, 0, 0)`, CKB's `is_genesis`),
-/// the one header with no length. So the zero epoch is block 0's alone and leaves no count: `None`.
-/// The zero epoch on a later block, or any other index at or past its length, is an error naming
+/// states, [`ckbadger_common::epoch::header_epoch`]. The genesis zero epoch states no length and
+/// leaves no count: `None`. A header epoch no CKB header can state is that rule's error, naming
 /// the block.
 fn epoch_blocks_left(
     block: i64,
@@ -2870,22 +2868,12 @@ fn epoch_blocks_left(
     index: i32,
     length: i32,
 ) -> Result<Option<u128>, ApiRouteError> {
-    let written = format!("{number}({index}/{length})");
-    if number == 0 && index == 0 && length == 0 {
-        if block != 0 {
-            return Err(ApiError::internal(format!(
-                "block {block}: epoch {written} is the genesis header's alone; every later \
-                 header states its epoch's length"
-            )));
-        }
-        return Ok(None);
+    match header_epoch(block, number, index, length)
+        .map_err(|error| ApiError::internal(error.to_string()))?
+    {
+        HeaderEpoch::Genesis => Ok(None),
+        HeaderEpoch::InEpoch { index, length, .. } => Ok(Some((length - index) as u128)),
     }
-    if number < 0 || index < 0 || length <= 0 || index >= length {
-        return Err(ApiError::internal(format!(
-            "invalid epoch progress on block {block}: epoch {written}"
-        )));
-    }
-    Ok(Some((length - index) as u128))
 }
 
 async fn fetch_network_stats_from_db(
