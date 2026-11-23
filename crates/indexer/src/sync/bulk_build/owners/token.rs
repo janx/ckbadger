@@ -295,11 +295,14 @@ impl TokenOwner {
     /// `[unique info cell, xudt cells…]` with plain owner-hash xUDT args, so
     /// the extension path cannot see the association).
     ///
-    /// Safety rules: the tx must contain at least one output typed with the
-    /// deployed Unique Cell type script, all parseable unique outputs must
-    /// agree on exactly one info, and the tx must mint exactly one xUDT type
-    /// (an amount-carrying xUDT output whose type is absent from the resolved
-    /// inputs). A co-occurrence is the token's binding only where the token
+    /// Safety rules (`token_helpers::issuance_cooccurrence`, the one
+    /// decision of both paths): the tx must contain at least one output
+    /// typed with the deployed Unique Cell type script that no extension of
+    /// the tx names (a named one is its token's, `tx_named_unique_outputs`),
+    /// all parseable ones of those must agree on exactly one info, and the
+    /// tx must mint exactly one xUDT type (an amount-carrying xUDT output
+    /// whose type is absent from the resolved inputs). A co-occurrence is
+    /// the token's binding only where the token
     /// has none that counts: it never displaces a binding made at or after
     /// the token's first block, and it takes the place of an extension
     /// binding made before it (which is not the token's).

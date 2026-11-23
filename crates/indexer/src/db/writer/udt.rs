@@ -1052,13 +1052,16 @@ fn claims_of<'a>(
 
 /// How a token's on-chain Unique Cell metadata merges into the row about to
 /// be stored. Both sync modes call this: live sync from the batch writer,
-/// bulk sync from `TokenOwner::emit_snapshot_rows`. The rule itself —
-/// precedence by binding, the stored source, the kept chain values — is
-/// `TokenInfo::merge_chain_metadata` (`ckbadger-store` `token_metadata.rs`),
-/// the one definition label import and the API also read (IV-26).
+/// bulk sync from `TokenOwner::emit_snapshot_rows`, each with the binding
+/// that counts for the token (`OnchainTokenInfoTimeline::winner_through`;
+/// the bulk owner's one binding, from the token's first block). The rule
+/// itself — one binding, whole: an extension binding takes the place of
+/// what the row held, a co-occurrence is taken only by a row without a
+/// binding — is `TokenInfo::merge_chain_metadata` (`ckbadger-store`
+/// `token_metadata.rs`), the one definition (IV-26).
 ///
-/// `info` must already carry whatever the store holds for this token, because
-/// precedence is decided against it.
+/// `info` must already carry whatever the store holds for this token: whether
+/// a co-occurrence is taken is decided against it.
 ///
 /// Whichever side wins, a *disagreement* is reported and persisted (the
 /// stored source plus `chain_metadata`, which the API serves as `conflict`).

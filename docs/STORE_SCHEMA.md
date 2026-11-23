@@ -612,8 +612,8 @@ namespace includes:
   10's live path made the row from a transfer only: a token whose first cells held zero had no
   row, and then a row dated from a later block, with its claim window), lets what a Unique Cell
   says of a token with a stored row reach the row in every batch the live UDT stage enters,
-  whether or not the token itself moves in it (the batches the stage does not enter are an open
-  difference, stated under `tokens` below), stores a party's
+  whether or not the token itself moves in it (the batches the stage did not enter are layout
+  12's), stores a party's
   token deltas in the chain's order (the arrived as its created cells first show them, then the
   departed as its consumed cells do; layout 10 stored them in a hash order of the build), and
   numbers a block's journal rows in the order of (cf, key) (layout 10 numbered them as written,
@@ -622,7 +622,13 @@ namespace includes:
   in an `activities` row and a `token_transfers` row's amount, the two row formats layout 11
   changes (both held a fixed `u128`, both hold the amount compact now; a layout-10 build stopped
   on both sync paths at a valid transaction whose cells of one token sum above `u128::MAX` for one
-  lock). A store stamped 2, 3, 4, 5, 6, 7, 8, 9 or 10 is refused.
+  lock); layout 12 (lane "token metadata one rule") makes a token's on-chain metadata a function
+  of the chain, by one rule on both sync paths, stated under `tokens` below (a layout-11 row the
+  live path wrote was merged field by field by where its batches were cut and missed a binding
+  made in a batch with no token amount and no claim; one the bulk sync wrote took a binding made
+  before its token's first block; on both paths a token minted beside another token's named
+  Unique Cell took that cell's name): no row format changes. A store stamped 2, 3, 4, 5, 6, 7, 8,
+  9, 10 or 11 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
@@ -748,44 +754,56 @@ inline as Class C sealed aggregates:
   (resync fix round 2, B): its `name` / `symbol` / `decimals` are what the token's bound Unique Cell
   says, `metadata_source` is `Chain` (`None` exactly when all three are `None`), and
   `chain_metadata` (a `ChainTokenMetadata` with `name`, `symbol`, `decimals` and `binding`,
-  `XudtExtension` or `IssuanceCooccurrence`) keeps the bound Unique Cell's own values. The live
-  writer and the bulk snapshot writer both call `TokenInfo::merge_chain_metadata` through
-  `udt::apply_onchain_token_info` (an extension binding overwrites and replaces the chain values;
-  a co-occurrence fills gaps only and never displaces an earlier binding), on the same bytes on
-  both paths whatever labels exist, with the three exceptions listed here. The live writer writes
-  a token's row once a batch with all the batch says of the token (a transfer, its first cell that
-  carries an amount, a claim, a binding: one loop, `process_udt_transfers_batch_with_state`, called
-  for a batch that says any of the four), so a binding the live UDT stage collects reaches a stored
-  row whether or not the token itself moves in the batch. Three differences between the paths are
-  open (lane "token row and delta order", rounds 2 and 3). All three are on the live path and by
-  where a batch is cut: with the blocks concerned in ONE live batch the live row equals the bulk
-  sync's.
-  1. A binding made in a batch BEFORE the one that creates the token's first cell with an amount
-     is kept by the bulk sync and dropped by the live path: the token has no row to take it.
-  2. A live batch with no token cell that carries an amount, created or consumed, and no
-     max-supply claim does not look for bindings at all (`sync::batch`, the UDT stage's gate): a
-     binding made in such a batch is dropped by the live path and kept by the bulk sync.
-  3. Several bindings of one token. The bulk sync keeps ONE binding for the whole chain (the last
-     extension binding, else the first co-occurrence) and merges it into a fresh row; the live
-     path merges each batch's binding into the stored row. They differ in both directions:
-     - a later binding leaves empty a field an earlier one filled: an extension binding to a
-       Unique Cell with a name, then, in a later batch, one to a Unique Cell with an empty name,
-       leaves the first name in the live row and none in the bulk row (`chain_metadata` is the
-       later binding's on both);
-     - a later co-occurrence fills a field an earlier binding left empty: an extension binding to
-       a Unique Cell with an empty name, then, in a later batch, a co-occurrence with a Unique
-       Cell that has a name, puts that name in the live row (a co-occurrence fills gaps) and none
-       in the bulk row, whose one binding is the extension's (`chain_metadata` is the extension
-       binding's on both).
+  `XudtExtension` or `IssuanceCooccurrence`) keeps the bound Unique Cell's own values. A token's
+  on-chain metadata is a function of the chain, by ONE rule on both sync paths (layout 12, lane
+  "token metadata one rule"), in four sentences:
+  1. **One binding, whole.** The metadata is the values of ONE binding of the token: the last
+     extension binding in chain order among those that count (sentence 2), and where none counts
+     the first co-occurrence that counts. `name`, `symbol`, `decimals` and `chain_metadata` are
+     that binding's; a name or symbol its Unique Cell leaves empty is empty in the row. No field of
+     one binding fills what another left empty. `TokenInfo::merge_chain_metadata` is that as a
+     fold over the chain's bindings (an extension binding takes the place of whatever the row
+     held; a co-occurrence is taken only by a row that has no binding yet), so the row is the same
+     however the live path cuts the chain into batches. It leans on a stored row holding the
+     chain's values and nothing else (no writer reads a label): a row with any of the three fields
+     has `chain_metadata`, and the fields are that binding's.
+  2. **From the token's first block.** A binding counts when its block is at or after the token's
+     first block (the block its row says: the block of its first cell that carries an amount, zero
+     included). It is the max-supply claim's rule (`token_max_supply_claim`, above), by block and
+     never by the order of transactions inside a block: a binding in an earlier block names an id
+     nothing carries yet and is not the token's; one earlier in the token's own first block
+     counts. A co-occurrence always counts (it mints an amount of the token); an extension
+     binding can be earlier (a cell of the token too short for an amount beside the Unique Cell).
+  3. **The live path looks wherever a binding can be.** Every binding needs an output under the
+     Unique Cell's pair, so the live UDT stage is entered for a batch that creates one
+     (`token_helpers::creates_a_unique_cell`), as it is for a batch that moves a token cell with
+     an amount or holds a max-supply claim: a binding made in a batch with nothing else of a token
+     reaches the token's stored row. The bulk sync reads every transaction.
+  4. **A named Unique Cell is its token's.** In one transaction, a Unique Cell output that an xUDT
+     output's extension names (the cell `bound_unique_cell` gives that extension) is that token's
+     and names no other. The co-occurrence inference (`token_helpers::issuance_cooccurrence`, the
+     one function of both paths) reads only the transaction's Unique Cell outputs that no
+     extension of the transaction names: at least one of them parses as token info, the parseable
+     ones agree on one info, and the transaction mints exactly one xUDT type (an xUDT output with
+     an amount whose type is on no input). A token that is only among a transaction's INPUTS
+     names nothing: an extension is read from outputs, so a Unique Cell created beside a token
+     that is consumed whole is named by no extension and is read by the inference.
 
-  Cases 1 and 2 need an xUDT cell too short for an amount whose extension names the Unique Cell;
-  case 3 needs two bindings of one token, one of them with an empty name or symbol. One property
-  of the co-occurrence rule is the same on both paths and is not a difference: it does not ask
-  whether the transaction's Unique Cell is bound to another token by that token's extension. A
-  transaction that creates a Unique Cell an extension xUDT names, has that token among its inputs
-  (it moves, it is not minted) and mints exactly one other xUDT type gives the minted token the
-  same cell's name, symbol and decimals too, as an `IssuanceCooccurrence` binding. The API joins
-  the token's curated label when it reads the token
+  Where the rule lives: the live path keeps every binding a batch makes of a token, in chain
+  order with its block (`OnchainTokenInfoTimeline`), and picks with the token's row
+  (`winner_through`: the row's first block); the token writer writes a token's row once a batch
+  with all the batch says of the token (a transfer, its first cell that carries an amount, a
+  claim, a binding: one loop, `process_udt_transfers_batch_with_state`, called for a batch that
+  says any of the four), in the scope of each block that changes it, so a rollback restores the
+  binding of any block. The bulk sync keeps a token's one binding with its block (the last
+  extension binding; a co-occurrence where the slot is empty or holds a binding from before the
+  token's first block) and its snapshot row takes it if it counts. Both merge through
+  `udt::apply_onchain_token_info`, on the same bytes on both paths whatever labels exist. (Layout
+  11 and earlier: the live path merged field by field, batch by batch, had no place for a binding
+  made before the token's row and did not look at a batch with no token amount and no claim; the
+  bulk sync kept a binding made before the token's first block; and on both paths a token minted
+  beside another token's named Unique Cell took that cell's name as a co-occurrence.) The API
+  joins the token's curated label when it reads the token
   (`crates/api/src/token_identity.rs`, by `TokenInfo::attach_label`: the label wins where it states
   a field, the chain's values stay in `chain_metadata`, `metadata_source` becomes `Label`), every
   route through that one module, and reads `checked_metadata_source`, `chain_metadata_conflict` and

@@ -331,6 +331,41 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(10));
     }
 
+    /// Lane "token metadata one rule" (layout 12): a store stamped 11 holds
+    /// `tokens` rows whose on-chain metadata is not a function of the chain.
+    /// A row the LIVE path wrote was merged field by field, by where its
+    /// batches were cut (the name of one binding beside the symbol of
+    /// another), and missed a binding made in a batch with no token amount
+    /// and no claim; a row the BULK sync wrote took a binding made before
+    /// its token's first block; and on both paths a token minted beside
+    /// another token's Unique Cell took that cell's name. Refused before
+    /// anything is written, both layouts named.
+    #[test]
+    fn a_store_stamped_before_the_one_metadata_rule_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(11).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 11")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "a token's on-chain metadata the values of one binding, counted from the \
+                     token's first block, on both sync paths"
+                )
+                && words.contains("a Unique Cell an extension names naming no other token")
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(11));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();
