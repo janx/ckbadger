@@ -3789,27 +3789,66 @@ mod tests {
         }
     }
 
+    /// A STORED row with the fields of [`token_with_metadata`]: the chain's,
+    /// bound to a Unique Cell that says them, by `binding`. (A stored row
+    /// holds no label; what gives it a name is a binding.)
+    fn token_bound_by(binding: crate::sync::token_helpers::OnchainInfoBinding) -> TokenInfo {
+        TokenInfo {
+            metadata_source: Some(ckbadger_store::types::TokenMetadataSource::Chain),
+            chain_metadata: Some(ckbadger_store::types::ChainTokenMetadata {
+                name: Some("Labelled".to_string()),
+                symbol: Some("LBL".to_string()),
+                decimals: 4,
+                binding,
+            }),
+            ..token_with_metadata()
+        }
+    }
+
+    /// A co-occurrence is taken, whole, only by a row that has no binding
+    /// yet; a row bound already, by an extension or by an earlier
+    /// co-occurrence, keeps what it holds.
+    ///
+    /// (Re-pinned in lane "token metadata one rule", sentence 1, from
+    /// `test_apply_onchain_token_info_cooccurrence_fills_gaps_only`: the
+    /// rule changed by the owner's word, from a merge field by field to one
+    /// binding, whole. Its second half fed a row whose fields a label had
+    /// written and that held no binding, which no store holds (a stored row
+    /// is the chain's, resync fix round 2, B); "already-known metadata is
+    /// never overwritten" is asserted of the rows that exist: one bound by
+    /// an extension, one by an earlier co-occurrence.)
     #[test]
-    fn test_apply_onchain_token_info_cooccurrence_fills_gaps_only() {
+    fn test_apply_onchain_token_info_cooccurrence_is_taken_only_by_a_row_without_a_binding() {
         let type_hash = vec![0xAB; 32];
         let map = onchain_map(
             &type_hash,
             crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
         );
 
-        // Gaps are filled…
+        // A row without a binding takes it, whole…
         let mut empty = token_without_metadata();
         apply_onchain_token_info(&type_hash, &mut empty, map.get(&type_hash));
         assert_eq!(empty.name.as_deref(), Some("OnChain"));
         assert_eq!(empty.symbol.as_deref(), Some("OC"));
         assert_eq!(empty.decimals, Some(8));
+        assert_eq!(
+            empty.chain_metadata.as_ref().map(|chain| chain.binding),
+            Some(crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence)
+        );
 
         // …but already-known metadata is never overwritten.
-        let mut labelled = token_with_metadata();
-        apply_onchain_token_info(&type_hash, &mut labelled, map.get(&type_hash));
-        assert_eq!(labelled.name.as_deref(), Some("Labelled"));
-        assert_eq!(labelled.symbol.as_deref(), Some("LBL"));
-        assert_eq!(labelled.decimals, Some(4));
+        for binding in [
+            crate::sync::token_helpers::OnchainInfoBinding::XudtExtension,
+            crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
+        ] {
+            let mut bound = token_bound_by(binding);
+            let before = bound.clone();
+            apply_onchain_token_info(&type_hash, &mut bound, map.get(&type_hash));
+            assert_eq!(bound.name.as_deref(), Some("Labelled"));
+            assert_eq!(bound.symbol.as_deref(), Some("LBL"));
+            assert_eq!(bound.decimals, Some(4));
+            assert_eq!(bound, before, "{binding:?}: the row keeps its binding");
+        }
     }
 
     #[test]
@@ -3836,13 +3875,22 @@ mod tests {
         // first block is indexed, so the row is never empty by the time the
         // chain value shows up). Silently dropping the chain value is what made
         // the wrong RGB++ symbol survive until a human noticed it in the UI.
+        //
+        // (Re-pinned in lane "token metadata one rule", sentence 1: the row
+        // was one a label had written, with no binding, and the test pinned
+        // that a co-occurrence filled gaps only. No store holds that row, and
+        // a co-occurrence is taken whole by a row without a binding. The row
+        // is now one the chain bound, by an extension, to the same values:
+        // the co-occurrence that disagrees is still reported and still
+        // writes nothing, which is what the test holds.)
         let type_hash = vec![0xAD; 32];
         let map = onchain_map(
             &type_hash,
             crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
         );
 
-        let mut labelled = token_with_metadata();
+        let mut labelled =
+            token_bound_by(crate::sync::token_helpers::OnchainInfoBinding::XudtExtension);
         let (_, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
             apply_onchain_token_info(&type_hash, &mut labelled, map.get(&type_hash));
         });
@@ -3903,9 +3951,15 @@ mod tests {
 
     #[test]
     fn test_empty_onchain_strings_assert_nothing_and_are_not_reported() {
-        // A Unique Cell may carry an empty name/symbol. The write path skips
-        // those, so the divergence check must skip them too — otherwise it
-        // reports a conflict against a value that is never written.
+        // A Unique Cell may carry an empty name/symbol. An empty field
+        // asserts nothing, so the divergence check reports no conflict
+        // against it.
+        //
+        // (Re-pinned in lane "token metadata one rule", sentence 1: the rule
+        // changed by the owner's word. The write path skipped an empty name
+        // or symbol of an extension binding and the row kept what it held;
+        // the binding is now the row's, whole, so the name and the symbol
+        // it leaves empty are empty in the row. The report is as it was.)
         let type_hash = vec![0xB0; 32];
         let mut map = onchain_map(
             &type_hash,
@@ -3921,7 +3975,18 @@ mod tests {
             apply_onchain_token_info(&type_hash, &mut labelled, map.get(&type_hash));
         });
         assert!(logs.is_empty(), "empty chain fields assert nothing: {logs}");
-        assert_eq!(labelled.name.as_deref(), Some("Labelled"));
-        assert_eq!(labelled.symbol.as_deref(), Some("LBL"));
+        assert_eq!(
+            (
+                labelled.name.as_deref(),
+                labelled.symbol.as_deref(),
+                labelled.decimals
+            ),
+            (None, None, Some(4)),
+            "the extension binding, whole: its empty name and symbol are the row's"
+        );
+        assert_eq!(
+            labelled.metadata_source,
+            Some(ckbadger_store::types::TokenMetadataSource::Chain)
+        );
     }
 }

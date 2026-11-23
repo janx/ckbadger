@@ -1045,11 +1045,12 @@ impl TokenMetadataSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnchainInfoBinding {
     /// The xUDT's extension script points at the Unique Cell — a cryptographic
-    /// binding: the chain's values win over a label.
+    /// binding: its values are the token's on-chain metadata, whole, in the
+    /// place of any earlier binding ([`TokenInfo::merge_chain_metadata`]).
     XudtExtension,
     /// The Unique Cell was co-created in the token's single-type issuance
-    /// (mint) transaction — a heuristic binding that fills gaps only and never
-    /// overwrites already-known metadata.
+    /// (mint) transaction — a heuristic binding, taken (whole) only by a
+    /// token that has no binding yet.
     IssuanceCooccurrence,
 }
 
