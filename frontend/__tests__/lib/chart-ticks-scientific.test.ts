@@ -46,6 +46,15 @@ describe('a tick of an axis whose step is 1e13 or more', () => {
     expect(formatTick(1e22, 1e12)).toBe('10000000000000B');
   });
 
+  it('starts where a four-tick series spans more than 1.5e13, or a flat one stands above 7.5e13', () => {
+    // a step of 5e12 is the last said in B; the next round step is 1e13
+    expect(axis(0, 1.5e13).labels).toEqual(['0', '5000B', '10000B', '15000B']);
+    expect(axis(0, 1.6e13).labels).toEqual(['0', '1e13', '2e13']);
+    // a flat series is drawn a tenth either side of its value
+    expect(axis(7.5e13, 7.5e13).labels).toEqual(['65000B', '70000B', '75000B', '80000B', '85000B']);
+    expect(axis(7.6e13, 7.6e13).labels).toEqual(['6e13', '7e13', '8e13', '9e13']);
+  });
+
   it('leaves k / M / B, the decimals of a small step and the micro form as they are', () => {
     // the largest steps still said in B
     expect(formatTick(1e12, 1e12)).toBe('1000B');

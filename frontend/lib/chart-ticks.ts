@@ -243,17 +243,39 @@ export function exactTickDigits(value: number, shift = 0): [string, string] {
 }
 
 /**
+ * The step from which an axis is written in scientific notation: B is the largest unit the axis
+ * can say, and a step of 1e13 would read "10000B" (the lead's ruling of 2026-11-23).
+ */
+const SCIENTIFIC_STEP = 1e13;
+
+/** A positive value as `<mantissa>e<exponent>`, every digit it has, no "+": 2e30, 1.00001e15. */
+function scientific(abs: number): string {
+  return abs.toExponential().replace('e+', 'e');
+}
+
+/**
  * A tick label, exactly its value (the lead's ruling of 2026-11-19: a rounded or a cut label puts
  * the line at another number than it says): thousands as k / M / B with every digit the value has
  * (500, 1k, 2.5k, 1.00001M), smaller values with at least the decimals their step needs (2.40,
  * 2.60 …), micro-token values in scientific notation, negatives with a real minus sign. Exact data
  * readouts remain separate from axis labels.
+ *
+ * An axis whose step is 1e13 or more is written in scientific notation, the exact mantissa: 2e30,
+ * 2.5e30, 1.00001e15, −5e30, zero as 0. With four ticks that is a series that spans more than
+ * 1.5e13, or a flat one above 7.5e13: a token's supply in the unit its plot is drawn in (its raw
+ * base units where its decimals are unknown), up to the 78 digits of a sum above u128. The step
+ * decides, and the ticks of an axis share their step, so an axis has one notation. It read
+ * "6000000000000001000000B" (every digit of a double, 23 characters; 32 for 3 × u128::MAX at no
+ * decimals, 70 for a sum of 78 digits). A tick of `niceTicks` on such an axis is at most 23
+ * characters (a minus, 17 digits and their point, `e` and three digits of exponent), and at most
+ * 9 where the supply moved by a tenth of itself or more.
  */
 export function formatTick(value: number, step: number): string {
   assertFinite('formatTick: value', value);
   if (value === 0) return '0';
   const abs = Math.abs(value);
   const sign = value < 0 ? MINUS : '';
+  if (Math.abs(step) >= SCIENTIFIC_STEP) return `${sign}${scientific(abs)}`;
   const units: [number, number, string][] = [
     [1e9, 9, 'B'],
     [1e6, 6, 'M'],
@@ -265,7 +287,7 @@ export function formatTick(value: number, step: number): string {
       return `${sign}${fraction ? `${whole}.${fraction}` : whole}${suffix}`;
     }
   }
-  if (abs < 1e-8) return `${sign}${abs.toExponential()}`;
+  if (abs < 1e-8) return `${sign}${scientific(abs)}`;
   const [whole, fraction] = exactTickDigits(abs);
   const decimals = Math.max(stepDecimals(step), fraction.length);
   return `${sign}${decimals ? `${whole}.${fraction.padEnd(decimals, '0')}` : whole}`;
