@@ -317,7 +317,10 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 - `DotCellRingResponse` — `namespaceArgs`, `rootOutPoint`, `firstId`, `liveCount`; `404` on a
   network with no `.cell` ring root indexed
 - `DotCellItemResponse` — the name, its owner/manager/sale/records, `parent`, and the **first
-  page** of its live sub-names: `children` (at most 50), `childrenHasMore`, `childrenNextCursor`
+  page** of its live sub-names: `children` (at most 50), `childrenHasMore`, `childrenNextCursor`.
+  `sale` is set when the owner prefix is a Sale Lock instance's (the indexer's rule: a lock with
+  the Sale Lock's code whose args are `seller32 ‖ price`), null otherwise; a lock with that code
+  and args that are no sale is not a listing, and `owner` is that lock as it is
 - `PartyRef` (a `.cell` name's owner, manager and sale seller) — `hashPrefix`, `lockHash`,
   `address`, and `lockScriptName`, the registry's name for the party's lock code hash, the one
   name every route gives a lock's registry name (it was `scriptName`, the word a type call and a

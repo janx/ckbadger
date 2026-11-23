@@ -4669,10 +4669,29 @@ async fn test_assets_dotcell_item_sale_state_resolves_through_sale_lock() {
     );
 }
 
-/// A listed name whose Sale Lock args do not decode is an error, not a name
-/// quietly reported as not for sale.
+/// A name whose owner prefix resolves to a lock with the Sale Lock's code and
+/// args that are no sale (39 bytes: one short of `seller32 ‖ price u64 LE`)
+/// is not listed: `sale` is null and the owner is the lock it is, its hash
+/// and its address spelling that script.
+///
+/// RE-PINNED (lane "rvom harvest, no re-sync", round 2, J4; it reverses
+/// a01d399a's stated ruling and stands in commits of its own): this was
+/// `test_assets_dotcell_malformed_sale_lock_args_is_500`, "A listed name whose
+/// Sale Lock args do not decode is an error, not a name quietly reported as
+/// not for sale", and expected 500 "… sale lock args". The reason: main was
+/// of two minds about these bytes. The indexer reads them as "Sale-Lock-coded
+/// cell is not a sale instance" and goes on (`dotcell_detector`, PROTO-011);
+/// the API answered 500. A lock does not run when its cell is created, so the
+/// name's owner can write this shape, and a shape the chain admits gets an
+/// answer that states what is there: the indexer's reading, one rule for both.
+/// The input is unchanged. What a01d399a guarded against, a name QUIETLY
+/// reported as unlisted, is held by the next test (the owner named by the
+/// code it runs, "Cells Sale Lock") and on the page by
+/// `frontend/__tests__/pages/dotcell-item-detail.test.tsx`, which reads that
+/// test's exported answer.
 #[tokio::test]
-async fn test_assets_dotcell_malformed_sale_lock_args_is_500() {
+async fn test_assets_dotcell_owner_under_the_sale_lock_code_with_args_that_are_no_sale_is_not_listed(
+) {
     let store = test_store();
     let sale_lock = ckbadger_store::types::LockScriptEntry {
         code_hash: hex::decode(DOTCELL_SALE_LOCK_CODE_HASH_TESTNET.trim_start_matches("0x"))
@@ -4702,14 +4721,111 @@ async fn test_assets_dotcell_malformed_sale_lock_args_is_500() {
     let config = test_config(store);
     let app = create_router(config).await;
     let (status, body) = dotcell_get(app, "/api/v1/assets/identities/dotcell/items/support").await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("sale lock args"),
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sale"], serde_json::Value::Null, "{body}");
+    let owner = &body["owner"];
+    assert_eq!(
+        owner["hashPrefix"],
+        format!("0x{}", hex::encode(sale20)),
         "{body}"
     );
+    assert_eq!(
+        owner["lockHash"],
+        format!("0x{}", hex::encode(sale_lock_hash)),
+        "{body}"
+    );
+    let address = owner["address"].as_str().expect("the owner lock's address");
+    let spelled = ckbadger_api::utils::address::parse_address_to_script(address).unwrap();
+    assert_eq!(spelled.code_hash, sale_lock.code_hash, "{body}");
+    assert_eq!(spelled.hash_type, 1, "{body}");
+    assert_eq!(spelled.args, vec![0x11; 39], "{body}");
+}
+
+/// The Cells Sale Lock's mainnet reference (`docs/metadata/scripts/dotcell-sale-lock.toml`,
+/// its Type ID hash, by `type`).
+const DOTCELL_SALE_LOCK_CODE_HASH_MAINNET: &str =
+    "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879";
+
+/// The same state on a mainnet store whose registry is the bundled one and
+/// whose Sale Lock deployment the indexer has seen: a name owned by a lock
+/// under the mainnet Sale Lock's code whose args are no sale. The name is not
+/// listed, and it is not quiet: its owner is that lock, named by the code it
+/// runs, "Cells Sale Lock" (the registry's reference, so nothing is written
+/// beside the name), so a reader sees an owner under the Sale Lock's code and
+/// no listing (lane "rvom harvest, no re-sync", round 2, J4). Its answer is
+/// the page's fixture (`CKBADGER_D4_PRODUCER_DIR`):
+/// `frontend/__tests__/fixtures/dotcell/owner-under-sale-lock-code-no-sale.json`.
+#[tokio::test]
+async fn test_assets_dotcell_owner_under_the_sale_lock_code_that_is_no_sale_is_named_by_its_code() {
+    let store = test_store();
+    run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+    observe_registered_type_deployments(store.as_ref());
+    let sale_lock = ckbadger_store::types::LockScriptEntry {
+        code_hash: hex::decode(DOTCELL_SALE_LOCK_CODE_HASH_MAINNET.trim_start_matches("0x"))
+            .unwrap(),
+        hash_type: 1,
+        // 39 bytes: one short of `seller32 ‖ price u64 LE`.
+        args: vec![0x11; 39],
+    };
+    let sale_lock_hash = compute_script_hash(&sale_lock.code_hash, 1, &sale_lock.args);
+    let sale20: [u8; 20] = sale_lock_hash[..20].try_into().unwrap();
+    // The manager is an ordinary lock, the default lock over 20 bytes of args.
+    let manager_lock = ckbadger_store::types::LockScriptEntry {
+        code_hash: default_lock_code_hash(),
+        hash_type: 1,
+        args: vec![0xE1; 20],
+    };
+    let manager_lock_hash = compute_script_hash(&manager_lock.code_hash, 1, &manager_lock.args);
+    let manager20: [u8; 20] = manager_lock_hash[..20].try_into().unwrap();
+    seed_dotcell_name(
+        &store,
+        hex20(SUPPORT_ID),
+        "support",
+        sale20,
+        dotcell_extra("support", sale20, manager20),
+        true,
+        1_700_000_000_000,
+    );
+    {
+        let mut batch = StoreBatch::new(store.as_ref());
+        batch.put_lock_script(&sale_lock_hash, &sale_lock);
+        batch.put_lock_script(&manager_lock_hash, &manager_lock);
+        batch.commit().unwrap();
+    }
+
+    let config = test_config(store);
+    let app = create_router(config).await;
+    let (status, body) = dotcell_get(app, "/api/v1/assets/identities/dotcell/items/support").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    capture_producer("dotcell-owner-under-sale-lock-code-no-sale", &body);
+    assert_eq!(body["sale"], serde_json::Value::Null, "{body}");
+    let owner = &body["owner"];
+    assert_eq!(
+        owner["hashPrefix"],
+        format!("0x{}", hex::encode(sale20)),
+        "{body}"
+    );
+    assert_eq!(
+        owner["lockHash"],
+        format!("0x{}", hex::encode(sale_lock_hash)),
+        "{body}"
+    );
+    // Not quiet: the owner is named by the code its lock runs.
+    assert_eq!(owner["lockScriptName"], "Cells Sale Lock", "{body}");
+    assert_eq!(owner["lockScriptNameBy"], serde_json::Value::Null, "{body}");
+    let address = owner["address"].as_str().expect("the owner lock's address");
+    let spelled = ckbadger_api::utils::address::parse_address_to_script(address).unwrap();
+    assert_eq!(spelled.code_hash, sale_lock.code_hash, "{body}");
+    assert_eq!(spelled.hash_type, 1, "{body}");
+    assert_eq!(spelled.args, vec![0x11; 39], "{body}");
+    // The manager is the ordinary lock it is.
+    assert_eq!(
+        body["manager"]["lockHash"],
+        format!("0x{}", hex::encode(manager_lock_hash)),
+        "{body}"
+    );
+    assert_eq!(body["manager"]["lockScriptName"], "Default Lock", "{body}");
+    assert_eq!(body["ownerNameCount"], 1, "{body}");
 }
 
 /// An owner prefix that resolves to an ordinary lock is simply not for sale —

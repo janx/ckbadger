@@ -1,17 +1,5 @@
 use crate::common::*;
 
-fn capture_producer(name: &str, value: &serde_json::Value) {
-    if let Some(dir) = std::env::var_os("CKBADGER_D4_PRODUCER_DIR") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join(format!("{name}.json")),
-            serde_json::to_vec_pretty(value).unwrap(),
-        )
-        .unwrap();
-    }
-}
-
 fn seed_tx(batch: &mut StoreBatch<'_>, hash: &[u8], block: i64, index: i32) {
     seed_tx_at_time(batch, hash, block, index, 1_700_000_000_000 + block);
 }

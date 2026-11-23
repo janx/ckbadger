@@ -2589,3 +2589,19 @@ pub fn attach_block_evidence_with_uncles(
     config.ckb_db_cleanup = Some(chain.cleanup);
     config
 }
+
+/// Export an API answer a frontend fixture is made from: with
+/// `CKBADGER_D4_PRODUCER_DIR` set, `value` is written there as `<name>.json`
+/// (pretty-printed); without it, nothing. The frontend test that uses the
+/// fixture names the test that exports it.
+pub fn capture_producer(name: &str, value: &serde_json::Value) {
+    if let Some(dir) = std::env::var_os("CKBADGER_D4_PRODUCER_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.json")),
+            serde_json::to_vec_pretty(value).unwrap(),
+        )
+        .unwrap();
+    }
+}
