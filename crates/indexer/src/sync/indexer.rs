@@ -387,7 +387,6 @@ pub struct Indexer {
     /// instead of re-sampling the node tip, so the execution path can never
     /// disagree with the memtable the stores actually carry.
     pub(crate) startup_decision: StartupSyncDecision,
-    pub(crate) rebuild_pause_flag: Arc<std::sync::atomic::AtomicBool>,
     /// The parser's request for a writer reorg check, made by a batch that
     /// found the store's tip orphaned. The writer, the only owner of reorg
     /// handling, takes it on its idle branch and honours it only in the
@@ -504,7 +503,6 @@ impl Indexer {
             was_bulk_sync_active: std::sync::atomic::AtomicBool::new(was_bulk),
             bulk_sync_allowed: AtomicBool::new(bulk_sync_allowed),
             startup_decision,
-            rebuild_pause_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             reorg_check_request: Arc::new(ReorgCheckRequestSlot::default()),
             pipeline_reset_reason_code: Arc::new(AtomicU8::new(PIPELINE_RESET_REASON_UNKNOWN)),
             startup_phase: AtomicU8::new(STARTUP_PHASE_NONE),
@@ -534,10 +532,6 @@ impl Indexer {
 
     pub fn writer(&self) -> &BatchWriter {
         &self.writer
-    }
-
-    pub fn rebuild_pause_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
-        Arc::clone(&self.rebuild_pause_flag)
     }
 
     pub fn shutdown_flag(&self) -> Arc<AtomicBool> {

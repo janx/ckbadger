@@ -1142,7 +1142,6 @@ impl Indexer {
         let progress = Arc::clone(&self.progress);
         let repo = self.repo.clone();
         let run_id_for_fetcher = self.run_id.clone();
-        let rebuild_pause = Arc::clone(&self.rebuild_pause_flag);
         let pipeline_reset_reason_code = Arc::clone(&self.pipeline_reset_reason_code);
         let pipeline_epoch_for_fetcher = Arc::clone(&self.pipeline_reset_epoch);
         let ckb_store = self
@@ -1162,20 +1161,8 @@ impl Indexer {
             let mut cursor: Option<FetchCursor> = None;
             // The last epoch this task has seen, only to log each reset once.
             let mut observed_epoch = pipeline_epoch_for_fetcher.load(Ordering::SeqCst);
-            let mut was_paused = false;
 
             loop {
-                if rebuild_pause.load(Ordering::SeqCst) {
-                    debug!("Fetcher paused for index rebuild");
-                    was_paused = true;
-                    sleep(Duration::from_millis(500)).await;
-                    continue;
-                }
-                if was_paused {
-                    info!("Fetcher resuming from pause, resetting next_block to re-query DB state");
-                    cursor = None;
-                    was_paused = false;
-                }
                 // The cycle's one epoch load. The start block below is decided
                 // under it and the batch is tagged with it, so a position never
                 // travels under an epoch it was not computed in: a reset that

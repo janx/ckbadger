@@ -1256,9 +1256,9 @@ pub(crate) enum FetchStart {
     /// At this block, right after the previous batch of the same epoch.
     Continue(u64),
     /// Right after the store's tip, read anew: there is no cursor (no batch
-    /// sent yet in this run, a resume from a rebuild pause), or the cursor
-    /// belongs to an earlier epoch, so a pipeline reset happened since it was
-    /// computed and the position it holds is the one the reset discarded.
+    /// sent yet in this run), or the cursor belongs to an earlier epoch, so a
+    /// pipeline reset happened since it was computed and the position it holds
+    /// is the one the reset discarded.
     FromDbTip,
 }
 
@@ -2006,8 +2006,7 @@ mod tests {
         }
     }
 
-    /// No cursor: no batch sent yet in this run, or after a resume from a
-    /// rebuild pause.
+    /// No cursor: no batch sent yet in this run.
     #[test]
     fn test_fetch_start_without_a_cursor_reads_the_db_tip() {
         for cycle_epoch in [0, 6] {
