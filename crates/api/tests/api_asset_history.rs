@@ -386,6 +386,26 @@ async fn spore_genetics_fixture_seeded(
     extra_steps: bool,
     seed: impl FnOnce(&Arc<CkbadgerStore>),
 ) -> axum::Router {
+    spore_genetics_fixture_described(
+        serde_json::json!({"dob":{"ver":0,"decoder":{"type":"code_hash","hash":"13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c"},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]]}}),
+        pending,
+        ordinary_count,
+        duplicate_traits,
+        extra_steps,
+        seed,
+    )
+    .await
+}
+/// The genetics fixture with the cluster's description `description` (the
+/// cluster cell's data carries the same text).
+async fn spore_genetics_fixture_described(
+    description: serde_json::Value,
+    pending: bool,
+    ordinary_count: u8,
+    duplicate_traits: bool,
+    extra_steps: bool,
+    seed: impl FnOnce(&Arc<CkbadgerStore>),
+) -> axum::Router {
     use ckb_types::{
         bytes::Bytes,
         core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
@@ -398,7 +418,21 @@ async fn spore_genetics_fixture_seeded(
     let mut owned = 0i128;
     let mut occupied = 0i128;
     let mut batch = StoreBatch::new(&store);
-    batch.put_spore(&cluster,&ObjectEntry{standard:ObjectStandard::SporeCluster,collection_id:None,token_id:None,owner_lock_hash:None,name:Some("Genes".into()),description:Some(serde_json::json!({"dob":{"ver":0,"decoder":{"type":"code_hash","hash":"13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c"},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]]}}).to_string()),is_live:false,created_at_block:99,created_at_tx:vec![0x78;32],extra:ObjectExtra::SporeCluster});
+    batch.put_spore(
+        &cluster,
+        &ObjectEntry {
+            standard: ObjectStandard::SporeCluster,
+            collection_id: None,
+            token_id: None,
+            owner_lock_hash: None,
+            name: Some("Genes".into()),
+            description: Some(description.to_string()),
+            is_live: false,
+            created_at_block: 99,
+            created_at_tx: vec![0x78; 32],
+            extra: ObjectExtra::SporeCluster,
+        },
+    );
     for i in 0..8u8 {
         let ordinary = i < ordinary_count;
         let id = vec![i + 1; 32];
@@ -637,6 +671,153 @@ async fn spore_genetics_fixture_seeded(
         Some(chain.cleanup),
     ))
     .await
+}
+
+/// A legacy (molecule) DOB/0 pattern: one trait `name` whose one value is
+/// `width` raw bytes (`describe_molecule`'s layout).
+fn legacy_dob_pattern(name: &str, width: u8) -> String {
+    let mut name_bytes = (name.len() as u32).to_le_bytes().to_vec();
+    name_bytes.extend(name.as_bytes());
+    let schema = mol_table(&[vec![width], vec![]]);
+    let group = mol_table(&[name_bytes, mol_table(&[schema])]);
+    hex::encode(mol_table(&[group]))
+}
+
+const JSON_DOB0: &str = "0x13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c";
+const LEGACY_DOB0: &str = "0xb82abd59ade361a014f0abb692f71b0feb880693c3ccb95b9137b73551d872ce";
+
+/// The cluster's insights and its spore 0x01…'s genetics (one byte of DNA)
+/// with the cluster's description `description`: both must answer 200; their
+/// `currentPattern`s.
+async fn current_patterns(
+    description: serde_json::Value,
+) -> (serde_json::Value, serde_json::Value) {
+    let app = spore_genetics_fixture_described(description, false, 0, false, false, |_| {}).await;
+    let path = format!("/spore/clusters/0x{}/insights", hex::encode([0x77; 32]));
+    let (status, insights) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {insights}");
+    let path = format!("/spore/objects/0x{}/genetics", hex::encode([1; 32]));
+    let (status, genetics) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {genetics}");
+    (
+        insights["currentPattern"].clone(),
+        genetics["currentPattern"].clone(),
+    )
+}
+
+/// R4 (lane J, J3): a cluster's description is its creator's bytes. A `dob`
+/// the decoder's own parsers refuse — a version the protocol does not define
+/// (`parse_dob_version_from_cluster`), a decoder entry `parse_decoder_steps`
+/// refuses — made the cluster's insights and every one of its spores'
+/// genetics 500. It is now a status of its own beside `notDob` and `dob`,
+/// with the parsers' reason and no steps.
+#[tokio::test]
+async fn a_dob_description_the_decoder_refuses_is_its_own_status() {
+    for (description, needle) in [
+        (
+            serde_json::json!({"dob":{"ver":9,"decoder":{"type":"code_hash","hash":JSON_DOB0},"pattern":[]}}),
+            "dob.ver=9",
+        ),
+        (
+            serde_json::json!({"dob":{"ver":1,"decoders":[{"decoder":{"type":"spell","hash":JSON_DOB0},"pattern":[]}]}}),
+            "unknown decoder type: spell",
+        ),
+    ] {
+        let (insights, genetics) = current_patterns(description).await;
+        for pattern in [&insights, &genetics] {
+            assert_eq!(pattern["status"], "dobUnreadable", "{pattern}");
+            assert!(
+                pattern["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains(needle)),
+                "{needle}: {pattern}"
+            );
+            assert_eq!(pattern["steps"], serde_json::json!([]), "{pattern}");
+        }
+    }
+}
+
+/// R4 (lane J, J3): a step whose pattern does not parse in its decoder's
+/// dialect, or whose decoder hash is not 32 bytes, says so on that step; the
+/// other steps stand. Both were a 500 for the cluster's insights and its
+/// spores' genetics. J6: such a step's description is `unreadable` with the
+/// reason — a status of its own, kept apart from `unsupported`, which still
+/// means only that the explorer describes no byte mapping for that decoder
+/// binary (the fourth step here).
+#[tokio::test]
+async fn a_dob_step_the_decoder_cannot_describe_says_so_on_that_step() {
+    let unreviewed = format!("0x{}", "11".repeat(32));
+    let (insights, genetics) = current_patterns(serde_json::json!({"dob":{"ver":1,"decoders":[
+        {"decoder":{"type":"code_hash","hash":JSON_DOB0},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]]},
+        {"decoder":{"type":"code_hash","hash":JSON_DOB0},"pattern":[["Face","String",0,1,"spell"]]},
+        {"decoder":{"type":"code_hash","hash":"0x00"},"pattern":[]},
+        {"decoder":{"type":"code_hash","hash":unreviewed},"pattern":[["Face","String",0,1,"options",["Red"]]]}
+    ]}}))
+    .await;
+    for pattern in [&insights, &genetics] {
+        assert_eq!(pattern["status"], "dob", "{pattern}");
+        let steps = pattern["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 4, "{pattern}");
+        assert_eq!(steps[0]["description"]["status"], "supported", "{pattern}");
+        assert_eq!(steps[1]["description"]["status"], "unreadable", "{pattern}");
+        assert!(
+            steps[1]["description"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("unknown decoder rule spell")),
+            "{pattern}"
+        );
+        assert_eq!(steps[1]["bytes"], serde_json::json!([]), "{pattern}");
+        assert_eq!(steps[2]["decoderReference"]["hash"], "0x00", "{pattern}");
+        assert!(steps[2]["decoderBinaryHash"].is_null(), "{pattern}");
+        assert_eq!(steps[2]["description"]["status"], "unreadable", "{pattern}");
+        assert!(
+            steps[2]["description"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("1 bytes")),
+            "{pattern}"
+        );
+        assert_eq!(steps[2]["bytes"], serde_json::json!([]), "{pattern}");
+        assert_eq!(
+            steps[3]["description"]["status"], "unsupported",
+            "{pattern}"
+        );
+        assert!(
+            steps[3]["description"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("byte mapping is not defined")),
+            "{pattern}"
+        );
+    }
+    assert_eq!(
+        genetics["steps"][0]["bytes"][0]["rawHex"], "00",
+        "the readable step maps this DNA: {genetics}"
+    );
+}
+
+/// R4 (lane J, J3): a minter writes DNA of any length. A spore whose one byte
+/// of DNA is shorter than its cluster's legacy (exact-range) pattern needs
+/// made its genetics 500; the step now says why it maps no byte
+/// (`dnaUnmapped`), its pattern description stands.
+#[tokio::test]
+async fn dna_shorter_than_an_exact_pattern_needs_says_so_on_the_step() {
+    let (insights, genetics) = current_patterns(serde_json::json!({"dob":{"ver":0,
+        "decoder":{"type":"code_hash","hash":LEGACY_DOB0},
+        "pattern":legacy_dob_pattern("Size", 2)}}))
+    .await;
+    assert_eq!(
+        insights["steps"][0]["description"]["status"], "supported",
+        "{insights}"
+    );
+    assert!(insights["steps"][0]["dnaUnmapped"].is_null(), "{insights}");
+    let step = &genetics["steps"][0];
+    assert_eq!(step["description"]["status"], "supported", "{genetics}");
+    assert_eq!(step["bytes"], serde_json::json!([]), "{genetics}");
+    assert!(
+        step["dnaUnmapped"]
+            .as_str()
+            .is_some_and(|r| r.contains("needs DNA bytes 0..2, only 1 bytes available")),
+        "{genetics}"
+    );
 }
 
 #[tokio::test]
