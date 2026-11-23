@@ -1664,6 +1664,61 @@ describe('TransactionDetailPage', () => {
     expect(screen.queryByText(/Could not read this transaction/)).not.toBeInTheDocument();
   });
 
+  // Review finding 8 (lane A removes the API's 1023-character bech32 limit, RFC 0021 "we simply
+  // remove the length limit"): a lock with 600 bytes of args has a 1,025-character address. The
+  // page renders it, names the party in its short form (the whole address in the link), and
+  // every place the whole address or args is written lets it wrap inside its own box — nothing
+  // sets the page's width at 390 (docs/RESPONSIVE_LAYOUT.md principle 1). jsdom has no layout, so
+  // the wrap is read from the classes; the screenshot at 390 is the orchestrator's.
+  it('renders a cell whose address is over 1,000 characters, short where named and wrapped where whole', async () => {
+    // RFC 0021 full format, bech32m (the BIP-350 reference encoder, which has no length limit):
+    // the secp256k1 code hash, hash type `type`, args 0x22 × 600.
+    const longAddress = `ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqf${'zyg3'.repeat(239)}zygshcfpjl`;
+    expect(longAddress).toHaveLength(1025);
+    const longArgs = `0x${'22'.repeat(600)}`;
+    const tx = createCommittedTransactionDetail();
+    const output = tx.outputs![0];
+    tx.outputs![0] = { ...output, lock: { ...output.lock!, args: longArgs }, address: longAddress };
+    const outputLock = tx.scriptGroups![2];
+    tx.scriptGroups![2] = { ...outputLock, script: { ...outputLock.script, args: longArgs } };
+    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    const activity = { ...feedSamples.objectTransfer, txHash: TX_HASH };
+    activity.participants = activity.participants.map((p, i) =>
+      i === 1 ? { ...p, address: longAddress } : p
+    );
+    vi.mocked(api.getTransactionActivity).mockResolvedValue(activity);
+
+    render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+    await screen.findByTestId('tx-balance-net');
+    expect(screen.getByTestId('tx-io-output-0')).toBeInTheDocument();
+    expect(screen.queryAllByRole('alert')).toEqual([]);
+    // the raw data open, with the output selected
+    fireEvent.click(screen.getByTestId('tx-io-output-0'));
+    fireEvent.click(screen.getByText('Raw data'));
+    fireEvent.click(screen.getByText('Scripts'));
+
+    // named: short text, the whole address in the link
+    const links = Array.from(document.querySelectorAll('a')).filter((a) =>
+      a.getAttribute('href')?.includes(longAddress)
+    );
+    expect(links.length).toBeGreaterThan(0);
+    for (const a of links) expect((a.textContent ?? '').length).toBeLessThanOrEqual(24);
+
+    // whole: wherever a run of the address or the args is text, its box breaks it
+    const runs = [longAddress.slice(100, 160), '22'.repeat(40)];
+    const holders = Array.from(document.querySelectorAll('body *')).filter((el) =>
+      Array.from(el.childNodes).some(
+        (n) => n.nodeType === Node.TEXT_NODE && runs.some((r) => (n.textContent ?? '').includes(r))
+      )
+    );
+    expect(holders.length).toBeGreaterThan(0);
+    for (const el of holders) {
+      expect(el.className).toMatch(/(^|\s)(break-all|\[overflow-wrap:anywhere\])(\s|$)/);
+      expect(el.className).not.toMatch(/(^|\s)(whitespace-nowrap|whitespace-pre|truncate)(\s|$)/);
+    }
+  });
+
   it('does not infer HTTP 404 from a transport error message containing 404', async () => {
     vi.mocked(api.getTransactionDetail).mockRejectedValueOnce(
       new Error('upstream request 404 timed out')
