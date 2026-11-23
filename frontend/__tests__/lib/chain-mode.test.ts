@@ -34,6 +34,39 @@ describe('chainMode', () => {
     ).toBe('SYNCING');
   });
 
+  // rvom harvest, F2 (the old branch's ruling D7): the held socket has three states. While its
+  // first attempt is still connecting nothing has gone wrong, so the mode is the vitals' alone;
+  // only a socket that is down (an attempt ended in a close, until the next open) makes the page
+  // OFFLINE. It read OFFLINE through every handshake.
+  it('reads the vitals alone while the held socket is still connecting', () => {
+    expect(
+      chainMode({ stats: stats(false), failed: false, socketHeld: true, socket: 'connecting' })
+    ).toBe('LIVE');
+    expect(
+      chainMode({ stats: stats(true), failed: false, socketHeld: true, socket: 'connecting' })
+    ).toBe('SYNCING');
+    // nothing is claimed before the vitals arrive, and vitals that fail are OFFLINE all the same
+    expect(
+      chainMode({ stats: undefined, failed: false, socketHeld: true, socket: 'connecting' })
+    ).toBe(null);
+    expect(
+      chainMode({ stats: stats(false), failed: true, socketHeld: true, socket: 'connecting' })
+    ).toBe('OFFLINE');
+  });
+
+  it('is OFFLINE once the held socket is down, and LIVE again when it opens', () => {
+    expect(
+      chainMode({ stats: stats(false), failed: false, socketHeld: true, socket: 'down' })
+    ).toBe('OFFLINE');
+    expect(
+      chainMode({ stats: stats(false), failed: false, socketHeld: true, socket: 'open' })
+    ).toBe('LIVE');
+    // a page that does not hold the socket: whatever the store last said, the socket is not its
+    expect(
+      chainMode({ stats: stats(false), failed: false, socketHeld: false, socket: 'down' })
+    ).toBe('LIVE');
+  });
+
   it('is OFFLINE when the vitals fail, over any data they had, or the held socket is down', () => {
     expect(chainMode({ stats: undefined, failed: true, socketHeld: false, socket: 'down' })).toBe(
       'OFFLINE'
