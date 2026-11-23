@@ -214,8 +214,18 @@ fn dao_fields(header: &CachedBlockHeader, block: i64) -> anyhow::Result<[u64; 4]
 }
 
 /// A header's DAO field as its four little-endian u64 words `[C, AR, S, U]`
-/// (RFC-0023) — the API's one decoder of header DAO bytes.
+/// (RFC-0023) — the API's one decoder of header DAO bytes — of a canonical
+/// header, whose AR consensus keeps positive (the DAO formulas divide by it).
 pub(crate) fn dao_header_fields(dao: &[u8], context: &str) -> anyhow::Result<[u64; 4]> {
+    let fields = dao_header_words(dao, context)?;
+    anyhow::ensure!(fields[1] > 0, "zero accumulated rate at DAO {context}");
+    Ok(fields)
+}
+
+/// The four words of a header's DAO field as the header holds them, whatever
+/// they are: an uncle's, which consensus does not check (round 3 of lane
+/// "rvom harvest, no re-sync", item 3). Its 32 bytes are the packed header's.
+pub(crate) fn dao_header_words(dao: &[u8], context: &str) -> anyhow::Result<[u64; 4]> {
     anyhow::ensure!(
         dao.len() == 32,
         "invalid DAO field length at {context}: {}",
@@ -226,7 +236,6 @@ pub(crate) fn dao_header_fields(dao: &[u8], context: &str) -> anyhow::Result<[u6
         let start = index * 8;
         *field = u64::from_le_bytes(dao[start..start + 8].try_into()?);
     }
-    anyhow::ensure!(fields[1] > 0, "zero accumulated rate at DAO {context}");
     Ok(fields)
 }
 

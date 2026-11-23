@@ -262,8 +262,12 @@ interface BlockUncle {
   timestamp: string | null;
   /** The header's timestamp exactly: milliseconds, a decimal string. */
   timestampMs: string;
-  /** `index/length` within the epoch, as on `Block`. */
-  epoch: string;
+  /**
+   * `index/length` within the epoch, as on `Block`; null when the header's fraction is no position
+   * (index not below length, or length 0): consensus checks an uncle's epoch number only, and
+   * `epochIndex` / `epochLength` are as held (round 3 of lane "rvom harvest, no re-sync", item 3).
+   */
+  epoch: string | null;
   epochNumber: number;
   epochIndex: number;
   epochLength: number;
@@ -274,7 +278,11 @@ interface BlockUncle {
   transactionsRoot: string;
   proposalsHash: string;
   extraHash: string;
-  dao: { raw: string; c: string; ar: string; s: string; u: string };
+  /**
+   * The DAO field as the header holds it; `arIsRate` false when its AR is 0, which no accumulated
+   * rate is (consensus does not check an uncle's DAO field; round 3, item 3).
+   */
+  dao: { raw: string; c: string; ar: string; s: string; u: string; arIsRate: boolean };
   proposalIds: string[];
   includedBy: { number: number; hash: string; index: number };
   canonicalAtHeight: { number: number; hash: string };

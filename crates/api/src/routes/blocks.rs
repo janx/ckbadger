@@ -163,13 +163,19 @@ pub struct UncleDetailResponse {
     pub number: i64,
     pub hash: String,
     pub parent_hash: String,
-    /// RFC 3339 of the header's timestamp; `null` when that value is not a
-    /// date the formatter can express. Consensus does not check an uncle's
-    /// timestamp: a miner can embed one with any u64 (R6, lane J).
+    /// RFC 3339 of the header's timestamp, with a four-digit year; `null`
+    /// when that value is no such date (`header_date`). Consensus does not
+    /// check an uncle's timestamp: a miner can embed one with any u64 (R6,
+    /// lane J).
     pub timestamp: Option<String>,
     /// The header's timestamp exactly: milliseconds, a decimal string.
     pub timestamp_ms: String,
-    pub epoch: String,
+    /// `index/length`, the uncle's position in its epoch; `null` when the
+    /// header's fraction is no position (its index not below its length, or
+    /// a length of 0). Consensus checks an uncle's epoch number, not its
+    /// index or length, which `epochIndex` / `epochLength` state as held
+    /// (round 3 of lane "rvom harvest, no re-sync", item 3).
+    pub epoch: Option<String>,
     pub epoch_number: i64,
     pub epoch_index: i32,
     pub epoch_length: i32,
@@ -211,6 +217,11 @@ pub struct DaoHeaderResponse {
     pub ar: String,
     pub s: String,
     pub u: String,
+    /// Whether `ar` is an accumulated rate: false for 0, which no rate is
+    /// (a rate starts at 1 and the DAO formulas divide by it). Consensus does
+    /// not check an uncle's DAO field (round 3 of lane "rvom harvest, no
+    /// re-sync", item 3).
+    pub ar_is_rate: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1208,7 +1219,9 @@ fn read_block_uncle(
     let epoch = uncle_header.epoch();
     let (compact_target, difficulty) = format_pow(uncle_header.compact_target());
     let raw = raw_header_response(&uncle_header);
-    let [c, ar, s, u] = super::dao::dao_header_fields(uncle_header.dao().as_slice(), &context)
+    // An uncle's DAO field as its header holds it: consensus does not check
+    // it, so an AR of 0 is stated (`arIsRate` false), not refused.
+    let [c, ar, s, u] = super::dao::dao_header_words(uncle_header.dao().as_slice(), &context)
         .map_err(|e| error(format!("{e:#}")))?;
     Ok(UncleDetailResponse {
         number,
@@ -1216,7 +1229,10 @@ fn read_block_uncle(
         parent_hash: summary.parent_hash,
         timestamp: summary.timestamp,
         timestamp_ms: summary.timestamp_ms,
-        epoch: format_epoch_display(epoch.index(), epoch.length()),
+        // a position only where the fraction is one (consensus checks an
+        // uncle's epoch number, not its index or length)
+        epoch: (epoch.length() > epoch.index())
+            .then(|| format_epoch_display(epoch.index(), epoch.length())),
         epoch_number: i64::try_from(epoch.number())
             .map_err(|_| error(format!("uncle epoch {} exceeds i64", epoch.number())))?,
         // EpochNumberWithFraction packs index and length in 16 bits each.
@@ -1236,6 +1252,7 @@ fn read_block_uncle(
             ar: ar.to_string(),
             s: s.to_string(),
             u: u.to_string(),
+            ar_is_rate: ar > 0,
         },
         proposal_ids: summary.proposal_ids,
         included_by: UncleInclusionResponse {

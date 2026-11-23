@@ -197,7 +197,8 @@ beforeEach(() => {
     transactionsRoot: h('41'),
     proposalsHash: h('42'),
     extraHash: h('43'),
-    dao: { raw: block.rawHeader.dao, c: '0', ar: '0', s: '0', u: '0' },
+    // an AR of 0 is no rate, as the API says (round 3 of lane "rvom harvest, no re-sync", item 3)
+    dao: { raw: block.rawHeader.dao, c: '0', ar: '0', s: '0', u: '0', arIsRate: false },
     proposalIds: [],
     includedBy: { number: N, hash: block.hash, index: 0 },
     canonicalAtHeight: { number: N - 1, hash: h('95') },

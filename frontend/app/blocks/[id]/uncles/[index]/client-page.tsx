@@ -13,7 +13,7 @@ import { api, isNotFoundApiError, type BlockUncle } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { decodeDaoHeader } from '@/lib/dao-header';
 import { formatBlockNumber } from '@/lib/format-block';
-import { formatEpochPosition } from '@/lib/epoch';
+import { formatEpochFields, formatEpochPosition } from '@/lib/epoch';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 
@@ -104,11 +104,18 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
         : `${(-uncle.msAfterSibling).toLocaleString('en-US')} ms before`;
   const dao = decodeDaoHeader(uncle.dao.raw, context);
   // An uncle is never genesis (its number is at least 1), so the header-epoch rule refuses the
-  // zero epoch here.
-  const epoch = formatEpochPosition(
-    { number: uncle.epochNumber, index: uncle.epochIndex, length: uncle.epochLength },
-    uncle.number
-  );
+  // zero epoch here. Consensus checks an uncle's epoch number only: a fraction that is no position
+  // has no `epoch` in the API's answer and is written as its fields (round 3 of lane "rvom
+  // harvest, no re-sync", item 3).
+  const epochFields = {
+    number: uncle.epochNumber,
+    index: uncle.epochIndex,
+    length: uncle.epochLength,
+  };
+  const epoch =
+    uncle.epoch === null
+      ? formatEpochFields(epochFields)
+      : formatEpochPosition(epochFields, uncle.number);
   const decoded = { c: dao.C, ar: dao.AR, s: dao.S, u: dao.U };
   for (const [field, value] of Object.entries(decoded))
     if (uncle.dao[field as keyof typeof decoded] !== value.toString())
@@ -182,7 +189,14 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
             ),
             note: sibling ? 'canonical, same parent' : 'another parent',
           },
-          { label: 'epoch', value: epoch },
+          {
+            label: 'epoch',
+            value: epoch,
+            note:
+              uncle.epoch === null
+                ? 'not a position in its epoch · consensus checks an uncle’s epoch number only'
+                : undefined,
+          },
         ],
       }}
       lede={
@@ -274,7 +288,7 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
                 <dt className="text-text-dim">dao</dt>
                 <dd className="min-w-0">
                   <span className="break-all">{uncle.dao.raw}</span>
-                  <DaoHeaderFields dao={dao} />
+                  <DaoHeaderFields dao={dao} arIsRate={uncle.dao.arIsRate} />
                 </dd>
               </div>
             </dl>

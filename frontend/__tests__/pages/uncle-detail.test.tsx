@@ -315,6 +315,57 @@ describe('Uncle detail page', () => {
     expect(strip).toHaveTextContent('not a date · consensus does not check an uncle’s time');
   });
 
+  // Lane "rvom harvest, no re-sync", round 3, item 3: consensus does not check an uncle's DAO
+  // field, nor its epoch's index and length (only its number); the API states them as held, says an
+  // AR of 0 is no accumulated rate (`dao.arIsRate`) and a fraction that is no position has no
+  // `epoch`. The page says so and stands (it threw on the fraction).
+  it('states an uncle DAO AR of 0 as no accumulated rate', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          dao: {
+            ...blockUncle.dao,
+            raw: '0x28341e52bbf1665b000000000000000077f0143eecc3870a00e95a770f4f3407',
+            ar: '0',
+            arIsRate: false,
+          },
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const dao = screen.getByLabelText('Decoded DAO header');
+    expect(dao).toHaveTextContent(
+      'AR · 0 · no accumulated rate: consensus does not check an uncle’s DAO field'
+    );
+    expect(dao).not.toHaveTextContent('AR · accumulated rate');
+  });
+
+  it('states an uncle epoch fraction that is no position as its fields', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          epoch: null,
+          epochIndex: 1800,
+          epochLength: 1800,
+          rawEpoch: '0x7080708001526',
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const strip = screen.getByRole('group', { name: 'Uncle status' });
+    expect(strip).toHaveTextContent('5,414 · index 1,800 · length 1,800');
+    expect(strip).toHaveTextContent(
+      'not a position in its epoch · consensus checks an uncle’s epoch number only'
+    );
+    expect(strip).not.toHaveTextContent('1,800 / 1,800');
+  });
+
   it('refuses sibling facts that contradict each other', async () => {
     params.current = { id: '8775638', index: '0' };
     server.use(

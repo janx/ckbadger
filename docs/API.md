@@ -362,11 +362,16 @@ or not a `.cell` identity is a `500` naming the parent and the child.
 - `UncleDetailResponse` — the uncle's header as the including block embeds it (`number`, `hash`,
   `parentHash`, `timestamp`, `timestampMs`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`,
   `compactTarget`, `difficulty`, `nonce`, `version`, `transactionsRoot`, `proposalsHash`,
-  `extraHash`, `dao: {raw, c, ar, s, u}`, `proposalIds`) plus `includedBy: {number, hash, index}`
-  and `canonicalAtHeight: {number, hash}` (the canonical block that won the uncle's height).
-  Consensus checks neither an uncle's version nor its timestamp, so both are stated as the header
-  has them: `version` is its u32; `timestampMs` is the exact value (milliseconds, a decimal
-  string) and `timestamp` is its RFC 3339 date, with a four-digit year (0000 to 9999), `null`
+  `extraHash`, `dao: {raw, c, ar, s, u, arIsRate}`, `proposalIds`) plus
+  `includedBy: {number, hash, index}` and `canonicalAtHeight: {number, hash}` (the canonical
+  block that won the uncle's height).
+  Consensus checks neither an uncle's version, nor its timestamp, nor its DAO field, nor its
+  epoch's index and length (only its epoch number), so each is stated as the header has them:
+  `dao`'s four words as held, `arIsRate` false for an AR of 0 (no accumulated rate); `epoch`
+  (`index/length`) `null` when the fraction is no position (index not below length, or length 0),
+  with `epochIndex` and `epochLength` as held; `version` is its u32; `timestampMs` is the exact
+  value (milliseconds, a decimal string) and `timestamp` is its RFC 3339 date, with a four-digit
+  year (0000 to 9999), `null`
   when the value is no such date (one millisecond past 9999-12-31T23:59:59.999Z is none); a block
   detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
   `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so

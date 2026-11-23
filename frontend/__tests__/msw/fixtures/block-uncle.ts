@@ -24,6 +24,8 @@ export const blockUncle: BlockUncle = {
     ar: '12065094518945692',
     s: '758790481656475767',
     u: '519126784900000000',
+    // the API says whether AR is a rate (round 3 of lane "rvom harvest, no re-sync", item 3)
+    arIsRate: true,
   },
   proposalIds: ['0xaabbccddeeff00112233'],
   includedBy: { number: 8_775_638, hash: `0x${'aa'.repeat(32)}`, index: 0 },

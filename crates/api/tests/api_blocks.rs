@@ -1011,14 +1011,35 @@ async fn uncle_fixture_with_header(
     version: u32,
     timestamp: u64,
 ) -> UncleFixture {
+    uncle_fixture_with_fields(
+        seed_canonical_height,
+        rival_parent,
+        version,
+        timestamp,
+        (1, 5, 1800),
+        [
+            3_360_000_000_123_456_789u64,
+            10_000_000_000_000_001,
+            12_345,
+            (1u64 << 60) + 7,
+        ],
+    )
+    .await
+}
+
+/// The uncle fixture with the uncle's header `version`, `timestamp` (ms),
+/// `epoch` (number, index, length) and `dao` words `[C, AR, S, U]`.
+async fn uncle_fixture_with_fields(
+    seed_canonical_height: bool,
+    rival_parent: [u8; 32],
+    version: u32,
+    timestamp: u64,
+    (epoch_number, epoch_index, epoch_length): (u64, u64, u64),
+    dao_words: [u64; 4],
+) -> UncleFixture {
     use ckb_types::{core, packed, prelude::*};
     let mut dao = Vec::new();
-    for word in [
-        3_360_000_000_123_456_789u64,
-        10_000_000_000_000_001,
-        12_345,
-        (1u64 << 60) + 7,
-    ] {
+    for word in dao_words {
         dao.extend(word.to_le_bytes());
     }
     let proposal = packed::ProposalShortId::new([0x6c; 10]);
@@ -1035,6 +1056,21 @@ async fn uncle_fixture_with_header(
         .proposal(proposal.clone())
         .build()
         .as_uncle();
+    // The epoch written into the packed header: an uncle's header may hold
+    // any fraction (consensus reads its number), which the builder's debug
+    // check of a well-formed epoch would refuse.
+    let raw = uncle
+        .data()
+        .header()
+        .raw()
+        .as_builder()
+        .epoch(
+            core::EpochNumberWithFraction::new_unchecked(epoch_number, epoch_index, epoch_length)
+                .pack(),
+        )
+        .build();
+    let header = uncle.data().header().as_builder().raw(raw).build();
+    let uncle = uncle.data().as_builder().header(header).build().into_view();
     let uncle_hash: [u8; 32] = uncle.hash().unpack();
     let including = core::BlockBuilder::default()
         .number(440u64.pack())
@@ -1119,6 +1155,9 @@ async fn block_uncle_detail_serves_the_embedded_header_and_its_canonical_rival()
             "ar": "10000000000000001",
             "s": "12345",
             "u": ((1u64 << 60) + 7).to_string(),
+            // re-pinned (round 3 of lane "rvom harvest, no re-sync", item 3): the DAO answer
+            // says whether its AR is a rate (an uncle's DAO field is not checked by consensus)
+            "arIsRate": true,
         })
     );
     assert_eq!(json["dao"]["raw"].as_str().unwrap().len(), 66);
@@ -1256,6 +1295,60 @@ async fn a_block_embedding_an_uncle_whose_timestamp_is_no_date_is_served() {
     assert!(uncle["timestamp"].is_null(), "{detail}");
     assert_eq!(uncle["timestampMs"], "18446744073709551615", "{detail}");
     assert_eq!(uncle["number"], 499, "{detail}");
+}
+
+/// Two more fields of an uncle's header that consensus does not check (lane
+/// "rvom harvest, no re-sync", round 3, item 3; the reader's finding 3): CKB's
+/// uncle verification (v0.119.0 `uncles_verifier.rs`) reads an uncle's epoch
+/// NUMBER and never its DAO field or its epoch's index and length. The answer
+/// states what the header holds and says where it is not what the field means:
+/// an AR of 0 is no accumulated rate (`dao.arIsRate` false; the route answered
+/// 500 "zero accumulated rate"), and a fraction whose index is not below its
+/// length is no position in the epoch (`epoch` null, the index and the length
+/// as held).
+#[tokio::test]
+async fn an_uncle_dao_with_a_zero_accumulated_rate_is_stated_as_held() {
+    let words = [3_360_000_000_123_456_789u64, 0, 12_345, (1u64 << 60) + 7];
+    let fixture =
+        uncle_fixture_with_fields(true, [0x37; 32], 0, 1_700_000_000_500, (1, 5, 1800), words)
+            .await;
+    let (status, json) = get_json(&fixture.app, "/blocks/440/uncles/0").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["dao"]["c"], "3360000000123456789", "{json}");
+    assert_eq!(json["dao"]["ar"], "0", "{json}");
+    assert_eq!(json["dao"]["s"], "12345", "{json}");
+    assert_eq!(json["dao"]["u"], ((1u64 << 60) + 7).to_string(), "{json}");
+    assert_eq!(json["dao"]["arIsRate"], false, "{json}");
+    assert_eq!(json["epoch"], "5/1800", "{json}");
+}
+
+/// The same item's second field: an uncle's epoch fraction whose index is not
+/// below its length (or whose length is 0) is no position in its epoch.
+#[tokio::test]
+async fn an_uncle_epoch_fraction_that_is_no_position_is_stated_as_held() {
+    for (index, length) in [(1800, 1800), (7, 0)] {
+        let fixture = uncle_fixture_with_fields(
+            true,
+            [0x37; 32],
+            0,
+            1_700_000_000_500,
+            (1, index, length),
+            [
+                3_360_000_000_123_456_789u64,
+                10_000_000_000_000_001,
+                12_345,
+                7,
+            ],
+        )
+        .await;
+        let (status, json) = get_json(&fixture.app, "/blocks/440/uncles/0").await;
+        assert_eq!(status, StatusCode::OK, "{index}/{length}: {json}");
+        assert!(json["epoch"].is_null(), "{index}/{length}: {json}");
+        assert_eq!(json["epochNumber"], 1, "{json}");
+        assert_eq!(json["epochIndex"], index, "{json}");
+        assert_eq!(json["epochLength"], length, "{json}");
+        assert_eq!(json["dao"]["arIsRate"], true, "{json}");
+    }
 }
 
 /// Block 500's detail, its one uncle's header time `timestamp`.
