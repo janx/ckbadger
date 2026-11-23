@@ -225,10 +225,24 @@ use rocksdb::DB;
 ///     is spent, with no identity row, no outpoint index row and no
 ///     collection statistics, its type script a type call on its activity
 ///     rows (the indexer's `DidCkbParser::is_item_id`, one decision for
-///     every reader). The contract admits such a cell (its Type ID check
-///     reads `args[0..20]` only). An older build stops at it on both sync
-///     paths ("did:ckb item id width is not indexable"), so no older store
-///     holds one: no row of a store that exists changes with this item.
+///     every reader). What an older build did with such a cell, by the
+///     width of its type args:
+///     - wider than 32 bytes: it stops, on both sync paths ("did:ckb item
+///       id width is not indexable"), so no older store holds one. By the
+///       contract's saved source, read with `ckb-std` 1.1.0 (its Type ID
+///       check reads `args[0..20]` only), anyone can mint such a cell;
+///       that the deployed binary is that source is not established (the
+///       script is referenced by `type`, so its code can be replaced);
+///     - none: it stops too, on both paths (the bulk sync "did:ckb cell
+///       has empty type-script args", the live path the width error);
+///     - 1 to 19 bytes: it indexed the cell as a did:ckb ITEM on both
+///       paths (an identity row, outpoint rows, the collection's
+///       statistics), and this build reads it as an ordinary cell, so an
+///       older store that holds one holds rows this build does not write.
+///       By the saved contract source no cell can carry such args (its Type
+///       ID check needs 20 bytes, at a creation and at a spend), so no
+///       store of a real chain should hold one; that rests on the source,
+///       not on the deployed binary.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
@@ -250,7 +264,9 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      sync paths, a party's token deltas in the chain's order, token sums exact above u128 (a \
      token delta and a transfer row hold their amount in a compact form), a token's on-chain \
      metadata the values of one binding, counted from the token's first block, on both sync \
-     paths, a Unique Cell an extension names not read by the co-occurrence inference";
+     paths, a Unique Cell an extension names not read by the co-occurrence inference, the \
+     hourly transfer of a Spore, an m-NFT token or a .bit account moved by one transaction \
+     counted on the live path as on the bulk sync";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

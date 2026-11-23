@@ -718,8 +718,11 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
 /// 20 to 32 bytes); with other args it is `Plain`, an ordinary cell to every
 /// reducer, at its creation and (the tag is kept with the live cell) at its
 /// spend, with one line in the log (lane "rvom harvest", P2d: the bulk sync
-/// stopped at such a cell, which the contract admits). The args are read in
-/// that arm alone.
+/// stopped at such a cell when its type args were wider than 32 bytes or
+/// empty; one wider than 32 bytes the contract's saved source lets anyone
+/// mint, and that the deployed binary is that source is not established:
+/// `parser::did_ckb`'s module doc says what is known and how). The args are
+/// read in that arm alone.
 fn cell_semantic_tag(
     code_hash: &[u8],
     hash_type: i16,

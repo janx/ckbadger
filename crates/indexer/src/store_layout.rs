@@ -348,6 +348,13 @@ pub(crate) mod tests {
     /// than the rule: only the co-occurrence inference is shut out, and two
     /// tokens whose extensions name one cell are both bound to it. The
     /// phrase asserted here follows the words.)
+    ///
+    /// (Lane "rvom harvest, re-sync set", round A, part 3, W-c: the re-sync
+    /// set of layout 12 carries K1 too, a change of what a store holds
+    /// against layout 11 (the hourly transfer rows a layout-11 LIVE path
+    /// never wrote), which the layout's doc said and the refusal's words did
+    /// not. The words now say it, and the phrase is asserted here beside the
+    /// others: a re-pin by adding, nothing taken out.)
     #[test]
     fn a_store_stamped_before_the_one_metadata_rule_is_refused_before_anything_is_written() {
         let dir = tempfile::tempdir().unwrap();
@@ -368,6 +375,10 @@ pub(crate) mod tests {
                 )
                 && words.contains(
                     "a Unique Cell an extension names not read by the co-occurrence inference"
+                )
+                && words.contains(
+                    "the hourly transfer of a Spore, an m-NFT token or a .bit account moved by \
+                     one transaction counted on the live path as on the bulk sync"
                 )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"

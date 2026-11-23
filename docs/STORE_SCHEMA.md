@@ -461,12 +461,19 @@ cell display all read). A cell under that type script with any other type args i
 ordinary cell on both sync paths, where it is created and where it is spent (both see the type
 script, so no marker row tells a spend), with no `identity_data` row, no outpoint row
 (`object_outpoints`, `object_outpoint_by_id`), no type-index or daily row of the did:ckb
-collection, no did:ckb bit in its transactions' `semantic_tags`, and on its `activities` rows a
-type call with its args (not a recognised type code, no identity item); each sync path names it
-once in its log where it is created. The chain admits such a cell: the contract's Type ID check reads
-`args[0..20]` and asks nothing of what follows (args shorter than 20 bytes it refuses; the rule
-holds them the same way). The writers keep a guard for an id outside the rule
-(`ensure_did_ckb_item_id`), which no chain data reaches.
+collection, no did:ckb bit of its own in its transactions' `semantic_tags` (a transaction that
+also holds a did:ckb item carries the bit, from the item), and on its `activities` rows a type
+call with its args (not a recognised type code, no identity item); each sync path names it in
+its log at the block that creates it, each time it writes that block (a retried batch, or a
+replay after a rollback, names it again). What the contract admits is known from a saved copy
+of its source (did-ckb-ts, `entry.rs`: `entry()` first calls `check_type_id(0, 20)`), read with
+that function as `ckb-std` 1.1.0 has it (it loads `args[0..20]`, fails when the args are
+shorter, and reads nothing after byte 20): by that reading anyone can mint a cell whose type
+args are longer than 32 bytes, and none whose args are shorter than 20 bytes can be created or
+spent. That the deployed binary is built from that source, and against which `ckb-std`, is not
+established, and the script is referenced by `type`, so its code cell can be replaced; the rule
+holds every width outside 20 to 32 the same way, whatever the contract admits. The writers keep
+a guard for an id outside the rule (`ensure_did_ckb_item_id`), which no chain data reaches.
 
 Domain `ScriptVersionInfo.registered_references` preserves all `(reference_hash, hash_type)`
 forms explicitly imported for a binary, including multiple Type ID references. Chain observations
@@ -643,17 +650,20 @@ namespace includes:
   before its token's first block; on both paths a token minted beside another token's named
   Unique Cell took that cell's name, and one minted beside a named and an unnamed Unique Cell
   had no metadata where it now has the unnamed cell's): no row format changes. Layout 12's
-  re-sync set carries one more change with no number of its own (lane "rvom harvest, re-sync
-  set", K1): the live path
-  counts the hourly transfer of a Spore, an m-NFT token or a `.bit` account moved by one
-  transaction, as the bulk sync does (stated under `stats_spore` and `stats_mnft` below); a
-  layout-11 build's live path counted none, so a layout-11 store holds the hourly transfer rows
-  of the blocks its bulk sync built and none of the blocks its live path wrote (each such
-  collection's 24-hour count fell to zero within a day of the hand-over). The same set makes a
-  cell under the did:ckb type script whose type args are no id an ordinary cell (P2d, stated
-  under "Protocol history" above): an older build stops at such a cell on both sync paths, so no
-  older store holds one and no row of a store changes with it. A store stamped 2, 3, 4, 5, 6, 7,
-  8, 9, 10 or 11 is refused.
+  re-sync set carries two more changes with no number of their own (lane "rvom harvest, re-sync
+  set"). K1: the live path counts the hourly transfer of a Spore, an m-NFT token or a `.bit`
+  account moved by one transaction, as the bulk sync does (stated under `stats_spore` and
+  `stats_mnft` below); a layout-11 build's live path counted none, so a layout-11 store holds the
+  hourly transfer rows of the blocks its bulk sync built and none of the blocks its live path
+  wrote (each such collection's 24-hour count fell to zero within a day of the hand-over). P2d: a
+  cell under the did:ckb type script whose type args are no id is an ordinary cell (stated under
+  "Protocol history" above). An older build stops at such a cell on both sync paths when its type
+  args are wider than 32 bytes or empty, so no older store holds one of those; one of 1 to 19
+  bytes it indexed as a did:ckb item on both paths (an identity row, outpoint rows, the
+  collection's statistics), which this build reads as an ordinary cell. By the contract's saved
+  source no cell can carry 1 to 19 bytes of type args, so no store of a real chain should hold
+  one; that rests on the source, not on the deployed binary. A store stamped 2, 3, 4, 5, 6, 7, 8,
+  9, 10 or 11 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

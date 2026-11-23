@@ -271,7 +271,10 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
     let (id, name, standard) = match protocol {
         // A did:ckb item, or (type args that are no id) no item at all:
         // the one decision, read through the parse. Not a malformed cell:
-        // the chain admits it and the index holds it as an ordinary cell.
+        // the index holds it as an ordinary cell, and a chain can carry one
+        // (above 32 bytes, by the contract's saved source; that the
+        // deployed binary is that source is not established: the indexer's
+        // `parser::did_ckb` module doc says what is known and how).
         Some(ProtocolScript::DidCkb) => match DidCkbParser::parse_did_parsed_cell(cell) {
             Some(did) => (did.did_id, None, IdentityStandard::DidCkb),
             None => return Ok(None),

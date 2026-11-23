@@ -189,7 +189,11 @@ impl BatchWriter {
 /// No chain data reaches the error. A cell under the did:ckb type script
 /// whose type args are no id is classified an ordinary cell by that same
 /// rule on both sync paths, before any writer (lane "rvom harvest", P2d:
-/// both paths stopped here at such a cell, which the contract admits). What
+/// both paths stopped here at such a cell when its type args were wider
+/// than 32 bytes, the bulk sync before here when they were empty, and a cell
+/// of type args wider than 32 bytes is one the contract's saved source lets
+/// anyone mint; that the deployed binary is that source is not established,
+/// `parser::did_ckb`'s module doc says what is known and how). What
 /// reaches it is a caller that hands a writer a did:ckb item it built without
 /// asking the rule: an indexer bug, stopped before any write with the cell's
 /// place, rather than an id that collapses identities onto one key (empty),

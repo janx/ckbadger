@@ -14,15 +14,27 @@
 //! - with any other type args the cell is NO item: an ordinary cell under a
 //!   type script, where it is created and where it is spent (both see the
 //!   type script, so nothing has to be recorded to tell a spend), with no
-//!   identity row, no outpoint index row and no collection statistics. This
-//!   is chain data: the contract's Type ID check reads `args[0..20]` and
-//!   asks nothing of what follows, so it admits args longer than 32 bytes.
-//!   Args shorter than 20 bytes it refuses; the rule holds them the same
-//!   way.
+//!   identity row, no outpoint index row and no collection statistics. Args
+//!   shorter than 20 bytes the rule holds the same way.
+//! - what the contract admits, and how that is known: a saved copy of the
+//!   contract's source (did-ckb-ts, `entry.rs`), whose `entry()` first calls
+//!   `check_type_id(0, 20)`, read with that function as `ckb-std` 1.1.0
+//!   has it (it loads `args[0..20]`, fails when the args are shorter, and
+//!   reads nothing after byte 20). By that reading, a cell whose type args
+//!   are longer than 32 bytes can be minted (the first 20 bytes the Type ID,
+//!   the rest free), and one whose args are shorter than 20 bytes can be
+//!   neither created nor spent. Not established: that the deployed binary
+//!   is built from that source, and against which `ckb-std`; and the
+//!   did:ckb script is referenced by `type`, so its code cell can be
+//!   replaced and any reading holds for one moment. The rule does not rest
+//!   on the reading: a cell of any width outside 20 to 32 is an ordinary
+//!   cell.
 //! - that decision is in ONE place, [`DidCkbParser::is_item_id`], which the
 //!   bulk sync's and the live path's classification, the collection
 //!   statistics, the activity builder and the API's cell display all read
-//!   (lane "rvom harvest", P2d). Both sync paths stopped at such a cell.
+//!   (lane "rvom harvest", P2d). Both sync paths stopped at such a cell
+//!   whose type args were wider than 32 bytes or empty, and indexed one of
+//!   1 to 19 bytes as an item.
 //! - cell data (a molecule-wrapped CBOR DID document) is not parsed; the
 //!   identity entry carries no derived name.
 
@@ -44,8 +56,10 @@ pub struct DidCkbParser;
 
 impl DidCkbParser {
     /// The widths of a did:ckb item id: from the 20 bytes the contract's
-    /// Type ID check reads, to the 32 bytes every id-keyed row and the API's
-    /// item routes hold (`keys::SPORE_OUTPOINT_BY_ID_MAX_ID_LEN`,
+    /// Type ID check reads (by its saved source, read with `ckb-std` 1.1.0;
+    /// the deployed binary is not established to be that source: the module
+    /// doc says what is known and how), to the 32 bytes every id-keyed row
+    /// and the API's item routes hold (`keys::SPORE_OUTPOINT_BY_ID_MAX_ID_LEN`,
     /// `parse_asset_id_max32`).
     pub const ITEM_ID_BYTES: std::ops::RangeInclusive<usize> = 20..=32;
 
