@@ -2238,6 +2238,46 @@ async fn test_get_cell_keeps_exact_hash_types() {
     );
 }
 
+/// Review finding 9: the DAS root AccountCell (`.bit` AccountCell type, data
+/// naming the all-zero account id, `expired_at = u64::MAX`) is no identity to
+/// the indexer, which logs it and indexes no identity row; the cell page
+/// answered 500 "malformed dotbit-account cell" for it. Its display is none,
+/// like any plain cell's.
+#[tokio::test]
+async fn test_get_cell_of_a_dotbit_account_cell_naming_no_account_has_no_display() {
+    let store = test_store();
+    let tx_hash = vec![0xc6; 32];
+    let mut data = vec![0x11; 32];
+    data.extend_from_slice(&[0; 20]);
+    data.extend_from_slice(&[0x22; 20]);
+    data.extend_from_slice(&u64::MAX.to_le_bytes());
+    let mut cell = cell_with(1, Some(1));
+    cell.type_code_hash = Some(
+        hex::decode(
+            ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID.trim_start_matches("0x"),
+        )
+        .unwrap()
+        .try_into()
+        .unwrap(),
+    );
+    cell.type_args = Some(vec![]);
+    cell.data_size = i32::try_from(data.len()).unwrap();
+    cell.data_hash = Some(fixture_data_hash(&data).try_into().unwrap());
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_cell(&tx_hash, 1, &cell, 123);
+    batch.commit().unwrap();
+    let config = cell_bytes_config_for(store, &tx_hash, 1, data, &cell, None, None);
+    let app = create_router(config).await;
+
+    let (status, json) = get_json(&app, &format!("/cells/0x{}/1", hex::encode(&tx_hash))).await;
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert!(json["display"].is_null(), "{json}");
+    assert_eq!(
+        json["type"]["codeHash"],
+        ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Audited bugs (2026-08-01 night, agent E `format_probe_mainnet.txt`):
 // `/addresses/{addr}` accepted RFC-invalid full addresses carrying the legacy

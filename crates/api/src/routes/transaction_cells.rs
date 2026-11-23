@@ -273,7 +273,14 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
             (p.identity_id, Some(p.account), IdentityStandard::BitCell)
         }
         Some(ProtocolScript::DotbitAccount) => {
-            let p = DotbitParser::parse_account_parsed_cell(cell).ok_or_else(malformed)?;
+            // The indexer's identity rule for an AccountCell, the same parser:
+            // one whose data names no account (the DAS root AccountCell, data
+            // too short) is logged and skipped by both sync paths
+            // (`DotbitParser::parse_account_outputs`, bulk
+            // `parse_protocol_facts`), so it has no identity and no display.
+            let Some(p) = DotbitParser::parse_account_parsed_cell(cell) else {
+                return Ok(None);
+            };
             (p.account_id, p.account, IdentityStandard::DotBit)
         }
         Some(ProtocolScript::DotCellAccount) => {
@@ -1044,6 +1051,62 @@ mod tests {
             .to_string();
         assert!(
             error.contains("payload variant") && error.contains(&hex::encode(id)),
+            "{error}"
+        );
+    }
+
+    /// The DAS root AccountCell: account hash, the all-zero account id, a next
+    /// id, `expired_at = u64::MAX`, no name. Every registration in its slot
+    /// re-creates it.
+    fn das_root_account_cell_data() -> Vec<u8> {
+        let mut data = vec![0x11; 32];
+        data.extend_from_slice(&[0; 20]);
+        data.extend_from_slice(&[0x22; 20]);
+        data.extend_from_slice(&u64::MAX.to_le_bytes());
+        data
+    }
+
+    /// Review finding 9: a `.bit` AccountCell whose data names no account is
+    /// not an identity to the indexer (`DotbitParser::parse_account_outputs`
+    /// live, `parse_protocol_facts` bulk: logged and skipped, no identity
+    /// row), so its display is none, like any plain cell. It was reported
+    /// `malformed`, which failed the whole transaction detail and cell page
+    /// (500) for every transaction re-creating the DAS root AccountCell. An
+    /// AccountCell that does name an account is an identity, and its missing
+    /// row in an indexed transaction stays an error.
+    #[test]
+    fn dotbit_account_cell_naming_no_account_has_no_display_like_the_indexer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let script = ScriptResponse {
+            code_hash: ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID.into(),
+            hash_type: "type".into(),
+            args: "0x".into(),
+        };
+        let root = das_root_account_cell_data();
+        for indexed in [true, false] {
+            assert!(
+                from_parts(
+                    &store,
+                    "100000000000",
+                    &script,
+                    Some(&script),
+                    &root,
+                    indexed
+                )
+                .unwrap()
+                .is_none(),
+                "indexed={indexed}"
+            );
+        }
+
+        let mut named = root;
+        named[32..52].copy_from_slice(&[0x5a; 20]);
+        let error = from_parts(&store, "100000000000", &script, Some(&script), &named, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("missing indexed identity metadata") && error.contains(&"5a".repeat(20)),
             "{error}"
         );
     }
