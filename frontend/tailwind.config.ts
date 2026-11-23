@@ -12,7 +12,20 @@ const glow = (key: Parameters<typeof glowAlpha>[0], near: number, far: number) =
   `0 0 10px ${glowAlpha(key, near)}, 0 0 20px ${glowAlpha(key, far)}`;
 
 export default {
-  content: ['./app/**/*.{js,ts,jsx,tsx,mdx}', './components/**/*.{js,ts,jsx,tsx,mdx}'],
+  // Every directory that writes classes of its own: the pages and their components, the frame and
+  // the router (`src/`), and the controls' proof page (`proof/`, the development server's: its
+  // classes are in the app's one stylesheet). Until 2026-11-23 only the first two were read, and
+  // nine classes of the router and the proof page compiled to nothing. The other two the lint
+  // reads, `hooks/` and `lib/`, hold no markup and stay out on purpose: their code and comments
+  // would add rules no element carries (`!hidden` from `if (!hidden)`, a class a comment names;
+  // nine at that date). A class held in a constant of `lib/` is in the stylesheet because a file
+  // read here writes it too. __tests__/lib/tailwind-classes-gate.test.ts pins this list.
+  content: [
+    './app/**/*.{js,ts,jsx,tsx,mdx}',
+    './components/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/**/*.{js,ts,jsx,tsx,mdx}',
+    './proof/**/*.{js,ts,jsx,tsx,mdx}',
+  ],
   // The theme is the `data-theme` attribute on <html> (lib/theme.ts); `dark:` variants, should a
   // page ever need one, follow it rather than the OS.
   darkMode: ['selector', '[data-theme="dark"]'],

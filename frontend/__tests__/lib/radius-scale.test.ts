@@ -35,7 +35,7 @@ import tailwindConfig from '@/tailwind.config';
 const ALLOWLIST: Record<string, string> = {};
 
 /** Where the page's classes are written: the directories tailwind.config.ts reads for content. */
-const SCAN_DIRS = ['app', 'components'];
+const SCAN_DIRS = ['app', 'components', 'src', 'proof'];
 
 /** The Tailwind spacing steps up to 14 px (0.25 rem per unit at a 16 px root). */
 const SMALL_STEPS: Record<string, number> = {
