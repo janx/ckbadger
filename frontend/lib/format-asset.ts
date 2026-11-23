@@ -6,9 +6,16 @@ export interface TokenAmountParts {
 }
 
 /**
- * The single scaling path for base-unit token amounts: every display of a token
- * amount derives from this split, so the divisor is computed in exactly one
- * place.
+ * The scaling of a base-unit token amount for the figures this module writes as
+ * plain text: `formatTokenBalance` and `formatTokenBalanceWithRawMarker` derive
+ * from this split, so their divisor is computed in exactly one place. Those are
+ * the supply in an inventory row's title, the balance in a holder row's title
+ * and a holders bucket's bounds, the amounts of a transaction's "what moved" and
+ * of its cells' lines, and a cell inventory's token amount. Not every display
+ * of a token amount: `TokenAmount` (components/ui/ckb-amount.tsx), which draws
+ * the amounts of the token pages and the lists, reads `amountDigits`
+ * (lib/amount-form.ts), which scales in BigInt by its own divisor and groups
+ * with 'en-US' too.
  *
  * `decimals: null` means the token's decimals are unknown (no label, no
  * on-chain info cell): the raw base-unit integer is returned unscaled — callers

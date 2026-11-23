@@ -458,7 +458,7 @@ export function placeXTicks(
   return { ticks: centred.map((t, i) => ({ ...t, row: i % rows })), rows };
 }
 
-/** The advance of one glyph of a y-axis tick label, set at the tick size (6 px at 10 px). */
+/** The advance of one glyph of a y-axis tick label, set at the tick size (7.2 px at 12 px). */
 export const TICK_CHAR_PX = advancePx(SVG_TEXT.tick);
 /** Clear space between a y tick label's end and the plot. */
 const TICK_TO_PLOT = 8;
