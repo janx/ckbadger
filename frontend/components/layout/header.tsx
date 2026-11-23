@@ -267,7 +267,7 @@ export function Header() {
                   onClick={() => setIsMenuOpen(false)}
                   className={`text-body block border px-3 py-2.5 font-mono lowercase transition ${
                     pathname === '/'
-                      ? 'border-jade/40 bg-jade/8 text-jade'
+                      ? 'border-jade/40 text-jade'
                       : 'text-text hover:text-jade hover:border-jade/20 border-transparent'
                   }`}
                 >
@@ -300,7 +300,7 @@ export function Header() {
                           onClick={() => setIsMenuOpen(false)}
                           className={`text-body block border px-3 py-2.5 font-mono lowercase transition ${
                             isDropdownActive(item)
-                              ? 'border-jade/40 bg-jade/8 text-jade'
+                              ? 'border-jade/40 text-jade'
                               : 'text-text hover:text-jade hover:border-jade/20 border-transparent'
                           }`}
                         >
@@ -315,9 +315,7 @@ export function Header() {
                             href={child.href}
                             onClick={() => setIsMenuOpen(false)}
                             className={`text-small block px-3 py-2 font-mono lowercase transition ${
-                              isLinkActive(child.href)
-                                ? 'text-jade bg-jade/8'
-                                : 'text-text hover:text-jade'
+                              isLinkActive(child.href) ? 'text-jade' : 'text-text hover:text-jade'
                             }`}
                           >
                             {child.label}
@@ -333,7 +331,7 @@ export function Header() {
                       onClick={() => setIsMenuOpen(false)}
                       className={`text-body block border px-3 py-2.5 font-mono lowercase transition ${
                         isLinkActive(item.href)
-                          ? 'border-jade/40 bg-jade/8 text-jade'
+                          ? 'border-jade/40 text-jade'
                           : 'text-text hover:text-jade hover:border-jade/20 border-transparent'
                       }`}
                     >

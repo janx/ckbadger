@@ -20,7 +20,7 @@ modifiers) and `--m-<key>` (a material) — on `:root` for dark and under
 Page code never writes a hex (`__tests__/lib/theme-tokens-gate.test.ts` fails the build if it
 does). A colour is one of:
 
-- a Tailwind class (`text-text-dim`, `bg-jade/8`, `border-base-border`) — every token in
+- a Tailwind class (`text-text-dim`, `bg-jade/10`, `border-base-border`) — every token in
   `tailwind.config.ts` resolves through the variables;
 - a named constant from `lib/design-tokens.ts` (`CLASS_COLORS.dao`, `CELL_COLORS.lock`,
   `FORK_COLORS.grid` …), each a `color()` reference, for SVG attributes and inline styles;
