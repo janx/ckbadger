@@ -158,7 +158,15 @@ keyed `pad_id_32(parent_id) ‖ child_id` — the parent's 20-byte name id zero-
 ### `activities` value: item deltas
 
 `TxActions` carries one `ItemDelta { item_id, kind, magnitude, negative }` per item a transaction
-moves. `kind` is `ItemKind::{Token, Object, Identity(IdentityStandard)}`: an identity delta keeps
+moves. `magnitude` is `TokenBalance`, the wide (256-bit) type of every token amount that is a sum:
+a party's net of a token is a sum of cell amounts, and a valid transaction takes it above
+`u128::MAX` (in owner mode the token scripts check no amount: two cells of `u128::MAX` minted to
+one lock). A cell's own amount stays the chain's `u128`. In the row the magnitude is stored
+COMPACT (`ckbadger_common::token::compact`): one length byte `n` (0 to 32) and the value's `n`
+big-endian bytes without a leading zero byte, strict on decode. A token delta of 100,000,000 takes
+5 bytes (a fixed `u128` took 16), an object or identity delta (a count of 1) takes 2,
+`u128::MAX` 17, the widest value 33. A `token_transfers` row holds its `amount` the same way.
+`kind` is `ItemKind::{Token, Object, Identity(IdentityStandard)}`: an identity delta keeps
 the standard the builder emitted it for, because `.cell`, `.bit` and short did:ckb ids are all 20
 bytes and the id alone cannot say which standard it belongs to. `ItemKind::tag()` is the one
 kind → participant-tag mapping. The value is bincode, so this is a layout change covered by a
@@ -604,8 +612,12 @@ namespace includes:
   token deltas in the chain's order (the arrived as its created cells first show them, then the
   departed as its consumed cells do; layout 10 stored them in a hash order of the build), and
   numbers a block's journal rows in the order of (cf, key) (layout 10 numbered them as written,
-  for a dozen writers a hash order; a rollback reads both alike). No row format changes; a store
-  stamped 2, 3, 4, 5, 6, 7, 8, 9 or 10 is refused.
+  for a dozen writers a hash order; a rollback reads both alike), and holds every token amount
+  that is a SUM exact above `u128::MAX` in the wide type (`TokenBalance`): an item delta's amount
+  in an `activities` row and a `token_transfers` row's amount, the two row formats layout 11
+  changes (both held a fixed `u128`, both hold the amount compact now; a layout-10 build stopped
+  on both sync paths at a valid transaction whose cells of one token sum above `u128::MAX` for one
+  lock). A store stamped 2, 3, 4, 5, 6, 7, 8, 9 or 10 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

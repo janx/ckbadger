@@ -152,11 +152,22 @@ use rocksdb::DB;
 ///   - the block journal's rows of a block are numbered in the order of
 ///     (cf, key) (`BlockOverlay::finish`). Layout 10's were numbered in the
 ///     order the batch wrote them in, which for a dozen writers was a hash
-///     order, each build's own. A rollback reads both alike.
+///     order, each build's own. A rollback reads both alike;
+///   - a token amount that is a SUM is exact above `u128::MAX`, in the wide
+///     type (`ckbadger_common::TokenBalance`): a party's token delta in a
+///     `tx_actions` row and a `token_transfers` row's amount. TWO ROW
+///     FORMATS change with it: both held the amount as a fixed `u128` (16
+///     bytes) and hold it compact now (`ckbadger_common::token::compact`: a
+///     length byte and the value's significant bytes). A layout-10 build
+///     summed a party's side in `u128` and stopped, on both sync paths, at a
+///     valid transaction whose cells of one token sum above it for one lock
+///     (owner mode). Live holders come from cells, as the bulk sync's.
 ///
-///   No row format and no column family changes. The bulk sync writes the
-///   same `tokens` rows as layout 10's; only a re-sync puts the rows an
-///   older LIVE path wrote, and every older row's token deltas, right.
+///   No column family changes. The row formats that change are the two
+///   named in the last item: a layout-10 `tx_actions` or `token_transfers`
+///   row does not decode. The bulk sync writes the same `tokens` rows as
+///   layout 10's; only a re-sync puts the rows an older LIVE path wrote, and
+///   every older row's token deltas, right.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
@@ -175,7 +186,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      script, each code cell's place and time in the code index, every live code cell with a type \
      script indexed with its lock and whether its type is Type ID, the amounts of xUDT-compatible \
      tokens on both sync paths, a token's row from its first cell that carries an amount on both \
-     sync paths, a party's token deltas in the chain's order";
+     sync paths, a party's token deltas in the chain's order, token sums exact above u128 (a \
+     token delta and a transfer row hold their amount in a compact form)";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

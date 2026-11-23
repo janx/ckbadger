@@ -108,7 +108,11 @@ feed and a transaction's own activity.
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;
   a token's `amount` is the larger of the two, an exact decimal string of raw units: for a
   transfer the amount that changed hands, for a mint what holders gained, for a burn what they
-  gave. A page reads a row's facts of its items here (its headline, a fold's tokens, an asset
+  gave. Every token amount that is a SUM (a party's `delta`, an item's `amount`, a transfer's
+  `amount`, a holder's `balance`, `totalSupply`, a history point's `supply`) is an exact decimal
+  string of unbounded width: one cell's amount fits `u128`, a sum of cells need not (a token's
+  owner can mint two cells of `u128::MAX` to one lock), and a client parses it as a big integer.
+  A page reads a row's facts of its items here (its headline, a fold's tokens, an asset
   feed's amount moved), never from the parties a row draws.
 - `participants` (a `GlobalActivityResponse`; an address's row has none) — the parties DRAWN, in
   full, in the transaction's order, each once, each with its own item deltas. A feed's or a

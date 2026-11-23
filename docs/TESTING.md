@@ -716,20 +716,16 @@ calendar, with **zero tolerance** —
   and says that cell's block; supply and holders are the amounts above zero
   (a holder row is a positive balance); transfer counts and `TOKEN_HOURLY`
   count movements of an amount (a lock's net of zero in a transaction is
-  none). One exception to "the same on both paths" stands for holders until
-  it is closed (lane "token row and delta order", round 2, written answer c):
-  a transaction in which one lock's created cells of a token, or its consumed
-  ones, sum above u128 (a token's owner can make one). As the code stands
-  neither path passes such a transaction: the activity builder refuses the
-  party's sum on both, with `udt output delta overflow` for created cells and
-  `udt input delta overflow` for consumed ones, so the bulk run ends there
-  and the live batch is not committed (a plain error, not a rebuild-required
-  one). Behind that refusal the paths would differ: the bulk sync takes
-  a token's holders from its cells, the live path from its transfers, and a
-  transaction whose netted amount of a token exceeds u128 gives the token no
-  transfer (`UdtParser::build_transfers_from_cells`, with a warning), so the
-  live path would write no holder for the lock and stop rebuild-required at
-  its next spend ("token holder balance underflow"). The
+  none). Holders come from cells on both paths: a holder's balance is the
+  sum of the amounts of its live cells of the token, applied from the cells
+  a block creates and consumes (the live path took it from the batch's
+  transfers until lane "token row and delta order", round 5). Every amount
+  that is a sum (a party's side and net, a transfer's amount, a holder's
+  balance, a supply, a day's minted and burnt sums) is exact in one wide
+  type, whatever a valid chain holds: a transaction in which one lock's cells
+  of a token sum above u128 (a token's owner can make one, in owner mode)
+  stops neither path, where both stopped at it before that round (the
+  exception this paragraph stated). The
   oracle states the rule independently rather than borrowing the writers'
   parser, so a writer that drifts from it fails here.
 - **Selection.** `--entity token:<type_hash>` (repeatable) picks entities
