@@ -1290,13 +1290,21 @@ impl Indexer {
                     Ok(Err(e)) => {
                         error!("Failed to fetch blocks from RocksDB: {}", e);
                         sleep(Duration::from_secs(5)).await;
-                        cursor = None;
+                        cursor = cursor_after_fetch_cycle(
+                            cycle_epoch,
+                            cursor,
+                            FetchCycleOutcome::FetchFailed,
+                        );
                         continue;
                     }
                     Err(e) => {
                         error!("Block fetch task panicked: {}", e);
                         sleep(Duration::from_secs(5)).await;
-                        cursor = None;
+                        cursor = cursor_after_fetch_cycle(
+                            cycle_epoch,
+                            cursor,
+                            FetchCycleOutcome::FetchFailed,
+                        );
                         continue;
                     }
                 };
@@ -1337,10 +1345,11 @@ impl Indexer {
                     fetch_tx.max_capacity(),
                 );
 
-                cursor = Some(FetchCursor {
-                    epoch: cycle_epoch,
-                    next_block: next_fetch_start_after_batch(end_block),
-                });
+                cursor = cursor_after_fetch_cycle(
+                    cycle_epoch,
+                    cursor,
+                    FetchCycleOutcome::Sent { end_block },
+                );
             }
         });
 

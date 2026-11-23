@@ -10,7 +10,7 @@ use tracing::info;
 
 use crate::runtime_diag::{CgroupMemorySnapshot, FlightEvent};
 
-use super::helpers::duration_from_millis;
+use super::helpers::{duration_from_millis, next_fetch_start_after_batch};
 use super::indexer::next_start_block_from_db_tip;
 use super::types::CachedCellInfo;
 
@@ -1289,6 +1289,32 @@ pub(crate) fn plan_fetch_start(
     }
 }
 
+/// How a fetch cycle that read its range from the node ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FetchCycleOutcome {
+    /// The batch ending at `end_block` was sent, tagged with the cycle's epoch.
+    Sent { end_block: u64 },
+    /// Reading the range from the node failed; nothing was sent.
+    FetchFailed,
+}
+
+/// The cursor the fetcher carries out of the cycle that loaded `cycle_epoch`
+/// and ended with `outcome`. With `plan_fetch_start` it is the fetcher's whole
+/// position logic: the loop computes its cursor nowhere else.
+pub(crate) fn cursor_after_fetch_cycle(
+    cycle_epoch: u64,
+    _cursor: Option<FetchCursor>,
+    outcome: FetchCycleOutcome,
+) -> Option<FetchCursor> {
+    match outcome {
+        FetchCycleOutcome::Sent { end_block } => Some(FetchCursor {
+            epoch: cycle_epoch,
+            next_block: next_fetch_start_after_batch(end_block),
+        }),
+        FetchCycleOutcome::FetchFailed => None,
+    }
+}
+
 // ── Parser → writer reorg-check request ─────────────────────────────────
 
 /// What a parser batch stuck on an orphaned tip tells the writer.
@@ -2010,6 +2036,27 @@ mod tests {
         assert!(message.contains("next_block=103"), "{message}");
         assert!(message.contains("epoch 7"), "{message}");
         assert!(message.contains("loaded epoch 6"), "{message}");
+    }
+
+    /// A sent batch moves the cursor to the block after it, under the epoch
+    /// the batch was tagged with, whatever the cursor held before.
+    #[test]
+    fn test_fetch_cursor_after_a_sent_batch_is_the_block_after_it_in_the_cycles_epoch() {
+        for (cycle_epoch, before, end_block, after) in [
+            (5, None, 102, cursor(5, 103)),
+            (5, cursor(5, 103), 110, cursor(5, 111)),
+            (6, cursor(5, 103), 120, cursor(6, 121)),
+        ] {
+            assert_eq!(
+                cursor_after_fetch_cycle(
+                    cycle_epoch,
+                    before,
+                    FetchCycleOutcome::Sent { end_block }
+                ),
+                after,
+                "cycle epoch {cycle_epoch}, cursor {before:?}, batch ending at {end_block}"
+            );
+        }
     }
 
     fn evidence(source: &'static str) -> NoDivergenceEvidence<'static> {
