@@ -11819,6 +11819,47 @@ mod tests {
                 })
                 .collect::<std::collections::HashMap<_, _>>();
             assert_eq!(bulk.cell_payloads, live_payloads, "CF_CELLS");
+            // … and raw: the append-only store's keys and values, byte for
+            // byte (round 6, C7). The decoded comparison above cannot see
+            // two encodings of one payload; this one names the first key
+            // whose bytes differ, with both values.
+            let live_rows = live
+                .iterator_cf(live.cf_cells(), rocksdb::IteratorMode::Start)
+                .map(|row| {
+                    let (key, value) = row.unwrap();
+                    (key.to_vec(), value.to_vec())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            if bulk.cell_payload_rows != live_rows {
+                let keys: std::collections::BTreeSet<&Vec<u8>> = bulk
+                    .cell_payload_rows
+                    .keys()
+                    .chain(live_rows.keys())
+                    .collect();
+                let hex = |value: Option<&Vec<u8>>| match value {
+                    Some(value) => format!("0x{}", hex::encode(value)),
+                    None => "no row".to_string(),
+                };
+                let differing: Vec<String> = keys
+                    .into_iter()
+                    .filter(|key| bulk.cell_payload_rows.get(*key) != live_rows.get(*key))
+                    .map(|key| {
+                        format!(
+                            "key 0x{}\n  bulk: {}\n  live: {}",
+                            hex::encode(key),
+                            hex(bulk.cell_payload_rows.get(key)),
+                            hex(live_rows.get(key))
+                        )
+                    })
+                    .collect();
+                panic!(
+                    "CF_CELLS, raw: {} of {} rows differ between the bulk sync and the live \
+                     path; the first:\n{}",
+                    differing.len(),
+                    bulk.cell_payload_rows.len().max(live_rows.len()),
+                    differing[0]
+                );
+            }
             live_payloads
         }
 
