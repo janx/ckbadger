@@ -1978,6 +1978,19 @@ mod short_data_token_chain {
         }
     }
 
+    /// An sUDT whose OWNER is the funder: its args are the hash of the
+    /// funder's lock. The live block's transaction spends the funder's
+    /// change, so it runs the script in owner mode, where `simple_udt.c`
+    /// returns success before it reads an amount: a node serves it whatever
+    /// its outputs hold.
+    pub(super) fn owner_mode_sudt() -> Script {
+        Script {
+            code_hash: ckbadger_indexer::parser::udt::SUDT_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: script_hash(&secp(FUNDER)),
+        }
+    }
+
     /// The type script hash of a script, `0x`-prefixed.
     pub(super) fn script_hash(script: &Script) -> String {
         let hash_type = ckbadger_common::hash_type_from_label(&script.hash_type).unwrap();
@@ -2594,4 +2607,134 @@ async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served
         ),
         "the token's name, symbol and decimals are its Unique Cell's: {page}"
     );
+}
+
+/// Lane "token row and delta order", round 5: what the API answers over a
+/// store the LIVE path wrote for sums above u128. Block 2 (the live path)
+/// mints two cells of `u128::MAX` of a new sUDT to the holder, in owner mode
+/// (`owner_mode_sudt`). The live sync stopped at that block; now every route
+/// that reads the changed rows answers 200 with the exact decimal strings:
+/// the token (its supply, 2 × u128::MAX), its holders, its transfers, the
+/// holder's tokens, activities and holdings, the transaction, and each cell
+/// (whose own amount is u128::MAX).
+#[tokio::test]
+async fn sums_above_u128_written_by_the_live_path_are_served_exactly_by_every_route() {
+    use short_data_token_chain::{holder, holder_cell, owner_mode_sudt, script_hash, synced_chain};
+    const ONCE_MAX: &str = "340282366920938463463374607431768211455";
+    const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+    let max = format!("0x{}", hex::encode(u128::MAX.to_le_bytes()));
+    let chain = synced_chain(
+        &[],
+        vec![],
+        &[],
+        &[],
+        vec![
+            holder_cell(owner_mode_sudt(), max.clone()),
+            holder_cell(owner_mode_sudt(), max),
+        ],
+    )
+    .await;
+    let app = &chain.app;
+    let owner = holder();
+    let token = script_hash(&owner_mode_sudt());
+    // the holder's two token cells, by the cells route (it refuses with the
+    // others below if the store is not served)
+    let (status, listed) = get(app, &format!("/api/v1/addresses/{owner}/cells?class=token")).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the holder's token cells of a store the live path wrote: {listed}"
+    );
+    let cells: Vec<(String, u64)> = listed["data"]
+        .as_array()
+        .expect("the holder's token cells")
+        .iter()
+        .map(|row| {
+            (
+                row["txHash"].as_str().unwrap().to_string(),
+                row["outputIndex"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(cells.len(), 2, "the holder's two token cells: {listed}");
+    let tx_hash = cells[0].0.clone();
+
+    // Every route first, so that one failure names all that refuse.
+    let mut paths = vec![
+        format!("/api/v1/tokens/{token}"),
+        format!("/api/v1/tokens/{token}/holders?limit=10"),
+        format!("/api/v1/tokens/{token}/transfers"),
+        format!("/api/v1/addresses/{owner}/tokens"),
+        format!("/api/v1/addresses/{owner}/activities"),
+        format!("/api/v1/addresses/{owner}/holdings"),
+        format!("/api/v1/addresses/{owner}/cells"),
+        format!("/api/v1/transactions/{tx_hash}/detail"),
+    ];
+    for (cell_tx, index) in &cells {
+        paths.push(format!("/api/v1/cells/{cell_tx}/{index}"));
+    }
+    let mut answers = std::collections::HashMap::new();
+    let mut refused = Vec::new();
+    for path in &paths {
+        let (status, body) = get(app, path).await;
+        if status != StatusCode::OK {
+            refused.push(format!("{} {path}: {body}", status.as_u16()));
+        }
+        answers.insert(path.clone(), body);
+    }
+    assert!(
+        refused.is_empty(),
+        "{} of {} routes refuse a sum above u128 the live path wrote:\n{}",
+        refused.len(),
+        paths.len(),
+        refused.join("\n")
+    );
+
+    let page = &answers[&paths[0]];
+    assert_eq!(page["totalSupply"], TWICE_MAX, "the token: {page}");
+    assert_eq!(page["holdersCount"], 1, "the token: {page}");
+    assert_eq!(page["transfersCount"], 1, "the token: {page}");
+    let holders = &answers[&paths[1]];
+    assert_eq!(
+        holders["data"][0]["balance"], TWICE_MAX,
+        "holders: {holders}"
+    );
+    let transfers = &answers[&paths[2]];
+    assert_eq!(
+        transfers["data"][0]["amount"], TWICE_MAX,
+        "transfers: {transfers}"
+    );
+    let tokens = &answers[&paths[3]];
+    assert_eq!(
+        tokens["data"][0]["balance"], TWICE_MAX,
+        "the holder's tokens: {tokens}"
+    );
+    let activities = &answers[&paths[4]];
+    let deltas: Vec<&str> = activities["data"]
+        .as_array()
+        .expect("the holder's activities")
+        .iter()
+        .flat_map(|row| row["itemDeltas"].as_array().cloned().unwrap_or_default())
+        .filter(|delta| delta["kind"] == "token")
+        .map(|delta| delta["delta"].as_str().unwrap_or_default().to_string())
+        .map(|delta| {
+            if delta == TWICE_MAX {
+                TWICE_MAX
+            } else {
+                "another"
+            }
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![TWICE_MAX],
+        "the holder's one token delta, + 2 × u128::MAX: {activities}"
+    );
+    for ((cell_tx, index), path) in cells.iter().zip(&paths[8..]) {
+        let detail = &answers[path];
+        assert_eq!(
+            detail["display"]["amount"], ONCE_MAX,
+            "the cell {cell_tx}:{index} holds its own amount: {detail}"
+        );
+    }
 }

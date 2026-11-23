@@ -1646,6 +1646,63 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
     }
 }
 
+/// Lane "token row and delta order", round 5: a PENDING transaction whose
+/// consumed cells of one token sum above u128 for one lock has its record in
+/// the pool mirror. Two cells of `u128::MAX` of an sUDT whose owner is the
+/// cells' own lock (the token's args are that lock's hash: owner mode, so a
+/// node admits the transaction to its pool) are spent together. The mirror
+/// interprets a pending transaction with the activity builder; the builder
+/// refused the party's consumed side ("udt input delta overflow") and the
+/// mirror recorded a failed entry. It builds now: the party's token delta is
+/// − 2 × u128::MAX, exactly.
+#[test]
+fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_above_u128() {
+    use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
+
+    let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
+    let owner_lock_hash = ckbadger_common::script_hash(&code(SECP_LOCK_CODE_HASH), 1, &[0xAA; 20]);
+    let max_cell = || {
+        ResolvedCell::new(
+            14_200_000_000,
+            code(SECP_LOCK_CODE_HASH),
+            1,
+            vec![0xAA; 20],
+            Some((code(SUDT_CODE_HASH), 1, owner_lock_hash.to_vec())),
+            u128::MAX.to_le_bytes().to_vec(),
+        )
+        .unwrap()
+    };
+    let tx = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .input(&hex32(0xF0), 1)
+        .output(28_300_000_000, 0xBB)
+        .build();
+    let mut previous_outputs = std::collections::HashMap::new();
+    previous_outputs.insert(([0xF0; 32], 0u32), max_cell());
+    previous_outputs.insert(([0xF0; 32], 1u32), max_cell());
+    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let view = resolved
+        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .expect("all inputs resolved");
+    let actions =
+        build_tx_actions_with_production_detectors(&[view], true).unwrap_or_else(|error| {
+            panic!(
+                "the mirror would record a failed entry: activity interpretation failed: {error:#}"
+            )
+        });
+    let deltas: Vec<(String, bool)> = actions[0]
+        .participants
+        .iter()
+        .flat_map(|party| &party.item_deltas)
+        .map(|delta| (delta.magnitude.to_string(), delta.negative))
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![("680564733841876926926749214863536422910".to_string(), true)],
+        "the one token delta of the transaction: the spender's, − 2 × u128::MAX"
+    );
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier
