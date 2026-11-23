@@ -176,6 +176,11 @@ export function cellInventoryItem(cell: Cell, size: ShortSize): CellInventoryIte
     }
     case 'bit-cell':
     case 'did-ckb': {
+      // The API's `display` says what a cell is, and it gives a cell under the did:ckb type script
+      // whose type args are no id (an id is 20 to 32 bytes; anyone can mint a wider one) none
+      // (`display: null`: the indexer gives it no item row either, 7d6d6b96). Such a cell is no
+      // item: the page says it by its scripts.
+      if (slug === 'did-ckb' && cell.display === null) return null;
       const id = args(HEX, 'an identity id');
       const standard = slug === 'bit-cell' ? 'bit-cell' : 'did';
       return {
