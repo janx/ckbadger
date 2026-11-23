@@ -21,7 +21,9 @@ export function identityTitleParts(
 ): { name: string; suffix: string; full: string } {
   if (kind === 'did') {
     const last = protocol?.kind === 'did_ckb' ? protocol.versions.at(-1)!.decoded : undefined;
-    const handle = last ? readDidDocument(last.document).handles[0] : undefined;
+    // R1 (lane J): a document that cannot be read has no handle to title by; the DID stands.
+    const handle =
+      last?.documentUnreadable === null ? readDidDocument(last.document).handles[0] : undefined;
     if (handle) return { ...splitHandle(handle), full: handle };
     return { name: last?.did ?? title, suffix: '', full: last?.did ?? title };
   }

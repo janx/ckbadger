@@ -392,7 +392,21 @@ export function BitCellAccountNow({ protocol }: { protocol: Of<'bit_cell'> }) {
 export function DidStored({ protocol }: { protocol: Of<'did_ckb'> }) {
   const d = protocol.versions.at(-1)?.decoded;
   if (!d) throw new Error(`${protocol.itemId}: did:ckb has no versions`);
+  // R1 (lane J): a document the API cannot read is said, with the reason; its bytes are the cell
+  // data map above.
+  if (d.documentUnreadable !== null)
+    return (
+      <Tier2Section title="Document as stored · not readable">
+        <Rows
+          rows={[
+            ['DID', d.did],
+            ['why', d.documentUnreadable],
+          ]}
+        />
+      </Tier2Section>
+    );
   const bytes = byteLength(d.documentCborHex, `${protocol.itemId} document`);
+  const trailing = d.documentTrailingBytes;
   return (
     <Tier2Section title={`Document as stored · CBOR, ${formatCount(bytes, 'byte')}`}>
       <Rows
@@ -400,6 +414,14 @@ export function DidStored({ protocol }: { protocol: Of<'did_ckb'> }) {
           ['DID', d.did],
           ['local ID', d.localId ?? <Dim>not set</Dim>],
           ['data layout', `V${d.documentVersion} (union variant 0)`],
+          ...(trailing > 0
+            ? ([
+                [
+                  'after the document',
+                  `${formatCount(trailing, 'more byte')} in the field, not part of the document`,
+                ],
+              ] as [string, ReactNode][])
+            : []),
         ]}
       />
       <pre className="bg-base-elevated text-text text-small whitespace-pre-wrap px-3.5 py-3 [overflow-wrap:anywhere]">

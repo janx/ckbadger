@@ -373,7 +373,7 @@ export function CanonicalIdentityDetail({
           {pds.data ? (
             <AmongDidCkb
               distribution={pds.data}
-              endpoints={p.versions.at(-1)!.decoded.pdsEndpoints}
+              endpoints={didDecoded?.documentUnreadable === null ? didDecoded.pdsEndpoints : null}
               collectionHref={collectionHref}
             />
           ) : (

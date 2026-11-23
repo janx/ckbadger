@@ -586,15 +586,17 @@ export function IdentitySummary({
     case 'did_ckb': {
       const versions = protocol.versions;
       const last = versions.at(-1)!;
-      const doc = readDidDocument(last.decoded.document);
-      const pds = last.decoded.pdsEndpoints;
+      const decoded = last.decoded;
+      // R1 (lane J): a document the API cannot read names nothing anyone can say.
+      const doc = decoded.documentUnreadable === null ? readDidDocument(decoded.document) : null;
+      const pds = decoded.documentUnreadable === null ? decoded.pdsEndpoints : [];
       const names = [
         ...(pds.length === 1
           ? [`a personal data server at ${pds[0].replace(/^https?:\/\//, '')}`]
           : pds.length > 1
             ? [`${pds.length} personal data servers`]
             : []),
-        ...(doc.signingKeys.length
+        ...(doc?.signingKeys.length
           ? [
               doc.signingKeys.length === 1
                 ? 'one signing key'
@@ -619,6 +621,7 @@ export function IdentitySummary({
               .
             </>
           )}
+          {doc === null && ' Its current document cannot be read.'}
           {names.length > 0 && <> It names {listJoin(names)}.</>}
           {/* R8: whether it is live, and that it has no expiry, is the page's lede */}
         </>

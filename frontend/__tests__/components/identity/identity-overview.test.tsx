@@ -285,6 +285,28 @@ describe('identity summary (ID-C5)', () => {
       /^A Web5 identity, created on 2023-11-15\. It names a personal data server at pds\.example\.$/
     );
   });
+
+  // R1 (lane J): a current document the API cannot read names nothing; the summary says so.
+  it('says a did:ckb document cannot be read rather than naming nothing', () => {
+    const protocol = structuredClone(didProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'did_ckb' }
+    >;
+    const { did, itemId } = protocol.versions[0].decoded;
+    protocol.versions[0].decoded = { did, itemId, documentUnreadable: 'document CBOR: x' };
+    render(
+      <IdentitySummary
+        protocol={protocol}
+        term={identityTerm(protocol)}
+        now={NOW}
+        isLive
+        subject="did:ckb:x"
+      />
+    );
+    expect(screen.getByTestId('identity-summary')).toHaveTextContent(
+      /^A Web5 identity, created on 2023-11-15\. Its current document cannot be read\.$/
+    );
+  });
 });
 
 // F2 identities (round 2, visual pass): R2b-b `.bit` witness timing and sub-account fields.

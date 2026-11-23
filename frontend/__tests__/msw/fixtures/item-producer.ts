@@ -403,6 +403,7 @@ export const didPdsProducer = {
   ],
   source: 'currentCanonicalDocuments',
   totalLiveIdentities: 1,
+  unreadableDocuments: 0,
   withoutPds: 0,
 } satisfies DidPdsDistribution;
 export const itemActivityFeedProducer = pagedRead({
@@ -1372,6 +1373,8 @@ export const didProtocolProducer = {
         documentCborHex:
           '0xa46b616c736f4b6e6f776e4173816f61743a2f2f616c6963652e746573746673657269616c1bffffffffffffffff677365727669636581a26f73657276696365456e64706f696e747368747470733a2f2f7064732e6578616d706c6564747970657819417470726f746f506572736f6e616c44617461536572766572687365727669636573a16b617470726f746f5f706473a268656e64706f696e747368747470733a2f2f7064732e6578616d706c6564747970657819417470726f746f506572736f6e616c44617461536572766572',
         documentEncoding: 'cborLosslessJson',
+        documentTrailingBytes: 0,
+        documentUnreadable: null,
         documentVersion: 1,
         itemId: '0x1111111111111111111111111111111111111111111111111111111111111111',
         localId: 'local-1',

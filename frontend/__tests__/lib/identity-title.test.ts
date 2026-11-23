@@ -10,7 +10,10 @@ const did = (document: unknown) =>
   ({
     kind: 'did_ckb',
     itemId: '0x02',
-    versions: [version({ did: 'did:ckb:old' }), version({ did: 'did:ckb:almulti', document })],
+    versions: [
+      version({ did: 'did:ckb:old' }),
+      version({ did: 'did:ckb:almulti', documentUnreadable: null, document }),
+    ],
   }) as unknown as Extract<ItemProtocol, { kind: 'did_ckb' }>;
 
 describe('identityTitleParts (the identity page and the cell inventory line, one path)', () => {
@@ -27,6 +30,22 @@ describe('identityTitleParts (the identity page and the cell inventory line, one
       full: 'did:ckb:almulti',
     });
     expect(identityTitleParts('did', 'did:ckb:x', undefined).full).toBe('did:ckb:x');
+  });
+
+  // R1 (lane J): a document the API cannot read names no handle; the DID titles the identity.
+  it('names a did:ckb whose latest document cannot be read by its DID', () => {
+    const unreadable = {
+      kind: 'did_ckb',
+      itemId: '0x02',
+      versions: [
+        version({ did: 'did:ckb:almulti', documentUnreadable: 'document CBOR: unexpected end' }),
+      ],
+    } as unknown as Extract<ItemProtocol, { kind: 'did_ckb' }>;
+    expect(identityTitleParts('did', 'fallback', unreadable)).toEqual({
+      name: 'did:ckb:almulti',
+      suffix: '',
+      full: 'did:ckb:almulti',
+    });
   });
 
   it('names .bit and .bit Cell by the latest decoded account, with the .bit suffix apart', () => {

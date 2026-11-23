@@ -1982,15 +1982,31 @@ export interface CollectionFeedContext {
 }
 export type CollectionFeedActivity = GlobalActivity & { collectionContext: CollectionFeedContext };
 export type CollectionFeedTransaction = Transaction & { collectionContext: CollectionFeedContext };
-export interface DidProtocol {
+/**
+ * A did:ckb version as `/protocol` reads it. R1 (lane J): `documentUnreadable` is null when the
+ * cell's data was read as the did:ckb type script reads it; otherwise it is the decoder's reason,
+ * and only the DID and item id (both from the type args) are given.
+ */
+export type DidProtocol = DidDocumentRead | DidDocumentUnreadable;
+export interface DidDocumentRead {
   did: string;
   itemId: string;
+  documentUnreadable: null;
   documentVersion: number;
   documentEncoding: 'cborLosslessJson';
+  /** The document's CBOR: the first CBOR value of the cell's `document` field. */
   documentCborHex: string;
+  /** Bytes of the `document` field after its first CBOR value; the contract ignores them. */
+  documentTrailingBytes: number;
   document: unknown;
   localId: string | null;
   pdsEndpoints: string[];
+}
+export interface DidDocumentUnreadable {
+  did: string;
+  itemId: string;
+  /** Why the cell's data cannot be read as a did:ckb document (the decoder's words). */
+  documentUnreadable: string;
 }
 export interface DotbitProtocol {
   accountId: string;
@@ -2103,6 +2119,11 @@ export interface DidPdsDistribution {
   source: 'currentCanonicalDocuments';
   totalLiveIdentities: number;
   withoutPds: number;
+  /**
+   * R1 (lane J): live identities whose document cannot be read — in `totalLiveIdentities`, in no
+   * group and not in `withoutPds`.
+   */
+  unreadableDocuments: number;
   groups: { endpoint: string; count: number }[];
 }
 

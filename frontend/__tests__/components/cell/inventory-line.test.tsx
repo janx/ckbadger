@@ -300,6 +300,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
         {
           decoded: {
             did: 'did:ckb:almulti2h2t75bci2u6spnnslvav36s7',
+            documentUnreadable: null,
             document: { alsoKnownAs: ['at://3333.web5.bbs.fans'] },
           },
         },

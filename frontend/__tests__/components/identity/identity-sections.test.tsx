@@ -4,7 +4,7 @@ import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { IdentityRecords } from '@/components/identity/identity-records';
 import { DotcellRoles } from '@/components/identity/dotcell-roles';
 import { DidDocumentReadout, AmongDidCkb } from '@/components/identity/did-readout';
-import type { ItemProtocol } from '@/lib/api';
+import type { DidDocumentRead, ItemProtocol } from '@/lib/api';
 import {
   didProtocolProducer,
   dotcellProtocolProducer,
@@ -259,9 +259,9 @@ describe('DidDocumentReadout (ID-D2 / ID-D4)', () => {
       verificationMethods: { atproto: 'did:key:zQ3sh' },
     });
     const v1 = structuredClone(v0);
-    v0.decoded.document = doc('JLer.web5.bbs.fans');
+    (v0.decoded as DidDocumentRead).document = doc('JLer.web5.bbs.fans');
     v0.cell.timestamp = String(Date.parse('2025-11-27T13:30:00Z'));
-    v1.decoded.document = doc('jler.web5.bbs.fans');
+    (v1.decoded as DidDocumentRead).document = doc('jler.web5.bbs.fans');
     v1.cell.timestamp = String(Date.parse('2025-12-10T03:23:00Z'));
     v1.cell.txHash = '0x' + '12'.repeat(32);
     p.versions = [v0, v1];
@@ -290,7 +290,7 @@ describe('DidDocumentReadout (ID-D2 / ID-D4)', () => {
 
   it('names a field it cannot read rather than dumping it', () => {
     const p = jler();
-    p.versions[1].decoded.document = { alsoKnownAs: 42 };
+    (p.versions[1].decoded as DidDocumentRead).document = { alsoKnownAs: 42 };
     render(<DidDocumentReadout protocol={p} />);
     expect(screen.getByRole('region', { name: 'DID document' })).toHaveTextContent(
       'Not read here: alsoKnownAs'
@@ -301,7 +301,7 @@ describe('DidDocumentReadout (ID-D2 / ID-D4)', () => {
 describe('DidDocumentReadout, a document it cannot read', () => {
   it('names the whole document unread rather than showing an empty identity', () => {
     const p = structuredClone(didProtocolProducer) as Extract<ItemProtocol, { kind: 'did_ckb' }>;
-    p.versions[0].decoded.document = [1, { $integer: '18446744073709551615' }];
+    (p.versions[0].decoded as DidDocumentRead).document = [1, { $integer: '18446744073709551615' }];
     render(<DidDocumentReadout protocol={p} />);
     expect(screen.getByRole('region', { name: 'DID document' })).toHaveTextContent(
       'Not read here: document'
@@ -309,7 +309,66 @@ describe('DidDocumentReadout, a document it cannot read', () => {
   });
 });
 
+// R1 (lane J): a version whose document the API cannot read carries the reason, not a document.
+describe('DidDocumentReadout, a document the API cannot read', () => {
+  const unreadable = (version: { decoded: unknown }, reason: string) => {
+    const { did, itemId } = version.decoded as DidDocumentRead;
+    version.decoded = { did, itemId, documentUnreadable: reason };
+  };
+
+  it('says the current document cannot be read, and why', () => {
+    const p = structuredClone(didProtocolProducer) as Extract<ItemProtocol, { kind: 'did_ckb' }>;
+    unreadable(p.versions[0], 'DidCkbData union id 1 is not DidCkbDataV1 (0)');
+    render(<DidDocumentReadout protocol={p} />);
+    const section = screen.getByRole('region', { name: 'DID document' });
+    expect(section).toHaveTextContent(
+      'The document in its cell cannot be read: DidCkbData union id 1 is not DidCkbDataV1 (0). ' +
+        'The cell’s bytes are in the raw evidence below.'
+    );
+    expect(within(section).queryByRole('term')).toBeNull();
+  });
+
+  it('reads the current document and says an earlier one could not be read', () => {
+    const p = structuredClone(didProtocolProducer) as Extract<ItemProtocol, { kind: 'did_ckb' }>;
+    const v1 = structuredClone(p.versions[0]);
+    v1.cell.timestamp = String(Date.parse('2025-12-10T03:23:00Z'));
+    unreadable(p.versions[0], 'document CBOR: unexpected end of input');
+    p.versions = [p.versions[0], v1];
+    render(<DidDocumentReadout protocol={p} />);
+    const section = screen.getByRole('region', { name: 'DID document' });
+    expect(section).toHaveTextContent('at://alice.test');
+    expect(section).toHaveTextContent('was not readable until 2025-12-10');
+  });
+});
+
 describe('AmongDidCkb (ID-D3)', () => {
+  // R1 (lane J): identities whose document cannot be read are their own segment, so the counts
+  // add up to the whole; this identity is one of them when its own document cannot be read.
+  it('counts the documents that cannot be read as their own segment', () => {
+    render(
+      <AmongDidCkb
+        distribution={{
+          source: 'currentCanonicalDocuments',
+          totalLiveIdentities: 6,
+          withoutPds: 2,
+          unreadableDocuments: 2,
+          groups: [{ endpoint: 'https://pds.example', count: 2 }],
+        }}
+        endpoints={null}
+        collectionHref="/identities/did:ckb"
+      />
+    );
+    const section = screen.getByRole('region', { name: 'Among did:ckb' });
+    const unreadable = within(section).getByText('document not readable').closest('li')!;
+    expect(unreadable).toHaveTextContent('2');
+    expect(unreadable).toHaveTextContent('this one');
+    expect(within(section).getByText('none named').closest('li')).not.toHaveTextContent('this one');
+    expect(within(section).getByRole('img')).toHaveAccessibleName(
+      'did:ckb identities by personal data server: pds.example 2, none named 2, document not readable 2'
+    );
+    expect(section).not.toHaveTextContent('add up to');
+  });
+
   it('places this identity among every did:ckb by personal data server', () => {
     render(
       <AmongDidCkb
@@ -317,6 +376,7 @@ describe('AmongDidCkb (ID-D3)', () => {
           source: 'currentCanonicalDocuments',
           totalLiveIdentities: 114,
           withoutPds: 1,
+          unreadableDocuments: 0,
           groups: [
             { endpoint: 'https://web5.bbs.fans', count: 99 },
             { endpoint: 'https://ccfdao.example', count: 13 },
