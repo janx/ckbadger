@@ -5269,7 +5269,7 @@ fn build_history_rows_for_block(
                     block_number: tx.block_number,
                     from_lock_hash: transfer.from_lock_hash.clone(),
                     to_lock_hash: transfer.to_lock_hash.clone(),
-                    amount: transfer.amount,
+                    amount: transfer.amount.clone(),
                     is_mint: transfer.is_mint,
                     is_burn: transfer.is_burn,
                     timestamp: tx.timestamp_ms,

@@ -2092,7 +2092,7 @@ mod tests {
             block_number,
             from_lock_hash: from.map(|f| f.to_vec()),
             to_lock_hash: to.to_vec(),
-            amount,
+            amount: amount.into(),
             is_mint,
             is_burn,
             timestamp: 1_700_000_000_000,

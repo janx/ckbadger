@@ -4,6 +4,7 @@
 //! type/lock calls, and per-participant deltas (CKB, items, tags).
 
 use anyhow::{anyhow, bail, Result};
+use ckbadger_common::TokenBalance;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -354,7 +355,7 @@ pub(crate) mod test_detectors {
                 item_deltas: vec![ItemDelta {
                     item_id: vec![0xEE; 20],
                     kind: ItemKind::Identity(IdentityStandard::DotCell),
-                    magnitude: 1,
+                    magnitude: 1.into(),
                     negative: self.delta_negative,
                 }],
                 roles: self.roles,
@@ -579,6 +580,15 @@ pub fn build_tx_actions_with_production_detectors_with_io(
 /// [`Self::INDEXED_FROM`] tokens or more in one transaction finds a token by
 /// a hash index, built at that size: its cost per cell is the map's again,
 /// and a transaction full of one party's distinct tokens stays linear.
+///
+/// The sums are the wide type ([`TokenBalance`], round 5). A party's side of
+/// a token is a SUM of cell amounts, and a valid chain takes it above
+/// `u128::MAX`: in owner mode the token scripts check no amount, so the
+/// owner can mint two cells of `u128::MAX` to one lock. The sides were
+/// `u128` with a checked add, and both sync paths stopped at such a
+/// transaction for good ("udt input / output delta overflow"). A sum of cell
+/// amounts cannot overflow 256 bits ([`TokenBalance::add_cell_amount`]), so
+/// adding a cell returns nothing to check and no refusal is left here.
 pub(crate) struct UdtDeltas<'a> {
     tokens: Vec<UdtDelta<'a>>,
     /// Per side ([`Side`]): the first and the last token the side's cells
@@ -592,7 +602,7 @@ pub(crate) struct UdtDeltas<'a> {
 struct UdtDelta<'a> {
     type_script_hash: &'a [u8],
     /// Per side: the sum of the amounts of the party's cells of this token.
-    amounts: [u128; 2],
+    amounts: [TokenBalance; 2],
     /// Per side: whether a cell of that side has shown this token, and the
     /// token the side showed for the first time after this one.
     shown: [bool; 2],
@@ -640,7 +650,7 @@ impl<'a> UdtDeltas<'a> {
         let place = self.tokens.len();
         self.tokens.push(UdtDelta {
             type_script_hash,
-            amounts: [0; 2],
+            amounts: [TokenBalance::zero(), TokenBalance::zero()],
             shown: [false; 2],
             next: [NO_TOKEN; 2],
         });
@@ -658,9 +668,9 @@ impl<'a> UdtDeltas<'a> {
         place
     }
 
-    /// One more cell of the token on `side`, holding `amount`; `None` when
-    /// the side's sum of the token overflows.
-    fn add(&mut self, side: Side, type_script_hash: &'a [u8], amount: u128) -> Option<()> {
+    /// One more cell of the token on `side`, holding `amount` (the cell's
+    /// own amount, a `u128`), added to the side's sum.
+    fn add(&mut self, side: Side, type_script_hash: &'a [u8], amount: u128) {
         let place = self.place(type_script_hash);
         let side = side as usize;
         if !self.tokens[place].shown[side] {
@@ -671,18 +681,16 @@ impl<'a> UdtDeltas<'a> {
             }
             self.last[side] = place as u32;
         }
-        let sum = &mut self.tokens[place].amounts[side];
-        *sum = sum.checked_add(amount)?;
-        Some(())
+        self.tokens[place].amounts[side].add_cell_amount(amount);
     }
 
     /// A consumed cell of the party holding `amount` of the token.
-    fn consumed(&mut self, type_script_hash: &'a [u8], amount: u128) -> Option<()> {
+    fn consumed(&mut self, type_script_hash: &'a [u8], amount: u128) {
         self.add(Side::Consumed, type_script_hash, amount)
     }
 
     /// A created cell of the party holding `amount` of the token.
-    fn created(&mut self, type_script_hash: &'a [u8], amount: u128) -> Option<()> {
+    fn created(&mut self, type_script_hash: &'a [u8], amount: u128) {
         self.add(Side::Created, type_script_hash, amount)
     }
 
@@ -701,27 +709,32 @@ impl<'a> UdtDeltas<'a> {
 
     /// The party's token deltas, pushed in their stored order: the arrived
     /// as its created cells first show them, then the departed as its
-    /// consumed cells do (net differences in `u128`, no intermediate
-    /// overflow).
+    /// consumed cells do. A delta is the difference of the two sides, the
+    /// larger less the smaller, in the wide type: exact whatever the sides
+    /// hold.
     fn push_item_deltas(&self, item_deltas: &mut Vec<ItemDelta>) {
         for token in self.shown_by(Side::Created) {
-            let [consumed, created] = token.amounts;
+            let [consumed, created] = &token.amounts;
             if created > consumed {
                 item_deltas.push(ItemDelta {
                     item_id: token.type_script_hash.to_vec(),
                     kind: ItemKind::Token,
-                    magnitude: created - consumed,
+                    magnitude: created
+                        .checked_sub(consumed)
+                        .expect("the created side is the larger"),
                     negative: false,
                 });
             }
         }
         for token in self.shown_by(Side::Consumed) {
-            let [consumed, created] = token.amounts;
+            let [consumed, created] = &token.amounts;
             if consumed > created {
                 item_deltas.push(ItemDelta {
                     item_id: token.type_script_hash.to_vec(),
                     kind: ItemKind::Token,
-                    magnitude: consumed - created,
+                    magnitude: consumed
+                        .checked_sub(created)
+                        .expect("the consumed side is the larger"),
                     negative: true,
                 });
             }
@@ -1465,9 +1478,7 @@ fn classify_input<'a>(
             // (`every_pair_the_builder_reads_as_a_udt_is_a_udt_pair_of_the_amount_rule`).
             let amount = consumed_udt_amount(tx, input_index, input)?;
             if let (Some(tsh), Some(amount)) = (type_script_hash, amount) {
-                accum.udt_deltas.consumed(tsh, amount).ok_or_else(|| {
-                    anyhow::anyhow!("udt input delta overflow: type_hash=0x{}", hex::encode(tsh))
-                })?;
+                accum.udt_deltas.consumed(tsh, amount);
             }
         }
         Some(AssetKind::Dao) => {
@@ -1573,12 +1584,7 @@ fn classify_output<'a>(
         Some(AssetKind::Udt) => {
             if let Some(tsh) = type_script_hash {
                 if let Some(amount) = UdtParser::parse_amount(cell_data) {
-                    accum.udt_deltas.created(tsh, amount).ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "udt output delta overflow: type_hash=0x{}",
-                            hex::encode(tsh)
-                        )
-                    })?;
+                    accum.udt_deltas.created(tsh, amount);
                 }
             }
         }
@@ -1720,7 +1726,7 @@ fn emit_object_item_deltas<T: AsRef<[u8]>>(
             item_deltas.push(ItemDelta {
                 item_id: id.to_vec(),
                 kind: ItemKind::Object,
-                magnitude: 1,
+                magnitude: 1.into(),
                 negative: false,
             });
         }
@@ -1732,7 +1738,7 @@ fn emit_object_item_deltas<T: AsRef<[u8]>>(
             item_deltas.push(ItemDelta {
                 item_id: id.to_vec(),
                 kind: ItemKind::Object,
-                magnitude: 1,
+                magnitude: 1.into(),
                 negative: true,
             });
         }
@@ -1763,7 +1769,7 @@ fn emit_identity_item_deltas<T: AsRef<[u8]>>(
             item_deltas.push(ItemDelta {
                 item_id: id.to_vec(),
                 kind: ItemKind::Identity(standard),
-                magnitude: 1,
+                magnitude: 1.into(),
                 negative: false,
             });
         }
@@ -1775,7 +1781,7 @@ fn emit_identity_item_deltas<T: AsRef<[u8]>>(
             item_deltas.push(ItemDelta {
                 item_id: id.to_vec(),
                 kind: ItemKind::Identity(standard),
-                magnitude: 1,
+                magnitude: 1.into(),
                 negative: true,
             });
         }
@@ -3432,7 +3438,7 @@ mod tests {
             .iter()
             .filter(|delta| delta.kind == ItemKind::Token)
             .map(|delta| {
-                let amount = i128::try_from(delta.magnitude).unwrap();
+                let amount = i128::try_from(delta.magnitude.to_u128().unwrap()).unwrap();
                 (
                     <[u8; 32]>::try_from(delta.item_id.as_slice()).unwrap(),
                     if delta.negative { -amount } else { amount },
@@ -3728,7 +3734,15 @@ mod tests {
             .item_deltas
             .iter()
             .find(|delta| delta.kind == ItemKind::Token && delta.item_id == UDT_TYPE_HASH)
-            .map(|delta| (delta.magnitude, delta.negative))
+            .map(|delta| {
+                (
+                    delta
+                        .magnitude
+                        .to_u128()
+                        .expect("a token delta of these fixtures fits u128"),
+                    delta.negative,
+                )
+            })
     }
 
     /// The defect of the re-sync set (2026-11-21), as the builder met it: the

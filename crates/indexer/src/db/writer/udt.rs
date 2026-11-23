@@ -292,6 +292,7 @@ impl BatchWriter {
         &self,
         transfers: &[(&ParsedUdtTransfer, &[u8], i64)],
         first_cells: &TokenFirstCells<'_>,
+        holder_changes: &TokenHolderChanges,
         max_supply_observations: &HashMap<Vec<u8>, MaxSupplyClaims>,
         onchain_token_info: &HashMap<Vec<u8>, OnchainTokenInfoTimeline>,
         block_timestamps: &HashMap<i64, i64>,
@@ -447,68 +448,23 @@ impl BatchWriter {
             )?;
         }
 
-        // Step 3: Aggregate balance changes per block and (type_hash,
-        // lock_hash) as exact `(received, sent)` TokenBalance sums.
-        let mut balance_changes: BTreeMap<
-            i64,
-            BTreeMap<(Vec<u8>, Vec<u8>), (TokenBalance, TokenBalance)>,
-        > = BTreeMap::new();
-
-        for (transfer, tx_hash, block_number) in transfers {
-            let type_hash = &transfer.type_script_hash;
-            let block_changes = balance_changes.entry(*block_number).or_default();
-
-            if let Some(ref from_lock) = transfer.from_lock_hash {
-                if !from_lock.is_empty() {
-                    let entry = block_changes
-                        .entry((type_hash.clone(), from_lock.clone()))
-                        .or_default();
-                    let current_sent = entry.1.clone();
-                    entry.1 = current_sent
-                        .checked_add(&TokenBalance::from(transfer.amount))
-                        .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "token holder sent-amount overflow: type_hash=0x{}, lock_hash=0x{}, tx_hash=0x{}, block={}, sent={}, amount={}",
-                            hex::encode(type_hash),
-                            hex::encode(from_lock),
-                            hex::encode(tx_hash),
-                            block_number,
-                            current_sent,
-                            transfer.amount
-                        )
-                        })?;
-                }
-            }
-
-            if !transfer.to_lock_hash.is_empty() {
-                let entry = block_changes
-                    .entry((type_hash.clone(), transfer.to_lock_hash.clone()))
-                    .or_default();
-                let current_received = entry.0.clone();
-                entry.0 = current_received
-                    .checked_add(&TokenBalance::from(transfer.amount))
-                    .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "token holder received-amount overflow: type_hash=0x{}, lock_hash=0x{}, tx_hash=0x{}, block={}, received={}, amount={}",
-                        hex::encode(type_hash),
-                        hex::encode(&transfer.to_lock_hash),
-                        hex::encode(tx_hash),
-                        block_number,
-                        current_received,
-                        transfer.amount
-                    )
-                    })?;
-            }
-        }
-
+        // Step 3: the holders, from the batch's CELLS ([`TokenHolderChanges`]:
+        // per block and (token, lock), the sums of the amounts the block
+        // created and consumed), as the bulk sync's are. A holder whose two
+        // sums are equal keeps its balance: not read, not written.
+        //
         // Step 4: Apply each block's balance changes on top of the balances
         // the previous block left, in that block's scope, so the holder rows
         // and both balance-ordered indexes are journaled per block. Holder
         // count is read from the resulting holder CF.
         let mut balances: HashMap<(Vec<u8>, Vec<u8>), TokenBalance> = HashMap::new();
-        for (block_number, block_changes) in &balance_changes {
+        for (block_number, block_changes) in holder_changes {
             let mut batch = batch.at(*block_number);
-            for (holder, (received, sent)) in block_changes {
+            for (holder, change) in block_changes {
+                let (received, sent) = (&change.created, &change.consumed);
+                if received == sent {
+                    continue;
+                }
                 let (type_hash, lock_hash) = holder;
                 let old_balance = match balances.get(holder) {
                     Some(balance) => balance.clone(),
@@ -526,7 +482,7 @@ impl BatchWriter {
                         .expect("ordered TokenBalance subtraction");
                     old_balance.checked_add(&net).ok_or_else(|| {
                         anyhow::anyhow!(
-                            "token holder balance overflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, received={}, sent={}",
+                            "token holder balance overflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, created={}, consumed={}",
                             hex::encode(type_hash),
                             hex::encode(lock_hash),
                             block_number,
@@ -543,7 +499,7 @@ impl BatchWriter {
                     // rebuild-required (D-4c).
                     old_balance.checked_sub(&net).ok_or_else(|| {
                         super::aggregate_underflow(format!(
-                            "token holder balance underflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, received={}, sent={}",
+                            "token holder balance underflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, created={}, consumed={}",
                             hex::encode(type_hash),
                             hex::encode(lock_hash),
                             block_number,
@@ -594,7 +550,7 @@ impl BatchWriter {
                 block_number: *block_number,
                 from_lock_hash: transfer.from_lock_hash.clone(),
                 to_lock_hash: transfer.to_lock_hash.clone(),
-                amount: transfer.amount,
+                amount: transfer.amount.clone(),
                 is_mint: transfer.is_mint,
                 is_burn: transfer.is_burn,
                 timestamp,
@@ -793,6 +749,49 @@ struct TokenUpdate<'a> {
 pub(crate) struct TokenFirstCell<'a> {
     pub(crate) cell: &'a ParsedUdtCell,
     pub(crate) block_number: i64,
+}
+
+/// What a batch changes of each holder's balance of each token, block by
+/// block: for a (type script hash, lock script hash), the sums of the amounts
+/// of the lock's cells of the token that the block CREATED and that it
+/// CONSUMED, in the wide type ([`TokenBalance`]).
+///
+/// A holder's balance is the sum of its live cells of the token, so its
+/// change in a block is exactly these two sums: this is what the bulk sync's
+/// token owner applies cell by cell, and the live path now applies the same
+/// (round 5). It was derived from the batch's transfers, which are a netted
+/// view of the same cells: equal for every transaction whose transfers were
+/// emitted, and different where the transfer builder skipped a token (a
+/// netted amount above `u128`), so the two paths could hold other holders.
+/// In key order, as every set the writer walks.
+pub(crate) type TokenHolderChanges = BTreeMap<i64, BTreeMap<(Vec<u8>, Vec<u8>), HolderChange>>;
+
+/// The two sums of [`TokenHolderChanges`] for one holder of one token in one
+/// block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HolderChange {
+    pub(crate) created: TokenBalance,
+    pub(crate) consumed: TokenBalance,
+}
+
+/// Fold one cell that carries an amount into a batch's holder changes: a
+/// cell `block_number` created (`created`) or consumed.
+pub(crate) fn fold_holder_cell(
+    changes: &mut TokenHolderChanges,
+    block_number: i64,
+    cell: &ParsedUdtCell,
+    created: bool,
+) {
+    let change = changes
+        .entry(block_number)
+        .or_default()
+        .entry((cell.type_script_hash.clone(), cell.lock_script_hash.clone()))
+        .or_default();
+    if created {
+        change.created.add_cell_amount(cell.amount);
+    } else {
+        change.consumed.add_cell_amount(cell.amount);
+    }
 }
 
 /// A batch's [`TokenFirstCell`]s, by type script hash.
@@ -1118,12 +1117,50 @@ mod tests {
                         type_hash_type: transfer.type_hash_type,
                         type_args: transfer.type_args.clone(),
                         lock_script_hash: transfer.to_lock_hash.clone(),
-                        amount: transfer.amount,
+                        amount: transfer
+                            .amount
+                            .to_u128()
+                            .expect("a transfer of these tests fits one cell"),
                         standard: transfer.standard.clone(),
                     },
                 )
             })
             .collect()
+    }
+
+    /// These tests state a batch by its transfers, so a holder's change is
+    /// what the transfers say: a receiver's amount created, a sender's
+    /// consumed (on a chain the writer is handed the cells' own sums, of
+    /// which the transfers are the netted view).
+    fn holder_changes_of_transfers(
+        transfers: &[(&ParsedUdtTransfer, &[u8], i64)],
+    ) -> TokenHolderChanges {
+        let mut changes = TokenHolderChanges::new();
+        for (transfer, _, block_number) in transfers {
+            let block = changes.entry(*block_number).or_default();
+            if let Some(from) = transfer
+                .from_lock_hash
+                .as_ref()
+                .filter(|from| !from.is_empty())
+            {
+                let side = &mut block
+                    .entry((transfer.type_script_hash.clone(), from.clone()))
+                    .or_default()
+                    .consumed;
+                *side = side.checked_add(&transfer.amount).unwrap();
+            }
+            if !transfer.to_lock_hash.is_empty() {
+                let side = &mut block
+                    .entry((
+                        transfer.type_script_hash.clone(),
+                        transfer.to_lock_hash.clone(),
+                    ))
+                    .or_default()
+                    .created;
+                *side = side.checked_add(&transfer.amount).unwrap();
+            }
+        }
+        changes
     }
 
     fn first_cells_of(cells: &[(i64, ParsedUdtCell)]) -> TokenFirstCells<'_> {
@@ -1150,6 +1187,7 @@ mod tests {
         writer.process_udt_transfers_batch_with_state(
             transfers,
             &first_cells_of(&cells),
+            &holder_changes_of_transfers(transfers),
             max_supply_observations,
             onchain_token_info,
             block_timestamps,
@@ -2051,7 +2089,7 @@ mod tests {
             type_args: vec![0x11; 32],
             from_lock_hash: None,
             to_lock_hash: vec![0x22; 32],
-            amount: 123u128,
+            amount: 123u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2127,7 +2165,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: to_lock_hash.clone(),
-            amount: 50u128,
+            amount: 50u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2203,7 +2241,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: Some(lock_a.clone()),
             to_lock_hash: lock_b.clone(),
-            amount: 40u128,
+            amount: 40u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: false,
             is_burn: false,
@@ -2274,7 +2312,7 @@ mod tests {
                 type_args: vec![*token; 20],
                 from_lock_hash: Some(vec![0x40 + token; 32]),
                 to_lock_hash: Vec::new(),
-                amount: 5,
+                amount: 5.into(),
                 standard: crate::parser::UdtStandard::Sudt,
                 is_mint: false,
                 is_burn: true,
@@ -2297,6 +2335,7 @@ mod tests {
                     .process_udt_transfers_batch_with_state(
                         &transfers,
                         &first_cells_of(&[]),
+                        &holder_changes_of_transfers(&transfers),
                         &HashMap::new(),
                         &HashMap::new(),
                         &block_times,
@@ -2363,7 +2402,7 @@ mod tests {
                 type_args: vec![0x11; 20],
                 from_lock_hash: Some(vec![0x40 + holder; 32]),
                 to_lock_hash: Vec::new(),
-                amount: 5,
+                amount: 5.into(),
                 standard: crate::parser::UdtStandard::Sudt,
                 is_mint: false,
                 is_burn: true,
@@ -2386,6 +2425,7 @@ mod tests {
                     .process_udt_transfers_batch_with_state(
                         &transfers,
                         &first_cells_of(&[]),
+                        &holder_changes_of_transfers(&transfers),
                         &HashMap::new(),
                         &HashMap::new(),
                         &block_times,
@@ -2445,7 +2485,7 @@ mod tests {
             type_args: vec![token; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x40 + token * 2 + holder; 32],
-            amount: 100 + u128::from(holder),
+            amount: (100 + u128::from(holder)).into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2552,6 +2592,7 @@ mod tests {
                 .process_udt_transfers_batch_with_state(
                     &transfers,
                     &first_cells_of(&cells),
+                    &holder_changes_of_transfers(&transfers),
                     &claims,
                     &HashMap::new(),
                     &block_times,
@@ -2650,7 +2691,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: lock.clone(),
-            amount,
+            amount: amount.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2672,6 +2713,7 @@ mod tests {
             .process_udt_transfers_batch_with_state(
                 &transfers,
                 &first_cells_of(&cells),
+                &holder_changes_of_transfers(&transfers),
                 &HashMap::new(),
                 &HashMap::new(),
                 &block_times,
@@ -2797,7 +2839,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x44; 32],
-            amount: 11u128,
+            amount: 11u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2809,7 +2851,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x55; 32],
-            amount: 22u128,
+            amount: 22u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2877,7 +2919,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x77; 32],
-            amount: 1u128,
+            amount: 1u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2889,7 +2931,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x88; 32],
-            amount: 1u128,
+            amount: 1u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2913,6 +2955,7 @@ mod tests {
             .process_udt_transfers_batch_with_state(
                 &first,
                 &first_cells_of(&first_cells),
+                &holder_changes_of_transfers(&first),
                 &HashMap::new(),
                 &HashMap::new(),
                 &block_timestamps,
@@ -2925,6 +2968,7 @@ mod tests {
             .process_udt_transfers_batch_with_state(
                 &second,
                 &first_cells_of(&second_cells),
+                &holder_changes_of_transfers(&second),
                 &HashMap::new(),
                 &HashMap::new(),
                 &block_timestamps,
@@ -3028,7 +3072,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: to_lock_hash.clone(),
-            amount: big,
+            amount: big.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -3100,7 +3144,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: Some(lock_hash),
             to_lock_hash: Vec::new(),
-            amount: 20u128,
+            amount: 20u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: false,
             is_burn: true,
@@ -3162,7 +3206,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: lock_a,
-            amount,
+            amount: amount.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -3215,7 +3259,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x66; 32],
-            amount: 10u128,
+            amount: 10u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,

@@ -480,7 +480,7 @@ impl BulkReducer for TokenOwner {
                 transfers
                     .iter()
                     .filter(|transfer| transfer.type_script_hash == type_hash)
-                    .map(|transfer| (transfer.is_mint, transfer.is_burn, transfer.amount)),
+                    .map(|transfer| (transfer.is_mint, transfer.is_burn, transfer.amount.clone())),
             );
             if records.is_empty() {
                 continue;

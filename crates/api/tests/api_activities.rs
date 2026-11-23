@@ -366,7 +366,7 @@ async fn address_rows_state_each_items_movement_in_the_whole_transaction() {
     let token = |magnitude: u128, negative: bool| ItemDelta {
         item_id: vec![0xa7; 32],
         kind: ItemKind::Token,
-        magnitude,
+        magnitude: magnitude.into(),
         negative,
     };
     let party = |id: u8, items: Vec<ItemDelta>| ParticipantDelta {
@@ -414,7 +414,7 @@ async fn address_rows_state_the_movement_of_any_amount_a_transaction_holds() {
     let token = |magnitude: u128, negative: bool| ItemDelta {
         item_id: vec![0xa7; 32],
         kind: ItemKind::Token,
-        magnitude,
+        magnitude: magnitude.into(),
         negative,
     };
     let party = |id: u8, items: Vec<ItemDelta>| ParticipantDelta {
@@ -1654,7 +1654,7 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
                 item_deltas: vec![ItemDelta {
                     item_id: vec![0xEE; 20],
                     kind: ItemKind::Identity(IdentityStandard::DotCell),
-                    magnitude: 1,
+                    magnitude: 1.into(),
                     negative: false,
                 }],
                 tags: TAG_IDENTITY,
@@ -2591,7 +2591,7 @@ async fn identity_item_deltas_name_their_standard() {
     let identity = |standard, byte| ItemDelta {
         item_id: vec![byte; 20],
         kind: ItemKind::Identity(standard),
-        magnitude: 1,
+        magnitude: 1.into(),
         negative: false,
     };
     let actions = TxActions {
@@ -2711,7 +2711,7 @@ async fn pending_dotcell_registration_item_delta_carries_its_standard() {
         .push(ItemDelta {
             item_id: new_name.to_vec(),
             kind: ItemKind::Identity(IdentityStandard::DotCell),
-            magnitude: 1,
+            magnitude: 1.into(),
             negative: false,
         });
 
@@ -2817,7 +2817,7 @@ fn object_delta(id: &[u8], negative: bool) -> ckbadger_store::types::ItemDelta {
     ckbadger_store::types::ItemDelta {
         item_id: id.to_vec(),
         kind: ckbadger_store::types::ItemKind::Object,
-        magnitude: 1,
+        magnitude: 1.into(),
         negative,
     }
 }
@@ -3912,7 +3912,7 @@ async fn recognized_types_are_read_from_the_row_alone() {
                 item_deltas: vec![ItemDelta {
                     item_id: token.to_vec(),
                     kind: ItemKind::Token,
-                    magnitude: 1,
+                    magnitude: 1.into(),
                     negative: false,
                 }],
                 tags: 0,
@@ -4055,7 +4055,7 @@ fn many_party_actions(tx_hash: &[u8]) -> TxActions {
     let token = |magnitude: u128, negative: bool| ItemDelta {
         item_id: vec![0x7e; 32],
         kind: ItemKind::Token,
-        magnitude,
+        magnitude: magnitude.into(),
         negative,
     };
     let participants = (0..MANY_PARTIES)
@@ -4286,7 +4286,7 @@ async fn the_route_states_the_fee_payer_from_every_party_and_draws_it() {
     moved.participants[1].item_deltas = vec![ItemDelta {
         item_id: vec![0x7e; 32],
         kind: ItemKind::Token,
-        magnitude: 5,
+        magnitude: 5.into(),
         negative: false,
     }];
     let mut withdrawal = row(5, vec![party(0, -1_000)]);
@@ -4408,7 +4408,7 @@ fn mover_actions(tx_hash: &[u8]) -> TxActions {
     let token = |id: u8, magnitude: u128, negative: bool| ItemDelta {
         item_id: vec![id; 32],
         kind: ItemKind::Token,
-        magnitude,
+        magnitude: magnitude.into(),
         negative,
     };
     let participants = (0..MOVER_PARTIES)

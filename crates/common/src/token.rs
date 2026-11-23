@@ -3,11 +3,20 @@ use std::str::FromStr;
 
 use ckb_types::U256;
 
-/// Exact aggregate balance for fungible tokens.
+/// Exact aggregate balance for fungible tokens: THE type of every token
+/// amount that is a SUM (a party's side of a transaction and its net, a
+/// transfer's netted amount, a holder's balance, a supply, a day's minted or
+/// burnt sum).
 ///
-/// A single sUDT cell stores a `u128` amount, but a holder balance and total
-/// live supply sum amounts across many cells and therefore require a wider
-/// domain. The fixed-width representation also keeps RocksDB ranked keys
+/// A single sUDT / xUDT cell stores a `u128` amount, and a cell's own amount
+/// stays a `u128`. A sum of cells is wider, and a valid chain reaches it: in
+/// owner mode the token scripts check no amount, so one lock's cells of one
+/// token in one transaction can sum above `u128::MAX`. The width here is 256
+/// bits. What a chain can reach is far below it: a sum of `n` cell amounts is
+/// below `n × 2^128`, and no chain holds 2^64 cells, so every sum is below
+/// 2^192 ([`Self::add_cell_amount`]).
+///
+/// The fixed-width representation also keeps RocksDB ranked keys
 /// lexicographically sortable.
 #[derive(Clone, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TokenBalance(U256);
@@ -39,6 +48,20 @@ impl TokenBalance {
 
     pub fn checked_sub(&self, rhs: &Self) -> Option<Self> {
         self.0.checked_sub(&rhs.0).map(Self)
+    }
+
+    /// Add one cell's own amount to a sum of cell amounts.
+    ///
+    /// It cannot overflow, so it returns nothing to check: the sum of `n`
+    /// `u128` amounts is below `n × 2^128`, and 256 bits hold it until `n`
+    /// reaches 2^128, which no slice of cells (at most `usize::MAX` < 2^64
+    /// of them), no block and no chain has. The panic states that
+    /// arithmetic; it is not a refusal a chain can meet.
+    pub fn add_cell_amount(&mut self, amount: u128) {
+        self.0 = self
+            .0
+            .checked_add(&U256::from(amount))
+            .expect("a sum of fewer than 2^128 u128 cell amounts fits 256 bits");
     }
 
     /// Narrow back to the on-chain cell width.
@@ -91,6 +114,88 @@ impl<'de> serde::Deserialize<'de> for TokenBalance {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let bytes = <[u8; Self::ENCODED_LEN]>::deserialize(deserializer)?;
         Self::from_be_bytes(&bytes).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The stored form of a sum in a row that is written for every token
+/// movement (a `tx_actions` token delta, a `token_transfers` row), where the
+/// usual value is small: one length byte `n` (0 to 32) and the value's `n`
+/// big-endian bytes without a leading zero byte. One encoding for every
+/// value: 100,000,000 (one token of 8 decimals) is `04 05 f5 e1 00`, 5 bytes
+/// where a fixed `u128` took 16; `u128::MAX` is 17 bytes, the widest value
+/// 33. A serde `with`
+/// module (`#[serde(with = "ckbadger_common::token::compact")]`), written
+/// for bincode's fixed-width form, where a tuple has no length prefix and a
+/// `u8` is one byte.
+///
+/// Decoding is strict: a length above 32, or a leading zero byte (a value
+/// has ONE encoding), is an error.
+pub mod compact {
+    use super::TokenBalance;
+    use serde::de::{Error as _, SeqAccess, Visitor};
+    use serde::ser::SerializeTuple;
+
+    /// The value's big-endian bytes without leading zero bytes (none for 0).
+    pub fn significant_bytes(value: &TokenBalance) -> Vec<u8> {
+        let bytes = value.to_be_bytes();
+        let first = bytes
+            .iter()
+            .position(|byte| *byte != 0)
+            .unwrap_or(bytes.len());
+        bytes[first..].to_vec()
+    }
+
+    pub fn serialize<S: serde::Serializer>(
+        value: &TokenBalance,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let significant = significant_bytes(value);
+        let mut tuple = serializer.serialize_tuple(1 + significant.len())?;
+        tuple.serialize_element(&(significant.len() as u8))?;
+        for byte in &significant {
+            tuple.serialize_element(byte)?;
+        }
+        tuple.end()
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<TokenBalance, D::Error> {
+        struct Compact;
+        impl<'de> Visitor<'de> for Compact {
+            type Value = TokenBalance;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a length byte and that many big-endian bytes of a token sum")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TokenBalance, A::Error> {
+                let len: u8 = seq
+                    .next_element()?
+                    .ok_or_else(|| A::Error::custom("compact token sum: no length byte"))?;
+                let len = usize::from(len);
+                if len > TokenBalance::ENCODED_LEN {
+                    return Err(A::Error::custom(format!(
+                        "compact token sum of {len} bytes (at most {})",
+                        TokenBalance::ENCODED_LEN
+                    )));
+                }
+                let mut bytes = [0u8; TokenBalance::ENCODED_LEN];
+                let start = TokenBalance::ENCODED_LEN - len;
+                for slot in &mut bytes[start..] {
+                    *slot = seq.next_element()?.ok_or_else(|| {
+                        A::Error::custom(format!("compact token sum: fewer than {len} bytes"))
+                    })?;
+                }
+                if len > 0 && bytes[start] == 0 {
+                    return Err(A::Error::custom(
+                        "compact token sum with a leading zero byte (a value has one encoding)",
+                    ));
+                }
+                TokenBalance::from_be_bytes(&bytes).map_err(A::Error::custom)
+            }
+        }
+        deserializer.deserialize_tuple(1 + TokenBalance::ENCODED_LEN, Compact)
     }
 }
 
@@ -190,6 +295,59 @@ mod tests {
             bincode::deserialize::<TokenBalance>(&encoded).unwrap(),
             above
         );
+    }
+
+    /// The compact stored form (`compact`): its bytes for the usual value,
+    /// for zero, for `u128::MAX` and for the widest value; a round trip of
+    /// each; and the strict decode.
+    #[test]
+    fn the_compact_form_is_a_length_byte_and_the_significant_bytes() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Row(#[serde(with = "compact")] TokenBalance, u8);
+        let widest = TokenBalance::from_be_bytes(&[0xFF; 32]).unwrap();
+        let twice_max = TokenBalance::from(u128::MAX)
+            .checked_add(&TokenBalance::from(u128::MAX))
+            .unwrap();
+        for (value, bytes) in [
+            (TokenBalance::zero(), vec![0u8]),
+            (TokenBalance::from(1), vec![1, 1]),
+            (
+                TokenBalance::from(100_000_000),
+                vec![4, 0x05, 0xf5, 0xe1, 0x00],
+            ),
+            (
+                TokenBalance::from(u128::MAX),
+                [vec![16u8], vec![0xFF; 16]].concat(),
+            ),
+            (
+                twice_max,
+                [vec![17u8, 0x01], vec![0xFF; 15], vec![0xFE]].concat(),
+            ),
+            (widest, [vec![32u8], vec![0xFF; 32]].concat()),
+        ] {
+            // the field after it shows where the value ends
+            let row = Row(value, 0xAB);
+            let encoded = bincode::serialize(&row).unwrap();
+            assert_eq!(encoded, [bytes.clone(), vec![0xAB]].concat(), "{}", row.0);
+            assert_eq!(bincode::deserialize::<Row>(&encoded).unwrap(), row);
+        }
+        for (bad, why) in [
+            (vec![33u8], "at most 32"),
+            (vec![2u8, 0x00, 0x01, 0xAB], "leading zero byte"),
+        ] {
+            let error = bincode::deserialize::<Row>(&bad).unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+        }
+    }
+
+    #[test]
+    fn add_cell_amount_sums_past_u128_exactly() {
+        let mut sum = TokenBalance::zero();
+        for _ in 0..3 {
+            sum.add_cell_amount(u128::MAX);
+        }
+        assert_eq!(sum.to_string(), "1020847100762815390390123822295304634365");
+        assert_eq!(sum.to_u128(), None);
     }
 
     #[test]

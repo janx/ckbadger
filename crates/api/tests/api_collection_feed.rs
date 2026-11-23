@@ -24,7 +24,7 @@ fn identity_delta(id: &[u8], standard: IdentityStandard, delta: i8) -> ItemDelta
     ItemDelta {
         item_id: id.to_vec(),
         kind: ItemKind::Identity(standard),
-        magnitude: 1,
+        magnitude: 1.into(),
         negative: delta < 0,
     }
 }
@@ -279,7 +279,7 @@ fn object_delta(id: &[u8], delta: i8) -> ItemDelta {
     ItemDelta {
         item_id: id.to_vec(),
         kind: ItemKind::Object,
-        magnitude: 1,
+        magnitude: 1.into(),
         negative: delta < 0,
     }
 }

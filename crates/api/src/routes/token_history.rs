@@ -745,7 +745,7 @@ fn build_supply_events(
                 if !(row.is_mint || row.is_burn) {
                     return Ok(());
                 }
-                let amount = TokenBalance::from(row.amount);
+                let amount = row.amount.clone();
                 let supply_after = running.clone();
                 running = if row.is_mint {
                     mints += 1;
@@ -1009,7 +1009,7 @@ mod batch_tests {
                         block_number: block,
                         from_lock_hash: Some(vec![0x31; 32]),
                         to_lock_hash: vec![0x32; 32],
-                        amount: 10,
+                        amount: 10.into(),
                         is_mint: false,
                         is_burn: false,
                         timestamp: block * 1000,

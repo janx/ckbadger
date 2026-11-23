@@ -2292,6 +2292,12 @@ impl Indexer {
                     collect_token_onchain_info(&all_tx_data, &persisted_input_types);
                 let mut all_transfers: Vec<(crate::parser::ParsedUdtTransfer, Vec<u8>, i64)> =
                     Vec::new();
+                // The holders' changes, from the same cells the transfers are
+                // netted from: every amount cell a transaction creates and
+                // every one it consumes, folded per block and (token, lock)
+                // (`TokenHolderChanges`). The writer's holder step applies
+                // them, as the bulk sync's token owner applies its cells.
+                let mut holder_changes = crate::db::writer::udt::TokenHolderChanges::new();
                 for ctx in &udt_tx_contexts {
                     let mut input_udts: Vec<crate::parser::ParsedUdtCell> = Vec::new();
                     for (tx_hash, idx) in &ctx.input_outpoints {
@@ -2312,6 +2318,22 @@ impl Indexer {
                             input_udts.push(udt_cell.clone());
                         }
                     }
+                    for cell in &input_udts {
+                        crate::db::writer::udt::fold_holder_cell(
+                            &mut holder_changes,
+                            ctx.block_number,
+                            cell,
+                            false,
+                        );
+                    }
+                    for cell in &ctx.output_udts {
+                        crate::db::writer::udt::fold_holder_cell(
+                            &mut holder_changes,
+                            ctx.block_number,
+                            cell,
+                            true,
+                        );
+                    }
                     for transfer in crate::parser::UdtParser::build_transfers_from_cells(
                         &input_udts,
                         &ctx.output_udts,
@@ -2328,7 +2350,7 @@ impl Indexer {
                 )> = Vec::new();
                 let mut tx_record_index: HashMap<(Vec<u8>, Vec<u8>), usize> = HashMap::new();
                 for (transfer, tx_hash, block_number) in &all_transfers {
-                    let record = (transfer.is_mint, transfer.is_burn, transfer.amount);
+                    let record = (transfer.is_mint, transfer.is_burn, transfer.amount.clone());
                     let id = (tx_hash.clone(), transfer.type_script_hash.clone());
                     match tx_record_index.get(&id) {
                         Some(&index) => tx_records[index].1.push(record),
@@ -2410,6 +2432,7 @@ impl Indexer {
                         .process_udt_transfers_batch_with_state(
                             &transfer_refs,
                             &token_first_cells,
+                            &holder_changes,
                             &max_supply_observations,
                             &onchain_token_info,
                             &block_timestamps,
@@ -11330,7 +11353,15 @@ mod tests {
                     .item_deltas
                     .iter()
                     .find(|delta| delta.kind == ItemKind::Token && delta.item_id == type_hash)
-                    .map(|delta| (delta.magnitude, delta.negative))
+                    .map(|delta| {
+                        (
+                            delta
+                                .magnitude
+                                .to_u128()
+                                .expect("a token delta of these fixtures fits u128"),
+                            delta.negative,
+                        )
+                    })
             };
             assert_eq!(token_delta(0xf1, &lock_a), Some((1000, false)), "the mint");
             assert_eq!(token_delta(0xf2, &lock_a), Some((600, true)), "A sends 600");
@@ -13294,7 +13325,7 @@ mod tests {
                         let token = (0..6)
                             .find(|token| type_hash(*token) == delta.item_id)
                             .expect("one of the six tokens");
-                        let amount = i128::try_from(delta.magnitude).unwrap();
+                        let amount = i128::try_from(delta.magnitude.to_u128().unwrap()).unwrap();
                         (token, if delta.negative { -amount } else { amount })
                     })
                     .collect::<Vec<_>>()

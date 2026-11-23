@@ -5684,7 +5684,7 @@ async fn regression_spore_collection_activity_count_fails_on_non_canonical_rows(
     let object = |spore: [u8; 32], negative: bool| ckbadger_store::types::ItemDelta {
         item_id: spore.to_vec(),
         kind: ckbadger_store::types::ItemKind::Object,
-        magnitude: 1,
+        magnitude: 1.into(),
         negative,
     };
     for (block, tx, sender, receiver) in [

@@ -4149,7 +4149,7 @@ mod activity_stats_tests {
                 p.item_deltas = vec![ItemDelta {
                     item_id: vec![0xAA; 32],
                     kind: ItemKind::Token,
-                    magnitude: 1000,
+                    magnitude: 1000.into(),
                     negative: false,
                 }];
                 p
@@ -4174,7 +4174,7 @@ mod activity_stats_tests {
                 p.item_deltas = vec![ItemDelta {
                     item_id: vec![0xBB; 32],
                     kind: ItemKind::Object,
-                    magnitude: 1,
+                    magnitude: 1.into(),
                     negative: false,
                 }];
                 p
@@ -4199,7 +4199,7 @@ mod activity_stats_tests {
                 p.item_deltas = vec![ItemDelta {
                     item_id: vec![0xCC; 32],
                     kind: ItemKind::Identity(IdentityStandard::DotBit),
-                    magnitude: 1,
+                    magnitude: 1.into(),
                     negative: false,
                 }];
                 p
@@ -4224,7 +4224,7 @@ mod activity_stats_tests {
                 p.item_deltas = vec![ItemDelta {
                     item_id: vec![0xAA; 32],
                     kind: ItemKind::Token,
-                    magnitude: 1000,
+                    magnitude: 1000.into(),
                     negative: false,
                 }];
                 p

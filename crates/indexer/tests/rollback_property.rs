@@ -2811,7 +2811,10 @@ async fn a_taken_over_store_consumes_each_kind_of_bulk_written_compatible_cell_a
                 block,
                 record.from_lock_hash,
                 record.to_lock_hash,
-                record.amount,
+                record
+                    .amount
+                    .to_u128()
+                    .expect("a transfer of this chain fits u128"),
                 record.is_mint,
                 record.is_burn,
             )
