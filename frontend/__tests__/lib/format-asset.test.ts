@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   formatTokenBalance,
   formatTokenBalanceWithRawMarker,
   splitTokenAmount,
 } from '@/lib/format-asset';
+import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 
 // 10 ** 24 is not representable as a JS double: the nearest double is
 // 999999999999999983222784, so a `BigInt(10 ** decimals)` divisor is wrong for
@@ -85,5 +86,34 @@ describe('formatTokenBalanceWithRawMarker', () => {
 
   it('scales exactly for decimals beyond double precision', () => {
     expect(formatTokenBalanceWithRawMarker(ONE_TOKEN_24_DECIMALS, 24)).toBe('1');
+  });
+});
+
+// Lane "chart ticks and locale", fault 1 (2026-11-23): the site groups digits one way, with a
+// comma, as its other 347 `toLocaleString('en-US')` do. `splitTokenAmount` grouped with the
+// browser's locale: a German browser read "1.234.567" for 1,234,567 tokens, and "1.234.567.89"
+// could not be told from a decimal.
+describe('a token amount is grouped the site’s way in every browser', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('groups with a comma where the browser’s locale groups with a point', () => {
+    germanDefaultLocale();
+    expect(splitTokenAmount('1000000', 0)).toEqual({ integer: '1,000,000', fraction: '' });
+    expect(splitTokenAmount('1000000', null)).toEqual({ integer: '1,000,000', fraction: '' });
+    expect(splitTokenAmount('123456789012345678', 8)).toEqual({
+      integer: '1,234,567,890',
+      fraction: '12345678',
+    });
+    expect(formatTokenBalance('1000000', 0)).toBe('1,000,000');
+    expect(formatTokenBalance('123456789', null)).toBe('123,456,789');
+    expect(formatTokenBalance('123456789012345678', 8)).toBe('1,234,567,890.12345678');
+    // 3 × u128::MAX at 8 decimals: every group a comma, the point the one point
+    expect(formatTokenBalance('1020847100762815390390123822295304634365', 8)).toBe(
+      '10,208,471,007,628,153,903,901,238,222,953.04634365'
+    );
+    expect(formatTokenBalanceWithRawMarker('12345', null)).toBe('12,345 (raw)');
+    expect(formatTokenBalanceWithRawMarker('1234500', 2)).toBe('12,345');
   });
 });

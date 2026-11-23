@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   formatUtc8Date,
   formatCkbAmount,
+  formatNumber,
   formatTimeAgo,
   formatDurationMs,
   formatUtc8DateTime,
@@ -12,6 +13,7 @@ import {
   cn,
 } from '@/lib/utils';
 import { ckbAmountText } from '@/lib/amount-form';
+import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 
 describe('cn and the type scale', () => {
   // twMerge reads an unknown `text-<word>` as a colour: without the scale it dropped
@@ -36,6 +38,27 @@ describe('the compact CKB form', () => {
     expect(ckbAmountText(BigInt('100500000000000000000'), 'compact')).toBe('1.00T');
     expect(ckbAmountText(BigInt('100999999999999999999'), 'compact')).toBe('1.00T');
     expect(ckbAmountText(BigInt('101000000000000000000'), 'compact')).toBe('1.01T');
+  });
+});
+
+// Lane "chart ticks and locale", fault 1 (2026-11-23): the site groups digits one way. It grouped
+// with the browser's locale here: a German browser read "1.234.567 cells".
+describe('formatNumber', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('groups a count with a comma', () => {
+    expect(formatNumber(0)).toBe('0');
+    expect(formatNumber(999)).toBe('999');
+    expect(formatNumber(1234567)).toBe('1,234,567');
+    expect(formatNumber(BigInt('18446744073709551615'))).toBe('18,446,744,073,709,551,615');
+  });
+
+  it('groups the same way where the browser’s locale groups with a point', () => {
+    germanDefaultLocale();
+    expect(formatNumber(1234567)).toBe('1,234,567');
+    expect(formatNumber(BigInt('18446744073709551615'))).toBe('18,446,744,073,709,551,615');
   });
 });
 
