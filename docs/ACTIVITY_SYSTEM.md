@@ -156,23 +156,23 @@ Replaces the old `AssetChange` tagged enum with a uniform structure for all item
 // crates/ckbadger-store/src/types.rs
 pub struct ItemDelta {
     pub item_id: Vec<u8>, // type_script_hash (token) or object/identity ID
-    pub kind: u8,         // ITEM_KIND_TOKEN=0, ITEM_KIND_OBJECT=1, ITEM_KIND_IDENTITY=2
+    pub kind: ItemKind,   // Token, Object, Identity(IdentityStandard)
     pub magnitude: TokenBalance, // Absolute amount (256-bit); always >= 1 when persisted
     pub negative: bool,   // true means a negative delta
 }
 ```
 
-**Item kind constants:**
+**Item kinds (`ItemKind`):**
 
-| Constant             | Value | Meaning                                                       |
-| -------------------- | ----- | ------------------------------------------------------------- |
-| `ITEM_KIND_TOKEN`    | 0     | Fungible token (sUDT, xUDT)                                   |
-| `ITEM_KIND_OBJECT`   | 1     | Non-fungible object (Spore, mNFT)                             |
-| `ITEM_KIND_IDENTITY` | 2     | Identity (.bit AccountCell, .bit Cell, did:ckb, `.cell` name) |
+| Variant                      | Meaning                                                                                        |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `Token`                      | Fungible token (sUDT, xUDT)                                                                    |
+| `Object`                     | Non-fungible object (Spore, mNFT)                                                              |
+| `Identity(IdentityStandard)` | Identity (.bit AccountCell, .bit Cell, did:ckb, `.cell` name), with the standard that names it |
 
 **Key design decisions:**
 
-- **Uniform structure**: All item types share the same struct. No tagged enum variants — the `kind` field discriminates. This is extensible to future asset types without structural changes.
+- **Uniform structure**: All item types share the same struct; the `kind` field (`ItemKind`) discriminates, and an identity's kind carries its standard, because `.cell`, `.bit` and did:ckb ids can all be 20 bytes. This is extensible to future asset types without structural changes.
 - **Exact signed-magnitude storage**: a token delta is a party's net of the token in the
   transaction, a SUM of cell amounts. A cell's own amount is a `u128`; a sum of them is wider,
   and a valid transaction reaches it (in owner mode the token scripts check no amount, so one

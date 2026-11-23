@@ -110,8 +110,10 @@ feed and a transaction's own activity.
   transfer the amount that changed hands, for a mint what holders gained, for a burn what they
   gave. Every token amount that is a SUM (a party's `delta`, an item's `amount`, a transfer's
   `amount`, a holder's `balance`, `totalSupply`, a history point's `supply`) is an exact decimal
-  string of unbounded width: one cell's amount fits `u128`, a sum of cells need not (a token's
-  owner can mint two cells of `u128::MAX` to one lock), and a client parses it as a big integer.
+  string that can be wider than a `u128`'s 39 digits: one cell's amount fits `u128`, a sum of
+  cells need not (a token's owner can mint two cells of `u128::MAX` to one lock). The type that
+  holds a sum is 256 bits, at most 78 digits, and a sum a chain can reach is far below that
+  (under 2^192, 58 digits); a client parses it as a big integer.
   A page reads a row's facts of its items here (its headline, a fold's tokens, an asset
   feed's amount moved), never from the parties a row draws.
 - `participants` (a `GlobalActivityResponse`; an address's row has none) — the parties DRAWN, in
