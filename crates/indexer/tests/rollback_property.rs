@@ -826,6 +826,436 @@ async fn the_block_that_moves_an_item_rolls_its_hourly_transfer_back_byte_equal(
 }
 
 // ---------------------------------------------------------------------------
+// A cell under the did:ckb type script whose type args are no id is an
+// ordinary cell (lane "rvom harvest, re-sync set", round A, P2d)
+// ---------------------------------------------------------------------------
+
+/// The did:ckb type script (mainnet, by `type`) with these type args.
+fn did_type_of(args: &[u8]) -> Script {
+    Script {
+        code_hash: DID_CKB_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// The two did:ckb items of [`did_args_chain`]: ids of the two widths the
+/// chain holds (32 and 20 bytes).
+const DID_ID_32: [u8; 32] = [0x16; 32];
+const DID_ID_20: [u8; 20] = [0x17; 20];
+
+/// The cells of [`did_args_chain`] under the did:ckb type script whose type
+/// args are no id this index holds (an id is 20 to 32 bytes): the owner's
+/// lock byte, the transaction that creates the cell, its output index, and
+/// its type args. The first is what the saved contract admits (33 bytes: it
+/// reads `args[0..20]` and asks nothing of the rest); the other two it
+/// refuses by that reading (shorter than 20 bytes), and the rule holds them
+/// the same way.
+fn did_cells_without_an_id() -> [(u8, u16, u32, Vec<u8>); 3] {
+    [
+        (0x03, 0x0103, 0, vec![0x18; 33]),
+        (0x04, 0x0104, 0, vec![0x19; 19]),
+        (0x05, 0x0104, 1, vec![]),
+    ]
+}
+
+/// A chain of did:ckb cells by the width of their type args.
+/// 1: four transactions create a did:ckb item of a 32-byte id, one of a
+///    20-byte id, a cell whose type args are 33 bytes, and two cells whose
+///    type args are 19 bytes and empty.
+/// 2: the 32-byte item moves to another lock.
+/// 3: three transactions spend the 33-byte cell, the two short ones, and the
+///    20-byte item (a burn).
+fn did_args_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let [(wide_owner, _, _, wide), (short_owner, _, _, short), (empty_owner, _, _, empty)] =
+        did_cells_without_an_id();
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0101,
+                vec![funding(0)],
+                vec![
+                    typed(500, 0x01, did_type_of(&DID_ID_32), b"did"),
+                    plain(FUND - 501, 0x20),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0102,
+                vec![funding(1)],
+                vec![
+                    typed(500, 0x02, did_type_of(&DID_ID_20), b"did"),
+                    plain(FUND - 501, 0x21),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0103,
+                vec![funding(2)],
+                vec![
+                    typed(500, wide_owner, did_type_of(&wide), b"did"),
+                    plain(FUND - 501, 0x22),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0104,
+                vec![funding(3)],
+                vec![
+                    typed(500, short_owner, did_type_of(&short), b"did"),
+                    typed(500, empty_owner, did_type_of(&empty), b"did"),
+                    plain(FUND - 1_001, 0x23),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![typed(499, 0x06, did_type_of(&DID_ID_32), b"did")],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![
+            tx(
+                0x0301,
+                vec![input(tx_hash(0x0103), 0)],
+                vec![plain(499, wide_owner)],
+                vec![],
+            ),
+            tx(
+                0x0302,
+                vec![input(tx_hash(0x0104), 0), input(tx_hash(0x0104), 1)],
+                vec![plain(999, short_owner)],
+                vec![],
+            ),
+            tx(
+                0x0303,
+                vec![input(tx_hash(0x0102), 0)],
+                vec![plain(499, 0x02)],
+                vec![],
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+/// The rows the bulk sync and the live path write alike, byte for byte: every
+/// domain column family, whole, but
+/// - `reorg_undo_log_by_block`, the block journal (the bulk sync writes none);
+/// - `sync_meta` (each path's own cursors and status);
+/// - the activity address rows of `stats_chain` (the bulk sync writes them
+///   for the buckets open at its tip only, the live path keeps every
+///   bucket's until the coverage floor leaves it).
+fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
+    use ckbadger_store::keys::stats_prefix;
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, key), _)| {
+            *cf != ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK
+                && *cf != ckbadger_store::CF_SYNC_META
+                && !(*cf == ckbadger_store::CF_STATS_CHAIN
+                    && matches!(
+                        key.first().copied(),
+                        Some(
+                            stats_prefix::ACTIVITY_DAILY_ADDR_ROW
+                                | stats_prefix::ACTIVITY_HOURLY_ADDR_ROW
+                        )
+                    ))
+        })
+        .collect()
+}
+
+/// [`did_args_chain`] to `tip`, as the bulk sync builds it and as the live
+/// path writes it a block per batch and in one batch; each path's stop, if it
+/// stops.
+async fn did_args_chain_on_three_ways(
+    chain: &[BlockResponseWithCycles],
+    tip: usize,
+) -> Result<(FixtureStores, Stores, Stores), String> {
+    let mut stops = Vec::new();
+    let bulk = open_fixture_stores();
+    if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_for_test(
+        &bulk.domain,
+        &bulk._append,
+        &chain[..=tip],
+    ) {
+        stops.push(format!("the bulk sync stopped: {error:#}"));
+    }
+    let per_block = open_stores();
+    for (number, block) in chain[..=tip].iter().enumerate() {
+        if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
+            stops.push(format!(
+                "the live path (a block per batch) stopped at block {number}: {error:#}"
+            ));
+            break;
+        }
+    }
+    let one_batch = open_stores();
+    if let Err(error) = write_live_batch(&one_batch.indexer, chain[..=tip].to_vec()).await {
+        stops.push(format!(
+            "the live path (the chain in one batch) stopped: {error:#}"
+        ));
+    }
+    if stops.is_empty() {
+        Ok((bulk, per_block, one_batch))
+    } else {
+        Err(stops.join("\n"))
+    }
+}
+
+/// P2d: a cell under the did:ckb type script whose type args are no id this
+/// index holds (20 to 32 bytes) is no did:ckb item. It is an ordinary cell
+/// on both sync paths, where it is created and where it is spent: neither
+/// path stops, both write the same store, and that store holds no identity
+/// row, no outpoint index row and no statistics row for it, while the two
+/// items beside it (a 32-byte id, a 20-byte id) are indexed as before; the
+/// activity rows class it as a cell under a type script the indexer does not
+/// recognise (a type call, no identity item).
+///
+/// Both paths stopped at such a cell ("did:ckb item id width is not
+/// indexable"); by the reading of the saved contract, anyone can create one
+/// with 33 bytes of type args.
+#[tokio::test]
+async fn a_did_ckb_typed_cell_whose_type_args_are_no_id_is_an_ordinary_cell_on_both_sync_paths() {
+    use ckbadger_store::types::{
+        IdentityStandard, ItemKind, TypeCode, DID_CKB_SENTINEL_COLLECTION, TAG_IDENTITY,
+        TAG_TYPE_CALL,
+    };
+    let chain = did_args_chain();
+    let tip = 3usize;
+    let (bulk, per_block, one_batch) = did_args_chain_on_three_ways(&chain, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+
+    // The same store, whole, and the same cell payloads.
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &rows_both_paths_write(&live.domain),
+            &rows_both_paths_write(&bulk.domain),
+            &format!("live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        assert_eq!(
+            cell_payloads(&live._append),
+            cell_payloads(&bulk._append),
+            "CF_CELLS, live ({shape}) vs the bulk sync"
+        );
+    }
+
+    let did_code = TypeCode {
+        code_hash: hex::decode(DID_CKB_CODE_HASH.trim_start_matches("0x"))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        hash_type: 1,
+    };
+    let hash_of =
+        |script: &Script| ckbadger_indexer::parser::ScriptParser::compute_script_hash(script);
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block per batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        let dump = dump_domain(store);
+        let keys_of = |cf: &'static str| -> Vec<Vec<u8>> {
+            dump.keys()
+                .filter(|(name, _)| *name == cf)
+                .map(|(_, key)| key.clone())
+                .collect()
+        };
+
+        // The identity rows: the two items, no other.
+        let mut expected_ids = vec![DID_ID_32.to_vec(), DID_ID_20.to_vec()];
+        expected_ids.sort();
+        assert_eq!(
+            keys_of(ckbadger_store::CF_IDENTITY_DATA),
+            expected_ids,
+            "{path}: identity_data holds the two items and nothing else"
+        );
+        assert_eq!(
+            keys_of(ckbadger_store::store::CF_IDENTITY_BY_COLLECTION).len(),
+            2,
+            "{path}: identity_by_collection holds the two items"
+        );
+        let agg = store
+            .get_identity_collection_aggregate(&DID_CKB_SENTINEL_COLLECTION)
+            .unwrap()
+            .expect("the did:ckb collection");
+        assert_eq!(
+            (agg.total_count, agg.live_count, agg.holders_count),
+            (2, 1, 1),
+            "{path}: the did:ckb collection counts the two items (one burnt)"
+        );
+
+        for (owner, creating_tx, index, args) in did_cells_without_an_id() {
+            let what = format!("{path}: the cell with {} bytes of type args", args.len());
+            let outpoint = keys::encode_outpoint(&tx_hash(creating_tx), index as i16);
+            // No outpoint index row, forward or reverse.
+            for cf in [
+                ckbadger_store::CF_OBJECT_OUTPOINTS,
+                ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+            ] {
+                assert!(
+                    !keys_of(cf).iter().any(|key| key.ends_with(&outpoint)),
+                    "{what}: no {cf} row"
+                );
+            }
+            // No statistics row: no owner of the collection, no type index.
+            assert_eq!(
+                store
+                    .get_identity_owner_count(&DID_CKB_SENTINEL_COLLECTION, &hash_of(&lock(owner)))
+                    .unwrap(),
+                0,
+                "{what}: its lock owns nothing of the did:ckb collection"
+            );
+            assert_eq!(
+                dump.get(&(
+                    ckbadger_store::CF_STATS_MNFT,
+                    keys::encode_object_type_index_key(&hash_of(&did_type_of(&args))).to_vec()
+                )),
+                None,
+                "{what}: no type index row"
+            );
+
+            // The activity rows of its creation and of its spend: the did:ckb
+            // code is a type call with the cell's args, not a recognised
+            // type, and no party holds an identity item.
+            let spending_tx = if creating_tx == 0x0103 {
+                0x0301
+            } else {
+                0x0302
+            };
+            for (event, tx) in [("creation", creating_tx), ("spend", spending_tx)] {
+                let hash = tx_hash(tx);
+                let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+                let actions = store
+                    .get_tx_actions(block, tx_index, &hash)
+                    .unwrap()
+                    .expect("the activity row");
+                assert!(
+                    !actions.recognized_type_codes.contains(&did_code),
+                    "{what}, its {event}: did:ckb is no recognised type of the transaction: \
+                     {actions:?}"
+                );
+                assert!(
+                    actions
+                        .type_calls
+                        .iter()
+                        .any(|call| call.type_code_hash == did_code.code_hash
+                            && call.type_hash_type == 1
+                            && call.type_args == args),
+                    "{what}, its {event}: the type script is a type call: {actions:?}"
+                );
+                for party in &actions.participants {
+                    assert!(
+                        party.item_deltas.is_empty() && party.tags & TAG_IDENTITY == 0,
+                        "{what}, its {event}: no party holds an item: {actions:?}"
+                    );
+                }
+                assert!(
+                    actions
+                        .participants
+                        .iter()
+                        .any(|party| party.tags & TAG_TYPE_CALL != 0),
+                    "{what}, its {event}: a party called a type script: {actions:?}"
+                );
+            }
+        }
+        // The valid items, as before: their outpoint rows, type index rows,
+        // and an identity item on their creation's activity row.
+        for (creating_tx, id) in [
+            (0x0101u16, DID_ID_32.to_vec()),
+            (0x0102, DID_ID_20.to_vec()),
+        ] {
+            let what = format!("{path}: the item of a {}-byte id", id.len());
+            let outpoint = keys::encode_outpoint(&tx_hash(creating_tx), 0);
+            assert!(
+                keys_of(ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID)
+                    .iter()
+                    .any(|key| key.ends_with(&outpoint)),
+                "{what}: its outpoint is indexed by its id"
+            );
+            assert!(
+                dump.contains_key(&(
+                    ckbadger_store::CF_STATS_MNFT,
+                    keys::encode_object_type_index_key(&hash_of(&did_type_of(&id))).to_vec()
+                )),
+                "{what}: its type index row"
+            );
+            let hash = tx_hash(creating_tx);
+            let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+            let actions = store
+                .get_tx_actions(block, tx_index, &hash)
+                .unwrap()
+                .expect("the activity row");
+            assert!(
+                actions.recognized_type_codes.contains(&did_code)
+                    && actions.participants.iter().any(|party| party
+                        .item_deltas
+                        .iter()
+                        .any(|delta| delta.item_id == id
+                            && delta.kind == ItemKind::Identity(IdentityStandard::DidCkb))),
+                "{what}: its creation holds the did:ckb item: {actions:?}"
+            );
+        }
+    }
+
+    // The did:ckb collection's capacity of the day, while the three cells
+    // are live (the store's tip at block 1): the two items' 1,000 CKB, on
+    // both paths. The three cells' 1,500 CKB are not the collection's.
+    let (bulk, per_block, _) = did_args_chain_on_three_ways(&chain, 1)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        let prefix = keys::encode_object_daily_prefix(&DID_CKB_SENTINEL_COLLECTION);
+        let days: Vec<i128> = dump_domain(store)
+            .iter()
+            .filter(|((cf, key), _)| {
+                *cf == ckbadger_store::CF_STATS_MNFT && key.starts_with(&prefix)
+            })
+            .map(|(_, value)| i128::from_le_bytes(value[..16].try_into().unwrap()))
+            .collect();
+        assert_eq!(
+            days,
+            vec![1_000 * 100_000_000],
+            "{path}: the did:ckb collection's capacity at block 1 is the two items'"
+        );
+    }
+}
+
+/// P2d, the rollback: the block that creates the cells whose type args are
+/// no id, and the block that spends them, roll back byte for byte: rolled
+/// back, the domain store equals one that synced only to the fork; replayed,
+/// it is the store before the rollback. A block per batch, and the forks
+/// inside one batch of the whole chain.
+#[tokio::test]
+async fn the_blocks_that_create_and_spend_a_did_ckb_typed_cell_without_an_id_roll_back_byte_equal()
+{
+    let chain = did_args_chain();
+    // 3 -> 2: the spends alone; 3 -> 0: the spends and the creations;
+    // 1 -> 0: the creations alone.
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), 3, &[2, 0]).await;
+    assert_rollback_property(&chain, &single_block_plan(chain.len()), 1, 0).await;
+    assert_rollback_properties(&chain, &chunked_plan(chain.len(), chain.len()), 3, &[2, 0]).await;
+}
+
+// ---------------------------------------------------------------------------
 // The journal oracle (store refactor lane B, B-2 … B-4)
 // ---------------------------------------------------------------------------
 

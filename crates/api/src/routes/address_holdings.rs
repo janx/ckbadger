@@ -540,6 +540,15 @@ fn classify(
             | ProtocolScript::DotbitAccount
             | ProtocolScript::DotCellAccount),
         ) => {
+            // A cell under the did:ckb type script whose type args are no id
+            // is no did:ckb item (the indexer's one decision,
+            // `DidCkbParser::is_item_id`): the index holds no identity and
+            // no outpoint row of it. A cell under a script, like any other.
+            if p == ProtocolScript::DidCkb
+                && !ckbadger_indexer::parser::did_ckb::DidCkbParser::is_item_id(args)
+            {
+                return Ok(result);
+            }
             let id = if p == ProtocolScript::DotbitAccount {
                 store.get_dotbit_account_id_by_outpoint(hash, index)?
             } else {

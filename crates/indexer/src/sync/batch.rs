@@ -2816,8 +2816,21 @@ impl Indexer {
                                         );
                                     }
                                 } else if let Some((tch, tht)) = consumed_type_code_hash.as_ref() {
+                                    // A consumed did:ckb ITEM must have its
+                                    // outpoint row. A cell under the did:ckb
+                                    // type script whose type args are no id
+                                    // never was an item (the one decision,
+                                    // `DidCkbParser::is_item_id`, read from
+                                    // the type script the spend sees): it
+                                    // has no row and is spent as any ordinary
+                                    // cell (P2d).
+                                    let consumed_did_ckb_item = input_cell_info
+                                        .get(&key)
+                                        .or_else(|| batch_cell_infos.get(&key))
+                                        .and_then(|info| info.type_args.as_deref())
+                                        .is_some_and(|args| DidCkbParser::is_item(tch, *tht, args));
                                     if SporeParser::is_spore_nft_type_script(tch, *tht)
-                                        || DidCkbParser::is_type_script(tch, *tht)
+                                        || consumed_did_ckb_item
                                         || BitCellParser::is_type_script(tch, *tht)
                                     {
                                         bail!(
@@ -3055,6 +3068,17 @@ impl Indexer {
                             checked_usize_to_i32(tx_idx, "tx_idx")?,
                             ts_ms,
                             true,
+                        );
+                    }
+                    // A cell under the did:ckb type script whose type args
+                    // are no id is no item (`parse_did_cells…` above leaves
+                    // it out): an ordinary cell, named once in the log.
+                    for (output_index, type_args_len) in DidCkbParser::outputs_without_an_id(tx) {
+                        DidCkbParser::log_cell_without_an_id(
+                            "live sync",
+                            &tx_data.hash,
+                            output_index,
+                            type_args_len,
                         );
                     }
                     for bit_cell_output in BitCellParser::parse_cells(tx)? {

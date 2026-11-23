@@ -211,6 +211,16 @@ use rocksdb::DB;
 ///     the blocks its live path wrote: each such collection's 24-hour
 ///     transfer count fell to zero within a day of the hand-over. The key
 ///     and the value are the same.
+///   - P2d: a cell under the did:ckb type script whose type args are no id
+///     this index holds (an id is 20 to 32 bytes) is no did:ckb item: an
+///     ordinary cell on both sync paths, where it is created and where it
+///     is spent, with no identity row, no outpoint index row and no
+///     collection statistics, its type script a type call on its activity
+///     rows (the indexer's `DidCkbParser::is_item_id`, one decision for
+///     every reader). The contract admits such a cell (its Type ID check
+///     reads `args[0..20]` only). An older build stops at it on both sync
+///     paths ("did:ckb item id width is not indexable"), so no older store
+///     holds one: no row of a store that exists changes with this item.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash

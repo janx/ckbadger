@@ -527,7 +527,10 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     on every other cell.
   - `display: TransactionCellDisplay | null` — the token / object / identity / file display the
     transaction detail serves for this cell (`transaction_cells::from_parts`), `null` when its
-    type script has none.
+    type script has none, and for a cell under the did:ckb type script whose type args are no
+    id (an id is 20 to 32 bytes): such a cell is no did:ckb item, on this endpoint, on the
+    transaction detail and among an address's cells (where its `class` is `script`); its
+    `typeCellType` / `cellType` stays `did-ckb`, the script it is under.
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,

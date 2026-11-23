@@ -454,6 +454,20 @@ did:ckb / .bit Cell, `0x04` for .bit AccountCell). Their value is one `AssetActi
 burn 2, recycle 3, renew 4, update 5. Bulk and live use the same prior-owner/expiry classifier;
 transaction-wide .bit actions cannot turn a recreated neighbour into a mint or transfer.
 
+A did:ckb item is a cell under the did:ckb type script whose type args are an id this index holds:
+20 to 32 bytes, the args verbatim (`DidCkbParser::is_item_id`, the ONE decision the bulk sync's
+and the live path's classification, the collection statistics, the activity builder and the API's
+cell display all read). A cell under that type script with any other type args is NO item: an
+ordinary cell on both sync paths, where it is created and where it is spent (both see the type
+script, so no marker row tells a spend), with no `identity_data` row, no outpoint row
+(`object_outpoints`, `object_outpoint_by_id`), no type-index or daily row of the did:ckb
+collection, no did:ckb bit in its transactions' `semantic_tags`, and on its `activities` rows a
+type call with its args (not a recognised type code, no identity item); each sync path names it
+once in its log where it is created. The chain admits such a cell: the contract's Type ID check reads
+`args[0..20]` and asks nothing of what follows (args shorter than 20 bytes it refuses; the rule
+holds them the same way). The writers keep a guard for an id outside the rule
+(`ensure_did_ckb_item_id`), which no chain data reaches.
+
 Domain `ScriptVersionInfo.registered_references` preserves all `(reference_hash, hash_type)`
 forms explicitly imported for a binary, including multiple Type ID references. Chain observations
 never add registrations or replace the imported preferred canonical reference. The first metadata
@@ -633,8 +647,11 @@ namespace includes:
   transaction, as the bulk sync does (stated under `stats_spore` and `stats_mnft` below); a
   layout-11 build's live path counted none, so a layout-11 store holds the hourly transfer rows
   of the blocks its bulk sync built and none of the blocks its live path wrote (each such
-  collection's 24-hour count fell to zero within a day of the hand-over). A store stamped 2, 3,
-  4, 5, 6, 7, 8, 9, 10 or 11 is refused.
+  collection's 24-hour count fell to zero within a day of the hand-over). The same set makes a
+  cell under the did:ckb type script whose type args are no id an ordinary cell (P2d, stated
+  under "Protocol history" above): an older build stops at such a cell on both sync paths, so no
+  older store holds one and no row of a store changes with it. A store stamped 2, 3, 4, 5, 6, 7,
+  8, 9, 10 or 11 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

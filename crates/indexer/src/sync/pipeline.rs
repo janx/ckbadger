@@ -319,9 +319,17 @@ pub(crate) fn add_token_daily_tx(
 /// the store, and the API's tx-pool mirror, which has only the raw scripts of
 /// an uncommitted transaction — routes through here, so `semantic_tags` on a
 /// pool row and on the same transaction once committed cannot disagree.
+///
+/// The pair decides, but for one pair whose cells the type args tell apart:
+/// a cell under the did:ckb type script is `DidCkb` only when it is a did:ckb
+/// item (`DidCkbParser::is_item_id`, the one decision: type args of 20 to 32
+/// bytes) and `Plain`, an ordinary cell, with any other args, as the bulk
+/// sync's `binary_facts::cell_semantic_tag` tags it (lane "rvom harvest",
+/// P2d). A type script's args come with its pair from every caller.
 pub fn classify_type_script_semantic_tag(
     type_code_hash: Option<&[u8]>,
     type_hash_type: Option<i16>,
+    type_args: Option<&[u8]>,
 ) -> CellSemanticTag {
     // A type script is a pair: a cell with no type script carries no type. A
     // code hash without its hash type reaches here from no caller (resync fix
@@ -362,7 +370,11 @@ pub fn classify_type_script_semantic_tag(
     }
 
     if DidCkbParser::is_type_script(type_code_hash, type_hash_type) {
-        return CellSemanticTag::DidCkb;
+        return if type_args.is_some_and(DidCkbParser::is_item_id) {
+            CellSemanticTag::DidCkb
+        } else {
+            CellSemanticTag::Plain
+        };
     }
 
     if DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {
@@ -377,7 +389,11 @@ pub fn classify_type_script_semantic_tag(
 }
 
 pub(crate) fn classify_bulk_cell_semantic_tag(cell: &ParsedCell) -> CellSemanticTag {
-    classify_type_script_semantic_tag(cell.type_code_hash.as_deref(), cell.type_hash_type)
+    classify_type_script_semantic_tag(
+        cell.type_code_hash.as_deref(),
+        cell.type_hash_type,
+        cell.type_args.as_deref(),
+    )
 }
 
 /// Classify a resolved input cell (from the store) into a semantic tag.
@@ -385,6 +401,7 @@ pub(crate) fn classify_live_cell_semantic_tag(cell: &LiveCellInfo) -> CellSemant
     classify_type_script_semantic_tag(
         cell.type_code_hash.as_ref().map(|hash| hash.as_slice()),
         cell.type_hash_type,
+        cell.type_args.as_deref(),
     )
 }
 
@@ -4122,7 +4139,7 @@ mod tests {
                 "live classifier disagrees for {label}"
             );
             assert_eq!(
-                classify_type_script_semantic_tag(type_code_hash.as_deref(), hash_type),
+                classify_type_script_semantic_tag(type_code_hash.as_deref(), hash_type, None),
                 expected,
                 "shared classifier disagrees for {label}"
             );

@@ -737,11 +737,13 @@ impl BatchWriter {
         Ok(())
     }
 
-    /// Insert a did:ckb identity cell (live sync path).
+    /// Insert a did:ckb item (live sync path).
     ///
     /// did:ckb entries are written to the identity store, not the spore/object
-    /// store. The item id is the type-script args verbatim and is NOT
-    /// fixed-width on chain (live testnet holds both 32-byte and 20-byte ids).
+    /// store. The item id is the type-script args verbatim, of 20 to 32 bytes
+    /// (`DidCkbParser::is_item_id`; live testnet holds both 32-byte and
+    /// 20-byte ids). A cell under the did:ckb type script with other type
+    /// args is no item and never comes here (`parse_did_cell`).
     pub(crate) fn insert_did_ckb_cell(
         &self,
         did: &ParsedDidCkbCell,
@@ -751,10 +753,10 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        // Ids are stored verbatim at their natural width; only widths outside
-        // the indexable range are rejected. Checked before any write so a
-        // rejected cell leaves no partial state. Same guard in bulk.
-        super::ensure_outpoint_indexable_item_id(&did.did_id, "did:ckb", tx_hash, output_index)?;
+        // The id is an item's by the one rule; no chain data fails this
+        // (see the guard). Checked before any write so a refused call leaves
+        // no partial state. Same guard in bulk.
+        super::ensure_did_ckb_item_id(&did.did_id, tx_hash, output_index)?;
 
         let existing = state.get_identity(self.store.as_ref(), &did.did_id)?;
         let consumed = state
@@ -3214,9 +3216,13 @@ mod tests {
         );
     }
 
-    /// The width guard now rejects only what genuinely cannot be indexed: an
-    /// id outside 1..=32 bytes (empty would collapse identities onto one key;
-    /// longer than 32 could never be queried through the API's item-id cap).
+    /// The writer's guard: a did:ckb item handed to it with an id the item
+    /// rule refuses (`DidCkbParser::is_item_id`: outside 20..=32 bytes) fails
+    /// fast before any write. No chain data reaches it since lane "rvom
+    /// harvest", P2d (a cell with such type args is an ordinary cell before
+    /// any writer: `tests/rollback_property.rs`,
+    /// `a_did_ckb_typed_cell_whose_type_args_are_no_id_is_an_ordinary_cell_on_both_sync_paths`);
+    /// this test hands the writer the id by hand.
     #[test]
     fn test_did_ckb_item_id_outside_indexable_width_fails_fast_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -3224,7 +3230,7 @@ mod tests {
         let writer = BatchWriter::new(store.clone(), store.clone());
         let tx_hash = vec![0x7A; 32];
 
-        for bad_id in [Vec::new(), vec![0x01; 33]] {
+        for bad_id in [Vec::new(), vec![0x01; 19], vec![0x01; 33]] {
             let mut batch = StoreBatch::new(writer.store());
             let mut state = writer.new_spore_batch_state(
                 SharedEntityStatsOverlay::standalone(writer.store()).unwrap(),

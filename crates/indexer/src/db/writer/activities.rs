@@ -47,19 +47,34 @@ impl CodeHashes {
         Self
     }
 
-    /// The asset a type script's pair carries. Only the asset-bearing
-    /// protocols receive an AssetKind. `.bit Cell`, AccountCell, Spore, and the
-    /// Web5 did:ckb contract are distinct protocol identities and must not
-    /// share lifecycle calculations; every other registry protocol (mNFT
-    /// issuer/class, all locks, the fiber/stablepp/utxoswap scripts, the
-    /// `.cell` Account Lock, Sale Lock and Price cell) carries none. UDTs use
-    /// UdtParser's shared classifier so activity, live sync and bulk sync
-    /// cannot disagree about xUDT-compatible deployments.
-    fn classify(&self, code_hash: &[u8], hash_type: i16) -> Option<AssetKind> {
+    /// The asset a cell under this type script carries: its pair's, and for
+    /// the one pair whose cells the type args tell apart, by `type_args` too.
+    /// Only the asset-bearing protocols receive an AssetKind. `.bit Cell`,
+    /// AccountCell, Spore, and the Web5 did:ckb contract are distinct
+    /// protocol identities and must not share lifecycle calculations; every
+    /// other registry protocol (mNFT issuer/class, all locks, the
+    /// fiber/stablepp/utxoswap scripts, the `.cell` Account Lock, Sale Lock
+    /// and Price cell) carries none. UDTs use UdtParser's shared classifier
+    /// so activity, live sync and bulk sync cannot disagree about
+    /// xUDT-compatible deployments.
+    ///
+    /// A cell under the did:ckb type script carries a did:ckb identity only
+    /// when it is an item (`DidCkbParser::is_item_id`, the one decision the
+    /// sync paths classify by: type args of 20 to 32 bytes). With other args
+    /// it carries none: an ordinary cell, whose type script is a type call
+    /// like any the builder does not recognise (lane "rvom harvest", P2d).
+    fn classify(
+        &self,
+        code_hash: &[u8],
+        hash_type: i16,
+        type_args: Option<&[u8]>,
+    ) -> Option<AssetKind> {
         use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
         let kind = match PROTOCOL_REGISTRY.protocol(code_hash, hash_type) {
             Some(ProtocolScript::Dao) => Some(AssetKind::Dao),
-            Some(ProtocolScript::DidCkb) => Some(AssetKind::DidCkb),
+            Some(ProtocolScript::DidCkb) => type_args
+                .is_some_and(crate::parser::DidCkbParser::is_item_id)
+                .then_some(AssetKind::DidCkb),
             Some(ProtocolScript::SporeNft) => Some(AssetKind::Spore),
             Some(ProtocolScript::Cluster) => Some(AssetKind::Cluster),
             Some(ProtocolScript::MnftToken) => Some(AssetKind::MnftToken),
@@ -364,13 +379,16 @@ pub(crate) mod test_detectors {
     }
 }
 
-/// Whether the activity builder recognises the pair (`code_hash`, `hash_type`) as an asset's or a
-/// protocol's type script, through the one registry (`PROTOCOL_REGISTRY`, the same lookup a
-/// protocol's pair is read by, and `UdtParser`'s pairs): `TxActions::recognized_type_codes` holds
-/// exactly the pairs it recognises that ran (C7). The verify check of that list reads the one
-/// classification here.
-pub(crate) fn is_recognized_type(code_hash: &[u8], hash_type: i16) -> bool {
-    code_hashes().classify(code_hash, hash_type).is_some()
+/// Whether the activity builder recognises the type script (`code_hash`, `hash_type`, `type_args`)
+/// of a cell as an asset's or a protocol's, through the one registry (`PROTOCOL_REGISTRY`, the same
+/// lookup a protocol's pair is read by, and `UdtParser`'s pairs): `TxActions::recognized_type_codes`
+/// holds exactly the pairs it recognises that ran (C7). The pair decides, but for a cell under the
+/// did:ckb type script, recognised only when its type args are an item id (`CodeHashes::classify`).
+/// The verify check of that list reads the one classification here.
+pub(crate) fn is_recognized_type(code_hash: &[u8], hash_type: i16, type_args: &[u8]) -> bool {
+    code_hashes()
+        .classify(code_hash, hash_type, Some(type_args))
+        .is_some()
 }
 
 /// Build `TxActions` for all transactions in a block (no protocol detectors).
@@ -1464,7 +1482,7 @@ fn classify_input<'a>(
             hex::encode(type_code_hash)
         )
     })?;
-    let kind = hashes.classify(type_code_hash, type_hash_type);
+    let kind = hashes.classify(type_code_hash, type_hash_type, type_args);
     if kind.is_some() {
         record_recognized_type(accum, type_code_hash, type_hash_type);
     }
@@ -1576,7 +1594,7 @@ fn classify_output<'a>(
             hex::encode(type_code_hash)
         )
     })?;
-    let kind = hashes.classify(type_code_hash, type_hash_type);
+    let kind = hashes.classify(type_code_hash, type_hash_type, type_args);
     if kind.is_some() {
         record_recognized_type(accum, type_code_hash, type_hash_type);
     }
@@ -3263,6 +3281,38 @@ mod tests {
         assert_eq!(actions.type_calls[0].type_args, vec![0xEE; 20]);
     }
 
+    /// Lane "rvom harvest", P2d: a cell under the did:ckb type script carries
+    /// a did:ckb identity exactly when its type args are an item id (20 to
+    /// 32 bytes); with other args, or none given, it carries nothing and its
+    /// type script is not a recognised type. Every other pair is classified
+    /// whatever the args.
+    #[test]
+    fn test_a_did_ckb_typed_cell_is_an_identity_exactly_when_its_type_args_are_an_id() {
+        use crate::rpc::parse_hex_to_bytes;
+        let hashes = CodeHashes::new();
+        let did =
+            parse_hex_to_bytes(crate::parser::test_helpers::real_did_ckb::TYPE_CODE_HASH_MAINNET);
+        for (len, is_item) in [
+            (0usize, false),
+            (19, false),
+            (20, true),
+            (32, true),
+            (33, false),
+        ] {
+            let args = vec![0x5a; len];
+            assert_eq!(
+                hashes.classify(&did, 1, Some(&args)),
+                is_item.then_some(AssetKind::DidCkb),
+                "{len} bytes of type args"
+            );
+            assert_eq!(is_recognized_type(&did, 1, &args), is_item, "{len} bytes");
+            // the DAO by its pair, whatever the args
+            let dao = parse_hex_to_bytes(crate::parser::dao::DAO_CODE_HASH);
+            assert_eq!(hashes.classify(&dao, 1, Some(&args)), Some(AssetKind::Dao));
+        }
+        assert_eq!(hashes.classify(&did, 1, None), None, "no args given");
+    }
+
     #[test]
     fn test_xudt_compatible_code_hash_classified_as_udt() {
         use crate::rpc::parse_hex_to_bytes;
@@ -3273,7 +3323,7 @@ mod tests {
             "0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b",
         );
         assert_eq!(
-            hashes.classify(&stablepp, 1),
+            hashes.classify(&stablepp, 1, None),
             Some(AssetKind::Udt),
             "Stable++ Asset should be classified as Udt"
         );
@@ -3283,13 +3333,13 @@ mod tests {
             "0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3",
         );
         assert_eq!(
-            hashes.classify(&ccbtc, 1),
+            hashes.classify(&ccbtc, 1, None),
             Some(AssetKind::Udt),
             "ccBTC Asset should be classified as Udt"
         );
 
         // Random unknown code_hash should still be None
-        assert_eq!(hashes.classify(&[0x99; 32], 1), None);
+        assert_eq!(hashes.classify(&[0x99; 32], 1, None), None);
     }
 
     // --- A consumed UDT cell's amount: recorded, none to hold, or lost ------
@@ -3918,7 +3968,7 @@ mod tests {
             for hash_type in HASH_TYPES {
                 let by_rule = UdtParser::is_udt_code_hash_bytes(code_hash, hash_type);
                 assert_eq!(
-                    hashes.classify(code_hash, hash_type) == Some(AssetKind::Udt),
+                    hashes.classify(code_hash, hash_type, None) == Some(AssetKind::Udt),
                     by_rule.is_some(),
                     "0x{} by hash type {hash_type}",
                     hex::encode(code_hash)
@@ -3980,7 +4030,7 @@ mod tests {
             // each by its registered pair (resync/protocol-pairs)
             let code_hash = parse_hex_to_bytes(hex);
             assert_eq!(
-                hashes.classify(&code_hash, registered_hash_type(&code_hash)),
+                hashes.classify(&code_hash, registered_hash_type(&code_hash), None),
                 Some(*kind),
                 "old-const code_hash {hex} must still classify as {kind:?}"
             );
@@ -3991,7 +4041,8 @@ mod tests {
         assert_eq!(
             hashes.classify(
                 &parse_hex_to_bytes(crate::parser::mnft::MNFT_ISSUER_CODE_HASH),
-                1
+                1,
+                None
             ),
             None,
             "mNFT issuer must not be classified as an asset"
@@ -3999,7 +4050,8 @@ mod tests {
         assert_eq!(
             hashes.classify(
                 &parse_hex_to_bytes(crate::parser::mnft::MNFT_CLASS_CODE_HASH),
-                1
+                1,
+                None
             ),
             None,
             "mNFT class must not be classified as an asset"
@@ -4016,7 +4068,7 @@ mod tests {
             "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4",
         );
         assert_eq!(
-            hashes.classify(&testnet_sudt, 1),
+            hashes.classify(&testnet_sudt, 1, None),
             Some(AssetKind::Udt),
             "testnet sUDT should classify as Udt via the registry"
         );
@@ -4038,7 +4090,7 @@ mod tests {
             "0xb1837b5ad01a88558731953062d1f5cb547adf89ece01e8934a9f0aeed2d959f",
         );
         assert_eq!(
-            hashes.classify(&testnet_mnft, 1),
+            hashes.classify(&testnet_mnft, 1, None),
             Some(AssetKind::MnftToken),
             "testnet mNFT token should classify as MnftToken via the registry"
         );

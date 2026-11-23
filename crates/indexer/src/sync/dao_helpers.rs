@@ -177,7 +177,10 @@ pub(crate) fn classify_object_collection_id(
     if BitCellParser::is_type_script(type_code_hash, type_hash_type) {
         return Some(BIT_CELL_SENTINEL_COLLECTION.to_vec());
     }
-    if DidCkbParser::is_type_script(type_code_hash, type_hash_type) {
+    // A did:ckb item only (`DidCkbParser::is_item_id`, the one decision): a
+    // cell under the did:ckb type script whose type args are no id is an
+    // ordinary cell and is in no collection's daily row (P2d).
+    if DidCkbParser::is_item(type_code_hash, type_hash_type, type_args) {
         return Some(DID_CKB_SENTINEL_COLLECTION.to_vec());
     }
     if DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {

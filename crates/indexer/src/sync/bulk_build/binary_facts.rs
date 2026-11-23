@@ -19,6 +19,7 @@ use ckb_types::prelude::*;
 
 use crate::parser::cell::ParsedCell;
 use crate::parser::dao::{DaoParser, DaoState};
+use crate::parser::did_ckb::DidCkbParser;
 use crate::parser::dotbit::DotbitWitnessBundle;
 use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use crate::parser::script::ScriptParser;
@@ -376,9 +377,13 @@ pub(crate) fn parse_block_to_facts(
             // The code hash and the hash type come from the one packed type
             // script above, both or neither (resync fix round, logic NOTE N1:
             // no default hash type stands in for a missing one).
-            let semantic_tag = match (type_code_hash_bytes.as_ref(), type_hash_type) {
-                (Some(code_hash), Some(hash_type)) => {
-                    code_hash_to_semantic_tag(code_hash, hash_type)
+            let semantic_tag = match (
+                type_code_hash_bytes.as_ref(),
+                type_hash_type,
+                type_args_bytes.as_deref(),
+            ) {
+                (Some(code_hash), Some(hash_type), Some(type_args)) => {
+                    cell_semantic_tag(code_hash, hash_type, type_args, (&tx_hash, output_index))
                 }
                 _ => CellSemanticTag::Plain,
             };
@@ -690,13 +695,37 @@ fn parse_binary_dotbit_witnesses(witnesses: &ckb_types::packed::BytesVec) -> Dot
 // Semantic tag classification (via the shared protocol registry)
 // ---------------------------------------------------------------------------
 
-/// Classify a cell's semantic tag from its type-script `code_hash` bytes and
-/// `hash_type`, keyed on the network-agnostic `PROTOCOL_REGISTRY`.
+/// The tag of a cell under the pair (`code_hash`, `hash_type`) whose type
+/// args are an item id of the widest width: the pair's tag, for the tests of
+/// the pair's classification. Production classifies a cell by
+/// [`cell_semantic_tag`], with the cell's own type args.
+#[cfg(test)]
+fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTag {
+    cell_semantic_tag(code_hash, hash_type, &[0u8; 32], (&[0u8; 32], 0))
+}
+
+/// Classify a cell's semantic tag from its type script: its `code_hash`
+/// bytes and `hash_type`, keyed on the network-agnostic `PROTOCOL_REGISTRY`,
+/// and, for the one pair whose cells the args tell apart, its `type_args`.
+/// `created_by` (transaction hash, output index) names the cell in the log.
 ///
 /// UDT classification delegates to `UdtParser`, the single source for standard
 /// and bundled xUDT-compatible deployments. Every other protocol classifies on
 /// `code_hash` through the registry.
-fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTag {
+///
+/// A cell under the did:ckb type script is tagged `DidCkb` only when it is a
+/// did:ckb item (`DidCkbParser::is_item_id`, the one decision: type args of
+/// 20 to 32 bytes); with other args it is `Plain`, an ordinary cell to every
+/// reducer, at its creation and (the tag is kept with the live cell) at its
+/// spend, with one line in the log (lane "rvom harvest", P2d: the bulk sync
+/// stopped at such a cell, which the contract admits). The args are read in
+/// that arm alone.
+fn cell_semantic_tag(
+    code_hash: &[u8],
+    hash_type: i16,
+    type_args: &[u8],
+    created_by: (&[u8; 32], usize),
+) -> CellSemanticTag {
     if let Some(standard) = UdtParser::is_udt_code_hash_bytes(code_hash, hash_type) {
         return CellSemanticTag::of_udt(standard);
     }
@@ -709,7 +738,19 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
         Some(ProtocolScript::Dao) => CellSemanticTag::Dao,
         Some(ProtocolScript::DotbitAccount) => CellSemanticTag::Dotbit,
         Some(ProtocolScript::BitCell) => CellSemanticTag::BitCell,
-        Some(ProtocolScript::DidCkb) => CellSemanticTag::DidCkb,
+        Some(ProtocolScript::DidCkb) => {
+            if DidCkbParser::is_item_id(type_args) {
+                CellSemanticTag::DidCkb
+            } else {
+                DidCkbParser::log_cell_without_an_id(
+                    "bulk sync",
+                    created_by.0,
+                    created_by.1,
+                    type_args.len(),
+                );
+                CellSemanticTag::Plain
+            }
+        }
         Some(
             ProtocolScript::MnftIssuer | ProtocolScript::MnftClass | ProtocolScript::MnftToken,
         ) => CellSemanticTag::Mnft,
@@ -2940,36 +2981,67 @@ mod tests {
         use crate::parser::registry::PROTOCOL_REGISTRY;
 
         let mut divergences = Vec::new();
+        // The type args by their width: the one pair whose cells the args
+        // tell apart (did:ckb, an id of 20 to 32 bytes) is classified by
+        // both with the cell's own args (lane "rvom harvest", P2d).
+        let mut did_ckb_tags = std::collections::BTreeMap::new();
         for ((code_hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs() {
             for hash_type in [0i16, 1, 2, 4] {
-                let cell = ParsedCell {
-                    capacity: 0,
-                    lock_code_hash: vec![0u8; 32],
-                    lock_hash_type: 1,
-                    lock_args: Vec::new(),
-                    lock_script_hash: vec![0u8; 32],
-                    type_code_hash: Some(code_hash.to_vec()),
-                    type_hash_type: Some(hash_type),
-                    type_args: Some(Vec::new()),
-                    type_script_hash: Some(vec![0u8; 32]),
-                    data_hash: [0u8; 32],
-                    data_size: 0,
-                    data: Vec::new(),
-                };
-                let live = crate::sync::pipeline::classify_bulk_cell_semantic_tag(&cell);
-                let bulk = code_hash_to_semantic_tag(code_hash, hash_type);
-                if live != bulk {
-                    divergences.push(format!(
-                        "code_hash=0x{} protocol={:?} hash_type={}: live={:?} bulk={:?}",
-                        hex::encode(code_hash),
-                        protocol,
+                for args_len in [0usize, 19, 20, 32, 33] {
+                    let cell = ParsedCell {
+                        capacity: 0,
+                        lock_code_hash: vec![0u8; 32],
+                        lock_hash_type: 1,
+                        lock_args: Vec::new(),
+                        lock_script_hash: vec![0u8; 32],
+                        type_code_hash: Some(code_hash.to_vec()),
+                        type_hash_type: Some(hash_type),
+                        type_args: Some(vec![0x5a; args_len]),
+                        type_script_hash: Some(vec![0u8; 32]),
+                        data_hash: [0u8; 32],
+                        data_size: 0,
+                        data: Vec::new(),
+                    };
+                    let live = crate::sync::pipeline::classify_bulk_cell_semantic_tag(&cell);
+                    let bulk = cell_semantic_tag(
+                        code_hash,
                         hash_type,
-                        live,
-                        bulk
-                    ));
+                        &vec![0x5a; args_len],
+                        (&[0; 32], 0),
+                    );
+                    if live != bulk {
+                        divergences.push(format!(
+                            "code_hash=0x{} protocol={:?} hash_type={} type args of {} bytes: \
+                             live={:?} bulk={:?}",
+                            hex::encode(code_hash),
+                            protocol,
+                            hash_type,
+                            args_len,
+                            live,
+                            bulk
+                        ));
+                    }
+                    if PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DidCkb) {
+                        did_ckb_tags
+                            .entry(args_len)
+                            .or_insert_with(std::collections::BTreeSet::new)
+                            .insert(format!("{bulk:?}"));
+                    }
                 }
             }
         }
+        let tags = |tag: &str| std::collections::BTreeSet::from([tag.to_string()]);
+        assert_eq!(
+            did_ckb_tags,
+            std::collections::BTreeMap::from([
+                (0, tags("Plain")),
+                (19, tags("Plain")),
+                (20, tags("DidCkb")),
+                (32, tags("DidCkb")),
+                (33, tags("Plain")),
+            ]),
+            "a cell under a did:ckb pair is tagged by the width of its type args"
+        );
         assert!(
             divergences.is_empty(),
             "bulk and live semantic-tag classifiers diverge:\n  {}",

@@ -888,8 +888,9 @@ impl ObjectOwner {
         consumed_for_action: Option<IdentityActionState>,
     ) -> Result<()> {
         let did_id = did.did_id.clone();
-        // Same guard as the live writer, checked before any state mutation so
-        // live and bulk cannot disagree about which cells are indexable.
+        // Same guard as the live writer, checked before any state mutation:
+        // the id is an item's by the one rule. No chain data fails it (a
+        // cell whose type args are no id carries no did:ckb facts).
         let output_index = i16::try_from(cell.outpoint.index).map_err(|_| {
             anyhow!(
                 "did:ckb outpoint index exceeds i16: outpoint=0x{}:{}",
@@ -897,12 +898,7 @@ impl ObjectOwner {
                 cell.outpoint.index
             )
         })?;
-        crate::db::writer::ensure_outpoint_indexable_item_id(
-            &did_id,
-            "did:ckb",
-            &cell.outpoint.tx_hash,
-            output_index,
-        )?;
+        crate::db::writer::ensure_did_ckb_item_id(&did_id, &cell.outpoint.tx_hash, output_index)?;
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.identities.get(&did_id).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
@@ -3564,7 +3560,9 @@ mod tests {
                     let (output, _) = crate::parser::test_helpers::real_did_ckb::cell_32();
                     parse_hex_to_bytes(&output.type_.as_ref().unwrap().code_hash)
                 },
-                Vec::new(),
+                // A did:ckb item's id is its type args: the live classifier
+                // reads them (an item only with an id of 20 to 32 bytes).
+                vec![0x22; 32],
                 Some(CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
                     did_id: vec![0x22; 32],
                 })),
@@ -3619,6 +3617,20 @@ mod tests {
         // sides, so neither invents a row for it.
         assert_eq!(classify_nft_collection_from_protocol(&None), None);
         assert_eq!(classify_object_collection_id(&[0x77; 32], 1, &[]), None);
+        // Nor does a cell under the did:ckb type script whose type args are
+        // no id (lane "rvom harvest", P2d): the bulk sync gives it no facts
+        // (it is tagged `Plain`), the live classifier reads its args.
+        let did_code = {
+            let (output, _) = crate::parser::test_helpers::real_did_ckb::cell_32();
+            parse_hex_to_bytes(&output.type_.as_ref().unwrap().code_hash)
+        };
+        for (len, is_item) in [(0usize, false), (19, false), (20, true), (33, false)] {
+            assert_eq!(
+                classify_object_collection_id(&did_code, 1, &vec![0x22; len]),
+                is_item.then(|| DID_CKB_SENTINEL_COLLECTION.to_vec()),
+                "did:ckb type args of {len} bytes"
+            );
+        }
     }
 
     macro_rules! cell_facts {
@@ -4035,8 +4047,12 @@ mod tests {
         );
     }
 
-    /// Live/bulk parity for the width guard: only genuinely unindexable ids
-    /// (outside 1..=32 bytes) are rejected, with the same actionable context.
+    /// Live/bulk parity for the writers' guard: did:ckb facts handed to the
+    /// owner with an id the item rule refuses (`DidCkbParser::is_item_id`:
+    /// outside 20..=32 bytes) are rejected, with the same actionable context.
+    /// No chain data reaches it since lane "rvom harvest", P2d (a cell with
+    /// such type args is tagged `Plain` and carries no facts); this test
+    /// builds the facts by hand.
     #[test]
     fn object_owner_rejects_did_ckb_item_id_outside_indexable_width() {
         let interner = IdentityInterner::default();
@@ -4045,7 +4061,7 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
 
-        for bad_id in [Vec::new(), vec![0x01u8; 33]] {
+        for bad_id in [Vec::new(), vec![0x01u8; 19], vec![0x01u8; 33]] {
             let tx = did_ckb_tx_facts(bad_id.clone(), [0x7A; 32], lock, type_hash);
             let mut owner = ObjectOwner::default();
             let err = owner

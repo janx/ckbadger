@@ -6300,7 +6300,8 @@ impl Check for ParticipantSentMatchesInputLocks {
 /// cell, each output's as the node's own transaction states it, read by the API's direct CKB
 /// RocksDB reader (which must be open: the route's 500 otherwise, this check's error naming it),
 /// the recognition being the activity builder's own, by the pair (`is_recognized_type`, the one
-/// registry a protocol's pair is read by). A code that ran but
+/// registry a protocol's pair is read by) and, for a cell under the did:ckb type script, by its
+/// type args too (a did:ckb item only: an id of 20 to 32 bytes). A code that ran but
 /// is not stated, or a stated code no cell carries, is a finding naming the transaction and the
 /// code. A store synced before the list reads as rows in which no recognised type ran and fails
 /// on every activity whose cells carry one.
@@ -6370,7 +6371,13 @@ fn recognized_types_findings(
                             script.hash_type
                         )
                     })?;
-                if crate::db::writer::activities::is_recognized_type(&code, i16::from(hash_type)) {
+                let args = parse_hex_bytes(&script.args)
+                    .map_err(|e| anyhow::anyhow!("{entity}: {side} {index} type args: {e}"))?;
+                if crate::db::writer::activities::is_recognized_type(
+                    &code,
+                    i16::from(hash_type),
+                    &args,
+                ) {
                     carried.insert((
                         normalize_hex_key(&script.code_hash),
                         script.hash_type.clone(),
