@@ -142,71 +142,109 @@ pub(crate) fn did_ckb_string(id: &[u8]) -> Result<String> {
     ))
 }
 
-/// A did:ckb cell's data decoded: its CBOR document, the document's raw
-/// bytes and its local id.
+/// A did:ckb cell's data decoded: its CBOR document (and the document as
+/// lossless JSON), where the document's bytes are, the bytes of the
+/// `document` field after it, and its local id.
 struct DidCell<'a> {
     document: ciborium::Value,
+    json: Value,
+    /// The document's CBOR: the first CBOR value of the `document` field.
     raw: &'a [u8],
+    /// Where `raw` starts in the cell data.
+    raw_start: usize,
+    /// The bytes of the `document` field after its first CBOR value. The
+    /// contract validates one value and ignores what follows, so they are no
+    /// part of the document.
+    trailing: &'a [u8],
     local_id: Option<String>,
 }
 
-/// The one decoder of a did:ckb cell's data (union 0: table of the CBOR
-/// document bytes and the local id), shared by `/protocol`, the PDS
-/// grouping and the feed's `versionDiff.handleChanged`.
-fn did_cell(data: &[u8]) -> Result<DidCell<'_>> {
-    anyhow::ensure!(data.len() >= 4, "DID union tag missing");
-    let tag = u32le(&data[..4])?;
-    anyhow::ensure!(tag == 0, "unsupported DID document union {tag}");
-    let fields = molecule_fields(&data[4..])?;
-    anyhow::ensure!(
-        fields.len() == 2,
-        "DID V1 needs document and local_id fields"
-    );
-    let raw = molecule_bytes(fields[0])?;
-    let mut cursor = std::io::Cursor::new(raw);
-    let document: ciborium::Value = ciborium::from_reader(&mut cursor)?;
-    anyhow::ensure!(
-        cursor.position() == raw.len() as u64,
-        "trailing DID CBOR bytes"
-    );
+/// Why a did:ckb cell's data cannot be read as a did:ckb document — the
+/// decoder's reason. Only the cell's bytes cause it: a value to state, never
+/// an error.
+#[derive(Debug, PartialEq)]
+struct DidUnreadable(String);
+
+/// The one decoder of a did:ckb cell's data, read as the type script reads it
+/// (`DidCkbData` union 0, `DidCkbDataV1 { document: Bytes, local_id:
+/// StringOpt }`): the document is the first CBOR value of `document`, and the
+/// table needs those two fields and may carry more. Shared by `/protocol`,
+/// the PDS grouping and the feed's `versionDiff.handleChanged`. Whatever it
+/// cannot read is [`DidUnreadable`], with the reason.
+fn did_cell(data: &[u8]) -> std::result::Result<DidCell<'_>, DidUnreadable> {
+    let unreadable = |reason: String| DidUnreadable(reason);
+    if data.len() < 4 {
+        return Err(unreadable(format!(
+            "cell data is {} bytes, shorter than the 4-byte DidCkbData union id",
+            data.len()
+        )));
+    }
+    let tag = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    if tag != 0 {
+        return Err(unreadable(format!(
+            "DidCkbData union id {tag} is not DidCkbDataV1 (0)"
+        )));
+    }
+    let fields =
+        molecule_fields(&data[4..]).map_err(|e| unreadable(format!("DidCkbDataV1 table: {e}")))?;
+    if fields.len() < 2 {
+        return Err(unreadable(format!(
+            "DidCkbDataV1 table has {} field(s); document and local_id are fields 0 and 1",
+            fields.len()
+        )));
+    }
+    let field_bytes =
+        molecule_bytes(fields[0]).map_err(|e| unreadable(format!("document Bytes: {e}")))?;
+    let mut cursor = std::io::Cursor::new(field_bytes);
+    let document: ciborium::Value = ciborium::from_reader(&mut cursor)
+        .map_err(|e| unreadable(format!("document CBOR: {e}")))?;
+    let consumed = usize::try_from(cursor.position())
+        .map_err(|_| unreadable("document CBOR position exceeds usize".into()))?;
+    let (raw, trailing) = field_bytes.split_at(consumed);
+    let json = json_cbor(document.clone())
+        .map_err(|e| unreadable(format!("document CBOR as JSON: {e}")))?;
     let local_id = if fields[1].is_empty() {
         None
     } else {
-        Some(std::str::from_utf8(molecule_bytes(fields[1])?)?.to_string())
+        let bytes =
+            molecule_bytes(fields[1]).map_err(|e| unreadable(format!("local_id String: {e}")))?;
+        Some(
+            std::str::from_utf8(bytes)
+                .map_err(|e| unreadable(format!("local_id is not UTF-8: {e}")))?
+                .to_string(),
+        )
     };
     Ok(DidCell {
         document,
+        json,
         raw,
+        raw_start: raw.as_ptr() as usize - data.as_ptr() as usize,
+        trailing,
         local_id,
     })
 }
 
 /// A did:ckb document's handle: the value of its `alsoKnownAs` entry
-/// (`Ok(Some(None))` when it has none). `Ok(None)` when the handle cannot be
-/// located — the document is not a CBOR map, or names `alsoKnownAs` twice.
-fn did_handle(data: &[u8]) -> Result<Option<Option<ciborium::Value>>> {
-    let ciborium::Value::Map(entries) = did_cell(data)?.document else {
-        return Ok(None);
+/// (`Some(None)` when it has none). `None` when the handle cannot be located
+/// — the document is unreadable ([`did_cell`]), not a CBOR map, or names
+/// `alsoKnownAs` twice.
+fn did_handle(data: &[u8]) -> Option<Option<ciborium::Value>> {
+    let ciborium::Value::Map(entries) = did_cell(data).ok()?.document else {
+        return None;
     };
     let mut handles = entries.into_iter().filter_map(|(key, value)| {
         matches!(&key, ciborium::Value::Text(text) if text == "alsoKnownAs").then_some(value)
     });
     let handle = handles.next();
     if handles.next().is_some() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(handle))
+    Some(handle)
 }
 
-fn did_document(data: &[u8], id: &[u8]) -> Result<Value> {
-    anyhow::ensure!(id.len() >= 20, "DID type args shorter than 20 bytes");
-    let DidCell {
-        document,
-        raw,
-        local_id,
-    } = did_cell(data)?;
-    let document = json_cbor(document)?;
-    let did = did_ckb_string(id)?;
+/// The personal data servers a did:ckb document names (`services.*` and
+/// `service[]` entries of type `AtprotoPersonalDataServer`), sorted, once each.
+fn did_pds_endpoints(document: &Value) -> Vec<String> {
     let mut pds = Vec::new();
     if let Some(services) = document.get("services").and_then(Value::as_object) {
         for service in services.values() {
@@ -228,9 +266,38 @@ fn did_document(data: &[u8], id: &[u8]) -> Result<Value> {
     }
     pds.sort();
     pds.dedup();
-    Ok(
-        serde_json::json!({"did":did,"itemId":format!("0x{}",hex::encode(id)),"documentVersion":1,"documentEncoding":"cborLosslessJson","documentCborHex":format!("0x{}",hex::encode(raw)),"document":document,"localId":local_id,"pdsEndpoints":pds}),
-    )
+    pds
+}
+
+/// `/protocol`'s decoded did:ckb version. The DID and item id come from the
+/// item id (the type args); everything else from the cell's data as
+/// [`did_cell`] reads it. An unreadable document says why
+/// (`documentUnreadable`) and nothing it did not read.
+fn did_document(
+    cell: &std::result::Result<DidCell<'_>, DidUnreadable>,
+    id: &[u8],
+) -> Result<Value> {
+    let did = did_ckb_string(id)?;
+    let item_id = format!("0x{}", hex::encode(id));
+    Ok(match cell {
+        Ok(cell) => serde_json::json!({
+            "did": did,
+            "itemId": item_id,
+            "documentUnreadable": null,
+            "documentVersion": 1,
+            "documentEncoding": "cborLosslessJson",
+            "documentCborHex": format!("0x{}", hex::encode(cell.raw)),
+            "documentTrailingBytes": cell.trailing.len(),
+            "document": cell.json,
+            "localId": cell.local_id,
+            "pdsEndpoints": did_pds_endpoints(&cell.json),
+        }),
+        Err(DidUnreadable(reason)) => serde_json::json!({
+            "did": did,
+            "itemId": item_id,
+            "documentUnreadable": reason,
+        }),
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -577,7 +644,8 @@ fn dotbit_lock(args: &[u8]) -> Result<(Value, Value)> {
 /// - `handleChanged` (did:ckb only): the documents' `alsoKnownAs` differ —
 ///   `false` without a node read when the data is unchanged, else both
 ///   documents decoded by [`did_cell`]; `null` when either document's handle
-///   cannot be located (not a CBOR map, or `alsoKnownAs` twice).
+///   cannot be located (the document is unreadable, not a CBOR map, or names
+///   `alsoKnownAs` twice).
 pub(crate) fn version_diff(
     state: &crate::AppState,
     standard: super::assets::NftLifecycleStandard,
@@ -618,14 +686,16 @@ pub(crate) fn version_diff(
         let handle_changed = if !data_changed {
             Value::Bool(false)
         } else {
-            let handle = |version: &super::asset_history::CanonicalCellVersion| {
+            let handle = |version: &super::asset_history::CanonicalCellVersion| -> Result<_> {
                 let tx = raw_transaction(state, version)?;
                 let index = usize::try_from(version.response.output_index)?;
                 let data = tx.outputs_data.get(index).ok_or_else(|| {
                     anyhow::anyhow!("DID data missing: {}:{index}", version.response.tx_hash)
                 })?;
-                did_handle(&hex::decode(data.trim_start_matches("0x"))?)
-                    .with_context(|| format!("DID document {}:{index}", version.response.tx_hash))
+                let data = hex::decode(data.trim_start_matches("0x")).with_context(|| {
+                    format!("DID data hex {}:{index}", version.response.tx_hash)
+                })?;
+                Ok(did_handle(&data))
             };
             match (handle(old_version)?, handle(new_version)?) {
                 (Some(before), Some(after)) => Value::Bool(before != after),
@@ -760,7 +830,18 @@ pub(crate) fn protocol(
             let data=hex::decode(tx.outputs_data[index].strip_prefix("0x").unwrap_or(&tx.outputs_data[index]))?;
             let mut fields=Vec::new();
             let decoded=match standard {
-                S::DidCkb=>{fields.push(field(&data,"union",0,4)?);let f=molecule_fields(&data[4..])?;anyhow::ensure!(f.len()==2,"DID table field count");let start=f[0].as_ptr() as usize-data.as_ptr() as usize;fields.push(field(&data,"document",start+4,start+f[0].len())?);did_document(&data,&id)?},
+                S::DidCkb=>{
+                    // R1 (lane J): the fields are what the one decoder read; an
+                    // unreadable document maps no field and says why.
+                    let cell=did_cell(&data);
+                    if let Ok(cell)=&cell {
+                        fields.push(field(&data,"union",0,4)?);
+                        let end=cell.raw_start+cell.raw.len();
+                        fields.push(field(&data,"document",cell.raw_start,end)?);
+                        if !cell.trailing.is_empty() {fields.push(field(&data,"documentTrailing",end,end+cell.trailing.len())?)}
+                    }
+                    did_document(&cell,&id)?
+                },
                 S::MnftToken=>{anyhow::ensure!(data.len()>=11,"mNFT token data shorter than 11 bytes");fields.push(field(&data,"version",0,1)?);fields.push(field(&data,"characteristic",1,9)?);fields.push(field(&data,"configure",9,10)?);fields.push(field(&data,"state",10,11)?);serde_json::json!({"characteristicHex":format!("0x{}",hex::encode(&data[1..9])),"configure":data[9],"state":data[10],"permissions":mnft_permissions(data[9]),"claimed":data[10]&1!=0,"locked":data[10]&2!=0})},
                 S::Spore=>{
                     let parsed=ckbadger_indexer::parser::SporeParser::parse_spore_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid Spore molecule content"))?;
@@ -852,6 +933,10 @@ fn pds_groups_read(state: &crate::AppState) -> crate::response::ApiResult<Value>
         let mut groups = std::collections::BTreeMap::<String, u64>::new();
         let mut total = 0u64;
         let mut without = 0u64;
+        // R1 (lane J): live identities whose document [`did_cell`] cannot
+        // read — counted in `totalLiveIdentities`, in no group and not in
+        // `withoutPds` (whether they name a server is unknown).
+        let mut unreadable = 0u64;
         for id in ids {
             let entry = state.store.get_identity(&id)?.ok_or_else(|| {
                 anyhow::anyhow!("DID collection index points to missing identity")
@@ -879,19 +964,20 @@ fn pds_groups_read(state: &crate::AppState) -> crate::response::ApiResult<Value>
             let tx = raw_transaction(state, live)?;
             let hex = &tx.outputs_data[live.response.output_index as usize];
             let raw = hex::decode(hex.trim_start_matches("0x"))?;
-            let doc = did_document(&raw, &id)?;
-            let endpoints = doc["pdsEndpoints"].as_array().expect("PDS endpoints array");
+            let Ok(cell) = did_cell(&raw) else {
+                unreadable += 1;
+                continue;
+            };
+            let endpoints = did_pds_endpoints(&cell.json);
             if endpoints.is_empty() {
                 without += 1
             }
             for endpoint in endpoints {
-                *groups
-                    .entry(endpoint.as_str().expect("endpoint string").to_string())
-                    .or_default() += 1;
+                *groups.entry(endpoint).or_default() += 1;
             }
         }
         Ok(
-            serde_json::json!({"totalLiveIdentities":total,"withoutPds":without,"groups":groups.into_iter().map(|(endpoint,count)|serde_json::json!({"endpoint":endpoint,"count":count})).collect::<Vec<_>>(),"source":"currentCanonicalDocuments"}),
+            serde_json::json!({"totalLiveIdentities":total,"withoutPds":without,"unreadableDocuments":unreadable,"groups":groups.into_iter().map(|(endpoint,count)|serde_json::json!({"endpoint":endpoint,"count":count})).collect::<Vec<_>>(),"source":"currentCanonicalDocuments"}),
         )
     })();
     crate::response::ok(
@@ -1159,11 +1245,59 @@ mod tests {
         .unwrap();
         let mut data = 0u32.to_le_bytes().to_vec();
         data.extend(table(&[bytes(&cbor), Vec::new()]));
-        let parsed = did_document(&data, &[0x11; 32]).unwrap();
+        let parsed = did_document(&did_cell(&data), &[0x11; 32]).unwrap();
         assert_eq!(parsed["document"]["alsoKnownAs"][0], "at://alice.test");
         assert_eq!(parsed["did"], "did:ckb:ceirceirceirceirceirceirceirceir");
         assert_eq!(parsed["itemId"], format!("0x{}", hex::encode([0x11; 32])));
-        assert!(did_document(&data[..data.len() - 1], &[0x11; 32]).is_err());
+        // R1 (lane J): truncated data is an unreadable document, stated as a
+        // value with the decoder's reason — the DID and item id still read.
+        let truncated = did_document(&did_cell(&data[..data.len() - 1]), &[0x11; 32]).unwrap();
+        assert!(
+            truncated["documentUnreadable"]
+                .as_str()
+                .unwrap()
+                .contains("DidCkbDataV1 table"),
+            "{truncated}"
+        );
+        assert_eq!(truncated["did"], "did:ckb:ceirceirceirceirceirceirceirceir");
+        assert!(truncated.get("document").is_none(), "{truncated}");
+    }
+
+    /// R1 (lane J): `did_cell` reads what the did:ckb type script validates —
+    /// one CBOR value (`validate_cbor_format` decodes one `cbor4ii` value and
+    /// ignores the rest), the table's fields 0 and 1 — and states the rest.
+    #[test]
+    fn did_cell_reads_what_the_contract_validates_and_states_the_rest() {
+        // {"a": 1}
+        let cbor = vec![0xa1, 0x61, b'a', 0x01];
+        let data = |union: u32, fields: &[Vec<u8>]| {
+            let mut data = union.to_le_bytes().to_vec();
+            data.extend(table(fields));
+            data
+        };
+        let mut trailing = cbor.clone();
+        trailing.extend([0xff, 0x00, 0x01]);
+        let with_trailing = data(0, &[bytes(&trailing), Vec::new()]);
+        let read = did_cell(&with_trailing).unwrap();
+        assert_eq!(read.raw, cbor.as_slice());
+        assert_eq!(read.trailing, &[0xff, 0x00, 0x01]);
+        assert_eq!(read.json, serde_json::json!({"a": 1}));
+        assert_eq!(read.raw_start, 4 + 12 + 4);
+        let three_fields = data(0, &[bytes(&cbor), bytes(b"did:plc:x"), vec![7, 7]]);
+        let read = did_cell(&three_fields).unwrap();
+        assert_eq!(read.local_id.as_deref(), Some("did:plc:x"));
+        assert!(read.trailing.is_empty());
+        let reason = |data: &[u8]| did_cell(data).err().expect("unreadable").0;
+        assert!(reason(&data(1, &[bytes(&cbor), Vec::new()])).contains("union id 1"));
+        assert!(reason(&[0, 0]).contains("shorter than the 4-byte"));
+        assert!(reason(&data(0, &[bytes(&cbor)])).contains("1 field(s)"));
+        // A CBOR simple value the decoder does not express.
+        assert!(
+            reason(&data(0, &[bytes(&[0xa1, 0x61, b'a', 0xf0]), Vec::new()]))
+                .contains("document CBOR")
+        );
+        assert!(reason(&data(0, &[bytes(&[]), Vec::new()])).contains("document CBOR"));
+        assert!(reason(&data(0, &[bytes(&cbor), bytes(&[0xff])])).contains("not UTF-8"));
     }
 
     /// R-11: the handle is the document map's one `alsoKnownAs` value; a
@@ -1186,24 +1320,24 @@ mod tests {
             )
         };
         assert_eq!(
-            did_handle(&data(C::Map(vec![aka("at://alice.test")]))).unwrap(),
+            did_handle(&data(C::Map(vec![aka("at://alice.test")]))),
             Some(Some(C::Array(vec![C::Text("at://alice.test".into())])))
         );
         assert_eq!(
             did_handle(&data(C::Map(vec![(
                 C::Text("services".into()),
                 C::Map(vec![])
-            )])))
-            .unwrap(),
+            )]))),
             Some(None)
         );
-        assert_eq!(did_handle(&data(C::Array(vec![]))).unwrap(), None);
+        assert_eq!(did_handle(&data(C::Array(vec![]))), None);
         assert_eq!(
-            did_handle(&data(C::Map(vec![aka("at://a.test"), aka("at://b.test")]))).unwrap(),
+            did_handle(&data(C::Map(vec![aka("at://a.test"), aka("at://b.test")]))),
             None
         );
+        // R1 (lane J): an unreadable document's handle cannot be located.
         let mut truncated = data(C::Map(vec![aka("at://alice.test")]));
         truncated.pop();
-        assert!(did_handle(&truncated).is_err());
+        assert_eq!(did_handle(&truncated), None);
     }
 }
