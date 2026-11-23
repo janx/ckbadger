@@ -81,7 +81,8 @@ fn cell_bytes_config_with_node_output(
     )
 }
 
-/// The node's original output is `indexed` (with the given overrides).
+/// The node's original output is `indexed` (with the given overrides), in
+/// block 123.
 fn cell_bytes_config_for(
     store: Arc<CkbadgerStore>,
     hash: &[u8],
@@ -91,13 +92,23 @@ fn cell_bytes_config_for(
     node_capacity: Option<u64>,
     node_lock_args: Option<&[u8]>,
 ) -> AppConfig {
-    use ckb_types::{
-        bytes::Bytes,
-        core::{BlockBuilder, TransactionBuilder},
-        packed,
-        prelude::*,
-    };
-    seed_cell_transaction(&store, hash, 123, i16::try_from(index + 1).unwrap());
+    cell_bytes_config_in_block(
+        store,
+        hash,
+        index,
+        (123, 1_700_000_000_000),
+        data,
+        node_output(indexed, node_capacity, node_lock_args),
+    )
+}
+
+/// `indexed` as the node's CellOutput, with the given overrides.
+fn node_output(
+    indexed: &LiveCellInfo,
+    node_capacity: Option<u64>,
+    node_lock_args: Option<&[u8]>,
+) -> ckb_types::packed::CellOutput {
+    use ckb_types::{bytes::Bytes, packed, prelude::*};
     let script = |code_hash: &[u8], hash_type: i16, args: &[u8]| {
         packed::Script::new_builder()
             .code_hash(packed::Byte32::from_slice(code_hash).unwrap_or_default())
@@ -105,7 +116,7 @@ fn cell_bytes_config_for(
             .args(Bytes::from(args.to_vec()).pack())
             .build()
     };
-    let output_cell = packed::CellOutput::new_builder()
+    packed::CellOutput::new_builder()
         .capacity(node_capacity.unwrap_or(indexed.capacity as u64).pack())
         .lock(script(
             &indexed.lock_code_hash,
@@ -125,8 +136,27 @@ fn cell_bytes_config_for(
                 })
                 .pack(),
         )
-        .build();
-    seed_block_headers_at(&store, &[(123, 1_700_000_000_000)]);
+        .build()
+}
+
+/// The node holds `output_cell` with `data` at output `index` of transaction
+/// `hash` in block `block` (number, timestamp in ms); the store indexes the
+/// transaction and the block's header there.
+fn cell_bytes_config_in_block(
+    store: Arc<CkbadgerStore>,
+    hash: &[u8],
+    index: usize,
+    (block, timestamp): (i64, i64),
+    data: Vec<u8>,
+    output_cell: ckb_types::packed::CellOutput,
+) -> AppConfig {
+    use ckb_types::{
+        core::{BlockBuilder, TransactionBuilder},
+        packed,
+        prelude::*,
+    };
+    seed_cell_transaction(&store, hash, block, i16::try_from(index + 1).unwrap());
+    seed_block_headers_at(&store, &[(block, timestamp)]);
     let mut builder = TransactionBuilder::default();
     for output in 0..=index {
         builder = builder
@@ -148,7 +178,7 @@ fn cell_bytes_config_for(
         .build()
         .fake_hash(packed::Byte32::from_slice(hash).unwrap());
     let chain = seed_ckb_chain(&[BlockBuilder::default()
-        .number(123u64.pack())
+        .number(u64::try_from(block).unwrap().pack())
         .epoch(ckb_types::core::EpochNumberWithFraction::new(1, 0, 1000).pack())
         .transaction(tx)
         .build()]);
@@ -2275,6 +2305,124 @@ async fn test_get_cell_of_a_dotbit_account_cell_naming_no_account_has_no_display
     assert_eq!(
         json["type"]["codeHash"],
         ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID
+    );
+}
+
+/// The live DAS root AccountCell of mainnet, as the node gave it on
+/// 2026-11-24 (the one of 5,865 live cells under the `.bit` AccountCell type
+/// script whose account id is all zero): out point
+/// `0x4eb85b95…8a28:0`, block 13,336,556 (its time from that block's
+/// transaction detail), 322 CKB, the `.bit` Lock over 42 zero bytes, the
+/// AccountCell type script with empty args, and 176 data bytes: a hash, the
+/// all-zero id, `next`, `expired_at = u64::MAX`, then 96 bytes that are not
+/// UTF-8.
+const DAS_ROOT_ACCOUNT_CELL_TX: &str =
+    "4eb85b95846ae41c36de9f3bf3129dcdd944bd4e9840a7c4e310fd1c58cf8a28";
+const DAS_ROOT_ACCOUNT_CELL_BLOCK: (i64, i64) = (13_336_556, 1_719_460_365_043);
+const DAS_ROOT_ACCOUNT_CELL_DATA: &str = "9497d5f06279e284fb4a98d565f15fdb9f9964b72dcbdec2ff9788d121fc7b720000000000000000000000000000000000000000000063c0e5d40b236bb9b6b7b5831d87e4429d5cffffffffffffffff1efc6340e3f0520d03a4af6f0dd9e152453482558358e5c79b92812654136d08b8b4ab3f45492a8942ba065938d5f065e29597aeb28941efe66e2c0d420d1a421748a38ee6f920076ba87f235f7c97137e4cf45be0af58b5f55355bc0996e7d0";
+/// The `.bit` Lock's mainnet reference (`docs/metadata/scripts/bit-lock.toml`).
+const DOTBIT_LOCK_CODE_HASH: &str =
+    "9376c3b5811942960a846691e16e477cf43d7c7fa654067c9948dfcd09a32137";
+
+/// The cell page of the real DAS root AccountCell (lane "rvom harvest, no
+/// re-sync", round 4): it answered 500, "dotbit account name is not UTF-8:
+/// bytes 80..176 of the AccountCell data", because the page's data reading
+/// took the bytes after `expired_at` for the account's name. The indexer's
+/// one rule (`DotbitParser::parse_account_id_from_data`) finds no account in
+/// this cell and never reads those bytes; a name comes from the DAS witness.
+/// So the answer states the four fields as they are, says the cell names no
+/// account, and leaves the 96 bytes to the byte map as bytes no decode
+/// labels. Its answer is the cell page's fixture (`CKBADGER_D4_PRODUCER_DIR`):
+/// `frontend/__tests__/fixtures/cell-inventory/dotbit-das-root.json`.
+#[tokio::test]
+async fn test_get_cell_of_the_mainnet_das_root_account_cell_states_its_bytes() {
+    let store = test_store();
+    let tx_hash = hex::decode(DAS_ROOT_ACCOUNT_CELL_TX).unwrap();
+    let data = hex::decode(DAS_ROOT_ACCOUNT_CELL_DATA).unwrap();
+    assert_eq!(data.len(), 176);
+    let cell = LiveCellInfo {
+        capacity: 32_200_000_000,
+        lock_code_hash: hex::decode(DOTBIT_LOCK_CODE_HASH)
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        lock_hash_type: 1,
+        lock_args: vec![0; 42],
+        type_code_hash: Some(
+            hex::decode(
+                ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID
+                    .trim_start_matches("0x"),
+            )
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        ),
+        type_hash_type: Some(1),
+        type_args: Some(vec![]),
+        data_size: 176,
+        udt_amount: None,
+        data_hash: Some(fixture_data_hash(&data).try_into().unwrap()),
+    };
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_cell(&tx_hash, 0, &cell, DAS_ROOT_ACCOUNT_CELL_BLOCK.0);
+    batch.commit().unwrap();
+    let config = cell_bytes_config_in_block(
+        store,
+        &tx_hash,
+        0,
+        DAS_ROOT_ACCOUNT_CELL_BLOCK,
+        data,
+        node_output(&cell, None, None),
+    );
+    let app = create_router(config).await;
+
+    let (status, json) = get_json(&app, &format!("/cells/0x{DAS_ROOT_ACCOUNT_CELL_TX}/0")).await;
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    capture_producer("cell-das-root-account-cell", &json);
+    assert!(json["display"].is_null(), "{json}");
+    assert_eq!(json["data"], format!("0x{DAS_ROOT_ACCOUNT_CELL_DATA}"));
+    assert_eq!(
+        json["dataAnalysis"],
+        serde_json::json!({
+            "deterministic": {
+                "kind": "dotbit_account",
+                "summary": "DAS account cell layout detected from type script; its account id \
+                            is all zero, so it names no account, and its 96 bytes after \
+                            expired_at are not read as an account name",
+                "segments": [
+                    {
+                        "label": "account_hash",
+                        "start": 0,
+                        "end": 32,
+                        "meaning": "DAS account hash prefix",
+                        "humanValue":
+                            "0x9497d5f06279e284fb4a98d565f15fdb9f9964b72dcbdec2ff9788d121fc7b72",
+                    },
+                    {
+                        "label": "account_id",
+                        "start": 32,
+                        "end": 52,
+                        "meaning": "Unique 20-byte DAS account id",
+                        "humanValue": "0x0000000000000000000000000000000000000000",
+                    },
+                    {
+                        "label": "next_account_id",
+                        "start": 52,
+                        "end": 72,
+                        "meaning": "Linked-list pointer to next account",
+                        "humanValue": "0x000063c0e5d40b236bb9b6b7b5831d87e4429d5c",
+                    },
+                    {
+                        "label": "expired_at",
+                        "start": 72,
+                        "end": 80,
+                        "meaning": "Account expiration timestamp (seconds)",
+                        "humanValue": "unix:18446744073709551615",
+                    },
+                ],
+            },
+        }),
+        "{json}"
     );
 }
 
