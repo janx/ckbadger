@@ -1085,17 +1085,20 @@ pub(crate) enum UnresolvedInputCause {
     /// The batch extends the stored tip and nothing is in flight, yet inputs
     /// are missing: a real hole, which the retry budget exists to catch.
     MissingInputs,
-    /// The store already holds this batch's first block, in the batch's own
-    /// epoch: the parser drops a batch of an older epoch before each attempt.
-    /// Within one epoch the fetcher sends contiguous ranges that start after
-    /// the store tip it read under that epoch, and the writer takes them in
-    /// order, so such a batch overlaps blocks the store held before it was
-    /// fetched. The writer never receives it, so no writer progress resolves
-    /// its inputs; only a pipeline reset ends the wait. The budget counts,
-    /// and running out of it means no reset came. Until review finding 7 the
-    /// fetcher made these overlaps itself: after a failed fetch it forgot its
-    /// position and started again after the store tip, in the same epoch,
-    /// under batches still in flight.
+    /// The store already holds this batch's first block. Within one epoch the
+    /// fetcher sends contiguous ranges that start after the store tip it read
+    /// under that epoch, the writer takes them in order, only the writer moves
+    /// the tip (a commit of a batch it received, or a rollback, which lowers
+    /// it), and it bumps the epoch after every reset; so no path of the
+    /// pipeline puts the tip at or past a batch the parser still holds in that
+    /// batch's own epoch. The writer never receives the batch, so no writer
+    /// progress resolves it and the parser does not wait: it re-reads the
+    /// epoch, drops the batch as stale if a reset moved it, and otherwise
+    /// gives up at once, an invariant violation naming the batch, the store
+    /// tip and the epoch. Until review finding 7 the fetcher produced such
+    /// batches itself: after a failed fetch it forgot its position and started
+    /// again after the store tip, in the same epoch, under batches still in
+    /// flight.
     WriterPastBatch,
 }
 
@@ -1174,6 +1177,11 @@ pub(crate) fn classify_unresolved_inputs(
 /// the parser spent its budget on inputs only the replacement block creates,
 /// and the writer, which never received a batch, never compared the tip with
 /// the node.
+///
+/// One cause has nothing to wait for: a batch the store already holds in its
+/// own epoch (`WriterPastBatch`; the parser drops it before this call if the
+/// epoch moved). No path of the pipeline produces it, so the parser gives up
+/// on the first such attempt, spending no budget.
 pub(crate) fn advance_unresolved_retry_budget(
     retry_count: &mut usize,
     cause: &UnresolvedInputCause,
@@ -1182,9 +1190,10 @@ pub(crate) fn advance_unresolved_retry_budget(
         UnresolvedInputCause::OrphanedTip { .. } => {
             return UnresolvedRetryDecision::Retry;
         }
-        UnresolvedInputCause::WriterBehind
-        | UnresolvedInputCause::MissingInputs
-        | UnresolvedInputCause::WriterPastBatch => {}
+        UnresolvedInputCause::WriterPastBatch => {
+            return UnresolvedRetryDecision::GiveUp;
+        }
+        UnresolvedInputCause::WriterBehind | UnresolvedInputCause::MissingInputs => {}
     }
     *retry_count += 1;
     if *retry_count >= PARSER_UNRESOLVED_MAX_RETRIES {
@@ -1230,11 +1239,12 @@ impl UnresolvedGiveUp<'_> {
         );
         if *self.cause == UnresolvedInputCause::WriterPastBatch {
             reason.push_str(&format!(
-                "; no pipeline reset discarded the batch: the store already holds its first \
-                 block {} (db_tip={}) in the batch's own epoch {}, which the fetcher's \
-                 contiguous batches of one epoch, each starting after the store tip it read \
-                 under that epoch, cannot produce, so the batch overlaps blocks the store held \
-                 before it was fetched",
+                "; no pipeline reset discarded the batch (the epoch had not moved when the \
+                 parser re-read it): the store already holds its first block {} (db_tip={}) in \
+                 the batch's own epoch {}, which the fetcher's contiguous batches of one epoch, \
+                 each starting after the store tip it read under that epoch, cannot produce, so \
+                 the batch overlaps blocks the store held before it was fetched or the tip was \
+                 moved outside the pipeline",
                 self.start_block, self.db_tip, self.batch_epoch
             ));
         }
@@ -1777,13 +1787,15 @@ mod tests {
         );
     }
 
-    /// Unchanged behaviour: waiting on an earlier in-flight batch, and a batch
-    /// the writer has already passed (only a reset ends that wait), both still count.
+    /// Waiting on an earlier in-flight batch, and a real hole, still count.
+    /// A batch the store already holds in its own epoch gives up at once,
+    /// spending nothing: no legitimate path produces it (the parser drops it
+    /// first if the epoch moved), so waiting would only hide the violation.
     #[test]
-    fn test_unresolved_retry_budget_counts_writer_behind_and_writer_past_batch() {
+    fn test_unresolved_retry_budget_counts_writer_behind_and_missing_inputs_but_gives_up_on_writer_past_batch(
+    ) {
         for cause in [
             UnresolvedInputCause::WriterBehind,
-            UnresolvedInputCause::WriterPastBatch,
             UnresolvedInputCause::MissingInputs,
         ] {
             let mut retry_count = 0usize;
@@ -1792,6 +1804,18 @@ mod tests {
                 UnresolvedRetryDecision::Retry
             );
             assert_eq!(retry_count, 1, "{} consumes budget", cause.name());
+        }
+        for spent in [0, 3] {
+            let mut retry_count = spent;
+            assert_eq!(
+                advance_unresolved_retry_budget(
+                    &mut retry_count,
+                    &UnresolvedInputCause::WriterPastBatch
+                ),
+                UnresolvedRetryDecision::GiveUp,
+                "writer_past_batch gives up on its first attempt (budget spent before: {spent})"
+            );
+            assert_eq!(retry_count, spent, "writer_past_batch spends no budget");
         }
     }
 

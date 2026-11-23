@@ -1742,15 +1742,40 @@ impl Indexer {
                             );
                         }
                     }
+                    // The store holds this batch's start. A reset that landed
+                    // after this attempt's epoch check made the batch stale:
+                    // drop it, as that check does. In an unchanged epoch no
+                    // path of the pipeline produces it, so the budget gives up
+                    // at once below (`advance_unresolved_retry_budget`).
+                    if cause == UnresolvedInputCause::WriterPastBatch {
+                        let current_epoch = pipeline_epoch_for_parser.load(Ordering::SeqCst);
+                        if should_abort_unresolved_retry_on_epoch_change(batch_epoch, current_epoch)
+                        {
+                            info!(
+                                start_block,
+                                end_block,
+                                db_tip,
+                                batch_epoch,
+                                current_epoch,
+                                "Parser: dropping a batch the store already holds: a pipeline reset made it stale"
+                            );
+                            break None;
+                        }
+                    }
                     let retry_decision =
                         advance_unresolved_retry_budget(&mut unresolved_retry_count, &cause);
                     unresolved_attempts += 1;
-                    if let Some(log) = plan_unresolved_retry_log(
-                        &cause,
-                        unresolved_attempts,
-                        &frozen_budget_waits,
-                        Instant::now(),
-                    ) {
+                    // The give-up attempt logs its own error below.
+                    let retry_log = match retry_decision {
+                        UnresolvedRetryDecision::Retry => plan_unresolved_retry_log(
+                            &cause,
+                            unresolved_attempts,
+                            &frozen_budget_waits,
+                            Instant::now(),
+                        ),
+                        UnresolvedRetryDecision::GiveUp => None,
+                    };
+                    if let Some(log) = retry_log {
                         let unresolved_local_probe = classify_unresolved_local_probe(
                             &writer_for_parser,
                             &unresolved_outpoints,

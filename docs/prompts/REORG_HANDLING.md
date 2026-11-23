@@ -96,7 +96,7 @@ read through the writer's own source (`Repository::get_sync_tip`), with
 | `WriterBehind`    | `start_block > db_tip + 1`: an earlier batch is in flight    | counts                                    |
 | `OrphanedTip`     | `start_block == db_tip + 1`, first parent != stored tip hash | frozen; requests a writer reorg check     |
 | `MissingInputs`   | `start_block == db_tip + 1`, first parent == stored tip hash | counts; fails fast when spent (real hole) |
-| `WriterPastBatch` | `start_block <= db_tip`: the writer already holds the start  | counts; only a pipeline reset ends it     |
+| `WriterPastBatch` | `start_block <= db_tip`: the writer already holds the start  | none: dropped if stale, else gives up     |
 
 There is no rollback-in-progress cause: a rollback is one atomic write (see
 [`rollback_to_block(target)`](#rollback_to_blocktarget)), so the parser reads either the tip before
