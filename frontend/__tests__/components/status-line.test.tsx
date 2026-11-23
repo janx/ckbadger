@@ -40,7 +40,7 @@ beforeEach(() => {
     defaultNetwork: 'mainnet',
     buildVersion: '0.1.0+feature/foo@abcdef123456',
   };
-  useRealtimeStore.setState({ socketHeld: false, isConnected: false });
+  useRealtimeStore.setState({ socketHeld: false, socketStatus: 'down', isConnected: false });
 });
 afterEach(() => {
   delete window.__CKBADGER_RUNTIME_CONFIG__;
@@ -188,11 +188,11 @@ describe('StatusLine', () => {
   });
 
   it('follows the realtime socket on a page that holds it, as the vitals strip’s Live mark does', async () => {
-    useRealtimeStore.setState({ socketHeld: true, isConnected: false });
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'down', isConnected: false });
     mount();
     await waitFor(() => expect(mode()).toHaveTextContent(/^OFFLINE$/));
     expect(mode()).toHaveAttribute('title', 'Offline: realtime updates not connected');
-    act(() => useRealtimeStore.setState({ isConnected: true }));
+    act(() => useRealtimeStore.getState().setSocketStatus('open'));
     expect(mode()).toHaveTextContent(/^LIVE$/);
   });
 

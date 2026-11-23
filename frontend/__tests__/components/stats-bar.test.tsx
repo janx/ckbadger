@@ -134,7 +134,7 @@ describe('VitalsStrip', () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
-    useRealtimeStore.setState({ isConnected: false, socketHeld: false });
+    useRealtimeStore.setState({ socketStatus: 'down', isConnected: false, socketHeld: false });
   });
   afterEach(() => act(() => useRealtimeStore.getState().reset()));
 
@@ -287,7 +287,7 @@ describe('VitalsStrip', () => {
     expect(live).toHaveClass('ml-auto');
     expect(live).toHaveTextContent('Not live');
     expect(live).toHaveAttribute('data-live', 'false');
-    act(() => useRealtimeStore.setState({ isConnected: true }));
+    act(() => useRealtimeStore.getState().setSocketStatus('open'));
     expect(live).toHaveTextContent(/^Live$/);
     expect(live).toHaveAttribute('data-live', 'true');
     expect(live).toHaveAttribute('title', 'Live: realtime updates connected');
@@ -313,7 +313,7 @@ describe('VitalsStrip', () => {
   });
 
   it('lays the strip out below md as three lines: block and Live, the epoch, the three mining figures', async () => {
-    useRealtimeStore.setState({ socketHeld: true, isConnected: true });
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'open', isConnected: true });
     vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
     render(<VitalsStrip />);
     const strip = await screen.findByRole('region', { name: 'Chain vitals' });
@@ -464,7 +464,7 @@ describe('VitalsStrip', () => {
 describe('VitalsStrip below md: three lines on the home page, one line elsewhere (PA-14)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useRealtimeStore.setState({ isConnected: true, socketHeld: true });
+    useRealtimeStore.setState({ socketStatus: 'open', isConnected: true, socketHeld: true });
   });
   afterEach(() => {
     nav.pathname = '/';

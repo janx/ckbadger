@@ -85,7 +85,12 @@ describe('useRealtimeData network scoping', () => {
       networks: [{ name: 'mainnet' }, { name: 'testnet' }],
       defaultNetwork: 'mainnet',
     };
-    useRealtimeStore.setState({ isConnected: false, latestBlock: null, latestTx: null });
+    useRealtimeStore.setState({
+      socketStatus: 'down',
+      isConnected: false,
+      latestBlock: null,
+      latestTx: null,
+    });
   });
 
   afterEach(() => {
@@ -119,7 +124,8 @@ describe('useRealtimeData network scoping', () => {
     expect(useRealtimeStore.getState().isConnected).toBe(false);
 
     // Back on the homepage: held again at once, but not live until the new socket opens.
-    useRealtimeStore.setState({ isConnected: true }); // a stale flag must not survive a new connect
+    // a stale status must not survive a new connect
+    useRealtimeStore.setState({ socketStatus: 'open', isConnected: true });
     renderHarness();
     expect(useRealtimeStore.getState().socketHeld).toBe(true);
     expect(useRealtimeStore.getState().isConnected).toBe(false);
@@ -358,6 +364,7 @@ describe('useRealtimeData network scoping', () => {
     // Simulate a mainnet block having populated the shared store.
     act(() => {
       useRealtimeStore.setState({
+        socketStatus: 'open',
         isConnected: true,
         latestBlock: {
           number: 999,

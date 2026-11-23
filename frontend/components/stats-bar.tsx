@@ -7,6 +7,7 @@ import { usePhosphor } from '@/hooks/usePhosphor';
 import { useRealtimeStore } from '@/hooks/useRealtimeStore';
 import type { NetworkStats } from '@/lib/api';
 import { BAR_EMPTY, BAR_FULL, blockBarCells } from '@/lib/blocks-text';
+import type { SocketStatus } from '@/lib/chain-mode';
 import { isGenesisEpoch, parseEpoch, type EpochInfo } from '@/lib/epoch';
 import { formatBlockNumber } from '@/lib/format-block';
 import { cn } from '@/lib/utils';
@@ -29,7 +30,7 @@ import { cn } from '@/lib/utils';
  */
 export function VitalsStrip() {
   const { data: stats, error } = useNetworkStats();
-  const isConnected = useRealtimeStore((s) => s.isConnected);
+  const socket = useRealtimeStore((s) => s.socketStatus);
   const held = useRealtimeStore((s) => s.socketHeld);
   const form: PhoneForm = usePathname() === '/' ? 'lines' : 'line';
 
@@ -52,7 +53,7 @@ export function VitalsStrip() {
       ) : (
         <VitalsLoading form={form} />
       )}
-      {held && <LiveMark connected={isConnected} form={form} />}
+      {held && <LiveMark status={socket} form={form} />}
     </section>
   );
 }
@@ -383,7 +384,8 @@ function VitalsLoading({ form }: { form: PhoneForm }) {
  * would make it 370.2. The word stays for a screen reader and in the title, and the status line's
  * mode block says it on every page.
  */
-function LiveMark({ connected, form }: { connected: boolean; form: PhoneForm }) {
+function LiveMark({ status, form }: { status: SocketStatus; form: PhoneForm }) {
+  const connected = status === 'open';
   return (
     <span
       role="status"
