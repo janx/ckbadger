@@ -1446,6 +1446,7 @@ export const dotbitV1ProtocolProducer = {
         account: 'alice.bit',
         accountId: '0x3333333333333333333333333333333333333333',
         expiredAt: '1900000000',
+        lockUnreadable: null,
         manager: {
           algorithm: 6,
           argsHex: '0x7777777777777777777777777777777777777777777777777777777777777777',
@@ -1468,6 +1469,7 @@ export const dotbitV1ProtocolProducer = {
         ],
         registeredAt: '1600000000',
         status: 0,
+        witnessUnreadable: null,
         witnessVersion: 1,
       },
       fields: [
@@ -1655,6 +1657,7 @@ export const dotbitV2ProtocolProducer = {
         account: 'alice.bit',
         accountId: '0x3333333333333333333333333333333333333333',
         expiredAt: '1900000000',
+        lockUnreadable: null,
         manager: {
           algorithm: 6,
           argsHex: '0x7777777777777777777777777777777777777777777777777777777777777777',
@@ -1677,6 +1680,7 @@ export const dotbitV2ProtocolProducer = {
         ],
         registeredAt: '1600000000',
         status: 0,
+        witnessUnreadable: null,
         witnessVersion: 2,
       },
       fields: [
@@ -1839,6 +1843,7 @@ export const dotbitV3ProtocolProducer = {
         account: 'alice.bit',
         accountId: '0x3333333333333333333333333333333333333333',
         expiredAt: '1900000000',
+        lockUnreadable: null,
         manager: {
           algorithm: 6,
           argsHex: '0x7777777777777777777777777777777777777777777777777777777777777777',
@@ -1861,6 +1866,7 @@ export const dotbitV3ProtocolProducer = {
         ],
         registeredAt: '1600000000',
         status: 0,
+        witnessUnreadable: null,
         witnessVersion: 3,
       },
       fields: [
@@ -1937,6 +1943,7 @@ export const dotbitV4ProtocolProducer = {
         account: 'alice.bit',
         accountId: '0x3333333333333333333333333333333333333333',
         expiredAt: '1900000000',
+        lockUnreadable: null,
         manager: {
           algorithm: 6,
           argsHex: '0x7777777777777777777777777777777777777777777777777777777777777777',
@@ -1959,6 +1966,7 @@ export const dotbitV4ProtocolProducer = {
         ],
         registeredAt: '1600000000',
         status: 0,
+        witnessUnreadable: null,
         witnessVersion: 4,
       },
       fields: [

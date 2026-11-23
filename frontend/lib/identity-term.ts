@@ -1,4 +1,4 @@
-import type { ItemProtocol, ProtocolVersion } from '@/lib/api';
+import type { DotbitProtocol, ItemProtocol, ProtocolVersion } from '@/lib/api';
 import type { TenurePeriod } from '@/components/ui/tenure-bar';
 import { formatUtc8Date } from '@/lib/utils';
 
@@ -71,6 +71,22 @@ function termFrom<T>(
   };
 }
 
+/**
+ * Each `.bit` version's registration (`registeredAt`, Unix seconds): the one its witness states,
+ * or — R3 (lane J), a version whose transaction carries no account data the API can read — the
+ * registration of the version before it, as the indexer keeps it (lane N); null until a witness
+ * names one.
+ */
+export function dotbitRegistrations(
+  versions: readonly ProtocolVersion<DotbitProtocol>[]
+): (string | null)[] {
+  let registration: string | null = null;
+  return versions.map(({ decoded }) => {
+    if (decoded.witnessUnreadable === null) registration = decoded.registeredAt;
+    return registration;
+  });
+}
+
 /** The current term of an identity, from its protocol versions (oldest first, as served). */
 export function identityTerm(
   protocol: ItemProtocol,
@@ -84,9 +100,10 @@ export function identityTerm(
     case 'dotbit': {
       // The witness names the registration; a recycled and re-registered account starts a new
       // term, so only the trailing versions of the current registration are drawn.
-      const registeredAt = protocol.versions.at(-1)!.decoded.registeredAt;
+      const registrations = dotbitRegistrations(protocol.versions);
+      const registeredAt = registrations.at(-1)!;
       let from = protocol.versions.length - 1;
-      while (from > 0 && protocol.versions[from - 1].decoded.registeredAt === registeredAt) from--;
+      while (from > 0 && registrations[from - 1] === registeredAt) from--;
       const current = protocol.versions
         .slice(from)
         .map((version, i) => ({ version, index: from + i }));
@@ -99,8 +116,12 @@ export function identityTerm(
           index,
           expires: secondsMs(version.decoded.expiredAt!, `${id} version ${index + 1} expiry`),
         })),
-        secondsMs(registeredAt, `${id} registeredAt`),
-        'paid at registration'
+        // R3 (lane J): before any witness names a registration, the term is drawn from the
+        // account's first cell, the earliest the chain shows it held.
+        registeredAt === null
+          ? blockMs(current[0].version, `${id} version ${from + 1}`)
+          : secondsMs(registeredAt, `${id} registeredAt`),
+        registeredAt === null ? 'from its first cell' : 'paid at registration'
       );
     }
     case 'bit_cell':

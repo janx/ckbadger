@@ -6,7 +6,13 @@ import { PartReadError, readPart } from '@/components/read-failure';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type DotCellItem, type ItemProtocol, type ProtocolVersion } from '@/lib/api';
+import {
+  api,
+  type DotbitWitnessRead,
+  type DotCellItem,
+  type ItemProtocol,
+  type ProtocolVersion,
+} from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { Hash } from '@/components/ui/hash';
 import { useDetailTier } from '@/components/ui/detail-layout';
@@ -147,108 +153,135 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
   const v = protocol.versions.at(-1);
   if (!v) throw new Error(`${protocol.itemId}: .bit has no versions`);
   const d = v.decoded;
-  const same = d.owner.algorithm === d.manager.algorithm && d.owner.argsHex === d.manager.argsHex;
-  const changes = witnessChanges(d);
-  const flags = subAccountFlags(d);
-  const rows: { key: string; label: string; value: ReactNode }[] = [
-    {
-      key: 'term',
-      label: 'registered → expires',
-      value: (
-        <>
-          <Field name="registered_at" label="registered">
-            <Utc8DateTime timestamp={Number(d.registeredAt) * 1000} />
-          </Field>
-          <Dim> → </Dim>
-          <Field name="expired_at" label="expires">
-            {unitNode(
-              d.expiredAt === null ? (
-                <Dim>not recorded</Dim>
-              ) : (
-                formatUtc8DateTime(Number(d.expiredAt) * 1000)
-              )
-            )}
-          </Field>
-        </>
-      ),
-    },
-    ...(changes.length
-      ? [{ key: 'changes', label: 'last changes', value: <Items items={changes} /> }]
-      : []),
-    {
-      key: 'status',
-      label: 'status · witness',
-      value: (
-        <Items
-          items={[
-            <Field key="s" name="status">
-              0x{d.status.toString(16).padStart(2, '0')} <Dim>raw byte, as stored</Dim>
-            </Field>,
-            <Field key="w" name="witness version">
-              <Dim>witness version</Dim> {d.witnessVersion}
-            </Field>,
-          ]}
-        />
-      ),
-    },
-    { key: 'owner', label: 'owner key', value: <WitnessKey k={d.owner} /> },
-    {
-      key: 'manager',
-      label: 'manager key',
-      value: (
-        <WitnessKey
-          k={d.manager}
-          note={
-            same && (
-              <>
-                <Dim> · </Dim>
-                <span className="text-text">the same as the owner</span>
-              </>
-            )
-          }
-        />
-      ),
-    },
-    {
-      key: 'records',
-      label: 'records · sub-accounts',
-      value: (
-        <Items
-          items={[
-            <Field key="r" name="records">
-              {d.records.length} {countNoun(d.records.length, 'entry', 'entries')}
-            </Field>,
-            ...flags,
-          ]}
-        />
-      ),
-    },
-    {
-      key: 'account',
-      label: 'account → next',
-      value: (
-        <>
-          {/* Lane P2's follow-up (items 8, 9): the account id is set as a head's id (HeadId), not
-              held on one line: 42 characters at 13 px are 327.6 px, past the 288 px of the
-              value column at 320 (the page ran 24 px wide); one line from 360 (328), two halves
-              of 22 characters (171.6) at 320 */}
-          <span title="account id" className="block">
-            <HeadId value={d.accountId} kind="hash" />
-          </span>
-          <Dim> → </Dim>
-          <Field name="next" label="next">
-            {d.nextAccountId === null ? (
-              <Dim>none</Dim>
-            ) : (
-              <AppLink look="inline" href={`/identities/dotbit/${d.nextAccountId}`}>
-                {d.nextAccountName ?? d.nextAccountId}
-              </AppLink>
-            )}
-          </Field>
-        </>
-      ),
-    },
-  ];
+  const expires = (
+    <Field name="expired_at" label="expires">
+      {unitNode(
+        d.expiredAt === null ? (
+          <Dim>not recorded</Dim>
+        ) : (
+          formatUtc8DateTime(Number(d.expiredAt) * 1000)
+        )
+      )}
+    </Field>
+  );
+  // R3 (lane J): what the cell's lock args or its transaction's witnesses cannot give is said,
+  // with the API's reason, in the row it would fill.
+  const notRead = (reason: string | null) => (
+    <span className="[overflow-wrap:anywhere]">
+      <Dim>not read</Dim> · {reason}
+    </span>
+  );
+  const keyRows: { key: string; label: string; value: ReactNode }[] =
+    d.owner && d.manager
+      ? [
+          { key: 'owner', label: 'owner key', value: <WitnessKey k={d.owner} /> },
+          {
+            key: 'manager',
+            label: 'manager key',
+            value: (
+              <WitnessKey
+                k={d.manager}
+                note={
+                  d.owner.algorithm === d.manager.algorithm &&
+                  d.owner.argsHex === d.manager.argsHex && (
+                    <>
+                      <Dim> · </Dim>
+                      <span className="text-text">the same as the owner</span>
+                    </>
+                  )
+                }
+              />
+            ),
+          },
+        ]
+      : [{ key: 'keys', label: 'owner · manager keys', value: notRead(d.lockUnreadable) }];
+  const accountRow = {
+    key: 'account',
+    label: 'account → next',
+    value: (
+      <>
+        {/* Lane P2's follow-up (items 8, 9): the account id is set as a head's id (HeadId), not
+            held on one line: 42 characters at 13 px are 327.6 px, past the 288 px of the
+            value column at 320 (the page ran 24 px wide); one line from 360 (328), two halves
+            of 22 characters (171.6) at 320 */}
+        <span title="account id" className="block">
+          <HeadId value={d.accountId} kind="hash" />
+        </span>
+        <Dim> → </Dim>
+        <Field name="next" label="next">
+          {d.nextAccountId === null ? (
+            <Dim>none</Dim>
+          ) : (
+            <AppLink look="inline" href={`/identities/dotbit/${d.nextAccountId}`}>
+              {d.nextAccountName ?? d.nextAccountId}
+            </AppLink>
+          )}
+        </Field>
+      </>
+    ),
+  };
+  let rows: { key: string; label: string; value: ReactNode }[];
+  if (d.witnessUnreadable !== null) {
+    rows = [
+      { key: 'witness', label: 'witness', value: notRead(d.witnessUnreadable) },
+      { key: 'term', label: 'expires', value: expires },
+      ...keyRows,
+      accountRow,
+    ];
+  } else {
+    const changes = witnessChanges(d);
+    const flags = subAccountFlags(d);
+    rows = [
+      {
+        key: 'term',
+        label: 'registered → expires',
+        value: (
+          <>
+            <Field name="registered_at" label="registered">
+              <Utc8DateTime timestamp={Number(d.registeredAt) * 1000} />
+            </Field>
+            <Dim> → </Dim>
+            {expires}
+          </>
+        ),
+      },
+      ...(changes.length
+        ? [{ key: 'changes', label: 'last changes', value: <Items items={changes} /> }]
+        : []),
+      {
+        key: 'status',
+        label: 'status · witness',
+        value: (
+          <Items
+            items={[
+              <Field key="s" name="status">
+                0x{d.status.toString(16).padStart(2, '0')} <Dim>raw byte, as stored</Dim>
+              </Field>,
+              <Field key="w" name="witness version">
+                <Dim>witness version</Dim> {d.witnessVersion}
+              </Field>,
+            ]}
+          />
+        ),
+      },
+      ...keyRows,
+      {
+        key: 'records',
+        label: 'records · sub-accounts',
+        value: (
+          <Items
+            items={[
+              <Field key="r" name="records">
+                {d.records.length} {countNoun(d.records.length, 'entry', 'entries')}
+              </Field>,
+              ...flags,
+            ]}
+          />
+        ),
+      },
+      accountRow,
+    ];
+  }
   return (
     <Tier2Section title="Account data, from the witness">
       <div className="min-w-0">
@@ -270,7 +303,9 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
       {/* a sentence, the reading ink at 13 px, its link in its look (ink and size roles: a credit in
           the quiet ink at 12 px) */}
       <p className="text-text text-small max-w-measure">
-        Decoded from the account data in the witness of tx{' '}
+        {d.witnessUnreadable === null
+          ? 'Decoded from the account data in the witness of tx'
+          : 'Read from the cell itself; its transaction is tx'}{' '}
         <AppLink
           look="inline"
           // the witness's transaction opened at the account cell it made (its fold never hides it)
@@ -293,7 +328,7 @@ function witnessTime(value: string | null): ReactNode {
 }
 
 /** R2b-b-17: items only for the fields the API serves; "0" is a time never set. */
-function witnessChanges(d: Of<'dotbit'>['versions'][number]['decoded']): ReactNode[] {
+function witnessChanges(d: DotbitWitnessRead): ReactNode[] {
   const items: ReactNode[] = [];
   for (const [name, label, value] of [
     ['last_transfer_account_at', 'transfer', d.lastTransferAccountAt],
@@ -315,7 +350,7 @@ function witnessChanges(d: Of<'dotbit'>['versions'][number]['decoded']): ReactNo
   return items;
 }
 
-function subAccountFlags(d: Of<'dotbit'>['versions'][number]['decoded']): ReactNode[] {
+function subAccountFlags(d: DotbitWitnessRead): ReactNode[] {
   const items: ReactNode[] = [];
   if (d.enableSubAccount !== undefined)
     items.push(

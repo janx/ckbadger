@@ -8,7 +8,7 @@ import {
   type IdentityProtocol,
 } from '@/components/identity/identity-overview';
 import { identityTerm } from '@/lib/identity-term';
-import type { ItemProtocol } from '@/lib/api';
+import type { DotbitWitnessRead, ItemProtocol, ProtocolVersion } from '@/lib/api';
 import {
   bitCellProtocolProducer,
   didProtocolProducer,
@@ -21,8 +21,13 @@ import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 const NOW = Date.parse('2026-10-25T13:54:13Z');
 const sec = (iso: string) => String(Date.parse(iso) / 1000);
 
-function valar(): Extract<ItemProtocol, { kind: 'dotbit' }> {
-  const p = structuredClone(dotbitV4ProtocolProducer) as Extract<ItemProtocol, { kind: 'dotbit' }>;
+/** A `.bit` protocol whose every version's witness was read (R3, lane J: the read variant). */
+type ReadDotbit = Extract<ItemProtocol, { kind: 'dotbit' }> & {
+  versions: ProtocolVersion<DotbitWitnessRead>[];
+};
+
+function valar(): ReadDotbit {
+  const p = structuredClone(dotbitV4ProtocolProducer) as ReadDotbit;
   const v0 = p.versions[0];
   v0.decoded.registeredAt = sec('2024-02-20T00:56:57Z');
   v0.decoded.expiredAt = sec('2025-02-20T00:56:57Z');
@@ -243,6 +248,63 @@ describe('identity facts draw no metric with nothing to say', () => {
     expect(factLabels()).not.toContain('Expires');
     expect(document.body).not.toHaveTextContent('not recorded');
     expect(factLabels()).toContain('Registered');
+  });
+});
+
+// R3 (lane J): the latest version's transaction carries no account data the API reads: the
+// rail and the summary say the records are not stated rather than "none set".
+describe('.bit whose latest version has no account witness', () => {
+  function withoutWitness() {
+    const p = valar();
+    const last = p.versions[2];
+    (p.versions as ProtocolVersion<unknown>[])[2] = {
+      ...last,
+      decoded: {
+        accountId: last.decoded.accountId,
+        nextAccountId: null,
+        nextAccountName: null,
+        expiredAt: last.decoded.expiredAt,
+        owner: last.decoded.owner,
+        manager: last.decoded.manager,
+        lockUnreadable: null,
+        witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+      },
+    };
+    return p as Extract<ItemProtocol, { kind: 'dotbit' }>;
+  }
+
+  it('keeps its registration and says the records are not stated', () => {
+    const protocol = withoutWitness();
+    render(
+      <Facts
+        protocol={protocol}
+        term={identityTerm(protocol)}
+        now={NOW}
+        isLive
+        createdAtBlock={1}
+      />
+    );
+    expect(fact('Records')).toHaveTextContent(
+      'Recordsnot stated · its latest transaction carries no account data read here'
+    );
+    expect(fact('Registered')).toHaveTextContent('2024-02-20');
+    expect(fact('Sub-accounts')).toBeNull();
+  });
+
+  it('says so in the summary', () => {
+    const protocol = withoutWitness();
+    render(
+      <IdentitySummary
+        protocol={protocol}
+        term={identityTerm(protocol)}
+        now={NOW}
+        isLive
+        subject="valar.bit"
+      />
+    );
+    expect(screen.getByTestId('identity-summary')).toHaveTextContent(
+      'Registered on 2024-02-20 and renewed twice, it is held until 2027-02-19. Its owner has never changed. Its latest transaction carries no account data read here, so its records are not stated.'
+    );
   });
 });
 

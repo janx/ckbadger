@@ -2026,12 +2026,35 @@ export interface DidDocumentUnreadable {
   /** Why the cell's data cannot be read as a did:ckb document (the decoder's words). */
   documentUnreadable: string;
 }
-export interface DotbitProtocol {
+/** A `.bit` das-lock key: its algorithm and args. */
+export interface DotbitKey {
+  algorithm: number;
+  argsHex: string;
+}
+/**
+ * A `.bit` AccountCell version as `/protocol` reads it. What the cell itself says is always there:
+ * its account id, next account and expiry (data), and the owner and manager its lock args name.
+ * R3 (lane J): the account data comes from the transaction's AccountCellData witness; when that
+ * cannot be read, `witnessUnreadable` says why and the witness's fields are absent.
+ */
+export type DotbitProtocol = DotbitWitnessRead | DotbitWitnessUnreadable;
+interface DotbitCellFacts {
   accountId: string;
-  account: string;
   nextAccountId: string | null;
   nextAccountName: string | null;
   expiredAt: string | null;
+  /** null when the lock args name no das-lock key the API reads; `lockUnreadable` says why. */
+  owner: DotbitKey | null;
+  manager: DotbitKey | null;
+  lockUnreadable: string | null;
+}
+export interface DotbitWitnessUnreadable extends DotbitCellFacts {
+  /** Why the account data cannot be read from the transaction's witnesses. */
+  witnessUnreadable: string;
+}
+export interface DotbitWitnessRead extends DotbitCellFacts {
+  witnessUnreadable: null;
+  account: string;
   witnessVersion: number;
   registeredAt: string;
   status: number;
@@ -2043,8 +2066,6 @@ export interface DotbitProtocol {
   lastEditRecordsAt?: string | null;
   enableSubAccount?: number | null;
   renewSubAccountPrice?: string | null;
-  owner: { algorithm: number; argsHex: string };
-  manager: { algorithm: number; argsHex: string };
   records: {
     type: string;
     key: string;

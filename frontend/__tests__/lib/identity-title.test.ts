@@ -61,6 +61,24 @@ describe('identityTitleParts (the identity page and the cell inventory line, one
     });
   });
 
+  // R3 (lane J): a `.bit` version whose witness cannot be read names no account; the title given
+  // (the account's own name, or its short id) stands.
+  it('names a .bit by its given title when its latest witness cannot be read', () => {
+    const dotbit = {
+      kind: 'dotbit',
+      itemId: '0x00',
+      versions: [
+        version({ witnessUnreadable: null, account: 'old.bit' }),
+        version({ witnessUnreadable: 'no AccountCellData witness' }),
+      ],
+    } as unknown as Extract<ItemProtocol, { kind: 'dotbit' }>;
+    expect(identityTitleParts('dotbit', 'alice.bit', dotbit)).toEqual({
+      name: 'alice',
+      suffix: '.bit',
+      full: 'alice.bit',
+    });
+  });
+
   it('names .cell by the title it is given', () => {
     expect(identityTitleParts('dotcell', 'verification.cell', undefined)).toEqual({
       name: 'verification',

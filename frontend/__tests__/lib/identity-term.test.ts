@@ -1,5 +1,11 @@
-import { identityTerm, ownerRun, ownerRuns, termDays } from '@/lib/identity-term';
-import type { ItemProtocol } from '@/lib/api';
+import {
+  dotbitRegistrations,
+  identityTerm,
+  ownerRun,
+  ownerRuns,
+  termDays,
+} from '@/lib/identity-term';
+import type { DotbitWitnessRead, ItemProtocol, ProtocolVersion } from '@/lib/api';
 import {
   bitCellProtocolProducer,
   didProtocolProducer,
@@ -12,8 +18,13 @@ const sec = (iso: string) => String(Date.parse(iso) / 1000);
 const ms = (iso: string) => String(Date.parse(iso));
 
 /** valar.bit's history, shaped like the API: one registration, two renewals, three edits. */
-function valar(): Extract<ItemProtocol, { kind: 'dotbit' }> {
-  const p = structuredClone(dotbitV4ProtocolProducer) as Extract<ItemProtocol, { kind: 'dotbit' }>;
+/** A `.bit` protocol whose every version's witness was read (R3, lane J: the read variant). */
+type ReadDotbit = Extract<ItemProtocol, { kind: 'dotbit' }> & {
+  versions: ProtocolVersion<DotbitWitnessRead>[];
+};
+
+function valar(): ReadDotbit {
+  const p = structuredClone(dotbitV4ProtocolProducer) as ReadDotbit;
   const base = p.versions[0];
   const at = (
     when: string,
@@ -80,6 +91,48 @@ describe('identityTerm (ID-C7)', () => {
     expect(identityTerm(p)).toEqual({ kind: 'unrecorded', version: 5 });
   });
 
+  // R3 (lane J): a version whose transaction carries no account data keeps the registration of
+  // the version before it, as the indexer keeps it; before any witness, the term starts at the
+  // account's first cell.
+  it('keeps a .bit registration across a version without a witness', () => {
+    const p = valar();
+    const last = p.versions[4];
+    (p.versions as ProtocolVersion<unknown>[])[4] = {
+      ...last,
+      decoded: {
+        accountId: last.decoded.accountId,
+        nextAccountId: null,
+        nextAccountName: null,
+        expiredAt: last.decoded.expiredAt,
+        owner: last.decoded.owner,
+        manager: last.decoded.manager,
+        lockUnreadable: null,
+        witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+      },
+    };
+    const term = identityTerm(p);
+    if (term.kind !== 'term') throw new Error('expected a term');
+    expect(term.periods[0].label).toBe('paid at registration');
+    expect(term.periods[0].start).toBe(Date.parse('2024-02-20T00:56:57Z'));
+    expect(term.expiresAt).toBe(Date.parse('2027-02-19T00:56:57Z'));
+    expect(dotbitRegistrations(p.versions as never).at(-1)).toBe(sec('2024-02-20T00:56:57Z'));
+  });
+
+  it('draws a .bit term from its first cell when no witness names its registration', () => {
+    const p = valar();
+    for (const v of p.versions as unknown as ProtocolVersion<Record<string, unknown>>[]) {
+      v.decoded.witnessUnreadable = 'the transaction carries no AccountCellData witness';
+    }
+    const term = identityTerm(p);
+    if (term.kind !== 'term') throw new Error('expected a term');
+    expect(term.periods[0]).toEqual({
+      label: 'from its first cell',
+      start: Date.parse('2024-02-20T00:56:57Z'),
+      end: Date.parse('2025-02-20T00:56:57Z'),
+    });
+    expect(term.renewals).toHaveLength(2);
+  });
+
   it('starts a .bit Cell term at minting, and a .cell term at registration with its grace', () => {
     const bit = identityTerm(bitCellProtocolProducer as ItemProtocol);
     if (bit.kind !== 'term') throw new Error('expected a term');
@@ -103,13 +156,13 @@ describe('identityTerm (ID-C7)', () => {
 describe('ownerRun', () => {
   it('finds when the current owner took over and how many owners came before', () => {
     const p = valar();
-    expect(ownerRun(p.versions, (v) => v.decoded.owner.argsHex)).toEqual({
+    expect(ownerRun(p.versions, (v) => v.decoded.owner!.argsHex)).toEqual({
       since: p.versions[0],
       changes: 0,
     });
     p.versions[3].decoded.owner = { algorithm: 8, argsHex: '0x' + '77'.repeat(20) };
     p.versions[4].decoded.owner = { algorithm: 8, argsHex: '0x' + '77'.repeat(20) };
-    expect(ownerRun(p.versions, (v) => v.decoded.owner.argsHex)).toEqual({
+    expect(ownerRun(p.versions, (v) => v.decoded.owner!.argsHex)).toEqual({
       since: p.versions[3],
       changes: 1,
     });

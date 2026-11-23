@@ -204,9 +204,12 @@ export function CanonicalIdentityDetail({
       : null;
   const collectionHref = getIdentityCollectionHref(standard, kind);
   const didDecoded = p?.kind === 'did_ckb' ? p.versions.at(-1)!.decoded : undefined;
+  const dotbitLast = p?.kind === 'dotbit' ? p.versions.at(-1)!.decoded : undefined;
+  // R3 (lane J): a `.bit` version whose witness cannot be read states no records; the account
+  // data section says why.
   const records =
-    p?.kind === 'dotbit'
-      ? p.versions.at(-1)!.decoded.records.map((r) => ({
+    dotbitLast !== undefined
+      ? (dotbitLast.witnessUnreadable === null ? dotbitLast.records : []).map((r) => ({
           key: `${r.type}.${r.key}`,
           valueUtf8: r.value,
           valueHex: r.valueHex,

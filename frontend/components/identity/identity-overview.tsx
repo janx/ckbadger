@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/lock-kind';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { Hash } from '@/components/ui/hash';
-import { ownerRun, termDays, type IdentityTerm } from '@/lib/identity-term';
+import { dotbitRegistrations, ownerRun, termDays, type IdentityTerm } from '@/lib/identity-term';
 import { describeIdentityRecords } from '@/lib/identity-records';
 import { readDidDocument } from '@/lib/did-document';
 import { formatBlockNumber } from '@/lib/format-block';
@@ -171,6 +171,8 @@ function physicalSince(protocol: IdentityProtocol, first: string): ReactNode {
 /** `.bit` sub-accounts from the witness switch (R2b-b-17), since the version that set it. */
 function subAccountsFact(protocol: Extract<IdentityProtocol, { kind: 'dotbit' }>): AssetMetric[] {
   const d = protocol.versions.at(-1)!.decoded;
+  // R3 (lane J): no account data, no switch to read; the Records fact says why.
+  if (d.witnessUnreadable !== null) return [];
   if (d.enableSubAccount === undefined) return [];
   if (d.enableSubAccount === null)
     return [
@@ -181,7 +183,10 @@ function subAccountsFact(protocol: Extract<IdentityProtocol, { kind: 'dotbit' }>
       },
     ];
   const on = d.enableSubAccount !== 0;
-  const since = ownerRun(protocol.versions, (v) => String(v.decoded.enableSubAccount)).since;
+  // A version whose account data cannot be read ends the run: its switch is not known.
+  const since = ownerRun(protocol.versions, (v) =>
+    v.decoded.witnessUnreadable === null ? String(v.decoded.enableSubAccount) : v.cell.txHash
+  ).since;
   return [
     {
       label: 'Sub-accounts',
@@ -331,36 +336,50 @@ export function identityFacts({
   switch (protocol.kind) {
     case 'dotbit': {
       const d = protocol.versions.at(-1)!.decoded;
-      const sameKey =
-        d.owner.algorithm === d.manager.algorithm && d.owner.argsHex === d.manager.argsHex;
+      // R3 (lane J): the keys need lock args the API can read, the registration a witness, the
+      // records the latest version's own account data; what is missing is said.
+      const keys =
+        d.owner && d.manager
+          ? d.owner.algorithm === d.manager.algorithm && d.owner.argsHex === d.manager.argsHex
+            ? 'owner and manager are the same key'
+            : 'owner and manager are different keys'
+          : 'its lock names no owner or manager key read here';
+      const registeredAt = dotbitRegistrations(protocol.versions).at(-1)!;
       return [
-        ownerFact(
-          protocol,
-          <V>
-            {sameKey
-              ? 'owner and manager are the same key'
-              : 'owner and manager are different keys'}
-          </V>
-        ),
+        ownerFact(protocol, <V>{keys}</V>),
         ...expiryFacts(term, now),
-        blockFact('Registered', Number(d.registeredAt) * 1000, createdAtBlock),
-        {
-          label: 'Records',
-          value: d.records.length ? d.records.length.toLocaleString('en-US') : 'none set',
-          note:
-            typeof d.lastEditRecordsAt === 'string' ? (
-              d.lastEditRecordsAt === '0' ? (
-                <V>never edited</V>
-              ) : (
-                <>
-                  last edited{' '}
-                  <V>
-                    <NoBreak>{formatUtc8Date(Number(d.lastEditRecordsAt) * 1000)}</NoBreak>
-                  </V>
-                </>
-              )
-            ) : undefined,
-        },
+        registeredAt === null
+          ? {
+              label: 'Registered',
+              size: 'body',
+              value: <span className="text-text">not stated</span>,
+              note: <V>no witness states it</V>,
+            }
+          : blockFact('Registered', Number(registeredAt) * 1000, createdAtBlock),
+        d.witnessUnreadable !== null
+          ? {
+              label: 'Records',
+              size: 'body',
+              value: <span className="text-text">not stated</span>,
+              note: <V>its latest transaction carries no account data read here</V>,
+            }
+          : {
+              label: 'Records',
+              value: d.records.length ? d.records.length.toLocaleString('en-US') : 'none set',
+              note:
+                typeof d.lastEditRecordsAt === 'string' ? (
+                  d.lastEditRecordsAt === '0' ? (
+                    <V>never edited</V>
+                  ) : (
+                    <>
+                      last edited{' '}
+                      <V>
+                        <NoBreak>{formatUtc8Date(Number(d.lastEditRecordsAt) * 1000)}</NoBreak>
+                      </V>
+                    </>
+                  )
+                ) : undefined,
+            },
         ...subAccountsFact(protocol),
         // null: the indexer has not derived the .bit Cell index yet — say nothing (L3 ruling).
         ...(bitCells ? [bitCellsFact(bitCells)] : []),
@@ -496,17 +515,26 @@ export function IdentitySummary({
     case 'dotbit': {
       const d = protocol.versions.at(-1)!.decoded;
       const renewals = term.kind === 'term' ? term.renewals.length : 0;
-      const owners = ownerRun(
-        protocol.versions,
-        (v) => `${v.decoded.owner.algorithm}:${v.decoded.owner.argsHex}`
-      );
+      // R3 (lane J): owner keys need every version's lock args read; the registration a witness.
+      const keysRead = protocol.versions.every((v) => v.decoded.owner !== null);
+      const owners = ownerRun(protocol.versions, (v) => JSON.stringify(v.decoded.owner));
+      const registeredAt = dotbitRegistrations(protocol.versions).at(-1)!;
       body = (
         <>
-          Registered on{' '}
-          <B>
-            <NoBreak>{formatUtc8Date(Number(d.registeredAt) * 1000)}</NoBreak>
-          </B>
-          {renewals ? ` and renewed ${times(renewals)}` : ''}
+          {registeredAt === null ? (
+            <>
+              No witness states when it was registered
+              {renewals ? `; it was renewed ${times(renewals)}` : ''}
+            </>
+          ) : (
+            <>
+              Registered on{' '}
+              <B>
+                <NoBreak>{formatUtc8Date(Number(registeredAt) * 1000)}</NoBreak>
+              </B>
+              {renewals ? ` and renewed ${times(renewals)}` : ''}
+            </>
+          )}
           {/* R8: that it is no longer a live account is the page's lede, said once */}
           {!isLive ? (
             '. '
@@ -516,16 +544,22 @@ export function IdentitySummary({
             '. Its expiry is not recorded. '
           )}
           {unitNode(
-            owners.changes === 0
-              ? 'Its owner has never changed. '
-              : `Its owner changed ${times(owners.changes)}, most recently on ${formatUtc8Date(owners.since.cell.timestamp)}. `
+            !keysRead
+              ? 'Its owner key cannot be read from every version of its cell. '
+              : owners.changes === 0
+                ? 'Its owner has never changed. '
+                : `Its owner changed ${times(owners.changes)}, most recently on ${formatUtc8Date(owners.since.cell.timestamp)}. `
           )}
-          {d.records.length
-            ? `${plural(d.records.length, 'record is', 'records are')} set`
-            : 'No records are set'}
-          {typeof d.enableSubAccount === 'number'
-            ? `; sub-accounts are ${d.enableSubAccount !== 0 ? 'on' : 'off'}.`
-            : '.'}
+          {d.witnessUnreadable !== null
+            ? 'Its latest transaction carries no account data read here, so its records are not stated.'
+            : d.records.length
+              ? `${plural(d.records.length, 'record is', 'records are')} set`
+              : 'No records are set'}
+          {d.witnessUnreadable !== null
+            ? ''
+            : typeof d.enableSubAccount === 'number'
+              ? `; sub-accounts are ${d.enableSubAccount !== 0 ? 'on' : 'off'}.`
+              : '.'}
         </>
       );
       break;
