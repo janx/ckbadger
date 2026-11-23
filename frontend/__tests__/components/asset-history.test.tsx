@@ -882,4 +882,71 @@ describe('Asset history', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  // Lane "chart ticks and locale", fault 2 (2026-11-23): the axis of a very large supply. A tick
+  // was a double's product, off its grid (3 × 2e30 is 6.000000000000001e30), and its label every
+  // digit of it before "B", the largest unit a tick could say: "6000000000000001000000B", 23
+  // characters, a 173.6 px gutter for all three plots of a 358 px phone; 32 characters for
+  // 3 × u128::MAX at no decimals. A tick is on its grid at every magnitude, and an axis whose
+  // step is 1e13 or more is written in scientific notation. The readout is the exact supply.
+  it('writes the axis of a supply as large as u128 and above on its grid, in scientific notation', () => {
+    stubChartWidth(358);
+    try {
+      const U128_MAX = BigInt('340282366920938463463374607431768211455');
+      const supplies = (times: readonly number[]) =>
+        daily.map((day, i) => ({ ...day, supply: (U128_MAX * BigInt(times[i])).toString() }));
+      // 8 decimals, u128::MAX then twice it (the API test's own token): 3.4e30 to 6.8e30 tokens
+      const first = render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={supplies([1, 2])}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: 'T', decimals: 8 }}
+        />
+      );
+      let supply = screen.getByRole('img', { name: 'Supply, T' });
+      expect(yTickLabels(supply).map((t) => t.textContent)).toEqual([
+        '2e30',
+        '4e30',
+        '6e30',
+        '8e30',
+      ]);
+      // the gutter the plots share is the least one: no tick of the page is longer than 4 glyphs
+      expect(new Set(screen.getAllByRole('img').map(plotLeftOf))).toEqual(new Set([48]));
+      expect(supply.outerHTML).not.toMatch(/NaN|Infinity/);
+      expect(new Map(factsOf(screen.getByLabelText('History readout'))).get('supply')).toBe(
+        '6,805,647,338,418,769,269,267,492,148,635.3642291 T'
+      );
+      first.unmount();
+      // no decimals, u128::MAX then three times it: 3.4e38 to 1.02e39 tokens, 40 digits
+      render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={supplies([1, 3])}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: 'T', decimals: 0 }}
+        />
+      );
+      supply = screen.getByRole('img', { name: 'Supply, T' });
+      expect(yTickLabels(supply).map((t) => t.textContent)).toEqual([
+        '2.5e38',
+        '5e38',
+        '7.5e38',
+        '1e39',
+        '1.25e39',
+      ]);
+      // "1.25e39", 7 glyphs at 7.2 px and the 8 px to the plot: it was 32 glyphs, 238.4 px
+      expect(new Set(screen.getAllByRole('img').map(plotLeftOf))).toEqual(new Set([58.4]));
+      expect(new Map(factsOf(screen.getByLabelText('History readout'))).get('supply')).toBe(
+        '1,020,847,100,762,815,390,390,123,822,295,304,634,365 T'
+      );
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
 });
