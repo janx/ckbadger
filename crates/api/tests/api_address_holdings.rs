@@ -1693,6 +1693,12 @@ mod short_data_token_chain {
         }
     }
 
+    /// The funder's lock script hash, `0x`-prefixed: the lock every
+    /// transaction of the chain spends from.
+    pub(super) fn funder() -> String {
+        script_hash(&secp(FUNDER))
+    }
+
     /// The holder's lock script hash, `0x`-prefixed: the address the two
     /// routes are asked for.
     pub(super) fn holder() -> String {
@@ -1717,10 +1723,10 @@ mod short_data_token_chain {
         )
     }
 
-    /// A cell of `token` for the holder, with `data_len` bytes of data: 1,000
-    /// units in the first 16 where they fit, filler otherwise.
-    fn token_cell(token: Token, data_len: usize) -> (CellOutput, String) {
-        let mut data = 1000u128.to_le_bytes().to_vec();
+    /// A cell of `token` for the holder, with `data_len` bytes of data:
+    /// `amount` in the first 16 where they fit, filler otherwise.
+    fn token_cell(token: Token, data_len: usize, amount: u128) -> (CellOutput, String) {
+        let mut data = amount.to_le_bytes().to_vec();
         data.resize(data_len.max(16), 0xD7);
         if data_len < 16 {
             data = vec![0xD7; data_len];
@@ -1788,6 +1794,17 @@ mod short_data_token_chain {
         cellbase_outputs: Vec<(CellOutput, String)>,
         txs: Vec<TransactionView>,
     ) -> (BlockResponseWithCycles, [u8; 32]) {
+        block_at(number, T0 + number * 600_000, parent, cellbase_outputs, txs)
+    }
+
+    /// [`block`] at a time of its own.
+    fn block_at(
+        number: u64,
+        timestamp_ms: u64,
+        parent: [u8; 32],
+        cellbase_outputs: Vec<(CellOutput, String)>,
+        txs: Vec<TransactionView>,
+    ) -> (BlockResponseWithCycles, [u8; 32]) {
         use ckb_types::{packed, prelude::*};
         let cellbase = tx(
             vec![CellInput {
@@ -1810,7 +1827,7 @@ mod short_data_token_chain {
         let mut header = HeaderView {
             version: "0x0".to_string(),
             compact_target: "0x1a08a97e".to_string(),
-            timestamp: format!("0x{:x}", T0 + number * 600_000),
+            timestamp: format!("0x{timestamp_ms:x}"),
             number: format!("0x{number:x}"),
             epoch: format!("0x{:x}", (1800u64 << 40) | (number << 24)),
             parent_hash: hex32(parent),
@@ -1870,8 +1887,174 @@ mod short_data_token_chain {
         _chain: TestCkbChain,
     }
 
-    /// The chain, written by the indexer, and the API over its stores.
+    /// The chain of the short-data tests, written by the indexer, and the
+    /// API over its stores: a token cell with 16 bytes of data or more holds
+    /// 1,000 units.
     pub(super) async fn synced() -> Chain {
+        // Block 1, bulk-synced: the cells of each kind.
+        let bulk_cells = [
+            (Some(Token::Minted), 16),
+            (Some(Token::Minted), 0),
+            (Some(Token::Minted), 8),
+            (Some(Token::Unminted), 0),
+            (Some(Token::Unminted), 8),
+            (Some(Token::UnmintedSudt), 8),
+            (None, 0),
+        ];
+        // Block 2, written by the live path.
+        let live_cells = [(Some(Token::Minted), 0), (Some(Token::Unminted), 15)];
+        let holding_1000 = |cells: &[(Option<Token>, usize)]| -> Vec<(Option<Token>, usize, u128)> {
+            cells
+                .iter()
+                .map(|(token, data_len)| (*token, *data_len, 1000))
+                .collect()
+        };
+        synced_with(&holding_1000(&bulk_cells), &holding_1000(&live_cells)).await
+    }
+
+    /// A chain written by the indexer, and the API over its stores. Block 1
+    /// creates `bulk_cells` for the holder and is written by the bulk sync
+    /// (with the genesis block); block 2 creates `live_cells` and is written
+    /// by the live path after its take-over. A cell is its token (none: a
+    /// plain cell), its data length and the amount in its data.
+    pub(super) async fn synced_with(
+        bulk_cells: &[(Option<Token>, usize, u128)],
+        live_cells: &[(Option<Token>, usize, u128)],
+    ) -> Chain {
+        synced_spending(bulk_cells, &[], live_cells).await
+    }
+
+    /// [`synced_with`], where block 2's transaction (the live path's) also
+    /// consumes the cells of `bulk_cells` at the places `live_spends`: cells
+    /// the bulk sync wrote, read back from the store by the live path.
+    pub(super) async fn synced_spending(
+        bulk_cells: &[(Option<Token>, usize, u128)],
+        live_spends: &[usize],
+        live_cells: &[(Option<Token>, usize, u128)],
+    ) -> Chain {
+        synced_chain(bulk_cells, vec![], live_spends, live_cells, vec![]).await
+    }
+
+    /// A cell of the holder's with this type script and data (400 CKB), for
+    /// a chain that needs a cell the three tokens' specs cannot say.
+    pub(super) fn holder_cell(type_: Script, data: String) -> (CellOutput, String) {
+        (
+            CellOutput {
+                capacity: format!("0x{:x}", 400u64 * 100_000_000),
+                lock: secp(HOLDER),
+                type_: Some(type_),
+            },
+            data,
+        )
+    }
+
+    /// An xUDT whose args carry its extension scripts (flags 0x1): the one
+    /// extension names the Unique Cell of [`unique_cell_type`] by its args,
+    /// which binds that cell's token info to the token.
+    pub(super) fn extension_xudt() -> Script {
+        fn molecule_table(items: &[Vec<u8>]) -> Vec<u8> {
+            let header = 4 + 4 * items.len();
+            let total = header + items.iter().map(Vec::len).sum::<usize>();
+            let mut out = u32::try_from(total).unwrap().to_le_bytes().to_vec();
+            let mut offset = header;
+            for item in items {
+                out.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+                offset += item.len();
+            }
+            for item in items {
+                out.extend_from_slice(item);
+            }
+            out
+        }
+        let unique_args = [0x9au8; 20];
+        // Molecule `Bytes`: the header is the content length.
+        let mut args_bytes = u32::try_from(unique_args.len())
+            .unwrap()
+            .to_le_bytes()
+            .to_vec();
+        args_bytes.extend_from_slice(&unique_args);
+        let extension = molecule_table(&[vec![0xcc; 32], vec![1], args_bytes]);
+        let mut args = vec![0xa7u8; 32];
+        args.extend_from_slice(&1u32.to_le_bytes());
+        args.extend_from_slice(&molecule_table(&[extension]));
+        Script {
+            code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", hex::encode(args)),
+        }
+    }
+
+    /// The Unique Cell by its registered pair (the mainnet binary by `data1`),
+    /// with the args [`extension_xudt`] names.
+    pub(super) fn unique_cell_type() -> Script {
+        Script {
+            code_hash: "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628"
+                .to_string(),
+            hash_type: "data1".to_string(),
+            args: format!("0x{}", "9a".repeat(20)),
+        }
+    }
+
+    /// An sUDT whose OWNER is the funder: its args are the hash of the
+    /// funder's lock. The live block's transaction spends the funder's
+    /// change, so it runs the script in owner mode, where `simple_udt.c`
+    /// returns success before it reads an amount: a node serves it whatever
+    /// its outputs hold.
+    pub(super) fn owner_mode_sudt() -> Script {
+        Script {
+            code_hash: ckbadger_indexer::parser::udt::SUDT_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: script_hash(&secp(FUNDER)),
+        }
+    }
+
+    /// The type script hash of a script, `0x`-prefixed.
+    pub(super) fn script_hash(script: &Script) -> String {
+        let hash_type = ckbadger_common::hash_type_from_label(&script.hash_type).unwrap();
+        format!(
+            "0x{}",
+            hex::encode(compute_script_hash(
+                &hex::decode(&script.code_hash[2..]).unwrap(),
+                hash_type,
+                &hex::decode(&script.args[2..]).unwrap(),
+            ))
+        )
+    }
+
+    /// [`synced_spending`], with more cells of the holder's after each
+    /// block's cells and before its change (`bulk_extra` in block 1,
+    /// `live_extra` in block 2), each of 400 CKB. `live_spends` counts
+    /// block 1's cells and then its extra ones.
+    pub(super) async fn synced_chain(
+        bulk_cells: &[(Option<Token>, usize, u128)],
+        bulk_extra: Vec<(CellOutput, String)>,
+        live_spends: &[usize],
+        live_cells: &[(Option<Token>, usize, u128)],
+        live_extra: Vec<(CellOutput, String)>,
+    ) -> Chain {
+        synced_chain_to(
+            bulk_cells,
+            bulk_extra,
+            live_spends,
+            live_cells,
+            live_extra,
+            false,
+        )
+        .await
+    }
+
+    /// [`synced_chain`]; with `a_later_day`, the live path writes a third
+    /// block besides, a day after block 2 (its cellbase alone), so that the
+    /// day of blocks 1 and 2 is a complete one: a route that serves complete
+    /// days only (a token's history) then serves it.
+    pub(super) async fn synced_chain_to(
+        bulk_cells: &[(Option<Token>, usize, u128)],
+        bulk_extra: Vec<(CellOutput, String)>,
+        live_spends: &[usize],
+        live_cells: &[(Option<Token>, usize, u128)],
+        live_extra: Vec<(CellOutput, String)>,
+        a_later_day: bool,
+    ) -> Chain {
         let domain_dir = tempfile::tempdir().unwrap();
         let append_dir = tempfile::tempdir().unwrap();
         let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
@@ -1887,35 +2070,28 @@ mod short_data_token_chain {
             .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
             .unwrap();
 
-        // Block 1, bulk-synced: the cells of each kind.
-        let bulk_cells = [
-            (Some(Token::Minted), 16),
-            (Some(Token::Minted), 0),
-            (Some(Token::Minted), 8),
-            (Some(Token::Unminted), 0),
-            (Some(Token::Unminted), 8),
-            (Some(Token::UnmintedSudt), 8),
-            (None, 0),
-        ];
-        // Block 2, written by the live path.
-        let live_cells = [(Some(Token::Minted), 0), (Some(Token::Unminted), 15)];
-        let outputs = |cells: &[(Option<Token>, usize)], change_ckb: u64| {
+        let outputs = |cells: &[(Option<Token>, usize, u128)],
+                       extra: Vec<(CellOutput, String)>,
+                       change_ckb: u64| {
             let mut outputs: Vec<(CellOutput, String)> = cells
                 .iter()
-                .map(|(token, data_len)| match token {
-                    Some(token) => token_cell(*token, *data_len),
+                .map(|(token, data_len, amount)| match token {
+                    Some(token) => token_cell(*token, *data_len, *amount),
                     None => plain(400, HOLDER),
                 })
                 .collect();
+            outputs.extend(extra);
             outputs.push(plain(change_ckb, FUNDER));
             outputs
         };
+        let bulk_count = bulk_cells.len() + bulk_extra.len();
+        let live_count = live_cells.len() + live_extra.len();
 
         let (genesis, genesis_hash) = block(0, [0; 32], vec![plain(FUND, FUNDER)], vec![]);
-        let first_change = FUND - 400 * bulk_cells.len() as u64 - 1;
+        let first_change = FUND - 400 * bulk_count as u64 - 1;
         let first = tx(
             vec![input(&genesis.block.transactions[0], 0)],
-            outputs(&bulk_cells, first_change),
+            outputs(bulk_cells, bulk_extra, first_change),
             "0x",
         );
         let (b1, b1_hash) = block(
@@ -1924,15 +2100,28 @@ mod short_data_token_chain {
             vec![plain(1_000, FUNDER)],
             vec![first.clone()],
         );
+        let mut second_inputs = vec![input(&first, bulk_count as u32)];
+        second_inputs.extend(live_spends.iter().map(|place| input(&first, *place as u32)));
         let second = tx(
-            vec![input(&first, bulk_cells.len() as u32)],
+            second_inputs,
             outputs(
-                &live_cells,
-                first_change - 400 * live_cells.len() as u64 - 1,
+                live_cells,
+                live_extra,
+                first_change + 400 * live_spends.len() as u64 - 400 * live_count as u64 - 1,
             ),
             "0x",
         );
-        let (b2, _) = block(2, b1_hash, vec![plain(1_000, FUNDER)], vec![second.clone()]);
+        let (b2, b2_hash) = block(2, b1_hash, vec![plain(1_000, FUNDER)], vec![second.clone()]);
+        let later = a_later_day.then(|| {
+            block_at(
+                3,
+                T0 + 2 * 600_000 + 86_400_000,
+                b2_hash,
+                vec![plain(1_000, FUNDER)],
+                vec![],
+            )
+            .0
+        });
 
         ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
             &domain,
@@ -1944,25 +2133,40 @@ mod short_data_token_chain {
         // indexer on the store the bulk sync left) and writes the next block.
         let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
         write_live_batch(&indexer, vec![b2.clone()]).await.unwrap();
+        if let Some(later) = &later {
+            write_live_batch(&indexer, vec![later.clone()])
+                .await
+                .unwrap();
+        }
         drop(indexer);
 
-        let held: Vec<HeldCell> = [(&first, &bulk_cells[..]), (&second, &live_cells[..])]
+        let held: Vec<HeldCell> = [(&first, bulk_cells), (&second, live_cells)]
             .into_iter()
             .flat_map(|(tx, cells)| {
                 cells
                     .iter()
                     .enumerate()
-                    .map(|(index, (token, data_len))| HeldCell {
+                    // a cell of block 1 that block 2 consumed is held no more
+                    .filter(move |(index, _)| {
+                        !(std::ptr::eq(cells, bulk_cells) && live_spends.contains(index))
+                    })
+                    .map(|(index, (token, data_len, amount))| HeldCell {
                         tx_hash: tx.hash.clone(),
                         index: index as u32,
                         token: *token,
                         data_len: *data_len,
-                        amount: (token.is_some() && *data_len >= 16).then_some(1000),
+                        amount: (token.is_some() && *data_len >= 16).then_some(*amount),
                     })
             })
             .collect();
 
-        let chain = seed_ckb_chain(&[genesis, b1, b2].iter().map(node_block).collect::<Vec<_>>());
+        let chain = seed_ckb_chain(
+            &[genesis, b1, b2]
+                .iter()
+                .chain(later.iter())
+                .map(node_block)
+                .collect::<Vec<_>>(),
+        );
         let app = create_router(test_config_with_ckb_db_path(
             domain,
             append,
@@ -2168,5 +2372,645 @@ async fn an_address_owning_a_token_cell_whose_amount_is_lost_is_refused_with_the
                 "{route}: the error names {part}: {error}"
             );
         }
+    }
+}
+
+/// Lane "token row and delta order" (A): a NEW token whose first cell carries
+/// the amount zero, met by the LIVE path. A token has its row from its first
+/// cell that carries an amount, zero included: the bulk sync writes it so,
+/// and every route that reads an indexed cell with an amount asks for the
+/// row. The live path wrote a row from a transfer only, and an amount of zero
+/// is no transfer, so the cell's page, its transaction's detail, its owner's
+/// two address routes and the token's own page answered 500 or 404 until an
+/// amount moved. Here block 2, written by the live path after its take-over,
+/// creates a 16-byte cell holding zero of an xUDT and of an sUDT the chain
+/// has never seen; each route answers 200 and states the cell and the token.
+#[tokio::test]
+async fn a_new_tokens_zero_amount_cell_written_by_the_live_path_is_served_by_every_route() {
+    use short_data_token_chain::{synced_with, Token};
+    let chain = synced_with(
+        &[(None, 0, 0)],
+        &[
+            (Some(Token::Unminted), 16, 0),
+            (Some(Token::UnmintedSudt), 16, 0),
+        ],
+    )
+    .await;
+    assert_every_route_serves_the_zero_cells_of_new_tokens(&chain, 2).await;
+}
+
+/// Lane "token row and delta order", round 2 (1): the same, in the usual
+/// live batch: block 2 also mints 1,000 units of ANOTHER token (a mint is a
+/// transfer), so the live token writer has transfers to write and each new
+/// token's row is the work of its step for a token no transfer of the batch
+/// touches. That step had no test: without it this address and these cells
+/// answered 500 again.
+#[tokio::test]
+async fn a_new_tokens_zero_amount_cell_beside_another_tokens_transfer_is_served_by_every_route() {
+    use short_data_token_chain::{synced_with, Token};
+    let chain = synced_with(
+        &[(None, 0, 0)],
+        &[
+            (Some(Token::Minted), 16, 1000),
+            (Some(Token::Unminted), 16, 0),
+            (Some(Token::UnmintedSudt), 16, 0),
+        ],
+    )
+    .await;
+    // the other token moved in block 2: it is held, with its 1,000 units
+    let (status, tokens) = get(
+        &chain.app,
+        &format!(
+            "/api/v1/addresses/{}/tokens",
+            short_data_token_chain::holder()
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    assert_eq!(tokens["data"][0]["balance"], "1000", "{tokens}");
+    assert_every_route_serves_the_zero_cells_of_new_tokens(&chain, 3).await;
+}
+
+/// What the two tests above ask of a chain whose block 2, written by the live
+/// path, creates 16-byte cells holding zero of tokens the chain has never
+/// seen: every route that reads such a cell or its token answers 200 and
+/// states them. `token_cells` is how many token cells the holder owns.
+async fn assert_every_route_serves_the_zero_cells_of_new_tokens(
+    chain: &short_data_token_chain::Chain,
+    token_cells: usize,
+) {
+    use short_data_token_chain::holder;
+    let app = &chain.app;
+    let owner = holder();
+    let zero_cells: Vec<_> = chain
+        .held
+        .iter()
+        .filter(|cell| cell.amount == Some(0))
+        .collect();
+    assert_eq!(
+        zero_cells
+            .iter()
+            .map(|cell| (cell.data_len, cell.amount))
+            .collect::<Vec<_>>(),
+        vec![(16, Some(0)), (16, Some(0))]
+    );
+
+    // Every route first, so that one failure names all that refuse.
+    let mut paths = vec![
+        format!("/api/v1/addresses/{owner}/holdings"),
+        format!("/api/v1/addresses/{owner}/cells"),
+    ];
+    for cell in &zero_cells {
+        for path in [
+            format!("/api/v1/cells/{}/{}", cell.tx_hash, cell.index),
+            format!("/api/v1/transactions/{}/detail", cell.tx_hash),
+            format!("/api/v1/tokens/{}", cell.token.unwrap().type_hash()),
+        ] {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    let mut refused = Vec::new();
+    for path in &paths {
+        let (status, body) = get(app, path).await;
+        if status != StatusCode::OK {
+            refused.push(format!("{} {path}: {body}", status.as_u16()));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "{} of {} routes refuse a new token's zero-amount cell the live path wrote:\n{}",
+        refused.len(),
+        paths.len(),
+        refused.join("\n")
+    );
+
+    for cell in &zero_cells {
+        let token = cell.token.unwrap();
+        let (_, standard) = token.names();
+        let at = format!("{}:{} ({standard})", cell.tx_hash, cell.index);
+        let zero_of_the_token = |display: &serde_json::Value, at: &str| {
+            assert_eq!(display["kind"], "token", "{at}: {display}");
+            assert_eq!(display["standard"], standard, "{at}: {display}");
+            assert_eq!(display["id"], token.type_hash(), "{at}: {display}");
+            assert_eq!(display["amount"], "0", "{at}: {display}");
+            assert!(display["noAmountReason"].is_null(), "{at}: {display}");
+        };
+
+        let (status, detail) = get(
+            app,
+            &format!("/api/v1/cells/{}/{}", cell.tx_hash, cell.index),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the cell {at}: {detail}");
+        zero_of_the_token(&detail["display"], &format!("the cell {at}"));
+        assert_eq!(
+            detail["dataAnalysis"]["token"]["rawAmount"], "0",
+            "the cell {at}: {detail}"
+        );
+
+        let (status, tx) = get(
+            app,
+            &format!("/api/v1/transactions/{}/detail", cell.tx_hash),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the transaction of {at}: {tx}");
+        zero_of_the_token(
+            &tx["outputs"][cell.index as usize]["display"],
+            &format!("the transaction's output {at}"),
+        );
+
+        let (status, token_page) = get(app, &format!("/api/v1/tokens/{}", token.type_hash())).await;
+        assert_eq!(status, StatusCode::OK, "the token of {at}: {token_page}");
+        assert_eq!(token_page["standard"], standard, "{token_page}");
+        assert_eq!(token_page["totalSupply"], "0", "{token_page}");
+        assert_eq!(token_page["holdersCount"], 0, "{token_page}");
+        assert_eq!(token_page["transfersCount"], 0, "{token_page}");
+    }
+
+    let (status, holdings) = get(app, &format!("/api/v1/addresses/{owner}/holdings")).await;
+    assert_eq!(status, StatusCode::OK, "{holdings}");
+    assert_eq!(
+        holdings["classes"]["token"]["cellCount"], token_cells,
+        "{holdings}"
+    );
+    // an amount of zero is a token cell and no holding of a token
+    assert_eq!(
+        holdings["holdings"]["token"],
+        token_cells - zero_cells.len(),
+        "{holdings}"
+    );
+
+    let (status, cells) = get(
+        app,
+        &format!("/api/v1/addresses/{owner}/cells?class=token&limit=100"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cells}");
+    let rows: Vec<_> = cells["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["display"]["amount"] == "0")
+        .collect();
+    assert_eq!(rows.len(), zero_cells.len(), "{cells}");
+    assert_eq!(
+        cells["data"].as_array().unwrap().len(),
+        token_cells,
+        "{cells}"
+    );
+    for (row, cell) in rows.iter().zip(&zero_cells) {
+        assert_eq!(
+            (row["txHash"].as_str(), row["outputIndex"].as_u64()),
+            (Some(cell.tx_hash.as_str()), Some(u64::from(cell.index))),
+            "{row}"
+        );
+        assert_eq!(row["display"]["amount"], "0", "{row}");
+        assert_eq!(
+            row["display"]["id"],
+            cell.token.unwrap().type_hash(),
+            "{row}"
+        );
+    }
+}
+
+/// Lane "token row and delta order" (A.3), what the refusal of a lost token
+/// row must not stop: the hand-over. The bulk sync writes a token's row from
+/// its first cell that carries an amount, zero included; the live path, in a
+/// process of its own on that store, consumes those very cells (it reads
+/// each from the store, with its token's row) and goes on. Block 1 (bulk)
+/// creates a zero-amount cell of an xUDT and of an sUDT; block 2 (live)
+/// consumes both and creates one more of the xUDT. Each token keeps the row
+/// its first cell gave it, and the routes serve what is left.
+#[tokio::test]
+async fn the_live_path_consumes_a_zero_amount_cell_the_bulk_sync_wrote_and_its_token_keeps_its_row()
+{
+    use short_data_token_chain::{holder, synced_spending, Token};
+    // `synced_spending` unwraps the live batch: a stop is this test's failure.
+    let chain = synced_spending(
+        &[
+            (Some(Token::Unminted), 16, 0),
+            (Some(Token::UnmintedSudt), 16, 0),
+            (None, 0, 0),
+        ],
+        &[0, 1],
+        &[(Some(Token::Unminted), 16, 0)],
+    )
+    .await;
+    let app = &chain.app;
+    let owner = holder();
+    assert_eq!(
+        chain
+            .held
+            .iter()
+            .map(|cell| (cell.token, cell.amount))
+            .collect::<Vec<_>>(),
+        vec![(None, None), (Some(Token::Unminted), Some(0))],
+        "the plain cell of block 1 and the zero cell of block 2 are what the holder owns"
+    );
+    for token in [Token::Unminted, Token::UnmintedSudt] {
+        let (status, page) = get(app, &format!("/api/v1/tokens/{}", token.type_hash())).await;
+        assert_eq!(status, StatusCode::OK, "{token:?}: {page}");
+        assert_eq!(page["totalSupply"], "0", "{token:?}: {page}");
+    }
+    let (status, cells) = get(app, &format!("/api/v1/addresses/{owner}/cells")).await;
+    assert_eq!(status, StatusCode::OK, "{cells}");
+    assert_eq!(cells["data"].as_array().unwrap().len(), 2, "{cells}");
+    let (status, holdings) = get(app, &format!("/api/v1/addresses/{owner}/holdings")).await;
+    assert_eq!(status, StatusCode::OK, "{holdings}");
+    assert_eq!(holdings["classes"]["token"]["cellCount"], 1, "{holdings}");
+}
+
+/// Lane "token row and delta order", round 2 (5): what the API answers for a
+/// token whose Unique Cell is created, by the live path, in a block where
+/// another token moves and its own does not. Block 1 (the bulk sync) issues
+/// token T, an xUDT whose extension names a Unique Cell, to the holder: its
+/// row, unnamed. Block 2 (the live path) consumes T's cell and creates it
+/// again for the holder with the same amount, creates the Unique Cell (name
+/// "RGB++ Protocol", symbol "RGB++", decimals 8) and mints 1,000 units of
+/// another token. `/tokens/{T}` then states what the chain says of T: the
+/// live writer handed a stored row its on-chain metadata only for a transfer
+/// of that token (or in a batch without any transfer), so T stayed unnamed.
+#[tokio::test]
+async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served_with_its_name() {
+    use short_data_token_chain::{
+        extension_xudt, holder_cell, script_hash, synced_chain, unique_cell_type, Token,
+    };
+    let amount = format!("0x{}", hex::encode(1_000_000u128.to_le_bytes()));
+    let chain = synced_chain(
+        &[],
+        vec![holder_cell(extension_xudt(), amount.clone())],
+        &[0],
+        &[(Some(Token::Minted), 16, 1000)],
+        vec![
+            holder_cell(
+                unique_cell_type(),
+                // decimals 8, "RGB++ Protocol", "RGB++": the real mainnet payload
+                "0x080e5247422b2b2050726f746f636f6c055247422b2b".to_string(),
+            ),
+            holder_cell(extension_xudt(), amount),
+        ],
+    )
+    .await;
+    let token = script_hash(&extension_xudt());
+    let (status, page) = get(&chain.app, &format!("/api/v1/tokens/{token}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["totalSupply"], "1000000", "{page}");
+    // T did not move in block 2: its one transfer is its issuance
+    assert_eq!(page["transfersCount"], 1, "{page}");
+    assert_eq!(
+        (&page["name"], &page["symbol"], &page["decimals"]),
+        (
+            &serde_json::json!("RGB++ Protocol"),
+            &serde_json::json!("RGB++"),
+            &serde_json::json!(8)
+        ),
+        "the token's name, symbol and decimals are its Unique Cell's: {page}"
+    );
+}
+
+/// Lane "token row and delta order", round 5: what the API answers over a
+/// store the LIVE path wrote for sums above u128. Block 2 (the live path)
+/// mints two cells of `u128::MAX` of a new sUDT to the holder, in owner mode
+/// (`owner_mode_sudt`). The live sync stopped at that block; now every route
+/// that reads the changed rows answers 200 with the exact decimal strings:
+/// the token (its supply, 2 × u128::MAX), its holders, its transfers, the
+/// holder's tokens, activities and holdings, the transaction, each cell
+/// (whose own amount is u128::MAX), and the token's other routes (its
+/// activities, activity feed, transactions, history, supply events,
+/// distribution, capacity chart, and the token list).
+///
+/// Round 6 (C4): the routes that were held to 200 only are held to their
+/// exact strings (the transaction's detail, the holder's holdings and
+/// cells); the transaction's activity is asked and exact; and the live path
+/// writes a third block a day later, so that the mint's day is a complete
+/// one and the token's history serves its `daily[].supply` above u128.
+#[tokio::test]
+async fn sums_above_u128_written_by_the_live_path_are_served_exactly_by_every_route() {
+    use short_data_token_chain::{
+        holder, holder_cell, owner_mode_sudt, script_hash, synced_chain_to,
+    };
+    const ONCE_MAX: &str = "340282366920938463463374607431768211455";
+    const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+    let max = format!("0x{}", hex::encode(u128::MAX.to_le_bytes()));
+    // … and a block a day later, so that the mint's day is a complete one
+    let chain = synced_chain_to(
+        &[],
+        vec![],
+        &[],
+        &[],
+        vec![
+            holder_cell(owner_mode_sudt(), max.clone()),
+            holder_cell(owner_mode_sudt(), max),
+        ],
+        true,
+    )
+    .await;
+    let app = &chain.app;
+    let owner = holder();
+    let funder = short_data_token_chain::funder();
+    let token = script_hash(&owner_mode_sudt());
+    // the holder's two token cells, by the cells route (it refuses with the
+    // others below if the store is not served)
+    let (status, listed) = get(app, &format!("/api/v1/addresses/{owner}/cells?class=token")).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the holder's token cells of a store the live path wrote: {listed}"
+    );
+    let cells: Vec<(String, u64)> = listed["data"]
+        .as_array()
+        .expect("the holder's token cells")
+        .iter()
+        .map(|row| {
+            (
+                row["txHash"].as_str().unwrap().to_string(),
+                row["outputIndex"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(cells.len(), 2, "the holder's two token cells: {listed}");
+    let tx_hash = cells[0].0.clone();
+
+    // Every route first, so that one failure names all that refuse.
+    let mut paths = vec![
+        format!("/api/v1/tokens/{token}"),
+        format!("/api/v1/tokens/{token}/holders?limit=10"),
+        format!("/api/v1/tokens/{token}/transfers"),
+        format!("/api/v1/addresses/{owner}/tokens"),
+        format!("/api/v1/addresses/{owner}/activities"),
+        format!("/api/v1/addresses/{owner}/holdings"),
+        format!("/api/v1/addresses/{owner}/cells"),
+        format!("/api/v1/transactions/{tx_hash}/detail"),
+    ];
+    let activity_path = format!("/api/v1/transactions/{tx_hash}/activity");
+    for (cell_tx, index) in &cells {
+        paths.push(format!("/api/v1/cells/{cell_tx}/{index}"));
+    }
+    // the token's other routes (paths[10..])
+    for route in [
+        "activities",
+        "activity-feed",
+        "transactions",
+        "history",
+        "supply-events",
+        "distribution",
+        "charts/capacity-history",
+    ] {
+        paths.push(format!("/api/v1/tokens/{token}/{route}"));
+    }
+    paths.push("/api/v1/tokens".to_string());
+    paths.push(activity_path.clone());
+    let mut answers = std::collections::HashMap::new();
+    let mut refused = Vec::new();
+    for path in &paths {
+        let (status, body) = get(app, path).await;
+        if status != StatusCode::OK {
+            refused.push(format!("{} {path}: {body}", status.as_u16()));
+        }
+        answers.insert(path.clone(), body);
+    }
+    assert!(
+        refused.is_empty(),
+        "{} of {} routes refuse a sum above u128 the live path wrote:\n{}",
+        refused.len(),
+        paths.len(),
+        refused.join("\n")
+    );
+
+    // the token's other routes: every sum they state is the exact string
+    let of_token = |route: &str| &answers[&format!("/api/v1/tokens/{token}/{route}")];
+    let exact = |route: &str, answer: &serde_json::Value, pointer: &str| {
+        assert_eq!(
+            answer.pointer(pointer),
+            Some(&serde_json::json!(TWICE_MAX)),
+            "{route} {pointer}: {answer}"
+        );
+    };
+    for (route, pointer) in [
+        ("activities", "/data/0/transfers/0/amount"),
+        ("activity-feed", "/data/0/items/0/amount"),
+        ("activity-feed", "/data/0/participants/1/itemDeltas/0/delta"),
+        ("transactions", "/data/0/activity/items/0/amount"),
+        ("supply-events", "/data/0/amount"),
+        ("supply-events", "/data/0/supplyAfter"),
+        ("distribution", "/totalSupply"),
+        ("distribution", "/largestHolderBalance"),
+        ("distribution", "/buckets/6/balance"),
+    ] {
+        exact(route, of_token(route), pointer);
+    }
+    exact(
+        "the token list",
+        &answers["/api/v1/tokens"],
+        "/data/0/totalSupply",
+    );
+    let history = of_token("history");
+    assert_eq!(
+        (&history["mintCount"], &history["transfersCount"]),
+        (&serde_json::json!(1), &serde_json::json!(1)),
+        "the token's history: {history}"
+    );
+    // the mint's day is complete (block 3 is a day later): the day's supply
+    // above u128 is the exact string
+    assert_eq!(
+        (&history["completeThrough"], &history["daily"]),
+        (
+            &serde_json::json!("2026-09-22"),
+            &serde_json::json!([{
+                "date": "2026-09-22",
+                "supply": TWICE_MAX,
+                "capacity": "80000000000",
+                "occupiedCapacity": "28400000000",
+                "freeCapacity": "51600000000",
+            }])
+        ),
+        "the token's history, its one complete day: {history}"
+    );
+
+    // the transaction's activity: the item moved and the party's delta
+    let activity = &answers[&activity_path];
+    assert_eq!(
+        activity["items"],
+        serde_json::json!([{
+            "kind": "token",
+            "typeScriptHash": token,
+            "amount": TWICE_MAX,
+            "movement": "mint",
+            "parties": 1,
+            "decimals": null,
+            "symbol": null,
+        }]),
+        "the transaction's activity, its item: {activity}"
+    );
+    let parties: Vec<(&str, &str, Vec<&str>)> = activity["participants"]
+        .as_array()
+        .expect("the activity's parties")
+        .iter()
+        .map(|party| {
+            (
+                party["lockHash"].as_str().unwrap(),
+                party["ckbDelta"].as_str().unwrap(),
+                party["itemDeltas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|delta| delta["delta"].as_str().unwrap())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        parties,
+        vec![
+            (funder.as_str(), "-80100000000", vec![]),
+            (owner.as_str(), "80000000000", vec![TWICE_MAX]),
+        ],
+        "the transaction's activity, its parties: {activity}"
+    );
+
+    // the transaction's detail: each token output states its own amount
+    let detail = &answers[&paths[7]];
+    let outputs: Vec<(&str, &str, Option<&str>)> = detail["outputs"]
+        .as_array()
+        .expect("the transaction's outputs")
+        .iter()
+        .map(|output| {
+            (
+                output["cellType"].as_str().unwrap(),
+                output["capacity"].as_str().unwrap(),
+                output["display"]["amount"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        (
+            detail["fee"].as_str(),
+            detail["inputsCapacity"].as_str(),
+            outputs
+        ),
+        (
+            Some("100000000"),
+            Some("9999900000000"),
+            vec![
+                ("sudt", "40000000000", Some(ONCE_MAX)),
+                ("sudt", "40000000000", Some(ONCE_MAX)),
+                ("plain", "9919800000000", None),
+            ]
+        ),
+        "the transaction's detail: {detail}"
+    );
+
+    // the holder's holdings: two token cells of one token, their capacity
+    let holdings = &answers[&paths[5]];
+    assert_eq!(
+        (
+            &holdings["balance"],
+            &holdings["classes"]["token"],
+            &holdings["holdings"],
+            &holdings["liveCellsCount"],
+        ),
+        (
+            &serde_json::json!("80000000000"),
+            &serde_json::json!({
+                "capacity": "80000000000",
+                "cellCount": 2,
+                "occupiedCapacity": "28400000000",
+            }),
+            &serde_json::json!({"dao": 0, "identity": 0, "object": 0, "token": 1}),
+            &serde_json::json!(2),
+        ),
+        "the holder's holdings: {holdings}"
+    );
+
+    // the holder's cells: each states its own amount
+    let listed_cells = &answers[&paths[6]];
+    let rows: Vec<(&str, u64, &str, &str, &str, &str)> = listed_cells["data"]
+        .as_array()
+        .expect("the holder's cells")
+        .iter()
+        .map(|row| {
+            (
+                row["txHash"].as_str().unwrap(),
+                row["outputIndex"].as_u64().unwrap(),
+                row["class"].as_str().unwrap(),
+                row["capacity"].as_str().unwrap(),
+                row["display"]["id"].as_str().unwrap(),
+                row["display"]["amount"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        (listed_cells["total"].as_u64(), rows),
+        (
+            Some(2),
+            vec![
+                (
+                    tx_hash.as_str(),
+                    0,
+                    "token",
+                    "40000000000",
+                    token.as_str(),
+                    ONCE_MAX
+                ),
+                (
+                    tx_hash.as_str(),
+                    1,
+                    "token",
+                    "40000000000",
+                    token.as_str(),
+                    ONCE_MAX
+                ),
+            ]
+        ),
+        "the holder's cells: {listed_cells}"
+    );
+    let page = &answers[&paths[0]];
+    assert_eq!(page["totalSupply"], TWICE_MAX, "the token: {page}");
+    assert_eq!(page["holdersCount"], 1, "the token: {page}");
+    assert_eq!(page["transfersCount"], 1, "the token: {page}");
+    let holders = &answers[&paths[1]];
+    assert_eq!(
+        holders["data"][0]["balance"], TWICE_MAX,
+        "holders: {holders}"
+    );
+    let transfers = &answers[&paths[2]];
+    assert_eq!(
+        transfers["data"][0]["amount"], TWICE_MAX,
+        "transfers: {transfers}"
+    );
+    let tokens = &answers[&paths[3]];
+    assert_eq!(
+        tokens["data"][0]["balance"], TWICE_MAX,
+        "the holder's tokens: {tokens}"
+    );
+    let activities = &answers[&paths[4]];
+    let deltas: Vec<&str> = activities["data"]
+        .as_array()
+        .expect("the holder's activities")
+        .iter()
+        .flat_map(|row| row["itemDeltas"].as_array().cloned().unwrap_or_default())
+        .filter(|delta| delta["kind"] == "token")
+        .map(|delta| delta["delta"].as_str().unwrap_or_default().to_string())
+        .map(|delta| {
+            if delta == TWICE_MAX {
+                TWICE_MAX
+            } else {
+                "another"
+            }
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![TWICE_MAX],
+        "the holder's one token delta, + 2 × u128::MAX: {activities}"
+    );
+    for ((cell_tx, index), path) in cells.iter().zip(&paths[8..]) {
+        let detail = &answers[path];
+        assert_eq!(
+            detail["display"]["amount"], ONCE_MAX,
+            "the cell {cell_tx}:{index} holds its own amount: {detail}"
+        );
     }
 }

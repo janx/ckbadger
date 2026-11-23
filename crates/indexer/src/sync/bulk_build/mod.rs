@@ -3905,6 +3905,12 @@ pub struct BulkArtifactSnapshot {
     /// Exact script binding rows for cross-path regression tests.
     pub script_binding_rows: ScriptBindingRows,
     pub cell_payloads: HashMap<Vec<u8>, LiveCellInfo>,
+    /// `CF_CELLS`, raw: every key and value of the append-only store as the
+    /// bulk sync wrote them (`cell_payloads` is the same rows decoded), for
+    /// the parity harness's byte-for-byte comparison. In the unit tests'
+    /// build only: no other build has the field or collects it.
+    #[cfg(test)]
+    pub cell_payload_rows: BTreeMap<Vec<u8>, Vec<u8>>,
     pub live_cells: HashMap<Vec<u8>, i64>,
     pub consumed_cells: HashMap<Vec<u8>, ConsumedCellMeta>,
     pub cell_by_lock: HashSet<Vec<u8>>,
@@ -4526,6 +4532,11 @@ fn collect_bulk_artifact_snapshot(
         cell_by_type_code,
         cell_by_data_hash,
     ) = collect_cell_snapshot(domain_store, append_store)?;
+    #[cfg(test)]
+    let cell_payload_rows = append_store
+        .iterator_cf(append_store.cf_cells(), IteratorMode::Start)
+        .map(|row| row.map(|(key, value)| (key.to_vec(), value.to_vec())))
+        .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
     let (addr_txs, addr_txs_by_prefix, addr_prefix_stats) = collect_addr_tx_snapshot(domain_store)?;
     let collection_activity_daily = domain_store
         .iterator_cf(
@@ -4591,6 +4602,8 @@ fn collect_bulk_artifact_snapshot(
         script_daily_deltas,
         script_binding_rows,
         cell_payloads,
+        #[cfg(test)]
+        cell_payload_rows,
         live_cells,
         consumed_cells,
         cell_by_lock,
@@ -5269,7 +5282,7 @@ fn build_history_rows_for_block(
                     block_number: tx.block_number,
                     from_lock_hash: transfer.from_lock_hash.clone(),
                     to_lock_hash: transfer.to_lock_hash.clone(),
-                    amount: transfer.amount,
+                    amount: transfer.amount.clone(),
                     is_mint: transfer.is_mint,
                     is_burn: transfer.is_burn,
                     timestamp: tx.timestamp_ms,

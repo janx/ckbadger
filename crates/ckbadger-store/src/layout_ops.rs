@@ -126,12 +126,57 @@ use rocksdb::DB;
 ///
 ///   The API answers 500 on their cells. No row format and no column family
 ///   changes.
+/// - 11: a token's row, and the order of a party's token deltas (lane "token
+///   row and delta order"). What a layout-10 store holds otherwise:
+///   - a token has its `tokens` row, and its transfer counter in
+///     `stats_token`, from its first cell that carries an amount, the amount
+///     zero included, on the live path as on the bulk path. Layout 10's LIVE
+///     path made the row from a transfer only: a token whose first cells
+///     held zero had no row until an amount moved (the API answers 500 on
+///     its cells), and its row then says the block of that movement, so its
+///     first block and its max-supply claim window are wrong and nothing
+///     notices. This build stops rebuild-required at a consumed cell with an
+///     amount whose token has no row; on a layout-10 store that stop would
+///     come or not by the order of the chain;
+///   - what a Unique Cell says of a token with a stored row reaches the row
+///     in every batch the live UDT stage enters (one that creates or
+///     consumes a token cell that carries an amount, or holds a max-supply
+///     claim), whether or not the token itself moves in it. Layout 10's live
+///     path handed a stored row its on-chain metadata only when the token
+///     itself moved in the batch, or when the batch moved no token and held
+///     a max-supply claim (layout 10's writer had no first-cell opener);
+///   - a party's token deltas in a `tx_actions` row are in the chain's order
+///     (the arrived as the party's created cells first show them, then the
+///     departed as its consumed cells do), on both paths. Layout 10 stored
+///     them in a hash order, each build's own;
+///   - the block journal's rows of a block are numbered in the order of
+///     (cf, key) (`BlockOverlay::finish`). Layout 10's were numbered in the
+///     order the batch wrote them in, which for a dozen writers was a hash
+///     order, each build's own. A rollback reads both alike;
+///   - a token amount that is a SUM is exact above `u128::MAX`, in the wide
+///     type (`ckbadger_common::TokenBalance`): a party's token delta in a
+///     `tx_actions` row and a `token_transfers` row's amount. TWO ROW
+///     FORMATS change with it: both held the amount as a fixed `u128` (16
+///     bytes) and hold it compact now (`ckbadger_common::token::compact`: a
+///     length byte and the value's significant bytes). A layout-10 build
+///     summed a party's side in `u128` and stopped, on both sync paths, at a
+///     valid transaction whose cells of one token sum above it for one lock
+///     (owner mode). Live holders come from cells, as the bulk sync's.
+///
+///   No column family changes. The row formats that change are the two
+///   named in the last item: a layout-10 `tx_actions` row that holds an item
+///   delta, and every layout-10 `token_transfers` row, is not read as what
+///   it holds (the 16 fixed bytes are taken for a length byte and what
+///   follows it: the decode fails or gives another value); a `tx_actions`
+///   row without an item delta has the same bytes. The bulk sync writes the
+///   same `tokens` rows as layout 10's; only a re-sync puts the rows an
+///   older LIVE path wrote, and every older row's token deltas, right.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 10;
+pub const STORE_LAYOUT: u32 = 11;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -143,7 +188,9 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      an xUDT extension's Unique Cell bound by its pair, the live code cells indexed by their type \
      script, each code cell's place and time in the code index, every live code cell with a type \
      script indexed with its lock and whether its type is Type ID, the amounts of xUDT-compatible \
-     tokens on both sync paths";
+     tokens on both sync paths, a token's row from its first cell that carries an amount on both \
+     sync paths, a party's token deltas in the chain's order, token sums exact above u128 (a \
+     token delta and a transfer row hold their amount in a compact form)";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

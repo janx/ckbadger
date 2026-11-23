@@ -76,6 +76,17 @@ pub(crate) fn corrupt_stored_row(diagnosis: String) -> anyhow::Error {
 /// own defect and ends the run as a plain error, and the pool mirror records
 /// a failed pending transaction.
 pub(crate) fn lost_stored_udt_amount(error: anyhow::Error) -> anyhow::Error {
+    // A lost token row is the same kind of state, met by the live token
+    // writer alone ([`udt::LostTokenRowAt`]): by its reader of consumed
+    // cells, or by its own step for a token that moves without its row.
+    if error.downcast_ref::<udt::LostTokenRowAt>().is_some() {
+        return corrupt_stored_row(format!(
+            "a stored UDT cell carries an amount and its token is without the row its first \
+             cell with an amount gives it: a row this build wrote, or should have written, is \
+             gone (the store is corrupted, or this build has a defect; an older build's store \
+             is refused at start by its layout): {error:#}"
+        ));
+    }
     if error
         .downcast_ref::<crate::parser::udt::LostUdtAmountAt>()
         .is_none()

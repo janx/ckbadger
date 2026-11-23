@@ -985,29 +985,26 @@ fn parse_token_balance_strict(raw: &str, field_name: &str) -> anyhow::Result<Tok
         .map_err(|e| anyhow::anyhow!("invalid {} '{}': {}", field_name, raw, e))
 }
 
-/// Parse a single UDT transfer amount, whose on-chain representation is u128.
-fn parse_u128_strict(raw: &str, field_name: &str) -> anyhow::Result<u128> {
-    raw.parse::<u128>()
-        .map_err(|e| anyhow::anyhow!("invalid {} '{}': {}", field_name, raw, e))
-}
-
 /// Parse a signed UDT delta decimal string (e.g. "-1000", "222...784") into
-/// (magnitude, negative). A ±u128 net delta does not fit i128, so it is carried as
-/// signed-magnitude. "0"/"-0" normalize to (0, false).
-fn parse_signed_decimal(raw: &str, field_name: &str) -> anyhow::Result<(u128, bool)> {
+/// (magnitude, negative). A party's net of a token is a sum of cell amounts:
+/// it does not fit i128, and a valid chain takes it above u128 (owner mode),
+/// so the magnitude is the wide type, carried with its sign. "0"/"-0"
+/// normalize to (0, false). (It was parsed as a u128, as a transfer's amount
+/// was: a sum above it failed this check's own parse.)
+fn parse_signed_decimal(raw: &str, field_name: &str) -> anyhow::Result<(TokenBalance, bool)> {
     let (neg, digits) = match raw.strip_prefix('-') {
         Some(d) => (true, d),
         None => (false, raw),
     };
-    let magnitude = digits
-        .parse::<u128>()
-        .map_err(|e| anyhow::anyhow!("invalid {} '{}': {}", field_name, raw, e))?;
-    Ok((magnitude, magnitude != 0 && neg))
+    let magnitude = parse_token_balance_strict(digits, field_name)
+        .map_err(|e| anyhow::anyhow!("invalid {} '{}': {:#}", field_name, raw, e))?;
+    let negative = !magnitude.is_zero() && neg;
+    Ok((magnitude, negative))
 }
 
 /// Render a signed-magnitude value as a canonical decimal string ("0", "130", "-100").
-fn signed_decimal_string(magnitude: u128, negative: bool) -> String {
-    if negative && magnitude != 0 {
+fn signed_decimal_string(magnitude: &TokenBalance, negative: bool) -> String {
+    if negative && !magnitude.is_zero() {
         format!("-{}", magnitude)
     } else {
         magnitude.to_string()
@@ -1236,7 +1233,7 @@ fn committed_activity_block(
 
 fn extract_activity_token_deltas(
     activity: &AddressActivityRecord,
-) -> anyhow::Result<Vec<(String, (u128, bool))>> {
+) -> anyhow::Result<Vec<(String, (TokenBalance, bool))>> {
     let mut deltas = Vec::new();
 
     for item in &activity.item_deltas {
@@ -1259,21 +1256,21 @@ fn extract_activity_token_deltas(
 }
 
 fn apply_transfer_delta_to_lookup(
-    lookup: &mut std::collections::HashMap<(String, String, String), (u128, u128)>,
+    lookup: &mut std::collections::HashMap<(String, String, String), (TokenBalance, TokenBalance)>,
     token_type_hash: &str,
     transfer: &TokenTransferApiRecord,
 ) -> anyhow::Result<()> {
     let token_key = normalize_hex_key(token_type_hash);
     let tx_key = normalize_hex_key(&transfer.tx_hash);
-    let amount = parse_u128_strict(&transfer.amount, "token transfer amount")?;
+    let amount = parse_token_balance_strict(&transfer.amount, "token transfer amount")?;
 
-    // Per (token, tx, lock) net delta carried as (received, sent) u128 sums; the signed
-    // net is derived by difference at comparison time (a ±u128 net does not fit i128).
+    // Per (token, tx, lock) net delta carried as (received, sent) sums in the wide type; the
+    // signed net is derived by difference at comparison time.
     let to_lock_key = normalize_hex_key(&transfer.to_lock_hash);
     if !to_lock_key.is_empty() {
         let key = (token_key.clone(), tx_key.clone(), to_lock_key);
-        let entry = lookup.entry(key).or_insert((0, 0));
-        entry.0 = entry.0.checked_add(amount).ok_or_else(|| {
+        let entry = lookup.entry(key).or_default();
+        entry.0 = entry.0.checked_add(&amount).ok_or_else(|| {
             anyhow::anyhow!(
                 "token transfer received overflow: tx_hash={}, token_type_hash={}",
                 transfer.tx_hash,
@@ -1286,8 +1283,8 @@ fn apply_transfer_delta_to_lookup(
         let from_lock_key = normalize_hex_key(from_lock_hash);
         if !from_lock_key.is_empty() {
             let key = (token_key, tx_key, from_lock_key);
-            let entry = lookup.entry(key).or_insert((0, 0));
-            entry.1 = entry.1.checked_add(amount).ok_or_else(|| {
+            let entry = lookup.entry(key).or_default();
+            entry.1 = entry.1.checked_add(&amount).ok_or_else(|| {
                 anyhow::anyhow!(
                     "token transfer sent overflow: tx_hash={}, token_type_hash={}",
                     transfer.tx_hash,
@@ -4363,8 +4360,8 @@ struct TokenActivitySample {
     tx_hash: String,
     block_number: i64,
     token_type_hash: String,
-    /// Signed net delta as (magnitude, negative) — a ±u128 net does not fit i128.
-    delta: (u128, bool),
+    /// Signed net delta as (magnitude, negative), the magnitude in the wide type.
+    delta: (TokenBalance, bool),
 }
 
 /// S19: sampled token activity entries must match token transfers for tx/token/address net delta.
@@ -4475,8 +4472,10 @@ impl Check for TokenActivityTransferBidirectional {
                 .or_insert(sample.block_number);
         }
 
-        let mut transfer_delta_lookup =
-            std::collections::HashMap::<(String, String, String), (u128, u128)>::new();
+        let mut transfer_delta_lookup = std::collections::HashMap::<
+            (String, String, String),
+            (TokenBalance, TokenBalance),
+        >::new();
 
         for (token_type_hash, min_block) in min_block_by_token {
             let mut cursor: Option<String> = None;
@@ -4534,15 +4533,16 @@ impl Check for TokenActivityTransferBidirectional {
                     sample.tx_hash.clone(),
                     sample.lock_hash.clone(),
                 ))
-                .copied()
-                .unwrap_or((0, 0));
-            // Net-difference (no i128 wrap); normalize a zero net to (0, false).
+                .cloned()
+                .unwrap_or_default();
+            // Net-difference, the larger less the smaller; a zero net is (0, false).
             let (amag, aneg) = if recv >= sent {
-                (recv - sent, false)
+                (recv.checked_sub(&sent).expect("recv is the larger"), false)
             } else {
-                (sent - recv, true)
+                (sent.checked_sub(&recv).expect("sent is the larger"), true)
             };
-            let actual = (amag, amag != 0 && aneg);
+            let negative = !amag.is_zero() && aneg;
+            let actual = (amag, negative);
             if actual != sample.delta {
                 findings.push(Finding {
                     entity: format!(
@@ -4551,8 +4551,8 @@ impl Check for TokenActivityTransferBidirectional {
                     ),
                     details: vec![format!(
                         "activity delta={} but transfer delta={}",
-                        signed_decimal_string(sample.delta.0, sample.delta.1),
-                        signed_decimal_string(actual.0, actual.1)
+                        signed_decimal_string(&sample.delta.0, sample.delta.1),
+                        signed_decimal_string(&actual.0, actual.1)
                     )],
                 });
             }
@@ -13729,8 +13729,8 @@ mod tests {
         assert_eq!(
             parsed,
             vec![
-                ("aabb".to_string(), (10u128, true)),
-                ("ccdd".to_string(), (25u128, false)),
+                ("aabb".to_string(), (TokenBalance::from(10u128), true)),
+                ("ccdd".to_string(), (TokenBalance::from(25u128), false)),
             ]
         );
     }
@@ -13772,7 +13772,10 @@ mod tests {
 
     #[test]
     fn test_apply_transfer_delta_to_lookup_handles_transfer_mint_and_burn() {
-        let mut lookup = std::collections::HashMap::<(String, String, String), (u128, u128)>::new();
+        let mut lookup = std::collections::HashMap::<
+            (String, String, String),
+            (TokenBalance, TokenBalance),
+        >::new();
 
         let transfer = TokenTransferApiRecord {
             tx_hash: "0x01".to_string(),
@@ -13805,21 +13808,24 @@ mod tests {
         assert_eq!(
             lookup
                 .get(&("tt".to_string(), "01".to_string(), "aaaa".to_string()))
-                .copied(),
-            Some((0u128, 100u128))
+                .cloned(),
+            Some((TokenBalance::from(0), TokenBalance::from(100)))
         );
         // bbbb: received 100+50=150, sent 20 -> net +130.
         assert_eq!(
             lookup
                 .get(&("tt".to_string(), "01".to_string(), "bbbb".to_string()))
-                .copied(),
-            Some((150u128, 20u128))
+                .cloned(),
+            Some((TokenBalance::from(150), TokenBalance::from(20)))
         );
     }
 
     #[test]
     fn test_apply_transfer_delta_to_lookup_ignores_empty_lock_hashes() {
-        let mut lookup = std::collections::HashMap::<(String, String, String), (u128, u128)>::new();
+        let mut lookup = std::collections::HashMap::<
+            (String, String, String),
+            (TokenBalance, TokenBalance),
+        >::new();
         let transfer = TokenTransferApiRecord {
             tx_hash: "0x01".to_string(),
             block_number: 10,
@@ -13834,27 +13840,45 @@ mod tests {
 
     #[test]
     fn test_parse_signed_decimal_and_render() {
-        assert_eq!(parse_signed_decimal("-1000", "x").unwrap(), (1000, true));
-        assert_eq!(parse_signed_decimal("25", "x").unwrap(), (25, false));
-        assert_eq!(parse_signed_decimal("0", "x").unwrap(), (0, false));
-        assert_eq!(parse_signed_decimal("-0", "x").unwrap(), (0, false)); // -0 normalizes
+        let wide = |n: u128| TokenBalance::from(n);
+        assert_eq!(
+            parse_signed_decimal("-1000", "x").unwrap(),
+            (wide(1000), true)
+        );
+        assert_eq!(parse_signed_decimal("25", "x").unwrap(), (wide(25), false));
+        assert_eq!(parse_signed_decimal("0", "x").unwrap(), (wide(0), false));
+        assert_eq!(parse_signed_decimal("-0", "x").unwrap(), (wide(0), false)); // -0 normalizes
+                                                                                // round 5: a net above u128 (2 × u128::MAX) parses and renders exactly, where the
+                                                                                // u128 parse refused it
+        let twice_max = "680564733841876926926749214863536422910";
+        let (magnitude, negative) = parse_signed_decimal(&format!("-{twice_max}"), "x").unwrap();
+        assert_eq!(
+            (magnitude.to_string().as_str(), negative),
+            (twice_max, true)
+        );
+        assert_eq!(magnitude.to_u128(), None);
+        assert_eq!(
+            signed_decimal_string(&magnitude, negative),
+            format!("-{twice_max}")
+        );
         let big = "222044604925031325468940491728862838784"; // 2.22e38 > i128::MAX
         assert_eq!(
             parse_signed_decimal(big, "x").unwrap(),
             (
-                222_044_604_925_031_325_468_940_491_728_862_838_784u128,
+                wide(222_044_604_925_031_325_468_940_491_728_862_838_784u128),
                 false
             )
         );
         assert!(parse_signed_decimal("nope", "x").is_err());
-        assert_eq!(signed_decimal_string(1000, true), "-1000");
-        assert_eq!(signed_decimal_string(25, false), "25");
-        assert_eq!(signed_decimal_string(0, true), "0"); // zero never shows a sign
+        assert_eq!(signed_decimal_string(&wide(1000), true), "-1000");
+        assert_eq!(signed_decimal_string(&wide(25), false), "25");
+        assert_eq!(signed_decimal_string(&wide(0), true), "0"); // zero never shows a sign
     }
 
     #[test]
     fn test_extract_activity_token_deltas_handles_amount_above_i128_max() {
-        // A canonical sUDT can have a per-tx net delta > i128::MAX (block 4743232, 2.22e38);
+        // A canonical sUDT can have a per-tx net delta > i128::MAX (2.22e38, "seen on testnet
+        // block 4743232" by commit 78aa7d1f, the datum's first record);
         // the activity delta string must parse without the old i128 error.
         let big = "222044604925031325468940491728862838784";
         let activity = AddressActivityRecord {
@@ -13873,14 +13897,14 @@ mod tests {
                 (
                     "dd".to_string(),
                     (
-                        222_044_604_925_031_325_468_940_491_728_862_838_784u128,
+                        TokenBalance::from(222_044_604_925_031_325_468_940_491_728_862_838_784u128),
                         false
                     )
                 ),
                 (
                     "ee".to_string(),
                     (
-                        222_044_604_925_031_325_468_940_491_728_862_838_784u128,
+                        TokenBalance::from(222_044_604_925_031_325_468_940_491_728_862_838_784u128),
                         true
                     )
                 ),
@@ -13890,7 +13914,10 @@ mod tests {
 
     #[test]
     fn test_apply_transfer_delta_to_lookup_handles_amount_above_i128_max() {
-        let mut lookup = std::collections::HashMap::<(String, String, String), (u128, u128)>::new();
+        let mut lookup = std::collections::HashMap::<
+            (String, String, String),
+            (TokenBalance, TokenBalance),
+        >::new();
         let mint = TokenTransferApiRecord {
             tx_hash: "0x01".to_string(),
             block_number: 10,
@@ -13903,11 +13930,138 @@ mod tests {
         assert_eq!(
             lookup
                 .get(&("tt".to_string(), "01".to_string(), "bbbb".to_string()))
-                .copied(),
+                .cloned(),
             Some((
-                222_044_604_925_031_325_468_940_491_728_862_838_784u128,
-                0u128
+                TokenBalance::from(222_044_604_925_031_325_468_940_491_728_862_838_784u128),
+                TokenBalance::zero()
             ))
+        );
+    }
+
+    /// Round 6 (C5): the transfer lookup of S19 above u128. One transaction
+    /// of one token: a transfer row of 2 × `u128::MAX` from A to B, a mint
+    /// row of 3 × `u128::MAX` to B, and two rows of `u128::MAX` each to C
+    /// (each fits a cell; their sum does not). The lookup holds, per lock,
+    /// what it received and what it sent, exactly: B 5 × MAX received, A 2 ×
+    /// MAX sent, C 2 × MAX received.
+    #[test]
+    fn test_apply_transfer_delta_to_lookup_sums_rows_above_u128_exactly() {
+        const MAX: &str = "340282366920938463463374607431768211455";
+        const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+        const THRICE_MAX: &str = "1020847100762815390390123822295304634365";
+        const FIVE_MAX: &str = "1701411834604692317316873037158841057275";
+        let mut lookup = std::collections::HashMap::<
+            (String, String, String),
+            (TokenBalance, TokenBalance),
+        >::new();
+        for (from, to, amount) in [
+            (Some("0xaaaa"), "0xbbbb", TWICE_MAX),
+            (None, "0xbbbb", THRICE_MAX),
+            (None, "0xcccc", MAX),
+            (None, "0xcccc", MAX),
+        ] {
+            let row = TokenTransferApiRecord {
+                tx_hash: "0x01".to_string(),
+                block_number: 10,
+                from_lock_hash: from.map(str::to_string),
+                to_lock_hash: to.to_string(),
+                amount: amount.to_string(),
+            };
+            apply_transfer_delta_to_lookup(&mut lookup, "0xTT", &row).unwrap();
+        }
+        let mut held: Vec<(String, String, String)> = lookup
+            .iter()
+            .map(|((_, _, lock), (received, sent))| {
+                (lock.clone(), received.to_string(), sent.to_string())
+            })
+            .collect();
+        held.sort();
+        assert_eq!(
+            held,
+            vec![
+                ("aaaa".to_string(), "0".to_string(), TWICE_MAX.to_string()),
+                ("bbbb".to_string(), FIVE_MAX.to_string(), "0".to_string()),
+                ("cccc".to_string(), TWICE_MAX.to_string(), "0".to_string()),
+            ]
+        );
+    }
+
+    /// Round 6 (C5): S19 end to end above u128, over a mocked API. An
+    /// address's committed activity states a token delta of + 2 ×
+    /// `u128::MAX`, and the token's transfers hold the mint row of 2 ×
+    /// `u128::MAX` to that address: the check parses both in the wide type
+    /// and passes, one entry checked. With the transfer row narrowed to 128
+    /// bits (what a u128 reader would have made of it) it fails, and the
+    /// finding states both sides exactly.
+    #[test]
+    fn token_activity_check_holds_a_delta_above_u128_to_its_transfer_rows() {
+        const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+        const NARROWED: &str = "340282366920938463463374607431768211454";
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let lock = format!("0x{}", "aa".repeat(32));
+        let token = format!("0x{}", "cc".repeat(32));
+        let mint_tx = format!("0x{}", "22".repeat(32));
+        let run = |transfer_amount: &str| {
+            let server = runtime.block_on(MockServer::start());
+            runtime.block_on(async {
+                Mock::given(method("GET"))
+                    .and(path("/api/v1/addresses/top"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                        "lockScriptHash": lock, "balance": "1",
+                        "liveCellsCount": 2, "transactionsCount": 1
+                    }])))
+                    .mount(&server)
+                    .await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/v1/addresses/{lock}/activities")))
+                    .and(query_param("filter", "token"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "data": [{
+                            "txHash": mint_tx, "blockNumber": 500, "txIndex": 1,
+                            "timestamp": "1700000000000",
+                            "itemDeltas": [{
+                                "kind": "token", "typeScriptHash": token, "delta": TWICE_MAX
+                            }]
+                        }],
+                        "limit": 100, "hasMore": false, "nextCursor": null,
+                        "pool": { "enabled": true, "healthy": true, "count": 0 }
+                    })))
+                    .mount(&server)
+                    .await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/v1/tokens/{token}/transfers")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "data": [{
+                            "txHash": mint_tx, "blockNumber": 500,
+                            "fromLockHash": null, "toLockHash": lock,
+                            "amount": transfer_amount
+                        }],
+                        "limit": 100, "hasMore": false, "nextCursor": null
+                    })))
+                    .mount(&server)
+                    .await;
+            });
+            TokenActivityTransferBidirectional
+                .run(&mock_ctx(&server), &ProgressReporter::new(None))
+                .unwrap()
+        };
+
+        let exact = run(TWICE_MAX);
+        assert!(exact.passed(), "findings: {:?}", exact.findings);
+        assert_eq!(exact.items_checked, 1, "{:?}", exact.detail);
+
+        let narrowed = run(NARROWED);
+        assert!(!narrowed.passed(), "a narrowed transfer row passed");
+        let details: Vec<&String> = narrowed
+            .findings
+            .iter()
+            .flat_map(|finding| &finding.details)
+            .collect();
+        assert_eq!(
+            details,
+            vec![&format!(
+                "activity delta={TWICE_MAX} but transfer delta={NARROWED}"
+            )]
         );
     }
 

@@ -3,11 +3,20 @@ use std::str::FromStr;
 
 use ckb_types::U256;
 
-/// Exact aggregate balance for fungible tokens.
+/// Exact aggregate balance for fungible tokens: THE type of every token
+/// amount that is a SUM (a party's side of a transaction and its net, a
+/// transfer's netted amount, a holder's balance, a supply, a day's minted or
+/// burnt sum).
 ///
-/// A single sUDT cell stores a `u128` amount, but a holder balance and total
-/// live supply sum amounts across many cells and therefore require a wider
-/// domain. The fixed-width representation also keeps RocksDB ranked keys
+/// A single sUDT / xUDT cell stores a `u128` amount, and a cell's own amount
+/// stays a `u128`. A sum of cells is wider, and a valid chain reaches it: in
+/// owner mode the token scripts check no amount, so one lock's cells of one
+/// token in one transaction can sum above `u128::MAX`. The width here is 256
+/// bits. What a chain can reach is far below it: a sum of `n` cell amounts is
+/// below `n × 2^128`, and no chain holds 2^64 cells, so every sum is below
+/// 2^192 ([`Self::add_cell_amount`]).
+///
+/// The fixed-width representation also keeps RocksDB ranked keys
 /// lexicographically sortable.
 #[derive(Clone, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TokenBalance(U256);
@@ -41,11 +50,27 @@ impl TokenBalance {
         self.0.checked_sub(&rhs.0).map(Self)
     }
 
-    /// Narrow back to the on-chain cell width.
+    /// Add one cell's own amount to a sum of cell amounts.
     ///
-    /// Returns `None` when the aggregate has grown past a single cell's `u128`
-    /// domain. Callers that must hand the value to a `u128` boundary use this to
-    /// detect the overflow explicitly instead of wrapping or saturating.
+    /// It cannot overflow, so it returns nothing to check: the sum of `n`
+    /// `u128` amounts is below `n × 2^128`, and 256 bits hold it until `n`
+    /// reaches 2^128, which no slice of cells (at most `usize::MAX` < 2^64
+    /// of them), no block and no chain has. The panic states that
+    /// arithmetic; it is not a refusal a chain can meet.
+    pub fn add_cell_amount(&mut self, amount: u128) {
+        self.0 = self
+            .0
+            .checked_add(&U256::from(amount))
+            .expect("a sum of fewer than 2^128 u128 cell amounts fits 256 bits");
+    }
+
+    /// The value at the on-chain cell width, or `None` when the sum has grown
+    /// past a single cell's `u128`.
+    ///
+    /// No sync, pool or API path narrows a sum: a sum stays in this type from
+    /// where it is made to where it is stored and served. What calls this
+    /// are tests, to state a value that fits a cell or to say that a sum has
+    /// left the cell's width.
     pub fn to_u128(&self) -> Option<u128> {
         let bytes = self.to_be_bytes();
         let (high, low) = bytes.split_at(Self::ENCODED_LEN - 16);
@@ -91,6 +116,95 @@ impl<'de> serde::Deserialize<'de> for TokenBalance {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let bytes = <[u8; Self::ENCODED_LEN]>::deserialize(deserializer)?;
         Self::from_be_bytes(&bytes).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The stored form of a sum in a row that is written for every token
+/// movement (a `tx_actions` token delta, a `token_transfers` row), where the
+/// usual value is small: one length byte `n` (0 to 32) and the value's `n`
+/// big-endian bytes without a leading zero byte. One encoding for every
+/// value: 100,000,000 (one token of 8 decimals) is `04 05 f5 e1 00`, 5 bytes
+/// where a fixed `u128` took 16; `u128::MAX` is 17 bytes, the widest value
+/// 33. A serde `with`
+/// module (`#[serde(with = "ckbadger_common::token::compact")]`), written
+/// for bincode's fixed-width form, where a tuple has no length prefix and a
+/// `u8` is one byte.
+///
+/// Decoding the field is strict: a length above 32, or a leading zero byte
+/// (a value has ONE encoding), is an error. That alone does not make a ROW
+/// strict: with a variable-length field inside, the bytes of another layout
+/// can decode as a wrong value and leave bytes over. Each row that holds
+/// this form is therefore decoded as exactly one record, bytes left over
+/// refused (the store's `decode_stored_tx_actions` and
+/// `TokenTransferRecord::decode_stored`).
+pub mod compact {
+    use super::TokenBalance;
+    use serde::de::{Error as _, SeqAccess, Visitor};
+    use serde::ser::SerializeTuple;
+
+    /// Writes the length byte and the value's big-endian bytes without
+    /// leading zero bytes (none for 0), from the value's 32 bytes on the
+    /// stack: no heap allocation. A row is serialized twice for every write
+    /// (a size pass and a write pass), for every item delta and transfer row
+    /// of a sync.
+    pub fn serialize<S: serde::Serializer>(
+        value: &TokenBalance,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let bytes = value.to_be_bytes();
+        let first = bytes
+            .iter()
+            .position(|byte| *byte != 0)
+            .unwrap_or(bytes.len());
+        let significant = &bytes[first..];
+        let mut tuple = serializer.serialize_tuple(1 + significant.len())?;
+        tuple.serialize_element(&(significant.len() as u8))?;
+        for byte in significant {
+            tuple.serialize_element(byte)?;
+        }
+        tuple.end()
+    }
+
+    /// Reads the form back into 32 bytes on the stack: no heap allocation
+    /// for a value that decodes (a refusal formats its words).
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<TokenBalance, D::Error> {
+        struct Compact;
+        impl<'de> Visitor<'de> for Compact {
+            type Value = TokenBalance;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a length byte and that many big-endian bytes of a token sum")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TokenBalance, A::Error> {
+                let len: u8 = seq
+                    .next_element()?
+                    .ok_or_else(|| A::Error::custom("compact token sum: no length byte"))?;
+                let len = usize::from(len);
+                if len > TokenBalance::ENCODED_LEN {
+                    return Err(A::Error::custom(format!(
+                        "compact token sum of {len} bytes (at most {})",
+                        TokenBalance::ENCODED_LEN
+                    )));
+                }
+                let mut bytes = [0u8; TokenBalance::ENCODED_LEN];
+                let start = TokenBalance::ENCODED_LEN - len;
+                for slot in &mut bytes[start..] {
+                    *slot = seq.next_element()?.ok_or_else(|| {
+                        A::Error::custom(format!("compact token sum: fewer than {len} bytes"))
+                    })?;
+                }
+                if len > 0 && bytes[start] == 0 {
+                    return Err(A::Error::custom(
+                        "compact token sum with a leading zero byte (a value has one encoding)",
+                    ));
+                }
+                TokenBalance::from_be_bytes(&bytes).map_err(A::Error::custom)
+            }
+        }
+        deserializer.deserialize_tuple(1 + TokenBalance::ENCODED_LEN, Compact)
     }
 }
 
@@ -190,6 +304,134 @@ mod tests {
             bincode::deserialize::<TokenBalance>(&encoded).unwrap(),
             above
         );
+    }
+
+    /// The compact stored form (`compact`): its bytes for the usual value,
+    /// for zero, for `u128::MAX` and for the widest value; a round trip of
+    /// each; and the strict decode.
+    #[test]
+    fn the_compact_form_is_a_length_byte_and_the_significant_bytes() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Row(#[serde(with = "compact")] TokenBalance, u8);
+        let widest = TokenBalance::from_be_bytes(&[0xFF; 32]).unwrap();
+        let twice_max = TokenBalance::from(u128::MAX)
+            .checked_add(&TokenBalance::from(u128::MAX))
+            .unwrap();
+        for (value, bytes) in [
+            (TokenBalance::zero(), vec![0u8]),
+            (TokenBalance::from(1), vec![1, 1]),
+            (
+                TokenBalance::from(100_000_000),
+                vec![4, 0x05, 0xf5, 0xe1, 0x00],
+            ),
+            (
+                TokenBalance::from(u128::MAX),
+                [vec![16u8], vec![0xFF; 16]].concat(),
+            ),
+            (
+                twice_max,
+                [vec![17u8, 0x01], vec![0xFF; 15], vec![0xFE]].concat(),
+            ),
+            (widest, [vec![32u8], vec![0xFF; 32]].concat()),
+        ] {
+            // the field after it shows where the value ends
+            let row = Row(value, 0xAB);
+            let encoded = bincode::serialize(&row).unwrap();
+            assert_eq!(encoded, [bytes.clone(), vec![0xAB]].concat(), "{}", row.0);
+            assert_eq!(bincode::deserialize::<Row>(&encoded).unwrap(), row);
+        }
+        for (bad, why) in [
+            (vec![33u8], "at most 32"),
+            (vec![2u8, 0x00, 0x01, 0xAB], "leading zero byte"),
+        ] {
+            let error = bincode::deserialize::<Row>(&bad).unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+        }
+    }
+
+    /// Counts the heap allocations of the CURRENT thread in this test
+    /// binary (tests run in parallel: a thread's own count keeps another
+    /// test's allocations out of a measurement).
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    // SAFETY: every call is handed to the system allocator unchanged; the
+    // count touches a thread-local `Cell` only and allocates nothing.
+    unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+            std::alloc::System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+            std::alloc::System.dealloc(pointer, layout)
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: CountingAllocator = CountingAllocator;
+
+    fn allocations_of_this_thread() -> usize {
+        ALLOCATIONS.with(|count| count.get())
+    }
+
+    /// Round 6 (A): the compact form costs no heap allocation. A row that
+    /// holds one is serialized twice for every write (a size pass and a
+    /// write pass) and is written for every token, object and identity delta
+    /// and every transfer row of a sync, where the fixed `u128` it replaced
+    /// allocated nothing. Both passes into a buffer on the stack, and the
+    /// decode, for the usual value, for zero, for a count of 1, for
+    /// `u128::MAX`, for a sum above it and for the widest value: none
+    /// allocates.
+    #[test]
+    fn the_compact_form_is_written_and_read_without_a_heap_allocation() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Row(#[serde(with = "compact")] TokenBalance, u8);
+        let mut twice_max = TokenBalance::from(u128::MAX);
+        twice_max.add_cell_amount(u128::MAX);
+        let rows = [
+            Row(TokenBalance::zero(), 0xAB),
+            Row(TokenBalance::from(1), 0xAB),
+            Row(TokenBalance::from(100_000_000), 0xAB),
+            Row(TokenBalance::from(u128::MAX), 0xAB),
+            Row(twice_max, 0xAB),
+            Row(TokenBalance::from_be_bytes(&[0xFF; 32]).unwrap(), 0xAB),
+        ];
+        let mut made = Vec::new();
+        for row in &rows {
+            let mut buffer = [0u8; 34];
+            let before = allocations_of_this_thread();
+            let size = bincode::serialized_size(row).unwrap() as usize;
+            bincode::serialize_into(&mut buffer[..size], row).unwrap();
+            let after_writing = allocations_of_this_thread();
+            let decoded: Row = bincode::deserialize(&buffer[..size]).unwrap();
+            let after_reading = allocations_of_this_thread();
+            assert_eq!(&decoded, row);
+            made.push((
+                row.0.to_string(),
+                after_writing - before,
+                after_reading - after_writing,
+            ));
+        }
+        let none: Vec<(String, usize, usize)> =
+            rows.iter().map(|row| (row.0.to_string(), 0, 0)).collect();
+        assert_eq!(
+            made, none,
+            "(value, allocations of the size pass and the write pass, allocations of the decode)"
+        );
+    }
+
+    #[test]
+    fn add_cell_amount_sums_past_u128_exactly() {
+        let mut sum = TokenBalance::zero();
+        for _ in 0..3 {
+            sum.add_cell_amount(u128::MAX);
+        }
+        assert_eq!(sum.to_string(), "1020847100762815390390123822295304634365");
+        assert_eq!(sum.to_u128(), None);
     }
 
     #[test]

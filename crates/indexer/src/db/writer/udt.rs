@@ -6,7 +6,7 @@ use ckbadger_common::TokenBalance;
 use ckbadger_store::batch::StoreBatch;
 use ckbadger_store::types::{TokenInfo, TokenTransferRecord};
 
-use crate::parser::ParsedUdtTransfer;
+use crate::parser::{ParsedUdtCell, ParsedUdtTransfer};
 use crate::sync::token_helpers::{
     token_max_supply_claim, MaxSupplyClaims, MaxSupplyObservation, OnchainTokenInfoTimeline,
 };
@@ -147,38 +147,63 @@ impl BatchWriter {
                             output_index
                         )
                     })?;
-                // Only include cells that have a type script (UDT cells always have one).
-                // A payload has either its whole type script or none of it, so the
-                // type script hash and the code hash are present together.
-                let (Some(type_script_hash), Some(type_code_hash)) =
-                    (*type_script_hash, info.type_code_hash)
-                else {
-                    continue;
-                };
+                // The cell's type script, whole or absent, from the payload's
+                // one accessor (`LiveCellInfo::type_script`: a stored payload
+                // has all of it or none, its codec refuses a partial one).
+                // The parser derived the script hashes from the same payload,
+                // so the two agree on whether the cell is typed. A cell
+                // without a type script is no token's cell. A disagreement is
+                // a defect of this build and is refused with the cell named.
+                // (It was one pattern over four separate options that
+                // skipped, in silence, every combination but "all present":
+                // a second path for states that cannot be, and one that would
+                // drop a token's consumed cell from its transfers.)
+                let (type_script_hash, (type_code_hash, type_hash_type, type_args)) =
+                    match (*type_script_hash, info.type_script()) {
+                        (None, None) => continue,
+                        (Some(type_script_hash), Some(type_script)) => {
+                            (type_script_hash, type_script)
+                        }
+                        (derived, payload) => anyhow::bail!(
+                            "{LIVE_TOKEN_WRITER}: the derived script hashes and the stored \
+                             payload disagree on the consumed cell's type script: \
+                             outpoint=0x{}:{}, derived type script hash present={}, payload \
+                             type script present={}",
+                            hex::encode(tx_hash),
+                            output_index,
+                            derived.is_some(),
+                            payload.is_some()
+                        ),
+                    };
 
-                // Token metadata is the source of truth for whether this typed cell should be
-                // treated as UDT input.
-                // Without this guard, arbitrary typed cells can be misclassified as UDT burns.
-                let Some(token_info) = self.store.get_token(&type_script_hash)? else {
+                // What the cell is, its pair says: a token's cell is a cell
+                // under a UDT pair, by the amount rule's own test
+                // (`UdtParser::is_udt_code_hash_bytes`), the test creation
+                // applied when it recorded the cell's amount. Any other typed
+                // cell is no UDT input. (It was "a token row stands under the
+                // cell's type script hash": that read a LOST row as "no
+                // token's cell" and passed the cell by.)
+                let Some(standard) = crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    type_code_hash,
+                    type_hash_type,
+                ) else {
                     continue;
                 };
-                let Some(standard) =
-                    crate::parser::UdtStandard::from_standard_hint(&token_info.standard)
-                else {
-                    continue;
+                let place = || {
+                    format!(
+                        "prev_outpoint=0x{}:{}, created_at_block={}, type_script_hash=0x{}, \
+                         data_size={}",
+                        hex::encode(tx_hash),
+                        output_index,
+                        info.created_at_block,
+                        hex::encode(type_script_hash),
+                        info.data_size
+                    )
                 };
-
-                let hash_type = token_info.hash_type as i16;
-                let type_args = token_info.type_args.clone();
 
                 // The token's cell, read by the one rule
                 // (`UdtParser::recorded_amount`) from its payload: the amount
-                // recorded when the cell was created and its data length. The
-                // cell is one the amount rule read: a token row is written only
-                // under the type script hash of a cell of a UDT pair (the live
-                // row from a transfer of `UdtParser::parse_udt_cell`'s cells,
-                // the bulk row from a UDT-tagged cell), and a script hash is
-                // its pair's and no other's.
+                // recorded when the cell was created and its data length.
                 //
                 // The refusal is the rule's one typed error
                 // (`LostUdtAmountAt`), which carries the cell's out point:
@@ -190,17 +215,9 @@ impl BatchWriter {
                     crate::parser::UdtParser::recorded_amount(info.udt_amount, info.data_size)
                         .map_err(|lost| {
                             anyhow::Error::new(lost.at(
-                                "live token writer: consumed cell of a token",
+                                LIVE_TOKEN_WRITER,
                                 (tx_hash, i64::from(output_index)),
-                                format!(
-                                    "prev_outpoint=0x{}:{}, created_at_block={}, \
-                                     type_script_hash=0x{}, data_size={}",
-                                    hex::encode(tx_hash),
-                                    output_index,
-                                    info.created_at_block,
-                                    hex::encode(type_script_hash),
-                                    info.data_size
-                                ),
+                                place(),
                             ))
                         })?;
                 // A cell of the token whose data is shorter than an amount
@@ -214,13 +231,50 @@ impl BatchWriter {
                 let Some(amount) = recorded else {
                     continue;
                 };
+
+                // The cell carries an amount, zero included: its token has
+                // its row, from its first such cell (`TokenFirstCell`), on a
+                // store either sync path of this build wrote. No row, or the
+                // row of another standard than the cell's pair, is a lost
+                // row: the typed refusal ([`LostTokenRowAt`]), which the
+                // caller places and classes as it does a lost amount.
+                let lost_row = |what: String| {
+                    anyhow::Error::new(LostTokenRowAt {
+                        what,
+                        out_point: Some((tx_hash.to_vec(), i64::from(output_index))),
+                        place: format!("{}, amount={amount}", place()),
+                    })
+                };
+                let Some(token_info) = self.store.get_token(&type_script_hash)? else {
+                    return Err(lost_row(
+                        "the cell carries an amount and its token has no row: the row written \
+                         when the token's first cell with an amount was created is lost"
+                            .to_string(),
+                    ));
+                };
+                if token_info.standard != standard.as_str() {
+                    return Err(lost_row(format!(
+                        "the cell carries an amount and its token's row is of standard `{}` and \
+                         the cell's pair is `{}`: the row is not the one the token's first cell \
+                         with an amount wrote",
+                        token_info.standard,
+                        standard.as_str()
+                    )));
+                }
+                // The cell's type script is handed on from ONE source, its
+                // own payload: the code hash, the hash type and the args the
+                // pair test and the type script hash were made of. (The hash
+                // type and the args came from the token's row, unchecked
+                // against the payload's code hash beside them.) The row is
+                // asked two things only: that it is there, and that it is of
+                // the cell's standard.
                 result.insert(
                     (tx_hash.to_vec(), output_index),
                     (
                         type_script_hash.to_vec(),
                         type_code_hash.to_vec(),
-                        hash_type,
-                        type_args,
+                        type_hash_type,
+                        type_args.to_vec(),
                         lock_script_hash.to_vec(),
                         amount,
                         standard.as_str().to_string(),
@@ -237,6 +291,8 @@ impl BatchWriter {
     pub(crate) fn process_udt_transfers_batch_with_state(
         &self,
         transfers: &[(&ParsedUdtTransfer, &[u8], i64)],
+        first_cells: &TokenFirstCells<'_>,
+        holder_changes: &TokenHolderChanges,
         max_supply_observations: &HashMap<Vec<u8>, MaxSupplyClaims>,
         onchain_token_info: &HashMap<Vec<u8>, OnchainTokenInfoTimeline>,
         block_timestamps: &HashMap<i64, i64>,
@@ -244,32 +300,19 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut UdtBatchState,
     ) -> Result<()> {
-        if transfers.is_empty() {
-            // Even if this batch has no transfer deltas, a transaction can still expose
-            // supply-info cells that reveal token hard caps or on-chain token metadata.
-            // Merge both key sets so a type_hash appearing in both maps is read from DB
-            // exactly once — preventing loop 2 from overwriting loop 1's changes.
-            let mut all_keys: std::collections::HashSet<&Vec<u8>> =
-                std::collections::HashSet::new();
-            all_keys.extend(max_supply_observations.keys());
-            all_keys.extend(onchain_token_info.keys());
-            for type_hash in all_keys {
-                if let Some(info) = self.store.get_token(type_hash)? {
-                    TokenRowThroughBatch {
-                        type_hash,
-                        base: TokenRowBase::Stored(Box::new(info)),
-                        transfers: None,
-                        max_supply: claims_of(max_supply_observations, type_hash),
-                        onchain: onchain_token_info.get(type_hash),
-                    }
-                    .write(batch)?;
-                }
-            }
-            return Ok(());
-        }
-
-        // Step 1: Collect unique tokens and aggregate stats
-        let mut token_updates: HashMap<Vec<u8>, TokenUpdate> = HashMap::new();
+        // Step 1: Collect unique tokens and aggregate stats.
+        //
+        // Every set this writer walks while it writes is walked in KEY order
+        // (the tokens the batch names, a block's holders), so which token's
+        // or holder's error a bad batch meets first, and the order of its
+        // store reads, are the same on every run. They were `HashMap`s
+        // walked as they lay, each build's own order. (The walk no longer
+        // decides the journal's bytes: a block's journal rows are numbered
+        // in (cf, key) order where they are staged, `BlockOverlay::finish`.)
+        // None of the sets has an order of its own to keep: a token's row,
+        // counter and holders are one row a key, whatever order the batch
+        // met them in.
+        let mut token_updates: BTreeMap<Vec<u8>, TokenUpdate> = BTreeMap::new();
         // Keyed by block so the overlay can record one pre-image per block —
         // a batch-flat `(type_hash, hour)` key cannot say which block moved it.
         let mut hourly_transfer_updates: HashMap<(i64, Vec<u8>, i64), i64> = HashMap::new();
@@ -278,9 +321,8 @@ impl BatchWriter {
             let entry = token_updates
                 .entry(transfer.type_script_hash.clone())
                 .or_insert_with(|| TokenUpdate {
-                    transfer,
-                    first_seen_block: *block_number,
                     transfers_by_block: BTreeMap::new(),
+                    first_transfer: (*block_number, *tx_hash),
                 });
             let in_block = entry.transfers_by_block.entry(*block_number).or_insert(0);
             *in_block = in_block.checked_add(1).ok_or_else(|| {
@@ -314,60 +356,72 @@ impl BatchWriter {
                 .or_insert(0) += 1;
         }
 
-        // Step 2: Upsert token metadata and transfer counts, each at every
-        // block that moves them. Live supply and holder count are derived
-        // exclusively from CF_TOKEN_HOLDERS.
-        for (type_hash, update) in &token_updates {
-            let base = match self.store.get_token(type_hash)? {
-                Some(info) => TokenRowBase::Stored(Box::new(info)),
-                // The chain holds the token for the first time: its row is
-                // created at its first cell's block (resync fix round M1),
-                // the chain's alone (fix round 2, B).
-                None => TokenRowBase::CreatedBy {
-                    transfer: update.transfer,
-                    block_number: update.first_seen_block,
-                },
+        // Step 2: the row of every token the batch says something about: a
+        // transfer of it, its first cell that carries an amount, a
+        // max-supply claim, on-chain metadata. ONE loop, and each token's row
+        // is written once, through the batch, with ALL the batch says of it
+        // ([`TokenRowThroughBatch`]).
+        //
+        // It was four places, each handing on a part: a batch with no
+        // transfer wrote rows with their claims and metadata; a batch with
+        // transfers wrote the moving tokens' rows with both, the rows of
+        // tokens with a first cell and no transfer with both, and the rows
+        // of claimed tokens without their metadata; a token named by
+        // on-chain metadata alone was not visited. So what a Unique Cell
+        // said of a token with a stored row reached that row or did not,
+        // by whether an UNRELATED token moved in the batch. The bulk sync
+        // applies it always.
+        let mut named: BTreeSet<&[u8]> = BTreeSet::new();
+        named.extend(token_updates.keys().map(Vec::as_slice));
+        named.extend(first_cells.keys().copied());
+        named.extend(max_supply_observations.keys().map(Vec::as_slice));
+        named.extend(onchain_token_info.keys().map(Vec::as_slice));
+        for type_hash in named {
+            let update = token_updates.get(type_hash);
+            // The stored row, or the row the token's first cell with an
+            // amount creates in this batch ([`TokenFirstCell`]).
+            let Some(base) = self.token_row_base(type_hash, first_cells)? else {
+                match update {
+                    // A transfer is of cells that carry an amount: its token
+                    // had such a cell before the batch (a stored row) or has
+                    // one created in it. Neither: the row is lost.
+                    Some(update) => return Err(lost_row_of_a_moving_token(type_hash, update)),
+                    // A claim or metadata naming a token the chain holds no
+                    // cell with an amount of yet: no row to write it into.
+                    None => continue,
+                }
             };
             // The stats CF counter is the source of truth for accumulation;
             // the row's `transfers_count` is its copy.
-            let transfers = TokenTransfersThroughBatch {
-                before: self.store.get_token_transfers_count(type_hash)?,
-                by_block: &update.transfers_by_block,
+            let transfers = match update {
+                Some(update) => Some(TokenTransfersThroughBatch {
+                    before: self.store.get_token_transfers_count(type_hash)?,
+                    by_block: &update.transfers_by_block,
+                }),
+                None => None,
             };
             TokenRowThroughBatch {
                 type_hash,
                 base,
-                transfers: Some(transfers),
+                transfers,
                 max_supply: claims_of(max_supply_observations, type_hash),
                 onchain: onchain_token_info.get(type_hash),
             }
             .write(batch)?;
             // The counter as of the end of every block that moves it, in
             // that block's scope.
-            for &block_number in update.transfers_by_block.keys() {
-                batch.at(block_number).put_token_transfers_count(
-                    type_hash,
-                    transfers.through(type_hash, block_number)?,
-                );
+            if let Some(transfers) = &transfers {
+                for &block_number in transfers.by_block.keys() {
+                    batch.at(block_number).put_token_transfers_count(
+                        type_hash,
+                        transfers.through(type_hash, block_number)?,
+                    );
+                }
             }
         }
-
-        // Step 2.5: Apply observed max_supply to tokens not touched by transfers in this batch.
-        for type_hash in max_supply_observations.keys() {
-            if token_updates.contains_key(type_hash) {
-                continue;
-            }
-
-            if let Some(info) = self.store.get_token(type_hash)? {
-                TokenRowThroughBatch {
-                    type_hash,
-                    base: TokenRowBase::Stored(Box::new(info)),
-                    transfers: None,
-                    max_supply: claims_of(max_supply_observations, type_hash),
-                    onchain: None,
-                }
-                .write(batch)?;
-            }
+        if transfers.is_empty() {
+            // no amount moved: no hourly count, holder or transfer row
+            return Ok(());
         }
 
         // Step 2.6: Update per-hour transfer counts using each transfer's block
@@ -394,68 +448,23 @@ impl BatchWriter {
             )?;
         }
 
-        // Step 3: Aggregate balance changes per block and (type_hash,
-        // lock_hash) as exact `(received, sent)` TokenBalance sums.
-        let mut balance_changes: BTreeMap<
-            i64,
-            HashMap<(Vec<u8>, Vec<u8>), (TokenBalance, TokenBalance)>,
-        > = BTreeMap::new();
-
-        for (transfer, tx_hash, block_number) in transfers {
-            let type_hash = &transfer.type_script_hash;
-            let block_changes = balance_changes.entry(*block_number).or_default();
-
-            if let Some(ref from_lock) = transfer.from_lock_hash {
-                if !from_lock.is_empty() {
-                    let entry = block_changes
-                        .entry((type_hash.clone(), from_lock.clone()))
-                        .or_default();
-                    let current_sent = entry.1.clone();
-                    entry.1 = current_sent
-                        .checked_add(&TokenBalance::from(transfer.amount))
-                        .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "token holder sent-amount overflow: type_hash=0x{}, lock_hash=0x{}, tx_hash=0x{}, block={}, sent={}, amount={}",
-                            hex::encode(type_hash),
-                            hex::encode(from_lock),
-                            hex::encode(tx_hash),
-                            block_number,
-                            current_sent,
-                            transfer.amount
-                        )
-                        })?;
-                }
-            }
-
-            if !transfer.to_lock_hash.is_empty() {
-                let entry = block_changes
-                    .entry((type_hash.clone(), transfer.to_lock_hash.clone()))
-                    .or_default();
-                let current_received = entry.0.clone();
-                entry.0 = current_received
-                    .checked_add(&TokenBalance::from(transfer.amount))
-                    .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "token holder received-amount overflow: type_hash=0x{}, lock_hash=0x{}, tx_hash=0x{}, block={}, received={}, amount={}",
-                        hex::encode(type_hash),
-                        hex::encode(&transfer.to_lock_hash),
-                        hex::encode(tx_hash),
-                        block_number,
-                        current_received,
-                        transfer.amount
-                    )
-                    })?;
-            }
-        }
-
+        // Step 3: the holders, from the batch's CELLS ([`TokenHolderChanges`]:
+        // per block and (token, lock), the sums of the amounts the block
+        // created and consumed), as the bulk sync's are. A holder whose two
+        // sums are equal keeps its balance: not read, not written.
+        //
         // Step 4: Apply each block's balance changes on top of the balances
         // the previous block left, in that block's scope, so the holder rows
         // and both balance-ordered indexes are journaled per block. Holder
         // count is read from the resulting holder CF.
         let mut balances: HashMap<(Vec<u8>, Vec<u8>), TokenBalance> = HashMap::new();
-        for (block_number, block_changes) in &balance_changes {
+        for (block_number, block_changes) in holder_changes {
             let mut batch = batch.at(*block_number);
-            for (holder, (received, sent)) in block_changes {
+            for (holder, change) in block_changes {
+                let (received, sent) = (&change.created, &change.consumed);
+                if received == sent {
+                    continue;
+                }
                 let (type_hash, lock_hash) = holder;
                 let old_balance = match balances.get(holder) {
                     Some(balance) => balance.clone(),
@@ -473,7 +482,7 @@ impl BatchWriter {
                         .expect("ordered TokenBalance subtraction");
                     old_balance.checked_add(&net).ok_or_else(|| {
                         anyhow::anyhow!(
-                            "token holder balance overflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, received={}, sent={}",
+                            "token holder balance overflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, created={}, consumed={}",
                             hex::encode(type_hash),
                             hex::encode(lock_hash),
                             block_number,
@@ -490,7 +499,7 @@ impl BatchWriter {
                     // rebuild-required (D-4c).
                     old_balance.checked_sub(&net).ok_or_else(|| {
                         super::aggregate_underflow(format!(
-                            "token holder balance underflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, received={}, sent={}",
+                            "token holder balance underflow: type_hash=0x{}, lock_hash=0x{}, block={}, balance={}, created={}, consumed={}",
                             hex::encode(type_hash),
                             hex::encode(lock_hash),
                             block_number,
@@ -541,7 +550,7 @@ impl BatchWriter {
                 block_number: *block_number,
                 from_lock_hash: transfer.from_lock_hash.clone(),
                 to_lock_hash: transfer.to_lock_hash.clone(),
-                amount: transfer.amount,
+                amount: transfer.amount.clone(),
                 is_mint: transfer.is_mint,
                 is_burn: transfer.is_burn,
                 timestamp,
@@ -586,29 +595,289 @@ pub(crate) fn apply_observed_max_supply(
     }
 }
 
+/// The live token writer's name in its refusals of a consumed cell.
+const LIVE_TOKEN_WRITER: &str = "live token writer: consumed cell of a token";
+
+/// The live token writer's refusal of a consumed cell under a UDT pair that
+/// carries an amount, zero included, and whose token's row is not there (or
+/// is the row of another standard than the cell's pair): a lost row.
+///
+/// A token has its row from its first cell that carries an amount
+/// ([`TokenFirstCell`]), on both sync paths, so on a store this build wrote
+/// every such cell finds its token's row:
+///
+/// - the bulk sync makes the token's accumulator from every UDT-tagged cell
+///   with an amount (`TokenOwner::apply_tx`) and writes a row for every
+///   accumulator (`emit_snapshot_rows`);
+/// - the live path writes the row in the batch that creates the token's
+///   first such cell, in that block's scope, with the cell's own rows: one
+///   atomic domain commit. A rollback that takes the block takes both, and
+///   the replay writes both;
+/// - after the hand-over the live path reads the rows the bulk sync wrote;
+/// - a cell created and consumed in one batch is read from the batch, not
+///   from the store, and this reader is not asked;
+/// - no writer deletes a token's row while the chain holds its first cell
+///   (the row outlives the token's last cell; label import writes no row and
+///   deletes none).
+///
+/// The one way the two paths differ is no chain a node serves: the live UDT
+/// stage reads no cellbase output, and a cellbase output has no type script
+/// (after genesis by the consensus rule; in genesis a chain spec gives a cell
+/// a lock alone, or a TYPE_ID type script).
+///
+/// So on a store this build opens the state means one thing: a row this
+/// build wrote, or should have written, is gone (corruption, or a defect of
+/// this build). The other cause there was, a store of a build whose live
+/// path made a row from a transfer only and met a token whose first cells
+/// held zero, is another layout's store and is refused at start
+/// (`STORE_LAYOUT` 11). Like a lost amount it is typed, carries the cell's out point
+/// for the caller to name the transaction that spends the cell (where a
+/// consumed cell read from the store showed it; the writer's own step, for a
+/// cell the process still held in memory, names the token and the
+/// transaction that moves it: `lost_row_of_a_moving_token`), and is the
+/// rebuild-required stop on the live path (`lost_stored_udt_amount`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LostTokenRowAt {
+    what: String,
+    /// The consumed cell that showed the loss, where the reader of consumed
+    /// cells met it; none where the writer's own step did (it knows the
+    /// token and the transaction that moves it, and its place says them).
+    out_point: Option<(Vec<u8>, i64)>,
+    place: String,
+}
+
+impl LostTokenRowAt {
+    /// The cell whose token's row is lost (the hash of the transaction that
+    /// created it and its output index), where a cell showed the loss.
+    pub(crate) fn out_point(&self) -> Option<(&[u8], i64)> {
+        self.out_point
+            .as_ref()
+            .map(|(tx_hash, output_index)| (tx_hash.as_slice(), *output_index))
+    }
+
+    /// The same refusal with more of its place, put first (the transaction
+    /// that spends the cell, which this writer's caller knows).
+    pub(crate) fn with_place_before(mut self, more: &str) -> Self {
+        self.place = format!("{more}, {}", self.place);
+        self
+    }
+}
+
+impl std::fmt::Display for LostTokenRowAt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{LIVE_TOKEN_WRITER}: {}: {}",
+            self.what, self.place
+        )
+    }
+}
+
+impl std::error::Error for LostTokenRowAt {}
+
+/// The writer's own meeting with a lost row: a token MOVES in a batch that
+/// neither finds its row in the store nor creates a cell of it that carries
+/// an amount. What moves is cells that carry an amount, and with none
+/// created in the batch they were consumed, from before it: the token had
+/// its row ([`TokenFirstCell`]). The reader of consumed cells refuses such a
+/// cell when the batch reads it from the store; this is the same fact for a
+/// cell the process still held in memory, so it is the same typed refusal,
+/// placed by the token and the transaction that moves it, and the same
+/// rebuild-required stop on the live path.
+#[cold]
+fn lost_row_of_a_moving_token(type_hash: &[u8], update: &TokenUpdate<'_>) -> anyhow::Error {
+    let (block_number, tx_hash) = update.first_transfer;
+    anyhow::Error::new(LostTokenRowAt {
+        what: "cells of the token that carry an amount move and its token has no row: the row \
+               written when the token's first cell with an amount was created is lost"
+            .to_string(),
+        out_point: None,
+        place: format!(
+            "type_script_hash=0x{}, block={block_number}, tx_hash=0x{}",
+            hex::encode(type_hash),
+            hex::encode(tx_hash)
+        ),
+    })
+}
+
+/// Tests: the writer's own lost-row refusal (it names no consumed cell), for
+/// a test of what its callers do with one.
+#[cfg(test)]
+pub(crate) fn lost_row_of_a_moving_token_for_test(
+    type_hash: &[u8],
+    block_number: i64,
+    tx_hash: &[u8],
+) -> anyhow::Error {
+    lost_row_of_a_moving_token(
+        type_hash,
+        &TokenUpdate {
+            transfers_by_block: BTreeMap::from([(block_number, 1)]),
+            first_transfer: (block_number, tx_hash),
+        },
+    )
+}
+
 struct TokenUpdate<'a> {
-    transfer: &'a ParsedUdtTransfer,
-    first_seen_block: i64,
     /// Transfers of this token per block of the batch.
     transfers_by_block: BTreeMap<i64, i64>,
+    /// The token's first transfer of the batch: its block and transaction.
+    first_transfer: (i64, &'a [u8]),
+}
+
+/// What gives a token its row: its first cell that carries an amount, the
+/// amount zero included, at that cell's block.
+///
+/// THE statement of "this token now exists", for both sync paths. The bulk
+/// token owner makes a token's accumulator from the first such cell it meets
+/// (`TokenOwner::apply_tx`, `TokenAccum::from_view`); the live writer makes
+/// the row from the first such cell a batch creates, when the store holds
+/// none ([`TokenRowBase::CreatedBy`]). Both build the row by
+/// [`token_row_from_first_cell`]. A cell carries an amount when it is under a
+/// UDT pair and its data is 16 bytes or longer: `UdtParser::parse_udt_cell`
+/// on the live path, a UDT tag with a recorded amount on the bulk path, the
+/// one pair rule and the one amount rule under both. The two paths read
+/// different forms of a cell (the node's JSON output and its data; the bulk
+/// build's binary facts), so they share the rule and the row, not the line
+/// of code that meets the cell; `sync::batch`'s zero-first tests hold them
+/// to one store.
+///
+/// On the live path it was a transfer, and an amount of zero is no transfer:
+/// a new token whose first cells held zero had no row until an amount moved
+/// (the API answers 500 for an indexed cell with an amount and no row), and
+/// its row then said the block of that movement.
+#[derive(Clone, Copy)]
+pub(crate) struct TokenFirstCell<'a> {
+    pub(crate) cell: &'a ParsedUdtCell,
+    pub(crate) block_number: i64,
+}
+
+/// What a batch changes of each holder's balance of each token, block by
+/// block: for a (type script hash, lock script hash), the sums of the amounts
+/// of the lock's cells of the token that the block CREATED and that it
+/// CONSUMED, in the wide type ([`TokenBalance`]).
+///
+/// A holder's balance is the sum of its live cells of the token, so its
+/// change in a block is exactly these two sums: this is what the bulk sync's
+/// token owner applies cell by cell, and the live path now applies the same
+/// (round 5). It was derived from the batch's transfers, which are a netted
+/// view of the same cells: equal for every transaction whose transfers were
+/// emitted, and different where the transfer builder skipped a token (a
+/// netted amount above `u128`), so the two paths could hold other holders.
+/// In key order, as every set the writer walks.
+pub(crate) type TokenHolderChanges = BTreeMap<i64, BTreeMap<(Vec<u8>, Vec<u8>), HolderChange>>;
+
+/// The two sums of [`TokenHolderChanges`] for one holder of one token in one
+/// block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HolderChange {
+    pub(crate) created: TokenBalance,
+    pub(crate) consumed: TokenBalance,
+}
+
+/// Fold one cell that carries an amount into a batch's holder changes: a
+/// cell `block_number` created (`created`) or consumed.
+pub(crate) fn fold_holder_cell(
+    changes: &mut TokenHolderChanges,
+    block_number: i64,
+    cell: &ParsedUdtCell,
+    created: bool,
+) {
+    let change = changes
+        .entry(block_number)
+        .or_default()
+        .entry((cell.type_script_hash.clone(), cell.lock_script_hash.clone()))
+        .or_default();
+    if created {
+        change.created.add_cell_amount(cell.amount);
+    } else {
+        change.consumed.add_cell_amount(cell.amount);
+    }
+}
+
+/// A batch's [`TokenFirstCell`]s, by type script hash.
+///
+/// The writer looks a token's first cell up in it; what it walks is the set
+/// of every token the batch names (`named`, in key order), of which these
+/// keys are a part. An ordered map, so that whatever does walk it meets the
+/// tokens in one order on every run.
+pub(crate) type TokenFirstCells<'a> = BTreeMap<&'a [u8], TokenFirstCell<'a>>;
+
+/// The first cell of each token among `created`: every cell the batch
+/// creates that carries an amount, with its block, in the chain's order.
+pub(crate) fn token_first_cells<'a>(
+    created: impl IntoIterator<Item = (i64, &'a ParsedUdtCell)>,
+) -> TokenFirstCells<'a> {
+    let mut first_cells = TokenFirstCells::new();
+    for (block_number, cell) in created {
+        first_cells
+            .entry(cell.type_script_hash.as_slice())
+            .or_insert(TokenFirstCell { cell, block_number });
+    }
+    first_cells
+}
+
+/// The row a token has from its first cell that carries an amount
+/// ([`TokenFirstCell`]): its type script and standard, the block of that
+/// cell, and nothing else yet. Both sync paths build a token's row from this
+/// one: the live writer in [`TokenRowThroughBatch::row_through`], the bulk
+/// token owner in `TokenAccum::to_info`.
+pub(crate) fn token_row_from_first_cell(
+    type_code_hash: &[u8],
+    hash_type: u8,
+    type_args: &[u8],
+    standard: &str,
+    first_seen_block: i64,
+) -> TokenInfo {
+    TokenInfo {
+        type_code_hash: type_code_hash.to_vec(),
+        hash_type,
+        type_args: type_args.to_vec(),
+        standard: standard.to_string(),
+        name: None,
+        symbol: None,
+        decimals: None,
+        max_supply: None,
+        first_seen_block,
+        icon_url: None,
+        description: None,
+        transfers_count: 0,
+        metadata_source: None,
+        chain_metadata: None,
+    }
 }
 
 /// Where a token's row starts from in this batch.
 ///
-/// A row exists exactly when the chain held the token before the batch:
-/// label import writes no row for a token the chain does not hold (resync
-/// fix round M1), so a stored row's first block is its first cell's.
+/// A row exists exactly when the chain held a cell of the token that carries
+/// an amount before the batch: label import writes no row for a token the
+/// chain does not hold (resync fix round M1), so a stored row's first block
+/// is its first such cell's.
 enum TokenRowBase<'a> {
     /// The row the store held before the batch.
     Stored(Box<TokenInfo>),
-    /// No row yet: the token's first transfer in the batch creates it, at
-    /// that transfer's block, from the chain alone, as the bulk snapshot
-    /// writer creates it (a label is joined when the row is read: resync fix
-    /// round 2, B).
-    CreatedBy {
-        transfer: &'a ParsedUdtTransfer,
-        block_number: i64,
-    },
+    /// No row yet: the token's first cell with an amount is created in the
+    /// batch and creates the row, at that cell's block, from the chain alone,
+    /// as the bulk snapshot writer creates it (a label is joined when the row
+    /// is read: resync fix round 2, B).
+    CreatedBy(TokenFirstCell<'a>),
+}
+
+impl BatchWriter {
+    /// Where `type_hash`'s row starts from in a batch with these first cells:
+    /// the stored row; else the row its first cell with an amount creates in
+    /// the batch; else none (the chain holds no such cell of it yet).
+    fn token_row_base<'a>(
+        &self,
+        type_hash: &[u8],
+        first_cells: &TokenFirstCells<'a>,
+    ) -> Result<Option<TokenRowBase<'a>>> {
+        Ok(match self.store.get_token(type_hash)? {
+            Some(info) => Some(TokenRowBase::Stored(Box::new(info))),
+            None => first_cells
+                .get(type_hash)
+                .map(|first_cell| TokenRowBase::CreatedBy(*first_cell)),
+        })
+    }
 }
 
 /// The `CF_STATS_TOKEN` transfer counter before the batch, plus this batch's
@@ -662,29 +931,20 @@ impl TokenRowThroughBatch<'_> {
     fn row_through(&self, block_number: i64, report: bool) -> Result<Option<TokenInfo>> {
         let mut row = match &self.base {
             TokenRowBase::Stored(row) => TokenInfo::clone(row),
-            TokenRowBase::CreatedBy {
-                transfer,
+            TokenRowBase::CreatedBy(TokenFirstCell {
+                cell,
                 block_number: created_at,
-            } => {
+            }) => {
                 if block_number < *created_at {
                     return Ok(None);
                 }
-                TokenInfo {
-                    type_code_hash: transfer.type_code_hash.clone(),
-                    hash_type: transfer.type_hash_type as u8,
-                    type_args: transfer.type_args.clone(),
-                    standard: transfer.standard.as_str().to_string(),
-                    name: None,
-                    symbol: None,
-                    decimals: None,
-                    max_supply: None,
-                    first_seen_block: *created_at,
-                    icon_url: None,
-                    description: None,
-                    transfers_count: 0,
-                    metadata_source: None,
-                    chain_metadata: None,
-                }
+                token_row_from_first_cell(
+                    &cell.type_code_hash,
+                    cell.type_hash_type as u8,
+                    &cell.type_args,
+                    cell.standard.as_str(),
+                    *created_at,
+                )
             }
         };
         // The token's row says whose claims count: its owner (type args) and
@@ -718,8 +978,27 @@ impl TokenRowThroughBatch<'_> {
     /// it (its value at the end of that block).
     fn write(&self, batch: &mut StoreBatch) -> Result<()> {
         let mut change_blocks = BTreeSet::new();
-        if let TokenRowBase::CreatedBy { block_number, .. } = &self.base {
-            change_blocks.insert(*block_number);
+        if let TokenRowBase::CreatedBy(first_cell) = &self.base {
+            change_blocks.insert(first_cell.block_number);
+            // A token has its transfer counter (`CF_STATS_TOKEN`) from its
+            // row's first block, as the bulk sync writes one for every token:
+            // the transfers through that block, zero when its first cell
+            // moved no amount. A block of the batch that has a transfer of
+            // the token writes the counter itself (the caller, per block).
+            let transfers_in_first_block = self
+                .transfers
+                .is_some_and(|transfers| transfers.by_block.contains_key(&first_cell.block_number));
+            if !transfers_in_first_block {
+                let through_first_block = match &self.transfers {
+                    Some(transfers) => {
+                        transfers.through(self.type_hash, first_cell.block_number)?
+                    }
+                    None => 0,
+                };
+                batch
+                    .at(first_cell.block_number)
+                    .put_token_transfers_count(self.type_hash, through_first_block);
+            }
         }
         change_blocks.extend(self.max_supply.iter().map(|claim| claim.block_number));
         if let Some(timeline) = self.onchain {
@@ -819,6 +1098,531 @@ mod tests {
     use ckbadger_store::types::{LiveCellInfo, TokenInfo};
     use ckbadger_store::CkbadgerStore;
 
+    /// These tests state a batch by its transfers. A token's row is made by
+    /// its first cell that carries an amount, so each transfer stands for
+    /// such a cell of its token, created in the transfer's block (the
+    /// receiver's, with the amount moved): what a transfer's token has on a
+    /// chain, in that block or before it.
+    fn cells_of_transfers(
+        transfers: &[(&ParsedUdtTransfer, &[u8], i64)],
+    ) -> Vec<(i64, ParsedUdtCell)> {
+        transfers
+            .iter()
+            .map(|(transfer, _, block_number)| {
+                (
+                    *block_number,
+                    ParsedUdtCell {
+                        type_script_hash: transfer.type_script_hash.clone(),
+                        type_code_hash: transfer.type_code_hash.clone(),
+                        type_hash_type: transfer.type_hash_type,
+                        type_args: transfer.type_args.clone(),
+                        lock_script_hash: transfer.to_lock_hash.clone(),
+                        amount: transfer
+                            .amount
+                            .to_u128()
+                            .expect("a transfer of these tests fits one cell"),
+                        standard: transfer.standard.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// These tests state a batch by its transfers, so a holder's change is
+    /// what the transfers say: a receiver's amount created, a sender's
+    /// consumed (on a chain the writer is handed the cells' own sums, of
+    /// which the transfers are the netted view).
+    fn holder_changes_of_transfers(
+        transfers: &[(&ParsedUdtTransfer, &[u8], i64)],
+    ) -> TokenHolderChanges {
+        let mut changes = TokenHolderChanges::new();
+        for (transfer, _, block_number) in transfers {
+            let block = changes.entry(*block_number).or_default();
+            if let Some(from) = transfer
+                .from_lock_hash
+                .as_ref()
+                .filter(|from| !from.is_empty())
+            {
+                let side = &mut block
+                    .entry((transfer.type_script_hash.clone(), from.clone()))
+                    .or_default()
+                    .consumed;
+                *side = side.checked_add(&transfer.amount).unwrap();
+            }
+            if !transfer.to_lock_hash.is_empty() {
+                let side = &mut block
+                    .entry((
+                        transfer.type_script_hash.clone(),
+                        transfer.to_lock_hash.clone(),
+                    ))
+                    .or_default()
+                    .created;
+                *side = side.checked_add(&transfer.amount).unwrap();
+            }
+        }
+        changes
+    }
+
+    /// A cell of token `token` under lock `lock` that carries `amount`, as
+    /// the UDT stage holds it.
+    fn amount_cell(token: u8, lock: u8, amount: u128) -> ParsedUdtCell {
+        ParsedUdtCell {
+            type_script_hash: vec![token; 32],
+            type_code_hash: vec![0xCD; 32],
+            type_hash_type: 1,
+            type_args: vec![token; 20],
+            lock_script_hash: vec![lock; 32],
+            amount,
+            standard: crate::parser::UdtStandard::Sudt,
+        }
+    }
+
+    /// What a batch's holder changes come to for the writer: per block and
+    /// (token, lock), the net of the two sums as (magnitude in decimal,
+    /// negative), a net of zero left out. The holder step reads a change in
+    /// no other way: it passes a holder whose sums are equal by, and applies
+    /// the difference of the two.
+    fn nets_of(changes: &TokenHolderChanges) -> BTreeMap<(i64, u8, u8), (String, bool)> {
+        let mut nets = BTreeMap::new();
+        for (block, holders) in changes {
+            for ((token, lock), change) in holders {
+                let (magnitude, negative) = match change.created.cmp(&change.consumed) {
+                    std::cmp::Ordering::Equal => continue,
+                    std::cmp::Ordering::Greater => {
+                        (change.created.checked_sub(&change.consumed).unwrap(), false)
+                    }
+                    std::cmp::Ordering::Less => {
+                        (change.consumed.checked_sub(&change.created).unwrap(), true)
+                    }
+                };
+                nets.insert(
+                    (*block, token[0], lock[0]),
+                    (magnitude.to_string(), negative),
+                );
+            }
+        }
+        nets
+    }
+
+    /// Round 6 (C3): the production fold, directly (`fold_holder_cell` into
+    /// `TokenHolderChanges`, what the live UDT stage hands the writer's
+    /// holder step). Shape by shape:
+    ///
+    /// 1. a token cell with fewer than 16 data bytes is no amount cell (the
+    ///    token rule makes none of it), so nothing is folded; the same
+    ///    output with 16 bytes is folded;
+    /// 2. a cell holding zero is folded as zero: its holder's two sums stay
+    ///    equal;
+    /// 3. a holder that spends a cell and gets a cell of the same amount in
+    ///    one block: two equal sums, one entry;
+    /// 4. a cell made and spent in one block: the same;
+    /// 5. a cell made in one block of a batch and spent in the next: each
+    ///    block its own entry;
+    /// 6. two tokens and two locks crossed: four entries, nothing mixed;
+    /// 7. two cells of `u128::MAX` to one holder: the sum, above u128.
+    #[test]
+    fn the_holder_fold_keeps_each_blocks_created_and_consumed_sums_per_token_and_lock() {
+        use crate::rpc::{CellOutput, Script};
+        let change = |created: u128, consumed: u128| HolderChange {
+            created: created.into(),
+            consumed: consumed.into(),
+        };
+        let key = |token: u8, lock: u8| (vec![token; 32], vec![lock; 32]);
+
+        // 1
+        let output = CellOutput {
+            capacity: "0x34e62ce00".to_string(),
+            lock: Script {
+                code_hash: format!("0x{}", "9b".repeat(32)),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", "41".repeat(20)),
+            },
+            type_: Some(Script {
+                code_hash: crate::parser::udt::SUDT_CODE_HASH.to_string(),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", "11".repeat(32)),
+            }),
+        };
+        let mut changes = TokenHolderChanges::new();
+        for short in [
+            "0x",
+            "0x0102030405060708",
+            "0x010203040506070809101112131415",
+        ] {
+            if let Some(cell) = crate::parser::UdtParser::parse_udt_cell(&output, short) {
+                fold_holder_cell(&mut changes, 101, &cell, true);
+            }
+        }
+        assert!(
+            changes.is_empty(),
+            "no amount cell, nothing folded: {changes:?}"
+        );
+        let sixteen = format!("0x{}", hex::encode(9u128.to_le_bytes()));
+        let cell = crate::parser::UdtParser::parse_udt_cell(&output, &sixteen)
+            .expect("16 data bytes are an amount");
+        fold_holder_cell(&mut changes, 101, &cell, true);
+        assert_eq!(
+            changes[&101][&(cell.type_script_hash.clone(), cell.lock_script_hash.clone())],
+            change(9, 0)
+        );
+
+        // 2
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, 0), true);
+        assert_eq!(
+            changes,
+            BTreeMap::from([(101, BTreeMap::from([(key(0xB7, 0x41), change(0, 0))]))])
+        );
+        assert!(nets_of(&changes).is_empty());
+
+        // 3
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, 5), false);
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, 5), true);
+        assert_eq!(
+            changes,
+            BTreeMap::from([(101, BTreeMap::from([(key(0xB7, 0x41), change(5, 5))]))])
+        );
+        assert!(nets_of(&changes).is_empty());
+
+        // 4
+        let mut changes = TokenHolderChanges::new();
+        let cell = amount_cell(0xB7, 0x41, 12);
+        fold_holder_cell(&mut changes, 101, &cell, true);
+        fold_holder_cell(&mut changes, 101, &cell, false);
+        assert_eq!(
+            changes,
+            BTreeMap::from([(101, BTreeMap::from([(key(0xB7, 0x41), change(12, 12))]))])
+        );
+
+        // 5
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &cell, true);
+        fold_holder_cell(&mut changes, 102, &cell, false);
+        assert_eq!(
+            changes,
+            BTreeMap::from([
+                (101, BTreeMap::from([(key(0xB7, 0x41), change(12, 0))])),
+                (102, BTreeMap::from([(key(0xB7, 0x41), change(0, 12))])),
+            ])
+        );
+        assert_eq!(
+            nets_of(&changes),
+            BTreeMap::from([
+                ((101, 0xB7, 0x41), ("12".to_string(), false)),
+                ((102, 0xB7, 0x41), ("12".to_string(), true)),
+            ])
+        );
+
+        // 6
+        let mut changes = TokenHolderChanges::new();
+        for (token, lock, amount, created) in [
+            (0xB7u8, 0x41u8, 1u128, true),
+            (0xB8, 0x42, 4, true),
+            (0xB7, 0x42, 2, true),
+            (0xB8, 0x41, 3, false),
+            (0xB7, 0x42, 20, false),
+            (0xB8, 0x42, 4, true),
+        ] {
+            fold_holder_cell(
+                &mut changes,
+                101,
+                &amount_cell(token, lock, amount),
+                created,
+            );
+        }
+        assert_eq!(
+            changes,
+            BTreeMap::from([(
+                101,
+                BTreeMap::from([
+                    (key(0xB7, 0x41), change(1, 0)),
+                    (key(0xB7, 0x42), change(2, 20)),
+                    (key(0xB8, 0x41), change(0, 3)),
+                    (key(0xB8, 0x42), change(8, 0)),
+                ])
+            )])
+        );
+
+        // 7
+        let mut changes = TokenHolderChanges::new();
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, u128::MAX), true);
+        fold_holder_cell(&mut changes, 101, &amount_cell(0xB7, 0x41, u128::MAX), true);
+        assert_eq!(
+            nets_of(&changes),
+            BTreeMap::from([(
+                (101, 0xB7, 0x41),
+                ("680564733841876926926749214863536422910".to_string(), false)
+            )])
+        );
+    }
+
+    /// Round 6 (C3): the writer tests' projection is held to the production
+    /// fold. The unit tests of this module state a batch by its transfers
+    /// and feed the holder step `holder_changes_of_transfers`; production
+    /// feeds it the fold of the batch's cells. For the same transactions the
+    /// two come to the same thing for the holder step ([`nets_of`]): the
+    /// transfers here are the ones the transfer builder makes of the very
+    /// cells that are folded. Eight transactions in three blocks: a mint to
+    /// two locks, a transfer with change, a cell made and spent in one
+    /// block, a burn, a mint of two cells of `u128::MAX` to one lock, a cell
+    /// holding zero, a transfer of 2 × `u128::MAX` to two locks, and two
+    /// tokens crossed in one transaction (which leaves one holder with equal
+    /// sums in the block: no net on either side). The nets are stated, so
+    /// the comparison is not of two empty maps.
+    #[test]
+    fn the_writer_tests_projection_comes_to_the_production_folds_holder_changes() {
+        const MAX: u128 = u128::MAX;
+        let (t1, t2) = (0xB7u8, 0xB8u8);
+        let (l1, l2, l3) = (0x41u8, 0x42u8, 0x43u8);
+        // (block, consumed cells, created cells)
+        let transactions: Vec<(i64, Vec<ParsedUdtCell>, Vec<ParsedUdtCell>)> = vec![
+            (
+                101,
+                vec![],
+                vec![amount_cell(t1, l1, 100), amount_cell(t1, l2, 50)],
+            ),
+            (
+                101,
+                vec![amount_cell(t1, l1, 100)],
+                vec![amount_cell(t1, l2, 30), amount_cell(t1, l1, 70)],
+            ),
+            (
+                101,
+                vec![amount_cell(t1, l2, 30)],
+                vec![amount_cell(t1, l3, 30)],
+            ),
+            (102, vec![amount_cell(t1, l2, 50)], vec![]),
+            (
+                102,
+                vec![],
+                vec![amount_cell(t2, l1, MAX), amount_cell(t2, l1, MAX)],
+            ),
+            (102, vec![], vec![amount_cell(t2, l3, 0)]),
+            (
+                103,
+                vec![amount_cell(t2, l1, MAX), amount_cell(t2, l1, MAX)],
+                vec![amount_cell(t2, l2, MAX), amount_cell(t2, l3, MAX)],
+            ),
+            (
+                103,
+                vec![amount_cell(t1, l1, 70), amount_cell(t2, l2, MAX)],
+                vec![amount_cell(t1, l2, 70), amount_cell(t2, l1, MAX)],
+            ),
+        ];
+
+        // production: every consumed and every created amount cell, folded
+        let mut production = TokenHolderChanges::new();
+        // the tests' way: the transfers the builder makes of the same cells
+        let mut built: Vec<(ParsedUdtTransfer, [u8; 32], i64)> = Vec::new();
+        for (place, (block, consumed, created)) in transactions.iter().enumerate() {
+            for cell in consumed {
+                fold_holder_cell(&mut production, *block, cell, false);
+            }
+            for cell in created {
+                fold_holder_cell(&mut production, *block, cell, true);
+            }
+            for transfer in crate::parser::UdtParser::build_transfers_from_cells(consumed, created)
+            {
+                built.push((transfer, [place as u8 + 1; 32], *block));
+            }
+        }
+        let transfers: Vec<(&ParsedUdtTransfer, &[u8], i64)> = built
+            .iter()
+            .map(|(transfer, tx_hash, block)| (transfer, tx_hash.as_slice(), *block))
+            .collect();
+        let projection = holder_changes_of_transfers(&transfers);
+
+        let twice_max = "680564733841876926926749214863536422910".to_string();
+        let max = MAX.to_string();
+        let stated = BTreeMap::from([
+            ((101, t1, l1), ("70".to_string(), false)),
+            ((101, t1, l2), ("50".to_string(), false)),
+            ((101, t1, l3), ("30".to_string(), false)),
+            ((102, t1, l2), ("50".to_string(), true)),
+            ((102, t2, l1), (twice_max, false)),
+            ((103, t1, l1), ("70".to_string(), true)),
+            ((103, t1, l2), ("70".to_string(), false)),
+            ((103, t2, l1), (max.clone(), true)),
+            ((103, t2, l3), (max, false)),
+        ]);
+        assert_eq!(nets_of(&production), stated, "the production fold");
+        assert_eq!(nets_of(&projection), stated, "the writer tests' projection");
+        // the holder with equal sums in block 103 (token 2, lock 2: MAX in,
+        // MAX out) is an entry of both, with no net
+        for (name, changes) in [("production", &production), ("projection", &projection)] {
+            let entry = &changes[&103][&(vec![t2; 32], vec![l2; 32])];
+            assert_eq!(entry.created, entry.consumed, "{name}: {entry:?}");
+            assert!(!entry.created.is_zero(), "{name}: {entry:?}");
+        }
+    }
+
+    /// Round 6 (C3): a holder whose created and consumed sums of a block are
+    /// equal is neither read nor written. Before block 101 A holds 7 and B
+    /// holds 5 of a token. In block 101 one transaction moves B's 5 to A and
+    /// a second moves 5 from A on to C: A's cells of the block sum to 5
+    /// created and 5 consumed. The holder changes are the production fold of
+    /// those cells and the transfers are the builder's. The writer reads the
+    /// holder rows of B and C and no other; the block's journal holds B's
+    /// row (it goes) and C's (it comes) and nothing of A's, in the holder
+    /// rows and in both balance-ordered indexes; A's row is as it was.
+    #[test]
+    fn a_holder_whose_two_sums_of_a_block_are_equal_is_neither_read_nor_written() {
+        use crate::db::writer::journal_test_support::journal_entries;
+        use ckbadger_store::block_overlay::{journal_seq, SharedBlockOverlay};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let token = 0xB7u8;
+        let type_hash = vec![token; 32];
+        let (a, b, c) = (0x41u8, 0x42u8, 0x43u8);
+        store
+            .put_token_direct(
+                &type_hash,
+                &TokenInfo {
+                    type_code_hash: vec![0xCD; 32],
+                    hash_type: 1,
+                    type_args: vec![token; 20],
+                    standard: "sudt".to_string(),
+                    name: None,
+                    symbol: None,
+                    decimals: Some(8),
+                    max_supply: None,
+                    first_seen_block: 100,
+                    icon_url: None,
+                    description: None,
+                    transfers_count: 0,
+                    metadata_source: Some(ckbadger_store::types::TokenMetadataSource::Label),
+                    chain_metadata: None,
+                },
+            )
+            .unwrap();
+        let mut seed = StoreBatch::new(&store);
+        for (lock, balance) in [(a, 7u128), (b, 5u128)] {
+            seed.put_token_holder(&type_hash, &[lock; 32], balance);
+            seed.put_token_holder_by_balance(&type_hash, &[lock; 32], balance);
+            seed.put_addr_token_by_balance(&[lock; 32], &type_hash, balance);
+        }
+        seed.commit().unwrap();
+
+        let transactions = [
+            (
+                vec![amount_cell(token, b, 5)],
+                vec![amount_cell(token, a, 5)],
+            ),
+            (
+                vec![amount_cell(token, a, 5)],
+                vec![amount_cell(token, c, 5)],
+            ),
+        ];
+        let mut holder_changes = TokenHolderChanges::new();
+        let mut built: Vec<(ParsedUdtTransfer, [u8; 32])> = Vec::new();
+        let mut cells: Vec<(i64, ParsedUdtCell)> = Vec::new();
+        for (place, (consumed, created)) in transactions.iter().enumerate() {
+            for cell in consumed {
+                fold_holder_cell(&mut holder_changes, 101, cell, false);
+            }
+            for cell in created {
+                fold_holder_cell(&mut holder_changes, 101, cell, true);
+                cells.push((101, cell.clone()));
+            }
+            for transfer in crate::parser::UdtParser::build_transfers_from_cells(consumed, created)
+            {
+                built.push((transfer, [place as u8 + 1; 32]));
+            }
+        }
+        assert_eq!(
+            holder_changes[&101][&(type_hash.clone(), vec![a; 32])],
+            HolderChange {
+                created: 5.into(),
+                consumed: 5.into()
+            },
+            "A's two sums of the block are equal"
+        );
+        let transfers: Vec<(&ParsedUdtTransfer, &[u8], i64)> = built
+            .iter()
+            .map(|(transfer, tx_hash)| (transfer, tx_hash.as_slice(), 101i64))
+            .collect();
+        assert_eq!(transfers.len(), 2, "one transfer a transaction");
+        let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+
+        let overlay = SharedBlockOverlay::new(&store).unwrap();
+        let mut state = writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+        let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+        store.reset_read_call_counters();
+        writer
+            .process_udt_transfers_batch_with_state(
+                &transfers,
+                &first_cells_of(&cells),
+                &holder_changes,
+                &HashMap::new(),
+                &HashMap::new(),
+                &block_times,
+                &block_times,
+                &mut batch,
+                &mut state,
+            )
+            .unwrap();
+        assert_eq!(
+            store.point_reads(ckbadger_store::CF_TOKEN_HOLDERS),
+            2,
+            "the holder rows of B and C are read, A's is not"
+        );
+        let mut counters = HashMap::new();
+        batch
+            .stage_journal(&mut |block| journal_seq(&mut counters, block))
+            .unwrap();
+        batch.commit().unwrap();
+
+        let holder_key = |lock: u8| keys::encode_token_holder_key(&type_hash, &[lock; 32]).to_vec();
+        let balance = |amount: u128| TokenBalance::from(amount).to_be_bytes().to_vec();
+        assert_eq!(
+            journal_entries(&store, ckbadger_store::CF_TOKEN_HOLDERS),
+            vec![
+                (101, holder_key(b), Some(balance(5))),
+                (101, holder_key(c), None),
+            ],
+            "B's row goes and C's comes; nothing of A's is written"
+        );
+        for family in [
+            ckbadger_store::CF_TOKEN_HOLDERS_BY_BALANCE,
+            ckbadger_store::CF_ADDR_TOKENS_BY_BALANCE,
+        ] {
+            let of_a: Vec<_> = journal_entries(&store, family)
+                .into_iter()
+                .filter(|(_, key, _)| key.windows(32).any(|part| part == [a; 32]))
+                .collect();
+            assert!(
+                of_a.is_empty(),
+                "{family}: a row of A's is journaled: {of_a:?}"
+            );
+            assert_eq!(
+                journal_entries(&store, family).len(),
+                2,
+                "{family}: B's and C's"
+            );
+        }
+        let held = |lock: u8| {
+            store
+                .get_token_holder_balance(&type_hash, &[lock; 32])
+                .unwrap()
+                .map(|balance| balance.to_string())
+        };
+        assert_eq!(
+            (held(a), held(b), held(c)),
+            (Some("7".to_string()), None, Some("5".to_string()))
+        );
+    }
+
+    fn first_cells_of(cells: &[(i64, ParsedUdtCell)]) -> TokenFirstCells<'_> {
+        token_first_cells(
+            cells
+                .iter()
+                .map(|(block_number, cell)| (*block_number, cell)),
+        )
+    }
+
     /// One batch's UDT writer state, built the way `write_parsed_batch` builds
     /// it (one entity stats overlay), around one transfer pass.
     fn process_transfers_in_one_batch(
@@ -831,8 +1635,11 @@ mod tests {
     ) -> Result<()> {
         let entity_stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
         let mut state = writer.new_udt_batch_state(entity_stats.clone());
+        let cells = cells_of_transfers(transfers);
         writer.process_udt_transfers_batch_with_state(
             transfers,
+            &first_cells_of(&cells),
+            &holder_changes_of_transfers(transfers),
             max_supply_observations,
             onchain_token_info,
             block_timestamps,
@@ -968,7 +1775,16 @@ mod tests {
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
 
-        let type_code_hash = [0xCB; 32];
+        // The token's cell is under a real UDT pair (sUDT by `type`), with
+        // its amount and its token's row: what the reader returns when it is
+        // handed the cell. Re-pinned by lane "token row and delta order",
+        // round 2: under the made-up code hash it had, the reader passed the
+        // cell by as no token's (it asks the pair first now), so the test
+        // could no longer fail if a consumed-cell fallback returned the cell.
+        let type_code_hash: [u8; 32] =
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                .try_into()
+                .unwrap();
         let tx_hash = vec![0xDC; 32];
         let output_index = 0i16;
 
@@ -1028,8 +1844,324 @@ mod tests {
         );
     }
 
+    /// A.3: what a consumed cell is to the live token writer is its pair's
+    /// to say (the amount rule's own test, `UdtParser::is_udt_code_hash_bytes`),
+    /// and a cell under a UDT pair that carries an amount has its token's row
+    /// (`TokenFirstCell`). Case by case, for a pair of each standard, a cell
+    /// with 16 bytes of data and no row of its token in the store:
+    /// an amount, zero included, is a lost row, refused with the cell's out
+    /// point; no amount recorded is a lost amount, refused as before the row
+    /// is asked for. A cell too short for an amount holds none and is passed
+    /// by, row or no row. With the row of another standard than the pair's
+    /// the row is not the token's: refused.
     #[test]
-    fn test_get_udt_cells_info_batch_ignores_typed_cells_without_token_metadata() {
+    fn test_get_udt_cells_info_batch_refuses_a_cell_with_an_amount_whose_token_row_is_lost() {
+        use crate::parser::udt::{LostUdtAmountAt, SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE};
+        let (compatible, compatible_hash_type) =
+            crate::parser::registry::a_compatible_pair_for_test();
+        let pairs: [([u8; 32], i16, &str); 3] = [
+            (
+                crate::rpc::parse_hex_to_bytes(SUDT_CODE_HASH)
+                    .try_into()
+                    .unwrap(),
+                1,
+                "sudt",
+            ),
+            (
+                crate::rpc::parse_hex_to_bytes(XUDT_CODE_HASH_TYPE)
+                    .try_into()
+                    .unwrap(),
+                1,
+                "xudt",
+            ),
+            (
+                compatible,
+                i16::from(compatible_hash_type),
+                "xudt_compatible",
+            ),
+        ];
+        for (code_hash, hash_type, standard) in pairs {
+            let cell_of = |data_size: i32, udt_amount: Option<u128>| LiveCellInfo {
+                capacity: 200_00000000,
+                lock_code_hash: [0x33; 32],
+                lock_hash_type: 1,
+                lock_args: vec![0x44; 20],
+                type_code_hash: Some(code_hash),
+                type_hash_type: Some(hash_type),
+                type_args: Some(vec![0x99; 32]),
+                data_size,
+                udt_amount,
+                data_hash: None,
+            };
+            let tx_hash = [0xE7u8; 32];
+            // What the writer answers for the one consumed cell, with the
+            // token row `row_standard` in the store or none.
+            let read = |cell: &LiveCellInfo, row_standard: Option<&str>| {
+                let dir = tempfile::tempdir().unwrap();
+                let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+                let writer = BatchWriter::new(store.clone(), store.clone());
+                let mut batch = StoreBatch::new(&store);
+                batch.put_cell(&tx_hash, 5, cell, 77);
+                if let Some(row_standard) = row_standard {
+                    batch.put_token(
+                        &cell.type_script_hash().unwrap(),
+                        &token_row_from_first_cell(
+                            &code_hash,
+                            hash_type as u8,
+                            &[0x99; 32],
+                            row_standard,
+                            77,
+                        ),
+                    );
+                }
+                batch.commit().unwrap();
+                let shipped = crate::sync::types::InputScriptHashes::from([(
+                    (tx_hash.to_vec(), 5),
+                    (cell.lock_script_hash(), cell.type_script_hash()),
+                )]);
+                writer.get_udt_cells_info_batch(&[(tx_hash.as_slice(), 5)], &shipped)
+            };
+
+            // The token's own row: the cell is its, with its amount.
+            for amount in [0u128, 500] {
+                let read_cell = read(&cell_of(16, Some(amount)), Some(standard)).unwrap();
+                assert_eq!(
+                    read_cell
+                        .values()
+                        .map(|cell| (cell.5, cell.6.as_str()))
+                        .collect::<Vec<_>>(),
+                    vec![(amount, standard)],
+                    "{standard}, amount {amount}, its row in the store"
+                );
+            }
+
+            // An amount, zero included, and no row: the row is lost.
+            for amount in [0u128, 500] {
+                let error = match read(&cell_of(16, Some(amount)), None) {
+                    Ok(read_cell) => panic!(
+                        "{standard}: a consumed cell with the amount {amount} and no token row \
+                         was passed by: {read_cell:?}"
+                    ),
+                    Err(error) => error,
+                };
+                let lost = error
+                    .downcast_ref::<LostTokenRowAt>()
+                    .unwrap_or_else(|| panic!("{standard}: the lost row's typed error: {error:#}"));
+                assert_eq!(lost.out_point(), Some((&tx_hash[..], 5)));
+                let words = format!("{error:#}");
+                for part in [
+                    "live token writer: consumed cell of a token",
+                    "the cell carries an amount and its token has no row",
+                    &format!("prev_outpoint=0x{}:5", hex::encode(tx_hash)),
+                    "created_at_block=77",
+                    "data_size=16",
+                    &format!("amount={amount}"),
+                ] {
+                    assert!(
+                        words.contains(part),
+                        "{standard}: the error names {part}: {words}"
+                    );
+                }
+            }
+
+            // The row of another standard is not this token's row.
+            let other = if standard == "sudt" { "xudt" } else { "sudt" };
+            for row_standard in [other, "token"] {
+                let error = match read(&cell_of(16, Some(500)), Some(row_standard)) {
+                    Ok(read_cell) => panic!(
+                        "{standard}: a cell whose token row says `{row_standard}` was read on: \
+                         {read_cell:?}"
+                    ),
+                    Err(error) => error,
+                };
+                assert!(
+                    error.downcast_ref::<LostTokenRowAt>().is_some(),
+                    "{standard}: {error:#}"
+                );
+                let words = format!("{error:#}");
+                assert!(
+                    words.contains(&format!(
+                        "its token's row is of standard `{row_standard}` and the cell's pair is \
+                         `{standard}`"
+                    )),
+                    "{standard}: {words}"
+                );
+            }
+
+            // No amount recorded for data that holds one: the lost amount,
+            // refused before the row is asked for.
+            let error = read(&cell_of(16, None), None).expect_err("a lost amount");
+            assert!(
+                error.downcast_ref::<LostUdtAmountAt>().is_some(),
+                "{standard}: {error:#}"
+            );
+
+            // Too short for an amount: the cell holds none and is passed by,
+            // with the token's row or without it.
+            for row in [None, Some(standard)] {
+                for data_size in [0, 8, 15] {
+                    let read_cell = read(&cell_of(data_size, None), row).unwrap();
+                    assert!(
+                        read_cell.is_empty(),
+                        "{standard}, {data_size} bytes, row {row:?}: {read_cell:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Round 2 (6): the reader hands on the cell's OWN type script (its
+    /// payload's code hash, hash type and args), one source for all of it.
+    /// It took the hash type and the args from the token's row and the code
+    /// hash from the payload, and checked neither against the other. Here
+    /// the row under the cell's type script hash says another hash type and
+    /// other args than the cell's script: what is handed on is the cell's.
+    #[test]
+    fn test_get_udt_cells_info_batch_hands_on_the_cells_own_type_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let code_hash: [u8; 32] =
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                .try_into()
+                .unwrap();
+        let cell = LiveCellInfo {
+            capacity: 200_00000000,
+            lock_code_hash: [0x33; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x44; 20],
+            type_code_hash: Some(code_hash),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x99; 32]),
+            data_size: 16,
+            udt_amount: Some(500),
+            data_hash: None,
+        };
+        let tx_hash = [0xE8u8; 32];
+        let mut batch = StoreBatch::new(&store);
+        batch.put_cell(&tx_hash, 0, &cell, 77);
+        batch.put_token(
+            &cell.type_script_hash().unwrap(),
+            &token_row_from_first_cell(&code_hash, 4, &[0x11; 20], "sudt", 77),
+        );
+        batch.commit().unwrap();
+        let shipped = crate::sync::types::InputScriptHashes::from([(
+            (tx_hash.to_vec(), 0),
+            (cell.lock_script_hash(), cell.type_script_hash()),
+        )]);
+        let read = writer
+            .get_udt_cells_info_batch(&[(tx_hash.as_slice(), 0)], &shipped)
+            .unwrap();
+        let read = read.values().next().expect("the token's cell");
+        assert_eq!(
+            (read.1.as_slice(), read.2, read.3.as_slice(), read.5),
+            (&code_hash[..], 1, &[0x99u8; 32][..], 500),
+            "the cell's code hash, hash type, args and amount"
+        );
+    }
+
+    /// Round 3 (the reader's finding 7): the reader took a consumed cell's
+    /// type script from four separate options (the parser's derived type
+    /// script hash, and the payload's code hash, hash type and args) and
+    /// skipped the cell, in silence, for any combination but "all present".
+    /// A stored payload has its whole type script or none (its codec refuses
+    /// a partial one), and the parser derives the hashes from that payload,
+    /// so the two agree on a correct build: "the hash and no script" or "the
+    /// script and no hash" is a defect, and a silent skip there would drop a
+    /// token's consumed cell from its transfers. It is refused, the cell
+    /// named. An untyped cell (neither) is no token's cell, as before.
+    #[test]
+    fn test_get_udt_cells_info_batch_refuses_a_cell_whose_derived_hash_and_payload_disagree() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let code_hash: [u8; 32] =
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                .try_into()
+                .unwrap();
+        let typed = LiveCellInfo {
+            capacity: 200_00000000,
+            lock_code_hash: [0x33; 32],
+            lock_hash_type: 1,
+            lock_args: vec![0x44; 20],
+            type_code_hash: Some(code_hash),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x99; 32]),
+            data_size: 16,
+            udt_amount: Some(500),
+            data_hash: None,
+        };
+        let untyped = LiveCellInfo {
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data_size: 0,
+            udt_amount: None,
+            ..typed.clone()
+        };
+        let (typed_tx, untyped_tx) = ([0xE9u8; 32], [0xEAu8; 32]);
+        let mut batch = StoreBatch::new(&store);
+        batch.put_cell(&typed_tx, 0, &typed, 77);
+        batch.put_cell(&untyped_tx, 3, &untyped, 77);
+        batch.put_token(
+            &typed.type_script_hash().unwrap(),
+            &token_row_from_first_cell(&code_hash, 1, &[0x99; 32], "sudt", 77),
+        );
+        batch.commit().unwrap();
+        let hashes = |tx_hash: [u8; 32], index: i16, type_hash: Option<[u8; 32]>| {
+            crate::sync::types::InputScriptHashes::from([(
+                (tx_hash.to_vec(), index),
+                (typed.lock_script_hash(), type_hash),
+            )])
+        };
+
+        // agreeing: the typed cell is read, the untyped one is no token's cell
+        let read = writer
+            .get_udt_cells_info_batch(
+                &[(typed_tx.as_slice(), 0)],
+                &hashes(typed_tx, 0, typed.type_script_hash()),
+            )
+            .unwrap();
+        assert_eq!(read.len(), 1);
+        let read = writer
+            .get_udt_cells_info_batch(&[(untyped_tx.as_slice(), 3)], &hashes(untyped_tx, 3, None))
+            .unwrap();
+        assert!(read.is_empty(), "an untyped cell is no token's cell");
+
+        // disagreeing, both ways: refused, the cell named
+        for (what, tx_hash, index, type_hash, place) in [
+            (
+                "a typed payload and no derived type script hash",
+                typed_tx,
+                0i16,
+                None,
+                format!("outpoint=0x{}:0", hex::encode(typed_tx)),
+            ),
+            (
+                "a derived type script hash and an untyped payload",
+                untyped_tx,
+                3,
+                typed.type_script_hash(),
+                format!("outpoint=0x{}:3", hex::encode(untyped_tx)),
+            ),
+        ] {
+            let error = writer
+                .get_udt_cells_info_batch(
+                    &[(tx_hash.as_slice(), index)],
+                    &hashes(tx_hash, index, type_hash),
+                )
+                .expect_err(what);
+            let words = format!("{error:#}");
+            assert!(
+                words.contains("disagree on the consumed cell's type script")
+                    && words.contains(&place),
+                "{what}: {words}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_get_udt_cells_info_batch_ignores_a_typed_cell_under_no_udt_pair() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -1037,7 +2169,14 @@ mod tests {
         let tx_hash = vec![0xEE; 32];
         let output_index = 0i16;
 
-        // Typed cell exists, but token metadata does not. This must NOT be treated as UDT input.
+        // A typed cell under a pair that is no UDT pair (a made-up code hash
+        // by `type`): no token's cell, whatever its data. Renamed by lane
+        // "token row and delta order", round 2 (it was
+        // `…_ignores_typed_cells_without_token_metadata`): the reader asks
+        // the cell's pair what the cell is, no longer whether a token row
+        // stands under its type script hash. A cell under a UDT pair with an
+        // amount and no row is the lost row, refused:
+        // `test_get_udt_cells_info_batch_refuses_a_cell_with_an_amount_whose_token_row_is_lost`.
         let cell = LiveCellInfo {
             capacity: 100_000_000,
             lock_code_hash: [0x33; 32],
@@ -1065,7 +2204,7 @@ mod tests {
             .unwrap();
         assert!(
             result.is_empty(),
-            "typed cell without token metadata should not be classified as UDT"
+            "a typed cell under no UDT pair is no UDT input"
         );
     }
 
@@ -1079,7 +2218,13 @@ mod tests {
         let output_index = 1i16;
 
         let token = TokenInfo {
-            type_code_hash: vec![0x50; 32],
+            // The canonical xUDT by `data1`, a real UDT pair (re-pinned by
+            // lane "token row and delta order", round 2: under the made-up
+            // code hash it had, the reader passed the cell by before it read
+            // its amount, and the test no longer reached what it names).
+            type_code_hash: crate::rpc::parse_hex_to_bytes(
+                crate::parser::udt::XUDT_CODE_HASH_DATA1,
+            ),
             hash_type: 2, // data1
             type_args: vec![0x11; 32],
             standard: "xudt".to_string(),
@@ -1100,8 +2245,12 @@ mod tests {
             lock_code_hash: [0x33; 32],
             lock_hash_type: 1,
             lock_args: vec![0x44; 20],
-            type_code_hash: Some([0x50; 32]),
-            type_hash_type: Some(1),
+            type_code_hash: Some(
+                crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_DATA1)
+                    .try_into()
+                    .unwrap(),
+            ),
+            type_hash_type: Some(2),
             type_args: Some(vec![0x11; 32]),
             data_size: 0,
             udt_amount: None,
@@ -1140,7 +2289,9 @@ mod tests {
         let output_index = 2i16;
 
         let token = TokenInfo {
-            type_code_hash: vec![0x60; 32],
+            // sUDT by `type`, a real UDT pair (re-pinned by lane "token row
+            // and delta order", round 2, as the xUDT test above).
+            type_code_hash: crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH),
             hash_type: 1,
             type_args: vec![0x21; 32],
             standard: "sudt".to_string(),
@@ -1161,7 +2312,11 @@ mod tests {
             lock_code_hash: [0x33; 32],
             lock_hash_type: 1,
             lock_args: vec![0x44; 20],
-            type_code_hash: Some([0x60; 32]),
+            type_code_hash: Some(
+                crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH)
+                    .try_into()
+                    .unwrap(),
+            ),
             type_hash_type: Some(1),
             type_args: Some(vec![0x21; 32]),
             data_size: 0,
@@ -1386,7 +2541,7 @@ mod tests {
             type_args: vec![0x11; 32],
             from_lock_hash: None,
             to_lock_hash: vec![0x22; 32],
-            amount: 123u128,
+            amount: 123u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1462,7 +2617,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: to_lock_hash.clone(),
-            amount: 50u128,
+            amount: 50u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1538,7 +2693,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: Some(lock_a.clone()),
             to_lock_hash: lock_b.clone(),
-            amount: 40u128,
+            amount: 40u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: false,
             is_burn: false,
@@ -1584,6 +2739,370 @@ mod tests {
         );
     }
 
+    /// Round 4 (the third reader's finding 2): what the writer's ordered
+    /// sets do, now that the journal's numbering is `BlockOverlay::finish`'s
+    /// and not the walk's. A batch that must fail for several tokens at once
+    /// fails at the same one on every run: the lowest key, the first the
+    /// loop over `named` meets. Eight tokens move with no row and no first
+    /// cell in the batch (each the lost row); they are listed in no order,
+    /// and the refusal names the lowest type script hash on every build of
+    /// many. With `named` a hash set the token named is each build's own.
+    #[test]
+    fn test_a_batch_that_must_fail_for_several_tokens_names_the_lowest_on_every_build() {
+        use ckbadger_store::block_overlay::SharedBlockOverlay;
+        const BUILDS: usize = 16;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let tokens: [u8; 8] = [5, 2, 7, 0, 3, 6, 1, 4];
+        let burns: Vec<ParsedUdtTransfer> = tokens
+            .iter()
+            .map(|token| ParsedUdtTransfer {
+                type_script_hash: vec![0xB0 + token; 32],
+                type_code_hash: vec![0xCD; 32],
+                type_hash_type: 1,
+                type_args: vec![*token; 20],
+                from_lock_hash: Some(vec![0x40 + token; 32]),
+                to_lock_hash: Vec::new(),
+                amount: 5.into(),
+                standard: crate::parser::UdtStandard::Sudt,
+                is_mint: false,
+                is_burn: true,
+            })
+            .collect();
+        let tx_hash = [0x01u8; 32];
+        let transfers: Vec<_> = burns
+            .iter()
+            .map(|burn| (burn, tx_hash.as_slice(), 101i64))
+            .collect();
+        let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+
+        let named: Vec<u8> = (0..BUILDS)
+            .map(|_| {
+                let overlay = SharedBlockOverlay::new(&store).unwrap();
+                let mut state =
+                    writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+                let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+                let error = writer
+                    .process_udt_transfers_batch_with_state(
+                        &transfers,
+                        &first_cells_of(&[]),
+                        &holder_changes_of_transfers(&transfers),
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &block_times,
+                        &block_times,
+                        &mut batch,
+                        &mut state,
+                    )
+                    .expect_err("eight tokens move without a row");
+                assert!(
+                    error.downcast_ref::<LostTokenRowAt>().is_some(),
+                    "the lost row: {error:#}"
+                );
+                let words = format!("{error:#}");
+                let named: Vec<u8> = tokens
+                    .iter()
+                    .copied()
+                    .filter(|token| {
+                        words.contains(&format!(
+                            "type_script_hash=0x{}",
+                            hex::encode([0xB0 + token; 32])
+                        ))
+                    })
+                    .collect();
+                assert_eq!(named.len(), 1, "the refusal names one token: {words}");
+                named[0]
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![0u8; BUILDS],
+            "every build fails at the token of the lowest type script hash (token 0 here), which \
+             is neither the first nor the last listed"
+        );
+    }
+
+    /// Round 4 (the third reader's finding 2), the holders: a batch that must
+    /// fail for several holders of one token at once fails at the same one
+    /// on every run, the lowest (type script hash, lock hash): the first the
+    /// walk over a block's holders meets. Eight holders, listed in no order,
+    /// each burn five units they do not hold; the underflow names the lowest
+    /// lock hash on every build of many. With the block's holders in a hash
+    /// map the holder named is each build's own.
+    #[test]
+    fn test_a_batch_that_must_fail_for_several_holders_names_the_lowest_on_every_build() {
+        use ckbadger_store::block_overlay::SharedBlockOverlay;
+        const BUILDS: usize = 16;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let type_hash = vec![0xB7u8; 32];
+        let mut stored = StoreBatch::new(&store);
+        stored.put_token(
+            &type_hash,
+            &token_row_from_first_cell(&[0xCD; 32], 1, &[0x11; 20], "sudt", 50),
+        );
+        stored.commit().unwrap();
+        let holders: [u8; 8] = [5, 2, 7, 0, 3, 6, 1, 4];
+        let burns: Vec<ParsedUdtTransfer> = holders
+            .iter()
+            .map(|holder| ParsedUdtTransfer {
+                type_script_hash: type_hash.clone(),
+                type_code_hash: vec![0xCD; 32],
+                type_hash_type: 1,
+                type_args: vec![0x11; 20],
+                from_lock_hash: Some(vec![0x40 + holder; 32]),
+                to_lock_hash: Vec::new(),
+                amount: 5.into(),
+                standard: crate::parser::UdtStandard::Sudt,
+                is_mint: false,
+                is_burn: true,
+            })
+            .collect();
+        let tx_hash = [0x01u8; 32];
+        let transfers: Vec<_> = burns
+            .iter()
+            .map(|burn| (burn, tx_hash.as_slice(), 101i64))
+            .collect();
+        let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+
+        let named: Vec<u8> = (0..BUILDS)
+            .map(|_| {
+                let overlay = SharedBlockOverlay::new(&store).unwrap();
+                let mut state =
+                    writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+                let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+                let error = writer
+                    .process_udt_transfers_batch_with_state(
+                        &transfers,
+                        &first_cells_of(&[]),
+                        &holder_changes_of_transfers(&transfers),
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &block_times,
+                        &block_times,
+                        &mut batch,
+                        &mut state,
+                    )
+                    .expect_err("eight holders spend what they do not hold");
+                let words = format!("{error:#}");
+                assert!(
+                    words.contains("token holder balance underflow"),
+                    "the underflow: {words}"
+                );
+                let named: Vec<u8> = holders
+                    .iter()
+                    .copied()
+                    .filter(|holder| {
+                        words.contains(&format!("lock_hash=0x{}", hex::encode([0x40 + holder; 32])))
+                    })
+                    .collect();
+                assert_eq!(named.len(), 1, "the underflow names one holder: {words}");
+                named[0]
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![0u8; BUILDS],
+            "every build fails at the holder of the lowest lock hash (holder 0 here), which is \
+             neither the first nor the last listed"
+        );
+    }
+
+    /// Round 2 (4), as it stands since round 3: the token writer's rows
+    /// through the journal's staging. Four batches (tokens with transfers
+    /// and their holders; first cells no transfer touches; a batch without a
+    /// transfer; claimed tokens), each written many times over on a store of
+    /// its own: the `reorg_undo_log_by_block` rows of each are one byte
+    /// string, whatever order the writer walked its sets in.
+    ///
+    /// When it was written a row's sequence number was the order the batch
+    /// wrote it in, and this test told an ordered walk from a hash walk.
+    /// Since round 3 `BlockOverlay::finish` numbers a block's rows by
+    /// (cf, key), so this test is green for a hash walk too (the third
+    /// reader's finding 2): it holds the writer's rows and `finish` together,
+    /// not the writer's walk. What the ordered sets still decide, the key a
+    /// failing batch fails at, is held by the two tests above.
+    #[test]
+    fn test_the_token_writers_journal_rows_are_one_byte_string_every_time() {
+        use ckbadger_store::block_overlay::{journal_seq, SharedBlockOverlay};
+        const BUILDS: usize = 24;
+        const TOKENS: u8 = 6;
+
+        let mint = |token: u8, holder: u8| ParsedUdtTransfer {
+            type_script_hash: vec![0xB0 + token; 32],
+            type_code_hash: vec![0xCD; 32],
+            type_hash_type: 1,
+            type_args: vec![token; 20],
+            from_lock_hash: None,
+            to_lock_hash: vec![0x40 + token * 2 + holder; 32],
+            amount: (100 + u128::from(holder)).into(),
+            standard: crate::parser::UdtStandard::Sudt,
+            is_mint: true,
+            is_burn: false,
+        };
+        // a token's first cell that holds zero: a row, and no transfer
+        let zero_cell = |token: u8| {
+            (
+                101i64,
+                ParsedUdtCell {
+                    type_script_hash: vec![0xD0 + token; 32],
+                    type_code_hash: vec![0xCD; 32],
+                    type_hash_type: 1,
+                    type_args: vec![0x80 + token; 20],
+                    lock_script_hash: vec![0x70 + token; 32],
+                    amount: 0,
+                    standard: crate::parser::UdtStandard::Sudt,
+                },
+            )
+        };
+        struct Shape {
+            name: &'static str,
+            mints: Vec<ParsedUdtTransfer>,
+            zero_cells: Vec<(i64, ParsedUdtCell)>,
+            /// tokens that have their rows before the batch, and a
+            /// max-supply claim each in it
+            claimed: Vec<Vec<u8>>,
+        }
+        let shapes = [
+            Shape {
+                name: "six tokens, each minted to two holders (the tokens with transfers, and \
+                       the holders of a block)",
+                mints: (0..TOKENS)
+                    .flat_map(|token| (0..2u8).map(move |holder| mint(token, holder)))
+                    .collect(),
+                zero_cells: vec![],
+                claimed: vec![],
+            },
+            Shape {
+                name: "one token minted beside six tokens' first cells holding zero (the first \
+                       cells no transfer touches)",
+                mints: vec![mint(0, 0)],
+                zero_cells: (0..TOKENS).map(zero_cell).collect(),
+                claimed: vec![],
+            },
+            Shape {
+                name: "six tokens' first cells holding zero and no transfer (the keys of a batch \
+                       without a transfer)",
+                mints: vec![],
+                zero_cells: (0..TOKENS).map(zero_cell).collect(),
+                claimed: vec![],
+            },
+            Shape {
+                name: "one token minted beside the max-supply claims of six stored tokens (the \
+                       claimed tokens)",
+                mints: vec![mint(0, 0)],
+                zero_cells: vec![],
+                claimed: (0..TOKENS).map(|token| vec![0xE0 + token; 32]).collect(),
+            },
+        ];
+
+        let journal_of_one_build = |shape: &Shape| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            let writer = BatchWriter::new(store.clone(), store.clone());
+            let mut stored = StoreBatch::new(&store);
+            for type_hash in &shape.claimed {
+                stored.put_token(
+                    type_hash,
+                    &token_row_from_first_cell(&[0xCD; 32], 1, &type_hash[..20], "sudt", 50),
+                );
+            }
+            stored.commit().unwrap();
+            let claims: HashMap<Vec<u8>, MaxSupplyClaims> = shape
+                .claimed
+                .iter()
+                .zip(0u32..)
+                .map(|(type_hash, output_index)| {
+                    (
+                        type_hash.clone(),
+                        vec![MaxSupplyObservation {
+                            max_supply: 21_000_000,
+                            block_number: 101,
+                            tx_index: 1,
+                            output_index,
+                            claimant: crate::sync::token_helpers::MaxSupplyClaimant::TokenExtension,
+                        }],
+                    )
+                })
+                .collect();
+
+            let tx_hash = [0x01u8; 32];
+            let transfers: Vec<_> = shape
+                .mints
+                .iter()
+                .map(|mint| (mint, tx_hash.as_slice(), 101i64))
+                .collect();
+            let mut cells = cells_of_transfers(&transfers);
+            cells.extend(shape.zero_cells.iter().cloned());
+            let block_times: HashMap<i64, i64> = HashMap::from([(101, 1_700_000_000_000)]);
+            let overlay = SharedBlockOverlay::new(&store).unwrap();
+            let mut state = writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
+            let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+            writer
+                .process_udt_transfers_batch_with_state(
+                    &transfers,
+                    &first_cells_of(&cells),
+                    &holder_changes_of_transfers(&transfers),
+                    &claims,
+                    &HashMap::new(),
+                    &block_times,
+                    &block_times,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            let mut counters = HashMap::new();
+            batch
+                .stage_journal(&mut |block| journal_seq(&mut counters, block))
+                .unwrap();
+            batch.commit().unwrap();
+            for type_hash in &shape.claimed {
+                assert_eq!(
+                    store.get_token(type_hash).unwrap().unwrap().max_supply,
+                    Some(21_000_000),
+                    "{}: the claim reached the stored row",
+                    shape.name
+                );
+            }
+            store
+                .iterator_cf(
+                    store.cf_reorg_undo_log_by_block(),
+                    rocksdb::IteratorMode::Start,
+                )
+                .map(|row| {
+                    let (key, value) = row.unwrap();
+                    (key.to_vec(), value.to_vec())
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut failures = Vec::new();
+        for shape in &shapes {
+            let first = journal_of_one_build(shape);
+            assert!(
+                first.len() >= usize::from(TOKENS),
+                "{}: the batch journals a row for each of its tokens: {} rows",
+                shape.name,
+                first.len()
+            );
+            let different = (1..BUILDS)
+                .filter(|_| journal_of_one_build(shape) != first)
+                .count();
+            if different != 0 {
+                failures.push(format!(
+                    "{different} of {} more builds wrote the journal's {} rows of block 101 in \
+                     another order than the first: {}",
+                    BUILDS - 1,
+                    first.len(),
+                    shape.name
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
     /// One live batch mints to one holder in two blocks: the holder row, its
     /// balance-ordered index rows, the token row and its transfer counter are
     /// journaled at each block with the value the previous block left, and
@@ -1624,7 +3143,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: lock.clone(),
-            amount,
+            amount: amount.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1641,9 +3160,12 @@ mod tests {
         let overlay = SharedBlockOverlay::new(&store).unwrap();
         let mut state = writer.new_udt_batch_state(SharedEntityStatsOverlay::sharing(&overlay));
         let mut batch = StoreBatch::journaled(&store, &overlay, 0);
+        let cells = cells_of_transfers(&transfers);
         writer
             .process_udt_transfers_batch_with_state(
                 &transfers,
+                &first_cells_of(&cells),
+                &holder_changes_of_transfers(&transfers),
                 &HashMap::new(),
                 &HashMap::new(),
                 &block_times,
@@ -1769,7 +3291,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x44; 32],
-            amount: 11u128,
+            amount: 11u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1781,7 +3303,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x55; 32],
-            amount: 22u128,
+            amount: 22u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1849,7 +3371,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x77; 32],
-            amount: 1u128,
+            amount: 1u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1861,7 +3383,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x88; 32],
-            amount: 1u128,
+            amount: 1u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -1880,9 +3402,12 @@ mod tests {
         let mut batch = StoreBatch::new(&store);
         let entity_stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
         let mut state = writer.new_udt_batch_state(entity_stats.clone());
+        let (first_cells, second_cells) = (cells_of_transfers(&first), cells_of_transfers(&second));
         writer
             .process_udt_transfers_batch_with_state(
                 &first,
+                &first_cells_of(&first_cells),
+                &holder_changes_of_transfers(&first),
                 &HashMap::new(),
                 &HashMap::new(),
                 &block_timestamps,
@@ -1894,6 +3419,8 @@ mod tests {
         writer
             .process_udt_transfers_batch_with_state(
                 &second,
+                &first_cells_of(&second_cells),
+                &holder_changes_of_transfers(&second),
                 &HashMap::new(),
                 &HashMap::new(),
                 &block_timestamps,
@@ -1997,7 +3524,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: to_lock_hash.clone(),
-            amount: big,
+            amount: big.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2069,7 +3596,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: Some(lock_hash),
             to_lock_hash: Vec::new(),
-            amount: 20u128,
+            amount: 20u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: false,
             is_burn: true,
@@ -2131,7 +3658,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: lock_a,
-            amount,
+            amount: amount.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,
@@ -2184,7 +3711,7 @@ mod tests {
             type_args: vec![0x11; 20],
             from_lock_hash: None,
             to_lock_hash: vec![0x66; 32],
-            amount: 10u128,
+            amount: 10u128.into(),
             standard: crate::parser::UdtStandard::Sudt,
             is_mint: true,
             is_burn: false,

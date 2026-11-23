@@ -26,7 +26,9 @@ const CKB_PX = 180;
 const OCCUPIED_PX = columnPx(textPx(WIDEST_OCCUPIED_CHANGE.length, fontPx('body')));
 /**
  * The Items track's floor, a stated room and not a bound (no bound holds what an item writes: a
- * token's amount is a u128, 39 digits, and a symbol or a collection's name is the chain's): its
+ * party's change of a token is a sum of cell amounts and can be wider than one cell's u128 of 39
+ * digits, up to the 78 of the API's 256-bit sum, and a symbol or a collection's name is the
+ * chain's): its
  * facts wrap between them and between their words, and the room is the widest unit a fact writes
  * that the chain's names do not decide, an object's or an identity's id at the row size,
  * "0x51c7a1b2…96f2ab", 17 glyphs at the body step: 143 px. A wider unit (a long amount, a long

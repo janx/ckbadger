@@ -10,6 +10,7 @@
 
 use std::cmp::Ordering;
 
+use ckbadger_common::TokenBalance;
 use ckbadger_store::types::{ItemDelta, LockCallEntry, ProtocolAction, TypeCallEntry};
 
 use crate::parser::stablepp::{
@@ -20,48 +21,6 @@ use crate::parser::udt::UdtParser;
 use super::activities::{consumed_udt_amount, InputCellView, OwnerAccum, ProtocolDetector, TxView};
 
 pub(crate) struct StableppDetector;
-
-/// Arbitrary-width unsigned sum stored as little-endian 64-bit limbs. RUSD
-/// supply is compared as two exact totals, so a transaction whose inflow or
-/// outflow exceeds `u128` still classifies exactly.
-#[derive(Default, Eq, PartialEq)]
-struct ExactMagnitude {
-    limbs: Vec<u64>,
-}
-
-impl ExactMagnitude {
-    fn add_u128(&mut self, value: u128) {
-        self.add_limb(0, value as u64);
-        self.add_limb(1, (value >> 64) as u64);
-    }
-
-    fn add_limb(&mut self, mut index: usize, mut value: u64) {
-        while value != 0 {
-            if self.limbs.len() <= index {
-                self.limbs.resize(index + 1, 0);
-            }
-            let (sum, carry) = self.limbs[index].overflowing_add(value);
-            self.limbs[index] = sum;
-            value = u64::from(carry);
-            index += 1;
-        }
-    }
-}
-
-impl Ord for ExactMagnitude {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.limbs
-            .len()
-            .cmp(&other.limbs.len())
-            .then_with(|| self.limbs.iter().rev().cmp(other.limbs.iter().rev()))
-    }
-}
-
-impl PartialOrd for ExactMagnitude {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
 
 /// Which way a transaction moved total RUSD supply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,10 +56,13 @@ struct TxFacts {
     /// event, it is an ordinary token transfer that the token tag already
     /// describes.
     structure_involved: bool,
-    /// Exact total RUSD entering the transaction.
-    supply_in: ExactMagnitude,
-    /// Exact total RUSD leaving the transaction.
-    supply_out: ExactMagnitude,
+    /// Exact total RUSD entering the transaction: a sum of cell amounts, in
+    /// the one wide type of every token sum (`TokenBalance`), so a
+    /// transaction whose inflow or outflow exceeds `u128` still classifies
+    /// exactly.
+    supply_in: TokenBalance,
+    /// Exact total RUSD leaving the transaction, the same.
+    supply_out: TokenBalance,
 }
 
 impl TxFacts {
@@ -110,8 +72,8 @@ impl TxFacts {
             vault_out: 0,
             intent_in: 0,
             structure_involved: false,
-            supply_in: ExactMagnitude::default(),
-            supply_out: ExactMagnitude::default(),
+            supply_in: TokenBalance::zero(),
+            supply_out: TokenBalance::zero(),
         };
 
         for (input_index, input) in tx.inputs.iter().enumerate() {
@@ -136,7 +98,7 @@ impl TxFacts {
                 .is_some_and(|(code_hash, hash_type)| is_stablepp_asset(code_hash, hash_type))
             {
                 if let Some(amount) = consumed_asset_amount(tx, input_index, input)? {
-                    facts.supply_in.add_u128(amount);
+                    facts.supply_in.add_cell_amount(amount);
                 }
             }
         }
@@ -166,7 +128,7 @@ impl TxFacts {
                 // an amount holds none (an owner-mode cell, for one), and such
                 // a cell adds nothing to the supply that left.
                 if let Some(amount) = UdtParser::parse_amount(output.data) {
-                    facts.supply_out.add_u128(amount);
+                    facts.supply_out.add_cell_amount(amount);
                 }
             }
         }
@@ -1621,25 +1583,26 @@ mod tests {
 
     #[test]
     fn stablepp_token_delta_sign_is_exact_above_i128_range() {
-        let mut positive = ExactMagnitude::default();
-        let mut negative = ExactMagnitude::default();
-        positive.add_u128(u128::MAX);
-        negative.add_u128(u128::MAX - 1);
+        let mut positive = TokenBalance::zero();
+        let mut negative = TokenBalance::zero();
+        positive.add_cell_amount(u128::MAX);
+        negative.add_cell_amount(u128::MAX - 1);
         assert_eq!(positive.cmp(&negative), Ordering::Greater);
     }
 
     #[test]
     fn stablepp_token_delta_sign_handles_sums_larger_than_u128() {
-        let mut positive = ExactMagnitude::default();
-        let mut negative = ExactMagnitude::default();
-        positive.add_u128(u128::MAX);
-        positive.add_u128(u128::MAX);
-        negative.add_u128(u128::MAX);
+        let mut positive = TokenBalance::zero();
+        let mut negative = TokenBalance::zero();
+        positive.add_cell_amount(u128::MAX);
+        positive.add_cell_amount(u128::MAX);
+        negative.add_cell_amount(u128::MAX);
         assert_eq!(positive.cmp(&negative), Ordering::Greater);
     }
 
-    /// RUSD supply is summed across the whole transaction with arbitrary-width
-    /// arithmetic, so a tx whose totals exceed `u128` still classifies exactly.
+    /// RUSD supply is summed across the whole transaction in the wide type
+    /// of every token sum, so a tx whose totals exceed `u128` still
+    /// classifies exactly.
     #[test]
     fn supply_direction_is_exact_beyond_u128_totals() {
         let facts = TxFacts {
@@ -1648,14 +1611,14 @@ mod tests {
             intent_in: 0,
             structure_involved: true,
             supply_in: {
-                let mut m = ExactMagnitude::default();
-                m.add_u128(u128::MAX);
+                let mut m = TokenBalance::zero();
+                m.add_cell_amount(u128::MAX);
                 m
             },
             supply_out: {
-                let mut m = ExactMagnitude::default();
-                m.add_u128(u128::MAX);
-                m.add_u128(1);
+                let mut m = TokenBalance::zero();
+                m.add_cell_amount(u128::MAX);
+                m.add_cell_amount(1);
                 m
             },
         };
@@ -1668,12 +1631,12 @@ mod tests {
     #[test]
     fn classification_table_matches_the_spec() {
         let facts = |vault_in, vault_out, intent_in, structure_involved, delta: i64| {
-            let mut supply_in = ExactMagnitude::default();
-            let mut supply_out = ExactMagnitude::default();
+            let mut supply_in = TokenBalance::zero();
+            let mut supply_out = TokenBalance::zero();
             if delta > 0 {
-                supply_out.add_u128(delta as u128);
+                supply_out.add_cell_amount(delta as u128);
             } else if delta < 0 {
-                supply_in.add_u128(delta.unsigned_abs() as u128);
+                supply_in.add_cell_amount(delta.unsigned_abs() as u128);
             }
             TxFacts {
                 vault_in,

@@ -108,7 +108,13 @@ feed and a transaction's own activity.
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;
   a token's `amount` is the larger of the two, an exact decimal string of raw units: for a
   transfer the amount that changed hands, for a mint what holders gained, for a burn what they
-  gave. A page reads a row's facts of its items here (its headline, a fold's tokens, an asset
+  gave. Every token amount that is a SUM (a party's `delta`, an item's `amount`, a transfer's
+  `amount`, a holder's `balance`, `totalSupply`, a history point's `supply`) is an exact decimal
+  string that can be wider than a `u128`'s 39 digits: one cell's amount fits `u128`, a sum of
+  cells need not (a token's owner can mint two cells of `u128::MAX` to one lock). The type that
+  holds a sum is 256 bits, at most 78 digits, and a sum a chain can reach is far below that
+  (under 2^192, 58 digits); a client parses it as a big integer.
+  A page reads a row's facts of its items here (its headline, a fold's tokens, an asset
   feed's amount moved), never from the parties a row draws.
 - `participants` (a `GlobalActivityResponse`; an address's row has none) — the parties DRAWN, in
   full, in the transaction's order, each once, each with its own item deltas. A feed's or a
@@ -579,7 +585,9 @@ index in one pinned read view. It returns:
   So does a cell under a token's type script whose data is too short to hold an
   amount (0 to 15 bytes; the chain admits it): it is a live cell of the address
   in the `token` class, with its capacity, and no holding of a token, whether
-  or not the token has a row (the indexer writes one from cells with an amount).
+  or not the token has a row (a token has its row from its first cell that
+  carries an amount, the amount zero included, on both sync paths; a cell too
+  short for an amount gives it none).
   A token cell with 16 bytes of data or more and no recorded amount is neither:
   the amount written when it was created is lost, and the request fails, named
   by the address and the cell's out point (`UdtParser::recorded_amount`, the
@@ -707,7 +715,7 @@ status.
 
 `/statistics/network` also states `storeLayout: number | null`: the layout the domain store was built
 with (`sync_meta` `store_layout`, stamped by the indexer; `null` on a store not stamped yet). The
-API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 10 at this
+API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 11 at this
 writing), so a running API answers its own layout; the verify check `store_layout_matches_build`
 holds the field to the verifier's build, so a skipped re-sync or a mismatched API build is seen.
 

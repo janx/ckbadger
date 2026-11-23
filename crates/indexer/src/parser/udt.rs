@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
 
-use tracing::warn;
-
 use ckbadger_common::TokenBalance;
 
 use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
@@ -81,7 +79,10 @@ pub struct ParsedUdtTransfer {
     pub type_args: Vec<u8>,
     pub from_lock_hash: Option<Vec<u8>>,
     pub to_lock_hash: Vec<u8>,
-    pub amount: u128,
+    /// The netted amount this transfer moves: a SUM of cell amounts, in the
+    /// wide type. (A cell's own amount, [`ParsedUdtCell::amount`], is the
+    /// chain's `u128`.)
+    pub amount: TokenBalance,
     pub standard: UdtStandard,
     pub is_mint: bool,
     pub is_burn: bool,
@@ -302,15 +303,24 @@ impl UdtParser {
     /// Per-lock flow sums are accumulated in [`TokenBalance`] (U256), not `u128`:
     /// a single cell amount is a valid `u128`, but a transaction may hold several
     /// cells of the same `(type_script_hash, lock_script_hash)` whose sum exceeds
-    /// `u128::MAX` (live mainnet example: block 4,743,232). The workspace release
+    /// `u128::MAX`. No chain instance of such a sum is on record. (What is on
+    /// record is one sUDT amount above `i128::MAX`, 2.22e38, which the first
+    /// fix for it, commit 78aa7d1f, says was "seen on testnet block 4743232";
+    /// this comment called it a live mainnet example of such a sum, and it is
+    /// neither.) The workspace release
     /// profile sets no `overflow-checks`, so the previous bare `u128 +=` wrapped
     /// silently and fed garbage into the netting below.
     ///
-    /// `ParsedUdtTransfer::amount` stays `u128` — that is the width every
-    /// downstream consumer (transfer records, holder balances) reads. A netted
-    /// amount that does not fit that width cannot be emitted honestly, so the
-    /// whole token is skipped for this transaction with a warning rather than
-    /// wrapped or saturated.
+    /// `ParsedUdtTransfer::amount` is the wide type too (round 5): a netted
+    /// amount is a sum of cell amounts, and a valid transaction takes it
+    /// above `u128::MAX` (the owner moves two cells of `u128::MAX` from one
+    /// lock to another). Every transfer is emitted with its exact amount.
+    /// (The amount was narrowed to `u128` here, and a token whose netted
+    /// amount did not fit lost all its transfers of the transaction, with a
+    /// warning: the live path, whose holders came from transfers, then held
+    /// other balances than the bulk sync, whose holders come from cells.)
+    /// A per-lock sum cannot overflow the wide type
+    /// ([`TokenBalance::add_cell_amount`]), so nothing here refuses or skips.
     pub fn build_transfers_from_cells(
         input_udts: &[ParsedUdtCell],
         output_udts: &[ParsedUdtCell],
@@ -323,9 +333,6 @@ impl UdtParser {
             standard: Option<UdtStandard>,
             inputs_by_lock: BTreeMap<Vec<u8>, TokenBalance>,
             outputs_by_lock: BTreeMap<Vec<u8>, TokenBalance>,
-            /// Set when a per-lock sum overflows even U256 — unreachable for real
-            /// chain data (it needs ~2^128 cells in one tx) but never wrapped.
-            unrepresentable: bool,
         }
 
         impl TokenFlow {
@@ -343,13 +350,10 @@ impl UdtParser {
                     FlowSide::Input => &mut self.inputs_by_lock,
                     FlowSide::Output => &mut self.outputs_by_lock,
                 };
-                let running = by_lock
+                by_lock
                     .entry(cell.lock_script_hash.clone())
-                    .or_insert_with(TokenBalance::zero);
-                match running.checked_add(&TokenBalance::from(cell.amount)) {
-                    Some(sum) => *running = sum,
-                    None => self.unrepresentable = true,
-                }
+                    .or_insert_with(TokenBalance::zero)
+                    .add_cell_amount(cell.amount);
             }
         }
 
@@ -359,7 +363,7 @@ impl UdtParser {
             Output,
         }
 
-        /// A matched movement before it is narrowed to the `u128` emission width.
+        /// A matched movement of one token.
         struct PendingTransfer {
             from_lock_hash: Option<Vec<u8>>,
             to_lock_hash: Vec<u8>,
@@ -388,14 +392,6 @@ impl UdtParser {
             let Some(standard) = flow.standard.clone() else {
                 continue;
             };
-
-            if flow.unrepresentable {
-                warn!(
-                    type_script_hash = %hex::encode(&type_script_hash),
-                    "udt per-lock flow sum exceeds U256, skipping token transfers for this tx"
-                );
-                continue;
-            }
 
             let zero = TokenBalance::zero();
 
@@ -488,39 +484,19 @@ impl UdtParser {
                 });
             }
 
-            // Narrow to the `u128` emission width. All-or-nothing per token: a
-            // partial emission would misstate every balance for that token.
-            let mut token_transfers = Vec::with_capacity(pending.len());
-            let mut skipped: Option<TokenBalance> = None;
-            for movement in pending {
-                match movement.amount.to_u128() {
-                    Some(amount) => token_transfers.push(ParsedUdtTransfer {
-                        type_script_hash: type_script_hash.clone(),
-                        type_code_hash: flow.type_code_hash.clone(),
-                        type_hash_type: flow.type_hash_type,
-                        type_args: flow.type_args.clone(),
-                        from_lock_hash: movement.from_lock_hash,
-                        to_lock_hash: movement.to_lock_hash,
-                        amount,
-                        standard: standard.clone(),
-                        is_mint: movement.is_mint,
-                        is_burn: movement.is_burn,
-                    }),
-                    None => {
-                        skipped = Some(movement.amount);
-                        break;
-                    }
-                }
-            }
-
-            match skipped {
-                Some(amount) => warn!(
-                    type_script_hash = %hex::encode(&type_script_hash),
-                    netted_amount = %amount,
-                    "udt netted transfer exceeds the u128 emission width, skipping token transfers for this tx"
-                ),
-                None => transfers.extend(token_transfers),
-            }
+            // Every movement is a transfer, with its exact amount.
+            transfers.extend(pending.into_iter().map(|movement| ParsedUdtTransfer {
+                type_script_hash: type_script_hash.clone(),
+                type_code_hash: flow.type_code_hash.clone(),
+                type_hash_type: flow.type_hash_type,
+                type_args: flow.type_args.clone(),
+                from_lock_hash: movement.from_lock_hash,
+                to_lock_hash: movement.to_lock_hash,
+                amount: movement.amount,
+                standard: standard.clone(),
+                is_mint: movement.is_mint,
+                is_burn: movement.is_burn,
+            }));
         }
 
         transfers
@@ -1138,17 +1114,18 @@ mod tests {
         let mut balance_delta: BTreeMap<Vec<u8>, i128> = BTreeMap::new();
         let mut supply_delta: i128 = 0;
         for transfer in transfers {
+            let amount = i128::try_from(transfer.amount.to_u128().unwrap()).unwrap();
             if let Some(from) = transfer.from_lock_hash {
-                *balance_delta.entry(from).or_default() -= transfer.amount as i128;
+                *balance_delta.entry(from).or_default() -= amount;
             }
             if !transfer.to_lock_hash.is_empty() {
-                *balance_delta.entry(transfer.to_lock_hash).or_default() += transfer.amount as i128;
+                *balance_delta.entry(transfer.to_lock_hash).or_default() += amount;
             }
             if transfer.is_mint {
-                supply_delta += transfer.amount as i128;
+                supply_delta += amount;
             }
             if transfer.is_burn {
-                supply_delta -= transfer.amount as i128;
+                supply_delta -= amount;
             }
         }
 
@@ -1158,8 +1135,10 @@ mod tests {
         assert_eq!(supply_delta, -30);
     }
 
-    /// Live mainnet datum: block 4,743,232 holds an sUDT cell with this exact
-    /// amount. A single cell is a valid `u128`, but two of them in one tx sum
+    /// The one large amount on record, 2.22e38, above `i128::MAX`: the first
+    /// fix for it (commit 78aa7d1f) says it was "seen on testnet block
+    /// 4743232". (This comment said "live mainnet datum"; no record says
+    /// so.) A single cell is a valid `u128`, but two of them in one tx sum
     /// past `u128::MAX`, so per-lock flow aggregation must be wider than u128.
     const BIG_AMOUNT: u128 = 222_044_604_925_031_325_468_940_491_728_862_838_784;
 
@@ -1265,30 +1244,46 @@ mod tests {
         assert!(transfers.is_empty());
     }
 
+    // Re-pinned on purpose (lane "token row and delta order", round 5). This
+    // test was `build_transfers_skips_only_the_token_whose_net_exceeds_u128`
+    // and pinned the SKIP: a burn of 2 * BIG_AMOUNT did not fit the `u128`
+    // of a transfer's amount, so the token lost its transfers of the
+    // transaction (with a warning) and only the unrelated token's was
+    // emitted. A transfer's amount is the wide type now: the burn is emitted
+    // with its exact amount, beside the unrelated token's transfer, which
+    // is asserted as it was.
     #[test]
-    fn build_transfers_skips_only_the_token_whose_net_exceeds_u128() {
-        // Burn of 2 * BIG_AMOUNT cannot be represented in the u128 emission
-        // boundary of ParsedUdtTransfer. That token is skipped with a warning;
-        // an unrelated token in the same tx must still be emitted.
-        let overflowing_type = vec![0x11; 32];
+    fn build_transfers_emits_a_token_whose_net_exceeds_u128_with_its_exact_amount() {
+        let wide_type = vec![0x11; 32];
         let normal_type = vec![0x99; 32];
         let lock_a = vec![0xA1; 32];
         let lock_b = vec![0xB2; 32];
 
         let inputs = vec![
-            mk_flow_cell(&overflowing_type, &lock_a, BIG_AMOUNT),
-            mk_flow_cell(&overflowing_type, &lock_a, BIG_AMOUNT),
+            mk_flow_cell(&wide_type, &lock_a, BIG_AMOUNT),
+            mk_flow_cell(&wide_type, &lock_a, BIG_AMOUNT),
             mk_flow_cell(&normal_type, &lock_a, 700),
         ];
         let outputs = vec![mk_flow_cell(&normal_type, &lock_b, 700)];
 
         let transfers = UdtParser::build_transfers_from_cells(&inputs, &outputs);
 
-        assert_eq!(transfers.len(), 1);
-        assert_eq!(transfers[0].type_script_hash, normal_type);
-        assert_eq!(transfers[0].from_lock_hash, Some(lock_a));
-        assert_eq!(transfers[0].to_lock_hash, lock_b);
-        assert_eq!(transfers[0].amount, 700);
+        assert_eq!(transfers.len(), 2);
+        // tokens in the order of their type script hashes
+        assert_eq!(transfers[0].type_script_hash, wide_type);
+        assert_eq!(transfers[0].from_lock_hash, Some(lock_a.clone()));
+        assert!(transfers[0].to_lock_hash.is_empty());
+        assert!(transfers[0].is_burn && !transfers[0].is_mint);
+        assert_eq!(
+            transfers[0].amount.to_string(),
+            "444089209850062650937880983457725677568",
+            "the burn's exact amount, 2 * BIG_AMOUNT, above u128::MAX"
+        );
+        assert_eq!(transfers[0].amount.to_u128(), None);
+        assert_eq!(transfers[1].type_script_hash, normal_type);
+        assert_eq!(transfers[1].from_lock_hash, Some(lock_a));
+        assert_eq!(transfers[1].to_lock_hash, lock_b);
+        assert_eq!(transfers[1].amount, 700);
     }
 
     #[test]

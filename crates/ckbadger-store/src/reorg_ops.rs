@@ -611,6 +611,77 @@ mod tests {
         }
     }
 
+    /// Lane "token row and delta order", round 3: a block's journal rows are
+    /// numbered in (cf, key) order, not in the order the batch wrote them in,
+    /// and a rollback through such a block restores the store byte for byte.
+    /// Block 2 creates, changes and deletes keys of two column families in
+    /// the REVERSE of (cf, key) order; its journal rows are in (cf, key)
+    /// order; rolled back to 1, every row of every domain column family (the
+    /// journal's own among them) equals a store that never wrote block 2.
+    #[test]
+    fn a_block_whose_journal_rows_are_numbered_in_key_order_rolls_back_byte_for_byte() {
+        let before: [BlockWrites<'_>; 2] = [
+            (
+                0,
+                vec![
+                    (CF_SYNC_META, b"z", Some(b"z0")),
+                    (CF_LIVE_CELLS, b"cell-old", Some(b"live")),
+                ],
+            ),
+            (1, vec![(CF_SYNC_META, b"m", Some(b"m1"))]),
+        ];
+        let (store, _dir) = open();
+        live_batch(&store, &before);
+        live_batch(
+            &store,
+            &[(
+                2,
+                vec![
+                    (CF_SYNC_META, b"z", Some(b"z2")),
+                    (CF_SYNC_META, b"m", None),
+                    (CF_SYNC_META, b"a", Some(b"a2")),
+                    (CF_LIVE_CELLS, b"cell-old", None),
+                    (CF_LIVE_CELLS, b"cell-new", Some(b"live")),
+                ],
+            )],
+        );
+        let numbered: Vec<_> = store
+            .journal_entries(2)
+            .unwrap()
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.seq & keys::UNDO_SEQ_LOCAL_MAX,
+                    entry.cf,
+                    entry.key,
+                    entry.previous,
+                )
+            })
+            .collect();
+        assert_eq!(
+            numbered,
+            vec![
+                (0, CF_LIVE_CELLS, b"cell-new".to_vec(), None),
+                (
+                    1,
+                    CF_LIVE_CELLS,
+                    b"cell-old".to_vec(),
+                    Some(b"live".to_vec())
+                ),
+                (2, CF_SYNC_META, b"a".to_vec(), None),
+                (3, CF_SYNC_META, b"m".to_vec(), Some(b"m1".to_vec())),
+                (4, CF_SYNC_META, b"z".to_vec(), Some(b"z0".to_vec())),
+            ],
+            "block 2's rows are numbered in (cf, key) order, the reverse of the order written"
+        );
+
+        let result = store.rollback_to_block(1).unwrap();
+        assert_eq!(result.journal_entries, 5);
+        let (reference, _ref_dir) = open();
+        live_batch(&reference, &before);
+        assert_eq!(rows(&store), rows(&reference), "rolled back to block 1");
+    }
+
     #[test]
     fn replay_order_inside_a_block_is_reverse_sequence_and_across_blocks_top_down() {
         let (store, _dir) = open();

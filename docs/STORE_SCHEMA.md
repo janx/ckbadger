@@ -72,7 +72,7 @@ requires re-sync from genesis; there is no migration.
 | `token_holders`                    | type_hash (32B) + lock_hash (32B)                                            | TokenBalance (32B unsigned BE)                                                                                                                                                                                                         | Exact aggregate holder balances; values may exceed a single cell's u128 amount                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `token_holders_by_balance`         | type_hash (32B) + complemented balance BE (32B) + lock_hash (32B) = 96B      | empty                                                                                                                                                                                                                                  | 96B key; token holders ranked by balance DESC, lock hash ASC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `addr_tokens_by_balance`           | lock_hash (32B) + complemented balance BE (32B) + type_hash (32B) = 96B      | empty                                                                                                                                                                                                                                  | 96B key; address token balances ranked by balance DESC, type hash ASC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `token_transfers`                  | type_hash(32) + block_num_desc(8) + tx_idx_desc(4) = 44B                     | TransferInfo                                                                                                                                                                                                                           | Token transfer records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `token_transfers`                  | type_hash(32) + block_num_desc(8) + tx_idx_desc(4) = 44B                     | TokenTransferRecord                                                                                                                                                                                                                    | Token transfer records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `spore_data`                       | spore_id (32B)                                                               | SporeData                                                                                                                                                                                                                              | Spore NFT metadata                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `spore_by_cluster`                 | cluster_id + spore_id                                                        | empty                                                                                                                                                                                                                                  | Spore index by cluster                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `mnft_data`                        | object_id                                                                    | ObjectEntry                                                                                                                                                                                                                            | mNFT metadata (issuer/class/token)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -158,7 +158,20 @@ keyed `pad_id_32(parent_id) ‖ child_id` — the parent's 20-byte name id zero-
 ### `activities` value: item deltas
 
 `TxActions` carries one `ItemDelta { item_id, kind, magnitude, negative }` per item a transaction
-moves. `kind` is `ItemKind::{Token, Object, Identity(IdentityStandard)}`: an identity delta keeps
+moves. `magnitude` is `TokenBalance`, the wide (256-bit) type of every token amount that is a sum:
+a party's net of a token is a sum of cell amounts, and a valid transaction takes it above
+`u128::MAX` (in owner mode the token scripts check no amount: two cells of `u128::MAX` minted to
+one lock). A cell's own amount stays the chain's `u128`. In the row the magnitude is stored
+COMPACT (`ckbadger_common::token::compact`): one length byte `n` (0 to 32) and the value's `n`
+big-endian bytes without a leading zero byte, strict on decode. A token delta of 100,000,000 takes
+5 bytes (a fixed `u128` took 16), an object or identity delta (a count of 1) takes 2,
+`u128::MAX` 17, the widest value 33. A `token_transfers` row holds its `amount` the same way.
+The field's strict decode does not make a row strict (with a variable-length field inside, a row
+of another layout can decode as a wrong value and leave bytes over), so each of the two rows is
+decoded as exactly one record, bytes left over refused, by its one decoder, which every reader of
+the row uses: `decode_stored_tx_actions` for an `activities` value and
+`TokenTransferRecord::decode_stored` for a `token_transfers` value (its refusal names the row's
+key). `kind` is `ItemKind::{Token, Object, Identity(IdentityStandard)}`: an identity delta keeps
 the standard the builder emitted it for, because `.cell`, `.bit` and short did:ckb ids are all 20
 bytes and the id alone cannot say which standard it belongs to. `ItemKind::tag()` is the one
 kind → participant-tag mapping. The value is bincode, so this is a layout change covered by a
@@ -381,7 +394,13 @@ the one that first wrote it in a live batch.
 - **Key** = `block_number(8B BE i64) + seq(8B BE u64)`, with `seq = (0x0006 << 48) | local`:
   `UndoSeqScope::Journal` (`crates/ckbadger-store/src/keys.rs`, the only scope; a row with other
   scope bits is an error on every read) in the high 16 bits, and `local` counting the block's
-  entries from 0.
+  entries from 0 in the order of (cf name, key): `BlockOverlay::finish` sorts what it emits, so
+  the numbers do not depend on the order a batch's writers wrote in (several walk a hash map).
+  Which entries a block has still depends on more than the chain (where the batches are cut, the
+  retention timer, when a DOB outcome or a derived aggregate lands, label import:
+  `docs/prompts/REORG_HANDLING.md` → Write side), so two syncs of one chain do not store the same
+  journal. A rollback needs an order only between two rows of one key, which is by block; rows of
+  different keys restore independently.
 - **Value** = `[cf name length u8][cf name][key length u16 BE][key][tag u8]`, the tag 0 (absent)
   or 1 (present), followed when present by `[previous value length u32 BE][previous value]`.
   One encode (`encode_journal_value`, used by `BlockOverlay::finish`) and one decode
@@ -472,7 +491,9 @@ those args under any other type script binds and claims nothing. The issuance co
 recognises the Unique Cell by the same pair. The rule, the same for live
 sync and bulk build (`token_helpers::token_max_supply_claim`, with the token's row), is: the first
 claim in chain order (block, transaction, output) at or after the token's first BLOCK (the block of
-its first cell), however the live path cut its batches. The rule is by block, so that it cannot
+its first cell that carries an amount, the amount zero included: the block its row says, on both
+paths; the live path writes the row in that block's scope, the bulk sync at the end of its run),
+however the live path cut its batches. The rule is by block, so that it cannot
 depend on batch cuts or on the order of transactions inside a block: a claim in a block before the
 token's first block is not the token's (it names an id nothing carries yet), and a claim earlier in
 the token's own first block, in a transaction before the one that creates its first cell, counts (a
@@ -585,8 +606,23 @@ namespace includes:
   re-sync repairs it, and the live path reads no amount from it for a consumed input after the
   take-over); in the domain store the token has no `tokens` row, holder, transfer, transfer count
   or `TOKEN_HOURLY` row, its `TOKEN_DAILY` rows carry no mint, burn or transfer facts, and its
-  activity rows read the consumed cells as no amount. No row format changes; a store stamped 2,
-  3, 4, 5, 6, 7, 8 or 9 is refused.
+  activity rows read the consumed cells as no amount; layout 11 (lane "token row and delta
+  order") gives a token its `tokens` row and its `stats_token` transfer counter from its first cell
+  that carries an amount, the amount zero included, on the live path as on the bulk path (layout
+  10's live path made the row from a transfer only: a token whose first cells held zero had no
+  row, and then a row dated from a later block, with its claim window), lets what a Unique Cell
+  says of a token with a stored row reach the row in every batch the live UDT stage enters,
+  whether or not the token itself moves in it (the batches the stage does not enter are an open
+  difference, stated under `tokens` below), stores a party's
+  token deltas in the chain's order (the arrived as its created cells first show them, then the
+  departed as its consumed cells do; layout 10 stored them in a hash order of the build), and
+  numbers a block's journal rows in the order of (cf, key) (layout 10 numbered them as written,
+  for a dozen writers a hash order; a rollback reads both alike), and holds every token amount
+  that is a SUM exact above `u128::MAX` in the wide type (`TokenBalance`): an item delta's amount
+  in an `activities` row and a `token_transfers` row's amount, the two row formats layout 11
+  changes (both held a fixed `u128`, both hold the amount compact now; a layout-10 build stopped
+  on both sync paths at a valid transaction whose cells of one token sum above `u128::MAX` for one
+  lock). A store stamped 2, 3, 4, 5, 6, 7, 8, 9 or 10 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
@@ -716,11 +752,45 @@ inline as Class C sealed aggregates:
   writer and the bulk snapshot writer both call `TokenInfo::merge_chain_metadata` through
   `udt::apply_onchain_token_info` (an extension binding overwrites and replaces the chain values;
   a co-occurrence fills gaps only and never displaces an earlier binding), on the same bytes on
-  both paths whatever labels exist. The API joins the token's curated label when it reads the token
+  both paths whatever labels exist, with the three exceptions listed here. The live writer writes
+  a token's row once a batch with all the batch says of the token (a transfer, its first cell that
+  carries an amount, a claim, a binding: one loop, `process_udt_transfers_batch_with_state`, called
+  for a batch that says any of the four), so a binding the live UDT stage collects reaches a stored
+  row whether or not the token itself moves in the batch. Three differences between the paths are
+  open (lane "token row and delta order", rounds 2 and 3). All three are on the live path and by
+  where a batch is cut: with the blocks concerned in ONE live batch the live row equals the bulk
+  sync's.
+  1. A binding made in a batch BEFORE the one that creates the token's first cell with an amount
+     is kept by the bulk sync and dropped by the live path: the token has no row to take it.
+  2. A live batch with no token cell that carries an amount, created or consumed, and no
+     max-supply claim does not look for bindings at all (`sync::batch`, the UDT stage's gate): a
+     binding made in such a batch is dropped by the live path and kept by the bulk sync.
+  3. Several bindings of one token. The bulk sync keeps ONE binding for the whole chain (the last
+     extension binding, else the first co-occurrence) and merges it into a fresh row; the live
+     path merges each batch's binding into the stored row. They differ in both directions:
+     - a later binding leaves empty a field an earlier one filled: an extension binding to a
+       Unique Cell with a name, then, in a later batch, one to a Unique Cell with an empty name,
+       leaves the first name in the live row and none in the bulk row (`chain_metadata` is the
+       later binding's on both);
+     - a later co-occurrence fills a field an earlier binding left empty: an extension binding to
+       a Unique Cell with an empty name, then, in a later batch, a co-occurrence with a Unique
+       Cell that has a name, puts that name in the live row (a co-occurrence fills gaps) and none
+       in the bulk row, whose one binding is the extension's (`chain_metadata` is the extension
+       binding's on both).
+
+  Cases 1 and 2 need an xUDT cell too short for an amount whose extension names the Unique Cell;
+  case 3 needs two bindings of one token, one of them with an empty name or symbol. One property
+  of the co-occurrence rule is the same on both paths and is not a difference: it does not ask
+  whether the transaction's Unique Cell is bound to another token by that token's extension. A
+  transaction that creates a Unique Cell an extension xUDT names, has that token among its inputs
+  (it moves, it is not minted) and mints exactly one other xUDT type gives the minted token the
+  same cell's name, symbol and decimals too, as an `IssuanceCooccurrence` binding. The API joins
+  the token's curated label when it reads the token
   (`crates/api/src/token_identity.rs`, by `TokenInfo::attach_label`: the label wins where it states
   a field, the chain's values stay in `chain_metadata`, `metadata_source` becomes `Label`), every
   route through that one module, and reads `checked_metadata_source`, `chain_metadata_conflict` and
   `claimed_symbols` on what it gives.
+
 - `stats_token` stores total transfer counters, hourly transfer buckets, and `TokenDailyDelta`
   rows keyed by token `type_script_hash`. A token's daily capacity/knowledge history counts every
   cell whose type script is that sUDT/xUDT instance, whatever its data holds (an owner-mode cell

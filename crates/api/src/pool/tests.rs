@@ -1646,6 +1646,258 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
     }
 }
 
+/// Lane "token row and delta order", round 5: a PENDING transaction whose
+/// consumed cells of one token sum above u128 for one lock has its record in
+/// the pool mirror. Two cells of `u128::MAX` of an sUDT whose owner is the
+/// cells' own lock (the token's args are that lock's hash: owner mode, so a
+/// node admits the transaction to its pool) are spent together. The mirror
+/// interprets a pending transaction with the activity builder; the builder
+/// refused the party's consumed side ("udt input delta overflow") and the
+/// mirror recorded a failed entry. It builds now: the party's token delta is
+/// − 2 × u128::MAX, exactly.
+#[test]
+fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_above_u128() {
+    use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
+
+    let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
+    let owner_lock_hash = ckbadger_common::script_hash(&code(SECP_LOCK_CODE_HASH), 1, &[0xAA; 20]);
+    let max_cell = || {
+        ResolvedCell::new(
+            14_200_000_000,
+            code(SECP_LOCK_CODE_HASH),
+            1,
+            vec![0xAA; 20],
+            Some((code(SUDT_CODE_HASH), 1, owner_lock_hash.to_vec())),
+            u128::MAX.to_le_bytes().to_vec(),
+        )
+        .unwrap()
+    };
+    let tx = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .input(&hex32(0xF0), 1)
+        .output(28_300_000_000, 0xBB)
+        .build();
+    let mut previous_outputs = std::collections::HashMap::new();
+    previous_outputs.insert(([0xF0; 32], 0u32), max_cell());
+    previous_outputs.insert(([0xF0; 32], 1u32), max_cell());
+    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let view = resolved
+        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .expect("all inputs resolved");
+    let actions =
+        build_tx_actions_with_production_detectors(&[view], true).unwrap_or_else(|error| {
+            panic!(
+                "the mirror would record a failed entry: activity interpretation failed: {error:#}"
+            )
+        });
+    let deltas: Vec<(String, bool)> = actions[0]
+        .participants
+        .iter()
+        .flat_map(|party| &party.item_deltas)
+        .map(|delta| (delta.magnitude.to_string(), delta.negative))
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![("680564733841876926926749214863536422910".to_string(), true)],
+        "the one token delta of the transaction: the spender's, − 2 × u128::MAX"
+    );
+}
+
+/// The same transaction through the MIRROR itself, a whole refresh round:
+/// the node's pool holds a pending transaction that spends two committed
+/// cells of `u128::MAX` of an sUDT whose owner is the spender (the token's
+/// args are the hash of the spender's lock: owner mode, so the node admitted
+/// it). The mirror publishes its record, complete, with the spender's token
+/// delta of − 2 × u128::MAX, and reports no entry error. With the builder's
+/// refusal the round reported one entry error ("activity interpretation
+/// failed: udt input delta overflow: …"), kept the transaction among its
+/// failed ones and published no record of it.
+#[tokio::test]
+async fn a_pending_transaction_whose_token_cells_sum_above_u128_has_its_record_in_the_mirror() {
+    let (source, mirror, mut refresher) = setup(100);
+    let owner = 0xAA;
+    let token = RpcScript {
+        code_hash: SUDT_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(lock_hash(SECP_LOCK_CODE_HASH, owner))),
+    };
+    let max = format!("0x{}", hex::encode(u128::MAX.to_le_bytes()));
+    let mut parent = TxBuilder::new(0xF0).input(&hex32(0xEE), 0);
+    for _ in 0..2 {
+        parent.outputs.push((
+            14_200_000_000,
+            script(SECP_LOCK_CODE_HASH, owner),
+            Some(token.clone()),
+            max.clone(),
+        ));
+    }
+    let spend = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .input(&hex32(0xF0), 1)
+        .output(28_300_000_000, 0xBB)
+        .build();
+
+    source.set_info(pool_info(1));
+    source.set_raw_pool(RawTxPool {
+        pending: vec![([0x01; 32], entry(1_700_000_000_000))],
+        proposed: vec![],
+    });
+    source.set_transaction(
+        [0xF0; 32],
+        PoolTxLookup {
+            status: NodeTxStatus::Committed,
+            transaction: Some(parent.build()),
+            block_number: Some(4_000),
+            block_hash: Some([0x44; 32]),
+        },
+    );
+    source.set_transaction([0x01; 32], lookup(spend, NodeTxStatus::Pending));
+
+    let outcome = refresher.refresh_once().await;
+    assert_eq!(outcome.error, None);
+    let snapshot = mirror.load();
+    assert_eq!(
+        (
+            outcome.entry_errors,
+            snapshot
+                .status
+                .entry_errors
+                .iter()
+                .map(|error| format!("{error:?}"))
+                .collect::<Vec<_>>()
+        ),
+        (0, Vec::<String>::new()),
+        "the pending transaction is no failed entry"
+    );
+    let record = snapshot
+        .records
+        .get(&[0x01; 32])
+        .expect("the pending transaction has its record");
+    assert_eq!(record.pool_status, PoolStatus::Pending);
+    assert_eq!(record.interpretation, Interpretation::Complete);
+    let actions = record
+        .actions
+        .as_ref()
+        .expect("a complete record has actions");
+    let deltas: Vec<(Vec<u8>, String, bool)> = actions
+        .participants
+        .iter()
+        .flat_map(|party| {
+            party.item_deltas.iter().map(|delta| {
+                (
+                    party.id.as_bytes().to_vec(),
+                    delta.magnitude.to_string(),
+                    delta.negative,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![(
+            lock_hash(SECP_LOCK_CODE_HASH, owner).to_vec(),
+            "680564733841876926926749214863536422910".to_string(),
+            true
+        )],
+        "the spender's one token delta, − 2 × u128::MAX"
+    );
+}
+
+/// Round 6 (C6): the CREATED side through the mirror, a whole refresh round.
+/// The node's pool holds a pending mint: the token's owner (the token's args
+/// are the hash of its lock, and the transaction spends its committed plain
+/// cell: owner mode, so the node admitted it) creates two cells of
+/// `u128::MAX` of an sUDT for one lock. The receiver's cells of the token
+/// sum above u128 on the created side. The mirror publishes the record,
+/// complete, with the receiver's token delta of + 2 × u128::MAX, and reports
+/// no entry error. (The consumed side is the test above; the builder refused
+/// this side with "udt output delta overflow".)
+#[tokio::test]
+async fn a_pending_mint_of_two_cells_of_u128_max_to_one_lock_has_its_record_in_the_mirror() {
+    let (source, mirror, mut refresher) = setup(100);
+    let (owner, receiver) = (0xAA, 0xBB);
+    let token = RpcScript {
+        code_hash: SUDT_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(lock_hash(SECP_LOCK_CODE_HASH, owner))),
+    };
+    let max = format!("0x{}", hex::encode(u128::MAX.to_le_bytes()));
+    let mut mint = TxBuilder::new(0x01).input(&hex32(0xF0), 0);
+    for _ in 0..2 {
+        mint.outputs.push((
+            14_200_000_000,
+            script(SECP_LOCK_CODE_HASH, receiver),
+            Some(token.clone()),
+            max.clone(),
+        ));
+    }
+    let mint = mint.output(71_500_000_000, owner).build();
+
+    source.set_info(pool_info(1));
+    source.set_raw_pool(RawTxPool {
+        pending: vec![([0x01; 32], entry(1_700_000_000_000))],
+        proposed: vec![],
+    });
+    source.set_transaction([0xF0; 32], committed_parent(0xF0, 100_000_000_000, owner));
+    source.set_transaction([0x01; 32], lookup(mint, NodeTxStatus::Pending));
+
+    let outcome = refresher.refresh_once().await;
+    assert_eq!(outcome.error, None);
+    let snapshot = mirror.load();
+    assert_eq!(
+        (
+            outcome.entry_errors,
+            snapshot
+                .status
+                .entry_errors
+                .iter()
+                .map(|error| format!("{error:?}"))
+                .collect::<Vec<_>>()
+        ),
+        (0, Vec::<String>::new()),
+        "the pending mint is no failed entry"
+    );
+    let record = snapshot
+        .records
+        .get(&[0x01; 32])
+        .expect("the pending mint has its record");
+    assert_eq!(record.pool_status, PoolStatus::Pending);
+    assert_eq!(record.interpretation, Interpretation::Complete);
+    let actions = record
+        .actions
+        .as_ref()
+        .expect("a complete record has actions");
+    let deltas: Vec<(Vec<u8>, String, bool)> = actions
+        .participants
+        .iter()
+        .flat_map(|party| {
+            party.item_deltas.iter().map(|delta| {
+                (
+                    party.id.as_bytes().to_vec(),
+                    delta.magnitude.to_string(),
+                    delta.negative,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![(
+            lock_hash(SECP_LOCK_CODE_HASH, receiver).to_vec(),
+            "680564733841876926926749214863536422910".to_string(),
+            false
+        )],
+        "the receiver's one token delta, + 2 × u128::MAX"
+    );
+    // the receiver finds the pending mint by its lock
+    assert_eq!(
+        snapshot
+            .records_for_lock(&lock_hash(SECP_LOCK_CODE_HASH, receiver))
+            .len(),
+        1
+    );
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier

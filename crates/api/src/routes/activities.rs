@@ -359,6 +359,12 @@ impl ItemTotals<'_> {
 /// finding on a3c52252).
 pub(crate) struct ItemsMoved<'a>(Vec<ItemTotals<'a>>);
 
+/// A stored delta's magnitude (the wide sum type, `TokenBalance`) as the big
+/// integer the totals are made in: its bytes, never a narrower type.
+fn token_sum(magnitude: &ckbadger_common::TokenBalance) -> BigInt {
+    BigInt::from_bytes_be(Sign::Plus, &magnitude.to_be_bytes())
+}
+
 impl<'a> ItemsMoved<'a> {
     pub(crate) fn of(actions: &'a TxActions) -> Self {
         let same = |a: &ItemDelta, b: &ItemDelta| a.kind == b.kind && a.item_id == b.item_id;
@@ -368,9 +374,9 @@ impl<'a> ItemsMoved<'a> {
             let mut nets: Vec<(&'a ItemDelta, BigInt)> = Vec::new();
             for delta in &party.item_deltas {
                 let signed = if delta.negative {
-                    -BigInt::from(delta.magnitude)
+                    -token_sum(&delta.magnitude)
                 } else {
-                    BigInt::from(delta.magnitude)
+                    token_sum(&delta.magnitude)
                 };
                 match nets.iter_mut().find(|(first, _)| same(first, delta)) {
                     Some((_, net)) => *net += signed,
@@ -2253,7 +2259,7 @@ mod tests {
         let item = ItemDelta {
             item_id: vec![0xAA; 32],
             kind: ItemKind::Object,
-            magnitude: 2,
+            magnitude: 2.into(),
             negative: false,
         };
         let err = discrete_item_delta(&item).unwrap_err().to_string();
@@ -2285,7 +2291,7 @@ mod tests {
         let mut item = ItemDelta {
             item_id: vec![0xBB; 32],
             kind: ItemKind::Identity(ckbadger_store::types::IdentityStandard::DotCell),
-            magnitude: 1,
+            magnitude: 1.into(),
             negative: false,
         };
         assert_eq!(discrete_item_delta(&item).unwrap(), 1);

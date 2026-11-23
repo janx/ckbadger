@@ -1071,10 +1071,44 @@ pub struct TokenTransferRecord {
     pub block_number: i64,
     pub from_lock_hash: Option<Vec<u8>>,
     pub to_lock_hash: Vec<u8>,
-    pub amount: u128,
+    /// The transfer's netted amount: a SUM of cell amounts, so it is the
+    /// wide type ([`ckbadger_common::TokenBalance`]) and can exceed
+    /// `u128::MAX` (two cells of `u128::MAX` moved from one lock to another
+    /// in owner mode). Stored compact
+    /// ([`ckbadger_common::token::compact`]): a length byte and the
+    /// significant bytes, 5 bytes for 100,000,000 where the fixed `u128`
+    /// took 16.
+    #[serde(with = "ckbadger_common::token::compact")]
+    pub amount: ckbadger_common::TokenBalance,
     pub is_mint: bool,
     pub is_burn: bool,
     pub timestamp: i64,
+}
+
+impl TokenTransferRecord {
+    /// Decode a `token_transfers` value, the row at `key`: THE decode of
+    /// the row, which every reader of it uses. The bytes must be exactly one
+    /// record. The row holds a variable-length field (the compact amount),
+    /// so a value of another layout can decode as a wrong record with bytes
+    /// left over: a layout-10 row whose fixed `u128` amount is 16,778,497
+    /// (`01 05 00 01 00 …`) reads as amount 5, a burn, time 0, with 14 bytes
+    /// unread. Bytes left over are therefore refused, as a value that ends
+    /// early is, and the refusal names the row (the `activities` row's
+    /// decode, [`decode_stored_tx_actions`], is strict the same way).
+    pub fn decode_stored(key: &[u8], value: &[u8]) -> anyhow::Result<Self> {
+        bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .reject_trailing_bytes()
+            .deserialize::<Self>(value)
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "token_transfers row key=0x{} of {} bytes is not a stored TokenTransferRecord \
+                     ({e}): written by another layout, re-sync required",
+                    crate::bytes_to_hex(key),
+                    value.len()
+                )
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1912,7 +1946,7 @@ pub struct TokenDailyDelta {
 }
 
 /// One token transfer record's supply facts: `(is_mint, is_burn, amount)`.
-pub type TokenTransferFact = (bool, bool, u128);
+pub type TokenTransferFact = (bool, bool, ckbadger_common::TokenBalance);
 
 impl TokenDailyDelta {
     /// Fold one transaction's transfer records of this token
@@ -1930,9 +1964,8 @@ impl TokenDailyDelta {
             .transfer_tx_count
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("token daily transfer_tx_count overflow"))?;
-        for &(is_mint, is_burn, amount) in records {
-            let amount = ckbadger_common::TokenBalance::from(amount);
-            let (sum, count) = match (is_mint, is_burn) {
+        for (is_mint, is_burn, amount) in records {
+            let (sum, count) = match (*is_mint, *is_burn) {
                 (true, false) => (&mut self.minted, &mut self.mint_count),
                 (false, true) => (&mut self.burned, &mut self.burn_count),
                 (false, false) => continue,
@@ -1940,7 +1973,7 @@ impl TokenDailyDelta {
                     anyhow::bail!("a token transfer record cannot be both a mint and a burn")
                 }
             };
-            *sum = sum.checked_add(&amount).ok_or_else(|| {
+            *sum = sum.checked_add(amount).ok_or_else(|| {
                 anyhow::anyhow!("token daily supply sum overflow: {sum} + {amount}")
             })?;
             *count = count
@@ -2667,10 +2700,15 @@ impl ItemKind {
 pub struct ItemDelta {
     pub item_id: Vec<u8>,
     pub kind: ItemKind,
-    /// Absolute value of the delta. For a token item this is a UDT amount (u128); for
-    /// object/identity items it is a small count. Stored only for non-zero deltas, so
-    /// `magnitude` is always >= 1 when persisted.
-    pub magnitude: u128,
+    /// Absolute value of the delta. For a token item this is the party's net of the token
+    /// in the transaction: a SUM of cell amounts, so it is the wide type
+    /// ([`ckbadger_common::TokenBalance`]) and can exceed `u128::MAX`. For object/identity
+    /// items it is a small count. Stored only for non-zero deltas, so a persisted
+    /// `magnitude` is at least 1. Stored compact ([`ckbadger_common::token::compact`]): a
+    /// length byte and the significant bytes (2 bytes for a count of 1, 5 for 100,000,000,
+    /// where the fixed `u128` took 16).
+    #[serde(with = "ckbadger_common::token::compact")]
+    pub magnitude: ckbadger_common::TokenBalance,
     /// Sign of the delta (true = negative).
     pub negative: bool,
 }
@@ -3664,7 +3702,8 @@ pub struct TokenActivityEntry {
 pub struct TokenActivityTransfer {
     pub from_lock_hash: Option<Vec<u8>>,
     pub to_lock_hash: Vec<u8>,
-    pub amount: u128,
+    /// A transfer's netted amount, as [`TokenTransferRecord::amount`].
+    pub amount: ckbadger_common::TokenBalance,
     pub is_mint: bool,
     pub is_burn: bool,
 }
@@ -4510,18 +4549,133 @@ mod tests {
 
     // ---- TxActions / ItemDelta / ParticipantDelta ----
 
+    // re-pinned on purpose (lane "token row and delta order", round 5): the
+    // magnitude is the wide type; the value asked is the same, `u128::MAX`
     #[test]
     fn item_delta_preserves_full_u128_signed_magnitude() {
         let item = ItemDelta {
             item_id: vec![],
             kind: ItemKind::Token,
-            magnitude: u128::MAX,
+            magnitude: u128::MAX.into(),
             negative: true,
         };
         let bytes = bincode::serialize(&item).unwrap();
         let decoded: ItemDelta = bincode::deserialize(&bytes).unwrap();
         assert_eq!(decoded.magnitude, u128::MAX);
         assert!(decoded.negative);
+    }
+
+    /// Round 5: the encoding of the two rows whose amounts are sums. A
+    /// token delta of a `tx_actions` row and a `token_transfers` row hold
+    /// their amount compact (a length byte and the significant bytes): the
+    /// ordinary value's bytes and size, the widest value a chain can reach
+    /// and the widest the type holds, and a round trip of each.
+    #[test]
+    fn a_token_delta_and_a_transfer_row_hold_their_sum_compact_and_exact() {
+        use ckbadger_common::TokenBalance;
+        let thrice_max = {
+            let mut sum = TokenBalance::zero();
+            for _ in 0..3 {
+                sum.add_cell_amount(u128::MAX);
+            }
+            sum
+        };
+        let widest = TokenBalance::from_be_bytes(&[0xFF; 32]).unwrap();
+        // (value, the bytes of its compact form)
+        let cases: Vec<(TokenBalance, Vec<u8>)> = vec![
+            // one token of 8 decimals: 5 bytes (a fixed u128 took 16)
+            (
+                TokenBalance::from(100_000_000),
+                vec![4, 0x05, 0xf5, 0xe1, 0x00],
+            ),
+            // a count of 1 (an object or identity delta): 2 bytes
+            (TokenBalance::from(1), vec![1, 1]),
+            // a cell's largest amount: 17 bytes
+            (
+                TokenBalance::from(u128::MAX),
+                [vec![16u8], vec![0xFF; 16]].concat(),
+            ),
+            // three cells of u128::MAX: 18 bytes
+            (
+                thrice_max,
+                [vec![17u8, 0x02], vec![0xFF; 15], vec![0xFD]].concat(),
+            ),
+            (widest, [vec![32u8], vec![0xFF; 32]].concat()),
+        ];
+        for (value, compact) in &cases {
+            // tx_actions: an item delta is its id (8-byte length, bytes), its
+            // kind (4 bytes), the magnitude, the sign (1 byte)
+            let delta = ItemDelta {
+                item_id: vec![0xBB; 32],
+                kind: ItemKind::Token,
+                magnitude: value.clone(),
+                negative: true,
+            };
+            let bytes = bincode::serialize(&delta).unwrap();
+            assert_eq!(
+                bytes,
+                [
+                    &32u64.to_le_bytes()[..],
+                    &[0xBB; 32],
+                    &0u32.to_le_bytes(),
+                    compact,
+                    &[1u8]
+                ]
+                .concat(),
+                "the token delta of {value}"
+            );
+            assert_eq!(bincode::deserialize::<ItemDelta>(&bytes).unwrap(), delta);
+
+            // token_transfers: … the receiver's lock hash, the amount, the
+            // two flags, the timestamp
+            let record = TokenTransferRecord {
+                tx_hash: vec![0x11; 32],
+                block_number: 7,
+                from_lock_hash: None,
+                to_lock_hash: vec![0x22; 32],
+                amount: value.clone(),
+                is_mint: true,
+                is_burn: false,
+                timestamp: 9,
+            };
+            let bytes = bincode::serialize(&record).unwrap();
+            assert_eq!(
+                bytes,
+                [
+                    &32u64.to_le_bytes()[..],
+                    &[0x11; 32],
+                    &7i64.to_le_bytes(),
+                    &[0u8],
+                    &32u64.to_le_bytes(),
+                    &[0x22; 32],
+                    compact,
+                    &[1u8, 0u8],
+                    &9i64.to_le_bytes()
+                ]
+                .concat(),
+                "the transfer row of {value}"
+            );
+            let decoded: TokenTransferRecord = bincode::deserialize(&bytes).unwrap();
+            assert_eq!(
+                (
+                    &decoded.amount,
+                    decoded.is_mint,
+                    decoded.is_burn,
+                    decoded.timestamp
+                ),
+                (value, true, false, 9)
+            );
+        }
+        // the ordinary row is SMALLER than with a fixed u128 (16 bytes): a
+        // token delta of 100,000,000 is 50 bytes where it was 61
+        let ordinary = bincode::serialize(&ItemDelta {
+            item_id: vec![0xBB; 32],
+            kind: ItemKind::Token,
+            magnitude: TokenBalance::from(100_000_000),
+            negative: false,
+        })
+        .unwrap();
+        assert_eq!(ordinary.len(), 8 + 32 + 4 + 5 + 1);
     }
 
     #[test]
@@ -4591,7 +4745,7 @@ mod tests {
                 item_deltas: vec![ItemDelta {
                     item_id: vec![0xBB; 32],
                     kind: ItemKind::Token,
-                    magnitude: 42,
+                    magnitude: 42.into(),
                     negative: false,
                 }],
                 tags: TAG_TOKEN | TAG_PROTOCOL,

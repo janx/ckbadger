@@ -218,9 +218,9 @@ fn enrich_token_decode(
 }
 
 /// The token reading of a token-typed cell whose data holds no amount: its
-/// token's names when the token is indexed (the indexer writes a token row
-/// from amount-bearing cells only, so a type no amount ever moved in has
-/// none), no amount, and why.
+/// token's names when the token is indexed (a token has its row from its
+/// first cell that carries an amount, zero included, so a type under which
+/// no such cell was ever created has none), no amount, and why.
 fn no_amount_token_decode(
     token: Option<&ckbadger_store::TokenInfo>,
     reason: String,

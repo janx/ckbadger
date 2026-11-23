@@ -156,25 +156,30 @@ Replaces the old `AssetChange` tagged enum with a uniform structure for all item
 // crates/ckbadger-store/src/types.rs
 pub struct ItemDelta {
     pub item_id: Vec<u8>, // type_script_hash (token) or object/identity ID
-    pub kind: u8,         // ITEM_KIND_TOKEN=0, ITEM_KIND_OBJECT=1, ITEM_KIND_IDENTITY=2
-    pub magnitude: u128,  // Absolute amount; always >= 1 when persisted
+    pub kind: ItemKind,   // Token, Object, Identity(IdentityStandard)
+    pub magnitude: TokenBalance, // Absolute amount (256-bit); always >= 1 when persisted
     pub negative: bool,   // true means a negative delta
 }
 ```
 
-**Item kind constants:**
+**Item kinds (`ItemKind`):**
 
-| Constant             | Value | Meaning                                                       |
-| -------------------- | ----- | ------------------------------------------------------------- |
-| `ITEM_KIND_TOKEN`    | 0     | Fungible token (sUDT, xUDT)                                   |
-| `ITEM_KIND_OBJECT`   | 1     | Non-fungible object (Spore, mNFT)                             |
-| `ITEM_KIND_IDENTITY` | 2     | Identity (.bit AccountCell, .bit Cell, did:ckb, `.cell` name) |
+| Variant                      | Meaning                                                                                        |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `Token`                      | Fungible token (sUDT, xUDT)                                                                    |
+| `Object`                     | Non-fungible object (Spore, mNFT)                                                              |
+| `Identity(IdentityStandard)` | Identity (.bit AccountCell, .bit Cell, did:ckb, `.cell` name), with the standard that names it |
 
 **Key design decisions:**
 
-- **Uniform structure**: All item types share the same struct. No tagged enum variants — the `kind` field discriminates. This is extensible to future asset types without structural changes.
-- **Exact signed-magnitude storage**: Token amounts use their full `u128` range. Storing
-  `magnitude: u128` plus `negative` avoids narrowing a valid UDT amount into `i128`.
+- **Uniform structure**: All item types share the same struct; the `kind` field (`ItemKind`) discriminates, and an identity's kind carries its standard, because `.cell`, `.bit` and did:ckb ids can all be 20 bytes. This is extensible to future asset types without structural changes.
+- **Exact signed-magnitude storage**: a token delta is a party's net of the token in the
+  transaction, a SUM of cell amounts. A cell's own amount is a `u128`; a sum of them is wider,
+  and a valid transaction reaches it (in owner mode the token scripts check no amount, so one
+  lock's cells of one token can sum above `u128::MAX`). `magnitude` is therefore the wide type
+  of every token sum, `TokenBalance` (256 bits; a chain's sums stay below 2^192), with
+  `negative` beside it: nothing is narrowed, skipped or refused. In the stored row it is compact
+  (a length byte and the value's significant bytes: `docs/STORE_SCHEMA.md` → `activities` value).
   Zero deltas are not persisted; object and identity deltas use magnitude `1`.
 - **No action enum**: Mint/transfer/burn classification is derived from the pattern of deltas across participants (see `docs/prompts/ACTIVITY_DESIGN.md`), not stored explicitly.
 - **No DAO variants**: DAO operations are captured at Layer 3 (protocol_actions), not Layer 2 (item_deltas). A DAO cell is CKB in a different state, not a separate portfolio item.
@@ -508,8 +513,17 @@ function, `consumed_udt_amount()` (the rule itself is `UdtParser::recorded_amoun
     layout) or is corrupted, and no retry or restart repairs it. The live batch commits nothing
     and is not retried; the error is rebuild-required (`lost_stored_udt_amount`), the indexer
     exits 78 and the supervisor does not start it again. The live token writer runs before the
-    builder and refuses the same cell first when its token has a row: it stops the same way and
-    names the same place (its caller, the UDT stage, adds the transaction that spends the cell);
+    builder and refuses the same cell first whenever the batch reads the cell from the store (it
+    reads a cell under a UDT pair by the same rule, with its token's row there or not): it stops
+    the same way and names the same place (its caller, the UDT stage, adds the transaction that
+    spends the cell). The builder is the one that meets the cell when the process still holds its
+    amount in memory. The token writer also refuses a consumed cell that carries an amount, zero
+    included, and whose token has no row, or the row of another standard than the cell's pair: a
+    token has its row from its first cell that carries an amount on both sync paths, so the row is
+    lost, and the stop is the same (`LostTokenRowAt`). Where the process still holds such a cell's
+    amount in memory the writer's reader is not asked; the writer itself then meets the same fact,
+    a token that moves in a batch which neither finds its row nor creates a cell of it that carries
+    an amount, and refuses the same way, naming the token and the transaction that moves it;
   - the pool mirror records the pending transaction as failed, with the error's words.
 
 ---

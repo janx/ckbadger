@@ -432,9 +432,10 @@ fn classify(
         // the cell).
         let amount = UdtParser::recorded_amount(info.udt_amount, info.data_size)
             .map_err(|lost| anyhow!("token cell: {lost}: data_size={}", info.data_size))?;
-        // The indexer writes a token row from amount-bearing cells only: a
-        // cell with an amount must find one, while a cell that holds none may
-        // be of a type no amount ever moved in (the cell display's own rule,
+        // A token has its row from its first cell that carries an amount,
+        // zero included, on both sync paths: a cell with an amount must find
+        // one, while a cell that holds none may be of a type under which no
+        // cell with an amount was ever created (the cell display's own rule,
         // `transaction_cells::display`).
         ensure!(
             amount.is_none() || crate::token_identity::token_exists(store, type_hash)?,

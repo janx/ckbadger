@@ -712,7 +712,7 @@ pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<N
         ItemDelta {
             item_id: id.to_vec(),
             kind: ItemKind::Identity(IdentityStandard::DotCell),
-            magnitude: 1,
+            magnitude: 1.into(),
             negative,
         }
     }
@@ -777,21 +777,26 @@ pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<N
 /// passed it on in the same transaction (buy, then re-list) holds exactly what
 /// it held before: its +1 and -1 for that name cancel, while its roles stay.
 fn drop_net_zero_item_deltas(named: &mut [NamedParticipant]) {
-    let mut net: HashMap<(ParticipantId, Vec<u8>), i128> = HashMap::new();
+    // What a party received and what it gave of a name, each a sum in the
+    // deltas' own type (it was one signed `i128`, the magnitude cast into
+    // it): the net is zero where the two are equal.
+    let mut net: HashMap<(ParticipantId, Vec<u8>), [ckbadger_common::TokenBalance; 2]> =
+        HashMap::new();
     for n in named.iter() {
         for d in &n.item_deltas {
-            let signed = if d.negative {
-                -(d.magnitude as i128)
-            } else {
-                d.magnitude as i128
-            };
-            *net.entry((n.id, d.item_id.clone())).or_default() += signed;
+            let side =
+                &mut net.entry((n.id, d.item_id.clone())).or_default()[usize::from(d.negative)];
+            *side = side
+                .checked_add(&d.magnitude)
+                .expect("a sum of name counts of one transaction fits 256 bits");
         }
     }
     for n in named.iter_mut() {
         let id = n.id;
-        n.item_deltas
-            .retain(|d| net.get(&(id, d.item_id.clone())).copied() != Some(0));
+        n.item_deltas.retain(|d| {
+            net.get(&(id, d.item_id.clone()))
+                .is_none_or(|[received, given]| received != given)
+        });
     }
 }
 
@@ -1079,7 +1084,7 @@ mod tests {
         ItemDelta {
             item_id: id.to_vec(),
             kind: ItemKind::Identity(IdentityStandard::DotCell),
-            magnitude: 1,
+            magnitude: 1.into(),
             negative: false,
         }
     }
@@ -1088,7 +1093,7 @@ mod tests {
         ItemDelta {
             item_id: id.to_vec(),
             kind: ItemKind::Identity(IdentityStandard::DotCell),
-            magnitude: 1,
+            magnitude: 1.into(),
             negative: true,
         }
     }
