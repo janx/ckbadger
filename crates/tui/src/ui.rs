@@ -5002,10 +5002,11 @@ fn runtime_health_state(
         }
         return ("N/A", SLATE_500);
     };
-    if info
-        .heartbeat_age_secs
-        .is_some_and(|age| age > 60 && info.active_run_id.is_some())
-    {
+    // an active run whose heartbeat is past the store crate's bound (the one rule the API's
+    // `syncStatus.indexer` reads too: `silent`)
+    if info.heartbeat_age_secs.is_some_and(|age| {
+        ckbadger_store::runtime_heartbeat_is_silent(age) && info.active_run_id.is_some()
+    }) {
         return ("STALE", AMBER);
     }
     if info

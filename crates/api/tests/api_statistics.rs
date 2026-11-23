@@ -151,6 +151,145 @@ async fn test_network_stats_reports_initializing_before_genesis() {
     assert!(json["message"].as_str().unwrap().contains("block header"));
 }
 
+/// A node at `tip`, whatever the store holds.
+async fn mock_node_tip(config: &mut AppConfig, tip: i64) -> MockServer {
+    let rpc = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            serde_json::json!({"method":"get_tip_block_number"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "result": format!("0x{tip:x}")
+        })))
+        .mount(&rpc)
+        .await;
+    config.ckb_rpc_url = rpc.uri();
+    rpc
+}
+
+/// Round 5 of lane "rvom harvest, no re-sync" (the owner's word of 2026-11-24, "fix"): with no
+/// indexer running for five hours, the store 1,985 blocks behind the node, the home page said
+/// "BULK SYNCING…" with a speed and an estimated time, because `syncStatus` was decided from the
+/// lag alone and its speed was the last one recorded. It states two facts now, never mixed: how
+/// far behind the node the store is (`blocksBehind`) and whether its indexer is writing
+/// (`indexer`, read from the runtime status the indexer keeps: a run whose heartbeat is recent, a
+/// recorded shutdown, a run marked active whose heartbeat stopped, or no run at all). A speed, an
+/// estimated time, "normal" and "bulk" only while it writes and is behind; "synced" only while
+/// it writes at the tip; "stalled" whenever it does not write, at any lag.
+///
+/// The heartbeats are 5 s and an hour old against a bound of 60 s (the bound's two sides are the
+/// unit tests' `sync_status` and the store crate's, with the times given); a fresh store (no
+/// header, no run) is `test_network_stats_reports_initializing_before_genesis`, unchanged.
+#[tokio::test]
+async fn network_stats_sync_status_states_the_lag_and_whether_the_indexer_writes() {
+    use ckbadger_store::types::RuntimeStatus;
+    const SYNCED: i64 = 1_000;
+    const EMA: f64 = 39.17;
+    let now = chrono::Utc::now().timestamp();
+    let recent = now - 5;
+    let long_ago = now - 3_600;
+    let run = |active: bool| RuntimeStatus {
+        active_run_id: active.then(|| "run-7".to_string()),
+        last_run_id: Some("run-7".to_string()),
+        run_started_at: long_ago - 600,
+        last_heartbeat_block: SYNCED,
+        last_heartbeat_target_block: SYNCED,
+        last_heartbeat_stage: Some("tip_sync".to_string()),
+        ..Default::default()
+    };
+    let states: Vec<(&str, RuntimeStatus, serde_json::Value)> = vec![
+        (
+            "running",
+            RuntimeStatus {
+                last_heartbeat_at: recent,
+                ..run(true)
+            },
+            serde_json::json!({"state": "running", "heartbeatAt": recent}),
+        ),
+        (
+            "stopped",
+            RuntimeStatus {
+                last_heartbeat_at: long_ago,
+                last_shutdown_at: long_ago,
+                last_shutdown_reason: Some("run_completed".to_string()),
+                last_exit_code: Some(0),
+                ..run(false)
+            },
+            serde_json::json!({
+                "state": "stopped", "stoppedAt": long_ago, "reason": "run_completed", "exitCode": 0
+            }),
+        ),
+        (
+            "silent",
+            RuntimeStatus {
+                last_heartbeat_at: long_ago,
+                ..run(true)
+            },
+            serde_json::json!({"state": "silent", "heartbeatAt": long_ago}),
+        ),
+        (
+            "no run recorded",
+            RuntimeStatus::default(),
+            serde_json::json!({"state": "none"}),
+        ),
+    ];
+    // every case answered before the verdict, so a failure shows them all
+    let mut wrong = Vec::new();
+    for (name, runtime, indexer) in states {
+        for lag in [0i64, 150, 2_000] {
+            let store = test_store();
+            seed_block_headers_at(&store, &[(SYNCED, 1_700_337_600_000)]);
+            store
+                .update_sync_status(|s| {
+                    s.tip_block_number = SYNCED;
+                    s.sync_ema_rate = Some(EMA);
+                })
+                .unwrap();
+            store.set_runtime_status(&runtime).unwrap();
+            let tip = SYNCED + lag;
+            let mut config = test_config(store);
+            let _rpc = mock_node_tip(&mut config, tip).await;
+            let app = create_router(config).await;
+            let (status, json) = get_json(&app, "/statistics/network").await;
+            assert_eq!(status, StatusCode::OK, "{name}, {lag} behind: {json}");
+
+            let writing = name == "running";
+            let (mode, eta) = match lag {
+                _ if !writing => ("stalled", None),
+                0 => ("synced", None),
+                150 => ("normal", Some("4s")),
+                _ => ("bulk", Some("51s")),
+            };
+            let speed = eta.map(|_| EMA);
+            let expected = serde_json::json!({
+                "isSyncing": eta.is_some(),
+                "syncedBlock": SYNCED,
+                "tipBlock": tip,
+                "blocksBehind": lag,
+                "progress": (SYNCED as f64 / tip as f64 * 100.0).min(100.0),
+                "estimatedTime": eta,
+                "chartDataMayBeIncomplete": lag > 1_000,
+                "blocksPerSecond": speed,
+                "emaBlocksPerSecond": speed,
+                "txsPerSecond": null,
+                "emaTxsPerSecond": null,
+                "syncMode": mode,
+                "startedAt": null,
+                "elapsedTime": null,
+                "totalTime": null,
+                "indexer": indexer,
+            });
+            if json["syncStatus"] != expected {
+                wrong.push(format!(
+                    "{name}, {lag} behind: answered {}\n  expected {expected}",
+                    json["syncStatus"]
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
 #[tokio::test]
 async fn test_network_stats_rejects_zero_difficulty_for_existing_tip() {
     let store = test_store();

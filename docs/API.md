@@ -743,6 +743,22 @@ API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`
 writing), so a running API answers its own layout; the verify check `store_layout_matches_build`
 holds the field to the verifier's build, so a skipped re-sync or a mismatched API build is seen.
 
+`/statistics/network`'s `syncStatus` (and the `syncStatus` of every WebSocket `new_block` push,
+built by the same `crate::sync_status::build_sync_status`) states two facts, never mixed: how far
+behind the node the store is, `blocksBehind` (`tipBlock - syncedBlock`, below 0 while the node is
+behind the store), and whether its indexer writes, `indexer`, read from the runtime status the
+indexer keeps (`ckbadger_store::IndexerActivity`, the bound 60 s): `{"state": "running",
+"heartbeatAt": s}` (an active run, its last heartbeat at most 60 s old), `{"state": "silent",
+"heartbeatAt": s}` (an active run whose heartbeat is older and no shutdown recorded: nothing written
+since `heartbeatAt`), `{"state": "stopped", "stoppedAt": s, "reason": "run_completed", "exitCode":
+0}` (the recorded shutdown), `{"state": "none"}` (no run recorded); times in Unix seconds.
+`syncMode` is the verdict: `bulk` (writing, more than 1,000 behind), `normal` (writing, more than
+100), `synced` (writing, at most 100), `stalled` (not writing, at any lag). `isSyncing` is `bulk` or
+`normal`; `estimatedTime` and the four speeds are null unless `isSyncing`; `elapsedTime` runs to now
+only while the indexer writes (a completed bulk sync keeps its span); `chartDataMayBeIncomplete` is
+the lag alone (more than 1,000 behind). A fresh store (no header, no run) still answers 503
+`initializing`.
+
 **Params**
 
 - `DailyActivityStatsParams` — `days` (only used by `get_daily_activity_stats`)

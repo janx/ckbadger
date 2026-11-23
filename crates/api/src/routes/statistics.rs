@@ -8,7 +8,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use ckb_types::utilities::compact_to_difficulty as ckb_compact_to_difficulty;
 use ckbadger_common::epoch::{header_epoch, HeaderEpoch};
-use ckbadger_common::sync::{format_duration_smart, BackgroundTaskEntry, SyncProgressData};
+use ckbadger_common::sync::BackgroundTaskEntry;
 use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::types::{CachedBlockHeader, DailyAddressCohort, DailyCellDistribution};
 use serde::{Deserialize, Serialize};
@@ -3035,10 +3035,6 @@ async fn fetch_network_stats_from_db(
     let store_sync = store
         .get_sync_status()
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let synced_block = store_sync.tip_block_number;
-    let db_ema_rate = store_sync.sync_ema_rate;
-    let sync_started_at = store_sync.sync_started_at;
-    let bulk_sync_completed_at = store_sync.bulk_sync_completed_at;
 
     let (
         deep_fork_detected,
@@ -3064,132 +3060,15 @@ async fn fetch_network_stats_from_db(
         (false, None, None, None, None, None)
     };
 
-    let blocks_behind = tip_block - synced_block;
-    let is_syncing = blocks_behind > 100;
-    let is_bulk_syncing = blocks_behind > 1000;
-
-    let sync_mode = if bulk_sync_completed_at.is_some() && !is_syncing {
-        "synced".to_string()
-    } else if is_bulk_syncing {
-        "bulk".to_string()
-    } else if is_syncing {
-        "normal".to_string()
-    } else {
-        "synced".to_string()
-    };
-
-    let now = Utc::now().timestamp();
-    let elapsed_time = sync_started_at.map(|started| {
-        let end = bulk_sync_completed_at.unwrap_or(now);
-        format_duration_smart((end - started) as f64)
-    });
-
-    let total_time =
-        if let (Some(started), Some(completed)) = (sync_started_at, bulk_sync_completed_at) {
-            Some(format_duration_smart((completed - started) as f64))
-        } else {
-            None
-        };
-
-    let sync_progress_from_store: Option<SyncProgressData> = store
-        .get_sync_progress()
-        .map_err(|e| {
-            ApiError::internal(format!(
-                "failed to read sync progress at block {latest_block}: {e}"
-            ))
-        })?
-        .map(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|e| {
-                ApiError::internal(format!(
-                    "invalid sync progress at block {latest_block}: {e}"
-                ))
-            })
-        })
-        .transpose()?;
-
-    let (
-        progress,
-        estimated_time,
-        blocks_per_second,
-        ema_blocks_per_second,
-        txs_per_second,
-        ema_txs_per_second,
-    ) = if let Some(ref sp) = sync_progress_from_store {
-        let stale = Utc::now().timestamp() - sp.updated_at > 60;
-        if !stale && is_syncing {
-            (
-                sp.progress_percentage,
-                Some(sp.eta_formatted.clone()),
-                Some(sp.blocks_per_second),
-                Some(sp.ema_blocks_per_second),
-                sp.txs_per_second,
-                sp.ema_txs_per_second,
-            )
-        } else {
-            let p = if tip_block > 0 {
-                (synced_block as f64 / tip_block as f64 * 100.0).min(100.0)
-            } else {
-                0.0
-            };
-            let (ema, eta) = if is_syncing {
-                if let Some(rate) = db_ema_rate {
-                    if rate > 0.0 {
-                        let remaining = blocks_behind as f64;
-                        let eta_secs = remaining / rate;
-                        let eta_str = format_duration_smart(eta_secs);
-                        (Some(rate), Some(eta_str))
-                    } else {
-                        (Some(rate), None)
-                    }
-                } else {
-                    (None, None)
-                }
-            } else {
-                (None, None)
-            };
-            (p, eta, ema, ema, None, None)
-        }
-    } else {
-        let p = if tip_block > 0 {
-            (synced_block as f64 / tip_block as f64 * 100.0).min(100.0)
-        } else {
-            0.0
-        };
-        let (ema, eta) = if is_syncing {
-            if let Some(rate) = db_ema_rate {
-                if rate > 0.0 {
-                    let remaining = blocks_behind as f64;
-                    let eta_secs = remaining / rate;
-                    let eta_str = format_duration_smart(eta_secs);
-                    (Some(rate), Some(eta_str))
-                } else {
-                    (Some(rate), None)
-                }
-            } else {
-                (None, None)
-            }
-        } else {
-            (None, None)
-        };
-        (p, eta, ema, ema, None, None)
-    };
-
-    let sync_status = SyncStatus {
-        is_syncing,
-        synced_block,
+    // How far behind the node the store is and whether its indexer writes: the one builder the
+    // realtime push of a new block reads too (crate::sync_status).
+    let sync_status = crate::sync_status::build_sync_status(
+        store,
+        &store_sync,
         tip_block,
-        progress,
-        estimated_time,
-        chart_data_may_be_incomplete: blocks_behind > 1000,
-        blocks_per_second,
-        ema_blocks_per_second,
-        txs_per_second,
-        ema_txs_per_second,
-        sync_mode,
-        started_at: sync_started_at,
-        elapsed_time,
-        total_time,
-    };
+        Utc::now().timestamp(),
+    )
+    .map_err(|e| ApiError::internal(format!("sync status at block {latest_block}: {e:#}")))?;
 
     let deep_fork_status = DeepForkStatus {
         detected: deep_fork_detected,
