@@ -208,6 +208,44 @@ async fn test_network_stats_reports_unknown_averages_with_one_header() {
     assert!(json["transactionsPerDay"].is_null(), "{json}");
 }
 
+/// Review finding 12 (D10): `/statistics/network` names its tip block's hash
+/// and transaction count, from the tip header it already reads, so a page
+/// showing the tip needs no `/blocks/{n}` request of its own. Both fields are
+/// the ones `/blocks/{latestBlock}` serves for that block.
+#[tokio::test]
+async fn network_stats_name_the_tip_blocks_hash_and_transaction_count() {
+    let store = test_store();
+    seed_block_headers_at(
+        &store,
+        &[(499, 1_700_000_000_000), (500, 1_700_000_010_000)],
+    );
+    let mut header = store.get_block_header(500).unwrap().unwrap();
+    header.hash = vec![0x5a; 32];
+    header.transactions_count = 3;
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(500, &header);
+    batch.commit().unwrap();
+    let mut config = test_config(store);
+    let rpc = mock_indexed_node_tip(&mut config).await;
+    // Block 500 is not finalized yet: `/blocks/500` serves no reward.
+    mount_block_economic_state_not_finalized(&rpc).await;
+    let app = create_router(attach_block_evidence(config, &[500])).await;
+
+    let (status, stats) = get_json(&app, "/statistics/network").await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    assert_eq!(stats["latestBlock"], 500);
+    assert_eq!(stats["latestBlockHash"], format!("0x{}", "5a".repeat(32)));
+    assert_eq!(stats["latestBlockTransactionsCount"], 3);
+
+    let (status, block) = get_json(&app, "/blocks/500").await;
+    assert_eq!(status, StatusCode::OK, "{block}");
+    assert_eq!(stats["latestBlockHash"], block["hash"]);
+    assert_eq!(
+        stats["latestBlockTransactionsCount"],
+        block["transactionsCount"]
+    );
+}
+
 /// The tip's header with its epoch set to `(number, index, length)`, as the indexer stores it.
 fn set_epoch(store: &CkbadgerStore, block: i64, (number, index, length): (i64, i32, i32)) {
     let mut header = store.get_block_header(block).unwrap().unwrap();

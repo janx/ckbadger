@@ -127,6 +127,12 @@ pub struct DeepForkStatus {
 #[serde(rename_all = "camelCase")]
 pub struct NetworkStats {
     pub latest_block: i64,
+    /// The hash of block `latest_block`, from the same tip header (`0x` + 64
+    /// lowercase hex, as `/blocks/{n}` serves it).
+    pub latest_block_hash: String,
+    /// That block's transaction count (cellbase included), as `/blocks/{n}`
+    /// serves it.
+    pub latest_block_transactions_count: i32,
     pub avg_block_time: Option<String>,
     /// Human-readable H/s, absent until a measurable block span exists.
     pub hash_rate: Option<String>,
@@ -2894,6 +2900,8 @@ async fn fetch_network_stats_from_db(
 
     let (
         latest_block,
+        latest_block_hash,
+        latest_block_transactions_count,
         epoch_number,
         epoch_index,
         epoch_length,
@@ -2910,6 +2918,8 @@ async fn fetch_network_stats_from_db(
             })?;
             (
                 block_num,
+                format!("0x{}", hex::encode(&header.hash)),
+                header.transactions_count,
                 header.epoch_number,
                 header.epoch_index,
                 header.epoch_length,
@@ -3221,6 +3231,8 @@ async fn fetch_network_stats_from_db(
 
     Ok(NetworkStats {
         latest_block,
+        latest_block_hash,
+        latest_block_transactions_count,
         avg_block_time,
         hash_rate: hash_rate.map(format_hash_rate),
         difficulty: format_difficulty(difficulty),

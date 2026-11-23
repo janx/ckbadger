@@ -718,6 +718,11 @@ status.
 | GET    | `/api/v1/stats/activity-summary-24h`          | `get_activity_summary_24h`               | The same counts over the exact rolling 24h chain-time window                                                  |
 | GET    | `/api/v1/statistics/asset-ecosystem`          | `get_asset_ecosystem`                    | Top tokens + capacity-category breakdown (tokens/objects/DAO/other, shares of total live capacity `C - S`)    |
 
+`/statistics/network` names its tip block whole: beside `latestBlock` it serves `latestBlockHash`
+(`0x` + 64 lowercase hex) and `latestBlockTransactionsCount` (a number, the cellbase included), the
+values `/blocks/{latestBlock}` serves as `hash` and `transactionsCount`, from the one tip header the
+handler reads. Both are always present (the route answers 503 until the store has a tip).
+
 `/statistics/network` also states `storeLayout: number | null`: the layout the domain store was built
 with (`sync_meta` `store_layout`, stamped by the indexer; `null` on a store not stamped yet). The
 API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 11 at this
