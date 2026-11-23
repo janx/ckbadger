@@ -25,6 +25,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { BlockLink } from '@/components/ui/block-link';
 import { Comment } from '@/components/ui/comment';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
+import { syncVerdict } from '@/lib/sync-verdict';
 
 interface ErrorPageShellProps {
   /** The eyebrow: what happened (`Not found · 404`, `Error · not a 404`). */
@@ -160,7 +161,10 @@ const { sealPx: SEAL_PX, sealTilt: SEAL_TILT } = ERROR_PAGE_LAYOUT;
  * transaction count come from the one tip header `/statistics/network` reads, so the page asks
  * for nothing of its own (it read `/blocks/{n}` at every new tip for the last two). While the
  * vitals have not arrived, or when they fail, there is no seal: the verse stands alone. The seal
- * is the next block's when the vitals move.
+ * is the next block's when the vitals move. The caption calls it "the newest block" only while the
+ * API's verdict is that its indexer writes at the tip; otherwise (behind the node, not writing, or
+ * not known) it is "the newest block indexed", which is always so (lane "rvom harvest, no
+ * re-sync", round 5).
  */
 function TipSeal() {
   const { data: stats } = useNetworkStats();
@@ -178,6 +182,10 @@ function TipSeal() {
     hash: stats.latestBlockHash,
     transactionsCount: stats.latestBlockTransactionsCount,
   };
+  const newest =
+    syncVerdict(stats.syncStatus).kind === 'synced'
+      ? 'the newest block'
+      : 'the newest block indexed';
   return (
     <figure data-seal-figure="" className="m-0 min-w-0">
       <div
@@ -202,7 +210,7 @@ function TipSeal() {
           line whole, so no line opens with its " · " (at 320, 360 and 390 px and in the stone's
           256 px column: "the seal of the newest block," / "#… · 0x…") */}
       <figcaption data-seal-caption="" className="text-text-dim text-meta mt-8 min-w-0">
-        the seal of the newest block,{' '}
+        {`the seal of ${newest},`}{' '}
         <Dotted
           inline
           parts={[

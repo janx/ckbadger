@@ -10,6 +10,7 @@ import { BAR_EMPTY, BAR_FULL, blockBarCells } from '@/lib/blocks-text';
 import type { SocketStatus } from '@/lib/chain-mode';
 import { isGenesisEpoch, parseEpoch, type EpochInfo } from '@/lib/epoch';
 import { formatBlockNumber } from '@/lib/format-block';
+import { vitalsVerdict, type SyncVerdict } from '@/lib/sync-verdict';
 import { cn } from '@/lib/utils';
 
 /**
@@ -53,7 +54,13 @@ export function VitalsStrip() {
       ) : (
         <VitalsLoading form={form} />
       )}
-      {held && <LiveMark status={socket} form={form} />}
+      {held && (
+        <LiveMark
+          status={socket}
+          verdict={vitalsVerdict(error ? undefined : stats?.syncStatus)}
+          form={form}
+        />
+      )}
     </section>
   );
 }
@@ -375,51 +382,99 @@ function VitalsLoading({ form }: { form: PhoneForm }) {
   );
 }
 
+/** What the live mark says, its ink and its dot, per state (`markState`). */
+const MARKS = {
+  live: {
+    word: 'Live',
+    title: 'Live: realtime updates connected',
+    ink: 'text-jade',
+    dot: 'bg-jade',
+  },
+  syncing: {
+    word: 'Syncing',
+    title: 'Syncing: realtime updates connected while the indexer catches up with the node',
+    ink: 'text-gold',
+    dot: 'bg-gold',
+  },
+  stalled: {
+    word: 'Stalled',
+    title: 'Stalled: realtime updates connected, but the indexer is not writing',
+    ink: 'text-text-dim',
+    dot: 'bg-base-border',
+  },
+  down: {
+    word: 'Not live',
+    title: 'Not live: realtime updates not connected',
+    ink: 'text-text-dim',
+    dot: 'bg-base-border',
+  },
+} as const;
+
 /**
- * Whether the page's realtime socket is up (Main.dc.html "● Live", TX-01): a jade dot and "Live"
- * while it is open, a dim dot and "Not live" while it is down (an attempt ended in a close, until
- * the next open). While the hold's first attempt is still connecting it claims nothing (rvom
- * harvest F2, the old branch's ruling D7): the cell keeps its place and the box of "● Live", the
- * state it settles into, with its content invisible and out of the accessibility tree and no
- * title, so nothing moves when the socket opens and nothing was said that was not so. Only a page
- * that holds the socket shows it. On the one line below 640 (PA-14) it is its dot: at 360 the line
- * holds the block (134.4 px with eight digits, 142.8 with nine), the epoch and its bar (134.4 px)
- * and the dot with two 12 px gaps, 299.8 of 328 px (308.2), where "Not live" (77.4 px with its dot)
- * would make it 370.2. The word stays for a screen reader and in the title, and the status line's
- * mode block says it on every page.
+ * The mark's state: the socket's, then the API's verdict (lib/sync-verdict.ts) while it is open.
+ * `pending` claims nothing: the socket's first attempt is still connecting, or the verdict is not
+ * known (no vitals yet, vitals that failed, or the vitals of an API older than the page).
  */
-function LiveMark({ status, form }: { status: SocketStatus; form: PhoneForm }) {
-  const connected = status === 'open';
-  const settled = status !== 'connecting';
-  const quiet = settled ? undefined : 'invisible';
+function markState(status: SocketStatus, verdict: SyncVerdict): keyof typeof MARKS | 'pending' {
+  if (status === 'connecting') return 'pending';
+  if (status === 'down') return 'down';
+  switch (verdict.kind) {
+    case 'unknown':
+      return 'pending';
+    case 'synced':
+      return 'live';
+    case 'syncing':
+      return 'syncing';
+    case 'stalled':
+      return 'stalled';
+  }
+}
+
+/**
+ * Whether live updates reach the page (Main.dc.html "● Live", TX-01): a jade dot and "Live" while
+ * its realtime socket is open and the API's indexer writes at the tip; a gold dot and "Syncing"
+ * while it writes and is behind the node; a dim dot and "Stalled" while it does not write (lane
+ * "rvom harvest, no re-sync", round 5: the mark said "Live" over an indexer that had stopped); a
+ * dim dot and "Not live" while the socket is down (an attempt ended in a close, until the next
+ * open). While the hold's first attempt is still connecting, or the verdict is not known, it
+ * claims nothing (rvom harvest F2, the old branch's ruling D7): the cell keeps its place and the
+ * box of "● Live", the state it settles into, with its content invisible and out of the
+ * accessibility tree and no title, so nothing moves when it settles and nothing was said that was
+ * not so. Only a page that holds the socket shows it. On the one line below 640 (PA-14) it is its
+ * dot: at 360 the line holds the block (134.4 px with eight digits, 142.8 with nine), the epoch
+ * and its bar (134.4 px) and the dot with two 12 px gaps, 299.8 of 328 px (308.2), where "Not
+ * live" (77.4 px with its dot) would make it 370.2; "Syncing" and "Stalled" are shorter than "Not
+ * live". The word stays for a screen reader and in the title, and the status line's mode block
+ * says it on every page.
+ */
+function LiveMark({
+  status,
+  verdict,
+  form,
+}: {
+  status: SocketStatus;
+  verdict: SyncVerdict;
+  form: PhoneForm;
+}) {
+  const state = markState(status, verdict);
+  const mark = state === 'pending' ? null : MARKS[state];
+  const quiet = mark ? undefined : 'invisible';
   return (
     <span
       role="status"
       data-testid="vitals-live"
       data-socket={status}
-      data-live={settled ? connected : undefined}
-      title={
-        !settled
-          ? undefined
-          : connected
-            ? 'Live: realtime updates connected'
-            : 'Not live: realtime updates not connected'
-      }
-      className={cn(
-        'text-small ml-auto flex items-center gap-2',
-        PLACE[form].live,
-        settled && (connected ? 'text-jade' : 'text-text-dim')
-      )}
+      data-mark={state}
+      data-live={mark ? state === 'live' : undefined}
+      title={mark?.title}
+      className={cn('text-small ml-auto flex items-center gap-2', PLACE[form].live, mark?.ink)}
     >
+      <span aria-hidden="true" className={cn(DOT_BOX, mark?.dot ?? 'bg-base-border', quiet)} />
       <span
-        aria-hidden="true"
-        className={cn(DOT_BOX, connected ? 'bg-jade' : 'bg-base-border', quiet)}
-      />
-      <span
-        aria-hidden={settled ? undefined : 'true'}
+        aria-hidden={mark ? undefined : 'true'}
         className={cn(form === 'line' && 'max-sm:sr-only', quiet)}
       >
-        {status === 'down' ? 'Not live' : 'Live'}
+        {mark?.word ?? MARKS.live.word}
       </span>
     </span>
   );

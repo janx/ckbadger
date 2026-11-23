@@ -362,21 +362,53 @@ interface Transaction {
 
 type TransactionStatus = 'committed' | 'pending' | 'proposed';
 
+/**
+ * Whether the store's indexer writes (`syncStatus.indexer`), read by the API from the runtime
+ * status the indexer keeps: an active run whose heartbeat is at most 60 s old (`running`), one
+ * whose heartbeat is older with no shutdown recorded (`silent`: nothing written since
+ * `heartbeatAt`), the recorded shutdown (`stopped`), no run recorded (`none`). Unix seconds.
+ */
+type IndexerStatus =
+  | { state: 'running'; heartbeatAt: number }
+  | { state: 'silent'; heartbeatAt: number }
+  | { state: 'stopped'; stoppedAt: number; reason: string; exitCode: number }
+  | { state: 'none' };
+
+/**
+ * The store's sync (`/statistics/network`'s `syncStatus`, and every `new_block` push's): two facts,
+ * how far behind the node the store is (`blocksBehind`) and whether its indexer writes (`indexer`),
+ * and the API's verdict of the two (`syncMode`). Pages read the verdict through lib/sync-verdict.ts
+ * and never derive it again from the lag. An API older than the page sends neither `blocksBehind`
+ * nor `indexer`: the page's state for "not known".
+ */
 interface SyncStatus {
+  /** `syncMode` is `bulk` or `normal`: the indexer writes and is more than 100 blocks behind. */
   isSyncing: boolean;
   syncedBlock: number;
   tipBlock: number;
+  /** `tipBlock - syncedBlock` (below 0 while the node is behind the store). */
+  blocksBehind?: number;
   progress: number;
+  /** Null unless `isSyncing`. */
   estimatedTime: string | null;
+  /** The lag alone: more than 1,000 blocks behind, whether or not the indexer writes. */
   chartDataMayBeIncomplete: boolean;
+  /** The speeds: null unless `isSyncing`. */
   blocksPerSecond: number | null;
   emaBlocksPerSecond: number | null;
   txsPerSecond?: number | null;
   emaTxsPerSecond?: number | null;
+  /**
+   * `bulk` / `normal`: the indexer writes and is behind (more than 1,000 / 100 blocks); `synced`:
+   * it writes at the tip; `stalled`: it does not write, at any lag. Read through
+   * lib/sync-verdict.ts, which refuses any other word.
+   */
   syncMode: string;
   startedAt: number | null;
+  /** To the bulk sync's completion, or to now while the indexer writes. */
   elapsedTime: string | null;
   totalTime: string | null;
+  indexer?: IndexerStatus;
 }
 
 interface NetworkStats {
@@ -4163,6 +4195,7 @@ export type {
   BlockProposalFees,
   NetworkStats,
   SyncStatus,
+  IndexerStatus,
   Address,
   LockScriptInfo,
   TopAddress,

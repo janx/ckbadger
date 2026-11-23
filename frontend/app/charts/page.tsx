@@ -5,6 +5,7 @@ import Link from '@/components/ui/link';
 import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { ChartSmallMultiple } from '@/components/charts/chart-small-multiple';
 import { CHART_SECTIONS, INDEX_CHARTS, chartSectionId } from '@/components/charts/chart-catalogue';
+import { ChartSyncNote } from '@/components/charts/chart-sync-note';
 import { api } from '@/lib/api';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { formatCount } from '@/lib/format-count';
@@ -31,14 +32,7 @@ export default function ChartsPage() {
             </nav>
           }
         >
-          {network.data?.syncStatus?.chartDataMayBeIncomplete && (
-            <p
-              role="status"
-              className="text-warning border-warning/30 bg-warning/10 text-small border px-3 py-2"
-            >
-              Chart data may be incomplete while the indexer synchronizes history.
-            </p>
-          )}
+          <ChartSyncNote status={network.data?.syncStatus} />
           {network.error && (
             <p role="alert" className="text-negative text-small max-w-measure">
               Network sync status unavailable: {network.error.message}

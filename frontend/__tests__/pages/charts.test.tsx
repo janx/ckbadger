@@ -76,6 +76,9 @@ const mockNetworkStatsComplete = {
     startedAt: null,
     elapsedTime: null,
     totalTime: null,
+    // the API's two facts since round 5 of lane "rvom harvest, no re-sync": its indexer writes
+    blocksBehind: 0,
+    indexer: { state: 'running' as const, heartbeatAt: 1_795_476_000 },
   },
   deepForkStatus: {
     detected: false,
@@ -105,6 +108,8 @@ const mockNetworkStatsSyncing = {
     startedAt: 1700000000,
     elapsedTime: '1h 15m',
     totalTime: null,
+    blocksBehind: 500000,
+    indexer: { state: 'running' as const, heartbeatAt: 1_795_476_000 },
   },
 };
 

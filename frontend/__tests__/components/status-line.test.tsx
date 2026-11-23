@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '../utils/test-utils';
+import { networkStatsFixture } from '../msw/handlers';
 import { server } from '../msw/server';
 import { stubChartWidth } from '../utils/chart-width';
 import { drawnStatusLinePx } from '../utils/shell-budget';
@@ -14,6 +15,8 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
 import { STATUS_KEY_HINTS } from '@/lib/shortcuts';
 import { statusLinePx, type StatusLineContent, type StatusLineParts } from '@/lib/status-line-fit';
+import type { IndexerStatus, SyncStatus } from '@/lib/api';
+import { INDEXER, olderAnswer, syncStatusOf } from '@/__tests__/utils/sync-status';
 
 // Rubbing × Song print, phase 2 (lib.js `status()`): the page is a terminal session and the status
 // line is its last row — fixed at the foot of the window, 26 px, the elevated ground under a 1 px
@@ -153,6 +156,9 @@ describe('StatusLine', () => {
             blocksPerSecond: 1000,
             emaBlocksPerSecond: 1000,
             syncMode: 'bulk',
+            // the API's two facts since round 5 of lane "rvom harvest, no re-sync"
+            blocksBehind: 600000,
+            indexer: { state: 'running', heartbeatAt: 1_795_476_000 },
           },
           deepForkStatus: {
             detected: false,
@@ -258,6 +264,76 @@ describe('StatusLine', () => {
     ]);
   });
 
+  /** The vitals of MSW's tip, #1,000,000, with this `syncStatus`. */
+  function serve(syncStatus: SyncStatus) {
+    server.use(
+      http.get(`${API_BASE}/statistics/network`, () =>
+        HttpResponse.json({ ...networkStatsFixture, syncStatus })
+      )
+    );
+  }
+
+  // Lane "rvom harvest, no re-sync", round 5: the mode said SYNCING, its title "Syncing: indexed …",
+  // the release "· syncing", over an indexer that had stopped five hours earlier, because the API
+  // decided from the lag alone. The indexer not writing has its own word, STALLED, on cinnabar like
+  // OFFLINE (nothing new reaches the page), at any lag, with a sentence of since when and why.
+  it('says STALLED on cinnabar while the API’s indexer does not write, at any lag', async () => {
+    const cases: [IndexerStatus, number, string][] = [
+      [
+        INDEXER.stopped,
+        2_000,
+        'Stalled: indexed #1,000,000 of #1,002,000; the indexer stopped at 2026-11-24 01:44:12 UTC+8 (recorded reason run_completed, exit code 0) and has not written since',
+      ],
+      [
+        INDEXER.silent,
+        150,
+        'Stalled: indexed #1,000,000 of #1,000,150; the indexer has not written since 2026-11-24 01:44:12 UTC+8, and no shutdown is recorded',
+      ],
+      [
+        INDEXER.none,
+        0,
+        'Stalled: indexed #1,000,000 of #1,000,000; no indexer has run on this store',
+      ],
+    ];
+    for (const [indexer, behind, title] of cases) {
+      serve(syncStatusOf('stalled', indexer, behind, 1_000_000));
+      mount();
+      await waitFor(() => expect(mode()).toHaveTextContent(/^STALLED$/));
+      expect(mode()).toHaveClass('bg-rouge', 'text-base-bg', 'font-semibold');
+      expect(mode()).toHaveAttribute('data-mode', 'STALLED');
+      expect(mode()).toHaveAttribute('title', title);
+      expect(line().children[3]).toHaveTextContent(/^ckbadger 0\.1\.0 · stalled$/);
+      expect(line()).not.toHaveTextContent(/syncing|synced|LIVE|SYNCING/);
+      cleanup();
+    }
+  });
+
+  it('says OFFLINE over a stalled indexer while the held socket is down, STALLED once it opens', async () => {
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'down', isConnected: false });
+    serve(syncStatusOf('stalled', INDEXER.stopped, 2_000, 1_000_000));
+    mount();
+    await waitFor(() => expect(mode()).toHaveTextContent(/^OFFLINE$/));
+    expect(mode()).toHaveAttribute('title', 'Offline: realtime updates not connected');
+    act(() => useRealtimeStore.getState().setSocketStatus('open'));
+    expect(mode()).toHaveTextContent(/^STALLED$/);
+  });
+
+  // The vitals of an API older than the page state neither the indexer nor the lag: whether its
+  // indexer writes is not known, so the line claims no mode and the release no sync word; its
+  // `isSyncing` and `syncMode` were the lag's guess.
+  it('claims no mode and no sync word for the vitals of an API older than the page', async () => {
+    serve(olderAnswer(syncStatusOf('bulk', INDEXER.running, 2_000, 1_000_000)));
+    mount();
+    await waitFor(() => expect(line().children[2]).toHaveTextContent('#1,000,000'));
+    expect(mode()).toHaveTextContent(/^—$/);
+    expect(mode()).toHaveAttribute('data-mode', 'unknown');
+    expect(mode()).toHaveAttribute(
+      'title',
+      'Not known: the API is older than this page and does not say whether its indexer writes'
+    );
+    expect(line().children[3]).toHaveTextContent(/^ckbadger 0\.1\.0$/);
+  });
+
   it('is a polite region for its mode, with the tip and the clock kept quiet', async () => {
     mount();
     await waitFor(() => expect(mode()).toHaveTextContent('LIVE'));
@@ -267,8 +343,17 @@ describe('StatusLine', () => {
   });
 });
 
-/** The vitals as the API serves them, mainnet's tip of 2026-11-18 by default (eight digits). */
-function vitals({ latestBlock = 21_045_159, isSyncing = false } = {}) {
+/**
+ * The vitals as the API serves them, mainnet's tip of 2026-11-18 by default (eight digits); its
+ * indexer writing, 1,000 blocks behind while `isSyncing`, unless `stalled` names an indexer that
+ * does not write (the API's two facts and verdict since round 5 of lane "rvom harvest, no re-sync").
+ */
+function vitals({
+  latestBlock = 21_045_159,
+  isSyncing = false,
+  stalled = undefined as IndexerStatus | undefined,
+} = {}) {
+  const behind = isSyncing || stalled ? 1_000 : 0;
   return {
     latestBlock,
     avgBlockTime: '10.14s',
@@ -281,13 +366,16 @@ function vitals({ latestBlock = 21_045_159, isSyncing = false } = {}) {
     transactionsPerDay: '1',
     syncStatus: {
       isSyncing,
-      syncedBlock: isSyncing ? latestBlock - 1_000 : latestBlock,
+      syncedBlock: latestBlock - behind,
       tipBlock: latestBlock,
-      progress: isSyncing ? 99 : 100,
+      progress: behind > 0 ? 99 : 100,
       estimatedTime: null,
       chartDataMayBeIncomplete: isSyncing,
       blocksPerSecond: null,
       emaBlocksPerSecond: null,
+      syncMode: stalled ? 'stalled' : isSyncing ? 'normal' : 'synced',
+      blocksBehind: behind,
+      indexer: stalled ?? INDEXER.running,
     },
     deepForkStatus: {
       detected: false,
@@ -420,6 +508,34 @@ describe('StatusLine holds its parts at its width (readability F3-f)', () => {
     expect(bar.children[1]).toHaveTextContent(/^mainnet$/);
     expect((bar.children[2] as HTMLElement).querySelector('.sr-only')).toHaveTextContent(/^tip$/);
     expect(screen.getByTestId('status-clock')).toBeInTheDocument();
+  });
+
+  // Round 5 of lane "rvom harvest, no re-sync": STALLED and `· stalled` are as long as SYNCING
+  // and `· syncing`, so the line holds them where it holds those, and its budget did not move.
+  it('holds STALLED where it holds SYNCING: every part at 1024 px, the tip without its word at 360', async () => {
+    let bar = await at(1024, vitals({ latestBlock: 99_999_999, stalled: INDEXER.stopped }));
+    expectDrawnAsBudgeted(
+      bar,
+      1024,
+      {
+        mode: 'STALLED',
+        network: 'mainnet',
+        tip: WIDEST_BLOCK_NUMBER,
+        release: 'ckbadger 0.1.0 · stalled',
+      },
+      { network: true, tip: 'labelled', release: true, hints: 3 }
+    );
+    expect(mode()).toHaveTextContent(/^STALLED$/);
+    expect(bar.children[3]).toHaveTextContent(/^ckbadger 0\.1\.0 · stalled$/);
+    cleanup();
+    bar = await at(360, vitals({ stalled: INDEXER.silent }));
+    expectDrawnAsBudgeted(
+      bar,
+      360,
+      { mode: 'STALLED', network: 'mainnet', tip: '#21,045,159', release: '' },
+      { network: true, tip: 'number', release: false, hints: 0 }
+    );
+    expect(mode()).toHaveTextContent(/^STALLED$/);
   });
 
   it('keeps the tip with its word where the line holds it: 390 px, live', async () => {

@@ -47,15 +47,23 @@ export const networkStatsFixture = {
   estimatedEpochTime: '4h 30m',
   transactionsPerMinute: '150',
   transactionsPerDay: '216000',
+  // At the node's tip, its indexer writing: the API's two facts and its verdict (lane "rvom
+  // harvest, no re-sync", round 5; without `indexer` and `blocksBehind` it is an older API's).
   syncStatus: {
     isSyncing: false,
     syncedBlock: 1000000,
     tipBlock: 1000000,
+    blocksBehind: 0,
     progress: 100,
     estimatedTime: null,
     chartDataMayBeIncomplete: false,
     blocksPerSecond: null,
     emaBlocksPerSecond: null,
+    syncMode: 'synced',
+    startedAt: null,
+    elapsedTime: null,
+    totalTime: null,
+    indexer: { state: 'running', heartbeatAt: 1_795_476_000 },
   },
   deepForkStatus: {
     detected: false,
