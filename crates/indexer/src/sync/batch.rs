@@ -18191,6 +18191,205 @@ mod tests {
             );
         }
 
+        /// Round 2, T4.1: sentence 4 where the namer is a WITNESS-mode
+        /// extension (flags 0x2: the type args hold the hash of the
+        /// extension scripts, the transaction's witness the scripts). 101
+        /// issues the witness-mode token W to lock A. 102 moves W to lock B
+        /// (W is among the inputs), creates the Unique Cell W's extension
+        /// names ("Named W", "WWW"), with the witness that states the
+        /// extension, and mints a plain xUDT, B. W is bound by its
+        /// extension; B, the one minted type, by nothing: a Unique Cell a
+        /// witness-mode extension names is that token's as one an args-mode
+        /// extension names is (the tests above name by args mode).
+        ///
+        /// That the naming is what shuts B out: the same chain WITHOUT the
+        /// witness. No extension is read (the args hold a hash only), the
+        /// Unique Cell is named by none, W has no binding, and B, the one
+        /// minted type, takes the cell by co-occurrence.
+        #[tokio::test]
+        async fn a_unique_cell_a_witness_mode_extension_names_gives_no_name_to_another_token_minted_beside_it(
+        ) {
+            let w_type_hash = ScriptParser::compute_script_hash(&xudt_witness_ext_type_script());
+            let chain = |witness: String| {
+                let token_w = Some(xudt_witness_ext_type_script());
+                let issue = d3_tx(
+                    0xe1,
+                    vec![input(0xc0, 0)],
+                    vec![
+                        (
+                            output(CELL_CAPACITY, lock_script(), token_w.clone()),
+                            amount_data(TOKEN_AMOUNT),
+                        ),
+                        change_cell(FUNDING_CAPACITY - CELL_CAPACITY),
+                    ],
+                    vec!["0x".to_string()],
+                );
+                let move_and_mint = d3_tx(
+                    0xe2,
+                    vec![input(0xe1, 0), input(0xe1, 1)],
+                    vec![
+                        unique_cell(unique_type_script(), unique_data_of(8, "Named W", "WWW")),
+                        (
+                            output(CELL_CAPACITY, lock_script_b(), token_w),
+                            amount_data(TOKEN_AMOUNT),
+                        ),
+                        plain_token_cell(0xb8, lock_script_b(), TOKEN_AMOUNT),
+                        change_cell(FUNDING_CAPACITY - 3 * CELL_CAPACITY),
+                    ],
+                    vec![witness],
+                );
+                vec![
+                    funding_block(),
+                    d3_block(101, issue),
+                    d3_block(102, move_and_mint),
+                ]
+            };
+
+            let unwitnessed = chain("0x".to_string());
+            let w = token_row_on_three_ways(
+                "token W, its extension's witness absent",
+                &unwitnessed,
+                &w_type_hash,
+            )
+            .await
+            .expect("W has its row");
+            assert_eq!(chain_fields(&w), unbound(), "no extension is read");
+            let b = token_row_on_three_ways(
+                "token B, minted beside a Unique Cell no extension names",
+                &unwitnessed,
+                &token_type_hash(0xb8),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(
+                chain_fields(&b),
+                bound_whole(
+                    Some("Named W"),
+                    Some("WWW"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "fixture: unnamed, the Unique Cell names the one minted token"
+            );
+
+            let blocks = chain(xudt_extension_witness());
+            let w = token_row_on_three_ways(
+                "token W, named by its witness-mode extension",
+                &blocks,
+                &w_type_hash,
+            )
+            .await
+            .expect("W has its row");
+            assert_eq!(
+                chain_fields(&w),
+                bound_whole(
+                    Some("Named W"),
+                    Some("WWW"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "W is bound by its witness-mode extension"
+            );
+            let b = token_row_on_three_ways(
+                "token B, minted beside W's Unique Cell",
+                &blocks,
+                &token_type_hash(0xb8),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(b.first_seen_block, 102);
+            assert_eq!(
+                chain_fields(&b),
+                unbound(),
+                "the Unique Cell is W's: the co-occurrence does not read it"
+            );
+        }
+
+        /// [`xudt_ext_type_script`] under another owner: another token, whose
+        /// one extension names the same Unique Cell (args `9a…`).
+        fn second_xudt_ext_type_script() -> Script {
+            let first = xudt_ext_type_script();
+            let mut args = hex::decode(&first.args[2..]).unwrap();
+            args[..32].copy_from_slice(&[EXT_OWNER + 1; 32]);
+            Script {
+                args: format!("0x{}", hex::encode(args)),
+                ..first
+            }
+        }
+
+        /// Round 2, T4.4: TWO tokens whose extensions name ONE Unique Cell
+        /// are both bound to it, on all three ways. 101 issues the extension
+        /// token A. 102 creates the Unique Cell both extensions name
+        /// ("Shared Name", "SHR"), moves A and issues a second extension
+        /// token, A2 (the same extension under another owner). The rule
+        /// shuts out only the INFERENCE (a co-occurrence does not read a
+        /// cell an extension names); it does not make a Unique Cell one
+        /// token's alone: each xUDT output whose extension names it is bound
+        /// to it.
+        #[tokio::test]
+        async fn two_tokens_whose_extensions_name_one_unique_cell_are_both_bound_to_it() {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let name_both = d3_tx(
+                0xe2,
+                vec![input(0xe1, 0), input(0xe1, 1)],
+                vec![
+                    unique_cell(
+                        unique_type_script(),
+                        unique_data_of(8, "Shared Name", "SHR"),
+                    ),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    (
+                        output(
+                            EXT_CELL_CAPACITY,
+                            lock_script_b(),
+                            Some(second_xudt_ext_type_script()),
+                        ),
+                        amount_data(TOKEN_AMOUNT),
+                    ),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, issue),
+                d3_block(102, name_both),
+            ];
+            let shared = bound_whole(
+                Some("Shared Name"),
+                Some("SHR"),
+                8,
+                ckbadger_store::types::OnchainInfoBinding::XudtExtension,
+            );
+            let a = token_row_on_three_ways("token A", &blocks, &ext_type_hash())
+                .await
+                .expect("A has its row");
+            assert_eq!(
+                (a.first_seen_block, chain_fields(&a)),
+                (101, shared.clone())
+            );
+            let a2 = token_row_on_three_ways(
+                "token A2, whose extension names the same Unique Cell",
+                &blocks,
+                &ScriptParser::compute_script_hash(&second_xudt_ext_type_script()),
+            )
+            .await
+            .expect("A2 has its row");
+            assert_eq!(
+                (a2.first_seen_block, chain_fields(&a2)),
+                (102, shared),
+                "both tokens are bound to the one Unique Cell by their extensions"
+            );
+        }
+
         // ── D-3: live ↔ bulk parity on the token row (byte-identical) ─────
 
         /// The token row each path stores, compared byte for byte.

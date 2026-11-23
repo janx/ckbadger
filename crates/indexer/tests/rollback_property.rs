@@ -3525,6 +3525,320 @@ async fn a_taken_over_store_consumes_each_kind_of_bulk_written_compatible_cell_a
 }
 
 // ---------------------------------------------------------------------------
+// A token's on-chain metadata through a hand-over and through rollbacks
+// (lane "token metadata one rule", round 2, T4.2 and T4.3)
+// ---------------------------------------------------------------------------
+
+/// The Unique Cell by its registered pair (the mainnet binary by `data1`),
+/// under 20 bytes of `args_byte`.
+fn unique_cell_type(args_byte: u8) -> Script {
+    Script {
+        code_hash: "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628".to_string(),
+        hash_type: "data1".to_string(),
+        args: format!("0x{}", hex::encode([args_byte; 20])),
+    }
+}
+
+/// A Unique Cell's data: decimals, name, symbol (no total supply).
+fn unique_cell_info(decimals: u8, name: &str, symbol: &str) -> Vec<u8> {
+    let mut data = vec![decimals, u8::try_from(name.len()).unwrap()];
+    data.extend_from_slice(name.as_bytes());
+    data.push(u8::try_from(symbol.len()).unwrap());
+    data.extend_from_slice(symbol.as_bytes());
+    data
+}
+
+/// Molecule table (and dynvec, the same layout).
+fn molecule_table_of(items: &[Vec<u8>]) -> Vec<u8> {
+    let header = 4 + 4 * items.len();
+    let total = header + items.iter().map(Vec::len).sum::<usize>();
+    let mut out = u32::try_from(total).unwrap().to_le_bytes().to_vec();
+    let mut offset = header;
+    for item in items {
+        out.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+        offset += item.len();
+    }
+    for item in items {
+        out.extend_from_slice(item);
+    }
+    out
+}
+
+/// An xUDT (by `type`) whose args carry its extension scripts (flags 0x1):
+/// the one extension names the Unique Cell of [`unique_cell_type`]`(0x9a)`.
+fn extension_xudt_type() -> Script {
+    let mut args_bytes = 20u32.to_le_bytes().to_vec();
+    args_bytes.extend_from_slice(&[0x9a; 20]);
+    let extension = molecule_table_of(&[vec![0xcc; 32], vec![1], args_bytes]);
+    let mut args = vec![0xa7u8; 32];
+    args.extend_from_slice(&1u32.to_le_bytes());
+    args.extend_from_slice(&molecule_table_of(&[extension]));
+    Script {
+        code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// What the `tokens` row of the extension token says of its metadata: its
+/// first block, name, symbol, decimals and its binding; `None` without a row.
+type MetadataOfRow = (
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i32>,
+    Option<ckbadger_store::types::OnchainInfoBinding>,
+);
+fn extension_token_metadata(store: &CkbadgerStore) -> Option<MetadataOfRow> {
+    let type_hash =
+        ckbadger_indexer::parser::ScriptParser::compute_script_hash(&extension_xudt_type());
+    store.get_token(&type_hash).unwrap().map(|row| {
+        (
+            row.first_seen_block,
+            row.name,
+            row.symbol,
+            row.decimals,
+            row.chain_metadata.map(|chain| chain.binding),
+        )
+    })
+}
+
+/// The transactions of the chains below. Each spends a funding cell of its
+/// own.
+/// - `early_binding`: a binding of the extension token before the chain
+///   holds an amount of it: the Unique Cell its extension names ("Early
+///   Name", "ERL") and a cell of the token too short for an amount.
+/// - `first_amount`: the token's first cell that carries an amount.
+/// - `first_amount_beside_an_unnamed_cell`: the same beside a Unique Cell no
+///   extension names ("Cooc Name", "COOC"): a co-occurrence.
+/// - `binding_alone`: a binding and nothing else of the token: the Unique
+///   Cell its extension names ("Late Name", "LTE") and a cell of the token
+///   too short for an amount.
+fn metadata_tx(which: &str, tag: u16, funding_index: u32) -> TransactionView {
+    let token = extension_xudt_type;
+    let short = [1u8, 2, 3, 4, 5, 6, 7, 8];
+    let outputs = match which {
+        "early_binding" => vec![
+            typed(
+                300,
+                0x41,
+                unique_cell_type(0x9a),
+                &unique_cell_info(8, "Early Name", "ERL"),
+            ),
+            typed(400, 0x41, token(), &short),
+            plain(FUND - 701, 0x20),
+        ],
+        "first_amount" => vec![
+            typed(400, 0x42, token(), &amount(1_000)),
+            plain(FUND - 401, 0x20),
+        ],
+        "first_amount_beside_an_unnamed_cell" => vec![
+            typed(
+                300,
+                0x42,
+                unique_cell_type(0x9b),
+                &unique_cell_info(6, "Cooc Name", "COOC"),
+            ),
+            typed(400, 0x42, token(), &amount(1_000)),
+            plain(FUND - 701, 0x20),
+        ],
+        "binding_alone" => vec![
+            typed(
+                300,
+                0x43,
+                unique_cell_type(0x9a),
+                &unique_cell_info(8, "Late Name", "LTE"),
+            ),
+            typed(400, 0x43, token(), &short),
+            plain(FUND - 701, 0x20),
+        ],
+        other => panic!("no transaction {other}"),
+    };
+    tx(tag, vec![funding(funding_index)], outputs, vec![])
+}
+
+/// A chain of one transaction a block, from block 1, each of
+/// [`metadata_tx`].
+fn metadata_chain(transactions: &[&str]) -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    for (place, which) in transactions.iter().enumerate() {
+        let number = place as u64 + 1;
+        chain.push(
+            T_EVENING + number * 10 * MINUTE,
+            vec![metadata_tx(which, 0x7000 + number as u16, place as u32)],
+        );
+    }
+    chain.blocks
+}
+
+/// Round 2, T4.2: the hand-over. The bulk sync ends at block 1; the live
+/// path takes the store over and writes block 2, where it meets a
+/// co-occurrence. The token's row is then the row a bulk sync of the whole
+/// chain writes (and the rows of the hand-over column families and the cell
+/// payloads those of an all-live sync), in two shapes:
+/// - the bulk sync ends holding only a binding from BEFORE the token's first
+///   block (an extension binding in block 1, the token's first amount in
+///   block 2): nothing of it is in the store, and nothing has to be, since
+///   it does not count;
+/// - the bulk sync ends with the token's row and no binding (the first
+///   amount in block 1; block 2 mints more of it beside an unnamed Unique
+///   Cell).
+#[tokio::test]
+async fn a_co_occurrence_met_after_the_hand_over_gives_the_row_of_a_bulk_sync_of_the_whole_chain() {
+    use ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence;
+    let cooc = |first_block: i64| {
+        Some((
+            first_block,
+            Some("Cooc Name".to_string()),
+            Some("COOC".to_string()),
+            Some(6),
+            Some(IssuanceCooccurrence),
+        ))
+    };
+    for (shape, transactions, after_the_bulk_sync, at_the_tip) in [
+        (
+            "the bulk sync held only a binding from before the first block",
+            ["early_binding", "first_amount_beside_an_unnamed_cell"],
+            None,
+            cooc(2),
+        ),
+        (
+            "the bulk sync wrote the row without a binding",
+            ["first_amount", "first_amount_beside_an_unnamed_cell"],
+            Some((1, None, None, None, None)),
+            cooc(1),
+        ),
+    ] {
+        let chain = metadata_chain(&transactions);
+        let (taken_over, all_live) =
+            bulk_then_live_against_all_live_of(&chain, 1, 2, &extension_xudt_type(), |store| {
+                assert_eq!(
+                    extension_token_metadata(store),
+                    after_the_bulk_sync,
+                    "{shape}: the row the bulk sync left"
+                );
+            })
+            .await;
+        let FixtureStores {
+            domain: whole,
+            _append: append,
+            _dirs,
+        } = open_fixture_stores();
+        ckbadger_indexer::sync::bulk_build_into_stores_for_test(&whole, &append, &chain[..=2])
+            .unwrap_or_else(|e| panic!("{shape}: bulk build of the whole chain: {e:#}"));
+        let token_rows = |store: &CkbadgerStore| -> Dump {
+            dump_domain(store)
+                .into_iter()
+                .filter(|((cf, _), _)| *cf == ckbadger_store::CF_TOKENS)
+                .collect()
+        };
+        for (path, store) in [
+            ("bulk to block 1, then live", &taken_over.domain),
+            ("live from genesis", &all_live.domain),
+        ] {
+            compare_dumps(
+                &token_rows(store),
+                &token_rows(&whole),
+                &format!("{shape}: `tokens`, {path} vs a bulk sync of the whole chain"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        assert_eq!(extension_token_metadata(&whole), at_the_tip, "{shape}");
+    }
+}
+
+/// Round 2, T4.3: rollbacks around a binding. Each chain is synced to its
+/// tip (a block a batch, and the chain in one batch), rolled back one block
+/// and replayed: rolled back, the domain store is byte-equal to one that
+/// never had the block; replayed, it is the store before the rollback. The
+/// row is stated at the three points.
+/// - a block that holds a binding and nothing else of the token (block 2:
+///   the Unique Cell the token's extension names and a cell of it too short
+///   for an amount; the token's row is from block 1): the row loses the
+///   name and has it again;
+/// - a token's first block that follows an earlier binding (block 1 binds,
+///   block 2 holds the first amount): the row, which has no metadata since
+///   the binding is before its first block, goes with its block and comes
+///   back the same: the rollback needs no memory of the earlier binding;
+/// - the same, the first block holding a co-occurrence too.
+#[tokio::test]
+async fn a_rollback_around_a_binding_leaves_the_store_of_a_chain_that_never_had_the_block() {
+    use ckbadger_store::types::OnchainInfoBinding::{IssuanceCooccurrence, XudtExtension};
+    let named = |first_block: i64, name: &str, symbol: &str, decimals, binding| {
+        Some((
+            first_block,
+            Some(name.to_string()),
+            Some(symbol.to_string()),
+            Some(decimals),
+            Some(binding),
+        ))
+    };
+    for (shape, transactions, at_the_fork, at_the_tip) in [
+        (
+            "the block of a binding and nothing else of the token",
+            ["first_amount", "binding_alone"],
+            Some((1, None, None, None, None)),
+            named(1, "Late Name", "LTE", 8, XudtExtension),
+        ),
+        (
+            "the token's first block, after an earlier binding",
+            ["early_binding", "first_amount"],
+            None,
+            Some((2, None, None, None, None)),
+        ),
+        (
+            "the token's first block with a co-occurrence, after an earlier binding",
+            ["early_binding", "first_amount_beside_an_unnamed_cell"],
+            None,
+            named(2, "Cooc Name", "COOC", 6, IssuanceCooccurrence),
+        ),
+    ] {
+        let chain = metadata_chain(&transactions);
+        for (cut, plan) in [
+            ("a block a batch", single_block_plan(chain.len())),
+            ("one batch", chunked_plan(chain.len(), chain.len())),
+        ] {
+            let what = format!("{shape} ({cut})");
+            let rolled = open_stores();
+            sync_prefix(&rolled, &chain, &plan, 0, 2).await;
+            let at_tip = dump_domain(&rolled.domain);
+            assert_eq!(
+                extension_token_metadata(&rolled.domain),
+                at_the_tip,
+                "{what}: the row at the tip"
+            );
+            reorg_to(&rolled.indexer, 1)
+                .await
+                .unwrap_or_else(|e| panic!("{what}: rollback 2 -> 1: {e:#}"));
+            assert_eq!(
+                extension_token_metadata(&rolled.domain),
+                at_the_fork,
+                "{what}: the row after the rollback"
+            );
+            let reference = open_stores();
+            sync_prefix(&reference, &chain, &plan, 0, 1).await;
+            compare_dumps(
+                &dump_domain(&rolled.domain),
+                &dump_domain(&reference.domain),
+                &format!("{what}: rollback 2 -> 1"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+            sync_prefix(&rolled, &chain, &plan, 2, 2).await;
+            compare_dumps(
+                &dump_domain(&rolled.domain),
+                &at_tip,
+                &format!("{what}: replay of block 2"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Sums above u128 through a hand-over, and through the rollback of one block
 // of a live batch (lane "token row and delta order", round 6, C1 and C2)
 // ---------------------------------------------------------------------------
