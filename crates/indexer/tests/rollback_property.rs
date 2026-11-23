@@ -2569,6 +2569,18 @@ async fn bulk_then_live_against_all_live(
     tip: usize,
     after_bulk: impl FnOnce(&CkbadgerStore),
 ) -> (Stores, Stores) {
+    bulk_then_live_against_all_live_of(chain, handoff, tip, &rusd_type(), after_bulk).await
+}
+
+/// [`bulk_then_live_against_all_live`] for a chain of `token` (whose row the
+/// all-live store must hold, so that the comparison is of a token's rows).
+async fn bulk_then_live_against_all_live_of(
+    chain: &[BlockResponseWithCycles],
+    handoff: usize,
+    tip: usize,
+    token: &Script,
+    after_bulk: impl FnOnce(&CkbadgerStore),
+) -> (Stores, Stores) {
     let plan = single_block_plan(chain.len());
     let live = open_stores();
     sync_prefix(&live, chain, &plan, 0, tip).await;
@@ -2602,7 +2614,7 @@ async fn bulk_then_live_against_all_live(
             .collect()
     };
     let expected = rows(&live.domain);
-    let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&rusd_type());
+    let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(token);
     assert!(
         expected.contains_key(&(ckbadger_store::CF_TOKENS, type_hash)),
         "the live chain holds the token row"
@@ -2884,6 +2896,289 @@ async fn a_taken_over_store_consumes_each_kind_of_bulk_written_compatible_cell_a
     );
     assert_eq!(payload_amount(&bulk._append, tx_hash(0x6102), 1), Some(500));
     assert_eq!(payload_amount(&bulk._append, tx_hash(0x6101), 1), None);
+}
+
+// ---------------------------------------------------------------------------
+// Sums above u128 through a hand-over, and through the rollback of one block
+// of a live batch (lane "token row and delta order", round 6, C1 and C2)
+// ---------------------------------------------------------------------------
+
+/// An sUDT whose OWNER is owner 1: its args are the hash of owner 1's lock.
+/// Every transaction of [`wide_sums_chain`] has an input under that lock,
+/// which is the script's owner mode: `simple_udt.c` returns success there
+/// before it reads an amount, so a node serves such a transaction whatever
+/// its token cells hold. Outside owner mode the script sums a transaction's
+/// cells in u128 and fails on overflow.
+fn owner_mode_sudt() -> Script {
+    Script {
+        code_hash: ckbadger_indexer::parser::udt::SUDT_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: format!(
+            "0x{}",
+            hex::encode(ckbadger_indexer::parser::ScriptParser::compute_script_hash(
+                &lock(1)
+            ))
+        ),
+    }
+}
+
+const TWO_MAX: &str = "680564733841876926926749214863536422910";
+const FOUR_MAX: &str = "1361129467683753853853498429727072845820";
+const SIX_MAX: &str = "2041694201525630780780247644590609268730";
+const EIGHT_MAX: &str = "2722258935367507707706996859454145691640";
+
+/// A chain whose holder balances and supply of one sUDT stay above u128
+/// ([`owner_mode_sudt`]; every cell holds 200 CKB, above the 142 it
+/// occupies; genesis funds owner 1, the token's owner):
+/// - block 1: the owner mints four cells of `u128::MAX` to owner 2 (B):
+///   B holds 4 × MAX;
+/// - block 2: two of B's cells are burnt (B's two cells and the owner's
+///   change are the inputs): B holds 2 × MAX, a burn of 2 × MAX;
+/// - block 3: the owner mints two cells of `u128::MAX` to B and two to owner
+///   3 (C): B holds 4 × MAX, C 2 × MAX, the supply is 6 × MAX.
+fn wide_sums_chain() -> Vec<BlockResponseWithCycles> {
+    let max = |owner: u8| typed(200, owner, owner_mode_sudt(), &amount(u128::MAX));
+    let mut chain = ChainBuilder::new();
+    chain.genesis(T0, vec![plain(10_000, 1)]);
+    chain.push(
+        T0 + 10 * MINUTE,
+        vec![tx(
+            0x7101,
+            vec![input(tx_hash(0xc000), 0)],
+            vec![max(2), max(2), max(2), max(2), plain(9_199, 1)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 20 * MINUTE,
+        vec![tx(
+            0x7201,
+            vec![
+                input(tx_hash(0x7101), 0),
+                input(tx_hash(0x7101), 1),
+                input(tx_hash(0x7101), 4),
+            ],
+            vec![plain(399, 2), plain(9_198, 1)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 30 * MINUTE,
+        vec![tx(
+            0x7301,
+            vec![input(tx_hash(0x7201), 1)],
+            vec![max(2), max(2), max(3), max(3), plain(8_397, 1)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// A transfer row's block, from, to, amount in decimal, mint flag and burn
+/// flag.
+type WideTransferFacts = (i64, Option<Vec<u8>>, Vec<u8>, String, bool, bool);
+
+/// A store's holders of [`owner_mode_sudt`], by lock hash, in decimal.
+fn wide_holders(store: &CkbadgerStore) -> BTreeMap<Vec<u8>, String> {
+    let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&owner_mode_sudt());
+    store
+        .list_token_holders(&type_hash, 10)
+        .unwrap()
+        .into_iter()
+        .map(|(lock, balance)| (lock, balance.to_string()))
+        .collect()
+}
+
+/// Round 6 (C1): the hand-over, in the order a re-synced store lives
+/// through. The bulk sync writes [`wide_sums_chain`] to block 1: a holder
+/// balance and a supply above u128 (B, 4 × MAX). The live path takes the
+/// store over, burns two of the bulk-written cells in block 2 (it reads
+/// their amounts from the bulk-written payloads and takes 2 × MAX from the
+/// bulk-written holder row) and mints more to the same lock, and to another,
+/// in block 3.
+///
+/// The taken-over store's rows of [`HANDOVER_CFS`] and every cell payload
+/// equal, byte for byte, those of the same blocks synced live from genesis
+/// AND those of a bulk sync of the whole chain. By named fields besides: the
+/// holder rows, the supply, the transfer rows, the transfer counter, the
+/// day's row and the hourly rows.
+#[tokio::test]
+async fn a_holder_balance_above_u128_the_bulk_sync_wrote_is_spent_and_added_to_by_the_live_path() {
+    let chain = wide_sums_chain();
+    let token = owner_mode_sudt();
+    let type_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&token);
+    let lock_hash =
+        |owner: u8| ckbadger_indexer::parser::ScriptParser::compute_script_hash(&lock(owner));
+    let supply = |store: &CkbadgerStore| {
+        let (holders, supply) = store.aggregate_token_holder_stats(&type_hash).unwrap();
+        (holders, supply.to_string())
+    };
+    let (taken_over, _live) = bulk_then_live_against_all_live_of(&chain, 1, 3, &token, |store| {
+        assert_eq!(
+            wide_holders(store),
+            BTreeMap::from([(lock_hash(2), FOUR_MAX.to_string())]),
+            "the bulk sync's holder row: B, four cells of u128::MAX"
+        );
+        assert_eq!(
+            supply(store),
+            (1, FOUR_MAX.to_string()),
+            "the bulk sync's supply"
+        );
+    })
+    .await;
+    let store = taken_over.domain.as_ref();
+
+    assert_eq!(
+        wide_holders(store),
+        BTreeMap::from([
+            (lock_hash(2), FOUR_MAX.to_string()),
+            (lock_hash(3), TWO_MAX.to_string()),
+        ]),
+        "B: 4 × MAX less the 2 × MAX burnt, and 2 × MAX more; C: 2 × MAX"
+    );
+    assert_eq!(supply(store), (2, SIX_MAX.to_string()));
+    // (block, from, to, amount, mint, burn), oldest first
+    let mut transfers: Vec<WideTransferFacts> = store
+        .list_token_transfers(&type_hash, 20, None)
+        .unwrap()
+        .into_iter()
+        .map(|(block, _, record)| {
+            (
+                block,
+                record.from_lock_hash,
+                record.to_lock_hash,
+                record.amount.to_string(),
+                record.is_mint,
+                record.is_burn,
+            )
+        })
+        .collect();
+    transfers.sort();
+    let mut stated = vec![
+        (1, None, lock_hash(2), FOUR_MAX.to_string(), true, false),
+        (
+            2,
+            Some(lock_hash(2)),
+            Vec::new(),
+            TWO_MAX.to_string(),
+            false,
+            true,
+        ),
+        (3, None, lock_hash(2), TWO_MAX.to_string(), true, false),
+        (3, None, lock_hash(3), TWO_MAX.to_string(), true, false),
+    ];
+    stated.sort();
+    assert_eq!(
+        transfers, stated,
+        "the bulk-written mint, the live burn of bulk-written cells, the live mints"
+    );
+    assert_eq!(
+        store
+            .get_token(&type_hash)
+            .unwrap()
+            .unwrap()
+            .transfers_count,
+        4,
+        "the transfer counter"
+    );
+    let days: Vec<_> = store
+        .list_token_daily_deltas(&type_hash)
+        .unwrap()
+        .into_iter()
+        .map(|(_, day)| {
+            (
+                day.minted.to_string(),
+                day.burned.to_string(),
+                day.mint_count,
+                day.burn_count,
+                day.transfer_tx_count,
+            )
+        })
+        .collect();
+    assert_eq!(
+        days,
+        vec![(EIGHT_MAX.to_string(), TWO_MAX.to_string(), 3, 1, 3)],
+        "the day's row: minted 4 + 2 + 2, burnt 2 (× MAX), three mints, one burn, three \
+         transactions with a transfer"
+    );
+    assert_eq!(
+        store
+            .get_token_24h_transfers(&type_hash, (T0 + 30 * MINUTE) as i64)
+            .unwrap(),
+        4,
+        "the hourly rows: a count for every transfer row"
+    );
+    assert_eq!(
+        payload_amount(&taken_over._append, tx_hash(0x7101), 0),
+        Some(u128::MAX),
+        "a bulk-written cell's own amount stays the chain's u128"
+    );
+
+    // … and a bulk sync of the whole chain
+    let whole = open_fixture_stores();
+    ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+        &whole.domain,
+        &whole._append,
+        &chain[..=3],
+    )
+    .unwrap_or_else(|e| panic!("bulk build of the whole chain: {e:#}"));
+    let rows = |store: &CkbadgerStore| -> Dump {
+        dump_domain(store)
+            .into_iter()
+            .filter(|((cf, _), _)| HANDOVER_CFS.contains(cf))
+            .collect()
+    };
+    compare_dumps(
+        &rows(store),
+        &rows(&whole.domain),
+        "bulk to 1 then live to 3 vs a bulk sync of the whole chain",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        cell_payloads(&taken_over._append),
+        cell_payloads(&whole._append),
+        "CF_CELLS, byte for byte, against the bulk sync of the whole chain"
+    );
+}
+
+/// Round 6 (C2): one block of a live batch rolled back. Blocks 1 to 3 of
+/// [`wide_sums_chain`] are ONE live batch; its holder rows hold sums above
+/// u128 after every block (B: 4, 2, 4 × MAX; C: 2 × MAX from block 3). The
+/// LAST block alone is rolled back, through the live reorg entry: the domain
+/// store then equals, byte for byte, a store that never had the block (the
+/// same batch cut at block 2), so B's row is back at 2 × MAX from the
+/// journal's previous value, and C's is gone with both of its
+/// balance-ordered index rows; replaying block 3 gives the store before the
+/// rollback, byte for byte ([`rollback_property`]).
+#[tokio::test]
+async fn the_last_block_of_a_live_batch_of_sums_above_u128_rolls_back_and_replays_byte_equal() {
+    let chain = wide_sums_chain();
+    // Batches 0 and 1-3: the fork at 2 lands inside the second.
+    let plan: Vec<RangeInclusive<usize>> = vec![0..=0, 1..=3];
+    let lock_hash =
+        |owner: u8| ckbadger_indexer::parser::ScriptParser::compute_script_hash(&lock(owner));
+
+    // what the batch holds at its last block, and at the one before
+    let at_tip = open_stores();
+    sync_prefix(&at_tip, &chain, &plan, 0, 3).await;
+    assert_eq!(
+        wide_holders(&at_tip.domain),
+        BTreeMap::from([
+            (lock_hash(2), FOUR_MAX.to_string()),
+            (lock_hash(3), TWO_MAX.to_string()),
+        ]),
+        "the batch's holders at block 3"
+    );
+    reorg_to(&at_tip.indexer, 2)
+        .await
+        .unwrap_or_else(|e| panic!("rollback 3 -> 2: {e:#}"));
+    assert_eq!(
+        wide_holders(&at_tip.domain),
+        BTreeMap::from([(lock_hash(2), TWO_MAX.to_string())]),
+        "block 3 rolled back: B's row is the journal's previous value, above u128; C's is gone"
+    );
+
+    assert_rollback_property(&chain, &plan, 3, 2).await;
 }
 
 #[tokio::test]
