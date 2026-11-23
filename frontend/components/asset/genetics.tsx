@@ -42,7 +42,7 @@ import {
   geneRows,
   geneSpan,
   patternExtent,
-  patternGenes,
+  patternReading,
   ruleWords,
   type GeneRow,
   type PatternGene,
@@ -391,6 +391,49 @@ export function ObjectGeneticsEvidence({
                   alone is used.
                 </p>
               ))}
+              {/* R4 (lane J, J6): a pattern the API could not read, and a declared pattern not
+                  read. */}
+              {layout.unreadable.map((u) => (
+                <p
+                  key={`unreadable-${u.step}`}
+                  role="status"
+                  className="text-text text-small max-w-measure [overflow-wrap:anywhere]"
+                >
+                  Decoder {u.step + 1}: its pattern cannot be read — {u.reason}.
+                </p>
+              ))}
+              {layout.declaredNotRead.map((u) => (
+                <p
+                  key={`not-read-${u.step}`}
+                  role="status"
+                  className="text-text text-small max-w-measure [overflow-wrap:anywhere]"
+                >
+                  Decoder {u.step + 1}: the description’s declared pattern is not read — {u.reason}.
+                </p>
+              ))}
+              {/* R4 (lane J): what the API could not read of the blueprint, or of this DNA
+                  through it. */}
+              {evidence.currentPattern.status === 'dobUnreadable' && (
+                <p
+                  role="status"
+                  className="text-text text-small max-w-measure [overflow-wrap:anywhere]"
+                >
+                  The collection’s DOB blueprint cannot be read: {evidence.currentPattern.reason}.
+                </p>
+              )}
+              {evidence.currentPattern.status === 'dob' &&
+                evidence.currentPattern.steps.map(
+                  (step) =>
+                    step.dnaUnmapped && (
+                      <p
+                        key={`unmapped-${step.step}`}
+                        role="status"
+                        className="text-text text-small max-w-measure [overflow-wrap:anywhere]"
+                      >
+                        Decoder {step.step + 1}: no byte of this DNA is mapped — {step.dnaUnmapped}.
+                      </p>
+                    )
+                )}
             </GelPlate>
           }
         />
@@ -690,7 +733,7 @@ export function CurrentPatternEvidence(props: CurrentPatternEvidenceProps) {
           )
           .join('|') +
         `#${props.sample?.dnaHex ?? ''}#${props.description === undefined ? 'unread' : 'read'}`
-      : 'notDob';
+      : props.pattern.status;
   return <PatternReading key={key} {...props} />;
 }
 
@@ -705,7 +748,15 @@ function PatternReading({
   const readout = usePinnedReadout<string>();
   if (pattern.status === 'notDob')
     return <p className="text-text text-small">No DOB blueprint in this collection.</p>;
-  const genes: PatternGene[] = patternGenes(pattern, description, 'How an object is read');
+  // R4 (lane J): the description names a DOB blueprint the decoder cannot read; said, with why.
+  if (pattern.status === 'dobUnreadable')
+    return (
+      <p role="status" className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
+        The collection’s description names a DOB blueprint that cannot be read: {pattern.reason}.
+      </p>
+    );
+  const reading = patternReading(pattern, description, 'How an object is read');
+  const genes: PatternGene[] = reading.genes;
   const declared = genes.some((g) => g.source === 'description');
   const dna = sample?.dnaHex ? hexBytes(sample.dnaHex, `${sample.id} DNA`) : null;
   const extent = dna ? dna.length : patternExtent(genes);
@@ -920,6 +971,11 @@ function PatternReading({
                       >
                         {RULED_UNMAPPED}
                       </span>
+                    ) : step.description.status === 'unreadable' ? (
+                      // R4 (lane J, J6): the creator's hash or pattern the decoder cannot read.
+                      <span role="status" className="block [overflow-wrap:anywhere]">
+                        Its pattern cannot be read — {step.description.reason}.
+                      </span>
                     ) : (
                       <span className="block">
                         reads the genes ·{' '}
@@ -927,6 +983,14 @@ function PatternReading({
                         {step.description.rangePolicy === 'clipToDna'
                           ? ' · clipped to the DNA'
                           : ' · exact ranges'}
+                      </span>
+                    )}
+                    {reading.notRead.has(step.step) && (
+                      // R4 (lane J, J6): the description's author wrote a declaration that
+                      // cannot be read; said on this step, the others stand.
+                      <span role="status" className="block [overflow-wrap:anywhere]">
+                        The description’s declared pattern is not read —{' '}
+                        {reading.notRead.get(step.step)}.
                       </span>
                     )}
                   </span>

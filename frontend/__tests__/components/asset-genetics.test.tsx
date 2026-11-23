@@ -110,6 +110,103 @@ describe('Independent DOB evidence', () => {
     expect(screen.queryByText(/mapping unavailable/i)).toBeNull();
     expect(screen.queryByLabelText('Cached VM traits')).not.toBeInTheDocument();
   });
+  // R4 (lane J): a `dob` the decoder's parsers refuse is its own status, said with the reason;
+  // a step whose pattern maps no byte of this DNA says why on that step. The sentences stand where
+  // main draws the sequencing gel and its decoder notes: the evidence tier (ObjectGeneticsEvidence).
+  it('says the collection’s DOB blueprint cannot be read, and why', () => {
+    const data: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    data.currentPattern = {
+      status: 'dobUnreadable',
+      reason: 'unsupported DOB version in cluster metadata: dob.ver=9',
+      steps: [],
+    };
+    render(<ObjectGeneticsEvidence evidence={data} subject="Spore" />);
+    expect(
+      screen.getByText(
+        'The collection’s DOB blueprint cannot be read: unsupported DOB version in cluster metadata: dob.ver=9.'
+      )
+    ).toHaveAttribute('role', 'status');
+    const pattern: CurrentPattern = data.currentPattern;
+    render(<CurrentPatternEvidence pattern={pattern} />);
+    expect(
+      screen.getByText(
+        'The collection’s description names a DOB blueprint that cannot be read: unsupported DOB version in cluster metadata: dob.ver=9.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'How an object is read' })).toBeNull();
+  });
+  it('says why a step maps no byte of this DNA', () => {
+    const data: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    if (data.currentPattern.status !== 'dob') throw new Error('fixture');
+    data.currentPattern.steps[0].bytes = [];
+    data.currentPattern.steps[0].dnaUnmapped =
+      'gene 0 (Size) needs DNA bytes 0..2, only 1 bytes available';
+    render(<ObjectGeneticsEvidence evidence={data} subject="Spore" />);
+    expect(
+      screen.getByText(
+        'Decoder 1: no byte of this DNA is mapped — gene 0 (Size) needs DNA bytes 0..2, only 1 bytes available.'
+      )
+    ).toHaveAttribute('role', 'status');
+  });
+  // R4 (lane J, J6): a step whose pattern the API could not read (a decoder hash of another width,
+  // a pattern the reviewed dialect refuses) is `unreadable`: said with the reason, never with the
+  // "no byte mapping" sentence, and its genes are not read from the description either.
+  it('says a step’s pattern cannot be read, and why, without the no-mapping sentence', () => {
+    const data: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    if (data.currentPattern.status !== 'dob') throw new Error('fixture');
+    data.currentPattern.steps[0].description = {
+      status: 'unreadable',
+      reason: 'DOB JSON gene 0: unknown decoder rule spell',
+    };
+    data.currentPattern.steps[0].bytes = [];
+    const view = render(
+      <ObjectGeneticsEvidence evidence={data} subject="Spore" description="{}" />
+    );
+    expect(
+      screen.getByText(
+        'Decoder 1: its pattern cannot be read — DOB JSON gene 0: unknown decoder rule spell.'
+      )
+    ).toHaveAttribute('role', 'status');
+    expect(screen.queryByText(/describes no byte mapping/)).toBeNull();
+    view.unmount();
+    render(<CurrentPatternEvidence pattern={data.currentPattern} description="{}" />);
+    const reading = screen.getByRole('region', { name: 'How an object is read' });
+    expect(reading).toHaveTextContent(
+      'Its pattern cannot be read — DOB JSON gene 0: unknown decoder rule spell.'
+    );
+    expect(reading).not.toHaveTextContent('describes no byte mapping');
+  });
+  // R4 (lane J, J6): what the description's author wrote never fails the page. A declared pattern
+  // that cannot be read is said on its step; the other steps stand.
+  it('says a step’s declared pattern is not read, and why, instead of failing the page', () => {
+    const data: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    if (data.currentPattern.status !== 'dob') throw new Error('fixture');
+    const step = data.currentPattern.steps[0];
+    step.description = { status: 'unsupported', reason: 'Unrecognized binary' };
+    const mixed = JSON.stringify({
+      dob: {
+        ver: 0,
+        decoder: step.decoderReference,
+        pattern: [
+          ['a', 'string', 0, 1, 'utf8'],
+          ['b', 'string', '', 'raw', 'x'],
+        ],
+      },
+    });
+    const view = render(
+      <ObjectGeneticsEvidence evidence={data} subject="Spore" description={mixed} />
+    );
+    expect(
+      screen.getByText(
+        'Decoder 1: the description’s declared pattern is not read — decoder step 1’s declared pattern mixes byte ranges with other rows (row 2).'
+      )
+    ).toHaveAttribute('role', 'status');
+    view.unmount();
+    render(<CurrentPatternEvidence pattern={data.currentPattern} description={mixed} />);
+    expect(screen.getByRole('region', { name: 'How an object is read' })).toHaveTextContent(
+      'The description’s declared pattern is not read — decoder step 1’s declared pattern mixes byte ranges with other rows (row 2).'
+    );
+  });
   it('preserves multiple VM values for one trait name', () => {
     const data: ObjectGenetics = structuredClone(objectGeneticsProducer);
     data.cachedVmTraits.traits.push({ name: 'Face', value: 'Green' });

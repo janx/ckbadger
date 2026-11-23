@@ -1852,7 +1852,13 @@ export type PatternDescription =
       rangePolicy: 'strict' | 'clipToDna';
       genes: GeneDefinition[];
     }
-  | { status: 'unsupported'; reason: string };
+  /** The explorer describes no byte mapping for this decoder binary. */
+  | { status: 'unsupported'; reason: string }
+  /**
+   * R4 (lane J, J6): the creator wrote a decoder hash of another width than 32 bytes, or a
+   * pattern the decoder binary's reviewed dialect does not parse; `reason` is the decoder's.
+   */
+  | { status: 'unreadable'; reason: string };
 export interface GeneBytes {
   geneIndex: number;
   declaredByteOffset: string;
@@ -1864,6 +1870,11 @@ export interface GeneBytes {
 }
 export type CurrentPattern =
   | { status: 'notDob'; steps: [] }
+  /**
+   * R4 (lane J): the cluster's description has a `dob` the decoder's parsers refuse (an undefined
+   * version, a decoder entry they cannot read); `reason` is theirs.
+   */
+  | { status: 'dobUnreadable'; reason: string; steps: [] }
   | {
       status: 'dob';
       version: number | null;
@@ -1874,6 +1885,13 @@ export type CurrentPattern =
         decoderBinaryHash: string | null;
         description: PatternDescription;
         bytes: GeneBytes[];
+        /**
+         * R4 (lane J): why this object's DNA maps no byte through a described pattern (an
+         * exact-range pattern needs more bytes than the DNA has); null otherwise, and always null
+         * in a cluster's insights (no DNA). The API always sends it (optional: older captured
+         * fixtures predate it).
+         */
+        dnaUnmapped?: string | null;
       }[];
     };
 export interface ObjectGenetics {
