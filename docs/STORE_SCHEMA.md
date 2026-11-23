@@ -869,7 +869,14 @@ inline as Class C sealed aggregates:
   running supply that a day's burns would take below zero, a record count without its amount (or the
   reverse), and a `transfer_tx_count` above `tx_count` or zero beside mint / burn records. A rollback restores the whole row from the block journal. The script,
   cluster, spore and object daily rows keep the 32-byte pair codec (`apply_daily_pair`); each codec
-  rejects the other's width.
+  rejects the other's width. A cluster's daily row (`stats_spore` `0x11`) takes a consumed Spore
+  cell from a cluster that the two paths read differently, left for the round that reworks the live
+  precompute: the bulk sync from the cluster the consumed cell's own data names
+  (`record_spore_daily_delta`), the live path (`precompute_live_batch`) from the cluster its cache
+  by the Spore's type script hash names once the transaction's own outputs are read, which is the
+  cluster of the cell the same transaction creates again; they differ only for a Spore whose data
+  changes inside one transaction, which the Spore contract's source refuses (a transfer keeps the
+  whole `SporeData`; that every deployed binary is that source is not established).
 - `stats_spore` and `stats_mnft` hold the hourly transfer buckets of a Spore cluster (`0x0D`, by
   the cluster id or the sole-Spores sentinel) and of an m-NFT class or the `.bit` collection
   (`0x0E`): an i64 count per UTC hour. An item counts one transfer when one transaction consumes

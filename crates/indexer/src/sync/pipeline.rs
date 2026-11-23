@@ -984,6 +984,25 @@ pub(crate) fn precompute_live_batch(
                         info.type_hash_type,
                     ) {
                         if SporeParser::is_spore_nft_type_script(type_code_hash, type_hash_type) {
+                            // KNOWN DIFFERENCE from the bulk sync, left for the
+                            // round that reworks this precompute: the consumed
+                            // Spore cell's cluster is read here through the
+                            // cache by its type script hash, which a Spore keeps
+                            // across its cells, AFTER this transaction's own
+                            // outputs filled that cache (above, the created
+                            // side). So the cell is charged to the cluster this
+                            // transaction's new cell of the Spore names; the
+                            // bulk sync charges it to the cluster the consumed
+                            // cell's own data names (`ObjectOwner`,
+                            // `record_spore_daily_delta`, by the input's facts).
+                            // The two differ only for a Spore whose data changes
+                            // inside one transaction (another cluster), which
+                            // the Spore contract's source refuses: a transfer
+                            // keeps the whole `SporeData`
+                            // (`ModifySporePermanentField`; that every deployed
+                            // binary is that source is not established). Seen
+                            // in lane "rvom harvest, re-sync set", round A,
+                            // part 3, on a chain the contract refuses.
                             let spore_index = match load_optional_index_from_store(
                                 &mut spore_type_index_cache,
                                 type_script_hash,
