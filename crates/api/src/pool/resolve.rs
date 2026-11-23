@@ -291,6 +291,10 @@ impl ResolvedPoolTx {
                 // `.cell` is the exception: the classifier reads a consumed
                 // name's previous state from this field, never from the data.
                 dotcell: cell.dotcell.as_ref(),
+                // The node's copy of the cell: its true data length, beside
+                // the amount `ResolvedCell::new` read from that data by the
+                // amount rule. The builder reads a consumed UDT cell's amount
+                // from the two (`consumed_udt_amount`).
                 data_size: cell.data.len() as i32,
                 data: &cell.data,
                 // Same two fields live sync fills from its DAO map: the

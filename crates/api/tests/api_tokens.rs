@@ -2869,8 +2869,9 @@ async fn a_bulk_synced_compatible_tokens_pages_answer_from_its_rows() {
             cell["dataAnalysis"]["token"]["symbol"], "RUSD",
             "{path}: {cell}"
         );
-        // The registry's slug of the deployment, which the cell page's
-        // inventory line does not name (lane "compatible amount", sweep).
+        // The registry's slug of the deployment. The cell page names the
+        // token from the cell's `display` above, under any slug or none (a
+        // ccBTC or wCKB cell has none): lane "compatible token pages".
         assert_eq!(
             cell["protocolScript"]["type"], "stable-asset",
             "{path}: {cell}"

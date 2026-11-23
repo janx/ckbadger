@@ -64,7 +64,8 @@ pub fn build_facts_arena_snapshot_for_test(
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<FactsArenaSnapshot> {
     let interner = bulk_build::interner::IdentityInterner::default();
-    let (arena, _) = pipeline::build_bulk_facts_arena_from_blocks(blocks, &interner)?;
+    let (arena, _) =
+        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
     Ok(FactsArenaSnapshot::from_facts_arena(&arena))
 }
 
@@ -73,7 +74,8 @@ pub fn resolve_live_cell_snapshot_for_test(
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<LiveCellResolutionSnapshot> {
     let interner = bulk_build::interner::IdentityInterner::default();
-    let (arena, _) = pipeline::build_bulk_facts_arena_from_blocks(blocks, &interner)?;
+    let (arena, _) =
+        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
     bulk_build::live_cells::resolve_live_cell_snapshot_for_test(&arena)
 }
 
@@ -173,31 +175,28 @@ pub fn materialize_bulk_stage_then_complete_sync_status_for_test(
 /// Test hook: bulk-build `blocks` from genesis into the given stores and
 /// complete the bulk sync at the last of them, leaving the stores as a
 /// restart into live sync finds them (the bulk → live activity parity test).
+/// Through the production facts builder, as every bulk test seam: the blocks
+/// as the node's molecule blocks, what a bulk sync of them writes (the blocks
+/// must be ones a node serves, each block's first transaction its cellbase).
 #[doc(hidden)]
 pub fn bulk_build_into_stores_for_test(
     domain: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     append: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<()> {
-    bulk_build::bulk_build_into_stores_for_test(domain, append, blocks, bulk_build::SeamFacts::Json)
+    bulk_build::bulk_build_into_stores_for_test(domain, append, blocks)
 }
 
-/// [`bulk_build_into_stores_for_test`] through the production facts builder:
-/// the blocks as the node's molecule blocks, what a bulk sync of them writes
-/// (lane "compatible amount"; the blocks must be ones a node serves, each
-/// block's first transaction its cellbase).
+/// [`bulk_build_into_stores_for_test`] under the name lane "compatible
+/// amount" gave the one seam that ran the production facts builder. Since
+/// lane "bulk seams" every seam runs it, and the two are the same.
 #[doc(hidden)]
 pub fn bulk_build_node_blocks_into_stores_for_test(
     domain: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     append: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<()> {
-    bulk_build::bulk_build_into_stores_for_test(
-        domain,
-        append,
-        blocks,
-        bulk_build::SeamFacts::Molecule,
-    )
+    bulk_build::bulk_build_into_stores_for_test(domain, append, blocks)
 }
 
 #[doc(hidden)]

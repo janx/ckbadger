@@ -513,7 +513,8 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 - `CursorPaginatedResponse<CellResponse>` — cell summary
 - `CellDetailResponse` — full cell detail with `lock`/`type_script` (`ScriptResponse`), `data`, `data_analysis`, `dep_group_items`, `code_cell_of: Vec<CodeCellScript>`, `dao_info: Option<DaoInfo>`, `used_capacity_breakdown: OccupiedCapacityBreakdown`, and the cell's class as the transaction detail serves it:
   - `typeCellType: string` — always present: the cell's class by its type script
-    (`transaction_structure::cell_type`), `plain | sudt | xudt | <registry slug> | typed` — the
+    (`transaction_structure::cell_type`),
+    `plain | sudt | xudt | xudt_compatible | <registry slug> | typed` — the
     same string the transaction detail serves as this cell's `cellType`, as an output and as an
     input (save the genesis Satoshi output, whose `cellType` there is the burn marker). `cellType`
     on this endpoint stays the genesis burn marker: `genesis_special_burn` on that output, absent
@@ -575,6 +576,14 @@ index in one pinned read view. It returns:
   types with a positive balance, `object` and `identity` count current items.
   A zero-amount token cell contributes capacity and a token cell count, but no
   positive-balance token holding; this agrees with `/addresses/{addr}/tokens`.
+  So does a cell under a token's type script whose data is too short to hold an
+  amount (0 to 15 bytes; the chain admits it): it is a live cell of the address
+  in the `token` class, with its capacity, and no holding of a token, whether
+  or not the token has a row (the indexer writes one from cells with an amount).
+  A token cell with 16 bytes of data or more and no recorded amount is neither:
+  the amount written when it was created is lost, and the request fails, named
+  by the address and the cell's out point (`UdtParser::recorded_amount`, the
+  one rule both routes read a token cell's amount by).
 - `depositCellsCount`, `withdrawalRequestCellsCount`, `daoUnclaimedCompensation`,
   `estimatedApc` (string, or null without current DAO cells).
 - `objectComposition`: fixed counters `pureCkb`, `btcCkb`,
@@ -620,7 +629,7 @@ interface AddressCell {
   dataSize: number;
   createdAtBlock: number;
   class: 'dao' | 'token' | 'object' | 'identity' | 'script' | 'plain';
-  typeCellType: string; // plain | sudt | xudt | <registry slug> | typed: the transaction detail's cellType
+  typeCellType: string; // plain | sudt | xudt | xudt_compatible | <registry slug> | typed: the transaction detail's cellType
   display: TransactionCellDisplay | null;
   expiresAt: number | null; // identity Unix seconds, where the protocol has expiry
   heldSinceBlock: number | null; // identity continuous physical ownership
@@ -631,7 +640,10 @@ interface AddressCell {
 `class` groups the page's filters and totals; `typeCellType` is the cell's class
 by its type script (`transaction_structure::cell_type`), the same value the cell
 detail serves as `typeCellType` and the transaction detail as `cellType`.
-`display` reuses the transaction-cell descriptor. Current mNFT holdings may use
+`display` reuses the transaction-cell descriptor: a token cell too short for an
+amount has `amount: null` and the `noAmountReason` its cell detail gives, and
+`name`, `symbol` and `decimals` of the token's row where it has one. Current
+mNFT holdings may use
 the current class name/composition, while historical transaction tiles retain
 their immutable-evidence rules. `createdAtBlock` is the current outpoint creation
 height; identity `heldSinceBlock` additionally follows canonical same-owner
@@ -1318,7 +1330,15 @@ disabled or empty state. A point lookup still returns not found.
   ambiguous references too, from the reference's own record.
 - `CodeCellResponse` — `tx_hash`, `output_index` (option of either)
 - `CodeCellsResponse` — `code_cells: Vec<CodeCellEntry>`, counts, optional `resolved_version_hash`, optional ambiguity
-- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`)
+- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). `category` is the
+  family's category as the store holds it: the label label import wrote, from the bundled registry
+  (`docs/metadata/scripts/`) with the operator's overlay over it
+  (`<work_dir>/metadata/scripts/*.toml`); always sent, `null` for a family that has none. The
+  bundled registry labels its token families `udt` (`simple-udt`, `xudt`, `stable-asset`,
+  `ccbtc-asset`, `wckb-asset`, `usdi-asset`), and for those the label agrees with the API's token
+  rule, which is built from the bundled registry alone; under an overlay the two can differ, and
+  the field is the label the operator wrote. A page reads a family's label from it and compares
+  no deployment's name.
 - `ScriptCustodyResponse` (`custody`, on each observed reference, each deployment
   and each history event) — who can change a code cell: `class` (`fixed`,
   `unspendable`, `one_key`, `multisig`, `unsupported`, `retired`, `mixed` or

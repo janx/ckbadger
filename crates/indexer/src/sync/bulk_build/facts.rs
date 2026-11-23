@@ -252,6 +252,45 @@ impl std::fmt::Display for CellLocator<'_> {
     }
 }
 
+/// A bulk reducer's error for a UDT-tagged cell whose amount is lost
+/// (`UdtParser::recorded_amount`'s refusal, in its one typed form,
+/// `LostUdtAmountAt`): who read it (`reader`), the block, the transaction,
+/// the cell and its data size. It ends the bulk sync as it is: no path gives
+/// it another class here (the live path, which reads a stored payload, does).
+///
+/// Why it is the build's own lost amount and never a correct chain's cell:
+/// the facts builder sets a cell's tag and its amount together, from its type
+/// pair and its data (`binary_facts`: the tag is the pair rule's standard,
+/// the amount is `UdtParser::parse_amount` of the data for a tag with a
+/// standard), so a cell with a UDT tag (`CellSemanticTag::udt_standard`) has
+/// an amount exactly when its data is long enough to hold one. Of a consumed
+/// cell, the live-cell slot lost it. Of a created cell, this batch's facts
+/// builder read none from data that holds one: what layout 9's builder did
+/// for every xUDT-compatible cell (the tag fell in its amount parser's `_`
+/// arm), and every reader skipped the cell in silence to the end of the sync.
+#[cold]
+pub(crate) fn lost_udt_cell_amount(
+    reader: &str,
+    lost: crate::parser::udt::LostUdtAmount,
+    data_size: i32,
+    tx: &ResolvedTxFacts<'_>,
+    location: CellLocator<'_>,
+) -> anyhow::Error {
+    anyhow::Error::new(lost.at(
+        format!("{reader}: UDT cell"),
+        (
+            &location.outpoint.tx_hash[..],
+            i64::from(location.outpoint.index),
+        ),
+        format!(
+            "block={}, tx=0x{}, tx_index={}, {location}, data_size={data_size}",
+            tx.block_number,
+            hex::encode(tx.tx_hash),
+            tx.tx_index
+        ),
+    ))
+}
+
 /// Declares [`CellSemanticTag`] and, for the tests, [`CellSemanticTag::ALL`]
 /// from ONE list of tags (lane "compatible amount", round 2): a tag cannot be
 /// declared without being in the list every per-tag test walks. A
@@ -334,14 +373,14 @@ impl CellSemanticTag {
         }
     }
 
-    /// Where a created cell's protocol facts come from: the one rule both
-    /// facts builders follow (the bulk sync's, `binary_facts`, and the test
-    /// seams', `pipeline::build_bulk_facts_arena_from_blocks`). The xUDT
-    /// layout, canonical or compatible (`UdtStandard::is_xudt`: resync fix
-    /// round 4, item 1, "the xUDT layout, its own standard"), names extension
-    /// scripts in its args, as the live rule reads them
-    /// (`token_helpers::extract_xudt_extension_scripts`); the seams' builder
-    /// read them for the canonical tag only (lane "compatible amount").
+    /// Where a created cell's protocol facts come from: the one rule of the
+    /// bulk sync's facts builder (`binary_facts`, which the bulk test seams
+    /// run too). The xUDT layout, canonical or compatible
+    /// (`UdtStandard::is_xudt`: resync fix round 4, item 1, "the xUDT layout,
+    /// its own standard"), names extension scripts in its args, as the live
+    /// rule reads them (`token_helpers::extract_xudt_extension_scripts`); a
+    /// second builder the seams once ran read them for the canonical tag only
+    /// (lane "compatible amount"; removed by lane "bulk seams").
     /// Exhaustive on purpose: a new tag says here where its facts come from.
     pub(crate) fn protocol_facts_source(self) -> ProtocolFactsSource {
         match self {

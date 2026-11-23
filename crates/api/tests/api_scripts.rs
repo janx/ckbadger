@@ -3158,6 +3158,55 @@ async fn test_get_script_includes_direct_version_hash_reference_without_mapping(
     assert_eq!(references[0]["hashType"], "data1");
 }
 
+/// Lane "compatible token pages", round 2 (ruling 1): the family detail
+/// serves the family's category as the store holds it, the label label
+/// import wrote (the bundled registry's, `udt` for its token families, or
+/// the operator's overlay's), so a page reads a family's label from it and
+/// names no deployment. Another family answers its own, and one without a
+/// category an explicit `null`: no default, no mapping, never an omitted
+/// field.
+#[tokio::test]
+async fn script_family_detail_serves_the_stored_category() {
+    let store = test_store();
+    let families = [
+        ("category-token", "Category Token", Some("udt")),
+        ("category-lock", "Category Lock", Some("lock")),
+        ("category-none", "Category None", None),
+    ];
+    let mut batch = StoreBatch::new(store.as_ref());
+    for (family_id, name, category) in families {
+        batch.put_script_family(
+            family_id,
+            &ScriptFamilyInfo {
+                family_id: family_id.to_string(),
+                name: name.to_string(),
+                category: category.map(str::to_string),
+                ..Default::default()
+            },
+        );
+        batch.put_script_family_by_name(name, family_id);
+    }
+    batch.commit().unwrap();
+
+    let app = create_router(test_config(store)).await;
+    for (family_id, name, category) in families {
+        let (status, detail) =
+            get_json(&app, &format!("/scripts/{}", name.replace(' ', "%20"))).await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["familyId"], family_id, "{detail}");
+        // The key is always sent: `null` is the answer for a family with no
+        // category, and an absent key would read the same through an index.
+        let expected = category.map_or(serde_json::Value::Null, |category| {
+            serde_json::Value::String(category.to_string())
+        });
+        assert_eq!(
+            detail.as_object().unwrap().get("category"),
+            Some(&expected),
+            "family {family_id}: {detail}"
+        );
+    }
+}
+
 async fn assert_registered_reference_missing_mapping(second_anchor: bool) {
     let store = test_store();
     let family_id = "default-lock";

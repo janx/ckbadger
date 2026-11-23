@@ -316,4 +316,130 @@ pub(crate) mod tests {
         );
         assert_eq!(domain_rows(&store), before);
     }
+
+    /// The UDT pair set this build's amount rule runs on, pinned beside the
+    /// store layout it is written for (lane "amount fail fast", round 3).
+    ///
+    /// The set is compiled in from the registry's `udt` category
+    /// (`parser::registry`, the bundled script metadata). For a cell of one of
+    /// these pairs creation records an amount, and every reader of a recorded
+    /// amount takes "a UDT pair, data that holds an amount, none recorded" for
+    /// a lost amount and stops (`UdtParser::recorded_amount`). A store holds
+    /// what the pair set of the build that wrote it recorded. So a pair ADDED
+    /// by a later build makes every cell of that pair already in the store a
+    /// cell with a lost amount: the live path stops rebuild-required at the
+    /// first one consumed, and until then the API refuses each address that
+    /// owns one. A pair REMOVED leaves recorded amounts no reader asks for
+    /// and the token rows of a script that is a token no more. Either way
+    /// the store of the build before is not this build's store, and saying
+    /// so is what `STORE_LAYOUT` is for.
+    ///
+    /// This test is MEANT to fail on a legitimate change of the registry.
+    /// That is its job: the pair set and the layout number live in two
+    /// crates, every other test follows the registry wherever it goes, and
+    /// nothing else makes the author of such a change think of the layout.
+    /// What to do is in the failure's words.
+    #[test]
+    fn the_udt_pair_set_is_pinned_beside_the_store_layout() {
+        /// The store layout at which the list below became the pair set. A
+        /// later layout with the same set leaves this number as it is: the
+        /// test fails on a change of the SET, and a layout bumped for another
+        /// reason has nothing to say here.
+        const PINNED_AT_STORE_LAYOUT: u32 = 10;
+        /// Every pair of the registry's `udt` category, both networks, as
+        /// the registry gives them (sorted), one a line: its slug, its code
+        /// hash, its hash type.
+        const PINNED_UDT_PAIRS: &str = "\
+ccbtc-asset 0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3 type
+ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data
+ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data1
+ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data2
+ccbtc-asset 0x98701eaf939113606a8a70013fd2e8f27b8f1e234acdc329f3d71f9e9d3d3233 type
+ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data
+ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data1
+ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data2
+simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data
+simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data1
+simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data2
+simple-udt 0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5 type
+simple-udt 0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4 type
+simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data
+simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data1
+simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data2
+stable-asset 0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a type
+stable-asset 0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b type
+stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data
+stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data1
+stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data2
+stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data
+stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data1
+stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data2
+usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data
+usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data1
+usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data2
+usdi-asset 0xcc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037 type
+wckb-asset 0x42a0b2aacc836c0fc2bbd421a9020de42b8411584190f30be547fdf54214acc3 type
+wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data
+wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data1
+wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data2
+xudt 0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb type
+xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data
+xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data1
+xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data2
+xudt 0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc type
+";
+
+        let pinned: Vec<&str> = PINNED_UDT_PAIRS.lines().collect();
+        let registry: Vec<String> = crate::parser::registry::udt_category_pairs_for_test()
+            .into_iter()
+            .map(|(slug, code_hash, hash_type)| {
+                format!(
+                    "{slug} 0x{} {}",
+                    hex::encode(code_hash),
+                    ckbadger_common::hash_type_label(hash_type)
+                        .expect("a registered pair's hash type is one of CKB's")
+                )
+            })
+            .collect();
+        let lines = |pairs: Vec<&str>| {
+            if pairs.is_empty() {
+                "(none)".to_string()
+            } else {
+                pairs.join("\n")
+            }
+        };
+        let added: Vec<&str> = registry
+            .iter()
+            .map(String::as_str)
+            .filter(|pair| !pinned.contains(pair))
+            .collect();
+        let removed: Vec<&str> = pinned
+            .iter()
+            .copied()
+            .filter(|pair| !registry.iter().any(|known| known == pair))
+            .collect();
+        assert!(
+            added.is_empty() && removed.is_empty(),
+            "the registry's UDT pair set is not the set pinned at store layout \
+             {PINNED_AT_STORE_LAYOUT} (`STORE_LAYOUT` is {STORE_LAYOUT}).\n\
+             in the registry and not pinned:\n{}\n\
+             pinned and not in the registry:\n{}\n\
+             A pair added or removed changes what creation records for cells that are already \
+             in a store: a cell of an added pair has no recorded amount there, and the live \
+             path stops rebuild-required at the first one consumed. A store this build's pair \
+             set did not write is another layout's store. So:\n\
+             1. bump `STORE_LAYOUT` (crates/ckbadger-store/src/layout_ops.rs) and say the \
+             change in its doc and in `STORE_LAYOUT_CHANGE`: older stores are then refused at \
+             start, with the way out (delete RocksDB and re-sync from genesis);\n\
+             2. re-pin `PINNED_UDT_PAIRS` and `PINNED_AT_STORE_LAYOUT` in this test to the \
+             registry's set and the new layout number.",
+            lines(added),
+            lines(removed)
+        );
+        assert_eq!(
+            registry, pinned,
+            "the pinned list is the registry's set in another order or with a pair twice: \
+             write it as the registry gives it (sorted, each pair once)"
+        );
+    }
 }

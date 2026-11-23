@@ -1104,7 +1104,8 @@ interface Cell {
   /**
    * `/cells/{tx}/{index}` only (always sent there; list rows of `/cells` and `/cells/by-script`
    * have none): the class vocabulary of the transaction detail's `cellType` for this cell (the
-   * API's one `cell_type()`): `plain` (no type script), `sudt` / `xudt`, a registry slug
+   * API's one `cell_type()`): `plain` (no type script), `sudt` / `xudt` / `xudt_compatible` (a
+   * token standard; the last for a cell of an xUDT-compatible deployment), a registry slug
    * (`nervos-dao`, `spore`, `m-nft`, `did-ckb`, `bit-cell`, `bit-account`, `dotcell-account`,
    * `ckbfs`, …) or `typed` (an unregistered type script). With `display`, what `kindOf()` classes
    * the cell by, the same class it has on the transaction page.
@@ -1257,8 +1258,8 @@ export interface AddressCell {
   typeHashType: string | null;
   /**
    * What the type script is, in a transaction-detail cell's `cellType` vocabulary (`plain` with
-   * no type script; `sudt`, `xudt`, a registry slug, or `typed`): the class `kindOf()` reads, so
-   * the cell's seal is the one the transaction page and the cell page press.
+   * no type script; `sudt`, `xudt`, `xudt_compatible`, a registry slug, or `typed`): the class
+   * `kindOf()` reads, so the cell's seal is the one the transaction page and the cell page press.
    */
   typeCellType: string;
   dataSize: number;
@@ -3356,6 +3357,15 @@ interface ScriptFamilyDetailApi {
   familyId: string;
   name: string;
   description: string | null;
+  /**
+   * The family's category as the store holds it (always sent, `null` for a family that has none):
+   * the label label import wrote, from the bundled registry with the operator's overlay over it.
+   * The bundled registry labels its token families `udt` (`simple-udt`, `xudt`, `stable-asset`,
+   * `ccbtc-asset`, `wckb-asset`, `usdi-asset`); other families are `lock`, `dao`, `spore`, … or
+   * have none. A page reads a family's label from this, never from a deployment's name
+   * (lib/token-family.ts says what the label does and does not tell).
+   */
+  category: string | null;
   scriptKind: string | null;
   website: string | null;
   liveCellsCount: number;

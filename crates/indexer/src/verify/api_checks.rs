@@ -158,9 +158,9 @@ struct CursorPageWithTotal<T> {
 /// The block an API answer says it was read at.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AnchorRecord {
-    block_number: i64,
-    block_hash: String,
+pub(super) struct AnchorRecord {
+    pub(super) block_number: i64,
+    pub(super) block_hash: String,
 }
 
 /// A key that must be on the wire and may be `null`: `null` is a statement,
@@ -194,7 +194,7 @@ struct ViewAnchorRecord {
 
 /// The block the API's store view stands at. Every request is answered from
 /// one pinned view, and `/assets/summary` is a request that states its tip.
-fn api_view_anchor(ctx: &CheckContext) -> anyhow::Result<Option<AnchorRecord>> {
+pub(super) fn api_view_anchor(ctx: &CheckContext) -> anyhow::Result<Option<AnchorRecord>> {
     Ok(api_get::<ViewAnchorRecord>(ctx, "assets/summary")?.anchor)
 }
 
@@ -6513,9 +6513,13 @@ const LIVE_CODE_CELLS_CATCH_UP_INTERVAL: std::time::Duration = if cfg!(test) {
 /// Wait until the indexer has indexed the node's tip as the node states it
 /// now (the API's synced block at or past it), so a read taken after this
 /// sees every block the node had when it was read before it (resync fix round
-/// 3, item 2). An error naming both blocks if it does not, in time: a finding
-/// is never confirmed against an index behind the node.
-fn wait_for_indexer_at_node_tip(ctx: &CheckContext, rpc_url: &str) -> anyhow::Result<()> {
+/// 3, item 2). `Err` names both blocks when it does not, in time: S43 and S44
+/// end there ([`wait_for_indexer_at_node_tip`]); S45 goes on, and holds to
+/// the node only what stood still since the indexer's block.
+pub(super) fn indexer_reaches_node_tip(
+    ctx: &CheckContext,
+    rpc_url: &str,
+) -> anyhow::Result<Result<(), String>> {
     let tip = rpc_call(ctx, rpc_url, "get_tip_block_number", vec![])?
         .and_then(|tip| tip.as_str().map(str::to_string))
         .ok_or_else(|| anyhow::anyhow!("the node answers no tip block number"))?;
@@ -6525,17 +6529,27 @@ fn wait_for_indexer_at_node_tip(ctx: &CheckContext, rpc_url: &str) -> anyhow::Re
     for _ in 0..LIVE_CODE_CELLS_CATCH_UP_READS {
         let block = fetch_network_stats(ctx)?.sync_status.synced_block;
         if block >= tip {
-            return Ok(());
+            return Ok(Ok(()));
         }
         synced = Some(block);
         std::thread::sleep(LIVE_CODE_CELLS_CATCH_UP_INTERVAL);
     }
-    anyhow::bail!(
+    Ok(Err(format!(
         "the indexer stands at block {} and the node at {tip} after {} reads of the API's synced \
-         block: a finding is confirmed only once the index has caught up with the node",
+         block",
         synced.map_or_else(|| "?".to_string(), |block| block.to_string()),
         LIVE_CODE_CELLS_CATCH_UP_READS
-    )
+    )))
+}
+
+/// [`indexer_reaches_node_tip`], or the error that names both blocks: a
+/// finding of S43 or S44 is never confirmed against an index behind the node.
+fn wait_for_indexer_at_node_tip(ctx: &CheckContext, rpc_url: &str) -> anyhow::Result<()> {
+    indexer_reaches_node_tip(ctx, rpc_url)?.map_err(|behind| {
+        anyhow::anyhow!(
+            "{behind}: a finding is confirmed only once the index has caught up with the node"
+        )
+    })
 }
 
 /// Whether the node holds `tx_hash:index` live, as code, under the type
@@ -9949,7 +9963,8 @@ mod tests {
             .filter(|c| c.tier() == CheckTier::Sampling)
             .count();
         assert_eq!(fast_count, 10);
-        // 42 here; with the entity-history and DAO-cell checks, the 44 of S1-S44.
+        // 42 here; with the entity-history, DAO-cell and token-cell checks
+        // (their own modules), the 45 of S1-S45.
         assert_eq!(sampling_count, 42);
     }
 

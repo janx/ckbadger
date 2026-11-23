@@ -8,6 +8,7 @@ import { expectBefore, expectOnePageSeal } from '@/__tests__/utils/seals';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
+import { RUSD_DISPLAY, RUSD_TYPE_HASH } from '@/__tests__/utils/compatible-token-cell';
 
 let outpoint = `0x${'ab'.repeat(32)}-0`;
 vi.mock('@/src/navigation', () => ({
@@ -240,6 +241,43 @@ describe('CellDetailPage', () => {
     });
     // the tokens' window, a square
     expect(seal.querySelector('rect[fill="none"]')).not.toBeNull();
+  });
+  // Lane "compatible token pages": the hero of a RUSD cell (an xUDT-compatible token; its
+  // deployment's slug is `stable-asset`) named no token: "This cell carries the type script …".
+  // The cell's `display`, the API's statement that it is a token cell, gives the line its amount,
+  // its unit and the token's page.
+  it('names the token a cell of an xUDT-compatible token holds in its hero, with the token’s link', async () => {
+    getCell.mockResolvedValue({
+      ...base,
+      type: {
+        codeHash: '0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b',
+        hashType: 'type',
+        args: `0x${'30'.repeat(32)}`,
+      },
+      typeScriptHash: RUSD_TYPE_HASH,
+      typeCellType: 'xudt_compatible',
+      protocolScript: { lock: null, type: 'stable-asset' },
+      display: RUSD_DISPLAY,
+    });
+    const { container } = view();
+    const line = await screen.findByTestId('cell-inventory');
+    expect(line).toHaveTextContent(/^This cell holds 102 RUSD$/);
+    expect(within(line).getByRole('link', { name: '102 RUSD' })).toHaveAttribute(
+      'href',
+      `/mainnet/tokens/${RUSD_TYPE_HASH}`
+    );
+    // the hero's one sentence of what the cell is: the lede holds this line alone
+    expect(container.querySelector('[data-detail-lede]')!.firstElementChild).toBe(line);
+    expect(screen.queryByTestId('cell-kind')).toBeNull();
+    // and the cell's stone is a token's, as it was
+    expectOnePageSeal(container, {
+      kind: 'cell',
+      tx: base.txHash,
+      index: 0,
+      lock: base.lockScriptHash,
+      type: { class: 'tokens', hash: RUSD_TYPE_HASH },
+      capacity: BigInt(10000000000),
+    });
   });
   it('refuses a cell response without its class fields rather than pressing a plain stone', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -160,3 +160,36 @@ export function phraseUnits(file: ts.SourceFile): Finding[] {
   visit(file);
   return found;
 }
+
+/** A class that keeps an element's text on one line (`truncate` sets `white-space: nowrap`, and clips). */
+const ONE_LINE = /(^|\s)(whitespace-nowrap|truncate)(\s|$)/;
+
+/**
+ * (c) A link that leaves the site made one unbreakable unit: an `ExternalLink` with a class of its
+ * own that keeps its text on one line (`whitespace-nowrap`, or `truncate`, which sets it), or one
+ * inside an element that has such a class. Its text is words, which wrap between them, or an
+ * address from data (a family's website), which has no bound and wraps by its line's rule. The
+ * component holds the arrow to the text's end in the arrow's own box, so nothing else of the link
+ * has to hold together.
+ */
+export function externalLinkUnits(file: ts.SourceFile): Finding[] {
+  const found: Finding[] = [];
+  const oneLine = (el: ts.JsxOpeningLikeElement) =>
+    classStrings(attrOf(el, 'className')).some((s) => ONE_LINE.test(s));
+  const visit = (node: ts.Node) => {
+    const el = opening(node);
+    if (el && el.tagName.getText() === 'ExternalLink') {
+      let holder: ts.JsxOpeningLikeElement | null = oneLine(el) ? el : null;
+      for (let n: ts.Node = node.parent; n && !holder; n = n.parent)
+        if (ts.isJsxElement(n) && oneLine(n.openingElement)) holder = n.openingElement;
+      if (holder)
+        found.push({
+          line: file.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+          text: holder === el ? 'ExternalLink' : `ExternalLink in a ${holder.tagName.getText()}`,
+        });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}

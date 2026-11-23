@@ -81,6 +81,29 @@ fn fixture_lock_script_with_args(args_hex: &str) -> Script {
     }
 }
 
+/// A cellbase with no output, as mainnet blocks 1 to 11 carry: every block a
+/// node serves has its cellbase first, and the bulk sync reads the first
+/// transaction as the cellbase by its position. It creates no cell and
+/// touches no balance.
+fn outputless_cellbase(hash_byte: u8) -> TransactionView {
+    TransactionView {
+        hash: format!("0x{}", format!("{hash_byte:02x}").repeat(32)),
+        version: "0x0".to_string(),
+        cell_deps: vec![],
+        header_deps: vec![],
+        inputs: vec![CellInput {
+            since: "0x0".to_string(),
+            previous_output: OutPoint {
+                tx_hash: format!("0x{}", "00".repeat(32)),
+                index: "0xffffffff".to_string(),
+            },
+        }],
+        outputs: vec![],
+        outputs_data: vec![],
+        witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
+    }
+}
+
 fn fixture_header_with_ar(number: u64, hash_byte: u8, ar: u64, timestamp_ms: i64) -> HeaderView {
     let mut header = fixture_header_with_timestamp(number, hash_byte, timestamp_ms);
     let mut dao = [0u8; 32];
@@ -199,7 +222,7 @@ fn bulk_build_dao_activity_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_ar(101, 0xa2, 12_000, 1_700_300_010_000),
                 uncles: vec![],
-                transactions: vec![request_tx],
+                transactions: vec![outputless_cellbase(0xc2), request_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -208,7 +231,7 @@ fn bulk_build_dao_activity_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_ar(102, 0xa3, 13_000, 1_700_300_020_000),
                 uncles: vec![],
-                transactions: vec![completion_tx],
+                transactions: vec![outputless_cellbase(0xc3), completion_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -621,7 +644,7 @@ fn hodl_tracker_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_timestamp(14_002_001, 0x92, 1_705_280_400_000),
                 uncles: vec![],
-                transactions: vec![transfer_tx],
+                transactions: vec![outputless_cellbase(0xe0), transfer_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -714,7 +737,7 @@ fn cell_distribution_snapshot_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_timestamp(14_003_001, 0xa2, 1_705_280_400_000),
                 uncles: vec![],
-                transactions: vec![split_tx],
+                transactions: vec![outputless_cellbase(0xf5), split_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -723,7 +746,7 @@ fn cell_distribution_snapshot_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_timestamp(14_003_002, 0xa3, 1_705_363_200_000),
                 uncles: vec![],
-                transactions: vec![next_day_noop_tx],
+                transactions: vec![outputless_cellbase(0xf6), next_day_noop_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -942,7 +965,7 @@ fn bulk_stage_handoff_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_timestamp(2, 0xb2, 1_705_280_400_000),
                 uncles: vec![],
-                transactions: vec![split_tx],
+                transactions: vec![outputless_cellbase(0xc2), split_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -951,7 +974,7 @@ fn bulk_stage_handoff_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header_with_timestamp(3, 0xb3, 1_705_284_000_000),
                 uncles: vec![],
-                transactions: vec![merge_tx],
+                transactions: vec![outputless_cellbase(0xc3), merge_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -1678,7 +1701,9 @@ fn bulk_build_stage_handoff_materializes_consistent_partial_state_without_comple
         .expect("bulk stage handoff snapshot");
 
     assert_eq!(snapshot.sync_status.tip_block_number, 2);
-    assert_eq!(snapshot.sync_status.total_transactions, 3);
+    // Blocks 0 and 1 hold their cellbase alone; block 2 holds a cellbase and
+    // the split: 1 + 1 + 2.
+    assert_eq!(snapshot.sync_status.total_transactions, 4);
     assert_eq!(snapshot.sync_status.total_cells_created, 4);
     assert_eq!(snapshot.sync_status.total_cells_consumed, 1);
     let live_summary = snapshot
@@ -1737,7 +1762,9 @@ fn bulk_build_stage_handoff_pipeline_completion_marks_final_sync_status_at_chain
     .expect("bulk stage handoff pipeline completion status");
 
     assert_eq!(status.tip_block_number, 3);
-    assert_eq!(status.total_transactions, 4);
+    // Blocks 0 and 1 hold their cellbase alone; blocks 2 and 3 hold a
+    // cellbase and one transaction: 1 + 1 + 2 + 2.
+    assert_eq!(status.total_transactions, 6);
     assert_eq!(status.total_cells_created, 5);
     assert_eq!(status.total_cells_consumed, 2);
     assert!(status.sync_started_at.is_some());
@@ -1759,7 +1786,9 @@ fn startup_bulk_build_route_runs_handoff_and_pipeline_completion_for_fresh_store
         .sync_status
         .expect("fresh-store bulk route must produce a completed sync status");
     assert_eq!(status.tip_block_number, 3);
-    assert_eq!(status.total_transactions, 4);
+    // Blocks 0 and 1 hold their cellbase alone; blocks 2 and 3 hold a
+    // cellbase and one transaction: 1 + 1 + 2 + 2.
+    assert_eq!(status.total_transactions, 6);
     assert_eq!(status.total_cells_created, 5);
     assert_eq!(status.total_cells_consumed, 2);
     assert!(status.bulk_sync_completed_at.is_some());

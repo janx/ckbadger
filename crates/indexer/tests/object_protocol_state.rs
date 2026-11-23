@@ -9,7 +9,10 @@ use ckbadger_indexer::rpc::{
     BlockResponseWithCycles, BlockView, CellInput, CellOutput, HeaderView, OutPoint, Script,
     TransactionView,
 };
-use ckbadger_indexer::sync::{materialize_object_state_for_test, ObjectStateSnapshot};
+use ckbadger_indexer::sync::{
+    materialize_object_state_for_test, resolve_live_cell_snapshot_for_test, CellSemanticTag,
+    ObjectStateSnapshot,
+};
 use ckbadger_store::types::{
     IdentityExtra, IdentityStandard, ObjectStandard, BIT_CELL_SENTINEL_COLLECTION,
     DOTBIT_SENTINEL_COLLECTION,
@@ -402,6 +405,29 @@ fn bulk_build_object_fixture() -> Vec<BlockResponseWithCycles> {
     ]
 }
 
+/// A cellbase with no output, as mainnet blocks 1 to 11 carry: every block a
+/// node serves has its cellbase first, and the bulk sync reads the first
+/// transaction as the cellbase by its position. It creates no cell and
+/// touches no balance.
+fn outputless_cellbase(hash_byte: u8) -> TransactionView {
+    TransactionView {
+        hash: format!("0x{}", format!("{hash_byte:02x}").repeat(32)),
+        version: "0x0".to_string(),
+        cell_deps: vec![],
+        header_deps: vec![],
+        inputs: vec![CellInput {
+            since: "0x0".to_string(),
+            previous_output: OutPoint {
+                tx_hash: format!("0x{}", "00".repeat(32)),
+                index: "0xffffffff".to_string(),
+            },
+        }],
+        outputs: vec![],
+        outputs_data: vec![],
+        witnesses: vec![TEST_CELLBASE_WITNESS.to_string()],
+    }
+}
+
 fn bulk_build_cluster_update_fixture() -> Vec<BlockResponseWithCycles> {
     let cluster_id = [0x44; 32];
     let owner_lock = fixture_lock_script(&format!("0x{}", "0c".repeat(20)));
@@ -474,7 +500,7 @@ fn bulk_build_cluster_update_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header(14_001_101, 0xa2, 1_700_001_010_000),
                 uncles: vec![],
-                transactions: vec![update_tx],
+                transactions: vec![outputless_cellbase(0xc2), update_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -604,7 +630,7 @@ fn bulk_build_mnft_object_fixture() -> Vec<BlockResponseWithCycles> {
                 // hourly transfer must stay in the parent's t* hour.
                 header: fixture_header(14_002_001, 0x92, 1_700_099_998_000),
                 uncles: vec![],
-                transactions: vec![transfer_tx],
+                transactions: vec![outputless_cellbase(0xc2), transfer_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -613,7 +639,7 @@ fn bulk_build_mnft_object_fixture() -> Vec<BlockResponseWithCycles> {
             block: BlockView {
                 header: fixture_header(14_002_002, 0x93, 1_700_100_020_000),
                 uncles: vec![],
-                transactions: vec![consume_tx],
+                transactions: vec![outputless_cellbase(0xc3), consume_tx],
                 proposals: vec![],
             },
             cycles: None,
@@ -865,6 +891,39 @@ fn bulk_build_object_owner_materializes_spore_and_cluster_daily_deltas() {
 #[test]
 fn bulk_build_object_owner_updates_cluster_cells_without_crashing() {
     let cluster_id = [0x44; 32];
+
+    // The update consumes the cluster cell the creation made and re-creates
+    // it. The object owner's state cannot say so: it keeps one entry per
+    // cluster id, which the same transaction makes live again, so the
+    // snapshot below is the same whether the old cell was consumed or not.
+    // The resolution of the same blocks says it: of the creation, block
+    // 14,001,101's cellbase and the update, the update alone consumes a cell,
+    // a 200 CKB cluster cell, and one cell is left live, not two.
+    let resolution = resolve_live_cell_snapshot_for_test(&bulk_build_cluster_update_fixture())
+        .expect("resolution");
+    let consumed: Vec<Vec<(i64, CellSemanticTag)>> = resolution
+        .txs
+        .iter()
+        .map(|tx| {
+            tx.resolved_inputs
+                .iter()
+                .map(|input| (input.capacity, input.semantic_tag))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        consumed,
+        vec![
+            vec![],
+            vec![],
+            vec![(200_00000000, CellSemanticTag::Cluster)]
+        ],
+        "the cells each transaction consumes, as (capacity, kind)"
+    );
+    assert_eq!(
+        resolution.remaining_live_cells, 1,
+        "the re-created cluster cell alone is live"
+    );
 
     let snapshot =
         materialize_object_state_for_test(&bulk_build_cluster_update_fixture()).expect("snapshot");

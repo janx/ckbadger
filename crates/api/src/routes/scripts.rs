@@ -2972,6 +2972,7 @@ async fn get_script(
         family_id,
         name: family.name,
         description: family.description,
+        category: family.category,
         script_kind,
         website: family.website,
         live_cells_count: family.live_cells_count,

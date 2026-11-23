@@ -249,8 +249,9 @@ struct Cell {
     /// totals. Not the class vocabulary of `type_cell_type`.
     class: Class,
     /// The cell's protocol identity by its type script, from
-    /// [`transaction_structure::cell_type`]: `plain`, `sudt`, `xudt`, a
-    /// registry slug (`nervos-dao`, `spore`, `bit-account`, …) or `typed` —
+    /// [`transaction_structure::cell_type`]: `plain`, `sudt`, `xudt`,
+    /// `xudt_compatible`, a registry slug (`nervos-dao`, `spore`,
+    /// `bit-account`, …) or `typed` —
     /// the `typeCellType` the cell detail and the `cellType` the transaction
     /// detail serve for this cell. Always present.
     type_cell_type: String,
@@ -421,14 +422,24 @@ fn classify(
         .context("typed cell missing type args")?;
     result.class = Class::Script;
     if UdtParser::is_udt_code_hash_bytes(code, hash_type).is_some() {
+        // A cell under a token's type script is a token cell of the address,
+        // whatever it holds. Its amount is read from its payload by the one
+        // rule (`UdtParser::recorded_amount`): the amount recorded when it
+        // was created; none for a cell whose data is too short to hold one
+        // (an owner-mode cell, for one: the chain admits it), which is still
+        // a live cell of the address, with its capacity; an error for an
+        // amount the indexer lost, which `owner_cell` places (the address and
+        // the cell).
+        let amount = UdtParser::recorded_amount(info.udt_amount, info.data_size)
+            .map_err(|lost| anyhow!("token cell: {lost}: data_size={}", info.data_size))?;
+        // The indexer writes a token row from amount-bearing cells only: a
+        // cell with an amount must find one, while a cell that holds none may
+        // be of a type no amount ever moved in (the cell display's own rule,
+        // `transaction_cells::display`).
         ensure!(
-            crate::token_identity::token_exists(store, type_hash)?,
+            amount.is_none() || crate::token_identity::token_exists(store, type_hash)?,
             "missing indexed token metadata 0x{}",
             hex::encode(type_hash)
-        );
-        ensure!(
-            info.udt_amount.is_some(),
-            "token cell missing indexed amount"
         );
         result.class = Class::Token;
         return Ok(result);
