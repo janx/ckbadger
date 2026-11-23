@@ -105,8 +105,8 @@ memtable under a write lock. See POSTMORTEM `IDX-007`.
   still holds (`cursor_after_fetch_cycle`, `crates/indexer/src/sync/diagnostics.rs`)
 
 ```rust
-type FetchedBatch = (u64, u64, Vec<BlockResponseWithCycles>);
-//                  start  end   raw blocks with cycles data
+type FetchedBatch = (u64, u64, u64, u64, Arc<Vec<BlockResponseWithCycles>>);
+//                  epoch start end  chain_tip  raw blocks with cycles data
 ```
 
 ### Stage 2: Parser (CPU + DB Prefetch)

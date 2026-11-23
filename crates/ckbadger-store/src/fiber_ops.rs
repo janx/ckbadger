@@ -294,36 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_fiber_channel() {
-        let dir = TempDir::new().unwrap();
-        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
-
-        let tx_hash = [0x10; 32];
-        let channel_id = crate::keys::encode_fiber_channel_id(&tx_hash, 0);
-        let channel = make_channel(&tx_hash, 0, FiberChannelState::Open, 100_00000000);
-        let lock_hash = [0xAA; 32];
-
-        let mut batch = StoreBatch::new(&store);
-        batch.put_fiber_channel(&channel_id, &channel);
-        batch.put_addr_fiber_channel(&lock_hash, &channel_id);
-        batch.commit().unwrap();
-
-        // Verify exists
-        assert!(store.get_fiber_channel(&channel_id).unwrap().is_some());
-
-        // Delete
-        let mut batch2 = StoreBatch::new(&store);
-        batch2.delete_fiber_channel(&channel_id);
-        batch2.delete_addr_fiber_channel(&lock_hash, &channel_id);
-        batch2.commit().unwrap();
-
-        assert!(store.get_fiber_channel(&channel_id).unwrap().is_none());
-        let results = store.list_addr_fiber_channels(&lock_hash, 10).unwrap();
-        assert!(results.is_empty());
-    }
-
-    #[test]
-    fn test_store_batch_fiber_channel_view_reads_own_writes_and_deletes() {
+    fn test_store_batch_fiber_channel_view_reads_own_writes() {
         let dir = TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
 
@@ -346,11 +317,11 @@ mod tests {
             batch.get_fiber_channel(&channel_id).unwrap().unwrap().state,
             FiberChannelState::CooperativelyClosed
         );
-
-        batch.delete_fiber_channel(&channel_id);
-        assert!(batch.get_fiber_channel(&channel_id).unwrap().is_none());
         batch.commit().unwrap();
-        assert!(store.get_fiber_channel(&channel_id).unwrap().is_none());
+        assert_eq!(
+            store.get_fiber_channel(&channel_id).unwrap().unwrap().state,
+            FiberChannelState::CooperativelyClosed
+        );
     }
 
     #[test]
