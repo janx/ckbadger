@@ -40,16 +40,23 @@ pub(crate) struct TokenOwner {
     max_supply_observations: FxHashMap<Vec<u8>, crate::sync::token_helpers::MaxSupplyClaims>,
     /// The current transaction's Unique Cell candidates
     /// (`token_helpers::unique_cell_candidate`), in output order: type args,
-    /// type code hash, hash type, info. An extension binds only within the
-    /// creating transaction, as live binds it, and only the Unique Cell by
-    /// its pair (`token_helpers::bound_unique_cell`). Cleared and reused per
-    /// transaction.
+    /// type code hash, hash type, output index, info. An extension binds
+    /// only within the creating transaction, as live binds it, and only the
+    /// Unique Cell by its pair (`token_helpers::bound_unique_cell`). Cleared
+    /// and reused per transaction.
     tx_unique_infos: Vec<(
         InternId,
         InternId,
         i16,
+        u32,
         crate::sync::token_helpers::UniqueTokenInfo,
     )>,
+    /// The output indexes of the current transaction's Unique Cells that an
+    /// extension of the transaction names: each is its token's and names no
+    /// other, so the co-occurrence inference does not read it
+    /// (`token_helpers::issuance_cooccurrence`). Cleared with
+    /// `tx_unique_infos`: only a transaction with a candidate can fill it.
+    tx_named_unique_outputs: Vec<u32>,
     /// A token's one binding (keyed by token type hash) with the block of
     /// the transaction that made it: the last extension binding, else the
     /// first co-occurrence (`token_helpers`' rule, which the live path
@@ -208,8 +215,13 @@ impl TokenOwner {
         else {
             return;
         };
-        self.tx_unique_infos
-            .push((type_args_id, type_code_hash_id, type_hash_type, info));
+        self.tx_unique_infos.push((
+            type_args_id,
+            type_code_hash_id,
+            type_hash_type,
+            cell.outpoint.index,
+            info,
+        ));
     }
 
     /// The extension binding, by the live rule
@@ -239,15 +251,20 @@ impl TokenOwner {
             }
             // The extension rule (`token_helpers::bound_unique_cell`, live's
             // too): the last Unique Cell by its pair with these args.
-            let Some(info) = crate::sync::token_helpers::bound_unique_cell(
+            let Some((named_output, info)) = crate::sync::token_helpers::bound_unique_cell(
                 self.tx_unique_infos.iter(),
                 args.as_slice(),
                 |(args_id, ..)| ctx.resolve_identity(*args_id),
-                |(_, code_hash_id, hash_type, _)| (ctx.resolve_identity(*code_hash_id), *hash_type),
+                |(_, code_hash_id, hash_type, ..)| {
+                    (ctx.resolve_identity(*code_hash_id), *hash_type)
+                },
             )
-            .map(|(.., info)| info.clone()) else {
+            .map(|(.., output_index, info)| (*output_index, info.clone())) else {
                 continue;
             };
+            // The named cell is this token's: the co-occurrence inference
+            // of this transaction does not read it.
+            self.tx_named_unique_outputs.push(named_output);
             if let Some(total_supply) = info.total_supply {
                 let token_type_hash = token_type_hash.to_vec();
                 self.record_max_supply_claim(
@@ -291,73 +308,48 @@ impl TokenOwner {
         tx: &ResolvedTxFacts<'_>,
         ctx: &ReducerContext<'_>,
     ) -> Result<()> {
-        // Exactly one distinct parsed info among Unique-Cell-typed outputs.
-        let mut unique_info: Option<crate::sync::token_helpers::UniqueTokenInfo> = None;
-        for cell in tx.cells.iter() {
-            let (Some(type_code_hash_id), Some(type_hash_type)) =
-                (cell.type_code_hash_id, cell.type_hash_type)
-            else {
-                continue;
-            };
-            if !crate::sync::token_helpers::is_unique_cell(
-                ctx.resolve_identity(type_code_hash_id),
-                type_hash_type,
-            ) {
-                continue;
-            }
-            let Some(info) = crate::sync::token_helpers::parse_unique_cell_token_info(&cell.data)
-            else {
-                continue;
-            };
-            match &unique_info {
-                None => unique_info = Some(info),
-                Some(existing) if *existing == info => {}
-                Some(_) => return Ok(()), // ambiguous: multiple distinct infos
-            }
-        }
-        let Some(unique_info) = unique_info else {
-            return Ok(());
-        };
-
-        // Types carried by the resolved inputs veto a "mint" of the same type.
-        let input_types: std::collections::HashSet<&[u8]> = tx
-            .resolved_inputs
-            .iter()
-            .filter_map(|input| input.type_script_hash_id.map(|id| ctx.resolve_identity(id)))
-            .collect();
-
-        // Exactly one minted xUDT type among amount-carrying outputs.
-        let mut minted: Option<&[u8]> = None;
-        for cell in tx.cells.iter() {
-            if !cell
-                .semantic_tag
-                .udt_standard()
-                .is_some_and(|standard| standard.is_xudt())
-            {
-                continue;
-            }
-            // Which outputs carry an amount. `apply_tx` has read every
-            // output of this transaction by the one rule before this runs
-            // (`TokenCellView::from_output`), so an output without an amount
-            // here is a cell that holds none: a lost amount has stopped the
-            // transaction already.
-            if cell.udt_amount.is_none() {
-                continue;
-            }
-            let Some(type_hash_id) = cell.type_script_hash_id else {
-                continue;
-            };
-            let token_type_hash = ctx.resolve_identity(type_hash_id);
-            if input_types.contains(token_type_hash) {
-                continue; // moved within the tx: a transfer, not a mint
-            }
-            match minted {
-                None => minted = Some(token_type_hash),
-                Some(existing) if existing == token_type_hash => {}
-                Some(_) => return Ok(()), // more than one minted type: ambiguous
-            }
-        }
-        let Some(minted) = minted else {
+        // The decision is `token_helpers::issuance_cooccurrence`, the one
+        // function of both paths; this reads the bulk facts for it.
+        let named = &self.tx_named_unique_outputs;
+        let Some((minted, unique_info)) = crate::sync::token_helpers::issuance_cooccurrence(
+            tx.cells.iter(),
+            |cell: &CellFacts| {
+                let (type_code_hash_id, type_hash_type) =
+                    cell.type_code_hash_id.zip(cell.type_hash_type)?;
+                (crate::sync::token_helpers::is_unique_cell(
+                    ctx.resolve_identity(type_code_hash_id),
+                    type_hash_type,
+                ) && !named.contains(&cell.outpoint.index))
+                .then_some(cell.data.as_slice())
+            },
+            |cell: &CellFacts| {
+                if !cell
+                    .semantic_tag
+                    .udt_standard()
+                    .is_some_and(|standard| standard.is_xudt())
+                {
+                    return None;
+                }
+                // Which outputs carry an amount. `apply_tx` has read every
+                // output of this transaction by the one rule before this
+                // runs (`TokenCellView::from_output`), so an output without
+                // an amount here is a cell that holds none: a lost amount
+                // has stopped the transaction already.
+                cell.udt_amount?;
+                cell.type_script_hash_id
+                    .map(|type_hash_id| ctx.resolve_identity(type_hash_id))
+            },
+            // Types carried by the resolved inputs veto a "mint" of the
+            // same type.
+            || {
+                tx.resolved_inputs
+                    .iter()
+                    .filter_map(|input| {
+                        input.type_script_hash_id.map(|id| ctx.resolve_identity(id))
+                    })
+                    .collect()
+            },
+        ) else {
             return Ok(());
         };
 
@@ -489,6 +481,7 @@ impl BulkReducer for TokenOwner {
         // that name one of them (none without a Unique Cell output).
         if !self.tx_unique_infos.is_empty() {
             self.tx_unique_infos.clear();
+            self.tx_named_unique_outputs.clear();
         }
         for cell in tx.cells.iter() {
             self.observe_unique_cell_from_output(cell, ctx);

@@ -18014,6 +18014,141 @@ mod tests {
             );
         }
 
+        /// The chain of test 4: 101 issues the extension token A to lock A.
+        /// 102 moves A to lock B (A is among the inputs: it is not minted),
+        /// creates the Unique Cell A's extension names ("Named A", "AAA"),
+        /// creates `more` Unique Cells no extension names, and mints a plain
+        /// xUDT, B (owner byte 0xb7): exactly one xUDT type is minted.
+        fn named_cell_beside_a_mint(
+            more: Vec<(CellOutput, String)>,
+        ) -> Vec<BlockResponseWithCycles> {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let spent = (2 + more.len() as u64) * CELL_CAPACITY + EXT_CELL_CAPACITY;
+            let mut outputs = vec![unique_cell(
+                unique_type_script(),
+                unique_data_of(8, "Named A", "AAA"),
+            )];
+            outputs.extend(more);
+            outputs.extend([
+                ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                plain_token_cell(0xb7, lock_script_b(), TOKEN_AMOUNT),
+                change_cell(FUNDING_CAPACITY - spent),
+            ]);
+            let move_and_mint = d3_tx(
+                0xe2,
+                vec![input(0xe1, 0), input(0xe1, 1)],
+                outputs,
+                vec!["0x".to_string()],
+            );
+            vec![
+                funding_block(),
+                d3_block(101, issue),
+                d3_block(102, move_and_mint),
+            ]
+        }
+
+        /// Sentence 4, test 4: a Unique Cell an extension names is that
+        /// token's. Token A's extension names the Unique Cell; in the
+        /// transaction that creates it A moves (it is among the inputs) and
+        /// exactly one other xUDT type, B, is minted. A has the binding; B
+        /// has none: the co-occurrence inference reads only the
+        /// transaction's Unique Cell outputs that no extension of it names,
+        /// and here there is none. Both paths gave B the name of A's cell
+        /// too, as a co-occurrence: the inference did not ask whose the cell
+        /// is.
+        #[tokio::test]
+        async fn a_unique_cell_an_extension_names_gives_no_name_to_another_token_minted_beside_it()
+        {
+            let blocks = named_cell_beside_a_mint(vec![]);
+            let a = token_row_on_three_ways(
+                "token A, named by its extension",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("A has its row");
+            assert_eq!(
+                chain_fields(&a),
+                bound_whole(
+                    Some("Named A"),
+                    Some("AAA"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "A is bound by its extension"
+            );
+            let b = token_row_on_three_ways(
+                "token B, minted beside A's Unique Cell",
+                &blocks,
+                &token_type_hash(0xb7),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(b.first_seen_block, 102);
+            assert_eq!(
+                chain_fields(&b),
+                unbound(),
+                "the Unique Cell is A's: it names no other token"
+            );
+        }
+
+        /// Sentence 4, its other half: the inference's other conditions are
+        /// unchanged, over the Unique Cells no extension names. The chain of
+        /// test 4 with one more Unique Cell in the minting transaction, which
+        /// no extension names ("Cooc B", "BBB"): A has its extension binding,
+        /// and B, the one minted xUDT type, is bound to the unnamed cell by
+        /// co-occurrence. Both paths read A's cell with it, saw two Unique
+        /// Cells with different infos, and bound B to nothing.
+        #[tokio::test]
+        async fn an_unnamed_unique_cell_beside_a_named_one_still_names_the_one_minted_token() {
+            let blocks = named_cell_beside_a_mint(vec![unique_cell(
+                other_unique_type_script(0x9b),
+                unique_data_of(6, "Cooc B", "BBB"),
+            )]);
+            let a = token_row_on_three_ways(
+                "token A, named by its extension",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("A has its row");
+            assert_eq!(
+                chain_fields(&a),
+                bound_whole(
+                    Some("Named A"),
+                    Some("AAA"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "A is bound by its extension"
+            );
+            let b = token_row_on_three_ways(
+                "token B, minted beside A's Unique Cell and an unnamed one",
+                &blocks,
+                &token_type_hash(0xb7),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(
+                chain_fields(&b),
+                bound_whole(
+                    Some("Cooc B"),
+                    Some("BBB"),
+                    6,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "the unnamed Unique Cell names the one minted token"
+            );
+        }
+
         // ── D-3: live ↔ bulk parity on the token row (byte-identical) ─────
 
         /// The token row each path stores, compared byte for byte.

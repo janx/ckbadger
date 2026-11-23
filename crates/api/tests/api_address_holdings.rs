@@ -2632,6 +2632,13 @@ async fn the_live_path_consumes_a_zero_amount_cell_the_bulk_sync_wrote_and_its_t
 /// another token. `/tokens/{T}` then states what the chain says of T: the
 /// live writer handed a stored row its on-chain metadata only for a transfer
 /// of that token (or in a batch without any transfer), so T stayed unnamed.
+///
+/// Lane "token metadata one rule", sentence 4 (its test 4, through the API):
+/// the Unique Cell is T's, named by T's extension, so it names no other
+/// token. The other token, B, is the one xUDT type that transaction mints
+/// (T is among its inputs); `/tokens/{B}` states no name, symbol or
+/// decimals and no metadata. Both paths bound T's cell to B too, as a
+/// co-occurrence, and the API served B as "RGB++ Protocol".
 #[tokio::test]
 async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served_with_its_name() {
     use short_data_token_chain::{
@@ -2667,6 +2674,26 @@ async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served
             &serde_json::json!(8)
         ),
         "the token's name, symbol and decimals are its Unique Cell's: {page}"
+    );
+
+    let other = Token::Minted.type_hash();
+    let (status, page) = get(&chain.app, &format!("/api/v1/tokens/{other}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["totalSupply"], "1000", "{page}");
+    assert_eq!(
+        (
+            &page["name"],
+            &page["symbol"],
+            &page["decimals"],
+            &page["metadata"]
+        ),
+        (
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null
+        ),
+        "T's Unique Cell names T and no other token: {page}"
     );
 }
 
