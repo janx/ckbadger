@@ -1092,52 +1092,21 @@ pub(crate) fn precompute_live_batch(
     })
 }
 
+/// What the fetcher sends the parser: the pipeline epoch its cycle loaded,
+/// the batch's start and end block, the node's tip at the fetch, the blocks.
+pub(crate) type FetchedBatch = (u64, u64, u64, u64, Arc<Vec<BlockResponseWithCycles>>);
+
 impl Indexer {
-    pub(crate) async fn run_pipeline(&self) -> Result<()> {
-        use tokio::sync::mpsc;
-
-        type FetchedBatch = (u64, u64, u64, u64, Arc<Vec<BlockResponseWithCycles>>);
-
-        struct ParsedBatch {
-            batch_epoch: u64,
-            start_block: u64,
-            end_block: u64,
-            chain_tip: u64,
-            batch_tx_count: u64,
-            blocks: Arc<Vec<BlockResponseWithCycles>>,
-            parsed_blocks: Vec<crate::parser::block::ParsedBlock>,
-            all_tx_data: Vec<TxData>,
-            input_cell_info: HashMap<(Vec<u8>, i16), PositionedCellInfo>,
-            batch_cell_infos: HashMap<(Vec<u8>, i16), PositionedCellInfo>,
-            input_script_hashes: InputScriptHashes,
-            address_balance_changes: AddressBalanceChanges,
-            script_reference_usage_changes: ScriptReferenceUsageChanges,
-            script_daily_changes: EntityDailyChanges<UndatedScriptKey>,
-            token_daily_changes: TokenDailyChanges<UndatedEntityKey>,
-            spore_type_index_changes: BlockIndexChanges<SporeTypeIndex>,
-            spore_daily_changes: EntityDailyChanges<UndatedEntityKey>,
-            cluster_daily_changes: EntityDailyChanges<UndatedEntityKey>,
-            object_type_index_changes: BlockIndexChanges<MnftTypeIndex>,
-            object_daily_changes: EntityDailyChanges<UndatedEntityKey>,
-            parser_perf_sample: ParserBatchPerfSample,
-        }
-
-        let (fetch_tx, mut fetch_rx) = mpsc::channel::<FetchedBatch>(PIPELINE_CHANNEL_CAPACITY);
-        let (parse_tx, mut parse_rx) = mpsc::channel::<ParsedBatch>(PIPELINE_CHANNEL_CAPACITY);
-        let parse_tx_pending_txs = Arc::new(AtomicU64::new(0));
-        let parser_exit_reason = Arc::new(std::sync::Mutex::new(None::<String>));
-        let fetcher_exit_reason = Arc::new(std::sync::Mutex::new(None::<String>));
-        // Initialize committed_tip one below sync_tip so that cells at the
-        // tip block are retained in parser caches until the writer commits them.
-        let committed_tip_for_cache = Arc::new(AtomicI64::new(
-            parser_cache_committed_tip_from_sync_tip(self.repo.get_sync_tip().await?.0),
-        ));
-        self.pipeline_perf
-            .set_queue_capacities(PIPELINE_CHANNEL_CAPACITY, PIPELINE_CHANNEL_CAPACITY);
-        // A reorg-check request is made by one batch of one run; none may
-        // carry over into this run.
-        self.reorg_check_request.clear();
-
+    /// Start the pipeline's fetcher task: it reads blocks from the node's
+    /// RocksDB and sends them to `fetch_tx` in batches tagged with the
+    /// pipeline epoch, and records why it stopped, if it stops on its own, in
+    /// `exit_reason`. Where each batch starts is decided by `plan_fetch_start`
+    /// and `cursor_after_fetch_cycle` alone.
+    pub(crate) fn spawn_fetcher(
+        &self,
+        fetch_tx: tokio::sync::mpsc::Sender<FetchedBatch>,
+        exit_reason: Arc<std::sync::Mutex<Option<String>>>,
+    ) -> tokio::task::JoinHandle<()> {
         let config = self.config.clone();
         let progress = Arc::clone(&self.progress);
         let repo = self.repo.clone();
@@ -1150,12 +1119,9 @@ impl Indexer {
             .expect("ckb_store must exist before pipeline starts");
         let pipeline_perf_for_fetcher = Arc::clone(&self.pipeline_perf);
         let adaptive_batch_controller_for_fetcher = Arc::clone(&self.adaptive_batch_controller);
-        let parse_tx_pending_txs_for_parser = Arc::clone(&parse_tx_pending_txs);
-        let parse_tx_pending_txs_for_writer = Arc::clone(&parse_tx_pending_txs);
-        let fetcher_exit_reason_for_fetcher = Arc::clone(&fetcher_exit_reason);
+        let fetcher_exit_reason_for_fetcher = exit_reason;
 
-        // === Fetcher task ===
-        let fetcher = tokio::spawn(async move {
+        tokio::spawn(async move {
             // The block after the last batch sent, with the epoch that batch
             // carried; `plan_fetch_start` decides from it where a cycle starts.
             let mut cursor: Option<FetchCursor> = None;
@@ -1352,7 +1318,57 @@ impl Indexer {
                     FetchCycleOutcome::Sent { end_block },
                 );
             }
-        });
+        })
+    }
+
+    pub(crate) async fn run_pipeline(&self) -> Result<()> {
+        use tokio::sync::mpsc;
+
+        struct ParsedBatch {
+            batch_epoch: u64,
+            start_block: u64,
+            end_block: u64,
+            chain_tip: u64,
+            batch_tx_count: u64,
+            blocks: Arc<Vec<BlockResponseWithCycles>>,
+            parsed_blocks: Vec<crate::parser::block::ParsedBlock>,
+            all_tx_data: Vec<TxData>,
+            input_cell_info: HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+            batch_cell_infos: HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+            input_script_hashes: InputScriptHashes,
+            address_balance_changes: AddressBalanceChanges,
+            script_reference_usage_changes: ScriptReferenceUsageChanges,
+            script_daily_changes: EntityDailyChanges<UndatedScriptKey>,
+            token_daily_changes: TokenDailyChanges<UndatedEntityKey>,
+            spore_type_index_changes: BlockIndexChanges<SporeTypeIndex>,
+            spore_daily_changes: EntityDailyChanges<UndatedEntityKey>,
+            cluster_daily_changes: EntityDailyChanges<UndatedEntityKey>,
+            object_type_index_changes: BlockIndexChanges<MnftTypeIndex>,
+            object_daily_changes: EntityDailyChanges<UndatedEntityKey>,
+            parser_perf_sample: ParserBatchPerfSample,
+        }
+
+        let (fetch_tx, mut fetch_rx) = mpsc::channel::<FetchedBatch>(PIPELINE_CHANNEL_CAPACITY);
+        let (parse_tx, mut parse_rx) = mpsc::channel::<ParsedBatch>(PIPELINE_CHANNEL_CAPACITY);
+        let parse_tx_pending_txs = Arc::new(AtomicU64::new(0));
+        let parser_exit_reason = Arc::new(std::sync::Mutex::new(None::<String>));
+        let fetcher_exit_reason = Arc::new(std::sync::Mutex::new(None::<String>));
+        // Initialize committed_tip one below sync_tip so that cells at the
+        // tip block are retained in parser caches until the writer commits them.
+        let committed_tip_for_cache = Arc::new(AtomicI64::new(
+            parser_cache_committed_tip_from_sync_tip(self.repo.get_sync_tip().await?.0),
+        ));
+        self.pipeline_perf
+            .set_queue_capacities(PIPELINE_CHANNEL_CAPACITY, PIPELINE_CHANNEL_CAPACITY);
+        // A reorg-check request is made by one batch of one run; none may
+        // carry over into this run.
+        self.reorg_check_request.clear();
+
+        let parse_tx_pending_txs_for_parser = Arc::clone(&parse_tx_pending_txs);
+        let parse_tx_pending_txs_for_writer = Arc::clone(&parse_tx_pending_txs);
+
+        // === Fetcher task ===
+        let fetcher = self.spawn_fetcher(fetch_tx, Arc::clone(&fetcher_exit_reason));
 
         // === Parser task ===
         let writer_for_parser = self.writer.clone();
