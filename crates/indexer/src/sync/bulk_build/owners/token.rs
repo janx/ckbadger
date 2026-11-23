@@ -2655,6 +2655,91 @@ mod tests {
         assert!(!owner.token_onchain_info.contains_key(&vec![0x95; 32]));
     }
 
+    /// Lane "token metadata one rule", sentence 4, where the bulk sync
+    /// decides it (round 2, T1): the owner's co-occurrence closure reads a
+    /// Unique Cell output only when no extension of the transaction names
+    /// it (`tx_named_unique_outputs`, filled by the extension pass of the
+    /// same transaction). One transaction: output 0 the Unique Cell (the
+    /// RGB++ info), output 1 a cell of token A, too short for an amount
+    /// (so A is not minted), whose extension facts name `named` (the Unique
+    /// Cell's args, or other args), output 2 the one minted xUDT type, B.
+    #[test]
+    fn token_owner_cooccurrence_reads_only_the_unique_cells_no_extension_names() {
+        let interner = IdentityInterner::default();
+        let lock_hash = interner.intern_bytes(vec![0xaa; 32]);
+        let lock_code_hash = interner.intern_bytes(vec![0x22; 32]);
+        let lock_args = interner.intern_bytes(vec![0x33; 20]);
+        let unique_code_hash =
+            interner.intern_bytes(hex::decode(&UNIQUE_CELL_CODE_HASH_MAINNET_HEX[2..]).unwrap());
+        let unique_args = interner.intern_bytes(vec![0x98; 20]);
+        let unique_type_hash = interner.intern_bytes(vec![0x50; 32]);
+        let xudt_code_hash = interner
+            .intern_bytes(hex::decode(&crate::parser::udt::XUDT_CODE_HASH_DATA1[2..]).unwrap());
+        let xudt_args = interner.intern_bytes(vec![0x08; 32]);
+        let xudt_type_hash = interner.intern_bytes(vec![0x91; 32]);
+        let a_args = interner.intern_bytes(vec![0x09; 60]);
+        let a_type_hash = interner.intern_bytes(vec![0x92; 32]);
+        let ids = CooccurrenceInterns {
+            frozen: interner.snapshot_for_reads(),
+            lock_hash,
+            lock_code_hash,
+            lock_args,
+            unique_code_hash,
+            unique_args,
+            unique_type_hash,
+            xudt_code_hash,
+            xudt_args,
+            xudt_type_hash,
+        };
+        let ctx = ReducerContext::new(&ids.frozen);
+        let (token_a, token_b) = (vec![0x92u8; 32], vec![0x91u8; 32]);
+
+        let apply = |named: Vec<u8>| {
+            let token_a_cell = CellFacts {
+                type_script_hash_id: Some(a_type_hash),
+                type_args_id: Some(a_args),
+                data_size: 8,
+                udt_amount: None,
+                protocol_facts: Some(CellProtocolFacts::XudtExtensions(vec![named])),
+                ..xudt_output_cell_facts(&ids, OutPointKey::new([0xd7; 32], 1))
+            };
+            let tx = ResolvedTxFacts {
+                tx_hash: [0xd7; 32],
+                block_number: 12_654_046,
+                block_hash: [0x03; 32],
+                timestamp_ms: 1_700_000_000_000,
+                chain_time_ms: 1_700_000_000_000,
+                block_dao_ar: 1,
+                tx_index: 1,
+                dotbit_action: None,
+                resolved_inputs: Vec::new(),
+                cells: vec![
+                    unique_info_cell_facts(&ids, OutPointKey::new([0xd7; 32], 0)),
+                    token_a_cell,
+                    xudt_output_cell_facts(&ids, OutPointKey::new([0xd7; 32], 2)),
+                ]
+                .into(),
+            };
+            let mut owner = TokenOwner::default();
+            owner.apply_tx(&tx, &ctx).expect("apply the transaction");
+            let binding = |token: &Vec<u8>| {
+                owner
+                    .token_onchain_info
+                    .get(token)
+                    .map(|(_, bound)| bound.binding)
+            };
+            (binding(&token_a), binding(&token_b))
+        };
+        use crate::sync::token_helpers::OnchainInfoBinding::{IssuanceCooccurrence, XudtExtension};
+
+        // A's extension names the Unique Cell: it is A's, by the extension,
+        // and B, minted beside it, is bound to nothing.
+        assert_eq!(apply(vec![0x98; 20]), (Some(XudtExtension), None));
+        // A's extension names other args: the Unique Cell is unnamed, and
+        // the one minted type takes it by co-occurrence.
+        assert_eq!(apply(vec![0x97; 20]), (None, Some(IssuanceCooccurrence)));
+    }
+
     /// The extension binding the two tests below put into the owner by
     /// hand, made in `block`.
     fn hand_made_extension_binding(

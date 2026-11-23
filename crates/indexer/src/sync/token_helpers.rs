@@ -2181,8 +2181,19 @@ mod tests {
     /// its outputs. An output is a Unique Cell with a data (named by an
     /// extension of the transaction or not), an xUDT cell with an amount of
     /// a token, or anything else.
+    ///
+    /// What this holds is the decision GIVEN which Unique Cells are
+    /// unnamed: the closure that says so is this test's own, so it does not
+    /// hold that a path leaves the named ones out. Each path's own closure
+    /// is held where it is made: the live adapter's by
+    /// `test_the_live_co_occurrence_reads_only_the_unique_cells_no_extension_names`
+    /// below, the bulk owner's by
+    /// `token_owner_cooccurrence_reads_only_the_unique_cells_no_extension_names`
+    /// (`bulk_build/owners/token.rs`). (Round 2, T1: it was named
+    /// `test_issuance_cooccurrence_reads_only_the_unique_cells_no_extension_names`,
+    /// which says what it does not hold.)
     #[test]
-    fn test_issuance_cooccurrence_reads_only_the_unique_cells_no_extension_names() {
+    fn test_issuance_cooccurrence_decides_over_the_unnamed_unique_cells_it_is_handed() {
         #[derive(Clone, Copy)]
         enum Output {
             Unique { named: bool, data: &'static [u8] },
@@ -2263,6 +2274,52 @@ mod tests {
             bound(TOKEN_1, "A")
         );
         assert_eq!(decide(&[unnamed(INFO_A), Other], &[]), None);
+    }
+
+    /// Lane "token metadata one rule", sentence 4, where the live path
+    /// decides it (round 2, T1): `collect_issuance_cooccurrence_binding`
+    /// reads a Unique Cell output only when no extension of the transaction
+    /// names it, by the output indexes its caller hands in
+    /// (`named_unique_outputs`). Output 0 is a Unique Cell ("Token"), output
+    /// 1 another ("B"), output 2 the one minted xUDT type.
+    #[test]
+    fn test_the_live_co_occurrence_reads_only_the_unique_cells_no_extension_names() {
+        let token = [0x9D; 32];
+        let mut other_unique = dummy_unique_token_info_cell(vec![0xAC; UNIQUE_TYPE_ARGS_LEN], 0);
+        // decimals 6, name "B", symbol "BB"
+        other_unique.data = vec![6, 1, b'B', 2, b'B', b'B'];
+        other_unique.data_size = 6;
+        let tx = |with_other: bool| {
+            let mut cells = vec![dummy_unique_token_info_cell(
+                vec![0xAB; UNIQUE_TYPE_ARGS_LEN],
+                42_000,
+            )];
+            if with_other {
+                cells.push(other_unique.clone());
+            }
+            cells.push(dummy_xudt_cell(token, vec![0x02; 32]));
+            dummy_tx_data([0xD7; 32], false, vec![], cells, vec![])
+        };
+        let none: OutpointTypeHashes<'_> = HashMap::new();
+        let bound = |tx: &TxData, named: &[usize]| {
+            collect_issuance_cooccurrence_binding(tx, named, &none, &none)
+                .map(|(token, info)| (token, info.name))
+        };
+        let to = |name: &str| Some((token.to_vec(), name.to_string()));
+
+        // no extension names the Unique Cell: the minted token is bound to it
+        assert_eq!(bound(&tx(false), &[]), to("Token"));
+        // an extension names it: it is that token's, and nothing is read
+        assert_eq!(bound(&tx(false), &[0]), None);
+        // the index is the OUTPUT's: naming another output leaves it read
+        assert_eq!(bound(&tx(false), &[1]), to("Token"));
+        // two unnamed ones with two infos: ambiguous
+        assert_eq!(bound(&tx(true), &[]), None);
+        // one of the two named: the other alone is read
+        assert_eq!(bound(&tx(true), &[0]), to("B"));
+        assert_eq!(bound(&tx(true), &[1]), to("Token"));
+        // both named: nothing
+        assert_eq!(bound(&tx(true), &[0, 1]), None);
     }
 
     /// Lane "token metadata one rule", sentence 4, on the live collector: a
