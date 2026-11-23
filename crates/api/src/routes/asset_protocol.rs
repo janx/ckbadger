@@ -609,6 +609,9 @@ fn dotbit_algorithm_width(algorithm: u8) -> Result<usize> {
         _ => anyhow::bail!("unsupported .bit lock algorithm {algorithm}"),
     }
 }
+/// The owner and manager a `.bit` AccountCell's das-lock args name
+/// (algorithm byte + key, twice). The args are chain bytes the indexer does
+/// not check, so a failure is a value its callers state (R3, lane J).
 fn dotbit_lock(args: &[u8]) -> Result<(Value, Value)> {
     let algorithm = *args
         .first()
@@ -637,9 +640,10 @@ fn dotbit_lock(args: &[u8]) -> Result<(Value, Value)> {
 /// transaction created (ID-C1), from the two versions alone:
 /// - `ownerChanged`: the owner each standard defines — the `.bit` das-lock
 ///   owner part (algorithm + owner args; a manager change is not an owner
-///   change), the cell's lock for Spore / m-NFT / did:ckb / `.bit Cell`, and
-///   `null` for `.cell`, whose owner is a prefix inside the name's data (its
-///   moves are its `protocolActions`).
+///   change; `null` when either version's lock args name no owner
+///   [`dotbit_lock`] reads), the cell's lock for Spore / m-NFT / did:ckb /
+///   `.bit Cell`, and `null` for `.cell`, whose owner is a prefix inside the
+///   name's data (its moves are its `protocolActions`).
 /// - `dataChanged`: the cell data hash differs.
 /// - `handleChanged` (did:ckb only): the documents' `alsoKnownAs` differ —
 ///   `false` without a node read when the data is unchanged, else both
@@ -657,21 +661,25 @@ pub(crate) fn version_diff(
     let data_changed = old.data_hash != new.data_hash;
     let owner_changed = match standard {
         S::DotBit => {
-            let owner = |version: &super::asset_history::CellVersion| -> Result<Value> {
+            // `None`: the lock args name no das-lock owner [`dotbit_lock`]
+            // reads (chain bytes), so whether the owner changed is not said.
+            let owner = |version: &super::asset_history::CellVersion| -> Result<Option<Value>> {
                 let args = hex::decode(
                     version
                         .lock
                         .args
                         .strip_prefix("0x")
                         .ok_or_else(|| anyhow::anyhow!(".bit lock args lack 0x"))?,
-                )?;
-                Ok(dotbit_lock(&args)
-                    .with_context(|| {
-                        format!(".bit cell {}:{}", version.tx_hash, version.output_index)
-                    })?
-                    .0)
+                )
+                .with_context(|| {
+                    format!(".bit cell {}:{}", version.tx_hash, version.output_index)
+                })?;
+                Ok(dotbit_lock(&args).ok().map(|(owner, _)| owner))
             };
-            Value::Bool(owner(old)? != owner(new)?)
+            match (owner(old)?, owner(new)?) {
+                (Some(before), Some(after)) => Value::Bool(before != after),
+                _ => Value::Null,
+            }
         }
         S::DotCell => Value::Null,
         _ => Value::Bool(old.owner_lock_hash != new.owner_lock_hash),
@@ -707,15 +715,49 @@ pub(crate) fn version_diff(
     Ok(diff)
 }
 
+/// Why a `.bit` AccountCell version's account data cannot be read from its
+/// transaction's witnesses (R3, lane J) — the witnesses' bytes cause it, so it
+/// is stated on that version, never an error.
+#[derive(Debug)]
+struct DotbitWitnessUnreadable(String);
+
+/// A transaction's witnesses as bytes. The hex is the API's own rendering of
+/// the node's transaction, so a failure here is internal, not the chain's.
+fn witness_bytes(tx: &ckbadger_indexer::rpc::TransactionView) -> Result<Vec<Vec<u8>>> {
+    tx.witnesses
+        .iter()
+        .map(|witness| {
+            hex::decode(witness.strip_prefix("0x").unwrap_or(witness))
+                .with_context(|| format!("witness hex of tx {}", tx.hash))
+        })
+        .collect()
+}
+
+/// The AccountCellData the `.bit` AccountCell at output `index` (cell data
+/// `data`, account `id`) commits to, read from its transaction's
+/// `witnesses`. Every failure here is the witnesses' bytes — no `das`
+/// AccountCellData witness names the output, the one that does is not the
+/// hash the cell commits to, names another account or does not decode, or a
+/// DAS AccountCellData witness of the transaction is malformed — so each is a
+/// [`DotbitWitnessUnreadable`] carrying the decoder's reason.
 fn dotbit_account_witness(
-    tx: &ckbadger_indexer::rpc::TransactionView,
+    witnesses: &[Vec<u8>],
+    index: usize,
+    id: &[u8],
+    data: &[u8],
+) -> std::result::Result<Value, DotbitWitnessUnreadable> {
+    read_dotbit_account_witness(witnesses, index, id, data)
+        .map_err(|e| DotbitWitnessUnreadable(format!("{e:#}")))
+}
+
+fn read_dotbit_account_witness(
+    witnesses: &[Vec<u8>],
     index: usize,
     id: &[u8],
     data: &[u8],
 ) -> Result<Value> {
     let mut found = None;
-    for witness in &tx.witnesses {
-        let bytes = hex::decode(witness.strip_prefix("0x").unwrap_or(witness))?;
+    for bytes in witnesses {
         if bytes.get(..7) != Some(&[b'd', b'a', b's', 1, 0, 0, 0]) {
             continue;
         }
@@ -809,7 +851,7 @@ fn dotbit_account_witness(
         );
     }
     found.ok_or_else(|| {
-        anyhow::anyhow!(".bit output {index} missing its committed AccountCellData new witness")
+        anyhow::anyhow!("the transaction carries no AccountCellData witness for output {index}")
     })
 }
 
@@ -871,11 +913,18 @@ pub(crate) fn protocol(
                 S::DotBit=>{
                     let account=ckbadger_indexer::parser::DotbitParser::parse_account_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid .bit account cell"))?;
                     anyhow::ensure!(account.account_id==id,".bit cell identity differs from indexed item");
-                    let mut value=dotbit_account_witness(&tx,index,&id,&data)?;
+                    // R3 (lane J): what the witnesses cannot give is stated on
+                    // this version (`witnessUnreadable`), and what the lock
+                    // args cannot give likewise (`lockUnreadable`); what the
+                    // cell itself says stands either way.
+                    let mut value=match dotbit_account_witness(&witness_bytes(&tx)?,index,&id,&data) {
+                        Ok(mut witness)=>{witness["witnessUnreadable"]=Value::Null;witness}
+                        Err(DotbitWitnessUnreadable(reason))=>serde_json::json!({"witnessUnreadable":reason}),
+                    };
                     let next_name=match &account.next_account_id {Some(next)=>state.store.get_identity(next)?.and_then(|e|e.name),None=>None};
                     let args=hex::decode(tx.outputs[index].lock.args.strip_prefix("0x").unwrap_or(&tx.outputs[index].lock.args))?;
-                    let (owner,manager)=dotbit_lock(&args)?;
-                    let map=value.as_object_mut().expect("decoded account object");map.insert("accountId".into(),Value::String(format!("0x{}",hex::encode(&id))));map.insert("nextAccountId".into(),serde_json::to_value(account.next_account_id.map(|n|format!("0x{}",hex::encode(n))))?);map.insert("nextAccountName".into(),serde_json::to_value(next_name)?);map.insert("expiredAt".into(),serde_json::to_value(account.expired_at.map(|n|n.to_string()))?);map.insert("owner".into(),owner);map.insert("manager".into(),manager);
+                    let (owner,manager,lock_unreadable)=match dotbit_lock(&args) {Ok((owner,manager))=>(owner,manager,Value::Null),Err(e)=>(Value::Null,Value::Null,Value::String(format!("{e:#}")))};
+                    let map=value.as_object_mut().expect("decoded account object");map.insert("accountId".into(),Value::String(format!("0x{}",hex::encode(&id))));map.insert("nextAccountId".into(),serde_json::to_value(account.next_account_id.map(|n|format!("0x{}",hex::encode(n))))?);map.insert("nextAccountName".into(),serde_json::to_value(next_name)?);map.insert("expiredAt".into(),serde_json::to_value(account.expired_at.map(|n|n.to_string()))?);map.insert("owner".into(),owner);map.insert("manager".into(),manager);map.insert("lockUnreadable".into(),lock_unreadable);
                     fields.push(field(&data,"accountDataHash",0,32)?);fields.push(field(&data,"accountId",32,52)?);if data.len()>=72 {fields.push(field(&data,"nextAccountId",52,72)?)}
                     if data.len()>=80{fields.push(field(&data,"expiredAt",72,80)?)}
                     // ID-B3: the account name the cell carries after expiredAt.
@@ -1159,18 +1208,23 @@ mod tests {
             witnesses: vec![witness(entity.clone(), entity.clone())],
         };
         let hash = ckb_hash::blake2b_256(&raw);
-        let decoded = dotbit_account_witness(&tx, 0, &id, &hash).unwrap();
+        let witnesses = witness_bytes(&tx).unwrap();
+        let decoded = dotbit_account_witness(&witnesses, 0, &id, &hash).unwrap();
         assert_eq!(decoded["account"], "alice.bit");
-        assert!(dotbit_account_witness(&tx, 1, &id, &hash).is_err());
-        assert!(dotbit_account_witness(&tx, 0, &id, &[0; 32])
+        assert!(dotbit_account_witness(&witnesses, 1, &id, &hash).is_err());
+        assert!(dotbit_account_witness(&witnesses, 0, &id, &[0; 32])
             .unwrap_err()
-            .to_string()
+            .0
             .contains("commitment"));
         tx.witnesses = vec![witness(entity, vec![])];
-        assert!(dotbit_account_witness(&tx, 0, &id, &hash)
-            .unwrap_err()
-            .to_string()
-            .contains("new witness"));
+        // R3 (lane J): the reason a version states when its transaction
+        // carries no AccountCellData witness for it.
+        assert!(
+            dotbit_account_witness(&witness_bytes(&tx).unwrap(), 0, &id, &hash)
+                .unwrap_err()
+                .0
+                .contains("no AccountCellData witness for output 0")
+        );
     }
     #[test]
     fn dotbit_binary_record_value_is_lossless() {
@@ -1207,7 +1261,13 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![format!("0x{}", hex::encode(witness))],
         };
-        let decoded = dotbit_account_witness(&tx, 0, &id, &ckb_hash::blake2b_256(&raw)).unwrap();
+        let decoded = dotbit_account_witness(
+            &witness_bytes(&tx).unwrap(),
+            0,
+            &id,
+            &ckb_hash::blake2b_256(&raw),
+        )
+        .unwrap();
         assert!(decoded["records"][0]["value"].is_null());
         assert_eq!(decoded["records"][0]["valueHex"], "0xff0080");
     }
