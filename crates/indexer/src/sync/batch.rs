@@ -12556,9 +12556,16 @@ mod tests {
 
         /// What both paths must hold of EACH of the three tokens after a
         /// chain: its transfer count, its holders (lock, balance in decimal)
-        /// and its transfer rows (amount in decimal, mint, burn).
+        /// and its transfer rows (amount in decimal, mint, burn). The daily
+        /// rows' sums and counts and the hourly rows are held to the same
+        /// facts: what the mint rows sum to, what the burn rows sum to and how
+        /// many there are of each (the daily rows), the transactions with a
+        /// transfer row (`transfer_txs`, the daily rows: a transaction that
+        /// mints to two locks is one, with two rows), and a count for every
+        /// row (the hourly rows, as `transfers_count`).
         struct WideToken {
             transfers_count: i64,
+            transfer_txs: u64,
             holders: Vec<(Script, &'static str)>,
             transfers: Vec<(&'static str, bool, bool)>,
         }
@@ -12599,6 +12606,27 @@ mod tests {
                 .map(|(amount, mint, burn)| (amount.to_string(), *mint, *burn))
                 .collect();
             expected_transfers.sort();
+            // the day's sums are the rows' own: every mint row, every burn row
+            let sum_of = |mint: bool| {
+                let mut sum = ckbadger_common::TokenBalance::zero();
+                let mut count = 0u64;
+                for (amount, is_mint, is_burn) in &expect.transfers {
+                    if (mint && *is_mint) || (!mint && *is_burn) {
+                        let amount: ckbadger_common::TokenBalance =
+                            amount.parse().expect("a decimal amount");
+                        sum = sum.checked_add(&amount).expect("fits the wide type");
+                        count += 1;
+                    }
+                }
+                (sum.to_string(), count)
+            };
+            let (expected_minted, expected_mints) = sum_of(true);
+            let (expected_burned, expected_burns) = sum_of(false);
+            let tip_ms = {
+                let timestamp = &blocks.last().expect("a chain").block.header.timestamp;
+                i64::from_str_radix(timestamp.trim_start_matches("0x"), 16)
+                    .expect("a header timestamp")
+            };
             for one_batch in [false, true] {
                 let batches = if one_batch {
                     "all blocks in one live batch"
@@ -12674,6 +12702,44 @@ mod tests {
                         "{chain} ({batches}): the transfer rows of the {standard} token (amount, \
                          mint, burn)"
                     );
+                    // the daily rows: the exact sums of the mints and of the
+                    // burns (wide: a day's sum exceeds u128 as a row's does),
+                    // their counts, the transactions with a transfer row
+                    let mut minted = ckbadger_common::TokenBalance::zero();
+                    let mut burned = ckbadger_common::TokenBalance::zero();
+                    let (mut mints, mut burns, mut transfer_txs) = (0u64, 0u64, 0u64);
+                    for (_, day) in store.list_token_daily_deltas(&type_hash).unwrap() {
+                        minted = minted.checked_add(&day.minted).unwrap();
+                        burned = burned.checked_add(&day.burned).unwrap();
+                        mints += day.mint_count;
+                        burns += day.burn_count;
+                        transfer_txs += day.transfer_tx_count;
+                    }
+                    assert_eq!(
+                        (
+                            minted.to_string(),
+                            burned.to_string(),
+                            mints,
+                            burns,
+                            transfer_txs
+                        ),
+                        (
+                            expected_minted.clone(),
+                            expected_burned.clone(),
+                            expected_mints,
+                            expected_burns,
+                            expect.transfer_txs
+                        ),
+                        "{chain} ({batches}): the daily rows of the {standard} token (minted, \
+                         burned, mints, burns, transactions with a transfer)"
+                    );
+                    // the hourly rows: one count for each transfer row, all
+                    // within the tip's last 24 hours
+                    assert_eq!(
+                        store.get_token_24h_transfers(&type_hash, tip_ms).unwrap(),
+                        expect.transfers_count,
+                        "{chain} ({batches}): the hourly rows of the {standard} token"
+                    );
                 }
                 assert_both_paths_wrote_alike(&bulk, &store);
             }
@@ -12699,6 +12765,7 @@ mod tests {
                 &blocks,
                 WideToken {
                     transfers_count: 1,
+                    transfer_txs: 1,
                     holders: vec![(holder.clone(), TWICE_MAX)],
                     transfers: vec![(TWICE_MAX, true, false)],
                 },
@@ -12747,6 +12814,7 @@ mod tests {
                 &blocks,
                 WideToken {
                     transfers_count: 2,
+                    transfer_txs: 1,
                     holders: vec![(first, ONCE_MAX), (second, ONCE_MAX)],
                     transfers: vec![(ONCE_MAX, true, false), (ONCE_MAX, true, false)],
                 },
@@ -12771,6 +12839,7 @@ mod tests {
                 &blocks,
                 WideToken {
                     transfers_count: 1,
+                    transfer_txs: 1,
                     holders: vec![(holder, THRICE_MAX)],
                     transfers: vec![(THRICE_MAX, true, false)],
                 },
@@ -12798,6 +12867,7 @@ mod tests {
                 &blocks,
                 WideToken {
                     transfers_count: 2,
+                    transfer_txs: 2,
                     holders: vec![],
                     transfers: vec![(TWICE_MAX, true, false), (TWICE_MAX, false, true)],
                 },
@@ -12821,6 +12891,7 @@ mod tests {
                 &blocks,
                 WideToken {
                     transfers_count: 2,
+                    transfer_txs: 2,
                     holders: vec![],
                     transfers: vec![(TWICE_MAX, true, false), (TWICE_MAX, false, true)],
                 },
@@ -12855,6 +12926,7 @@ mod tests {
                 &blocks,
                 WideToken {
                     transfers_count: 2,
+                    transfer_txs: 2,
                     holders: vec![(to, TWICE_MAX)],
                     transfers: vec![(TWICE_MAX, true, false), (TWICE_MAX, false, false)],
                 },

@@ -64,11 +64,13 @@ impl TokenBalance {
             .expect("a sum of fewer than 2^128 u128 cell amounts fits 256 bits");
     }
 
-    /// Narrow back to the on-chain cell width.
+    /// The value at the on-chain cell width, or `None` when the sum has grown
+    /// past a single cell's `u128`.
     ///
-    /// Returns `None` when the aggregate has grown past a single cell's `u128`
-    /// domain. Callers that must hand the value to a `u128` boundary use this to
-    /// detect the overflow explicitly instead of wrapping or saturating.
+    /// No sync, pool or API path narrows a sum: a sum stays in this type from
+    /// where it is made to where it is stored and served. What calls this
+    /// are tests, to state a value that fits a cell or to say that a sum has
+    /// left the cell's width.
     pub fn to_u128(&self) -> Option<u128> {
         let bytes = self.to_be_bytes();
         let (high, low) = bytes.split_at(Self::ENCODED_LEN - 16);

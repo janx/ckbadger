@@ -3845,9 +3845,12 @@ mod tests {
             }
         }
 
-        let other = crate::db::writer::lost_stored_udt_amount(anyhow!("udt input delta overflow"));
+        // any other error passes through as it is (the words are a stand-in:
+        // the builder's "udt input delta overflow" stood here until round 5
+        // removed that refusal)
+        let other = crate::db::writer::lost_stored_udt_amount(anyhow!("another error"));
         assert!(!crate::lifecycle::is_rebuild_required(&other), "{other:#}");
-        assert_eq!(other.to_string(), "udt input delta overflow");
+        assert_eq!(other.to_string(), "another error");
     }
 
     /// A consumed cell under a UDT pair whose data is shorter than an amount
