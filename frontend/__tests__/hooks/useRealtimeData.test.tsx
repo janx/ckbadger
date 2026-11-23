@@ -351,6 +351,43 @@ describe('useRealtimeData network scoping', () => {
     }
   });
 
+  // Review ruling D10: the vitals name the tip by its number, hash and transaction count, all from
+  // one header; a block that arrives moves all three, so no reader sees one block's number with
+  // another's hash.
+  it('moves the tip’s hash and transaction count with its number when a block arrives', () => {
+    renderHarness();
+    const queryClient = scopedQueryClient as QueryClient;
+    queryClient.setQueryData(['network-stats'], {
+      latestBlock: 12344,
+      latestBlockHash: `0x${'11'.repeat(32)}`,
+      latestBlockTransactionsCount: 3,
+      epoch: '100(449/1800)',
+    });
+
+    act(() => {
+      instances[0].onmessage?.({
+        data: JSON.stringify({
+          type: 'new_block',
+          data: {
+            number: 12345,
+            hash: `0x${'22'.repeat(32)}`,
+            timestamp: '2024-01-01T00:00:00Z',
+            transactionsCount: 9,
+            epochNumber: 100,
+            epochIndex: 450,
+            epochLength: 1800,
+          },
+        }),
+      });
+    });
+
+    expect(queryClient.getQueryData(['network-stats'])).toMatchObject({
+      latestBlock: 12345,
+      latestBlockHash: `0x${'22'.repeat(32)}`,
+      latestBlockTransactionsCount: 9,
+    });
+  });
+
   it('resets stale realtime store data on network switch', async () => {
     const user = userEvent.setup();
     renderHarness();

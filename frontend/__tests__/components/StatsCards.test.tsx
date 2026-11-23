@@ -11,6 +11,8 @@ import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 function createNetworkResponse(syncStatus?: Record<string, unknown>) {
   return {
     latestBlock: 1000000,
+    latestBlockHash: '0xabc123def456789012345678901234567890123456789012345678901234abcd',
+    latestBlockTransactionsCount: 5,
     avgBlockTime: '10.5s',
     hashRate: '1.23 EH/s',
     difficulty: '2.34 P',

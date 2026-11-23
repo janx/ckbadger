@@ -16,6 +16,7 @@ import {
   waitFor,
   within,
 } from '@/__tests__/utils/test-utils';
+import { networkStatsFixture } from '@/__tests__/msw/handlers';
 import { server } from '@/__tests__/msw/server';
 import { parsed, SEAL_INKS } from '@/__tests__/utils/seals';
 import { drawSeal, type SealId } from '@/lib/seal/stones';
@@ -31,8 +32,8 @@ vi.mock('@/src/navigation', async () => await vi.importActual('@/src/navigation'
 
 const API = '/api/:network/v1';
 /**
- * The tip's block (`/statistics/network` says #1,000,000) as MSW's `/blocks/:id` serves it: this
- * hash (32 lowercase bytes) and 5 transactions.
+ * The tip as MSW's `/statistics/network` names it: #1,000,000, this hash (32 lowercase bytes) and
+ * 5 transactions — the same block MSW's `/blocks/:id` serves.
  */
 const TIP_HASH = '0xabc123def456789012345678901234567890123456789012345678901234abcd';
 const VERSE = [
@@ -115,9 +116,9 @@ describe('ErrorPageShell', () => {
     expect(drawn).toHaveAttribute('data-seal', 'block');
     expect(drawn).toHaveAttribute('data-seal-form', 'page');
     expect(drawn).toHaveAttribute('data-seal-state', 'pressed');
-    // the tip's block as /blocks/{n} serves it: its hash and its 5 transactions, drawn 256 px
-    // square (the room beside the text column at 1280; it was 469, the area of the old 306 × 720
-    // brush seal), pressed −3° (the not-found board's hand)
+    // the tip as the vitals carry it: its hash and its 5 transactions, drawn 256 px square (the
+    // room beside the text column at 1280; it was 469, the area of the old 306 × 720 brush seal),
+    // pressed −3° (the not-found board's hand)
     const id: SealId = { kind: 'block', hash: TIP_HASH, txs: 5 };
     expect(drawn.innerHTML).toBe(
       parsed(
@@ -163,10 +164,10 @@ describe('ErrorPageShell', () => {
     expect(document.querySelector('canvas, .error-night, .error-night-bits')).toBeNull();
   });
 
-  it('presses no seal when the tip’s block cannot be read: the verse stands alone, no hash made up', async () => {
+  it('presses no seal when the vitals cannot be read: the verse stands alone, no hash made up', async () => {
     server.use(
-      http.get(`${API}/blocks/:id`, () =>
-        HttpResponse.json({ error: 'not_found', message: 'no block' }, { status: 404 })
+      http.get(`${API}/statistics/network`, () =>
+        HttpResponse.json({ error: 'upstream down' }, { status: 502 })
       )
     );
     const client = createTestQueryClient();
@@ -179,8 +180,7 @@ describe('ErrorPageShell', () => {
         </MemoryRouter>
       </QueryClientProvider>
     );
-    // the vitals named the tip, and reading its block failed (a 404 is the API's definite answer)
-    await waitFor(() => expect(client.getQueryState(['block', 1000000])?.status).toBe('error'));
+    await waitFor(() => expect(client.getQueryState(['network-stats'])?.status).toBe('error'));
     expect(screen.queryByTestId('error-seal')).toBeNull();
     expect(document.querySelector('[data-seal], [data-hash-seal], [data-seal-caption]')).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: VERSE_NAME })).toBeInTheDocument();
@@ -199,25 +199,53 @@ describe('ErrorPageShell', () => {
     expect(document.querySelector('[data-seal], [data-seal-caption]')).toBeNull();
   });
 
-  it('presses no seal while the tip’s block is being read', async () => {
-    server.use(http.get(`${API}/blocks/:id`, () => new Promise<never>(() => {})));
-    const client = createTestQueryClient();
-    bareRender(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/mainnet/nowhere']}>
-          <ErrorPageShell status="Not found · 404" path="/nowhere" verse={VERSE}>
-            <span>facts</span>
-          </ErrorPageShell>
-        </MemoryRouter>
-      </QueryClientProvider>
+  // Review ruling D10: the vitals carry the tip's hash and transaction count (from the tip header
+  // `/statistics/network` already reads), so the page asks for nothing of its own — it used to
+  // fetch the whole block detail at every new tip to draw one stone.
+  it('draws the seal from the vitals alone and never asks for the tip’s block', async () => {
+    const hash = `0x${'cd'.repeat(32)}`;
+    server.use(
+      http.get(`${API}/statistics/network`, () =>
+        HttpResponse.json({
+          ...networkStatsFixture,
+          latestBlock: 42,
+          latestBlockHash: hash,
+          latestBlockTransactionsCount: 7,
+        })
+      )
     );
-    // the vitals named the tip, and its block is being asked for
-    await waitFor(() =>
-      expect(client.getQueryState(['block', 1000000])?.fetchStatus).toBe('fetching')
+    const blockRequests: string[] = [];
+    server.use(
+      http.get(`${API}/blocks/:id`, ({ request }) => {
+        blockRequests.push(new URL(request.url).pathname);
+        return new Promise<never>(() => {});
+      })
     );
-    expect(screen.queryByTestId('error-seal')).toBeNull();
-    expect(document.querySelector('[data-seal], [data-seal-caption]')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: VERSE_NAME })).toBeInTheDocument();
+    render(
+      <MemoryRouter initialEntries={['/mainnet/nowhere']}>
+        <ErrorPageShell status="Not found · 404" path="/nowhere" verse={VERSE}>
+          <span>facts</span>
+        </ErrorPageShell>
+      </MemoryRouter>
+    );
+    const seal = await screen.findByTestId('error-seal');
+    await waitFor(() => expect(seal.querySelector('[data-seal] svg')).not.toBeNull());
+    const drawn = seal.querySelector<HTMLElement>('[data-seal]')!;
+    expect(drawn.innerHTML).toBe(
+      parsed(
+        drawSeal(
+          { kind: 'block', hash, txs: 7 },
+          { form: 'page', height: 256, state: 'pressed', ...SEAL_INKS, tilt: -3 }
+        ).svg
+      )
+    );
+    const caption = document.querySelector('[data-seal-caption]') as HTMLElement;
+    expect(caption).toHaveTextContent(/^the seal of the newest block, #42 · 0xcdcdcdcd…cdcdcd$/);
+    expect(within(caption).getByRole('link', { name: '#42' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/42'
+    );
+    expect(blockRequests).toEqual([]);
   });
 
   // Re-pinned on purpose (readability R6): the stone took about the area of the old brush seal

@@ -12,7 +12,7 @@ vi.mock('@/lib/not-found-evidence', () => ({
 vi.mock('@/src/navigation', async () => await vi.importActual('@/src/navigation'));
 
 const HASH = '0x4222e86425cf6f48b95cd69a4aab946a91a2598d404411177b3003042f0aca85';
-/** The tip's block hash the MSW `/blocks/:id` answers with (the vitals' tip is #1,000,000). */
+/** The tip's hash the MSW vitals carry (the tip is #1,000,000; `/blocks/:id` serves the same). */
 const TIP_HASH = '0xabc123def456789012345678901234567890123456789012345678901234abcd';
 const ROUTE_NAME =
   "no page at this path. the chain was not asked; nothing on it is lost. honey badger don't care.";
@@ -24,7 +24,7 @@ async function pressedSeal(): Promise<HTMLElement> {
   return seal;
 }
 
-/** What the tip block's stone says (MSW's `/blocks/:id`: TIP_HASH, 5 transactions). */
+/** What the tip block's stone says (MSW's vitals: TIP_HASH, 5 transactions). */
 const TIP_SEAL_LABEL = `Block seal ${TIP_HASH.slice(0, 10)}, 5 transactions`;
 
 /** The facts' lines under the verse, the ways on (a nav) aside. */
@@ -80,7 +80,7 @@ describe('NotFoundPage', () => {
     expect(screen.getByRole('main').parentElement).toHaveClass('overflow-x-hidden');
     expect(screen.queryByRole('contentinfo')).toBeNull();
     // beside the verse (below it on a narrower screen), the newest block's seal: the vitals' tip,
-    // its hash read from /blocks/{n}
+    // its hash and its transaction count
     const seal = await pressedSeal();
     expect(seal.querySelectorAll('[data-seal]')).toHaveLength(1);
     expect(seal.querySelector('[data-seal="block"][data-seal-form="page"] svg')).toHaveAttribute(

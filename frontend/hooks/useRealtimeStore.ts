@@ -237,13 +237,17 @@ export function useRealtimeData(enabled = true) {
         // Only what this block itself states. `avgBlockTime` and
         // `estimatedEpochTime` are rolling window averages owned by
         // /statistics/network — overwriting them here replaced that average
-        // with whatever a single block-to-block interval happened to be.
+        // with whatever a single block-to-block interval happened to be. The
+        // tip's number, hash and transaction count move together: the vitals
+        // read all three from one header.
         queryClient.setQueryData(
           ['network-stats'],
           (
             old:
               | {
                   latestBlock: number;
+                  latestBlockHash?: string;
+                  latestBlockTransactionsCount?: number;
                   syncStatus?: SyncStatus;
                   epoch?: string;
                 }
@@ -256,6 +260,8 @@ export function useRealtimeData(enabled = true) {
             return {
               ...old,
               latestBlock: blockData.number,
+              latestBlockHash: blockData.hash,
+              latestBlockTransactionsCount: blockData.transactionsCount,
               epoch: epochString,
               syncStatus: blockData.syncStatus ?? old.syncStatus,
             };

@@ -133,6 +133,8 @@ describe('StatusLine', () => {
       http.get(`${API_BASE}/statistics/network`, () =>
         HttpResponse.json({
           latestBlock: 1000000,
+          latestBlockHash: '0xabc123def456789012345678901234567890123456789012345678901234abcd',
+          latestBlockTransactionsCount: 5,
           avgBlockTime: '8.50s',
           hashRate: '1.5 PH/s',
           difficulty: '0x1000000000',

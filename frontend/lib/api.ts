@@ -373,6 +373,10 @@ interface SyncStatus {
 
 interface NetworkStats {
   latestBlock: number;
+  /** The hash of block `latestBlock`, from the same tip header (0x + 64 lowercase hex). */
+  latestBlockHash: string;
+  /** Block `latestBlock`'s transaction count, from the same tip header. */
+  latestBlockTransactionsCount: number;
   avgBlockTime: string | null;
   hashRate: string | null;
   difficulty: string;

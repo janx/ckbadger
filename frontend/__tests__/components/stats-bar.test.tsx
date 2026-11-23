@@ -39,6 +39,8 @@ vi.mock('@/src/navigation', () => ({
 function stats(overrides: Partial<NetworkStats> = {}): NetworkStats {
   return {
     latestBlock: 20819143,
+    latestBlockHash: `0x${'ab'.repeat(32)}`,
+    latestBlockTransactionsCount: 4,
     avgBlockTime: '8.43s',
     hashRate: '93.91 PH/s',
     difficulty: '850.46 P',
