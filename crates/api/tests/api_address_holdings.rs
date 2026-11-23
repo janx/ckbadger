@@ -2615,8 +2615,10 @@ async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served
 /// (`owner_mode_sudt`). The live sync stopped at that block; now every route
 /// that reads the changed rows answers 200 with the exact decimal strings:
 /// the token (its supply, 2 × u128::MAX), its holders, its transfers, the
-/// holder's tokens, activities and holdings, the transaction, and each cell
-/// (whose own amount is u128::MAX).
+/// holder's tokens, activities and holdings, the transaction, each cell
+/// (whose own amount is u128::MAX), and the token's other routes (its
+/// activities, activity feed, transactions, history, supply events,
+/// distribution, capacity chart, and the token list).
 #[tokio::test]
 async fn sums_above_u128_written_by_the_live_path_are_served_exactly_by_every_route() {
     use short_data_token_chain::{holder, holder_cell, owner_mode_sudt, script_hash, synced_chain};
@@ -2673,6 +2675,19 @@ async fn sums_above_u128_written_by_the_live_path_are_served_exactly_by_every_ro
     for (cell_tx, index) in &cells {
         paths.push(format!("/api/v1/cells/{cell_tx}/{index}"));
     }
+    // the token's other routes (paths[10..])
+    for route in [
+        "activities",
+        "activity-feed",
+        "transactions",
+        "history",
+        "supply-events",
+        "distribution",
+        "charts/capacity-history",
+    ] {
+        paths.push(format!("/api/v1/tokens/{token}/{route}"));
+    }
+    paths.push("/api/v1/tokens".to_string());
     let mut answers = std::collections::HashMap::new();
     let mut refused = Vec::new();
     for path in &paths {
@@ -2690,6 +2705,39 @@ async fn sums_above_u128_written_by_the_live_path_are_served_exactly_by_every_ro
         refused.join("\n")
     );
 
+    // the token's other routes: every sum they state is the exact string
+    let of_token = |route: &str| &answers[&format!("/api/v1/tokens/{token}/{route}")];
+    let exact = |route: &str, answer: &serde_json::Value, pointer: &str| {
+        assert_eq!(
+            answer.pointer(pointer),
+            Some(&serde_json::json!(TWICE_MAX)),
+            "{route} {pointer}: {answer}"
+        );
+    };
+    for (route, pointer) in [
+        ("activities", "/data/0/transfers/0/amount"),
+        ("activity-feed", "/data/0/items/0/amount"),
+        ("activity-feed", "/data/0/participants/1/itemDeltas/0/delta"),
+        ("transactions", "/data/0/activity/items/0/amount"),
+        ("supply-events", "/data/0/amount"),
+        ("supply-events", "/data/0/supplyAfter"),
+        ("distribution", "/totalSupply"),
+        ("distribution", "/largestHolderBalance"),
+        ("distribution", "/buckets/6/balance"),
+    ] {
+        exact(route, of_token(route), pointer);
+    }
+    exact(
+        "the token list",
+        &answers["/api/v1/tokens"],
+        "/data/0/totalSupply",
+    );
+    let history = of_token("history");
+    assert_eq!(
+        (&history["mintCount"], &history["transfersCount"]),
+        (&serde_json::json!(1), &serde_json::json!(1)),
+        "the token's history: {history}"
+    );
     let page = &answers[&paths[0]];
     assert_eq!(page["totalSupply"], TWICE_MAX, "the token: {page}");
     assert_eq!(page["holdersCount"], 1, "the token: {page}");
