@@ -1085,8 +1085,17 @@ pub(crate) enum UnresolvedInputCause {
     /// The batch extends the stored tip and nothing is in flight, yet inputs
     /// are missing: a real hole, which the retry budget exists to catch.
     MissingInputs,
-    /// The store already holds this batch's first block: the batch is stale
-    /// and the pipeline reset that discards it is pending.
+    /// The store already holds this batch's first block, in the batch's own
+    /// epoch: the parser drops a batch of an older epoch before each attempt.
+    /// Within one epoch the fetcher sends contiguous ranges that start after
+    /// the store tip it read under that epoch, and the writer takes them in
+    /// order, so such a batch overlaps blocks the store held before it was
+    /// fetched. The writer never receives it, so no writer progress resolves
+    /// its inputs; only a pipeline reset ends the wait. The budget counts,
+    /// and running out of it means no reset came. Until review finding 7 the
+    /// fetcher made these overlaps itself: after a failed fetch it forgot its
+    /// position and started again after the store tip, in the same epoch,
+    /// under batches still in flight.
     WriterPastBatch,
 }
 
@@ -1114,7 +1123,9 @@ impl UnresolvedInputCause {
                 "nothing in flight: the inputs are missing from the store the batch extends"
             }
             UnresolvedInputCause::WriterPastBatch => {
-                "a pipeline reset: the writer already holds this batch's first block"
+                "a pipeline reset: the store already holds this batch's first block in the \
+                 batch's own epoch, and no writer progress can resolve a batch the writer \
+                 never receives"
             }
         }
     }
@@ -1183,6 +1194,54 @@ pub(crate) fn advance_unresolved_retry_budget(
     }
 }
 
+/// One batch whose unresolved-input retry budget ran out, as the parser
+/// reports it when it stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnresolvedGiveUp<'a> {
+    /// The cause of the attempt that spent the last of the budget.
+    pub(crate) cause: &'a UnresolvedInputCause,
+    pub(crate) batch_epoch: u64,
+    pub(crate) start_block: u64,
+    pub(crate) end_block: u64,
+    /// The store tip that attempt was classified against.
+    pub(crate) db_tip: i64,
+    pub(crate) retries: usize,
+    pub(crate) unresolved_count: usize,
+    pub(crate) db_lookup_failed: bool,
+}
+
+impl UnresolvedGiveUp<'_> {
+    /// The parser's exit reason: the batch, the store tip it was judged
+    /// against and the cause; for `WriterPastBatch`, also what running out of
+    /// budget on it means.
+    pub(crate) fn reason(&self) -> String {
+        let mut reason = format!(
+            "unresolved input cells after max retries for range {}-{}: cause={}, batch_epoch={}, \
+             start_block={}, db_tip={}, retries={}, unresolved_count={}, db_lookup_failed={}",
+            self.start_block,
+            self.end_block,
+            self.cause.name(),
+            self.batch_epoch,
+            self.start_block,
+            self.db_tip,
+            self.retries,
+            self.unresolved_count,
+            self.db_lookup_failed
+        );
+        if *self.cause == UnresolvedInputCause::WriterPastBatch {
+            reason.push_str(&format!(
+                "; no pipeline reset discarded the batch: the store already holds its first \
+                 block {} (db_tip={}) in the batch's own epoch {}, which the fetcher's \
+                 contiguous batches of one epoch, each starting after the store tip it read \
+                 under that epoch, cannot produce, so the batch overlaps blocks the store held \
+                 before it was fetched",
+                self.start_block, self.db_tip, self.batch_epoch
+            ));
+        }
+        reason
+    }
+}
+
 /// How long the parser stays quiet between warnings about one frozen-budget
 /// wait: as long as the writer's own deep-fork pause warning.
 pub(crate) const PARSER_FROZEN_BUDGET_WARN_INTERVAL: Duration = Duration::from_secs(120);
@@ -1191,8 +1250,8 @@ pub(crate) const PARSER_FROZEN_BUDGET_WARN_INTERVAL: Duration = Duration::from_s
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum UnresolvedRetryLog {
     /// The budget counts: warn on the attempt cadence. Only a real hole is
-    /// worth asking the node about; inputs that an earlier in-flight batch or
-    /// a pending reset will settle are not.
+    /// worth asking the node about; inputs an earlier in-flight batch will
+    /// supply, or that the store spent in blocks it already holds, are not.
     Counting { rpc_probe: bool },
     /// The budget is frozen: warn at most once per
     /// `PARSER_FROZEN_BUDGET_WARN_INTERVAL` and never ask the node. The
@@ -1734,6 +1793,96 @@ mod tests {
             );
             assert_eq!(retry_count, 1, "{} consumes budget", cause.name());
         }
+    }
+
+    fn give_up(cause: &UnresolvedInputCause) -> UnresolvedGiveUp<'_> {
+        UnresolvedGiveUp {
+            cause,
+            batch_epoch: 5,
+            start_block: 101,
+            end_block: 104,
+            db_tip: 102,
+            retries: PARSER_UNRESOLVED_MAX_RETRIES,
+            unresolved_count: 3,
+            db_lookup_failed: false,
+        }
+    }
+
+    /// The give-up reason locates the batch against the store for every
+    /// cause: its range and epoch, the store tip it was judged against, and
+    /// the cause.
+    #[test]
+    fn test_unresolved_give_up_reason_names_the_batch_the_store_tip_and_the_cause() {
+        for cause in [
+            UnresolvedInputCause::WriterBehind,
+            UnresolvedInputCause::MissingInputs,
+            UnresolvedInputCause::WriterPastBatch,
+        ] {
+            let reason = give_up(&cause).reason();
+            for expected in [
+                "unresolved input cells after max retries for range 101-104".to_string(),
+                format!("cause={}", cause.name()),
+                "batch_epoch=5".to_string(),
+                "start_block=101".to_string(),
+                "db_tip=102".to_string(),
+                format!("retries={PARSER_UNRESOLVED_MAX_RETRIES}"),
+                "unresolved_count=3".to_string(),
+                "db_lookup_failed=false".to_string(),
+            ] {
+                assert!(
+                    reason.contains(&expected),
+                    "{}: missing `{expected}` in: {reason}",
+                    cause.name()
+                );
+            }
+        }
+    }
+
+    /// Review finding 7: a `WriterPastBatch` batch is never handed to the
+    /// writer, so a budget spent on it means no pipeline reset came, and the
+    /// batch overlaps blocks the store held in its own epoch. The reason says
+    /// so; the other causes do not carry that claim.
+    #[test]
+    fn test_writer_past_batch_give_up_says_no_reset_came_for_an_overlapping_batch() {
+        let reason = give_up(&UnresolvedInputCause::WriterPastBatch).reason();
+        for expected in [
+            "no pipeline reset discarded the batch",
+            "the store already holds its first block 101 (db_tip=102)",
+            "in the batch's own epoch 5",
+            "overlaps blocks the store held",
+        ] {
+            assert!(
+                reason.contains(expected),
+                "missing `{expected}` in: {reason}"
+            );
+        }
+        for cause in [
+            UnresolvedInputCause::WriterBehind,
+            UnresolvedInputCause::MissingInputs,
+        ] {
+            let reason = give_up(&cause).reason();
+            assert!(
+                !reason.contains("no pipeline reset"),
+                "{}: {reason}",
+                cause.name()
+            );
+        }
+    }
+
+    /// What the parser waits for under `WriterPastBatch`: a reset, the only
+    /// thing that ends the wait, because the writer never receives the batch.
+    #[test]
+    fn test_writer_past_batch_waits_for_a_reset_that_writer_progress_cannot_replace() {
+        let waiting_for = UnresolvedInputCause::WriterPastBatch.waiting_for();
+        assert!(waiting_for.contains("pipeline reset"), "{waiting_for}");
+        assert!(
+            waiting_for.contains("no writer progress can resolve"),
+            "{waiting_for}"
+        );
+        assert!(
+            waiting_for.contains("in the batch's own epoch"),
+            "{waiting_for}"
+        );
     }
 
     const STORED_TIP_HASH: [u8; 32] = [0x11; 32];

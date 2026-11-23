@@ -1827,8 +1827,11 @@ impl Indexer {
                         error!(
                             start_block,
                             end_block,
+                            pipeline_epoch = batch_epoch,
+                            db_tip,
                             retries = unresolved_retry_count,
                             cause = cause.name(),
+                            waiting_for = cause.waiting_for(),
                             unresolved_count = unresolved_outpoints.len(),
                             unresolved_sample = %format_outpoint_sample(&unresolved_outpoints, 5),
                             db_lookup_failed,
@@ -1838,14 +1841,17 @@ impl Indexer {
                         );
                         record_worker_exit_reason(
                             &parser_exit_reason_for_parser,
-                            format!(
-                                "unresolved input cells after max retries for range {}-{}: retries={}, unresolved_count={}, db_lookup_failed={}",
+                            UnresolvedGiveUp {
+                                cause: &cause,
+                                batch_epoch,
                                 start_block,
                                 end_block,
-                                unresolved_retry_count,
-                                unresolved_outpoints.len(),
-                                db_lookup_failed
-                            ),
+                                db_tip,
+                                retries: unresolved_retry_count,
+                                unresolved_count: unresolved_outpoints.len(),
+                                db_lookup_failed,
+                            }
+                            .reason(),
                         );
                         return;
                     }
