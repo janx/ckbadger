@@ -83,12 +83,12 @@ function Segment({
 export function StatusLine() {
   const { data: stats, error } = useNetworkStats();
   const socketHeld = useRealtimeStore((s) => s.socketHeld);
-  const connected = useRealtimeStore((s) => s.isConnected);
+  const socket = useRealtimeStore((s) => s.socketStatus);
   const network = useActiveNetwork();
   const buildVersion = resolveBuildVersion();
   const fromMd = useFromMd();
   const [ref, width] = useElementWidth<HTMLDivElement>();
-  const mode = chainMode({ stats, failed: error !== null, socketHeld, connected });
+  const mode = chainMode({ stats, failed: error !== null, socketHeld, socket });
   const sync = stats === undefined ? null : stats.syncStatus.isSyncing ? 'syncing' : 'synced';
   const tip = stats === undefined ? '—' : formatBlockNumber(stats.latestBlock);
   const release = `ckbadger ${releaseOf(buildVersion)}${sync === null ? '' : ` · ${sync}`}`;

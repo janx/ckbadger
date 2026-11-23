@@ -203,7 +203,7 @@ export function ThemeSwitcher({ className }: ThemeSwitcherProps) {
                   className={cn(
                     'text-body flex w-full items-center gap-2 whitespace-nowrap px-2.5 py-2 text-left font-mono transition-colors focus-visible:outline-none',
                     checked
-                      ? 'bg-jade/8 text-jade'
+                      ? 'text-jade'
                       : 'text-text hover:bg-base-elevated hover:text-jade focus-visible:bg-base-elevated focus-visible:text-jade'
                   )}
                 >
@@ -260,7 +260,7 @@ export function ThemeSegments({ className, onChoose }: ThemeSegmentsProps) {
               className={cn(
                 'text-small flex-1 border px-3 py-2 font-mono transition-colors',
                 checked
-                  ? 'border-jade/40 bg-jade/8 text-jade'
+                  ? 'border-jade/40 text-jade'
                   : 'border-base-border/60 text-text-dim hover:text-jade hover:border-jade/20'
               )}
             >

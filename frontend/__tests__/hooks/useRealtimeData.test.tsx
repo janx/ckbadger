@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
@@ -85,7 +85,12 @@ describe('useRealtimeData network scoping', () => {
       networks: [{ name: 'mainnet' }, { name: 'testnet' }],
       defaultNetwork: 'mainnet',
     };
-    useRealtimeStore.setState({ isConnected: false, latestBlock: null, latestTx: null });
+    useRealtimeStore.setState({
+      socketStatus: 'down',
+      isConnected: false,
+      latestBlock: null,
+      latestTx: null,
+    });
   });
 
   afterEach(() => {
@@ -119,7 +124,8 @@ describe('useRealtimeData network scoping', () => {
     expect(useRealtimeStore.getState().isConnected).toBe(false);
 
     // Back on the homepage: held again at once, but not live until the new socket opens.
-    useRealtimeStore.setState({ isConnected: true }); // a stale flag must not survive a new connect
+    // a stale status must not survive a new connect
+    useRealtimeStore.setState({ socketStatus: 'open', isConnected: true });
     renderHarness();
     expect(useRealtimeStore.getState().socketHeld).toBe(true);
     expect(useRealtimeStore.getState().isConnected).toBe(false);
@@ -129,6 +135,128 @@ describe('useRealtimeData network scoping', () => {
       latest.onopen?.();
     });
     expect(useRealtimeStore.getState().isConnected).toBe(true);
+  });
+
+  // rvom harvest, F2 (the old branch's ruling D7): one boolean stood for three states, so a
+  // socket still shaking hands read as down. Over a hold the socket is `connecting` until its
+  // first attempt has an outcome, `open` while open, and `down` from a close until the next open,
+  // through the reconnect wait and the retry's own handshake. A network switch starts a new hold.
+  it('reports connecting, then down from a close until an open, and connecting again on a network switch', async () => {
+    vi.useFakeTimers();
+    try {
+      renderHarness();
+      const state = () => useRealtimeStore.getState();
+      const latest = () => instances[instances.length - 1];
+      const open = () =>
+        act(() => {
+          latest().readyState = MockWebSocket.OPEN;
+          latest().onopen?.();
+        });
+      const closeLatest = async () => {
+        act(() => latest().close());
+        await act(async () => vi.advanceTimersByTimeAsync(0));
+      };
+
+      // a new socket that has not opened yet
+      expect(instances).toHaveLength(1);
+      expect(state().socketStatus).toBe('connecting');
+      expect(state().isConnected).toBe(false);
+
+      // its first attempt ends in a close
+      await closeLatest();
+      expect(state().socketStatus).toBe('down');
+      // waiting for the retry, then the retry's handshake: still down
+      await act(async () => vi.advanceTimersByTimeAsync(RECONNECT_INTERVAL_MS - 1));
+      expect(state().socketStatus).toBe('down');
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(instances).toHaveLength(2);
+      expect(latest().readyState).toBe(MockWebSocket.CONNECTING);
+      expect(state().socketStatus).toBe('down');
+
+      // the retry opens
+      open();
+      expect(state().socketStatus).toBe('open');
+      expect(state().isConnected).toBe(true);
+
+      // a close after an open is down again
+      await closeLatest();
+      expect(state().socketStatus).toBe('down');
+      expect(state().isConnected).toBe(false);
+
+      // another network: a new hold, connecting from the start
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: 'go-testnet' }));
+      });
+      expect(latest().url).toMatch(/\/ws\/testnet$/);
+      expect(latest().readyState).toBe(MockWebSocket.CONNECTING);
+      expect(state().socketStatus).toBe('connecting');
+      open();
+      expect(state().socketStatus).toBe('open');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is connecting again when the page comes back to the socket, and down once it lets go', () => {
+    const first = renderHarness();
+    expect(useRealtimeStore.getState().socketStatus).toBe('connecting');
+    act(() => {
+      instances[0].readyState = MockWebSocket.OPEN;
+      instances[0].onopen?.();
+    });
+    expect(useRealtimeStore.getState().socketStatus).toBe('open');
+    // the last holder leaves: no socket is open, and nothing is being tried
+    first.unmount();
+    expect(useRealtimeStore.getState().socketHeld).toBe(false);
+    expect(useRealtimeStore.getState().socketStatus).toBe('down');
+    // a new hold starts over
+    renderHarness();
+    expect(useRealtimeStore.getState().socketHeld).toBe(true);
+    expect(useRealtimeStore.getState().socketStatus).toBe('connecting');
+  });
+
+  // The hold's own socket found closing (an error closed it, its close not delivered yet) is
+  // replaced with its close detached, so that close never reports: the store must say it here.
+  it('is down when a second holder finds the hold’s socket closing, until the new one opens', () => {
+    renderHarness();
+    act(() => {
+      instances[0].readyState = MockWebSocket.OPEN;
+      instances[0].onopen?.();
+    });
+    expect(useRealtimeStore.getState().socketStatus).toBe('open');
+    instances[0].readyState = MockWebSocket.CLOSING;
+    renderHarness();
+    expect(instances).toHaveLength(2);
+    expect(instances[0].closed).toBe(true);
+    expect(instances[0].onclose).toBeNull();
+    expect(instances[1].url).toMatch(/\/ws\/mainnet$/);
+    expect(useRealtimeStore.getState().socketStatus).toBe('down');
+    expect(useRealtimeStore.getState().isConnected).toBe(false);
+    act(() => {
+      instances[1].readyState = MockWebSocket.OPEN;
+      instances[1].onopen?.();
+    });
+    expect(useRealtimeStore.getState().socketStatus).toBe('open');
+  });
+
+  it('is down, not connecting, when the socket cannot even be constructed', () => {
+    class ThrowingWebSocket {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      constructor() {
+        throw new SyntaxError('invalid url');
+      }
+    }
+    vi.stubGlobal('WebSocket', ThrowingWebSocket as unknown as typeof WebSocket);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      renderHarness();
+      expect(useRealtimeStore.getState().socketHeld).toBe(true);
+      expect(useRealtimeStore.getState().socketStatus).toBe('down');
+      expect(consoleError).toHaveBeenCalledWith('WebSocket connection error:', expect.any(Error));
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('opens the active network socket and reconnects to the new network on switch', async () => {
@@ -395,6 +523,7 @@ describe('useRealtimeData network scoping', () => {
     // Simulate a mainnet block having populated the shared store.
     act(() => {
       useRealtimeStore.setState({
+        socketStatus: 'open',
         isConnected: true,
         latestBlock: {
           number: 999,

@@ -40,7 +40,7 @@ beforeEach(() => {
     defaultNetwork: 'mainnet',
     buildVersion: '0.1.0+feature/foo@abcdef123456',
   };
-  useRealtimeStore.setState({ socketHeld: false, isConnected: false });
+  useRealtimeStore.setState({ socketHeld: false, socketStatus: 'down', isConnected: false });
 });
 afterEach(() => {
   delete window.__CKBADGER_RUNTIME_CONFIG__;
@@ -190,12 +190,30 @@ describe('StatusLine', () => {
   });
 
   it('follows the realtime socket on a page that holds it, as the vitals strip’s Live mark does', async () => {
-    useRealtimeStore.setState({ socketHeld: true, isConnected: false });
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'down', isConnected: false });
     mount();
     await waitFor(() => expect(mode()).toHaveTextContent(/^OFFLINE$/));
     expect(mode()).toHaveAttribute('title', 'Offline: realtime updates not connected');
-    act(() => useRealtimeStore.setState({ isConnected: true }));
+    act(() => useRealtimeStore.getState().setSocketStatus('open'));
     expect(mode()).toHaveTextContent(/^LIVE$/);
+  });
+
+  // rvom harvest, F2 (the old branch's ruling D7): a held socket still shaking hands is not
+  // OFFLINE. The mode is the vitals' alone until an attempt ends in a close. It read OFFLINE on
+  // cinnabar for the first seconds of every load of the home page.
+  it('reads the vitals alone while the held socket is connecting, and says OFFLINE once it is down', async () => {
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'connecting', isConnected: false });
+    mount();
+    await waitFor(() => expect(mode()).toHaveTextContent(/^LIVE$/));
+    expect(mode()).toHaveClass('bg-jade', 'text-base-bg');
+    expect(mode()).toHaveAttribute('title', 'Live: the explorer follows the chain tip');
+    expect(line().children[0]).toBe(mode());
+    act(() => useRealtimeStore.getState().setSocketStatus('down'));
+    expect(mode()).toHaveTextContent(/^OFFLINE$/);
+    expect(mode()).toHaveAttribute('title', 'Offline: realtime updates not connected');
+    act(() => useRealtimeStore.getState().setSocketStatus('open'));
+    expect(mode()).toHaveTextContent(/^LIVE$/);
+    expect(line().children[0]).toBe(mode());
   });
 
   it('claims no mode before the vitals arrive', () => {

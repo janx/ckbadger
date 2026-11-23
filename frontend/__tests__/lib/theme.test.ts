@@ -158,6 +158,86 @@ describe('the theme store', () => {
     unsubscribe();
   });
 
+  // Review ruling D12: the preference lives in the in-memory snapshot. Storage is read for the
+  // first reading and on another tab's `storage` event; a choice changes the snapshot and is then
+  // stored if storage allows. Before, the setter wrote storage and read the preference back from
+  // it, so where storage refused the choice was lost, and every OS scheme change read it back too.
+  describe.each([
+    [
+      'storing throws',
+      () =>
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+          throw new DOMException('full', 'QuotaExceededError');
+        }),
+    ],
+    [
+      'reaching window.localStorage throws',
+      () =>
+        vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+          throw new DOMException('blocked', 'SecurityError');
+        }),
+    ],
+    [
+      'window.localStorage is null',
+      () => vi.spyOn(window, 'localStorage', 'get').mockReturnValue(null as unknown as Storage),
+    ],
+  ])('when %s', (_, breakStorage) => {
+    it('keeps the choice, draws the page in it, tells the listeners, and an OS change leaves it', () => {
+      const media = fakeMatchMedia(false);
+      window.matchMedia = media.matchMedia as unknown as typeof window.matchMedia;
+      const broken = breakStorage();
+      const listener = vi.fn();
+      const unsubscribe = subscribeTheme(listener);
+      try {
+        setThemePreference('light');
+        expect(getThemeSnapshot()).toEqual({
+          preference: 'light',
+          resolved: 'light',
+          system: 'dark',
+        });
+        expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+        expect(listener).toHaveBeenCalledTimes(1);
+        media.setLight(true);
+        media.setLight(false);
+        expect(getThemeSnapshot()).toEqual({
+          preference: 'light',
+          resolved: 'light',
+          system: 'dark',
+        });
+        expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+      } finally {
+        unsubscribe();
+        broken.mockRestore();
+      }
+    });
+  });
+
+  it('reads storage for the first reading only, not on an OS scheme change', () => {
+    const media = fakeMatchMedia(false);
+    window.matchMedia = media.matchMedia as unknown as typeof window.matchMedia;
+    localStorage.setItem(THEME_STORAGE_KEY, 'system');
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    const unsubscribe = subscribeTheme(vi.fn());
+    try {
+      expect(getThemeSnapshot()).toEqual({
+        preference: 'system',
+        resolved: 'dark',
+        system: 'dark',
+      });
+      expect(getItem).toHaveBeenCalledTimes(1);
+      media.setLight(true);
+      expect(getThemeSnapshot()).toEqual({
+        preference: 'system',
+        resolved: 'light',
+        system: 'light',
+      });
+      expect(getItem).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      getItem.mockRestore();
+    }
+  });
+
   it('follows the OS scheme while the preference is system, and not otherwise', () => {
     const media = fakeMatchMedia(false);
     window.matchMedia = media.matchMedia as unknown as typeof window.matchMedia;
