@@ -12096,6 +12096,10 @@ mod tests {
         const ZERO_FIRST_FUNDING: u64 = 20000_00000000;
         const ZERO_FIRST_CELL: u64 = 200_00000000;
         const ZERO_FIRST_FEE: u64 = 1_00000000;
+        /// What a cellbase of blocks 101 and later pays its miner: above the
+        /// 61 CKB its output occupies (8 bytes of capacity and a secp lock
+        /// of 53), as a node requires of every output.
+        const ZERO_FIRST_CELLBASE: u64 = 500_00000000;
 
         /// A transaction of the zero-first chains. It spends `inputs`, which
         /// hold `capacity_in`, and creates `cells` in their order (a token of
@@ -12155,6 +12159,17 @@ mod tests {
 
         /// A zero-first chain: block 100 funds it, and each further block
         /// (101, 102, …) holds the transactions given for it.
+        ///
+        /// Against a node's rules (round 6, E): every cellbase output holds
+        /// at least what it occupies ([`ZERO_FIRST_CELLBASE`]; those of
+        /// blocks 101 and later held 1 CKB, under the 61 a secp output
+        /// occupies). ONE departure is left, stated here and not repaired:
+        /// the funding is block 100's cellbase output, and block 101 spends
+        /// it, which a node refuses until the cellbase has matured (four
+        /// epochs on mainnet). The indexer reads neither rule, and no
+        /// assertion rests on either; a funding cell from an ordinary
+        /// transaction would need a chain before block 100 that these
+        /// fixtures do not have.
         fn zero_first_chain(later: Vec<Vec<TransactionView>>) -> Vec<BlockResponseWithCycles> {
             let mut blocks = vec![block(
                 100,
@@ -12162,7 +12177,7 @@ mod tests {
                 vec![cellbase_tx(0xc0, ZERO_FIRST_FUNDING)],
             )];
             for (place, txs) in later.into_iter().enumerate() {
-                let mut all = vec![cellbase_tx(0xc1 + place as u8, 100_000_000)];
+                let mut all = vec![cellbase_tx(0xc1 + place as u8, ZERO_FIRST_CELLBASE)];
                 all.extend(txs);
                 blocks.push(block(101 + place as u64, AR_DEPOSIT, all));
             }
@@ -12509,8 +12524,9 @@ mod tests {
         /// A token of each standard whose OWNER is the funding lock
         /// ([`lock_script`], the lock of block 100's cellbase cell): its args
         /// are that lock's hash. Why a node would serve the transactions
-        /// below: every one of them has an input under that lock, which is
-        /// owner mode. For sUDT (`c/simple_udt.c`) owner mode is "an input's
+        /// below (the chain's one departure from a node's rules, the
+        /// funding's maturity, is stated at [`zero_first_chain`]): every one
+        /// of them has an input under that lock, which is owner mode. For sUDT (`c/simple_udt.c`) owner mode is "an input's
         /// lock hash equals the script's args", and the script returns
         /// success there before it reads any amount; for xUDT (RFC 52, no
         /// flags) it is "an input's lock hash equals the first 32 bytes of
