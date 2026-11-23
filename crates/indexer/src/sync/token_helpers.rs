@@ -438,53 +438,105 @@ impl OnchainTokenInfo {
     }
 }
 
-/// A token's on-chain info binding across one live batch.
+/// A token's on-chain info bindings across one live batch: EVERY binding the
+/// batch's transactions make of the token, extension and co-occurrence alike,
+/// each with the block of its transaction. Transactions arrive in chain
+/// order, so the bindings are in chain order.
 ///
-/// The batch settles on one binding per token (the last extension binding, else
-/// the first co-occurrence binding, in transaction order). A shallow rollback
-/// to a block inside the batch must restore the row a batch ending at that
-/// block would have stored, so every time the batch's choice is (re)assigned the
-/// assignment is kept with the block of the transaction that made it.
-/// Transactions arrive in chain order, so the assignments are in block order.
+/// Which of them is the token's is the rule's to say, once the token's row
+/// is known ([`Self::winner_through`]): the collector cannot, because a
+/// binding counts only from the token's first block, which the row says. (It
+/// kept one choice a batch, the last extension binding or else the first
+/// co-occurrence, made before the row was known: an extension binding from
+/// before the token's first block then shut out a co-occurrence that
+/// counts.) A shallow rollback to a block inside the batch must restore the
+/// row a batch ending at that block would have stored, so each binding keeps
+/// its block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OnchainTokenInfoTimeline {
-    /// `(block, binding)` per assignment, in transaction order; never empty.
-    assignments: Vec<(i64, OnchainTokenInfo)>,
+    /// `(block, binding)` per binding, in transaction order; never empty.
+    bindings: Vec<(i64, OnchainTokenInfo)>,
 }
 
 impl OnchainTokenInfoTimeline {
     fn new(block_number: i64, bound: OnchainTokenInfo) -> Self {
         Self {
-            assignments: vec![(block_number, bound)],
+            bindings: vec![(block_number, bound)],
         }
     }
 
-    fn assign(&mut self, block_number: i64, bound: OnchainTokenInfo) {
-        self.assignments.push((block_number, bound));
+    fn push(&mut self, block_number: i64, bound: OnchainTokenInfo) {
+        self.bindings.push((block_number, bound));
     }
 
-    /// The binding the whole batch settled on (`winner_through` its last block).
+    /// The binding of the whole batch for a token every binding counts for
+    /// ([`Self::winner_through`] from the first block of all to the last).
     #[cfg(test)]
     pub(crate) fn winner(&self) -> &OnchainTokenInfo {
-        &self
-            .assignments
-            .last()
-            .expect("an on-chain info timeline is created with its first assignment")
-            .1
+        self.winner_through(i64::MIN, i64::MAX)
+            .expect("an on-chain info timeline is created with its first binding")
     }
 
-    /// The binding a batch ending at `block_number` would have settled on.
-    pub(crate) fn winner_through(&self, block_number: i64) -> Option<&OnchainTokenInfo> {
-        self.assignments
-            .iter()
+    /// THE binding rule over a batch (the lane "token metadata one rule",
+    /// sentences 1 and 2): the binding a batch ending at `through_block`
+    /// gives a token whose first block is `first_block` (the block its row
+    /// says: the block of its first cell that carries an amount).
+    ///
+    /// A binding counts when its block is at or after the token's first
+    /// block. It is the max-supply claim's rule ([`token_max_supply_claim`]),
+    /// by block and never by the order of transactions inside a block: a
+    /// binding in an earlier block names an id nothing carries yet and is
+    /// not the token's; one earlier in the token's own first block counts.
+    /// Of the bindings that count, the last extension binding; where none
+    /// counts, the first co-occurrence. (The row then takes it by
+    /// `TokenInfo::merge_chain_metadata`, which says what a binding of an
+    /// earlier batch leaves of it.)
+    pub(crate) fn winner_through(
+        &self,
+        first_block: i64,
+        through_block: i64,
+    ) -> Option<&OnchainTokenInfo> {
+        let counted = || {
+            self.bindings
+                .iter()
+                .filter(|(block, _)| (first_block..=through_block).contains(block))
+                .map(|(_, bound)| bound)
+        };
+        counted()
             .rev()
-            .find(|(block, _)| *block <= block_number)
-            .map(|(_, bound)| bound)
+            .find(|bound| bound.binding == OnchainInfoBinding::XudtExtension)
+            .or_else(|| {
+                counted().find(|bound| bound.binding == OnchainInfoBinding::IssuanceCooccurrence)
+            })
     }
 
-    /// The blocks whose transactions assigned a binding.
+    /// The blocks whose transactions made a binding, each once, ascending
+    /// (the bindings are in chain order; one block can make several, one
+    /// transaction an extension binding and a co-occurrence).
     pub(crate) fn blocks(&self) -> impl Iterator<Item = i64> + '_ {
-        self.assignments.iter().map(|(block, _)| *block)
+        let mut previous = None;
+        self.bindings
+            .iter()
+            .map(|(block, _)| *block)
+            .filter(move |block| previous.replace(*block) != Some(*block))
+    }
+}
+
+/// Record one binding of `token_type_hash`, made in `block_number`, at the
+/// end of the token's bindings of the batch.
+fn record_binding(
+    bindings: &mut HashMap<Vec<u8>, OnchainTokenInfoTimeline>,
+    token_type_hash: Vec<u8>,
+    block_number: i64,
+    bound: OnchainTokenInfo,
+) {
+    match bindings.entry(token_type_hash) {
+        std::collections::hash_map::Entry::Occupied(mut timeline) => {
+            timeline.get_mut().push(block_number, bound);
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(OnchainTokenInfoTimeline::new(block_number, bound));
+        }
     }
 }
 
@@ -601,8 +653,12 @@ pub(crate) type OutpointTypeHashes<'a> = HashMap<(&'a [u8], i32), &'a [u8]>;
 ///    a plain owner lock hash without extension flags. Bound only when the tx
 ///    contains at least one output typed with the deployed Unique Cell type
 ///    script (all parseable ones agreeing on a single info) AND mints exactly
-///    one xUDT type. An extension binding is never displaced by a
-///    co-occurrence binding.
+///    one xUDT type.
+///
+/// Every binding is collected, in chain order, with its block. Which one is
+/// a token's (the last extension binding that counts, else the first
+/// co-occurrence that counts, from the token's first block) is
+/// [`OnchainTokenInfoTimeline::winner_through`]'s to say, with the token's row.
 ///
 /// `persisted_input_types` carries the types of inputs created before this
 /// batch; without it a transfer of an already-issued token would look like a
@@ -666,23 +722,15 @@ pub(crate) fn collect_token_onchain_info(
                     }
                     if let Some(info) = live_bound_unique_cell(&unique_candidates, &extension.args)
                     {
-                        // Unconditional: an extension binding displaces any
-                        // earlier co-occurrence binding for the same token.
-                        let bound = OnchainTokenInfo {
-                            info: info.clone(),
-                            binding: OnchainInfoBinding::XudtExtension,
-                        };
-                        match result.entry(token_type_hash.clone()) {
-                            std::collections::hash_map::Entry::Occupied(mut timeline) => {
-                                timeline.get_mut().assign(tx_data.block_number, bound);
-                            }
-                            std::collections::hash_map::Entry::Vacant(slot) => {
-                                slot.insert(OnchainTokenInfoTimeline::new(
-                                    tx_data.block_number,
-                                    bound,
-                                ));
-                            }
-                        }
+                        record_binding(
+                            &mut result,
+                            token_type_hash.clone(),
+                            tx_data.block_number,
+                            OnchainTokenInfo {
+                                info: info.clone(),
+                                binding: OnchainInfoBinding::XudtExtension,
+                            },
+                        );
                     }
                 }
             }
@@ -694,15 +742,17 @@ pub(crate) fn collect_token_onchain_info(
             &batch_output_types,
             persisted_input_types,
         ) {
-            result.entry(token_type_hash).or_insert_with(|| {
-                OnchainTokenInfoTimeline::new(
-                    tx_data.block_number,
-                    OnchainTokenInfo {
-                        info,
-                        binding: OnchainInfoBinding::IssuanceCooccurrence,
-                    },
-                )
-            });
+            // Every co-occurrence is kept: which binding is the token's is
+            // decided with the token's row (`winner_through`).
+            record_binding(
+                &mut result,
+                token_type_hash,
+                tx_data.block_number,
+                OnchainTokenInfo {
+                    info,
+                    binding: OnchainInfoBinding::IssuanceCooccurrence,
+                },
+            );
         }
     }
 
@@ -2020,15 +2070,113 @@ mod tests {
         let infos = collect_token_onchain_info(&[cooccurrence_tx, extension_tx], &HashMap::new());
         let timeline = infos.get(token_type_hash.as_slice()).unwrap();
         assert_eq!(timeline.blocks().collect::<Vec<_>>(), vec![5, 7]);
-        assert_eq!(timeline.winner_through(4), None);
-        let at = |block| timeline.winner_through(block).map(|b| b.info.name.as_str());
+        assert_eq!(timeline.winner_through(i64::MIN, 4), None);
+        let at = |block| {
+            timeline
+                .winner_through(i64::MIN, block)
+                .map(|b| b.info.name.as_str())
+        };
         assert_eq!(at(5), Some("Other"));
         assert_eq!(at(6), Some("Other"));
         assert_eq!(at(7), Some("Token"));
         assert_eq!(timeline.winner().info.name, "Token");
         assert_eq!(
-            timeline.winner_through(6).unwrap().binding,
+            timeline.winner_through(i64::MIN, 6).unwrap().binding,
             OnchainInfoBinding::IssuanceCooccurrence
+        );
+
+        // Lane "token metadata one rule", sentence 2: a binding counts from
+        // the token's first block. For a token whose first block is 6, the
+        // co-occurrence of block 5 is not its own, and the extension binding
+        // of block 7 is.
+        let from_six = |through| {
+            timeline
+                .winner_through(6, through)
+                .map(|b| b.info.name.as_str())
+        };
+        assert_eq!(from_six(5), None);
+        assert_eq!(from_six(6), None);
+        assert_eq!(from_six(7), Some("Token"));
+        // first block 8: neither
+        assert_eq!(timeline.winner_through(8, i64::MAX), None);
+    }
+
+    /// Lane "token metadata one rule", sentence 2: every binding of a batch
+    /// is kept, so that the rule can pick with the token's first block. An
+    /// extension binding in block 5 ("Token"), then a co-occurrence in block
+    /// 7 ("Other"): for a token whose first block is 5 or earlier the
+    /// extension binding is its own (the last extension binding that counts);
+    /// for one whose first block is 6 or 7 the extension binding does not
+    /// count and the co-occurrence does (the first co-occurrence that
+    /// counts). The collector kept one choice a batch, made before the row
+    /// was known, and dropped the co-occurrence behind the extension binding.
+    #[test]
+    fn test_collect_token_onchain_info_keeps_a_co_occurrence_behind_an_extension_binding() {
+        let token_type_hash = [0x9C; 32];
+        let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
+        let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
+        let ext_type_args = build_xudt_type_args_with_extension_in_args([0x01; 32], &script_vec);
+        let mut other_info = vec![9u8, 5u8];
+        other_info.extend_from_slice(b"Other");
+        other_info.push(3u8);
+        other_info.extend_from_slice(b"OTH");
+
+        let mut extension_tx = dummy_tx_data(
+            [0xD7; 32],
+            false,
+            vec![],
+            vec![
+                dummy_unique_token_info_cell(unique_type_args, 42_000),
+                dummy_xudt_cell(token_type_hash, ext_type_args.clone()),
+            ],
+            vec![],
+        );
+        extension_tx.block_number = 5;
+        let mut cooccurrence_tx = dummy_tx_data(
+            [0xD6; 32],
+            false,
+            vec![],
+            vec![
+                dummy_unique_info_cell_with_code_hash(
+                    mainnet_unique_code_hash(),
+                    vec![0x9B; UNIQUE_TYPE_ARGS_LEN],
+                    other_info,
+                ),
+                dummy_xudt_cell(token_type_hash, ext_type_args),
+            ],
+            vec![],
+        );
+        cooccurrence_tx.block_number = 7;
+
+        let infos = collect_token_onchain_info(&[extension_tx, cooccurrence_tx], &HashMap::new());
+        let timeline = infos.get(token_type_hash.as_slice()).unwrap();
+        assert_eq!(timeline.blocks().collect::<Vec<_>>(), vec![5, 7]);
+        let of = |first_block, through| {
+            timeline
+                .winner_through(first_block, through)
+                .map(|b| (b.info.name.as_str(), b.binding))
+        };
+        let extension = Some(("Token", OnchainInfoBinding::XudtExtension));
+        let cooccurrence = Some(("Other", OnchainInfoBinding::IssuanceCooccurrence));
+        assert_eq!(
+            [
+                of(5, 7),
+                of(3, 7),
+                of(5, 6),
+                of(6, 7),
+                of(7, 7),
+                of(6, 6),
+                of(8, 9)
+            ],
+            [
+                extension,
+                extension,
+                extension,
+                cooccurrence,
+                cooccurrence,
+                None,
+                None
+            ]
         );
     }
 

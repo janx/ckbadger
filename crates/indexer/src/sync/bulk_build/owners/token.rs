@@ -50,8 +50,17 @@ pub(crate) struct TokenOwner {
         i16,
         crate::sync::token_helpers::UniqueTokenInfo,
     )>,
-    /// Resolved on-chain token info (keyed by token type_hash).
-    token_onchain_info: FxHashMap<Vec<u8>, crate::sync::token_helpers::OnchainTokenInfo>,
+    /// A token's one binding (keyed by token type hash) with the block of
+    /// the transaction that made it: the last extension binding, else the
+    /// first co-occurrence (`token_helpers`' rule, which the live path
+    /// applies over a batch's bindings, `OnchainTokenInfoTimeline::winner_through`).
+    /// The block is kept because a binding counts only from the token's
+    /// first block: an extension binding made before the token's first cell
+    /// with an amount is kept here until that block is known, and is then
+    /// not the token's (a co-occurrence takes its place, and the snapshot
+    /// row does not take it). Checked where a binding is made and at the
+    /// end of the run, never per cell.
+    token_onchain_info: FxHashMap<Vec<u8>, (i64, crate::sync::token_helpers::OnchainTokenInfo)>,
     /// One transaction's `TOKEN_DAILY` contribution per token, folded here
     /// before the single `daily_deltas` update per (token, day). Cleared and
     /// reused by every `apply_tx`: a transaction allocates nothing for it.
@@ -91,13 +100,17 @@ impl TokenOwner {
                         * std::mem::size_of::<crate::sync::token_helpers::MaxSupplyObservation>())
                         as u64
             },
-        ) + crate::sync::bulk_build::accounting::hash_map_bytes(&self.token_onchain_info, |k, v| {
-            crate::sync::bulk_build::accounting::bytes_vec_bytes(k)
-                + 1
-                + v.info.name.len() as u64
-                + v.info.symbol.len() as u64
-                + 18
-        })
+        ) + crate::sync::bulk_build::accounting::hash_map_bytes(
+            &self.token_onchain_info,
+            |k, (_, v)| {
+                crate::sync::bulk_build::accounting::bytes_vec_bytes(k)
+                    + 1
+                    + v.info.name.len() as u64
+                    + v.info.symbol.len() as u64
+                    + 18
+                    + std::mem::size_of::<i64>() as u64
+            },
+        )
     }
 
     /// Record one claim on the run's claims of its token, at its place.
@@ -245,12 +258,18 @@ impl TokenOwner {
                     cell,
                 );
             }
+            // The last extension binding takes the place of any binding
+            // before it. Whether it counts (its block against the token's
+            // first block) is asked where it is read.
             self.token_onchain_info.insert(
                 token_type_hash.to_vec(),
-                crate::sync::token_helpers::OnchainTokenInfo {
-                    info,
-                    binding: crate::sync::token_helpers::OnchainInfoBinding::XudtExtension,
-                },
+                (
+                    tx.block_number,
+                    crate::sync::token_helpers::OnchainTokenInfo {
+                        info,
+                        binding: crate::sync::token_helpers::OnchainInfoBinding::XudtExtension,
+                    },
+                ),
             );
         }
     }
@@ -263,13 +282,15 @@ impl TokenOwner {
     /// deployed Unique Cell type script, all parseable unique outputs must
     /// agree on exactly one info, and the tx must mint exactly one xUDT type
     /// (an amount-carrying xUDT output whose type is absent from the resolved
-    /// inputs). A co-occurrence binding never displaces an extension binding,
-    /// and the snapshot writer never overwrites already-known metadata.
+    /// inputs). A co-occurrence is the token's binding only where the token
+    /// has none that counts: it never displaces a binding made at or after
+    /// the token's first block, and it takes the place of an extension
+    /// binding made before it (which is not the token's).
     fn resolve_unique_info_by_issuance_cooccurrence(
         &mut self,
         tx: &ResolvedTxFacts<'_>,
         ctx: &ReducerContext<'_>,
-    ) {
+    ) -> Result<()> {
         // Exactly one distinct parsed info among Unique-Cell-typed outputs.
         let mut unique_info: Option<crate::sync::token_helpers::UniqueTokenInfo> = None;
         for cell in tx.cells.iter() {
@@ -291,11 +312,11 @@ impl TokenOwner {
             match &unique_info {
                 None => unique_info = Some(info),
                 Some(existing) if *existing == info => {}
-                Some(_) => return, // ambiguous: multiple distinct infos
+                Some(_) => return Ok(()), // ambiguous: multiple distinct infos
             }
         }
         let Some(unique_info) = unique_info else {
-            return;
+            return Ok(());
         };
 
         // Types carried by the resolved inputs veto a "mint" of the same type.
@@ -333,19 +354,50 @@ impl TokenOwner {
             match minted {
                 None => minted = Some(token_type_hash),
                 Some(existing) if existing == token_type_hash => {}
-                Some(_) => return, // more than one minted type: ambiguous
+                Some(_) => return Ok(()), // more than one minted type: ambiguous
             }
         }
         let Some(minted) = minted else {
-            return;
+            return Ok(());
         };
 
-        self.token_onchain_info.entry(minted.to_vec()).or_insert(
+        // The minted token carries an amount in this transaction, so it has
+        // its accumulator, and with it its first block.
+        let first_block = self
+            .tokens
+            .get(minted)
+            .map(|token| token.first_seen_block)
+            .ok_or_else(|| {
+                anyhow!(
+                    "token minted beside a Unique Cell has no accumulator in bulk reducer: type_hash=0x{} block={} tx=0x{} tx_index={}",
+                    hex::encode(minted),
+                    tx.block_number,
+                    hex::encode(tx.tx_hash),
+                    tx.tx_index
+                )
+            })?;
+        let bound = (
+            tx.block_number,
             crate::sync::token_helpers::OnchainTokenInfo {
                 info: unique_info,
                 binding: crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
             },
         );
+        match self.token_onchain_info.entry(minted.to_vec()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(bound);
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                // A binding from before the token's first block is not the
+                // token's (it can only be an extension binding: a
+                // co-occurrence mints an amount of the token). The first
+                // co-occurrence that counts takes its place.
+                if slot.get().0 < first_block {
+                    slot.insert(bound);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -447,7 +499,7 @@ impl BulkReducer for TokenOwner {
             }
         }
         // Same-tx issuance co-occurrence binding (no extension flags)
-        self.resolve_unique_info_by_issuance_cooccurrence(tx, ctx);
+        self.resolve_unique_info_by_issuance_cooccurrence(tx, ctx)?;
 
         let transfers = UdtParser::build_transfers_from_cells(&parsed_inputs, &parsed_outputs);
         for transfer in &transfers {
@@ -666,15 +718,20 @@ impl TokenOwner {
                 );
             }
 
-            // Name/symbol/decimals from the token's Unique Cell, merged by the
-            // single shared rule (see the helper's docs for precedence) so a
-            // rebuild from genesis cannot store different metadata than live
-            // sync would, and so a label that contradicts the chain is
-            // reported on this path too.
+            // Name/symbol/decimals from the token's Unique Cell: the run's
+            // one binding of the token, where it counts (made at or after
+            // the token's first block, as the live path's
+            // `OnchainTokenInfoTimeline::winner_through` asks), merged by
+            // the single shared rule so a rebuild from genesis cannot store
+            // different metadata than live sync would.
+            let first_block = info.first_seen_block;
             crate::db::writer::udt::apply_onchain_token_info(
                 type_hash,
                 &mut info,
-                self.token_onchain_info.get(type_hash),
+                self.token_onchain_info
+                    .get(type_hash)
+                    .filter(|(block, _)| *block >= first_block)
+                    .map(|(_, bound)| bound),
             );
 
             emit(MaterializedRow::new(
@@ -2602,16 +2659,13 @@ mod tests {
         assert!(!owner.token_onchain_info.contains_key(&vec![0x95; 32]));
     }
 
-    #[test]
-    fn token_owner_cooccurrence_never_displaces_extension_binding() {
-        // A pre-existing extension-script binding (cryptographic) must survive a
-        // later co-occurrence-shaped issuance tx carrying different info.
-        let ids = cooccurrence_interns();
-        let ctx = ReducerContext::new(&ids.frozen);
-
-        let mut owner = TokenOwner::default();
-        owner.token_onchain_info.insert(
-            vec![0x91; 32],
+    /// The extension binding the two tests below put into the owner by
+    /// hand, made in `block`.
+    fn hand_made_extension_binding(
+        block: i64,
+    ) -> (i64, crate::sync::token_helpers::OnchainTokenInfo) {
+        (
+            block,
             crate::sync::token_helpers::OnchainTokenInfo {
                 info: crate::sync::token_helpers::UniqueTokenInfo {
                     decimal: 4,
@@ -2621,7 +2675,25 @@ mod tests {
                 },
                 binding: crate::sync::token_helpers::OnchainInfoBinding::XudtExtension,
             },
-        );
+        )
+    }
+
+    #[test]
+    fn token_owner_cooccurrence_never_displaces_extension_binding() {
+        // A pre-existing extension-script binding (cryptographic) must survive a
+        // later co-occurrence-shaped issuance tx carrying different info.
+        //
+        // (Lane "token metadata one rule", sentence 2: a binding is kept with
+        // its block. This one is of the token's first block, 12,654,046, the
+        // block of the issuance below (an earlier transaction of it), so it
+        // counts. One from an earlier block is the next test.)
+        let ids = cooccurrence_interns();
+        let ctx = ReducerContext::new(&ids.frozen);
+
+        let mut owner = TokenOwner::default();
+        owner
+            .token_onchain_info
+            .insert(vec![0x91; 32], hand_made_extension_binding(12_654_046));
 
         let tx = ResolvedTxFacts {
             tx_hash: [0xd6; 32],
@@ -2641,12 +2713,59 @@ mod tests {
         };
         owner.apply_tx(&tx, &ctx).expect("apply issuance tx");
 
-        let bound = owner.token_onchain_info.get(&vec![0x91; 32]).unwrap();
+        let (block, bound) = owner.token_onchain_info.get(&vec![0x91; 32]).unwrap();
         assert_eq!(
             bound.binding,
             crate::sync::token_helpers::OnchainInfoBinding::XudtExtension
         );
         assert_eq!(bound.info.name, "Ext");
+        assert_eq!(*block, 12_654_046);
+    }
+
+    /// Lane "token metadata one rule", sentence 2, on the bulk owner: an
+    /// extension binding made in a block BEFORE the token's first block is
+    /// not the token's. The issuance of the test above, with the hand-made
+    /// extension binding one block earlier (12,654,045): the co-occurrence
+    /// of the token's first block takes its place. The owner kept the
+    /// extension binding whatever its block.
+    #[test]
+    fn token_owner_cooccurrence_takes_the_place_of_an_extension_binding_before_the_first_block() {
+        let ids = cooccurrence_interns();
+        let ctx = ReducerContext::new(&ids.frozen);
+
+        let mut owner = TokenOwner::default();
+        owner
+            .token_onchain_info
+            .insert(vec![0x91; 32], hand_made_extension_binding(12_654_045));
+
+        let tx = ResolvedTxFacts {
+            tx_hash: [0xd6; 32],
+            block_number: 12_654_046,
+            block_hash: [0x03; 32],
+            timestamp_ms: 1_700_000_000_000,
+            chain_time_ms: 1_700_000_000_000,
+            block_dao_ar: 1,
+            tx_index: 1,
+            dotbit_action: None,
+            resolved_inputs: Vec::new(),
+            cells: vec![
+                unique_info_cell_facts(&ids, OutPointKey::new([0xd6; 32], 0)),
+                xudt_output_cell_facts(&ids, OutPointKey::new([0xd6; 32], 1)),
+            ]
+            .into(),
+        };
+        owner.apply_tx(&tx, &ctx).expect("apply issuance tx");
+
+        let (block, bound) = owner.token_onchain_info.get(&vec![0x91; 32]).unwrap();
+        assert_eq!(
+            (*block, bound.binding),
+            (
+                12_654_046,
+                crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence
+            ),
+            "the first co-occurrence that counts: {bound:?}"
+        );
+        assert_ne!(bound.info.name, "Ext");
     }
 
     #[test]
@@ -2856,9 +2975,11 @@ mod tests {
                     hourly_transfers: FxHashMap::default(),
                 },
             );
-            owner
-                .token_onchain_info
-                .insert(type_hash.clone(), observed.clone());
+            // a binding of the token's first block
+            owner.token_onchain_info.insert(
+                type_hash.clone(),
+                (labelled.first_seen_block, observed.clone()),
+            );
 
             let rows = owner.build_snapshot_rows().unwrap();
             let row = rows
@@ -2924,17 +3045,21 @@ mod tests {
                 hourly_transfers: FxHashMap::default(),
             },
         );
+        // a binding of the token's first block
         owner.token_onchain_info.insert(
             type_hash.clone(),
-            crate::sync::token_helpers::OnchainTokenInfo {
-                info: crate::sync::token_helpers::UniqueTokenInfo {
-                    decimal: 8,
-                    name: "OnChain".to_string(),
-                    symbol: "OC".to_string(),
-                    total_supply: None,
+            (
+                labelled.first_seen_block,
+                crate::sync::token_helpers::OnchainTokenInfo {
+                    info: crate::sync::token_helpers::UniqueTokenInfo {
+                        decimal: 8,
+                        name: "OnChain".to_string(),
+                        symbol: "OC".to_string(),
+                        total_supply: None,
+                    },
+                    binding: crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
                 },
-                binding: crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
-            },
+            ),
         );
 
         let (rows, logs) = crate::label_import::test_log_capture::capture_warnings(|| {

@@ -958,9 +958,11 @@ impl TokenRowThroughBatch<'_> {
         ) {
             apply_observed_max_supply(self.type_hash, &mut row, claim.max_supply, report);
         }
+        // The token's row says which bindings count too: those from its
+        // first block on (`OnchainTokenInfoTimeline::winner_through`).
         if let Some(bound) = self
             .onchain
-            .and_then(|timeline| timeline.winner_through(block_number))
+            .and_then(|timeline| timeline.winner_through(row.first_seen_block, block_number))
         {
             if report {
                 apply_onchain_token_info(self.type_hash, &mut row, Some(bound));

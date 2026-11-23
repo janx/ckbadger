@@ -17787,6 +17787,158 @@ mod tests {
             }
         }
 
+        /// The fields of a row no binding counts for.
+        fn unbound() -> ChainFields {
+            (None, None, None, None, None)
+        }
+
+        /// A transaction that binds the extension token before the chain
+        /// holds any amount of it: it creates the Unique Cell the token's
+        /// extension names ("Early Name", "ERL", 8 decimals) and a cell of
+        /// the token whose data is 8 bytes, too short for an amount. Its
+        /// change is its output 2.
+        fn early_binding_tx() -> TransactionView {
+            d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    unique_cell(unique_type_script(), unique_data_of(8, "Early Name", "ERL")),
+                    ext_token_cell(lock_script(), "0x0102030405060708".to_string()),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            )
+        }
+
+        /// The extension token's first cell that carries an amount, made
+        /// from [`early_binding_tx`]'s change.
+        fn first_amount_cell_tx() -> TransactionView {
+            d3_tx(
+                0xe2,
+                vec![input(0xe1, 2)],
+                vec![
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            )
+        }
+
+        /// Sentence 2, test 1a: a binding in a block BEFORE the token's first
+        /// block. Block 101 binds the extension token (a cell of it too short
+        /// for an amount, and the Unique Cell its extension names); its first
+        /// cell that carries an amount is made in 102, the block its row
+        /// says. The binding names an id nothing carries yet: it is not the
+        /// token's, and the row has no metadata, on all three ways. The bulk
+        /// sync kept it; the live path dropped it with the blocks in separate
+        /// batches (no row to take it) and merged it with them in one.
+        #[tokio::test]
+        async fn a_binding_in_a_block_before_the_tokens_first_block_is_not_the_tokens() {
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, early_binding_tx()),
+                d3_block(102, first_amount_cell_tx()),
+            ];
+            let row = token_row_on_three_ways(
+                "a binding in the block before the token's first block",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 102);
+            assert_eq!(chain_fields(&row), unbound(), "no binding counts");
+        }
+
+        /// Sentence 2, test 1b: the binding in the token's FIRST block, in a
+        /// transaction before the one that creates its first cell with an
+        /// amount (the two transactions of 1a in one block). The rule is by
+        /// block, never by the order of transactions inside one: the binding
+        /// counts, on all three ways. (It did before; this is its pin.)
+        #[tokio::test]
+        async fn a_binding_earlier_in_the_tokens_first_block_is_the_tokens() {
+            let blocks = vec![
+                funding_block(),
+                block(
+                    101,
+                    AR,
+                    vec![
+                        cellbase_tx(0xc1, 500_00000000),
+                        early_binding_tx(),
+                        first_amount_cell_tx(),
+                    ],
+                ),
+            ];
+            let row = token_row_on_three_ways(
+                "a binding earlier in the token's first block",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 101);
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    Some("Early Name"),
+                    Some("ERL"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the binding of the token's first block counts"
+            );
+        }
+
+        /// Sentence 2 with sentence 1: an extension binding before the
+        /// token's first block (101, as 1a), then a co-occurrence in its
+        /// first block (102: the token's first amount is minted beside a
+        /// Unique Cell its extension does not name). The extension binding
+        /// does not count, so no extension binding counts and the token's
+        /// metadata is the co-occurrence's. The live path in one batch and
+        /// the bulk sync kept the extension binding and let it shut the
+        /// co-occurrence out; the live path a block a batch took the
+        /// co-occurrence.
+        #[tokio::test]
+        async fn a_co_occurrence_counts_where_the_only_extension_binding_is_before_the_first_block()
+        {
+            let mint = d3_tx(
+                0xe2,
+                vec![input(0xe1, 2)],
+                vec![
+                    unique_cell(
+                        other_unique_type_script(0x9b),
+                        unique_data_of(6, "Cooc Name", "COOC"),
+                    ),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - 2 * CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, early_binding_tx()),
+                d3_block(102, mint),
+            ];
+            let row = token_row_on_three_ways(
+                "an extension binding before the first block, then a co-occurrence in it",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 102);
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    Some("Cooc Name"),
+                    Some("COOC"),
+                    6,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "the co-occurrence of the token's first block"
+            );
+        }
+
         // ── D-3: live ↔ bulk parity on the token row (byte-identical) ─────
 
         /// The token row each path stores, compared byte for byte.
