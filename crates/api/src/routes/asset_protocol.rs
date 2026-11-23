@@ -734,12 +734,17 @@ fn witness_bytes(tx: &ckbadger_indexer::rpc::TransactionView) -> Result<Vec<Vec<
 }
 
 /// The AccountCellData the `.bit` AccountCell at output `index` (cell data
-/// `data`, account `id`) commits to, read from its transaction's
-/// `witnesses`. Every failure here is the witnesses' bytes — no `das`
-/// AccountCellData witness names the output, the one that does is not the
-/// hash the cell commits to, names another account or does not decode, or a
-/// DAS AccountCellData witness of the transaction is malformed — so each is a
-/// [`DotbitWitnessUnreadable`] carrying the decoder's reason.
+/// `data`, account `id`) commits to, read from its OWN witness: the DAS
+/// AccountCellData witness whose `new` DataEntity names the output. Every
+/// failure here is the witnesses' bytes — no witness names the output, or the
+/// one that does is not the hash the cell commits to, names another account
+/// or does not decode — so each is a [`DotbitWitnessUnreadable`] carrying the
+/// decoder's reason. A witness elsewhere in the transaction that cannot be
+/// read far enough to say which output it names is not this output's, and
+/// its fault is not this version's: it is passed over, as the indexer passes
+/// over a witness it cannot read (`parse_dotbit_witness_bundle`), and named
+/// in the reason only when no witness names the output (round 3 of lane
+/// "rvom harvest, no re-sync", item 4).
 fn dotbit_account_witness(
     witnesses: &[Vec<u8>],
     index: usize,
@@ -750,6 +755,28 @@ fn dotbit_account_witness(
         .map_err(|e| DotbitWitnessUnreadable(format!("{e:#}")))
 }
 
+/// The `new` DataEntity of a DAS AccountCellData witness (its Data table
+/// after the 7-byte header): the output it names and its fields
+/// (index/version/entity), `None` for a witness with no `new` entity.
+type NewDataEntity<'a> = Option<(usize, Vec<&'a [u8]>)>;
+
+fn dotbit_new_entity(data: &[u8]) -> Result<NewDataEntity<'_>> {
+    let data_fields = molecule_fields(data)?;
+    anyhow::ensure!(
+        data_fields.len() == 3,
+        ".bit witness Data needs dep/old/new"
+    );
+    if data_fields[2].is_empty() {
+        return Ok(None);
+    }
+    let entity = molecule_fields(data_fields[2])?;
+    anyhow::ensure!(
+        entity.len() == 3,
+        ".bit DataEntity needs index/version/entity"
+    );
+    Ok(Some((u32le(entity[0])? as usize, entity)))
+}
+
 fn read_dotbit_account_witness(
     witnesses: &[Vec<u8>],
     index: usize,
@@ -757,26 +784,22 @@ fn read_dotbit_account_witness(
     data: &[u8],
 ) -> Result<Value> {
     let mut found = None;
-    for bytes in witnesses {
+    // The AccountCellData witnesses that cannot be read as far as the output
+    // their `new` DataEntity names: (position, why).
+    let mut unread: Vec<(usize, String)> = Vec::new();
+    for (position, bytes) in witnesses.iter().enumerate() {
         if bytes.get(..7) != Some(&[b'd', b'a', b's', 1, 0, 0, 0]) {
             continue;
         }
-        let data_fields = molecule_fields(&bytes[7..])?;
-        anyhow::ensure!(
-            data_fields.len() == 3,
-            ".bit witness Data needs dep/old/new"
-        );
-        if data_fields[2].is_empty() {
-            continue;
-        }
-        let entity = molecule_fields(data_fields[2])?;
-        anyhow::ensure!(
-            entity.len() == 3,
-            ".bit DataEntity needs index/version/entity"
-        );
-        if u32le(entity[0])? as usize != index {
-            continue;
-        }
+        let named = dotbit_new_entity(&bytes[7..]);
+        let entity = match named {
+            Ok(Some((named, entity))) if named == index => entity,
+            Ok(_) => continue,
+            Err(e) => {
+                unread.push((position, format!("{e:#}")));
+                continue;
+            }
+        };
         anyhow::ensure!(
             found.is_none(),
             "duplicate .bit new witness for output {index}"
@@ -851,7 +874,19 @@ fn read_dotbit_account_witness(
         );
     }
     found.ok_or_else(|| {
-        anyhow::anyhow!("the transaction carries no AccountCellData witness for output {index}")
+        let mut reason =
+            format!("the transaction carries no AccountCellData witness for output {index}");
+        if let Some((position, why)) = unread.first() {
+            reason.push_str(&format!(
+                "; {} of the transaction could not be read far enough to say which output it names \
+                 (witness {position}: {why})",
+                match unread.len() {
+                    1 => "1 AccountCellData witness".to_string(),
+                    n => format!("{n} AccountCellData witnesses"),
+                }
+            ));
+        }
+        anyhow::anyhow!(reason)
     })
 }
 
@@ -1224,6 +1259,70 @@ mod tests {
                 .unwrap_err()
                 .0
                 .contains("no AccountCellData witness for output 0")
+        );
+    }
+    /// A version reads its own witness (round 3 of lane "rvom harvest, no
+    /// re-sync", item 4; the reader's finding 5): a DAS AccountCellData
+    /// witness elsewhere in the transaction that cannot be read far enough to
+    /// say which output it names is not this version's, so its fault is not
+    /// this version's either. The reader stopped at the first such witness
+    /// and the version was served `witnessUnreadable` with another witness's
+    /// reason although its own was sound. Where no witness names the output,
+    /// the reason says so and names the witnesses that could not be read.
+    #[test]
+    fn a_dotbit_version_reads_its_own_witness_beside_a_malformed_one() {
+        let id = [0x33; 20];
+        let raw = table(&[
+            id.to_vec(),
+            table(&[table(&[0u32.to_le_bytes().to_vec(), bytes(b"alice")])]),
+            1u64.to_le_bytes().to_vec(),
+            2u64.to_le_bytes().to_vec(),
+            vec![0],
+            table(&[]),
+        ]);
+        let own = table(&[
+            0u32.to_le_bytes().to_vec(),
+            1u32.to_le_bytes().to_vec(),
+            bytes(&raw),
+        ]);
+        let das = |body: Vec<u8>| {
+            let mut w = b"das\x01\0\0\0".to_vec();
+            w.extend(body);
+            w
+        };
+        let hash = ckb_hash::blake2b_256(&raw);
+        // its Data table cannot be read at all
+        let garbage = das(vec![0xff; 5]);
+        // a Data table whose new DataEntity has two fields, not index/version/entity
+        let short_entity = das(table(&[
+            vec![],
+            vec![],
+            table(&[1u32.to_le_bytes().to_vec(), vec![0; 4]]),
+        ]));
+        let sound = das(table(&[vec![], vec![], own]));
+        for others in [vec![garbage.clone()], vec![short_entity.clone()]] {
+            for before in [true, false] {
+                let witnesses: Vec<Vec<u8>> = if before {
+                    others.iter().cloned().chain([sound.clone()]).collect()
+                } else {
+                    [sound.clone()]
+                        .into_iter()
+                        .chain(others.iter().cloned())
+                        .collect()
+                };
+                let decoded = dotbit_account_witness(&witnesses, 0, &id, &hash)
+                    .unwrap_or_else(|e| panic!("before={before}: {}", e.0));
+                assert_eq!(decoded["account"], "alice.bit", "before={before}");
+            }
+        }
+        let reason = dotbit_account_witness(&[garbage, short_entity], 0, &id, &hash)
+            .unwrap_err()
+            .0;
+        assert!(
+            reason.contains("no AccountCellData witness for output 0")
+                && reason
+                    .contains("2 AccountCellData witnesses of the transaction could not be read"),
+            "{reason}"
         );
     }
     #[test]
