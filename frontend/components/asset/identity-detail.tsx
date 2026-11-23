@@ -59,6 +59,11 @@ export interface CanonicalIdentityDetailProps {
   dotcell?: DotCellItem;
   /** `.bit`: the live `.bit Cells` naming the account (contracts L3). */
   bitCells?: DotbitBitCellRef[] | null;
+  /**
+   * `.bit`: the account's registration as the API's item states it (what the stored row has),
+   * Unix seconds; null when the item states none. The one source of it on the page.
+   */
+  registeredAt?: number | null;
   /** Extra tier-1 sections after the standard's own (the `.cell` sale). */
   children?: ReactNode;
   /** Extra tier-2 sections (the `.cell` name relationships). */
@@ -148,6 +153,7 @@ export function CanonicalIdentityDetail({
   error,
   dotcell,
   bitCells,
+  registeredAt,
   children,
   tier2Extra,
 }: CanonicalIdentityDetailProps) {
@@ -186,7 +192,7 @@ export function CanonicalIdentityDetail({
   if (protocol.data && protocol.data.kind !== standard)
     throw new Error(`${id}: expected ${standard} protocol, got ${protocol.data.kind}`);
   const p = protocol.data as IdentityProtocol | undefined;
-  const term = p ? identityTerm(p, { graceEndsAt: dotcell?.graceEndsAt }) : null;
+  const term = p ? identityTerm(p, { graceEndsAt: dotcell?.graceEndsAt, registeredAt }) : null;
   // The term's state, its days to or since the expiry and the term bar's now mark read the page's
   // one clock (lane E4): the page renders again when what it writes from the time changes.
   const now = useClockTime((t) => termClock(term, t));
@@ -225,13 +231,21 @@ export function CanonicalIdentityDetail({
         : [];
   const termSection =
     term?.kind === 'term' ? (
-      <TenureBar
-        name={subject}
-        periods={term.periods}
-        graceEnd={term.graceEnd}
-        now={now}
-        note={termNote(term, kind)}
-      />
+      term.periods.length ? (
+        <TenureBar
+          name={subject}
+          periods={term.periods}
+          graceEnd={term.graceEnd}
+          now={now}
+          note={termNote(term, kind)}
+        />
+      ) : (
+        // a `.bit` account whose item states no registration: a term has nothing to begin at, so
+        // none is drawn; its expiry is the Expires fact's
+        <p className="text-text max-w-measure">
+          Its term is not drawn: its registration date is not stated.
+        </p>
+      )
     ) : term?.kind === 'unrecorded' ? (
       <p className="text-text max-w-measure">
         Version {term.version} of its cell records no expiry.
@@ -296,6 +310,7 @@ export function CanonicalIdentityDetail({
               createdAtBlock,
               dotcell,
               bitCells,
+              registeredAt,
             })}
           />
         ) : undefined
@@ -335,6 +350,7 @@ export function CanonicalIdentityDetail({
                   now={now}
                   isLive={isLive}
                   subject={subject}
+                  registeredAt={registeredAt}
                 />
               </DetailSection>
             )}

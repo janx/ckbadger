@@ -1,10 +1,4 @@
-import {
-  dotbitRegistrations,
-  identityTerm,
-  ownerRun,
-  ownerRuns,
-  termDays,
-} from '@/lib/identity-term';
+import { identityTerm, ownerRun, ownerRuns, termDays } from '@/lib/identity-term';
 import type { DotbitWitnessRead, ItemProtocol, ProtocolVersion } from '@/lib/api';
 import {
   bitCellProtocolProducer,
@@ -49,9 +43,34 @@ function valar(): ReadDotbit {
   return p;
 }
 
+/**
+ * valar.bit's registration as the API's item states it (round 2 of the harvest lane, the lead's
+ * ruling on J2): the stored row's, which the indexer writes from the latest cell's witness. The
+ * page takes the account's registration from the item and works none out of the versions.
+ */
+const VALAR_ITEM = { registeredAt: Date.parse('2024-02-20T00:56:57Z') / 1000 };
+
+/** Version `index` of `p` as a cell whose transaction carries no account data. */
+function withoutWitness(p: ReadDotbit, index: number) {
+  const version = p.versions[index];
+  (p.versions as ProtocolVersion<unknown>[])[index] = {
+    ...version,
+    decoded: {
+      accountId: version.decoded.accountId,
+      nextAccountId: null,
+      nextAccountName: null,
+      expiredAt: version.decoded.expiredAt,
+      owner: version.decoded.owner,
+      manager: version.decoded.manager,
+      lockUnreadable: null,
+      witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+    },
+  };
+}
+
 describe('identityTerm (ID-C7)', () => {
   it('reads a .bit term from the witness registration and each version expiry', () => {
-    const term = identityTerm(valar());
+    const term = identityTerm(valar(), VALAR_ITEM);
     if (term.kind !== 'term') throw new Error('expected a term');
     expect(term.periods.map((p) => p.label)).toEqual([
       'paid at registration',
@@ -72,7 +91,7 @@ describe('identityTerm (ID-C7)', () => {
     const p = valar();
     p.versions[0].decoded.registeredAt = sec('2020-01-01T00:00:00Z');
     p.versions[0].decoded.expiredAt = sec('2021-01-01T00:00:00Z');
-    const term = identityTerm(p);
+    const term = identityTerm(p, VALAR_ITEM);
     if (term.kind !== 'term') throw new Error('expected a term');
     expect(term.periods[0].label).toBe('paid at registration');
     expect(term.periods[0].start).toBe(Date.parse('2024-02-20T00:56:57Z'));
@@ -82,55 +101,64 @@ describe('identityTerm (ID-C7)', () => {
   it('fails with the version when an expiry moves backwards inside one registration', () => {
     const p = valar();
     p.versions[3].decoded.expiredAt = sec('2025-01-01T00:00:00Z');
-    expect(() => identityTerm(p)).toThrow(/expiry moved back.*version 4/);
+    expect(() => identityTerm(p, VALAR_ITEM)).toThrow(/expiry moved back.*version 4/);
   });
 
   it('reports an unrecorded .bit expiry instead of drawing a term', () => {
     const p = valar();
     p.versions[4].decoded.expiredAt = null;
-    expect(identityTerm(p)).toEqual({ kind: 'unrecorded', version: 5 });
+    expect(identityTerm(p, VALAR_ITEM)).toEqual({ kind: 'unrecorded', version: 5 });
   });
 
-  // R3 (lane J): a version whose transaction carries no account data keeps the registration of
-  // the version before it, as the indexer keeps it; before any witness, the term starts at the
-  // account's first cell.
-  it('keeps a .bit registration across a version without a witness', () => {
+  // RE-PINNED (round 2, the lead's ruling on J2). Round 1's two tests here held a carry-forward:
+  // 'keeps a .bit registration across a version without a witness' (the term started at the
+  // registration an EARLIER version's witness stated) and 'draws a .bit term from its first cell
+  // when no witness names its registration' (a period labelled 'from its first cell'). A page
+  // derives nothing the stored row decides otherwise: the account's registration is the API's
+  // item's, each version states what ITS witness states, and where the item states no
+  // registration no period is drawn (the first has nothing to begin at).
+  it('takes a .bit account’s registration from its item, never from an earlier version', () => {
     const p = valar();
-    const last = p.versions[4];
-    (p.versions as ProtocolVersion<unknown>[])[4] = {
-      ...last,
-      decoded: {
-        accountId: last.decoded.accountId,
-        nextAccountId: null,
-        nextAccountName: null,
-        expiredAt: last.decoded.expiredAt,
-        owner: last.decoded.owner,
-        manager: last.decoded.manager,
-        lockUnreadable: null,
-        witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
-      },
-    };
-    const term = identityTerm(p);
+    withoutWitness(p, 4);
+    // the item states none (the stored row of such an account has none): no period; the expiry
+    // is the latest cell's own; nothing is read across to the versions before it
+    expect(identityTerm(p, { registeredAt: null })).toEqual({
+      kind: 'term',
+      periods: [],
+      expiresAt: Date.parse('2027-02-19T00:56:57Z'),
+      renewals: [],
+    });
+    // the item states one: the term starts there, with the versions whose own witness states it
+    const term = identityTerm(p, VALAR_ITEM);
     if (term.kind !== 'term') throw new Error('expected a term');
-    expect(term.periods[0].label).toBe('paid at registration');
+    expect(term.periods.map((period) => period.label)).toEqual([
+      'paid at registration',
+      'renewed 2025-02-04',
+      'renewed 2025-02-18',
+    ]);
     expect(term.periods[0].start).toBe(Date.parse('2024-02-20T00:56:57Z'));
     expect(term.expiresAt).toBe(Date.parse('2027-02-19T00:56:57Z'));
-    expect(dotbitRegistrations(p.versions as never).at(-1)).toBe(sec('2024-02-20T00:56:57Z'));
   });
 
-  it('draws a .bit term from its first cell when no witness names its registration', () => {
+  it('draws no period for a .bit account whose item states no registration', () => {
     const p = valar();
-    for (const v of p.versions as unknown as ProtocolVersion<Record<string, unknown>>[]) {
-      v.decoded.witnessUnreadable = 'the transaction carries no AccountCellData witness';
-    }
-    const term = identityTerm(p);
+    for (let index = 0; index < p.versions.length; index++) withoutWitness(p, index);
+    const term = identityTerm(p, { registeredAt: null });
     if (term.kind !== 'term') throw new Error('expected a term');
-    expect(term.periods[0]).toEqual({
-      label: 'from its first cell',
-      start: Date.parse('2024-02-20T00:56:57Z'),
-      end: Date.parse('2025-02-20T00:56:57Z'),
-    });
-    expect(term.renewals).toHaveLength(2);
+    expect(term.periods).toEqual([]);
+    expect(term.expiresAt).toBe(Date.parse('2027-02-19T00:56:57Z'));
+    // each cell's own expiry: it moved later twice
+    expect(term.renewals.map((renewal) => renewal.at)).toEqual([
+      Date.parse('2025-02-04T00:00:00Z'),
+      Date.parse('2025-02-18T00:00:00Z'),
+    ]);
+  });
+
+  it('refuses a .bit term without the item’s registration, and one that is no whole second', () => {
+    expect(() => identityTerm(valar())).toThrow(
+      /the term of a \.bit account needs its item’s registration/
+    );
+    expect(() => identityTerm(valar(), { registeredAt: 1.5 })).toThrow(/registration 1\.5/);
   });
 
   it('starts a .bit Cell term at minting, and a .cell term at registration with its grace', () => {

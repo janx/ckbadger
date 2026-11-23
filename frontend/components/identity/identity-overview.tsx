@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/lock-kind';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { Hash } from '@/components/ui/hash';
-import { dotbitRegistrations, ownerRun, termDays, type IdentityTerm } from '@/lib/identity-term';
+import { ownerRun, termDays, type IdentityTerm } from '@/lib/identity-term';
 import { describeIdentityRecords } from '@/lib/identity-records';
 import { readDidDocument } from '@/lib/did-document';
 import { formatBlockNumber } from '@/lib/format-block';
@@ -291,6 +291,21 @@ export interface IdentityFactsInput {
   dotcell?: DotCellItem;
   /** `.bit`: the live `.bit Cells` naming the account (contracts L3); the page always passes it. */
   bitCells?: DotbitBitCellRef[] | null;
+  /**
+   * `.bit`: the account's registration as the API's item states it (the stored row's), Unix
+   * seconds; null when the item states none. The page always passes it for a `.bit` account; it is
+   * never worked out from the versions.
+   */
+  registeredAt?: number | null;
+}
+
+/** A `.bit` account's registration, which its page must be given (the item's). */
+function dotbitRegistration(protocol: IdentityProtocol, registeredAt: number | null | undefined) {
+  if (registeredAt === undefined)
+    throw new Error(
+      `${protocol.itemId}: the .bit account page was not given its item’s registration`
+    );
+  return registeredAt;
 }
 
 /**
@@ -332,30 +347,31 @@ export function identityFacts({
   createdAtBlock,
   dotcell,
   bitCells,
+  registeredAt,
 }: IdentityFactsInput): AssetMetric[] {
   switch (protocol.kind) {
     case 'dotbit': {
       const d = protocol.versions.at(-1)!.decoded;
-      // R3 (lane J): the keys need lock args the API can read, the registration a witness, the
-      // records the latest version's own account data; what is missing is said.
+      // R3 (lane J): the keys need lock args the API can read, the records the latest version's
+      // own account data; the registration is the item's (the stored row's), never worked out
+      // here from the versions. What is missing is said.
       const keys =
         d.owner && d.manager
           ? d.owner.algorithm === d.manager.algorithm && d.owner.argsHex === d.manager.argsHex
             ? 'owner and manager are the same key'
             : 'owner and manager are different keys'
           : 'its lock names no owner or manager key read here';
-      const registeredAt = dotbitRegistrations(protocol.versions).at(-1)!;
+      const registered = dotbitRegistration(protocol, registeredAt);
       return [
         ownerFact(protocol, <V>{keys}</V>),
         ...expiryFacts(term, now),
-        registeredAt === null
+        registered === null
           ? {
               label: 'Registered',
               size: 'body',
               value: <span className="text-text">not stated</span>,
-              note: <V>no witness states it</V>,
             }
-          : blockFact('Registered', Number(registeredAt) * 1000, createdAtBlock),
+          : blockFact('Registered', registered * 1000, createdAtBlock),
         d.witnessUnreadable !== null
           ? {
               label: 'Records',
@@ -482,12 +498,15 @@ export function IdentitySummary({
   now,
   isLive,
   subject,
+  registeredAt,
 }: {
   protocol: IdentityProtocol;
   term: IdentityTerm;
   now: number;
   isLive: boolean;
   subject: string;
+  /** `.bit`: the account's registration as its item states it (`IdentityFactsInput`). */
+  registeredAt?: number | null;
 }) {
   const termClause = (lead: ReactNode, whose = 'its') => {
     if (term.kind !== 'term') return null;
@@ -515,22 +534,24 @@ export function IdentitySummary({
     case 'dotbit': {
       const d = protocol.versions.at(-1)!.decoded;
       const renewals = term.kind === 'term' ? term.renewals.length : 0;
-      // R3 (lane J): owner keys need every version's lock args read; the registration a witness.
+      // R3 (lane J): owner keys need every version's lock args read. The registration is the
+      // item's (the stored row's); where the item states none the sentence says so and the term
+      // is a sentence of its own.
       const keysRead = protocol.versions.every((v) => v.decoded.owner !== null);
       const owners = ownerRun(protocol.versions, (v) => JSON.stringify(v.decoded.owner));
-      const registeredAt = dotbitRegistrations(protocol.versions).at(-1)!;
+      const registered = dotbitRegistration(protocol, registeredAt);
       body = (
         <>
-          {registeredAt === null ? (
+          {registered === null ? (
             <>
-              No witness states when it was registered
+              Its registration date is not stated
               {renewals ? `; it was renewed ${times(renewals)}` : ''}
             </>
           ) : (
             <>
               Registered on{' '}
               <B>
-                <NoBreak>{formatUtc8Date(Number(registeredAt) * 1000)}</NoBreak>
+                <NoBreak>{formatUtc8Date(registered * 1000)}</NoBreak>
               </B>
               {renewals ? ` and renewed ${times(renewals)}` : ''}
             </>
@@ -538,10 +559,12 @@ export function IdentitySummary({
           {/* R8: that it is no longer a live account is the page's lede, said once */}
           {!isLive ? (
             '. '
-          ) : term.kind === 'term' ? (
-            <>, {termClause(now >= term.expiresAt ? '' : 'it is ')}. </>
-          ) : (
+          ) : term.kind !== 'term' ? (
             '. Its expiry is not recorded. '
+          ) : registered === null ? (
+            <>. {termClause(now >= term.expiresAt ? '' : 'It is ', 'Its')}. </>
+          ) : (
+            <>, {termClause(now >= term.expiresAt ? '' : 'it is ')}. </>
           )}
           {unitNode(
             !keysRead

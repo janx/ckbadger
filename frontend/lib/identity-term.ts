@@ -1,4 +1,4 @@
-import type { DotbitProtocol, ItemProtocol, ProtocolVersion } from '@/lib/api';
+import type { ItemProtocol, ProtocolVersion } from '@/lib/api';
 import type { TenurePeriod } from '@/components/ui/tenure-bar';
 import { formatUtc8Date } from '@/lib/utils';
 
@@ -10,6 +10,10 @@ import { formatUtc8Date } from '@/lib/utils';
 export type IdentityTerm =
   | {
       kind: 'term';
+      /**
+       * The paid term's periods; none for a `.bit` account whose item states no registration (the
+       * first period has nothing to begin at, so no term is drawn; its expiry is still stated).
+       */
       periods: TenurePeriod[];
       /** The current expiry, ms. */
       expiresAt: number;
@@ -37,15 +41,21 @@ function blockMs<T>(version: ProtocolVersion<T>, what: string): number {
   return ms;
 }
 
+/**
+ * The term of `versions` (one registration's, oldest first). `start` is where the first period
+ * begins; null when it is not stated, and then no period is made (each later one continues the
+ * first), while the expiry and the renewals are read from the versions as always.
+ */
 function termFrom<T>(
   itemId: string,
   versions: readonly { version: ProtocolVersion<T>; index: number; expires: number }[],
-  start: number,
+  start: number | null,
   firstLabel: string,
   graceEndsAt?: number
 ): IdentityTerm {
   const first = versions[0];
-  const periods: TenurePeriod[] = [{ label: firstLabel, start, end: first.expires }];
+  const periods: TenurePeriod[] =
+    start === null ? [] : [{ label: firstLabel, start, end: first.expires }];
   const renewals: { at: number; from: number; to: number }[] = [];
   for (let i = 1; i < versions.length; i++) {
     const prev = versions[i - 1].expires,
@@ -57,9 +67,12 @@ function termFrom<T>(
     if (expires === prev) continue;
     const at = blockMs(version, `${itemId} version ${index + 1}`);
     renewals.push({ at, from: prev, to: expires });
-    periods.push({ label: `renewed ${formatUtc8Date(at)}`, start: prev, end: expires });
+    if (start !== null)
+      periods.push({ label: `renewed ${formatUtc8Date(at)}`, start: prev, end: expires });
   }
-  const expiresAt = periods[periods.length - 1].end;
+  // the last version's expiry: the last period's end where periods are made (an equal expiry
+  // makes none, a lower one is refused above)
+  const expiresAt = versions[versions.length - 1].expires;
   return {
     kind: 'term',
     periods,
@@ -72,25 +85,16 @@ function termFrom<T>(
 }
 
 /**
- * Each `.bit` version's registration (`registeredAt`, Unix seconds): the one its witness states,
- * or — R3 (lane J), a version whose transaction carries no account data the API can read — the
- * registration of the version before it, as the indexer keeps it (lane N); null until a witness
- * names one.
+ * The current term of an identity, from its protocol versions (oldest first, as served).
+ *
+ * A `.bit` account's registration is not read out of its versions here: it is the API's item's
+ * (`registeredAt`, what the stored row has; null when the item states none), given by the caller,
+ * so the page and the store never disagree about it. Each version states what ITS witness
+ * states, none where its transaction carries no account data.
  */
-export function dotbitRegistrations(
-  versions: readonly ProtocolVersion<DotbitProtocol>[]
-): (string | null)[] {
-  let registration: string | null = null;
-  return versions.map(({ decoded }) => {
-    if (decoded.witnessUnreadable === null) registration = decoded.registeredAt;
-    return registration;
-  });
-}
-
-/** The current term of an identity, from its protocol versions (oldest first, as served). */
 export function identityTerm(
   protocol: ItemProtocol,
-  options: { graceEndsAt?: number } = {}
+  options: { graceEndsAt?: number; registeredAt?: number | null } = {}
 ): IdentityTerm {
   const id = protocol.itemId;
   if (!protocol.versions.length) throw new Error(`${id}: identity has no protocol versions`);
@@ -98,12 +102,18 @@ export function identityTerm(
     case 'did_ckb':
       return { kind: 'none' };
     case 'dotbit': {
-      // The witness names the registration; a recycled and re-registered account starts a new
-      // term, so only the trailing versions of the current registration are drawn.
-      const registrations = dotbitRegistrations(protocol.versions);
-      const registeredAt = registrations.at(-1)!;
+      const { registeredAt } = options;
+      if (registeredAt === undefined)
+        throw new Error(`${id}: the term of a .bit account needs its item’s registration`);
+      if (registeredAt !== null && (!Number.isSafeInteger(registeredAt) || registeredAt < 0))
+        throw new Error(`${id}: registration ${registeredAt} is not Unix seconds`);
+      const registration = registeredAt === null ? null : String(registeredAt);
+      // A recycled and re-registered account starts a new term, so only the trailing versions of
+      // the account's registration are drawn: those whose own witness states it.
+      const stated = (version: (typeof protocol.versions)[number]) =>
+        version.decoded.witnessUnreadable === null ? version.decoded.registeredAt : null;
       let from = protocol.versions.length - 1;
-      while (from > 0 && registrations[from - 1] === registeredAt) from--;
+      while (from > 0 && stated(protocol.versions[from - 1]) === registration) from--;
       const current = protocol.versions
         .slice(from)
         .map((version, i) => ({ version, index: from + i }));
@@ -116,12 +126,8 @@ export function identityTerm(
           index,
           expires: secondsMs(version.decoded.expiredAt!, `${id} version ${index + 1} expiry`),
         })),
-        // R3 (lane J): before any witness names a registration, the term is drawn from the
-        // account's first cell, the earliest the chain shows it held.
-        registeredAt === null
-          ? blockMs(current[0].version, `${id} version ${from + 1}`)
-          : secondsMs(registeredAt, `${id} registeredAt`),
-        registeredAt === null ? 'from its first cell' : 'paid at registration'
+        registration === null ? null : secondsMs(registration, `${id} registeredAt`),
+        'paid at registration'
       );
     }
     case 'bit_cell':

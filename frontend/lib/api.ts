@@ -2778,6 +2778,12 @@ interface CollectionItem {
   isLive: boolean;
   createdAtBlock: number;
   expiredAt?: number | null;
+  /**
+   * `.bit` accounts only: the account's registration as its stored row has it (Unix seconds),
+   * absent when the row states none (the indexer writes it from the latest cell's witness). The
+   * one source of an account's registration on its page.
+   */
+  registeredAt?: number;
   txHash?: string | null;
   outputIndex?: number | null;
 }
