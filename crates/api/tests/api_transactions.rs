@@ -4892,3 +4892,55 @@ async fn an_internal_error_logs_its_message_with_the_request() {
     assert!(line.contains("error_kind=\"internal_error\""), "{line}");
     assert!(line.contains(&format!("error=\"{message}\"")), "{line}");
 }
+
+/// Lane "token row and delta order", round 5: the pool route serves a pending
+/// transaction's token delta above u128 exactly. A record of the mirror
+/// whose one party spends 2 × u128::MAX of a token (the record the mirror
+/// builds for two cells of `u128::MAX` spent together,
+/// `pool::tests::a_pending_transaction_whose_token_cells_sum_above_u128_has_its_record_in_the_mirror`)
+/// is listed by `/transactions/pool` with the party's `delta` and the item's
+/// `amount` as exact decimal strings: the route projects a pool record with
+/// the projection of a committed row, which reads the wide sum as it is.
+#[tokio::test]
+async fn the_pool_route_serves_a_pending_token_delta_above_u128_exactly() {
+    use ckbadger_api::pool::{Interpretation, PoolStatus};
+    use ckbadger_store::types::{ItemDelta, ItemKind, TAG_TOKEN};
+    const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+    let state = test_app_state(test_config(test_store()));
+    let mut record = make_test_pool_record_with(
+        &[0x11; 32],
+        &[0x21; 32],
+        -1000,
+        1000,
+        PoolStatus::Pending,
+        TAG_TOKEN,
+        Interpretation::Complete,
+    );
+    record.actions.as_mut().unwrap().participants[0]
+        .item_deltas
+        .push(ItemDelta {
+            item_id: vec![0x77; 32],
+            kind: ItemKind::Token,
+            magnitude: TWICE_MAX.parse().expect("a decimal amount"),
+            negative: true,
+        });
+    state
+        .pool_mirror
+        .publish(healthy_pool_snapshot(vec![record]));
+    let (status, body) = get_json(&router_from_state(state), "/transactions/pool").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let activity = &body["data"][0]["activity"];
+    assert_eq!(
+        (
+            activity["participants"][0]["itemDeltas"][0]["delta"].as_str(),
+            activity["items"][0]["amount"].as_str(),
+            activity["items"][0]["movement"].as_str(),
+        ),
+        (
+            Some(format!("-{TWICE_MAX}").as_str()),
+            Some(TWICE_MAX),
+            Some("burn")
+        ),
+        "the pending transaction's token delta and item: {body}"
+    );
+}
