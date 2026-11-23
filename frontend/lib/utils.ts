@@ -113,6 +113,7 @@ export function formatCapacity(capacity: string | bigint): string {
   return `${full} CKB`;
 }
 
+/** A count grouped the site's one way, with a comma, in every browser: `1,234,567`. */
 export function formatNumber(num: number | bigint): string {
-  return num.toLocaleString();
+  return num.toLocaleString('en-US');
 }

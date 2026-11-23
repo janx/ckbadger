@@ -39,8 +39,9 @@ import { exactSites, type ExactKind, type ExactSite } from '@/__tests__/utils/ex
  * are the file's, not a scope's (a name bound to a rounded value anywhere is read as bound
  * everywhere in the file); rounding done in BigInt arithmetic (a `+ divisor / 2` before a
  * quotient: part B took the shown ones out, `formatPercent`'s and `percentOf`'s in B2 and
- * `formatDecimalBytes`' in B3, and the two left are a tick's grid in lib/chart-ticks.ts, exact
- * multiples of its step, and a version bar's width in components/asset/cell-versions.tsx) or by a
+ * `formatDecimalBytes`' in B3, and the one left is a version bar's width in
+ * components/asset/cell-versions.tsx; a tick's grid in lib/chart-ticks.ts, the other until lane
+ * "chart ticks and locale", rounds nothing now: its ticks are exact sums on their digits) or by a
  * function of the site's own that is not one of these calls; a float cut in its own text (a
  * `cutFloat` of a float's shortest decimal is exact to that decimal, which the float may not
  * be); a
@@ -78,7 +79,7 @@ const TOLERATED: readonly Tolerated[] = [
     what: 'exact',
     sites: { round: 1, 'number-to-text': 1 },
     reason:
-      "the axis steps: a tick's index in its run (Math.floor) and a step's decimal exponent read as its integer (stepDecimals)",
+      "the axis steps: a round step's power of ten, the floor of its logarithm, written into the decimal text the step is read from (decimalDouble; lane \"chart ticks and locale\": it was a tick's index in its run, which is a BigInt now), and a step's decimal exponent read as its integer (stepDecimals)",
   },
   // ---- topics: named, none a stated figure ----
   {

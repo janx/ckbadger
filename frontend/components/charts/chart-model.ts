@@ -10,6 +10,7 @@ import {
   exactSignedDecimalRatio,
   exactUnsignedInteger,
   cutScaledInteger,
+  decimalByPower,
   formatCompactRatio,
   formatExactDecimal,
   formatScaledInteger,
@@ -248,14 +249,6 @@ export interface ChartModel {
 export interface BucketRun {
   lo: number;
   hi: number;
-}
-
-function decimalByPower(value: string, power: number, context: string): string {
-  const n = exactUnsignedInteger(value, context);
-  const divisor = BigInt(10) ** BigInt(power);
-  const whole = n / divisor;
-  const fraction = (n % divisor).toString().padStart(power, '0').replace(/0+$/, '');
-  return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
 function multiplyDecimal(value: string, factor: bigint, context: string): string {

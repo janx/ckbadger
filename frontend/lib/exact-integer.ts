@@ -9,6 +9,25 @@ export function exactUnsignedInteger(value: string, context: string): bigint {
 }
 
 /**
+ * An API integer of base units over 10^`power` (shannons at 8, a token's own decimals) as its
+ * exact decimal, ungrouped, its trailing zeros dropped: `"123456789"` at 8 is `"1.23456789"`,
+ * `"100000000"` is `"1"`, `"26"` is `"0.00000026"`. The decimal a chart takes for a point: made
+ * from the value itself in BigInt, no float and no locale, never read back out of a figure written
+ * for a reader (lane "chart ticks and locale", 2026-11-23: a chart that took the grouped figure
+ * with its commas taken out threw in a browser that groups with "." or a space). The divisor is a
+ * BigInt power: 10^23 and beyond are no doubles (lib/format-asset.ts).
+ */
+export function decimalByPower(value: string, power: number, context: string): string {
+  if (!Number.isInteger(power) || power < 0)
+    throw new Error(`${context}: ${power} is not a number of decimals`);
+  const n = exactUnsignedInteger(value, context);
+  const divisor = BigInt(10) ** BigInt(power);
+  const whole = n / divisor;
+  const fraction = (n % divisor).toString().padStart(power, '0').replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+/**
  * value ÷ divisor CUT at `decimals`, never rounded (the house rule, readability R5: a rounded
  * figure can show a digit that is not on chain; 1.005 reads 1.00): the one form of a figure that
  * shortens an exact ratio, the H-multiplier first (lane D4 follow-up).

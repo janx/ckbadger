@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { SyncBanner } from '@/components/stats-cards';
 import type { NetworkStats } from '@/lib/api';
+import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 
 // The sync banner the home page shows over its figures (components/stats-cards.tsx). Lane E3
 // removed the six-card StatsCards grid that no page rendered, and its tests; the banner's tests,
@@ -35,6 +36,20 @@ function createBulkSyncStatus(overrides?: Record<string, unknown>) {
 }
 
 describe('SyncBanner', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Lane "chart ticks and locale", fault 1 (2026-11-23): the site groups digits one way. The
+  // banner's two block numbers were grouped by the browser's locale ("500.000 / 1.000.000" in a
+  // German browser, beside a progress written with a point).
+  it('groups its block numbers with a comma in every browser', () => {
+    germanDefaultLocale();
+    render(<SyncBanner stats={createNetworkResponse(createBulkSyncStatus())} />);
+    const banner = screen.getByTestId('sync-banner');
+    expect(banner).toHaveTextContent('50.0% (500,000 / 1,000,000)');
+  });
+
   // lane exactness, part B3: the progress and the rates are cut, never rounded: 99.96 % read
   // "100.0%" while the sync still ran, and 1,299.9 blocks a second "1.3k"
   it('cuts its progress and its rates', () => {

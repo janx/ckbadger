@@ -12,8 +12,7 @@ import { AppLink } from '@/components/ui/app-link';
 import { Hash } from '@/components/ui/hash';
 import { LockKind, LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
-import { exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
-import { formatTokenBalance } from '@/lib/format-asset';
+import { decimalByPower, exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
 import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
@@ -202,9 +201,6 @@ function time(date: string) {
     throw new Error(`Invalid indexed history date ${date}`);
   return value;
 }
-function ckbDecimal(value: string) {
-  return formatTokenBalance(value, 8).replace(/,/g, '');
-}
 /** The page of supply events a table draws, by its first and last event. */
 function eventsWhere(rows: readonly { txHash: string; transferSequence: number }[]): string {
   if (rows.length === 0) return 'no events';
@@ -290,9 +286,10 @@ export function AssetHistory({
   const capacityPoints = visible.map((p) => ({
     label: p.date,
     x: time(p.date),
+    // each part's CKB from its shannons, exact: the value itself, never a figure read back
     values: {
-      occupied: ckbDecimal(p.occupiedCapacity),
-      free: ckbDecimal(p.freeCapacity),
+      occupied: decimalByPower(p.occupiedCapacity, 8, `${p.date} occupied`),
+      free: decimalByPower(p.freeCapacity, 8, `${p.date} free`),
     },
   }));
   // The three plots share one time axis, so one gutter: the one their longest tick needs.
@@ -315,7 +312,9 @@ export function AssetHistory({
         data: visible.map((p) => ({
           label: p.date,
           x: time(p.date),
-          values: { supply: formatTokenBalance(p.supply!, token.decimals).replace(/,/g, '') },
+          // the supply itself over its decimals, exact; a token of unknown decimals in its raw
+          // base units (the plot's name says so), never the figure written for a reader read back
+          values: { supply: decimalByPower(p.supply!, token.decimals ?? 0, `${p.date} supply`) },
         })),
         series: [{ key: 'supply', label: 'Supply', assetClass: 'tokens' }],
         unit: supplyUnit!,

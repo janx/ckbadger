@@ -84,6 +84,9 @@ interface Day {
   date: string;
   shannons: bigint;
   depositors: string;
+  /** The day's share of circulation as the route sends it, a decimal: what the share line draws. */
+  share: string;
+  /** The same share as a figure, its whole part grouped: what a reader is told. */
   ratio: string;
 }
 interface Week {
@@ -122,6 +125,7 @@ function joinDays(deposited: ChartResponse, ratio: ChartResponse): Day[] {
       depositors: exactUnsignedInteger(row.value2, `DAO depositors on ${row.date}`).toLocaleString(
         'en-US'
       ),
+      share,
       ratio: formatExactDecimal(share, 'DAO circulation ratio'),
     };
   });
@@ -425,7 +429,8 @@ function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const { days } = series;
   const last = days.length - 1;
-  const shares = days.map((d) => Number(d.ratio.replace(/,/g, '')));
+  // geometry, from the route's decimal itself (never the grouped figure read back)
+  const shares = days.map((d) => Number(d.share));
   const ticks = niceTicks(0, Math.max(...shares), 3);
   const top = ticks.values[ticks.values.length - 1];
   const active = pin.active !== null && pin.active <= last ? pin.active : null;

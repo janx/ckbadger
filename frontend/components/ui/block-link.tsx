@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import Link, { type LinkLook } from '@/components/ui/link';
-import { formatBlockNumber } from '@/lib/format-block';
+import { blockHeight, formatBlockNumber } from '@/lib/format-block';
 import { unitText } from '@/components/ui/units';
 
 /**
@@ -19,10 +19,11 @@ export function BlockLink({
   look?: Extract<LinkLook, 'key' | 'inline'>;
   className?: string;
 }) {
-  const name = formatBlockNumber(number);
+  // the link from the height itself, the name from the same height: never the name read back
+  const height = blockHeight(number);
   return (
-    <Link href={`/blocks/${name.slice(1).replace(/,/g, '')}`} look={look} className={className}>
-      {name}
+    <Link href={`/blocks/${height}`} look={look} className={className}>
+      {formatBlockNumber(height)}
     </Link>
   );
 }

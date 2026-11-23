@@ -47,9 +47,15 @@ export function SyncBanner({ stats }: { stats: NetworkStats }) {
           />
           % (
           <TerminalNumber
-            value={syncStatus.syncedBlock.toLocaleString()}
+            value={syncStatus.syncedBlock.toLocaleString('en-US')}
             glowIntensity="none"
-          /> / <TerminalNumber value={syncStatus.tipBlock.toLocaleString()} glowIntensity="none" />)
+          />{' '}
+          /{' '}
+          <TerminalNumber
+            value={syncStatus.tipBlock.toLocaleString('en-US')}
+            glowIntensity="none"
+          />
+          )
         </span>
       </div>
       {hasExtraInfo && (

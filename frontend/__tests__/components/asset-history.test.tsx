@@ -7,6 +7,7 @@ import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { yTickLabels, plotLeftOf } from '@/__tests__/utils/y-ticks';
 import { factsOf } from '@/__tests__/utils/facts';
+import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 const daily = [
   {
     date: '2024-01-01',
@@ -836,5 +837,116 @@ describe('Asset history', () => {
       )
     ).toThrow('2024-01-01: the API sends no freeCapacity: it is older than this page');
     error.mockRestore();
+  });
+
+  // Lane "chart ticks and locale", fault 1 (2026-11-23): each chart took its number from the
+  // figure written for a reader, grouped by the browser's locale, with the commas taken out. A
+  // browser that groups with "." (German) or a space (French) handed the chart "1.234.567", which
+  // is no decimal, and the token page's history threw. The charts read the values themselves; the
+  // figures a reader is told keep the site's one grouping.
+  it('draws its plots in a browser that does not group digits with a comma', () => {
+    stubChartWidth(1248);
+    germanDefaultLocale();
+    try {
+      // the fixture's days, a hundred times the CKB (10,000 and 20,000 CKB: a figure with a
+      // group) and a supply in the millions
+      const thousands = daily.map((day, i) => ({
+        date: day.date,
+        capacity: `${day.capacity}00`,
+        occupiedCapacity: `${day.occupiedCapacity}00`,
+        freeCapacity: `${day.freeCapacity}00`,
+        supply: String(1234567 * (i + 1)),
+      }));
+      render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={thousands}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: 'T', decimals: 0 }}
+        />
+      );
+      const supply = screen.getByRole('img', { name: 'Supply, T' });
+      expect(yTickLabels(supply).map((t) => t.textContent)).toEqual(['1M', '1.5M', '2M', '2.5M']);
+      const held = screen.getByRole('img', { name: 'CKB held in its cells, CKB' });
+      expect(yTickLabels(held).map((t) => t.textContent)).toEqual(['0', '10k', '20k']);
+      for (const plot of [supply, held]) expect(plot.outerHTML).not.toMatch(/NaN|Infinity/);
+      // what a reader is told is grouped the site's way, not the browser's
+      const facts = new Map(factsOf(screen.getByLabelText('History readout')));
+      expect(facts.get('supply')).toBe('2,469,134 T');
+      expect(facts.get('held')).toBe('20,000.000001 CKB');
+      expect(facts.get('free')).toBe('13,900.000001 CKB');
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Lane "chart ticks and locale", fault 2 (2026-11-23): the axis of a very large supply. A tick
+  // was a double's product, off its grid (3 × 2e30 is 6.000000000000001e30), and its label every
+  // digit of it before "B", the largest unit a tick could say: "6000000000000001000000B", 23
+  // characters, a 173.6 px gutter for all three plots of a 358 px phone; 32 characters for
+  // 3 × u128::MAX at no decimals. A tick is on its grid at every magnitude, and an axis whose
+  // step is 1e13 or more is written in scientific notation. The readout is the exact supply.
+  it('writes the axis of a supply as large as u128 and above on its grid, in scientific notation', () => {
+    stubChartWidth(358);
+    try {
+      const U128_MAX = BigInt('340282366920938463463374607431768211455');
+      const supplies = (times: readonly number[]) =>
+        daily.map((day, i) => ({ ...day, supply: (U128_MAX * BigInt(times[i])).toString() }));
+      // 8 decimals, u128::MAX then twice it (the API test's own token): 3.4e30 to 6.8e30 tokens
+      const first = render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={supplies([1, 2])}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: 'T', decimals: 8 }}
+        />
+      );
+      let supply = screen.getByRole('img', { name: 'Supply, T' });
+      expect(yTickLabels(supply).map((t) => t.textContent)).toEqual([
+        '2e30',
+        '4e30',
+        '6e30',
+        '8e30',
+      ]);
+      // the gutter the plots share is the least one: no tick of the page is longer than 4 glyphs
+      expect(new Set(screen.getAllByRole('img').map(plotLeftOf))).toEqual(new Set([48]));
+      expect(supply.outerHTML).not.toMatch(/NaN|Infinity/);
+      expect(new Map(factsOf(screen.getByLabelText('History readout'))).get('supply')).toBe(
+        '6,805,647,338,418,769,269,267,492,148,635.3642291 T'
+      );
+      first.unmount();
+      // no decimals, u128::MAX then three times it: 3.4e38 to 1.02e39 tokens, 40 digits
+      render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={supplies([1, 3])}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: 'T', decimals: 0 }}
+        />
+      );
+      supply = screen.getByRole('img', { name: 'Supply, T' });
+      expect(yTickLabels(supply).map((t) => t.textContent)).toEqual([
+        '2.5e38',
+        '5e38',
+        '7.5e38',
+        '1e39',
+        '1.25e39',
+      ]);
+      // "1.25e39", 7 glyphs at 7.2 px and the 8 px to the plot: it was 32 glyphs, 238.4 px
+      expect(new Set(screen.getAllByRole('img').map(plotLeftOf))).toEqual(new Set([58.4]));
+      expect(new Map(factsOf(screen.getByLabelText('History readout'))).get('supply')).toBe(
+        '1,020,847,100,762,815,390,390,123,822,295,304,634,365 T'
+      );
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

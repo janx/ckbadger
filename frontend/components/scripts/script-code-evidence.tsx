@@ -12,13 +12,13 @@ import type {
   ScriptHistoryMarkerApi,
   StackedAreaChartResponse,
 } from '@/lib/api';
-import { formatCkbAmount } from '@/lib/utils';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { CODE_CLASS_COLORS, CODE_CLASS_KEYS } from '@/lib/design-tokens';
 import { color, inkOnFill } from '@/lib/palette';
 import { useTheme } from '@/hooks/useTheme';
-import { formatExactDecimal } from '@/lib/exact-integer';
+import { cutScaledInteger, exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
+import { SHANNONS_PER_CKB } from '@/lib/ckb-decimal';
 import { formatBlockNumber } from '@/lib/format-block';
 import { partitionSpans } from '@/lib/partition-geometry';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -539,9 +539,15 @@ export function ScriptCapacityEvidenceChart({
         data={chart.data.map((point) => ({
           label: point.date,
           values: Object.fromEntries(
+            // a series' CKB from its shannons, all eight decimals (the caption writes them):
+            // the value itself, never a grouped figure read back
             Object.entries(point.values).map(([series, shannons]) => [
               series,
-              formatCkbAmount(shannons).full.replaceAll(',', ''),
+              cutScaledInteger(
+                exactUnsignedInteger(shannons, `script cell capacity ${point.date}: ${series}`),
+                SHANNONS_PER_CKB,
+                8
+              ),
             ])
           ),
         }))}
