@@ -2255,7 +2255,20 @@ impl Indexer {
             // every transaction. (It was read inside the UDT stage only, so a
             // claim in a batch with no UDT movement was dropped.)
             let max_supply_observations = collect_token_max_supply_observations(&all_tx_data);
-            if !udt_tx_contexts.is_empty() || !max_supply_observations.is_empty() {
+            // A binding of a token's on-chain metadata is a chain fact of the
+            // block that makes it too, and it needs neither a token cell
+            // that carries an amount nor a claim: a Unique Cell beside a
+            // cell of the token too short for an amount binds. Every binding
+            // needs an output under the Unique Cell's pair, so that is the
+            // third opener of this stage (`creates_a_unique_cell`: it cannot
+            // miss a binding). (The stage was entered for the first two
+            // only, so a binding in a batch with neither was not looked for
+            // and never reached the token's stored row.)
+            let creates_a_unique_cell = creates_a_unique_cell(&all_tx_data);
+            if !udt_tx_contexts.is_empty()
+                || !max_supply_observations.is_empty()
+                || creates_a_unique_cell
+            {
                 // Types carried by inputs created before this batch, projected
                 // from the prefetched input view this write already resolved —
                 // no second resolution path. Every input of every non-cellbase
@@ -2407,8 +2420,12 @@ impl Indexer {
                 // - on-chain metadata bound to it (`onchain_token_info`).
                 // (The fourth was missing here when the loop was made one: a
                 // binding in a batch with no transfer, first cell or claim
-                // was collected above and then not written.) Each row is
-                // written in the scope of the block that changes it.
+                // was collected above and then not written.) These four are
+                // every opener: the stage itself is entered for a token cell
+                // with an amount (a transfer or a first cell), a claim, or a
+                // Unique Cell output (which every binding needs), and each of
+                // those reaches this call through one of the four. Each row
+                // is written in the scope of the block that changes it.
                 if !all_transfers.is_empty()
                     || !token_first_cells.is_empty()
                     || !max_supply_observations.is_empty()
@@ -17936,6 +17953,64 @@ mod tests {
                     ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
                 ),
                 "the co-occurrence of the token's first block"
+            );
+        }
+
+        /// Sentence 3, test 2: after the token's first block, a binding in a
+        /// batch that holds NO token cell with an amount, created or consumed,
+        /// and no max-supply claim. Block 101 issues the extension token (its
+        /// row, unnamed). Block 102 spends a plain cell and creates the Unique
+        /// Cell the token's extension names, without a total supply, and a
+        /// cell of the token too short for an amount: a binding, and nothing
+        /// else of any token. It counts, on all three ways. The live UDT
+        /// stage was entered for a batch that moves a token cell with an
+        /// amount or holds a claim and for no other, so with 102 in a batch
+        /// of its own the stage never looked for the binding; with 101 and
+        /// 102 in one batch, and on the bulk sync, the token was named.
+        #[tokio::test]
+        async fn a_binding_in_a_batch_without_a_token_amount_or_a_claim_reaches_the_tokens_row() {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let name = d3_tx(
+                0xe2,
+                // the plain change of the issuance, and nothing of a token
+                vec![input(0xe1, 1)],
+                vec![
+                    unique_cell(unique_type_script(), unique_data_of(8, "Late Name", "LTE")),
+                    ext_token_cell(lock_script_b(), "0x0102030405060708".to_string()),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![funding_block(), d3_block(101, issue), d3_block(102, name)];
+            let row = token_row_on_three_ways(
+                "a binding in a batch with no token amount and no claim",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!((row.first_seen_block, row.transfers_count), (101, 1));
+            assert_eq!(
+                row.max_supply, None,
+                "the Unique Cell states no total supply"
+            );
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    Some("Late Name"),
+                    Some("LTE"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the binding of block 102"
             );
         }
 

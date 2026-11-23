@@ -522,6 +522,31 @@ impl OnchainTokenInfoTimeline {
     }
 }
 
+/// Whether a batch's transactions create a cell under the Unique Cell's
+/// pair ([`is_unique_cell`]): the live UDT stage's opener for bindings (lane
+/// "token metadata one rule", sentence 3).
+///
+/// It is a necessary condition of BOTH kinds of binding, so a batch without
+/// such an output holds none and the opener cannot miss one: an extension
+/// binding is of a transaction's output that IS the Unique Cell by its pair
+/// ([`bound_unique_cell`]), and a co-occurrence needs an output typed by the
+/// Unique Cell ([`collect_issuance_cooccurrence_binding`]). It is cheap: a
+/// typed output's code hash against the registry's few (most decided by the
+/// first byte), the pair asked only on a match, and it stops at the first.
+/// What it lets through beside bindings is a batch that creates a Unique
+/// Cell which binds nothing; the stage then collects no binding and writes
+/// no row.
+pub(crate) fn creates_a_unique_cell(all_tx_data: &[TxData]) -> bool {
+    all_tx_data.iter().any(|tx_data| {
+        tx_data.cells.iter().any(|cell| {
+            cell.type_code_hash
+                .as_deref()
+                .zip(cell.type_hash_type)
+                .is_some_and(|(code_hash, hash_type)| is_unique_cell(code_hash, hash_type))
+        })
+    })
+}
+
 /// Record one binding of `token_type_hash`, made in `block_number`, at the
 /// end of the token's bindings of the batch.
 fn record_binding(
@@ -2099,6 +2124,60 @@ mod tests {
         assert_eq!(from_six(7), Some("Token"));
         // first block 8: neither
         assert_eq!(timeline.winner_through(8, i64::MAX), None);
+    }
+
+    /// Lane "token metadata one rule", sentence 3: the live UDT stage's
+    /// opener for bindings. A batch that creates a cell under the Unique
+    /// Cell's pair opens it, whatever else the batch holds (here: nothing of
+    /// any token); a batch that creates none does not, and neither does a
+    /// cell under the Unique Cell's code hash by a hash type that runs no
+    /// Unique Cell. Both kinds of binding need such an output, so no batch
+    /// with a binding is left out: the two collectors' transactions (an
+    /// extension binding, a co-occurrence) open it.
+    #[test]
+    fn test_creates_a_unique_cell_is_the_opener_no_binding_can_miss() {
+        let unique = || dummy_unique_token_info_cell(vec![0xAB; UNIQUE_TYPE_ARGS_LEN], 42_000);
+        let plain_xudt = || dummy_xudt_cell([0x9C; 32], vec![0x01; 32]);
+        let tx = |cells| dummy_tx_data([0xD1; 32], false, vec![], cells, vec![]);
+
+        assert!(!creates_a_unique_cell(&[]));
+        assert!(!creates_a_unique_cell(&[tx(vec![plain_xudt()])]));
+        // the Unique Cell alone: no token cell, no claim, no binding either
+        assert!(creates_a_unique_cell(&[tx(vec![unique()])]));
+        // in any transaction of the batch, at any output
+        assert!(creates_a_unique_cell(&[
+            tx(vec![plain_xudt()]),
+            tx(vec![plain_xudt(), unique()])
+        ]));
+        // the Unique Cell's code hash by `type` runs no Unique Cell
+        let mut by_type = unique();
+        by_type.type_hash_type = Some(1);
+        assert!(!creates_a_unique_cell(&[tx(vec![by_type])]));
+
+        // every batch a collector binds in opens it: an extension binding…
+        let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
+        let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
+        let ext_type_args = build_xudt_type_args_with_extension_in_args([0x01; 32], &script_vec);
+        let extension = [tx(vec![
+            dummy_unique_token_info_cell(unique_type_args, 42_000),
+            dummy_xudt_cell([0x9C; 32], ext_type_args),
+        ])];
+        assert_eq!(
+            collect_token_onchain_info(&extension, &HashMap::new())
+                .get([0x9C; 32].as_slice())
+                .map(|timeline| timeline.winner().binding),
+            Some(OnchainInfoBinding::XudtExtension)
+        );
+        assert!(creates_a_unique_cell(&extension));
+        // … and a co-occurrence
+        let cooccurrence = [tx(vec![unique(), plain_xudt()])];
+        assert_eq!(
+            collect_token_onchain_info(&cooccurrence, &HashMap::new())
+                .get([0x9C; 32].as_slice())
+                .map(|timeline| timeline.winner().binding),
+            Some(OnchainInfoBinding::IssuanceCooccurrence)
+        );
+        assert!(creates_a_unique_cell(&cooccurrence));
     }
 
     /// Lane "token metadata one rule", sentence 2: every binding of a batch
