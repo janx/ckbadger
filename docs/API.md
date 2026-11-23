@@ -588,6 +588,11 @@ index in one pinned read view. It returns:
   each contains `cellCount`, `capacity`, `occupiedCapacity`.
 - `holdings`: `dao` counts live DAO cells (both phases), `token` counts distinct
   types with a positive balance, `object` and `identity` count current items.
+  A cell under a protocol's type script that the indexer records as no item (the
+  `.cell` ring root; a `.bit` AccountCell whose data names no account, the DAS
+  root AccountCell, by the indexer's marker) is a `script` cell with no display; a
+  `.bit` AccountCell with neither its account id nor that marker fails the request,
+  named (the index lost a row).
   A zero-amount token cell contributes capacity and a token cell count, but no
   positive-balance token holding; this agrees with `/addresses/{addr}/tokens`.
   So does a cell under a token's type script whose data is too short to hold an
