@@ -765,6 +765,45 @@ describe('Block board · second tier', () => {
     expect(time.querySelector('title')).toHaveTextContent('header time 18446744073709551615 ms');
   });
 
+  // Lane "rvom harvest, no re-sync", round 3, item 2: the last date the API states for an uncle,
+  // 9999-12-31T23:59:59.999Z, is 07:59:59 on this site's UTC+8 clock (the first hours of 10000),
+  // and the row and the diagram's tile write it whole; one millisecond later is not a date.
+  it('reads an uncle header time on both sides of the last date the API states', async () => {
+    const last = { timestamp: '9999-12-31T23:59:59.999+00:00', timestampMs: '253402300799999' };
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      uncles: [{ ...block.uncles[0], ...last }],
+    });
+    const uncle = await api.getBlockUncle(String(N), 0);
+    vi.mocked(api.getBlockUncle).mockResolvedValue({
+      ...uncle,
+      ...last,
+      msAfterSibling: 251_702_300_799_999,
+    });
+    const { unmount } = render(<BlockDetailPage />);
+    const uncles = (await screen.findByRole('heading', { name: 'Uncles' })).closest('section')!;
+    await waitFor(() => expect(uncles).toHaveTextContent('07:59:59 UTC+8'));
+    const diagram = await screen.findByRole('region', { name: 'Chain position diagram' });
+    expect(diagram.querySelector('[data-uncle-time]')).toHaveTextContent('07:59:59 UTC+8');
+    unmount();
+
+    const none = { timestamp: null, timestampMs: '253402300800000' };
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      uncles: [{ ...block.uncles[0], ...none }],
+    });
+    vi.mocked(api.getBlockUncle).mockResolvedValue({ ...uncle, ...none, msAfterSibling: null });
+    render(<BlockDetailPage />);
+    const later = (await screen.findByRole('heading', { name: 'Uncles' })).closest('section')!;
+    await waitFor(() =>
+      expect(later).toHaveTextContent('header time 253402300800000 ms, not a date')
+    );
+    const tile = (
+      await screen.findByRole('region', { name: 'Chain position diagram' })
+    ).querySelector('[data-uncle-time]')!;
+    expect(tile).toHaveTextContent('time is not a date');
+  });
+
   it('opens the raw header with JSON and Markdown and the decoded epoch (BA-19)', async () => {
     render(<BlockDetailPage />);
     const raw = (await screen.findByText('Raw data')).closest('details')!;

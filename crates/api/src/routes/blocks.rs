@@ -383,11 +383,17 @@ fn format_hash(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-/// RFC 3339 of a header's millisecond timestamp, when it is a date the
-/// formatter can express (chrono's range, about ±262,000 years) — the one
-/// header date formatter.
+/// RFC 3339 of a header's millisecond timestamp, when it is a date in the form
+/// the answer promises — the one header date formatter. RFC 3339 has a
+/// four-digit year (0000 to 9999); chrono writes the years beyond with a sign
+/// and five or six digits, which no RFC 3339 reader takes (round 3 of lane
+/// "rvom harvest, no re-sync", item 2), so a time outside those years is no
+/// date here, like one past chrono's own range.
 fn header_date(ms: i64) -> Option<String> {
-    chrono::DateTime::from_timestamp_millis(ms).map(|date| date.to_rfc3339())
+    use chrono::Datelike;
+    chrono::DateTime::from_timestamp_millis(ms)
+        .filter(|date| (0..=9999).contains(&date.year()))
+        .map(|date| date.to_rfc3339())
 }
 
 /// RFC 3339 of a canonical header's millisecond timestamp. Consensus bounds a

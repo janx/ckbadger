@@ -24,7 +24,7 @@ export function cn(...inputs: ClassValue[]) {
 
 /** Raw block timestamp displayed in the indexer's fixed UTC+8 calendar timezone. */
 export function formatUtc8Date(timestamp: string | number): string {
-  return utc8Iso(timestampMs(timestamp, 'block timestamp')).slice(0, 10);
+  return utc8Clock(timestampMs(timestamp, 'block timestamp')).date;
 }
 
 /** A feed row's relative age in one unit ("5m ago"): format-age's one form (U-15). */
@@ -49,19 +49,29 @@ function timestampMs(timestamp: string | number | Date, what = 'timestamp'): num
   return value;
 }
 
-function utc8Iso(ms: number): string {
-  return new Date(ms + UTC8_OFFSET_MS).toISOString();
+/**
+ * A time on the UTC+8 clock, its date (`2026-10-22`) and its time of day (`22:43:55`), read from
+ * the shifted date's fields: a year of five digits stays whole (the last eight hours of 9999 UTC
+ * are the first of 10000 here; an ISO string writes that year "+010000", which fixed slices cut).
+ */
+function utc8Clock(ms: number): { date: string; time: string } {
+  const shifted = new Date(ms + UTC8_OFFSET_MS);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${String(shifted.getUTCFullYear()).padStart(4, '0')}-${two(shifted.getUTCMonth() + 1)}-${two(shifted.getUTCDate())}`,
+    time: `${two(shifted.getUTCHours())}:${two(shifted.getUTCMinutes())}:${two(shifted.getUTCSeconds())}`,
+  };
 }
 
 /** The site's one clock (D2): `2026-10-22 22:43:55 UTC+8`, for chain and observer times alike. */
 export function formatUtc8DateTime(timestamp: string | number | Date): string {
-  const shifted = utc8Iso(timestampMs(timestamp));
-  return `${shifted.slice(0, 10)} ${shifted.slice(11, 19)} UTC+8`;
+  const { date, time } = utc8Clock(timestampMs(timestamp));
+  return `${date} ${time} UTC+8`;
 }
 
 /** The time-of-day part of the same clock: `22:43:55 UTC+8`. */
 export function formatUtc8Time(timestamp: string | number | Date): string {
-  return formatUtc8DateTime(timestamp).slice(11);
+  return `${utc8Clock(timestampMs(timestamp)).time} UTC+8`;
 }
 
 /** Protocol/cache Unix-second timestamps on the same UTC+8 clock (OB-1). */

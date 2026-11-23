@@ -274,6 +274,47 @@ describe('Uncle detail page', () => {
     expect(screen.getByText('Header version 2147483648')).toBeInTheDocument();
   });
 
+  // Lane "rvom harvest, no re-sync", round 3, item 2: the API's answers on both sides of the last
+  // date it states (an RFC 3339 year has four digits): 253402300799999 ms is
+  // 9999-12-31T23:59:59.999Z, on this page's clock 10000-01-01 07:59:59 UTC+8; one millisecond
+  // later is not a date. The API served "+10000-01-01T00:00:00+00:00" for the second, which no
+  // reader takes, and this page threw on it.
+  it('reads an uncle time on both sides of the last date the API states', async () => {
+    params.current = { id: '8775638', index: '0' };
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          timestamp: '9999-12-31T23:59:59.999+00:00',
+          timestampMs: '253402300799999',
+          msAfterSibling: 251_702_300_799_999,
+        })
+      )
+    );
+    const { unmount } = render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    expect(screen.getByRole('group', { name: 'Uncle status' })).toHaveTextContent(
+      '10000-01-01 07:59:59 UTC+8'
+    );
+    unmount();
+
+    server.use(
+      http.get('/api/:network/v1/blocks/:id/uncles/:index', () =>
+        HttpResponse.json({
+          ...blockUncle,
+          timestamp: null,
+          timestampMs: '253402300800000',
+          msAfterSibling: null,
+        })
+      )
+    );
+    render(<UncleDetailPage />);
+    await screen.findByRole('heading', { name: '#8,775,637' });
+    const strip = screen.getByRole('group', { name: 'Uncle status' });
+    expect(strip).toHaveTextContent('253402300800000 ms');
+    expect(strip).toHaveTextContent('not a date · consensus does not check an uncle’s time');
+  });
+
   it('refuses sibling facts that contradict each other', async () => {
     params.current = { id: '8775638', index: '0' };
     server.use(

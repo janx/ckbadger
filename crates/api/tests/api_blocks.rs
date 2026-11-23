@@ -1197,6 +1197,32 @@ async fn an_uncle_header_with_any_version_and_timestamp_is_stated() {
     assert_eq!(json["msAfterSibling"], 500, "{json}");
 }
 
+/// The time an uncle's answer calls a date is RFC 3339 with a four-digit year
+/// (0000 to 9999), the form the answer promises and the page reads; any other
+/// value is "not a date", stated by its milliseconds (lane "rvom harvest, no
+/// re-sync", round 3, item 2; the reader's finding 2: chrono writes years
+/// 10000 to 262142 with a signed five- or six-digit year, which no RFC 3339
+/// reader takes, and the pages failed on it). The boundary, both sides:
+/// 9999-12-31T23:59:59.999Z is a date; one millisecond later is not.
+#[tokio::test]
+async fn an_uncle_time_is_a_date_only_with_a_four_digit_year() {
+    let fixture = uncle_fixture_with_header(true, [0x37; 32], 0, 253_402_300_799_999).await;
+    let (status, json) = get_json(&fixture.app, "/blocks/440/uncles/0").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["timestamp"], "9999-12-31T23:59:59.999+00:00", "{json}");
+    assert_eq!(json["timestampMs"], "253402300799999", "{json}");
+    // the sibling's time is the store's 1_700_000_000_000
+    assert_eq!(json["msAfterSibling"], 251_702_300_799_999i64, "{json}");
+
+    let fixture = uncle_fixture_with_header(true, [0x37; 32], 0, 253_402_300_800_000).await;
+    let (status, json) = get_json(&fixture.app, "/blocks/440/uncles/0").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json["timestamp"].is_null(), "{json}");
+    assert_eq!(json["timestampMs"], "253402300800000", "{json}");
+    assert_eq!(json["sameParentAs"], 439, "{json}");
+    assert!(json["msAfterSibling"].is_null(), "{json}");
+}
+
 /// R6 (lane J, J5): the block page lists its uncles with their header time;
 /// an uncle whose timestamp is no date made the whole block's page 500.
 #[tokio::test]
@@ -1230,6 +1256,53 @@ async fn a_block_embedding_an_uncle_whose_timestamp_is_no_date_is_served() {
     assert!(uncle["timestamp"].is_null(), "{detail}");
     assert_eq!(uncle["timestampMs"], "18446744073709551615", "{detail}");
     assert_eq!(uncle["number"], 499, "{detail}");
+}
+
+/// Block 500's detail, its one uncle's header time `timestamp`.
+async fn block_500_with_an_uncle_at(timestamp: u64) -> (StatusCode, serde_json::Value) {
+    use ckb_types::{core, prelude::*};
+    let store = test_store();
+    seed_proposer_header(&store, 500, &[0x50; 32]);
+    seed_proposer_header(&store, 489, &[0x48; 32]);
+    let server = MockServer::start().await;
+    mount_block_economic_state_not_finalized(&server).await;
+    let mut config = test_config(store);
+    config.ckb_rpc_url = server.uri();
+    let app = create_router(attach_block_evidence_with_uncles(
+        config,
+        &[500],
+        b"ckb 0.210.0",
+        &|number, _| {
+            core::BlockBuilder::default()
+                .number(((number - 1) as u64).pack())
+                .epoch(core::EpochNumberWithFraction::new(1, 0, 1800).pack())
+                .timestamp(timestamp.pack())
+                .build()
+                .as_uncle()
+        },
+    ))
+    .await;
+    get_json(&app, "/blocks/500").await
+}
+
+/// The block detail's `uncles[]` by the same rule (round 3, item 2): a date
+/// only with a four-digit year, both sides of the boundary.
+#[tokio::test]
+async fn a_block_states_its_uncles_time_as_a_date_only_with_a_four_digit_year() {
+    let (status, detail) = block_500_with_an_uncle_at(253_402_300_799_999).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let uncle = &detail["uncles"][0];
+    assert_eq!(
+        uncle["timestamp"], "9999-12-31T23:59:59.999+00:00",
+        "{detail}"
+    );
+    assert_eq!(uncle["timestampMs"], "253402300799999", "{detail}");
+
+    let (status, detail) = block_500_with_an_uncle_at(253_402_300_800_000).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let uncle = &detail["uncles"][0];
+    assert!(uncle["timestamp"].is_null(), "{detail}");
+    assert_eq!(uncle["timestampMs"], "253402300800000", "{detail}");
 }
 
 #[tokio::test]
