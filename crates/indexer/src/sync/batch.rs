@@ -2926,6 +2926,24 @@ impl Indexer {
                                     .writer
                                     .consume_dotbit_account_with_state(
                                         account_id,
+                                        // The consumed AccountCell's own
+                                        // lock: pass 3 derived the script
+                                        // hashes of every input it resolved
+                                        // (and fails the batch at an input
+                                        // it cannot resolve), so no chain
+                                        // shape lacks them here.
+                                        &input_script_hashes
+                                            .get(&key)
+                                            .ok_or_else(|| {
+                                                anyhow!(
+                                                    "consumed .bit AccountCell has no derived script hashes: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                                    parsed.number,
+                                                    hex::encode(tx_data.hash),
+                                                    hex::encode(&key.0),
+                                                    key.1
+                                                )
+                                            })?
+                                            .0,
                                         parsed.number,
                                         &tx_data.hash,
                                         &mut data_batch,

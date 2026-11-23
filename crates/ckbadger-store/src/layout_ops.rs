@@ -197,6 +197,21 @@ use rocksdb::DB;
 ///   No row format and no column family changes: the rows differ in what
 ///   they say, and nothing in a layout-11 row tells which rule wrote it.
 ///
+///   The re-sync set of layout 12 carries more, with no number of its own
+///   (lane "rvom harvest, re-sync set", round A):
+///   - K1: a Spore, an m-NFT token or a `.bit` account moved by one
+///     transaction (its cell consumed and created again by it; a `.bit`
+///     account for another owner) counts one hourly transfer of its
+///     collection (`stats_spore` 0x0D by the cluster, `stats_mnft` 0x0E by
+///     the class or the `.bit` collection) on the live path as on the bulk
+///     sync. A layout-11 build's LIVE path counted none (it consumed the
+///     transaction's inputs before it inserted the outputs and counted only
+///     a row still live at the insert), so a layout-11 store holds the
+///     hourly transfer rows of the blocks its bulk sync built and none of
+///     the blocks its live path wrote: each such collection's 24-hour
+///     transfer count fell to zero within a day of the hand-over. The key
+///     and the value are the same.
+///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants

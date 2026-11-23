@@ -630,6 +630,202 @@ async fn the_recognized_type_codes_are_written_alike_by_both_paths_and_survive_a
 }
 
 // ---------------------------------------------------------------------------
+// An item moved by one transaction is one hourly transfer, on both sync paths
+// (lane "rvom harvest, re-sync set", round A, K1)
+// ---------------------------------------------------------------------------
+
+/// The item of each standard that one transaction of the protocol chain
+/// moves, and the hourly transfer row the move counts: the standard, the
+/// block of the move, the row's column family and its key.
+///
+/// - the Spore: block 6 spends its cell and creates it again under another
+///   lock, in its cluster (`stats_spore`, the cluster's hour);
+/// - the m-NFT token: block 9 does the same to the token (`stats_mnft`, its
+///   class's hour);
+/// - the `.bit` account: block 13 spends its AccountCell and creates the
+///   account's cell under another lock (`stats_mnft`, the `.bit`
+///   collection's hour).
+///
+/// The bulk sync counts each (`ObjectOwner::insert_spore`,
+/// `insert_mnft_token`, `insert_dotbit`: the item's cell consumed by the
+/// transaction that creates it again; for `.bit`, by another owner).
+fn moved_item_hourly_rows(
+    chain: &[BlockResponseWithCycles],
+) -> [(&'static str, usize, &'static str, Vec<u8>); 3] {
+    let hour = |block: usize| {
+        let timestamp = &chain[block].block.header.timestamp;
+        let ms = i64::from_str_radix(timestamp.trim_start_matches("0x"), 16).unwrap();
+        ckbadger_common::stats_bucket::stats_hour_index(ms).unwrap()
+    };
+    let mut class_id = [0x15u8; 20].to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    [
+        (
+            "Spore",
+            6,
+            ckbadger_store::CF_STATS_SPORE,
+            keys::encode_spore_hourly_key(&[0x11; 32], hour(6)),
+        ),
+        (
+            "m-NFT token",
+            9,
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(&class_id, hour(9)),
+        ),
+        (
+            ".bit account",
+            13,
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(
+                &ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION,
+                hour(13),
+            ),
+        ),
+    ]
+}
+
+/// The rows of `stats_spore` and `stats_mnft`, whole.
+fn object_stats_rows(store: &CkbadgerStore) -> Dump {
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, _), _)| {
+            *cf == ckbadger_store::CF_STATS_SPORE || *cf == ckbadger_store::CF_STATS_MNFT
+        })
+        .collect()
+}
+
+/// K1: a Spore, an m-NFT token and a `.bit` account moved by one transaction
+/// each count one hourly transfer of their collection, on the bulk sync and
+/// on the live path alike: the named row holds 1 in the store the bulk sync
+/// built and in the stores the live path wrote (a block per batch, and the
+/// chain in one batch), and `stats_spore` and `stats_mnft` are the same,
+/// whole, in the three.
+///
+/// The live path consumes a transaction's inputs before it inserts its
+/// outputs, so the moved item's row was never live at the insert and the
+/// live path counted nothing: after a bulk sync each collection's
+/// `transfers24h` decayed to zero at the live tip.
+#[tokio::test]
+async fn an_item_moved_by_one_transaction_is_one_hourly_transfer_on_both_sync_paths() {
+    let chain = protocol_chain(0);
+    let tip = 16usize;
+
+    let FixtureStores {
+        domain: bulk,
+        _append: append,
+        _dirs,
+    } = open_fixture_stores();
+    ckbadger_indexer::sync::bulk_build_into_stores_for_test(&bulk, &append, &chain[..=tip])
+        .unwrap_or_else(|e| panic!("bulk build to {tip}: {e:#}"));
+    let bulk_rows = object_stats_rows(&bulk);
+
+    let per_block = open_stores();
+    sync_prefix(&per_block, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let one_batch = open_stores();
+    sync_prefix(
+        &one_batch,
+        &chain,
+        &chunked_plan(chain.len(), chain.len()),
+        0,
+        tip,
+    )
+    .await;
+
+    let one = 1i64.to_le_bytes().to_vec();
+    let mut failures = Vec::new();
+    for (standard, block, cf, key) in moved_item_hourly_rows(&chain) {
+        assert_eq!(
+            bulk_rows.get(&(cf, key.clone())),
+            Some(&one),
+            "fixture: the bulk sync counts the {standard} moved by block {block} once"
+        );
+        for (shape, live) in [
+            ("a block per batch", &per_block),
+            ("the chain in one batch", &one_batch),
+        ] {
+            let row = object_stats_rows(&live.domain).remove(&(cf, key.clone()));
+            if row.as_ref() != Some(&one) {
+                failures.push(format!(
+                    "{standard} moved by block {block}, live ({shape}): {} holds {}, the bulk \
+                     sync wrote 0x{}",
+                    render_key(cf, &key),
+                    row.map(|value| format!("0x{}", hex::encode(value)))
+                        .unwrap_or_else(|| "no row".to_string()),
+                    hex::encode(&one)
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &object_stats_rows(&live.domain),
+            &bulk_rows,
+            &format!("stats_spore and stats_mnft, live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+/// K1, the rollback: the block that moves the item wrote its hourly
+/// transfer row in its own scope. With the store's tip at that block the row
+/// holds 1; rolled back to the block before, the row is gone and the domain
+/// store is byte-equal to a store that synced only that far; the block
+/// replayed, the store is the one before the rollback again.
+#[tokio::test]
+async fn the_block_that_moves_an_item_rolls_its_hourly_transfer_back_byte_equal() {
+    let chain = protocol_chain(0);
+    let plan = single_block_plan(chain.len());
+    let one = 1i64.to_le_bytes().to_vec();
+    let mut failures = Vec::new();
+    for (standard, block, cf, key) in moved_item_hourly_rows(&chain) {
+        let rolled = open_stores();
+        sync_prefix(&rolled, &chain, &plan, 0, block).await;
+        let at_tip = dump_domain(&rolled.domain);
+        if at_tip.get(&(cf, key.clone())) != Some(&one) {
+            failures.push(format!(
+                "{standard}: the live path at block {block} wrote {} for {}, not 1",
+                at_tip
+                    .get(&(cf, key.clone()))
+                    .map(|value| format!("0x{}", hex::encode(value)))
+                    .unwrap_or_else(|| "no row".to_string()),
+                render_key(cf, &key)
+            ));
+            continue;
+        }
+        reorg_to(&rolled.indexer, block as i64 - 1)
+            .await
+            .unwrap_or_else(|e| panic!("{standard}: rollback {block} -> {}: {e:#}", block - 1));
+        let rolled_back = dump_domain(&rolled.domain);
+        assert_eq!(
+            rolled_back.get(&(cf, key.clone())),
+            None,
+            "{standard}: the rollback of block {block} removes its hourly transfer row"
+        );
+        let reference = open_stores();
+        sync_prefix(&reference, &chain, &plan, 0, block - 1).await;
+        compare_dumps(
+            &rolled_back,
+            &dump_domain(&reference.domain),
+            &format!("{standard}: rollback {block} -> {}", block - 1),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        sync_prefix(&rolled, &chain, &plan, block, block).await;
+        compare_dumps(
+            &dump_domain(&rolled.domain),
+            &at_tip,
+            &format!("{standard}: replay of block {block} after its rollback"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
 // The journal oracle (store refactor lane B, B-2 … B-4)
 // ---------------------------------------------------------------------------
 

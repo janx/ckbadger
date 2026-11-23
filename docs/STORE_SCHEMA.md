@@ -627,8 +627,14 @@ namespace includes:
   live path wrote was merged field by field by where its batches were cut and missed a binding
   made in a batch with no token amount and no claim; one the bulk sync wrote took a binding made
   before its token's first block; on both paths a token minted beside another token's named
-  Unique Cell took that cell's name): no row format changes. A store stamped 2, 3, 4, 5, 6, 7, 8,
-  9, 10 or 11 is refused.
+  Unique Cell took that cell's name): no row format changes. Layout 12's re-sync set carries one
+  more change with no number of its own (lane "rvom harvest, re-sync set", K1): the live path
+  counts the hourly transfer of a Spore, an m-NFT token or a `.bit` account moved by one
+  transaction, as the bulk sync does (stated under `stats_spore` and `stats_mnft` below); a
+  layout-11 build's live path counted none, so a layout-11 store holds the hourly transfer rows
+  of the blocks its bulk sync built and none of the blocks its live path wrote (each such
+  collection's 24-hour count fell to zero within a day of the hand-over). A store stamped 2, 3,
+  4, 5, 6, 7, 8, 9, 10 or 11 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
@@ -841,6 +847,18 @@ inline as Class C sealed aggregates:
   reverse), and a `transfer_tx_count` above `tx_count` or zero beside mint / burn records. A rollback restores the whole row from the block journal. The script,
   cluster, spore and object daily rows keep the 32-byte pair codec (`apply_daily_pair`); each codec
   rejects the other's width.
+- `stats_spore` and `stats_mnft` hold the hourly transfer buckets of a Spore cluster (`0x0D`, by
+  the cluster id or the sole-Spores sentinel) and of an m-NFT class or the `.bit` collection
+  (`0x0E`): an i64 count per UTC hour. An item counts one transfer when one transaction consumes
+  its cell and creates it again (a `.bit` account only when the consumed AccountCell's lock is not
+  the new owner's), on both sync paths by one expression: the bulk sync in
+  `ObjectOwner::insert_spore`, `insert_mnft_token` and `insert_dotbit`, the live path in
+  `insert_spore_cell`, `insert_mnft_token_with_state` and `insert_dotbit_account_with_action`,
+  which read "consumed by this transaction" from the batch state its consume step fills (the live
+  path consumes a transaction's inputs before it inserts its outputs, so the item's row is never
+  live at the insert). Their readers are the asset catalog's 24-hour window
+  (`scan_all_spore_24h_transfers`, `scan_all_object_24h_transfers`, read by the API's warmup
+  alone) and the hourly retention sweep, which deletes the expired rows of m-NFT classes.
 
 ### Derived Aggregates
 
