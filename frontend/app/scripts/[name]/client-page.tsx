@@ -1495,7 +1495,7 @@ export default function ScriptDetailPage({
                         Math.max(small(WIDEST_VERSION_CODE_CELLS), meta('cells')) + CELL_GAP_PX
                       ),
                       numeric: true,
-                      render: (row) => row.deploymentsCount.toLocaleString(),
+                      render: (row) => row.deploymentsCount.toLocaleString('en-US'),
                     },
                     {
                       key: 'cells',
