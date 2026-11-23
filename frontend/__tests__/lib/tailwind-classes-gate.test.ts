@@ -24,16 +24,16 @@ import config from '@/tailwind.config';
  *    directory.
  * 3. Every class written where a class is read has a rule: each word of a string in class
  *    position under a `className` (the attribute's own string, a branch of a condition, an
- *    argument of `cn` / `clsx`), in the directories Tailwind reads (`border-border`: no such
- *    colour, so no rule). A class a stylesheet does not name, written for a test to read, is
- *    listed in `MARKERS`.
+ *    argument of `cn` / `clsx`), in any directory (`border-border`: no such colour, so no rule;
+ *    `min-h-[60vh]` in src/routes/router.tsx while Tailwind did not read src/). A class a
+ *    stylesheet does not name, written for a test to read, is listed in `MARKERS`.
  *
- * What it holds and does not close (rvom harvest F1, a STOP handed to the lead): Tailwind reads
- * app/ and components/ only (`content`), so a class written under src/ or proof/ has a rule only
- * if a file of those two happens to write it too. Nine do not today (`HELD`). The gate holds
- * that list to exactly those nine, so no tenth joins them unseen and none leaves it unrecorded;
- * whether Tailwind is to read those directories (the nine then draw) or the nine are to go is a
- * ruling, since either changes a page or an existing test.
+ * What Tailwind reads (tailwind.config.ts `content`, pinned below): app/, components/, src/ and
+ * proof/. Until the lead's ruling on rvom harvest F1 (2026-11-23) it read the first two, and
+ * nine classes of the router and of the controls' proof page compiled to nothing: the cause was
+ * the config, not the classes. hooks/ and lib/ stay unread (their code and comments would add
+ * rules no element carries; tailwind.config.ts names them), so a class in class position there
+ * has a rule only if a file Tailwind reads writes it too, and the third check holds that.
  */
 
 const FRONTEND = resolve(__dirname, '../..');
@@ -43,8 +43,8 @@ const STYLESHEET = join(FRONTEND, 'app/globals.css');
 const PAGE_DIRS = ['app', 'components', 'hooks', 'lib', 'src', 'proof'] as const;
 
 /** What the build's Tailwind reads (tailwind.config.ts `content`, pinned below). */
-const CONTENT = ['./app/**/*.{js,ts,jsx,tsx,mdx}', './components/**/*.{js,ts,jsx,tsx,mdx}'];
-const READ_DIRS = ['app', 'components'];
+const READ_DIRS = ['app', 'components', 'src', 'proof'];
+const CONTENT = READ_DIRS.map((dir) => `./${dir}/**/*.{js,ts,jsx,tsx,mdx}`);
 
 /**
  * A class in class position that no stylesheet names, on purpose: a name or a state written on
@@ -58,22 +58,6 @@ const MARKERS = new Set([
   // a prompt heading (components/ui/prompt-heading.tsx)
   'prompt',
 ]);
-
-/**
- * The classes written in a directory Tailwind does not read that no file it reads writes too, so
- * they compile to nothing (see the head). Each `file class`, sorted. Not a list to add to.
- */
-const HELD = [
-  'proof/controls.tsx p-2.5',
-  'proof/controls.tsx pt-1.5',
-  'proof/controls.tsx sm:grid-cols-[120px_minmax(0,1fr)]',
-  'proof/controls.tsx tracking-[0.12em]',
-  'proof/controls.tsx uppercase',
-  'proof/controls.tsx w-[288px]',
-  'proof/controls.tsx w-[328px]',
-  'src/routes/router.tsx focus-visible:shadow-none',
-  'src/routes/router.tsx min-h-[60vh]',
-];
 
 // Utilities whose value is a theme colour and so take an opacity modifier (`<utility>-<colour>/<a>`).
 const COLOUR_UTILITY =
@@ -287,7 +271,6 @@ describe('Tailwind classes in the source compile to CSS', () => {
   const hasRule = (token: string) => (compiled.get(token)?.size ?? 0) > 0;
 
   it('compiles the app’s stylesheet as the build does and reads its selectors back (a floor for the checks below)', () => {
-    expect(config.content).toEqual(CONTENT);
     expect(compiled.size).toBeGreaterThan(500);
     expect(compiled.get('border-jade/40')).toEqual(new Set(['border-color']));
     // a class of the stylesheet's own, and a marker class a variant names
@@ -328,6 +311,12 @@ describe('Tailwind classes in the source compile to CSS', () => {
     expect(others).toEqual([]);
   });
 
+  it('has Tailwind read the directories that write classes of their own: app, components, src, proof', () => {
+    expect(config.content).toEqual(CONTENT);
+    // the page code directories it does not read: no markup of their own (tailwind.config.ts)
+    expect(PAGE_DIRS.filter((dir) => !READ_DIRS.includes(dir))).toEqual(['hooks', 'lib']);
+  });
+
   it('tells a string in class position from a string a condition tests', () => {
     const header = found.filter((c) => c.file === 'components/layout/header.tsx');
     // the attribute's own string, a template's piece, a branch of a condition
@@ -366,10 +355,9 @@ describe('Tailwind classes in the source compile to CSS', () => {
     expect(dead).toEqual([]);
   });
 
-  it('gives every class written under a className a rule, in the directories Tailwind reads', () => {
+  it('gives every class written under a className a rule, in every directory', () => {
     const dead = found
-      .filter((c) => c.classPosition && READ_DIRS.includes(dirOf(c.file)))
-      .filter((c) => !hasRule(c.token) && !MARKERS.has(c.token))
+      .filter((c) => c.classPosition && !hasRule(c.token) && !MARKERS.has(c.token))
       .map((c) => `${c.site} ${c.token}`);
     expect(dead).toEqual([]);
     // a marker that gained a rule, or left the source, is no marker
@@ -380,17 +368,23 @@ describe('Tailwind classes in the source compile to CSS', () => {
     }
   });
 
-  it('holds the classes of the directories Tailwind does not read to the nine that wait for a ruling', () => {
-    expect(PAGE_DIRS.filter((dir) => !READ_DIRS.includes(dir))).toEqual([
-      'hooks',
-      'lib',
-      'src',
-      'proof',
-    ]);
-    const unruled = found
-      .filter((c) => c.classPosition && !READ_DIRS.includes(dirOf(c.file)))
-      .filter((c) => !hasRule(c.token) && !MARKERS.has(c.token))
-      .map((c) => `${c.file} ${c.token}`);
-    expect([...new Set(unruled)].sort()).toEqual(HELD);
+  // The app's own two of the nine classes that compiled to nothing while Tailwind did not read
+  // src/ (the other seven are the proof page's): the box that holds a page's place while its
+  // chunk loads (two tests of __tests__/routes/app-frame.test.tsx find it by this class), and
+  // the page box the skip link focuses, which is to take no glow from the base layer's
+  // `:focus-visible` (its outline is already off: a file Tailwind read wrote that class too).
+  it('gives the router’s loading box its height and its page box a focus without the glow', () => {
+    expect(compiled.get('min-h-[60vh]')).toEqual(new Set(['min-height']));
+    expect(compiled.get('focus-visible:shadow-none')).toEqual(
+      new Set(['--tw-shadow', '--tw-shadow-colored', 'box-shadow'])
+    );
+    expect(compiled.get('focus-visible:outline-none')).toEqual(
+      new Set(['outline', 'outline-offset'])
+    );
+    const written = found
+      .filter((c) => c.file === 'src/routes/router.tsx' && c.classPosition)
+      .map((c) => c.token);
+    for (const token of ['min-h-[60vh]', 'focus-visible:shadow-none', 'focus-visible:outline-none'])
+      expect(written, token).toContain(token);
   });
 });
