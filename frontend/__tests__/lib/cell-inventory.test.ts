@@ -18,6 +18,7 @@ import {
   RUSD_NO_AMOUNT_REASON,
   RUSD_TYPE_HASH,
 } from '@/__tests__/utils/compatible-token-cell';
+import { dasRootAccountCell } from '@/__tests__/utils/das-root-account-cell';
 
 // Real cells from the local mainnet API (2026-11-03): the user's Nervape Mask object, an RGB++
 // token cell, a DAO deposit and a withdraw request, one cell of each identity standard and an
@@ -297,6 +298,23 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
       } as unknown as Cell['dataAnalysis'],
     });
     expect(cellInventoryItem(ring, 'row')).toBe(null);
+  });
+
+  // Lane "rvom harvest", A3. The API gives a `.bit` AccountCell whose data names no account (the
+  // DAS root AccountCell, on mainnet) `display: null`, as the indexer gives it no identity. The
+  // line read the slug and the layer-0 data reading instead and threw in place ("… .bit account
+  // cell without its account name (got undefined)"). A cell is what the API's `display` says it
+  // is: with none it is no item, and the page says it by its scripts.
+  it('names no item for a .bit AccountCell the API gives no display (the DAS root AccountCell)', () => {
+    const root = dasRootAccountCell();
+    expect(root.protocolScript?.type).toBe('bit-account');
+    expect(root.display).toBe(null);
+    expect(cellInventoryItem(root, 'row')).toBe(null);
+    // the same cell with the display of an account is still read as one, and still fails fast
+    // where its data does not name it
+    expect(() =>
+      cellInventoryItem({ ...root, display: undefined } as unknown as Cell, 'row')
+    ).toThrow(/\.bit account cell without its account name \(got undefined\)/);
   });
 
   it('fails fast, with the out point, when a handled kind lacks what names its item', () => {

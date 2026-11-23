@@ -527,7 +527,8 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     on every other cell.
   - `display: TransactionCellDisplay | null` — the token / object / identity / file display the
     transaction detail serves for this cell (`transaction_cells::from_parts`), `null` when its
-    type script has none.
+    type script has none, and for a `.bit` AccountCell whose data names no account (the DAS root
+    AccountCell): the indexer gives such a cell no identity, so it has no display.
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,

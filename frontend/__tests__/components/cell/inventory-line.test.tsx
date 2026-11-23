@@ -18,6 +18,7 @@ import {
   RUSD_NO_AMOUNT_REASON,
   RUSD_TYPE_HASH,
 } from '@/__tests__/utils/compatible-token-cell';
+import { dasRootAccountCell } from '@/__tests__/utils/das-root-account-cell';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -414,6 +415,19 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
       /^This cell is a dep group of 2 cells$/
     );
+  });
+
+  // Lane "rvom harvest", A3: the DAS root AccountCell (a `.bit` AccountCell naming no account;
+  // the API answers `display: null` for it) drew an in-place error where the page's first sentence
+  // stands. It is an ordinary cell under that type script, said as every such cell is.
+  it('says a .bit AccountCell with no display by its type script, not an error in place', () => {
+    view(dasRootAccountCell(), { typeName: '.bit Account' });
+    expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+    expect(screen.queryByTestId('cell-inventory')).toBeNull();
+    expect(screen.getByTestId('cell-kind')).toHaveTextContent(
+      /^This cell carries the type script \.bit Account$/
+    );
+    expect(api.getItemProtocol).not.toHaveBeenCalled();
   });
 
   it('says in place, never a guess, when a handled cell does not name its item', () => {
