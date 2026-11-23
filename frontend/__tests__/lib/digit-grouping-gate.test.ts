@@ -207,6 +207,191 @@ function groupingStrips(code: string, fileName = 'x.tsx'): Site[] {
   return found;
 }
 
+/**
+ * What the gate reports of one source, rule by rule, before any list: the matchers the tree is
+ * run through. `strip` and `number` are rule A's two forms, `locale` a call off the site's locale.
+ * (The matcher of d55618e2 has no `number` form: the table's rows of it are red until it has.)
+ */
+function reported(code: string): string[] {
+  return [
+    ...groupingStrips(code).map(() => 'strip'),
+    ...localeCalls(code)
+      .filter((c) => c.locale !== SITE_LOCALE)
+      .map(() => 'locale'),
+  ];
+}
+
+type Reported = readonly ('strip' | 'number' | 'locale')[];
+
+/**
+ * The gate, tested on itself (round 2): a source, and what the gate must report of it. Every form
+ * the independent reading named, the forms the first matcher already found, and what it must
+ * leave alone. Run through `reported`, the matchers the tree is run through.
+ */
+const SOURCES: [source: string, reported: Reported][] = [
+  // ---- rule A, a strip: found by the first matcher too ----
+  ["const n = Number(text.replace(/,/g, ''));", ['strip']],
+  ["const d = formatCkbAmount(v).full.replaceAll(',', '');", ['strip']],
+  ["const a = <a href={`/blocks/${name.slice(1).replace(/,/g, '')}`} />;", ['strip']],
+  ["x.replace(/[,\\s]/g, '')", ['strip']],
+  ["x.replace(/[.,\\u00a0]/g, '')", ['strip']],
+  ["x.replace(/\\D/g, '')", ['strip']],
+  ["x.replace(/[^\\d.]/g, '')", ['strip']],
+  ["x.replace(/[^0-9]/g, '')", ['strip']],
+  ["x.split(',').join('')", ['strip']],
+  ['x.replace(/,/g, ``)', ['strip']],
+  // ---- rule A, a strip: the holes of the first matcher ----
+  // a negated class that holds the digits anywhere, not only first
+  ["x.replace(/[^-\\d.]/g, '')", ['strip']],
+  ["x.replace(/[^.\\d]/g, '')", ['strip']],
+  ["x.replace(/[^-0-9.]/g, '')", ['strip']],
+  ["x.replace(/[^+\\-.eE0-9]+/g, '')", ['strip']],
+  // the digits kept with letters too is reported, as it was by the first matcher
+  ["hex.replace(/[^0-9a-f]/gi, '')", ['strip']],
+  // a split by a pattern
+  ["x.split(/,/).join('')", ['strip']],
+  ["x.split(/[,\\s]/).join('')", ['strip']],
+  ["x.split(/\\D/).join('')", ['strip']],
+  // a call by a bracketed name
+  ["x['replace'](/,/g, '')", ['strip']],
+  ["x['replaceAll'](',', '')", ['strip']],
+  ["x['split'](',')['join']('')", ['strip']],
+  // the comma with an assertion, a quantifier, a group, an alternative
+  ["x.replace(/,(?=\\d{3})/g, '')", ['strip']],
+  ["x.replace(/(?<=\\d),(?=\\d)/g, '')", ['strip']],
+  ["x.replace(/,+/g, '')", ['strip']],
+  ["x.replace(/(?:,)/g, '')", ['strip']],
+  ["x.replace(/,|\\s/g, '')", ['strip']],
+  ["x.replace(/\\,/g, '')", ['strip']],
+  // ---- rule A, a strip: the over-match of the first matcher, and what it rightly left ----
+  // a comma and the tail after it: no grouping taken out
+  ["label.replace(/, .*$/, '')", []],
+  ["label.replace(/,\\s*see .*$/, '')", []],
+  ["useId().replace(/:/g, '')", []],
+  ["useId().replace(/[^\\w-]/g, '')", []],
+  ["hash.replace(/^0x/, '')", []],
+  ["fraction.replace(/0+$/, '')", []],
+  ["s.replace(/^[\\d.]+/, '')", []],
+  ["s.replace(/0{2,}$/, '')", []],
+  ["label.replace(/,/g, ' ·')", []],
+  ["label.split(',').join(' ')", []],
+  ["label.split(', ').join('')", []],
+  ["// text.replace(/,/g, '') read the figure back\nconst a = 1;", []],
+  ['const words = "x.replace(/,/g, \'\')";', []],
+  // the dot and the space taken out of a text that is not read as a number here
+  ["const id = name.replace(/\\./g, '');", []],
+  ["const key = label.replace(/\\s/g, '');", []],
+  ["const slug = label.toLowerCase().replace(/\\s+/g, '-');", []],
+  // ---- rule A, a number: the other groupings, read as a number ----
+  ["const n = Number(text.replace(/\\./g, ''));", ['number']],
+  ["const n = Number(text.replace(/\\s/g, ''));", ['number']],
+  ["const n = Number(text.replaceAll(' ', ''));", ['number']],
+  ["const n = Number(text.replaceAll('.', '').replace(',', '.'));", ['number']],
+  ["const n = Number(text.split('.').join(''));", ['number']],
+  ["const n = parseFloat(text.replace(/\\u00a0/g, ''));", ['number']],
+  ["const n = parseInt(text.replace(/'/g, ''), 10);", ['number']],
+  ["const n = Number.parseFloat(text.replace(/\\u202f/g, ''));", ['number']],
+  ["const n = BigInt(text.replace(/\\./g, ''));", ['number']],
+  ["const n = +text.replace(/\\s/g, '');", ['number']],
+  ["const n = exactUnsignedInteger(text.replace(/\\./g, ''), 'supply');", ['number']],
+  ["const [a, b] = exactSignedDecimalRatio(text.replace(/\\s/g, ''), 'supply');", ['number']],
+  ["const n = decimalByPower(text.replace(/_/g, ''), 8, 'supply');", ['number']],
+  // through what keeps it a text, and through a name of the file
+  ["const n = Number(text.replace(/\\./g, '').trim());", ['number']],
+  ["const n = Number((text.replace(/\\./g, '') as string)!);", ['number']],
+  ["const n = Number(text?.replace(/\\./g, '') ?? '0');", ['number']],
+  ["const plain = text.replace(/\\./g, ''); const n = Number(plain);", ['number']],
+  [
+    "const plain = text.replace(/\\./g, ''); const tidy = plain.trim(); const n = BigInt(tidy);",
+    ['number'],
+  ],
+  ["const n = Number(text['replace'](/\\./g, ''));", ['number']],
+  // a back-reference, which no strip sees, is seen where it is read as a number
+  ["const n = Number(text.replace(/(\\d),(\\d)/g, '$1$2'));", ['number']],
+  // a conversion that may be right is reported too: the list is where it is said why
+  ["const n = BigInt(hex.replace(/^0x/, ''));", ['number']],
+  ["const n = Number(label.replace('%', ''));", ['number']],
+  // one site once: a strip read as a number is the strip
+  ["const n = Number(text.replace(/[^\\d.]/g, ''));", ['strip']],
+  ["const plain = text.replace(/,/g, ''); const n = Number(plain);", ['strip']],
+  // ---- rule A, a number: what is none ----
+  ['const n = Number(text);', []],
+  ["const n = Number(text.trim()); const m = BigInt(parts.join(''));", []],
+  ["const plain = text.replace(/\\./g, ''); const n = plain.length;", []],
+  ["const s = String(text.replace(/\\./g, ''));", []],
+  ['const n = Number(other); const other = text.slice(1);', []],
+  // ---- rule B: found by the first matcher too ----
+  ['const s = n.toLocaleString();', ['locale']],
+  ['const s = n?.toLocaleString();', ['locale']],
+  ["const s = (a / b).toLocaleString('de-DE');", ['locale']],
+  ['const s = n.toLocaleString(undefined, { maximumFractionDigits: 2 });', ['locale']],
+  ['const s = n.toLocaleString(LOCALE);', ['locale']],
+  ["const s = n.toLocaleString(['en-US']);", ['locale']],
+  ['const s = n.toLocaleString(navigator.language);', ['locale']],
+  ["const s = n.toLocaleString('en');", ['locale']],
+  ["const s = n.toLocaleString('en-us');", ['locale']],
+  ['const d = at.toLocaleDateString();', ['locale']],
+  ['const t = at.toLocaleTimeString([], { hour12: false });', ['locale']],
+  ['const f = new Intl.NumberFormat();', ['locale']],
+  ['const f = new Intl.NumberFormat;', ['locale']],
+  ['const f = Intl.NumberFormat(undefined, {});', ['locale']],
+  ['const z = Intl.DateTimeFormat().resolvedOptions().timeZone;', ['locale']],
+  ['const f = new globalThis.Intl.DateTimeFormat();', ['locale']],
+  ['const row = <td>{row.count.toLocaleString()}</td>;', ['locale']],
+  // ---- rule B: the holes of the first matcher ----
+  ["const s = n['toLocaleString']();", ['locale']],
+  ["const d = at['toLocaleDateString'](undefined);", ['locale']],
+  ['const f = new (Intl.NumberFormat)();', ['locale']],
+  ["const f = new Intl['NumberFormat']();", ['locale']],
+  ['const { NumberFormat } = Intl; const f = new NumberFormat();', ['locale']],
+  [
+    'const { NumberFormat: NF, DateTimeFormat } = Intl; const f = NF(); const g = new DateTimeFormat();',
+    ['locale', 'locale'],
+  ],
+  ['const NF = Intl.NumberFormat; const f = new NF(undefined, { style: "percent" });', ['locale']],
+  ["const { NumberFormat } = window.Intl; const f = new NumberFormat('de-DE');", ['locale']],
+  ['const f = new Intl.RelativeTimeFormat();', ['locale']],
+  ['const f = new Intl.ListFormat();', ['locale']],
+  ['const f = new Intl.PluralRules();', ['locale']],
+  ["const f = new Intl.DisplayNames(undefined, { type: 'region' });", ['locale']],
+  ["const f = new Intl.DisplayNames(['en'], { type: 'region' });", ['locale']],
+  ['const f = new Intl.DurationFormat();', ['locale']],
+  // ---- rule B: what is none ----
+  ["const s = n.toLocaleString('en-US');", []],
+  ['const s = n.toLocaleString("en-US", { maximumFractionDigits: 2 });', []],
+  ['const s = n.toLocaleString(`en-US`);', []],
+  ["const s = n['toLocaleString']('en-US');", []],
+  ["const t = at.toLocaleTimeString('en-US', { hour12: false });", []],
+  ["const f = new Intl.NumberFormat('en-US', { style: 'percent' });", []],
+  ["const f = new window.Intl.DateTimeFormat('en-US', { month: 'short' });", []],
+  ["const { NumberFormat } = Intl; const f = new NumberFormat('en-US');", []],
+  ["const f = new Intl.PluralRules('en-US');", []],
+  ["const f = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' });", []],
+  ['const s = n.toString(); const t = String(n); const u = `${n}`;', []],
+  ['const s = n.toFixed(2);', []],
+  // an order, a cut and a case write no figure: not read
+  ['const o = a.localeCompare(b);', []],
+  ['const c = new Intl.Collator();', []],
+  ["const g = new Intl.Segmenter(undefined, { granularity: 'grapheme' });", []],
+  ['const u = name.toLocaleUpperCase();', []],
+  ['// n.toLocaleString() follows the browser\nconst a = 1;', []],
+  ["const words = 'n.toLocaleString()';", []],
+];
+
+describe('the digit-grouping gate reports what it must of a source, and only that', () => {
+  it('holds a table of sources that is worth its name', () => {
+    expect(SOURCES.length).toBeGreaterThan(100);
+    expect(new Set(SOURCES.map(([source]) => source)).size).toBe(SOURCES.length);
+    for (const kind of ['strip', 'number', 'locale'] as const)
+      expect(SOURCES.filter(([, found]) => found.includes(kind)).length).toBeGreaterThan(20);
+    expect(SOURCES.filter(([, found]) => found.length === 0).length).toBeGreaterThan(30);
+  });
+
+  it.each(SOURCES)('%s', (source, found) => {
+    expect(reported(source)).toEqual(found);
+  });
+});
+
 describe('the digit-grouping gate finds what it must, and only that', () => {
   const strips = (code: string) => groupingStrips(code).map((s) => s.what);
 
