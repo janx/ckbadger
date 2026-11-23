@@ -1778,7 +1778,7 @@ mod tests {
     }
 
     /// Unchanged behaviour: waiting on an earlier in-flight batch, and a batch
-    /// the writer has already passed (a reset is pending), both still count.
+    /// the writer has already passed (only a reset ends that wait), both still count.
     #[test]
     fn test_unresolved_retry_budget_counts_writer_behind_and_writer_past_batch() {
         for cause in [

@@ -101,7 +101,8 @@ memtable under a write lock. See POSTMORTEM `IDX-007`.
 - Loads the pipeline epoch once per fetch cycle and tags the batch with it; when the remembered next
   block belongs to an older epoch (a pipeline reset since), re-reads db_tip and starts after it
   (`plan_fetch_start`, `crates/indexer/src/sync/diagnostics.rs`)
-- On fetch error, waits 5s and forgets its next block for recovery
+- On fetch error, waits 5s and retries from the same block: nothing was sent, so its position
+  still holds (`cursor_after_fetch_cycle`, `crates/indexer/src/sync/diagnostics.rs`)
 
 ```rust
 type FetchedBatch = (u64, u64, Vec<BlockResponseWithCycles>);
