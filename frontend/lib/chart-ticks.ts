@@ -22,17 +22,28 @@ function assertFinite(name: string, value: number): void {
   }
 }
 
+/**
+ * The double of the decimal `digits × 10^power`, read from its text: the nearest double there is.
+ * A round value is a decimal, and the product of two doubles need not be its double: 2.5 × 10 ** 57
+ * is 2.5000000000000002e57, 10 × 10 ** -6 is 0.000009999999999999999, 1.5 × 10 ** -1 is
+ * 0.15000000000000002 (and 10 ** 23 is not 1e23). Read from its text, a decimal of up to 15
+ * digits is the double whose shortest digits are its own, at every magnitude.
+ */
+function decimalDouble(digits: number | string | bigint, power: number): number {
+  return Number(`${digits}e${power}`);
+}
+
 /** The smallest 1 / 2 / 2.5 / 5 × 10^k step that is at least `raw`. */
 export function niceStep(raw: number): number {
   assertFinite('niceStep: raw step', raw);
   if (raw <= 0) throw new Error(`niceStep: raw step must be positive, got ${raw}`);
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const norm = raw / mag;
+  const power = Math.floor(Math.log10(raw));
+  const norm = raw / 10 ** power;
   // A hair of tolerance: float division puts an exact 2.0 at 2.0000000000000004.
   const eps = 1e-9;
   const m =
     norm <= 1 + eps ? 1 : norm <= 2 + eps ? 2 : norm <= 2.5 + eps ? 2.5 : norm <= 5 + eps ? 5 : 10;
-  return m * mag;
+  return decimalDouble(m, power);
 }
 
 /** Decimals needed to print multiples of `step` exactly (0.25 → 2, 2.5 → 1, 500 → 0). */
@@ -53,26 +64,6 @@ export function stepDecimals(step: number): number {
   throw new Error(`stepDecimals: ${step} has no short decimal form`);
 }
 
-/** Round a plotted number to the tick's decimal grid without toFixed's 100-digit limit. */
-function tickDecimal(value: number, decimals: number): string {
-  assertFinite('tickDecimal: value', value);
-  const [mantissa, exponentText = '0'] = Math.abs(value).toString().split('e');
-  const [whole, fraction = ''] = mantissa.split('.');
-  const coefficient = BigInt(whole + fraction);
-  const shift = decimals + Number(exponentText) - fraction.length;
-  let rounded: bigint;
-  if (shift >= 0) {
-    rounded = coefficient * BigInt(10) ** BigInt(shift);
-  } else {
-    const divisor = BigInt(10) ** BigInt(-shift);
-    rounded = (coefficient + divisor / BigInt(2)) / divisor;
-  }
-  const digits = rounded.toString().padStart(decimals + 1, '0');
-  const fixed =
-    decimals === 0 ? digits : `${digits.slice(0, -decimals)}.${digits.slice(-decimals)}`;
-  return value < 0 && rounded !== BigInt(0) ? `-${fixed}` : fixed;
-}
-
 /**
  * The step of a count axis: the nice step, but at least 1 and never fractional (a 2.5 step under
  * 10 becomes 5), so every tick is a whole number of things (UI review 2026-11-14, U-19).
@@ -83,12 +74,110 @@ function wholeStep(raw: number): number {
   return Number.isInteger(step) ? step : niceStep(step * 1.5);
 }
 
+/** The mantissas of a round step, in order: after the last, 1 of the next power of ten. */
+const STEP_MANTISSAS = ['1', '2', '2.5', '5'];
+
+/** The round step after `step`: 1 → 2 → 2.5 → 5 → 10; on a count axis the next whole one. */
+function coarserStep(step: number, integer: boolean): number {
+  const [mantissa, powerText] = step.toExponential().split('e');
+  const at = STEP_MANTISSAS.indexOf(mantissa);
+  if (at < 0) throw new Error(`coarserStep: ${step} is not a round step`);
+  const power = Number(powerText);
+  const next =
+    at === STEP_MANTISSAS.length - 1
+      ? decimalDouble(1, power + 1)
+      : decimalDouble(STEP_MANTISSAS[at + 1], power);
+  assertFinite('coarserStep: the next step', next);
+  return integer && !Number.isInteger(next) ? coarserStep(next, integer) : next;
+}
+
+/** A finite double as the decimal it is written as: its shortest digits, signed, × 10^exponent. */
+interface Decimal {
+  digits: bigint;
+  exponent: number;
+}
+
+function decimalOf(value: number): Decimal {
+  assertFinite('decimalOf: value', value);
+  const [mantissa, exponentText = '0'] = Math.abs(value).toString().split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = BigInt(whole + fraction);
+  return {
+    digits: value < 0 ? -digits : digits,
+    exponent: Number(exponentText) - fraction.length,
+  };
+}
+
+const TEN = BigInt(10);
+
+/** A decimal's digits as an integer of the place 10^`place`, a place not above its own. */
+function digitsAt(decimal: Decimal, place: number): bigint {
+  return decimal.digits * TEN ** BigInt(decimal.exponent - place);
+}
+
+/** ⌊a ÷ b⌋ for a positive `b` (a BigInt quotient is cut toward zero). */
+function floorDiv(a: bigint, b: bigint): bigint {
+  const quotient = a / b;
+  return a % b < BigInt(0) ? quotient - BigInt(1) : quotient;
+}
+
+/**
+ * A value within a billionth of a step of a tick is on that tick: a caller's own float arithmetic
+ * (0.07 × 100 is 7.000000000000001) opens no tick above 7. The one tolerance of the scale, as it
+ * was (`+ 1e-9` on a float quotient); it is applied to an exact quotient now.
+ */
+const ON_TICK = BigInt(1_000_000_000);
+
+/**
+ * The ticks of one step over [lo, hi]: each the double of the exact decimal `anchor + i × step`,
+ * from the last tick at or under `lo` to the first at or over `hi`. The sums are made in BigInt on
+ * the digits the numbers are written with, never as `anchor + i * step` in doubles, whose product
+ * keeps its error where the grid has no digit (3 × 2e30 is 6.000000000000001e30). Null where
+ * doubles cannot hold the grid: two ticks on one double, a tick beyond the largest double, or, on
+ * a grid of multiples of the step (no anchor), a tick whose double does not read back as the
+ * multiple it stands for. An anchor is a value given, not a round one: its ticks are the doubles
+ * nearest `anchor + i × step` and only have to be apart.
+ */
+function gridTicks(lo: number, hi: number, step: number, anchor: number): number[] | null {
+  const [from, to, by, origin] = [lo, hi, step, anchor].map(decimalOf);
+  const place = Math.min(from.exponent, to.exponent, by.exponent, origin.exponent);
+  const unit = digitsAt(by, place);
+  const zero = digitsAt(origin, place);
+  // ⌊(lo − anchor) ÷ step + 1e-9⌋ and ⌈(hi − anchor) ÷ step − 1e-9⌉, exactly
+  const first = floorDiv((digitsAt(from, place) - zero) * ON_TICK + unit, unit * ON_TICK);
+  const last = -floorDiv((zero - digitsAt(to, place)) * ON_TICK + unit, unit * ON_TICK);
+  const values: number[] = [];
+  for (let i = first; i <= last; i += BigInt(1)) {
+    const digits = zero + i * unit;
+    const tick = decimalDouble(digits, place);
+    if (!Number.isFinite(tick)) return null;
+    if (values.length > 0 && tick <= values[values.length - 1]) return null;
+    if (anchor === 0) {
+      const read = decimalOf(tick);
+      const common = Math.min(read.exponent, place);
+      if (digitsAt(read, common) !== digits * TEN ** BigInt(place - common)) return null;
+    }
+    values.push(tick);
+  }
+  return values;
+}
+
 /**
  * Round ticks covering [min, max]: about `target` of them, evenly spaced by a 1/2/2.5/5 × 10^k
  * step. They are multiples of the step, or — with `anchor` — the anchor plus multiples of it, so a
  * reference value (a consensus target) is itself a tick. A flat series gets a domain around its
  * value (or [0, 1] for zero) so the axis is never degenerate. `integer`: a count axis, whose step
  * is a whole number of at least 1 (never "0.5 transfers").
+ *
+ * A tick is on its step's grid at every magnitude (the lead's ruling of 2026-11-23): the step is
+ * the double of its round decimal and each tick the double of the exact decimal
+ * `anchor + i × step` (`decimalDouble`, `gridTicks`), so a tick's shortest digits are the grid's
+ * own: 2, 4, 6, 8 × 10^30, never 6.000000000000001e30. A double carries 15 to 17 digits; where
+ * the range is so narrow for its size that the grid needs more (a supply of 1e24 that moved by a
+ * few of its last binary places), the step is the next round one whose ticks doubles do hold: the
+ * axis is never finer than its numbers can say, and its labels stay exact. The index of a tick is
+ * a BigInt: as a double it stood still from 2^53, where `i++` adds nothing, and a range of one or
+ * two such places never finished its ticks.
  */
 export function niceTicks(
   min: number,
@@ -117,15 +206,19 @@ export function niceTicks(
       hi += pad;
     }
   }
-  const step = (integer ? wholeStep : niceStep)((hi - lo) / (target - 1));
-  const decimals = Math.max(stepDecimals(step), anchor === 0 ? 0 : stepDecimals(anchor));
-  const first = Math.floor((lo - anchor) / step + 1e-9);
-  const last = Math.ceil((hi - anchor) / step - 1e-9);
-  const values: number[] = [];
-  for (let i = first; i <= last; i++) {
-    values.push(Number(tickDecimal(anchor + i * step, decimals)));
+  let step = (integer ? wholeStep : niceStep)((hi - lo) / (target - 1));
+  // Past the largest of the three no coarser step can help: the grid is then the anchor and a step
+  // either side of it.
+  const reach = Math.max(Math.abs(lo), Math.abs(hi), Math.abs(anchor));
+  for (;;) {
+    const values = gridTicks(lo, hi, step, anchor);
+    if (values !== null) return { values, step };
+    if (step > reach)
+      throw new Error(
+        `niceTicks: no round step from ${anchor} gives [${min}, ${max}] ticks a double can hold`
+      );
+    step = coarserStep(step, integer);
   }
-  return { values, step };
 }
 
 /**
@@ -182,10 +275,10 @@ export function formatTick(value: number, step: number): string {
 export function niceCeil(x: number): number {
   assertFinite('niceCeil: x', x);
   if (x <= 0) throw new Error(`niceCeil: x must be positive, got ${x}`);
-  const mag = 10 ** Math.floor(Math.log10(x));
-  const norm = x / mag;
+  const power = Math.floor(Math.log10(x));
+  const norm = x / 10 ** power;
   for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
-    if (norm <= m + 1e-9) return m * mag;
+    if (norm <= m + 1e-9) return decimalDouble(m, power);
   }
   throw new Error(`niceCeil: no mantissa covers ${x}`);
 }
