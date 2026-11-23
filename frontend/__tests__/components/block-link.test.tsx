@@ -22,6 +22,25 @@ describe('BlockLink', () => {
   it('refuses a value that is not a height', () => {
     expect(() => render(<BlockLink number={-1} />)).toThrow('Invalid block number -1');
   });
+
+  // Lane "chart ticks and locale", fault 1 (2026-11-23): the link is made from the height itself
+  // (it was the name with its "#" cut off and its commas taken out).
+  it('links the height it is given, from its digits or a BigInt, every digit of a u64', () => {
+    render(
+      <>
+        <BlockLink number="11132140" />
+        <BlockLink number={BigInt('18446744073709551615')} />
+      </>
+    );
+    expect(screen.getByRole('link', { name: '#11,132,140' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/11132140'
+    );
+    expect(screen.getByRole('link', { name: '#18,446,744,073,709,551,615' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/18446744073709551615'
+    );
+  });
 });
 
 describe('sentence parts', () => {

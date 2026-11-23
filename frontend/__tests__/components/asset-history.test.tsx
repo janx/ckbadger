@@ -7,6 +7,7 @@ import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { yTickLabels, plotLeftOf } from '@/__tests__/utils/y-ticks';
 import { factsOf } from '@/__tests__/utils/facts';
+import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 const daily = [
   {
     date: '2024-01-01',
@@ -836,5 +837,49 @@ describe('Asset history', () => {
       )
     ).toThrow('2024-01-01: the API sends no freeCapacity: it is older than this page');
     error.mockRestore();
+  });
+
+  // Lane "chart ticks and locale", fault 1 (2026-11-23): each chart took its number from the
+  // figure written for a reader, grouped by the browser's locale, with the commas taken out. A
+  // browser that groups with "." (German) or a space (French) handed the chart "1.234.567", which
+  // is no decimal, and the token page's history threw. The charts read the values themselves; the
+  // figures a reader is told keep the site's one grouping.
+  it('draws its plots in a browser that does not group digits with a comma', () => {
+    stubChartWidth(1248);
+    germanDefaultLocale();
+    try {
+      // the fixture's days, a hundred times the CKB (10,000 and 20,000 CKB: a figure with a
+      // group) and a supply in the millions
+      const thousands = daily.map((day, i) => ({
+        date: day.date,
+        capacity: `${day.capacity}00`,
+        occupiedCapacity: `${day.occupiedCapacity}00`,
+        freeCapacity: `${day.freeCapacity}00`,
+        supply: String(1234567 * (i + 1)),
+      }));
+      render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={thousands}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: 'T', decimals: 0 }}
+        />
+      );
+      const supply = screen.getByRole('img', { name: 'Supply, T' });
+      expect(yTickLabels(supply).map((t) => t.textContent)).toEqual(['1M', '1.5M', '2M', '2.5M']);
+      const held = screen.getByRole('img', { name: 'CKB held in its cells, CKB' });
+      expect(yTickLabels(held).map((t) => t.textContent)).toEqual(['0', '10k', '20k']);
+      for (const plot of [supply, held]) expect(plot.outerHTML).not.toMatch(/NaN|Infinity/);
+      // what a reader is told is grouped the site's way, not the browser's
+      const facts = new Map(factsOf(screen.getByLabelText('History readout')));
+      expect(facts.get('supply')).toBe('2,469,134 T');
+      expect(facts.get('held')).toBe('20,000.000001 CKB');
+      expect(facts.get('free')).toBe('13,900.000001 CKB');
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

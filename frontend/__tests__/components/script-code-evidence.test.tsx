@@ -343,6 +343,40 @@ describe('script code evidence', () => {
     expect(document.body.textContent).not.toContain('CKB CKB');
     expect(document.body.textContent).toContain('1.00000000 CKB');
   });
+
+  // Lane "chart ticks and locale", fault 1 (2026-11-23): the chart's number is made from the
+  // shannons themselves (it was the grouped figure with its commas taken out); what it writes is
+  // unchanged, all eight decimals and the site's grouping, and what is no integer of shannons is
+  // refused by its day and series.
+  it('draws a series from its shannons, and writes its CKB grouped with all eight decimals', () => {
+    const chart = (occupiedCapacity: string): StackedAreaChartResponse => ({
+      title: 'Capacity',
+      series: [
+        { key: 'occupiedCapacity', label: 'Occupied', color: '#f59e0b' },
+        { key: 'freeCapacity', label: 'Free', color: '#00c389' },
+      ],
+      data: [
+        {
+          date: '2024-01-02',
+          values: { occupiedCapacity, freeCapacity: '50000000000000' },
+        },
+      ],
+    });
+    const { unmount } = render(
+      <ScriptCapacityEvidenceChart markers={[]} chart={chart('123456789012')} />
+    );
+    expect(document.body.textContent).toContain('1,234.56789012 CKB');
+    expect(document.body.textContent).toContain('500,000.00000000 CKB');
+    unmount();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() =>
+        render(<ScriptCapacityEvidenceChart markers={[]} chart={chart('1,234.56789012')} />)
+      ).toThrow('script cell capacity 2024-01-02: occupiedCapacity');
+    } finally {
+      error.mockRestore();
+    }
+  });
 });
 
 // Lane P2's fifth round (item 3): the custody's verifiedCodeCell, sent with verifiedByTx from this
