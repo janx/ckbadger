@@ -1,5 +1,20 @@
 use bech32::primitives::decode::{CheckedHrpstring, CheckedHrpstringError};
-use bech32::{Bech32, Bech32m};
+use bech32::{Bech32, Checksum};
+use ckbadger_common::address::CkbBech32m;
+
+/// BIP-173's (legacy) Bech32 checksum without the length limit, as
+/// [`CkbBech32m`] is Bech32m's: only to NAME an address that carries it,
+/// however long ([`describe_non_bech32m_address`]), never to accept one.
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+enum LegacyBech32 {}
+
+impl Checksum for LegacyBech32 {
+    type MidstateRepr = u32;
+    const CODE_LENGTH: usize = usize::MAX;
+    const CHECKSUM_LENGTH: usize = <Bech32 as Checksum>::CHECKSUM_LENGTH;
+    const GENERATOR_SH: [u32; 5] = <Bech32 as Checksum>::GENERATOR_SH;
+    const TARGET_RESIDUE: u32 = <Bech32 as Checksum>::TARGET_RESIDUE;
+}
 
 /// A lock script decoded from an RFC-0021 full CKB address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,9 +33,11 @@ pub struct AddressLockScript {
 /// that only verifies under Bech32 is either a deprecated pre-2021 encoding or
 /// a miscomputed checksum, never a valid full address. Case handling follows
 /// the bech32 spec: all-lowercase and all-uppercase decode identically, mixed
-/// case is rejected (by the bech32 crate itself).
+/// case is rejected (by the bech32 crate itself). The checksum is
+/// [`CkbBech32m`], the encoder's: RFC 0021 removes Bech32m's length limit, so
+/// every address `script_to_address` writes decodes here, however long.
 pub fn parse_address_to_script(address: &str) -> Result<AddressLockScript, String> {
-    let checked = match CheckedHrpstring::new::<Bech32m>(address) {
+    let checked = match CheckedHrpstring::new::<CkbBech32m>(address) {
         Ok(checked) => checked,
         Err(err) => return Err(describe_non_bech32m_address(address, &err)),
     };
@@ -72,7 +89,7 @@ pub fn parse_address_to_script(address: &str) -> Result<AddressLockScript, Strin
 /// pre-2021 full 0x02/0x04, and full-payload strings with a miscomputed
 /// checksum) from plain garbage.
 fn describe_non_bech32m_address(address: &str, bech32m_err: &CheckedHrpstringError) -> String {
-    match CheckedHrpstring::new::<Bech32>(address) {
+    match CheckedHrpstring::new::<LegacyBech32>(address) {
         Ok(legacy) => match legacy.byte_iter().next() {
             Some(0x00) => "invalid checksum: RFC-0021 full addresses (format 0x00) require the \
                            bech32m checksum, found legacy bech32"
@@ -125,15 +142,18 @@ pub use ckbadger_common::script_to_address;
 /// The address of a lock script, as the chain encodes it.
 ///
 /// The ONE lock → address encoding for every response that names a party.
-/// `Ok(None)`: the script has no address form — its args are longer than an
-/// RFC-0021 full address can carry (bech32m stops at 1023 characters, which
-/// 599 bytes of args fill; lock args are unbounded on chain). That is a fact
-/// about a valid script, told by the encoder's typed length error
-/// ([`ckbadger_common::ScriptAddressError::TooLong`]); the party is then named
-/// by its lock hash and code hash. Any other failure means the script (a
-/// stored `CF_LOCK_SCRIPTS` row, or a mirrored pool cell) is not a CKB script
-/// — an unknown hash_type, a code hash that is not 32 bytes: an error naming
-/// the lock hash, never a guessed or fabricated address.
+/// Every CKB script has an address: RFC 0021 sets no length limit
+/// ([`ckbadger_common::address::CkbBech32m`]), so a lock with any length of
+/// args encodes. A failure means the script (a stored `CF_LOCK_SCRIPTS` row,
+/// or a mirrored pool cell) is not a CKB script — an unknown hash_type, a
+/// code hash that is not 32 bytes: an error naming the lock hash, never a
+/// guessed or fabricated address.
+///
+/// LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): the
+/// `Option`. Until this change a lock with more than 599 bytes of args was
+/// ruled to have "no address form" and came back as `Ok(None)`; nothing
+/// returns `None` any more, and the `Option`, with the branches of its callers
+/// that read `None`, is still to be removed.
 pub fn encode_lock_address(
     lock_hash: &[u8],
     code_hash: &[u8],
@@ -143,7 +163,6 @@ pub fn encode_lock_address(
 ) -> anyhow::Result<Option<String>> {
     match script_to_address(code_hash, hash_type, args, network) {
         Ok(address) => Ok(Some(address)),
-        Err(ckbadger_common::ScriptAddressError::TooLong { .. }) => Ok(None),
         Err(e) => Err(anyhow::anyhow!(
             "lock script cannot be encoded as an address: lock_hash=0x{}, hash_type={hash_type}, error={e}",
             hex::encode(lock_hash)
@@ -155,7 +174,8 @@ pub fn encode_lock_address(
 #[derive(Debug, Clone)]
 pub struct ResolvedLockAddress {
     pub entry: ckbadger_store::types::LockScriptEntry,
-    /// `None` when the script has no address form ([`encode_lock_address`]).
+    /// Always `Some` ([`encode_lock_address`], whose `Option` is left to be
+    /// removed).
     pub address: Option<String>,
 }
 
@@ -165,8 +185,7 @@ pub struct ResolvedLockAddress {
 /// - a lock the store has never seen is `Ok(None)` (nothing known: no
 ///   address, no code hash, no kind);
 /// - a known script is `Ok(Some(_))` with its entry (code hash, hash_type,
-///   args) and its address, or `address: None` when the script has no
-///   address form;
+///   args) and its address;
 /// - a store read failure, or a stored script that is not a CKB script, is
 ///   an error naming the lock hash ([`encode_lock_address`]).
 pub fn resolve_lock_address(
@@ -191,6 +210,65 @@ pub fn resolve_lock_address(
 mod tests {
     use super::*;
 
+    /// Lock args of the reference vectors: byte `i` is `(7 i + 3) mod 256`.
+    fn reference_args(len: usize) -> Vec<u8> {
+        (0..len).map(|i| ((i * 7 + 3) % 256) as u8).collect()
+    }
+
+    /// secp256k1-blake160, hash_type `type`, args `reference_args(600)`,
+    /// mainnet: 1,025 characters, past the `bech32` crate's 1,023-character
+    /// code length. From an independent BIP-350 encoder with no length cap
+    /// (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A, run
+    /// again for this change).
+    const ARGS_600_MAINNET: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgrpgg3s8ex956rksjf2pt4uetvwdagrzy0j6w6f2ajh8qv0nk4mn374u0clurq69qmyg5nqde7g4x9xknpdphhvlvy3wffng98466mes7268vdlehd7nasyzgszu0z2tpn8fq5sn6kt4jxkuneszrca9vu5w4trw9lcmxafklza8c00ls9psf35gfg9umr63zt2fvkqemww47g8z53nz06dtd5h0pvn5xhmmj7eul6qyyq79says4nyw2qga892hrrdfchslux3k2fhg4fkzmma3wv60dwr6807m7sgzcjryszwt3483p5552ctanx6arms2yep9u75kkt8wkper8adh0ya0e0jqq8pc23cge2xyur73jd23dky6tswalgtrynn2s63takhhzvh5keurn7aa0uqv9pzxqlyckngw6zf9g9whn9d3eh4qvg37tfmf9tk2uup37w6hww86h3lrlsvrg5rv3zjvph8ez5c566v95x7anasj9e9xdq57htt0xretga3hlxah60kqsfzqt3uffvxvayzjz02ewkg6mj0xqg0r54nj364vdchlrvm4xmut5lpal7q5xpxx3p9qhnv02yfdf9jcr8de6hequ2jxvflf4dkjau9jws6l0wtm8nlgqssrckr5jzkv3egpr5u42uvd48z7rls6xefxaz4xct00k9enfa4c0galm06pqtzgvjqfewx57yxjj3tp0kvmt50wpgnyyhn6j6eva6c8yvl4kaun4l97gqqu8p28pr9gcns06xf429kcnfwpmhapvvjwd2r290k67ufj7jm8sw0mh4lsps5ygcrunz6dpmgfy4q467v4k8x75p3z8ed8dy4wetnsx8em2aecl278u07psdzsdjy2fsxuly2nzntfsksmmk0kzghy5e5zn6adduc09drkxlumklf7czpygpw8399sen5s2gfat96eqgmcgvm";
+
+    /// secp256k1-blake160, hash_type `type`, args 0x11 × 600, mainnet (the
+    /// same reference encoder): 1,025 characters.
+    const SECP_ARGS_600_OF_11_MAINNET: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg9zd4mt";
+
+    /// `ARGS_600_MAINNET`'s payload under the LEGACY Bech32 checksum (BIP-173,
+    /// constant 1): 1,025 characters. From an independent encoder with no
+    /// length cap (`lane-H-bech32-legacy-vector.py`, run again for this
+    /// change).
+    const ARGS_600_LEGACY_BECH32: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgrpgg3s8ex956rksjf2pt4uetvwdagrzy0j6w6f2ajh8qv0nk4mn374u0clurq69qmyg5nqde7g4x9xknpdphhvlvy3wffng98466mes7268vdlehd7nasyzgszu0z2tpn8fq5sn6kt4jxkuneszrca9vu5w4trw9lcmxafklza8c00ls9psf35gfg9umr63zt2fvkqemww47g8z53nz06dtd5h0pvn5xhmmj7eul6qyyq79says4nyw2qga892hrrdfchslux3k2fhg4fkzmma3wv60dwr6807m7sgzcjryszwt3483p5552ctanx6arms2yep9u75kkt8wkper8adh0ya0e0jqq8pc23cge2xyur73jd23dky6tswalgtrynn2s63takhhzvh5keurn7aa0uqv9pzxqlyckngw6zf9g9whn9d3eh4qvg37tfmf9tk2uup37w6hww86h3lrlsvrg5rv3zjvph8ez5c566v95x7anasj9e9xdq57htt0xretga3hlxah60kqsfzqt3uffvxvayzjz02ewkg6mj0xqg0r54nj364vdchlrvm4xmut5lpal7q5xpxx3p9qhnv02yfdf9jcr8de6hequ2jxvflf4dkjau9jws6l0wtm8nlgqssrckr5jzkv3egpr5u42uvd48z7rls6xefxaz4xct00k9enfa4c0galm06pqtzgvjqfewx57yxjj3tp0kvmt50wpgnyyhn6j6eva6c8yvl4kaun4l97gqqu8p28pr9gcns06xf429kcnfwpmhapvvjwd2r290k67ufj7jm8sw0mh4lsps5ygcrunz6dpmgfy4q467v4k8x75p3z8ed8dy4wetnsx8em2aecl278u07psdzsdjy2fsxuly2nzntfsksmmk0kzghy5e5zn6adduc09drkxlumklf7czpygpw8399sen5s2gfat96eqa8gyfe";
+
+    /// RFC 0021 removes Bech32m's length limit, so the decoder takes back
+    /// every address the encoder writes, however long the lock args.
+    #[test]
+    fn test_parse_address_decodes_past_the_bech32_code_length() {
+        let script = parse_address_to_script(ARGS_600_MAINNET)
+            .expect("a 1,025-character full address decodes");
+        assert_eq!(
+            hex::encode(&script.code_hash),
+            "9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
+        );
+        assert_eq!(script.hash_type, 1);
+        assert_eq!(script.args, reference_args(600));
+        assert_eq!(
+            script_to_address(&script.code_hash, 1, &script.args, "mainnet").unwrap(),
+            ARGS_600_MAINNET,
+            "encode and decode are one round trip"
+        );
+        // Uppercase follows the same case rule as a short address.
+        assert_eq!(
+            parse_address_to_script(&ARGS_600_MAINNET.to_uppercase()).unwrap(),
+            script
+        );
+    }
+
+    /// A full address past 1,023 characters with the legacy checksum gets the
+    /// same accurate refusal as a short one: the description path checks the
+    /// legacy checksum without the length limit too.
+    #[test]
+    fn test_long_full_address_with_legacy_checksum_names_the_checksum() {
+        LegacyBech32::sanity_check();
+        let err = parse_address_to_script(ARGS_600_LEGACY_BECH32).unwrap_err();
+        assert!(
+            err.contains("require the bech32m checksum, found legacy bech32"),
+            "got: {err}"
+        );
+    }
+
     #[test]
     fn resolve_lock_address_distinguishes_unknown_from_corrupt() {
         let dir = tempfile::tempdir().unwrap();
@@ -214,7 +292,7 @@ mod tests {
                 args: vec![0x11; 20],
             },
         );
-        // A valid lock with 600 bytes of args: no address form (A4b review).
+        // A valid lock with 600 bytes of args: its address is 1,025 characters.
         batch.put_lock_script(
             &[0x04; 32],
             &ckbadger_store::types::LockScriptEntry {
@@ -248,11 +326,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains(&"02".repeat(32)), "{err}");
-        let unaddressable = resolve_lock_address(&store, &[0x04; 32], "mainnet")
+        // RE-PINNED (A1): it was `address == None`, "no address form". RFC 0021
+        // sets no length limit: the lock has the reference address.
+        let long_args = resolve_lock_address(&store, &[0x04; 32], "mainnet")
             .unwrap()
             .expect("a known script is resolved");
-        assert_eq!(unaddressable.address, None);
-        assert_eq!(unaddressable.entry.code_hash, secp);
+        assert_eq!(
+            long_args.address.as_deref(),
+            Some(SECP_ARGS_600_OF_11_MAINNET)
+        );
+        assert_eq!(long_args.entry.code_hash, secp);
         let err = resolve_lock_address(&store, &[0x05; 32], "mainnet")
             .unwrap_err()
             .to_string();

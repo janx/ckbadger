@@ -1292,11 +1292,11 @@ fn hash_type_byte_to_i16(byte: u8) -> i16 {
 }
 
 /// The owner address of a cell a transaction shows, through the API's one
-/// lock -> address encoding, [`encode_lock_address`]: the address, or `None`
-/// for a lock that has no address form (that encoder's one `Ok(None)`). A
+/// lock -> address encoding, [`encode_lock_address`]: every lock has one. A
 /// lock that is no CKB script at all (a code hash that is not 32 bytes, an
 /// unknown hash type) is a broken state of the store or the pool mirror: an
 /// error naming the cell (`cell`) and its lock hash, never `address: null`.
+/// The `Option` is that encoder's, left to be removed with it.
 fn cell_owner_address(
     cell: &str,
     lock_hash: &[u8],
@@ -3257,13 +3257,11 @@ mod tests {
 
     /// A2 (the 2026-11-12 review's finding 8, harvested): the transaction
     /// detail's cell builders turned EVERY failure to encode a cell's lock as
-    /// an address into `address: null` with `.ok()`. `null` is the answer for
-    /// one case only, a lock that has no address form (`encode_lock_address`:
-    /// the encoder's typed length error); a lock that is no CKB script at all
-    /// (here a mirrored pool cell whose lock code hash is 31 bytes) is a
-    /// broken state of the mirror or the store, and was served as a cell with
-    /// a lock and no address. It is an error naming the cell and its lock
-    /// hash.
+    /// an address into `address: null` with `.ok()`. A lock that is no CKB
+    /// script at all (here a mirrored pool cell whose lock code hash is 31
+    /// bytes) is a broken state of the mirror or the store, and was served as
+    /// a cell with a lock and no address. It is an error naming the cell and
+    /// its lock hash. (Every lock that IS a CKB script has an address.)
     #[test]
     fn a_tx_cell_whose_lock_is_no_ckb_script_is_an_error_naming_the_cell_not_a_null_address() {
         let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")

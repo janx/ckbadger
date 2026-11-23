@@ -6534,24 +6534,28 @@ async fn collection_holder_rows_carry_registry_lock_kind() {
     }
 }
 
-/// A4b review: a holder whose lock has no address form (args longer than an
-/// RFC-0021 full address can carry; lock args are unbounded on chain) is a
-/// valid owner. Every collection source names it by its lock hash, code hash
-/// and kind with a null address, and pages past it; it is never a 500 that
-/// leaves the holder list unreadable from that holder on.
+/// A holder whose lock has 600 bytes of args (lock args are unbounded on
+/// chain, and RFC 0021 removes the address's length limit) is a valid owner.
+/// Every collection source names it by its lock hash, code hash and kind and
+/// by its address, and pages past it; it is never a 500 that leaves the holder
+/// list unreadable from that holder on.
+///
+/// RE-PINNED (A1): this was "... whose lock has no address form" and expected
+/// a null address, on the sentence "an address stops at bech32m's 1023
+/// characters"; 1,023 is the `bech32` crate's limit, not the RFC's.
 #[tokio::test]
-async fn collection_holders_page_through_a_holder_whose_lock_has_no_address_form() {
+async fn collection_holders_page_through_a_holder_whose_lock_has_600_bytes_of_args() {
     let store = test_store();
     let class_id = [0x6cu8; 24];
     let cluster_id = [0x6du8; 32];
     let dotbit = ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION;
     let dotcell = ckbadger_store::types::DOTCELL_SENTINEL_COLLECTION;
     let named = [0x44u8; 32];
-    let unaddressable = [0x88u8; 32];
+    let long_args = [0x88u8; 32];
     let unnamed = [0x55u8; 32];
     seed_named_and_unnamed_locks(&store, &named, &unnamed);
-    seed_unaddressable_lock(&store, &unaddressable);
-    let ranked = [(named, 3), (unaddressable, 2), (unnamed, 1)];
+    seed_long_args_lock(&store, &long_args);
+    let ranked = [(named, 3), (long_args, 2), (unnamed, 1)];
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_mnft_collection_aggregate(
         &class_id,
@@ -6622,10 +6626,13 @@ async fn collection_holders_page_through_a_holder_whose_lock_has_no_address_form
         let holder = &second["data"][0];
         assert_eq!(
             holder["lockScriptHash"],
-            format!("0x{}", hex::encode(unaddressable)),
+            format!("0x{}", hex::encode(long_args)),
             "{path}: {second}"
         );
-        assert!(holder["address"].is_null(), "{path}: {second}");
+        assert_eq!(
+            holder["address"], LONG_ARGS_LOCK_ADDRESS,
+            "{path}: {second}"
+        );
         assert_eq!(
             holder["lockCodeHash"], TEST_SECP_LOCK_CODE_HASH,
             "{path}: {second}"

@@ -602,7 +602,8 @@ pub struct CollectionHolderResponse {
 /// A holder's or object owner's lock as one row shows it: its address, its
 /// pair (code hash, hash type) and the name of the code the pair runs.
 pub(super) struct OwnerLock {
-    /// `None` when the lock has no address form (`encode_lock_address`).
+    /// Always `Some` (`encode_lock_address`, whose `Option` is left to be
+    /// removed).
     pub(super) address: Option<String>,
     pub(super) lock_code_hash: String,
     pub(super) lock_hash_type: String,
@@ -2242,8 +2243,10 @@ pub(crate) fn mnft_class_cell_of_tx(
         "class outpoint index row disagrees with its cell's type args: {} output={output_index}",
         context()
     );
-    // The answer's `address` is not nullable: a class cell whose lock has no
-    // address form is still refused here (A4b review: listed, not reshaped).
+    // The answer's `address` is not nullable, and every lock has an address.
+    // LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): the refusal below read
+    // `encode_lock_address`'s `None`, which nothing returns any more; it goes
+    // with that `Option`.
     let address = crate::utils::address::encode_lock_address(
         &cell.lock_script_hash(),
         &cell.lock_code_hash,

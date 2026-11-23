@@ -955,16 +955,25 @@ pub fn unregistered_lock_code_hash_hex() -> String {
     format!("0x{}", hex::encode(UNREGISTERED_LOCK_CODE_HASH))
 }
 
-/// Lock args one byte longer than an RFC-0021 full address can carry: bech32m
-/// caps a string at 1023 characters, which 599 bytes of args reach exactly
-/// (`ckb` + `1` + 1013 data characters + 6 checksum characters). Lock args are
-/// unbounded on chain, so such a lock is a valid owner with no address form.
-pub const UNADDRESSABLE_LOCK_ARGS_LEN: usize = 600;
+/// 600 bytes of lock args: one byte past what the `bech32` crate's
+/// 1,023-character code length lets a full address carry (599 bytes fill it
+/// exactly: `ckb` + `1` + 1013 data characters + 6 checksum characters). Lock
+/// args are unbounded on chain and RFC 0021 removes Bech32m's length limit, so
+/// such a lock has an address like any other: [`LONG_ARGS_LOCK_ADDRESS`].
+/// RE-PINNED (A1): this was `UNADDRESSABLE_LOCK_ARGS_LEN`, "a valid owner with
+/// no address form".
+pub const LONG_LOCK_ARGS_LEN: usize = 600;
+
+/// The mainnet address of the lock [`seed_long_args_lock`] seeds
+/// (secp256k1-blake160, `type`, args 0x77 × 600): 1,025 characters, from an
+/// independent BIP-350 encoder with no length cap
+/// (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A).
+pub const LONG_ARGS_LOCK_ADDRESS: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqthwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwacz8m2n7";
 
 /// Seed `lock_hash` as a secp256k1-blake160 lock, which the scripts registry
-/// names "SECP256K1/blake160", whose args are [`UNADDRESSABLE_LOCK_ARGS_LEN`]
-/// bytes: a lock the chain accepts and no address can write.
-pub fn seed_unaddressable_lock(store: &CkbadgerStore, lock_hash: &[u8]) {
+/// names "SECP256K1/blake160", whose args are [`LONG_LOCK_ARGS_LEN`] bytes: a
+/// lock the chain accepts, whose address is [`LONG_ARGS_LOCK_ADDRESS`].
+pub fn seed_long_args_lock(store: &CkbadgerStore, lock_hash: &[u8]) {
     let secp = hex::decode(&TEST_SECP_LOCK_CODE_HASH[2..]).unwrap();
     seed_script_label(store, &secp, 1, "SECP256K1/blake160");
     let mut batch = StoreBatch::new(store);
@@ -973,7 +982,7 @@ pub fn seed_unaddressable_lock(store: &CkbadgerStore, lock_hash: &[u8]) {
         &ckbadger_store::types::LockScriptEntry {
             code_hash: secp,
             hash_type: 1,
-            args: vec![0x77; UNADDRESSABLE_LOCK_ARGS_LEN],
+            args: vec![0x77; LONG_LOCK_ARGS_LEN],
         },
     );
     batch.commit().unwrap();

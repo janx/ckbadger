@@ -812,10 +812,9 @@ pub struct ActivityParams {
 }
 
 /// Resolve lock hashes to CKB addresses through the one party resolver,
-/// `resolve_lock_address`. A lock whose script is not indexed, and one whose
-/// script has no address form, is absent from the map and renders as null —
-/// never guessed; a store read failure or a stored script that is not a CKB
-/// script is an error naming the lock hash.
+/// `resolve_lock_address`. A lock whose script is not indexed is absent from
+/// the map and renders as null — never guessed; a store read failure or a
+/// stored script that is not a CKB script is an error naming the lock hash.
 fn resolve_lock_addresses<'a>(
     store: &CkbadgerStore,
     network: &str,

@@ -250,10 +250,10 @@ fn canonical_version_from_marker(
     // the one free part: an occupied part above the whole is the cell's fault, named
     let free = crate::utils::assets::free_part(i128::from(cell.capacity), i128::from(occupied))
         .map_err(|error| anyhow!("cell version: {error}: {context}"))?;
-    // `owner_address` is not nullable in this answer: a cell whose lock has no
-    // address form is still refused here (api_cells
-    // `test_get_cell_fails_fast_when_address_cannot_be_encoded`; A4b review:
-    // listed, not reshaped).
+    // `owner_address` is not nullable in this answer, and every lock has an
+    // address. LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): the refusal below
+    // read `encode_lock_address`'s `None`, which nothing returns any more; it
+    // goes with that `Option`.
     let owner_address = crate::utils::address::encode_lock_address(
         &cell.lock_script_hash(),
         &cell.lock_code_hash,

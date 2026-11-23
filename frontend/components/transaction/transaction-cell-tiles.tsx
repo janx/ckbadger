@@ -106,8 +106,10 @@ export function cellTiles(
   // its words are the one decision's (`lockWords`: the default lock is not named; the registry's
   // name, else "lock <code hash>"); the address, where the lock has one, is that lock spelled, so
   // a cell with no lock, or an address that spells another lock, is refused with the transaction
-  // and the cell named. A lock with no address form (args over 599 bytes: the API sends no
-  // address) is owned by its lock hash, as a row writes a party with no address.
+  // and the cell named. LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): a cell
+  // the API sent with a lock and no address (it ruled a lock of more than 599 bytes of args to
+  // have "no address form") is owned by its lock hash, as a row writes a party with no address.
+  // The API sends every cell's address now; this branch goes with that ruling's other parts.
   const ownerOf = (
     cell: {
       lock?: { codeHash: string; hashType: string; args: string } | null;
