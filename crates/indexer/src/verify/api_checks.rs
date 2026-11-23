@@ -13938,6 +13938,133 @@ mod tests {
         );
     }
 
+    /// Round 6 (C5): the transfer lookup of S19 above u128. One transaction
+    /// of one token: a transfer row of 2 × `u128::MAX` from A to B, a mint
+    /// row of 3 × `u128::MAX` to B, and two rows of `u128::MAX` each to C
+    /// (each fits a cell; their sum does not). The lookup holds, per lock,
+    /// what it received and what it sent, exactly: B 5 × MAX received, A 2 ×
+    /// MAX sent, C 2 × MAX received.
+    #[test]
+    fn test_apply_transfer_delta_to_lookup_sums_rows_above_u128_exactly() {
+        const MAX: &str = "340282366920938463463374607431768211455";
+        const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+        const THRICE_MAX: &str = "1020847100762815390390123822295304634365";
+        const FIVE_MAX: &str = "1701411834604692317316873037158841057275";
+        let mut lookup = std::collections::HashMap::<
+            (String, String, String),
+            (TokenBalance, TokenBalance),
+        >::new();
+        for (from, to, amount) in [
+            (Some("0xaaaa"), "0xbbbb", TWICE_MAX),
+            (None, "0xbbbb", THRICE_MAX),
+            (None, "0xcccc", MAX),
+            (None, "0xcccc", MAX),
+        ] {
+            let row = TokenTransferApiRecord {
+                tx_hash: "0x01".to_string(),
+                block_number: 10,
+                from_lock_hash: from.map(str::to_string),
+                to_lock_hash: to.to_string(),
+                amount: amount.to_string(),
+            };
+            apply_transfer_delta_to_lookup(&mut lookup, "0xTT", &row).unwrap();
+        }
+        let mut held: Vec<(String, String, String)> = lookup
+            .iter()
+            .map(|((_, _, lock), (received, sent))| {
+                (lock.clone(), received.to_string(), sent.to_string())
+            })
+            .collect();
+        held.sort();
+        assert_eq!(
+            held,
+            vec![
+                ("aaaa".to_string(), "0".to_string(), TWICE_MAX.to_string()),
+                ("bbbb".to_string(), FIVE_MAX.to_string(), "0".to_string()),
+                ("cccc".to_string(), TWICE_MAX.to_string(), "0".to_string()),
+            ]
+        );
+    }
+
+    /// Round 6 (C5): S19 end to end above u128, over a mocked API. An
+    /// address's committed activity states a token delta of + 2 ×
+    /// `u128::MAX`, and the token's transfers hold the mint row of 2 ×
+    /// `u128::MAX` to that address: the check parses both in the wide type
+    /// and passes, one entry checked. With the transfer row narrowed to 128
+    /// bits (what a u128 reader would have made of it) it fails, and the
+    /// finding states both sides exactly.
+    #[test]
+    fn token_activity_check_holds_a_delta_above_u128_to_its_transfer_rows() {
+        const TWICE_MAX: &str = "680564733841876926926749214863536422910";
+        const NARROWED: &str = "340282366920938463463374607431768211454";
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let lock = format!("0x{}", "aa".repeat(32));
+        let token = format!("0x{}", "cc".repeat(32));
+        let mint_tx = format!("0x{}", "22".repeat(32));
+        let run = |transfer_amount: &str| {
+            let server = runtime.block_on(MockServer::start());
+            runtime.block_on(async {
+                Mock::given(method("GET"))
+                    .and(path("/api/v1/addresses/top"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                        "lockScriptHash": lock, "balance": "1",
+                        "liveCellsCount": 2, "transactionsCount": 1
+                    }])))
+                    .mount(&server)
+                    .await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/v1/addresses/{lock}/activities")))
+                    .and(query_param("filter", "token"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "data": [{
+                            "txHash": mint_tx, "blockNumber": 500, "txIndex": 1,
+                            "timestamp": "1700000000000",
+                            "itemDeltas": [{
+                                "kind": "token", "typeScriptHash": token, "delta": TWICE_MAX
+                            }]
+                        }],
+                        "limit": 100, "hasMore": false, "nextCursor": null,
+                        "pool": { "enabled": true, "healthy": true, "count": 0 }
+                    })))
+                    .mount(&server)
+                    .await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/api/v1/tokens/{token}/transfers")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "data": [{
+                            "txHash": mint_tx, "blockNumber": 500,
+                            "fromLockHash": null, "toLockHash": lock,
+                            "amount": transfer_amount
+                        }],
+                        "limit": 100, "hasMore": false, "nextCursor": null
+                    })))
+                    .mount(&server)
+                    .await;
+            });
+            TokenActivityTransferBidirectional
+                .run(&mock_ctx(&server), &ProgressReporter::new(None))
+                .unwrap()
+        };
+
+        let exact = run(TWICE_MAX);
+        assert!(exact.passed(), "findings: {:?}", exact.findings);
+        assert_eq!(exact.items_checked, 1, "{:?}", exact.detail);
+
+        let narrowed = run(NARROWED);
+        assert!(!narrowed.passed(), "a narrowed transfer row passed");
+        let details: Vec<&String> = narrowed
+            .findings
+            .iter()
+            .flat_map(|finding| &finding.details)
+            .collect();
+        assert_eq!(
+            details,
+            vec![&format!(
+                "activity delta={TWICE_MAX} but transfer delta={NARROWED}"
+            )]
+        );
+    }
+
     #[test]
     fn test_sample_indices_with_cap_respects_bounds() {
         let indices = sample_indices_with_cap(42, 100, 50, 10);
