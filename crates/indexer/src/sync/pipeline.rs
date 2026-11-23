@@ -1287,8 +1287,16 @@ impl Indexer {
                 .await
                 {
                     Ok(Ok(blocks)) => blocks,
+                    // Nothing was sent: the cursor keeps its position and the
+                    // next cycle retries from the same block.
                     Ok(Err(e)) => {
-                        error!("Failed to fetch blocks from RocksDB: {}", e);
+                        error!(
+                            start_block,
+                            end_block,
+                            pipeline_epoch = cycle_epoch,
+                            "Failed to fetch blocks from RocksDB, retrying from the same block in 5 s: {}",
+                            e
+                        );
                         sleep(Duration::from_secs(5)).await;
                         cursor = cursor_after_fetch_cycle(
                             cycle_epoch,
@@ -1298,7 +1306,13 @@ impl Indexer {
                         continue;
                     }
                     Err(e) => {
-                        error!("Block fetch task panicked: {}", e);
+                        error!(
+                            start_block,
+                            end_block,
+                            pipeline_epoch = cycle_epoch,
+                            "Block fetch task panicked, retrying from the same block in 5 s: {}",
+                            e
+                        );
                         sleep(Duration::from_secs(5)).await;
                         cursor = cursor_after_fetch_cycle(
                             cycle_epoch,

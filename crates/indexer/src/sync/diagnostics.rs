@@ -1255,8 +1255,8 @@ pub(crate) struct FetchCursor {
 pub(crate) enum FetchStart {
     /// At this block, right after the previous batch of the same epoch.
     Continue(u64),
-    /// Right after the store's tip, read anew: there is no cursor (the first
-    /// cycle, a failed fetch, a resume from a rebuild pause), or the cursor
+    /// Right after the store's tip, read anew: there is no cursor (no batch
+    /// sent yet in this run, a resume from a rebuild pause), or the cursor
     /// belongs to an earlier epoch, so a pipeline reset happened since it was
     /// computed and the position it holds is the one the reset discarded.
     FromDbTip,
@@ -1301,9 +1301,20 @@ pub(crate) enum FetchCycleOutcome {
 /// The cursor the fetcher carries out of the cycle that loaded `cycle_epoch`
 /// and ended with `outcome`. With `plan_fetch_start` it is the fetcher's whole
 /// position logic: the loop computes its cursor nowhere else.
+///
+/// A failed fetch sent nothing, so the cursor it started from is still where
+/// the next batch of the epoch begins, and the next cycle retries from there.
+/// Forgetting it (review finding 7) made that cycle start again after the
+/// store's tip, in the same epoch, while the batches sent after the tip were
+/// still in flight: the duplicate overlapped them, and once they committed
+/// its inputs were spent, so the parser retried it as `WriterPastBatch` until
+/// its budget ran out, with no reset coming because the writer never
+/// received it. A cycle that failed while starting from the store's tip
+/// keeps its cursor too (none, or one of an earlier epoch), so the retry
+/// reads the tip again: nothing of its epoch has been sent.
 pub(crate) fn cursor_after_fetch_cycle(
     cycle_epoch: u64,
-    _cursor: Option<FetchCursor>,
+    cursor: Option<FetchCursor>,
     outcome: FetchCycleOutcome,
 ) -> Option<FetchCursor> {
     match outcome {
@@ -1311,7 +1322,7 @@ pub(crate) fn cursor_after_fetch_cycle(
             epoch: cycle_epoch,
             next_block: next_fetch_start_after_batch(end_block),
         }),
-        FetchCycleOutcome::FetchFailed => None,
+        FetchCycleOutcome::FetchFailed => cursor,
     }
 }
 
@@ -1995,8 +2006,8 @@ mod tests {
         }
     }
 
-    /// No cursor: the first cycle of a run, after a failed fetch, or after a
-    /// resume from a rebuild pause.
+    /// No cursor: no batch sent yet in this run, or after a resume from a
+    /// rebuild pause.
     #[test]
     fn test_fetch_start_without_a_cursor_reads_the_db_tip() {
         for cycle_epoch in [0, 6] {
@@ -2055,6 +2066,67 @@ mod tests {
                 ),
                 after,
                 "cycle epoch {cycle_epoch}, cursor {before:?}, batch ending at {end_block}"
+            );
+        }
+    }
+
+    /// Review finding 7: a failed fetch sent nothing, so the position is
+    /// still right. Forgetting it made the next cycle of the same epoch start
+    /// again after the store's tip, under batches still in flight.
+    #[test]
+    fn test_fetch_cursor_survives_a_failed_fetch() {
+        assert_eq!(
+            cursor_after_fetch_cycle(5, cursor(5, 103), FetchCycleOutcome::FetchFailed),
+            cursor(5, 103),
+            "a failed fetch keeps the cursor of epoch 5 at block 103"
+        );
+        // A cycle that started from the DB tip and failed: still no cursor,
+        // or still one from an earlier epoch, so the next cycle reads the DB
+        // tip again (nothing of this epoch was sent).
+        assert_eq!(
+            cursor_after_fetch_cycle(5, None, FetchCycleOutcome::FetchFailed),
+            None
+        );
+        let older = cursor_after_fetch_cycle(6, cursor(5, 103), FetchCycleOutcome::FetchFailed);
+        assert_eq!(older, cursor(5, 103));
+        assert_eq!(plan_fetch_start(6, older).unwrap(), FetchStart::FromDbTip);
+    }
+
+    /// The fetcher's cycles in one epoch, with the store's tip held at 100 as
+    /// it is while the batches sent are still in flight: the cycle after a
+    /// failed fetch resumes where the failed one started, never at the
+    /// store's tip again (101, inside the batch 101–102 already sent).
+    #[test]
+    fn test_fetch_cycles_of_one_epoch_never_overlap_across_a_failed_fetch() {
+        const EPOCH: u64 = 5;
+        const DB_TIP_START: u64 = 101;
+        let mut cursor = None;
+        let mut sent: Vec<(u64, u64)> = Vec::new();
+        let start_of = |cursor| match plan_fetch_start(EPOCH, cursor).unwrap() {
+            FetchStart::Continue(next_block) => next_block,
+            FetchStart::FromDbTip => DB_TIP_START,
+        };
+
+        // Cycle 1: no cursor, start after the store's tip; send 101–102.
+        let start = start_of(cursor);
+        assert_eq!(start, 101);
+        sent.push((start, 102));
+        cursor =
+            cursor_after_fetch_cycle(EPOCH, cursor, FetchCycleOutcome::Sent { end_block: 102 });
+        // Cycle 2: fetching 103–104 fails.
+        assert_eq!(start_of(cursor), 103);
+        cursor = cursor_after_fetch_cycle(EPOCH, cursor, FetchCycleOutcome::FetchFailed);
+        // Cycle 3: the retry.
+        let start = start_of(cursor);
+        sent.push((start, 104));
+
+        assert_eq!(sent, vec![(101, 102), (103, 104)]);
+        for pair in sent.windows(2) {
+            assert!(
+                pair[1].0 > pair[0].1,
+                "epoch {EPOCH}: batch {:?} overlaps the batch {:?} sent before it",
+                pair[1],
+                pair[0]
             );
         }
     }
