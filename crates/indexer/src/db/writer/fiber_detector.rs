@@ -7,9 +7,9 @@ use anyhow::{bail, Result};
 use ckbadger_store::{keys, types::ProtocolAction};
 
 use crate::parser::fiber::{
-    is_commitment_lock, is_funding_lock, parse_commitment_lock_args, parse_funding_cell,
-    parse_funding_lock_args,
+    fiber_cell_role, is_commitment_lock, is_funding_lock, parse_funding_lock_args, FiberCellRole,
 };
+use crate::parser::registry::Network;
 
 use super::activities::{OwnerAccum, ProtocolDetector, TxView};
 
@@ -97,61 +97,71 @@ fn classify_lock(code_hash: &[u8], hash_type: i16) -> FiberLockType {
     }
 }
 
-/// A cell's role in a channel, decided by the parser's arbiters exactly as the
-/// bulk reducer decides it: a Fiber-lock cell whose bytes fit no layout its
-/// lock accepts is `Other`, an ordinary cell. `data_size` is the cell's own
-/// data length (inputs and outputs alike), so a cell classifies the same when
-/// it is created and when it is spent.
+/// A cell's role in a channel, decided by the parser's role function exactly
+/// as the bulk reducer decides it: a Fiber-lock cell whose pair runs no Fiber
+/// lock on the network, or whose bytes no deployed lock accepts, is `Other`,
+/// an ordinary cell. `data_size` is the cell's own data length (inputs and
+/// outputs alike), so a cell classifies the same when it is created and when
+/// it is spent.
+#[allow(clippy::too_many_arguments)]
 fn classify_cell(
+    network: Network,
     lock_code_hash: &[u8],
     lock_hash_type: i16,
     lock_args: &[u8],
     typed: bool,
     data_size: i32,
     tx: &TxView<'_>,
+    (side, index): (&str, usize),
 ) -> Result<FiberLockType> {
-    Ok(match classify_lock(lock_code_hash, lock_hash_type) {
-        FiberLockType::FundingLock => {
-            let data_len = usize::try_from(data_size).map_err(|_| {
-                anyhow::anyhow!(
-                    "fiber funding-lock cell has a negative data_size: block={} tx=0x{} data_size={}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    data_size
-                )
-            })?;
-            if parse_funding_cell(lock_args, typed, data_len).is_some() {
-                FiberLockType::FundingLock
-            } else {
-                FiberLockType::Other
-            }
-        }
-        FiberLockType::CommitmentLock if parse_commitment_lock_args(lock_args).is_some() => {
-            FiberLockType::CommitmentLock
-        }
-        FiberLockType::CommitmentLock | FiberLockType::Other => FiberLockType::Other,
+    let role = fiber_cell_role(
+        network,
+        lock_code_hash,
+        lock_hash_type,
+        lock_args,
+        typed,
+        data_size,
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "{error}: block={} tx=0x{} {side}={index}",
+            tx.block_number,
+            hex::encode(tx.tx_hash)
+        )
+    })?;
+    Ok(match role {
+        FiberCellRole::Funding(_) => FiberLockType::FundingLock,
+        FiberCellRole::Commitment(_) => FiberLockType::CommitmentLock,
+        FiberCellRole::Ordinary => FiberLockType::Other,
     })
 }
 
-pub(crate) struct FiberDetector;
+pub(crate) struct FiberDetector {
+    /// The network whose Fiber deployments decide each cell's role.
+    network: Network,
+}
 
 impl FiberDetector {
-    pub fn new(_is_mainnet: bool) -> Self {
-        Self
+    pub fn new(is_mainnet: bool) -> Self {
+        Self {
+            network: Network::from_is_mainnet(is_mainnet),
+        }
     }
 
     /// Scan transaction cells and build a summary of Fiber-related cells.
     fn summarize_cells(&self, tx: &TxView<'_>) -> Result<FiberCellSummary> {
         let mut summary = FiberCellSummary::default();
 
-        for input in &tx.inputs {
+        for (index, input) in tx.inputs.iter().enumerate() {
             match classify_cell(
+                self.network,
                 input.lock_code_hash,
                 input.lock_hash_type,
                 input.lock_args,
                 input.type_code_hash.is_some(),
                 input.data_size,
                 tx,
+                ("input", index),
             )? {
                 FiberLockType::FundingLock => {
                     summary.has_funding_input = true;
@@ -183,12 +193,14 @@ impl FiberDetector {
 
         for (idx, output) in tx.outputs.iter().enumerate() {
             match classify_cell(
+                self.network,
                 output.lock_code_hash,
                 output.lock_hash_type,
                 output.lock_args,
                 output.type_code_hash.is_some(),
                 output.data_size,
                 tx,
+                ("output", idx),
             )? {
                 FiberLockType::FundingLock => {
                     summary.has_funding_output = true;

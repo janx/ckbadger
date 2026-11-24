@@ -1,9 +1,12 @@
 //! Read-only, node-backed evidence for an indexed Fiber channel. The current
 //! commitment is the writer's tracked outpoint, which may have been replaced
 //! by a partial settlement after the original force-close transaction.
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::extract::{Path, State};
-use ckbadger_indexer::{parser::fiber as protocol, rpc::TransactionView};
+use ckbadger_indexer::{
+    parser::{fiber as protocol, registry::Network},
+    rpc::TransactionView,
+};
 use ckbadger_store::types::{CachedBlockHeader, FiberChannel, FiberChannelState, LiveCellInfo};
 use serde::Serialize;
 use std::sync::Arc;
@@ -219,28 +222,30 @@ fn canonical_raw_tx(state: &AppState, hash: &[u8], expected_block: i64) -> Resul
     ))
 }
 
-/// The funding-lock arbiter (`parser::fiber::parse_funding_cell`) over a
-/// canonical cell: its args when the cell is a channel funding cell.
-fn funding_cell(cell: &LiveCellInfo) -> Result<Option<protocol::FundingLockArgs<'_>>> {
-    if !protocol::is_funding_lock(&cell.lock_code_hash, cell.lock_hash_type) {
-        return Ok(None);
-    }
-    let data_len = usize::try_from(cell.data_size)
-        .with_context(|| format!("Fiber funding-lock cell data_size {}", cell.data_size))?;
-    Ok(protocol::parse_funding_cell(
-        &cell.lock_args,
-        cell.type_code_hash.is_some(),
-        data_len,
-    ))
+/// The network whose Fiber deployments decide a cell's role, as the indexer
+/// of this API's store decided it.
+fn fiber_network(state: &AppState) -> Network {
+    Network::from_is_mainnet(state.ckb_network == "mainnet")
 }
 
-/// Whether a canonical cell is a Fiber channel cell, decided by the parser's
-/// arbiters exactly as the indexer decides it: a cell carrying a Fiber lock
-/// code hash whose bytes fit no layout its lock accepts is an ordinary cell.
-fn is_channel_cell(cell: &LiveCellInfo) -> Result<bool> {
-    Ok(funding_cell(cell)?.is_some()
-        || (protocol::is_commitment_lock(&cell.lock_code_hash, cell.lock_hash_type)
-            && protocol::parse_commitment_lock_args(&cell.lock_args).is_some()))
+/// The parser's one role function over a canonical cell, exactly as the
+/// indexer decided the cell's role.
+fn cell_role(network: Network, cell: &LiveCellInfo) -> Result<protocol::FiberCellRole<'_>> {
+    protocol::fiber_cell_role(
+        network,
+        &cell.lock_code_hash,
+        cell.lock_hash_type,
+        &cell.lock_args,
+        cell.type_code_hash.is_some(),
+        cell.data_size,
+    )
+}
+
+/// Whether a canonical cell is a Fiber channel cell: a cell carrying a Fiber
+/// lock whose pair runs no Fiber lock on this network, or whose bytes no
+/// deployed lock accepts, is an ordinary cell.
+fn is_channel_cell(network: Network, cell: &LiveCellInfo) -> Result<bool> {
+    Ok(cell_role(network, cell)? != protocol::FiberCellRole::Ordinary)
 }
 
 fn cell_evidence(version: &super::super::asset_history::CanonicalCellVersion) -> FiberCellEvidence {
@@ -297,7 +302,7 @@ fn stage(
         total_in = total_in
             .checked_add(capacity)
             .ok_or_else(|| anyhow!("Fiber {stage} input capacity overflow"))?;
-        if is_channel_cell(&previous.cell)? {
+        if is_channel_cell(fiber_network(state), &previous.cell)? {
             channel_inputs += 1;
             channel_in = channel_in
                 .checked_add(capacity)
@@ -486,17 +491,18 @@ fn build_evidence(
         "Fiber channel 0x{} funding location/capacity mismatch",
         hex::encode(id)
     );
-    // The indexer opens a channel only on a cell the funding-lock arbiter
-    // accepts and stores the pubkey hash it reads; anything else here is the
-    // indexer's own state contradicting the chain.
-    let funding_args = funding_cell(&funding.cell)?.ok_or_else(|| {
-        anyhow!(
-            "Fiber channel 0x{} funding output 0x{}:{} is not a funding cell the arbiter accepts",
+    let network = fiber_network(state);
+    // The indexer opens a channel only on a cell the role function calls a
+    // funding cell and stores the pubkey hash it reads; anything else here is
+    // the indexer's own state contradicting the chain.
+    let protocol::FiberCellRole::Funding(funding_args) = cell_role(network, &funding.cell)? else {
+        bail!(
+            "Fiber channel 0x{} funding output 0x{}:{} is not a funding cell the role function accepts",
             hex::encode(id),
             hex::encode(&ch.funding_tx_hash),
             ch.funding_output_index
-        )
-    })?;
+        );
+    };
     ensure!(
         funding_args.pubkey_hash.as_slice() == ch.funding_lock_args.as_slice(),
         "Fiber channel 0x{} stored funding lock differs from canonical output",
@@ -583,27 +589,31 @@ fn build_evidence(
             .ok_or_else(|| anyhow!("Fiber tracked commitment missing output index"))?;
         let version = canonical_version_at(state, id, hash, i16::try_from(output_index)?)?;
         let tx = raw_transaction(state, &version)?;
-        ensure!(
-            protocol::is_commitment_lock(&version.cell.lock_code_hash, version.cell.lock_hash_type),
-            "Fiber tracked output is not a commitment lock: 0x{}:{output_index}",
-            hex::encode(hash)
-        );
-        // The indexer tracks only commitments the commitment-lock arbiter
-        // accepts, so one it rejects is the indexer's own state contradicting
+        // The indexer tracks only cells the role function calls commitment
+        // cells, so any other role is the indexer's own state contradicting
         // the chain.
-        let args = &version.cell.lock_args;
-        let parsed = protocol::parse_commitment_lock_args(args).ok_or_else(|| {
-            anyhow!(
-                "Fiber tracked commitment 0x{}:{output_index} fits no commitment-lock layout: args_len={}",
+        let protocol::FiberCellRole::Commitment(lock) = cell_role(network, &version.cell)? else {
+            bail!(
+                "Fiber tracked commitment 0x{}:{output_index} is not a commitment cell the role function accepts: args_len={}",
                 hex::encode(hash),
-                args.len()
-            )
-        })?;
+                version.cell.lock_args.len()
+            );
+        };
         ensure!(
-            Some(parsed.delay_epoch) == ch.delay_epoch,
+            lock.delay_epoch() == ch.delay_epoch,
             "Fiber commitment 0x{}:{output_index} delay differs from indexed channel",
             hex::encode(hash)
         );
+        // The testnet P2WSH layout keeps its keys and delay in the witness
+        // script; this response has no shape for a commitment without them
+        // yet (the delay's own decoder comes with the API round of this lane).
+        let protocol::CommitmentLock::Args(parsed) = lock else {
+            bail!(
+                "Fiber tracked commitment 0x{}:{output_index} uses the {} layout, which carries no pubkey hash, delay or version; its evidence is not described yet",
+                hex::encode(hash),
+                lock.layout_name()
+            );
+        };
         let delay = decode_epoch_delay(parsed.delay_epoch).map_err(|error| {
             anyhow!(
                 "Fiber commitment 0x{}:{output_index}: {error}",

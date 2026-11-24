@@ -10,7 +10,7 @@ use ckbadger_store::batch::StoreBatch;
 use ckbadger_store::keys;
 use ckbadger_store::types::{FiberChannel, FiberChannelState, TxActions};
 
-use crate::parser::fiber::{parse_commitment_lock_args, CommitmentLockArgs};
+use crate::parser::fiber::{parse_commitment_lock_args, CommitmentLock};
 
 /// Per-transaction tally of Fiber event outcomes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -514,16 +514,17 @@ fn handle_commitment_revocation(
 /// This is the single calculation path for a channel's commitment fields: both
 /// the live writer (here) and the bulk reducer call it, so a channel row is
 /// identical whichever path indexed it. `delay_epoch` always comes from the
-/// commitment lock args of the commitment cell named by this event.
+/// commitment lock args of the commitment cell named by this event (`None`
+/// for the testnet P2WSH layout, whose delay is in the witness script).
 pub(crate) fn apply_commitment_enrichment(
     channel: &mut FiberChannel,
     commitment_tx_hash: &[u8],
-    commitment_args: &CommitmentLockArgs<'_>,
+    commitment_lock: &CommitmentLock<'_>,
     commitment_output_index: u32,
 ) {
     channel.commitment_tx_hash = Some(commitment_tx_hash.to_vec());
     channel.commitment_output_index = Some(commitment_output_index);
-    channel.delay_epoch = Some(commitment_args.delay_epoch);
+    channel.delay_epoch = commitment_lock.delay_epoch();
 }
 
 /// Decode a commitment-lock-args metadata field: the raw args bytes, which
@@ -556,17 +557,20 @@ fn commitment_args_metadata(
     Ok(args)
 }
 
-/// The commitment args of the cell an event tracks, read by the one
-/// commitment-lock arbiter. The detector emits these events only for cells
-/// the arbiter accepted, so args it rejects here are a detector bug (an
-/// invariant violation), never a chain shape.
+/// The commitment args of the cell an event tracks. The detector emits these
+/// events only for cells the role function accepted on this network (20-byte
+/// P2WSH args only under the testnet Type ID), so args fitting no layout here
+/// are a detector bug (an invariant violation), never a chain shape.
 fn parse_tracked_commitment<'a>(
     args: &'a [u8],
     action: &str,
     key: &str,
     tx_actions: &TxActions,
-) -> Result<CommitmentLockArgs<'a>> {
-    parse_commitment_lock_args(args).ok_or_else(|| {
+) -> Result<CommitmentLock<'a>> {
+    if let Ok(witness_script_hash) = <&[u8; 20]>::try_from(args) {
+        return Ok(CommitmentLock::WitnessScriptHash(witness_script_hash));
+    }
+    parse_commitment_lock_args(args).map(CommitmentLock::Args).ok_or_else(|| {
         anyhow::anyhow!(
             "fiber {}: {} fits no commitment-lock layout in tx 0x{} block={} args_len={} — detector bug",
             action,

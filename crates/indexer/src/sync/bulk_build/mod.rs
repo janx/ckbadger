@@ -138,7 +138,7 @@ impl BulkBuildEngine {
         let ckb_store = indexer
             .ckb_store()
             .ok_or_else(|| anyhow!("bulk build requires direct CKB RocksDB reader"))?;
-        let mut runtime = BulkBuildRuntimeState::default();
+        let mut runtime = BulkBuildRuntimeState::new(indexer.config.is_mainnet());
         runtime
             .owners
             .dao
@@ -1621,7 +1621,6 @@ fn fail_if_bulk_engine_cancelled(indexer: &Indexer, stage: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
 struct CoreOwners {
     address: owners::address::AddressOwner,
     script: owners::script::ScriptOwner,
@@ -1632,6 +1631,21 @@ struct CoreOwners {
 }
 
 impl CoreOwners {
+    /// The owners of one network's bulk build: the Fiber owner decides each
+    /// cell's role by that network's registered pairs.
+    fn new(is_mainnet: bool) -> Self {
+        Self {
+            address: Default::default(),
+            script: Default::default(),
+            token: Default::default(),
+            dao: Default::default(),
+            fiber: owners::fiber::FiberOwner::new(
+                crate::parser::registry::Network::from_is_mainnet(is_mainnet),
+            ),
+            object: Default::default(),
+        }
+    }
+
     fn estimated_bytes_by_owner(&self) -> HashMap<String, u64> {
         HashMap::from([
             ("owner.address".to_string(), self.address.estimated_bytes()),
@@ -2846,14 +2860,16 @@ struct BulkBuildRuntimeState {
     block_days: crate::sync::block_days::BulkBlockDays,
 }
 
-impl Default for BulkBuildRuntimeState {
-    fn default() -> Self {
+impl BulkBuildRuntimeState {
+    /// The runtime of one network's bulk build (`is_mainnet`: the network
+    /// the store is of).
+    fn new(is_mainnet: bool) -> Self {
         Self {
             previous_chain_time_ms: None,
             interner: interner::IdentityInterner::with_capacity(8192),
             interner_liveness: interner::IdentityLiveness::default(),
             sequencer: sequencer::BulkSequencer::default(),
-            owners: CoreOwners::default(),
+            owners: CoreOwners::new(is_mainnet),
             activity_stats: ActivityStatsAccumulator::default(),
             chain_stats: ChainStatsAccumulator::default(),
             hodl_tracker: crate::db::writer::hodl_wave::HodlWaveTracker::new(),
@@ -3983,7 +3999,7 @@ pub(crate) type CellPayloadWrite = (i64, Vec<u8>, Vec<u8>);
 pub(crate) fn cell_payload_writes_from_node_blocks_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<Vec<CellPayloadWrite>> {
-    let mut runtime = BulkBuildRuntimeState::default();
+    let mut runtime = BulkBuildRuntimeState::new(true);
     runtime
         .owners
         .dao
@@ -4127,7 +4143,7 @@ fn run_bulk_stage_test_session<T, F>(
 where
     F: FnOnce(&CkbadgerStore, &CkbadgerStore, BulkStageTestState) -> Result<T>,
 {
-    let mut runtime = BulkBuildRuntimeState::default();
+    let mut runtime = BulkBuildRuntimeState::new(true);
     runtime
         .owners
         .dao
@@ -4161,6 +4177,7 @@ where
             blocks,
             chain_tip,
             bulk_sync_threshold,
+            true,
         )?;
         finish(domain_store.as_ref(), append_store.as_ref(), state)?
     };
@@ -4178,17 +4195,36 @@ pub(crate) fn bulk_build_into_stores_for_test(
     append_store: &Arc<CkbadgerStore>,
     blocks: &[BlockResponseWithCycles],
 ) -> Result<()> {
+    bulk_build_into_stores_on_network_for_test(domain_store, append_store, blocks, true)
+}
+
+/// [`bulk_build_into_stores_for_test`] for a store of the network
+/// `is_mainnet` names (a testnet chain's protocol cells are testnet's).
+pub(crate) fn bulk_build_into_stores_on_network_for_test(
+    domain_store: &Arc<CkbadgerStore>,
+    append_store: &Arc<CkbadgerStore>,
+    blocks: &[BlockResponseWithCycles],
+    is_mainnet: bool,
+) -> Result<()> {
     let last = blocks
         .last()
         .ok_or_else(|| anyhow!("bulk build test seam needs at least one block"))?;
     let tip = u64::from_str_radix(last.block.header.number.trim_start_matches("0x"), 16)?;
-    let mut runtime = BulkBuildRuntimeState::default();
+    let mut runtime = BulkBuildRuntimeState::new(is_mainnet);
     runtime
         .owners
         .dao
         .set_secondary_epoch_reward(required_secondary_epoch_reward(domain_store.as_ref())?);
     // A chain tip one above the last block puts every block behind it.
-    let state = run_bulk_stage_on_stores(runtime, domain_store, append_store, blocks, tip + 1, 0)?;
+    let state = run_bulk_stage_on_stores(
+        runtime,
+        domain_store,
+        append_store,
+        blocks,
+        tip + 1,
+        0,
+        is_mainnet,
+    )?;
     anyhow::ensure!(
         state.processed_blocks == blocks.len(),
         "bulk build test seam built {} of {} blocks",
@@ -4208,6 +4244,7 @@ fn run_bulk_stage_on_stores(
     blocks: &[BlockResponseWithCycles],
     chain_tip: u64,
     bulk_sync_threshold: u64,
+    is_mainnet: bool,
 ) -> Result<BulkStageTestState> {
     let mut sync_totals = BulkBuildSyncTotals::default();
     domain_store.update_sync_status(|status| status.init_sync_start(0, true))?;
@@ -4222,7 +4259,7 @@ fn run_bulk_stage_on_stores(
         }
 
         let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), true)?;
+            runtime.apply_seam_blocks(std::slice::from_ref(block), is_mainnet)?;
         let history_count = pending.history_row_count();
         let sealed_count = pending.sealed_rows.len();
         let prepared = materialize::prepare_flush(
@@ -4342,7 +4379,7 @@ fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
     let fixture_genesis_time = first_time.checked_sub(DAY_MS).ok_or_else(|| {
         anyhow!("bulk artifact fixture first time has no preceding day: {first_time}")
     })?;
-    let mut runtime = BulkBuildRuntimeState::default();
+    let mut runtime = BulkBuildRuntimeState::new(true);
     runtime
         .owners
         .dao
@@ -7127,7 +7164,7 @@ mod tests {
 
     #[test]
     fn assigns_monotonic_chain_time_across_bulk_arenas() {
-        let mut runtime = BulkBuildRuntimeState::default();
+        let mut runtime = BulkBuildRuntimeState::new(true);
         let mut first = facts::FactsArena {
             blocks: vec![facts::BlockFacts {
                 number: 10,
@@ -8738,7 +8775,7 @@ mod tests {
 
     #[test]
     fn bulk_build_memory_breakdown_includes_hodl_live_cells_by_lock() {
-        let mut runtime = BulkBuildRuntimeState::default();
+        let mut runtime = BulkBuildRuntimeState::new(true);
         runtime.hodl_live_cells_by_lock.insert(InternId::new(7), 2);
         runtime.hodl_live_cells_by_lock.insert(InternId::new(8), 1);
 
@@ -8775,7 +8812,7 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let mut sequencer = sequencer::BulkSequencer::default();
         let resolved = sequencer.resolve(&arena).expect("resolved txs");
-        let mut owners = CoreOwners::default();
+        let mut owners = CoreOwners::new(true);
         let ctx = owners::ReducerContext::new(&frozen);
 
         let root = unique_temp_test_dir("bulk-build-fiber-activity");
@@ -10080,7 +10117,7 @@ mod tests {
 
     #[test]
     fn prepare_finalize_artifacts_matches_direct_finalize_components() {
-        let mut runtime = BulkBuildRuntimeState::default();
+        let mut runtime = BulkBuildRuntimeState::new(true);
         runtime
             .owners
             .dao
@@ -11153,7 +11190,7 @@ mod tests {
         use super::materialize::Materializer;
         use super::owners::BulkReducer;
 
-        let mut runtime = BulkBuildRuntimeState::default();
+        let mut runtime = BulkBuildRuntimeState::new(true);
         runtime
             .owners
             .dao

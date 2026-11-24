@@ -187,6 +187,18 @@ pub fn bulk_build_into_stores_for_test(
     bulk_build::bulk_build_into_stores_for_test(domain, append, blocks)
 }
 
+/// [`bulk_build_into_stores_for_test`] for a store of the network
+/// `is_mainnet` names.
+#[doc(hidden)]
+pub fn bulk_build_into_stores_on_network_for_test(
+    domain: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
+    append: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
+    blocks: &[crate::rpc::BlockResponseWithCycles],
+    is_mainnet: bool,
+) -> anyhow::Result<()> {
+    bulk_build::bulk_build_into_stores_on_network_for_test(domain, append, blocks, is_mainnet)
+}
+
 /// [`bulk_build_into_stores_for_test`] under the name lane "compatible
 /// amount" gave the one seam that ran the production facts builder. Since
 /// lane "bulk seams" every seam runs it, and the two are the same.
