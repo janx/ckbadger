@@ -188,38 +188,58 @@ pub(crate) struct DotbitWitnessFields {
     pub(crate) status: Option<u8>,
 }
 
+impl DotbitWitnessFields {
+    /// The witness-stated fields a `.bit` row holds. Its extra is `.bit`'s:
+    /// every writer of a `.bit` row writes `.bit`'s extra, and the store's
+    /// read refuses a row whose extra is another standard's (re-sync round
+    /// D, round 2, R4), so any other extra here is the indexer contradicting
+    /// itself: an error naming the account.
+    pub(crate) fn of_row(row: &IdentityEntry, account_id: &[u8]) -> Result<Self> {
+        match &row.extra {
+            IdentityExtra::DotBit {
+                registered_at,
+                status,
+                ..
+            } => Ok(Self {
+                name: row.name.clone(),
+                registered_at: *registered_at,
+                status: *status,
+            }),
+            other => Err(anyhow!(
+                ".bit account 0x{} has a row with the {} standard's extra: the indexer \
+                 contradicts itself",
+                hex::encode(account_id),
+                other.standard().as_str()
+            )),
+        }
+    }
+}
+
 /// The one rule both sync paths apply to [`DotbitWitnessFields`] (re-sync
-/// round D, rule 3), field by field: this output's witness value, else the
-/// value the account's row already has, else unknown. Never a placeholder
-/// (the name of an account no witness has named is none, never its id in
-/// hex), and a later AccountCell whose transaction carries no AccountCellData
-/// witness for it erases nothing.
+/// round D, rule 3), field by field: the value the transaction's
+/// AccountCellData witness states for the account, else the value the
+/// account's row already has, else unknown. Never a placeholder (the name of
+/// an account no witness has named is none, never its id in hex), and a
+/// later AccountCell whose transaction carries no AccountCellData witness for
+/// it erases nothing.
 ///
-/// `existing` is the account's own `.bit` row: both paths read it under
+/// `row` is what the account's own `.bit` row holds
+/// ([`DotbitWitnessFields::of_row`]): both paths read it under
 /// `(DotBit, account id)` (`identity_data` is keyed by the standard and the
 /// id), so another identity standard's item of the same id bytes (the `.cell`
 /// sub-name `alice` under `bit`, a did:ckb whose args are the account id) is
-/// another row and never reaches this merge. A `.bit` row whose extra is not
-/// `.bit`'s contributes nothing: every writer pairs the two.
+/// another row and never reaches this merge.
 pub(crate) fn merge_dotbit_witness_fields(
     witness: DotbitWitnessFields,
-    existing: Option<&IdentityEntry>,
+    row: Option<DotbitWitnessFields>,
 ) -> DotbitWitnessFields {
-    let Some((
-        existing,
-        IdentityExtra::DotBit {
-            registered_at,
-            status,
-            ..
-        },
-    )) = existing.map(|entry| (entry, &entry.extra))
-    else {
+    let Some(row) = row else {
         return witness;
     };
     DotbitWitnessFields {
-        name: witness.name.or_else(|| existing.name.clone()),
-        registered_at: witness.registered_at.or(*registered_at),
-        status: witness.status.or(*status),
+        name: witness.name.or(row.name),
+        registered_at: witness.registered_at.or(row.registered_at),
+        status: witness.status.or(row.status),
     }
 }
 
@@ -734,7 +754,10 @@ impl BatchWriter {
                 registered_at: account.registered_at,
                 status: account.status,
             },
-            existing.as_ref(),
+            existing
+                .as_ref()
+                .map(|row| DotbitWitnessFields::of_row(row, &account.account_id))
+                .transpose()?,
         );
         let entry = IdentityEntry {
             standard: IdentityStandard::DotBit,
@@ -1068,23 +1091,54 @@ mod tests {
         let row = dotbit_row(Some("alice.bit"), Some(1_700_000_000), Some(1));
         // A witness that states nothing of the account: the row's, all three.
         assert_eq!(
-            merge_dotbit_witness_fields(fields(None, None, None), Some(&row)),
+            merge_dotbit_witness_fields(
+                fields(None, None, None),
+                Some(DotbitWitnessFields::of_row(&row, &[0x11; 20]).unwrap())
+            ),
             fields(Some("alice.bit"), Some(1_700_000_000), Some(1))
         );
         // Field by field: what this witness states wins, the rest is the row's.
         assert_eq!(
-            merge_dotbit_witness_fields(fields(None, Some(1_800_000_000), None), Some(&row)),
+            merge_dotbit_witness_fields(
+                fields(None, Some(1_800_000_000), None),
+                Some(DotbitWitnessFields::of_row(&row, &[0x11; 20]).unwrap())
+            ),
             fields(Some("alice.bit"), Some(1_800_000_000), Some(1))
         );
         assert_eq!(
-            merge_dotbit_witness_fields(fields(Some("bob.bit"), None, Some(2)), Some(&row)),
+            merge_dotbit_witness_fields(
+                fields(Some("bob.bit"), None, Some(2)),
+                Some(DotbitWitnessFields::of_row(&row, &[0x11; 20]).unwrap())
+            ),
             fields(Some("bob.bit"), Some(1_700_000_000), Some(2))
         );
         // A row no witness has named stays nameless.
         let nameless = dotbit_row(None, None, None);
         assert_eq!(
-            merge_dotbit_witness_fields(fields(None, None, None), Some(&nameless)),
+            merge_dotbit_witness_fields(
+                fields(None, None, None),
+                Some(DotbitWitnessFields::of_row(&nameless, &[0x11; 20]).unwrap())
+            ),
             fields(None, None, None)
+        );
+    }
+
+    /// Re-sync round D, round 2, R4: a `.bit` row's witness-stated fields
+    /// are read from `.bit`'s extra; a row with another standard's extra is
+    /// the indexer contradicting itself (the merge took the witness alone and
+    /// dropped the row's name in silence).
+    #[test]
+    fn a_dotbit_row_with_another_standards_extra_is_an_error() {
+        let row = IdentityEntry {
+            extra: IdentityExtra::DidCkb,
+            ..dotbit_row(Some("alice.bit"), None, None)
+        };
+        let error = DotbitWitnessFields::of_row(&row, &[0x11; 20])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(".bit account 0x1111111111111111111111111111111111111111 has a row with the did_ckb standard's extra"),
+            "{error}"
         );
     }
 

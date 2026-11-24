@@ -320,11 +320,13 @@ pub fn decode_identity_data_row<'k>(
 }
 
 /// The one decoding of an `identity_data` row read under `(standard, id)`:
-/// the value must state the standard its key names. Every writer keys a row by
-/// its entry's own standard (`StoreBatch::put_identity`, the bulk object
-/// reducer's map), so a row under one standard's key whose value states
-/// another is the store contradicting itself — no chain data reaches it: an
-/// error naming the key and the value's standard.
+/// the value must state the standard its key names, and carry that
+/// standard's extra. Every writer keys a row by its entry's own standard
+/// (`StoreBatch::put_identity`, the bulk object reducer's map) and pairs the
+/// entry's standard with its extra, so a row under one standard's key whose
+/// value states another, or whose extra is another standard's, is the store
+/// contradicting itself — no chain data reaches it: an error naming the key
+/// and both standards.
 pub(crate) fn decode_identity_row(
     standard: IdentityStandard,
     id: &[u8],
@@ -345,6 +347,13 @@ pub(crate) fn decode_identity_row(
         bytes_to_hex(&keys::encode_identity_data_key(standard, id)),
         standard.as_str(),
         entry.standard.as_str()
+    );
+    anyhow::ensure!(
+        entry.extra.standard() == standard,
+        "identity_data row 0x{} of standard {} carries the {} standard's extra: the store contradicts itself",
+        bytes_to_hex(&keys::encode_identity_data_key(standard, id)),
+        standard.as_str(),
+        entry.extra.standard().as_str()
     );
     Ok(entry)
 }
@@ -470,6 +479,9 @@ mod tests {
         let id_a = [0x01u8; 20];
         let id_b = [0x02u8; 20];
 
+        // Each entry carries its own standard's extra (re-sync round D, round
+        // 2, R4: the read refuses a row whose extra is another standard's; the
+        // did:ckb entry here carried `.bit`'s).
         let make_entry = |name: &str, standard: IdentityStandard| IdentityEntry {
             standard,
             owner_lock_hash: Some(vec![0x11; 32]),
@@ -477,10 +489,13 @@ mod tests {
             is_live: true,
             created_at_block: 100,
             created_at_tx: vec![0x22; 32],
-            extra: IdentityExtra::DotBit {
-                expired_at: None,
-                registered_at: None,
-                status: None,
+            extra: match standard {
+                IdentityStandard::DidCkb => IdentityExtra::DidCkb,
+                _ => IdentityExtra::DotBit {
+                    expired_at: None,
+                    registered_at: None,
+                    status: None,
+                },
             },
         };
 
@@ -664,6 +679,44 @@ mod tests {
             .get_identity(IdentityStandard::DotBit, &id)
             .unwrap()
             .is_none());
+    }
+
+    /// Re-sync round D, round 2, R4: a row whose `extra` is another
+    /// standard's than the one its key and its value state is the store
+    /// contradicting itself (every writer pairs the two): every read names the
+    /// key and both standards. RED at 13c0dac8: the read returned the row.
+    #[test]
+    fn a_row_whose_extra_is_another_standards_is_an_error() {
+        let (_dir, store) = test_store();
+        let id = [0x34u8; 20];
+        let mut batch = StoreBatch::new(&store);
+        batch.put_identity(
+            &id,
+            &IdentityEntry {
+                extra: IdentityExtra::DidCkb,
+                ..dotbit_entry("alice.bit")
+            },
+        );
+        batch.commit().unwrap();
+        let key = keys::encode_identity_data_key(IdentityStandard::DotBit, &id);
+        let expected = format!(
+            "identity_data row 0x{} of standard dotbit carries the did_ckb standard's extra",
+            hex::encode(key.as_slice())
+        );
+        let errors = [
+            store
+                .get_identity(IdentityStandard::DotBit, &id)
+                .map(|_| ())
+                .unwrap_err(),
+            store
+                .get_identities(IdentityStandard::DotBit, &[id.to_vec()])
+                .map(|_| ())
+                .unwrap_err(),
+            store.list_identities(10).map(|_| ()).unwrap_err(),
+        ];
+        for error in errors {
+            assert!(error.to_string().contains(&expected), "{error:#}");
+        }
     }
 
     /// A stored key the encoder did not write (no standard byte of a

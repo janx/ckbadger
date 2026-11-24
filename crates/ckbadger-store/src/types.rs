@@ -1668,6 +1668,20 @@ pub enum IdentityExtra {
     },
 }
 
+impl IdentityExtra {
+    /// The identity standard whose extra this is (one exhaustive `match`): a
+    /// row's extra must be its standard's ([`crate::identity_ops`]'s read
+    /// refuses one that is not).
+    pub fn standard(&self) -> IdentityStandard {
+        match self {
+            IdentityExtra::DotBit { .. } => IdentityStandard::DotBit,
+            IdentityExtra::BitCell { .. } => IdentityStandard::BitCell,
+            IdentityExtra::DidCkb => IdentityStandard::DidCkb,
+            IdentityExtra::DotCell { .. } => IdentityStandard::DotCell,
+        }
+    }
+}
+
 /// An Identity entry stored in the `identity_data` column family, keyed by
 /// its standard and its id ([`crate::keys::encode_identity_data_key`]): two
 /// standards' items of one id are two rows.

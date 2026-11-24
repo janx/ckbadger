@@ -1875,7 +1875,12 @@ impl ObjectOwner {
                 registered_at: dotbit.registered_at,
                 status: dotbit.status,
             },
-            existing.as_ref(),
+            existing
+                .as_ref()
+                .map(|row| {
+                    crate::db::writer::dotbit::DotbitWitnessFields::of_row(row, &dotbit.account_id)
+                })
+                .transpose()?,
         );
 
         self.identities.insert(
