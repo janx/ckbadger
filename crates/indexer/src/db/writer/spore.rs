@@ -40,6 +40,10 @@ pub(crate) enum IdentityOwnerKeyKind {
 
 pub(crate) struct SporeBatchState {
     spores: HashMap<Vec<u8>, Option<ObjectEntry>>,
+    /// The Spores a transaction consumed, by (spore id, tx hash): what the
+    /// bulk sync hands `ObjectOwner::insert_spore` as `consumed_in_same_tx`,
+    /// read by the Spore's re-creation in that transaction.
+    spores_consumed_in_tx: HashSet<(Vec<u8>, Vec<u8>)>,
     identities: HashMap<Vec<u8>, Option<IdentityEntry>>,
     consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), IdentityActionState>,
     cluster_aggs: HashMap<Vec<u8>, ClusterAggregate>,
@@ -375,6 +379,7 @@ impl BatchWriter {
     pub(crate) fn new_spore_batch_state(&self, stats: SharedEntityStatsOverlay) -> SporeBatchState {
         SporeBatchState {
             spores: HashMap::new(),
+            spores_consumed_in_tx: HashSet::new(),
             identities: HashMap::new(),
             consumed_for_actions: HashMap::new(),
             cluster_aggs: HashMap::new(),
@@ -732,11 +737,13 @@ impl BatchWriter {
         Ok(())
     }
 
-    /// Insert a did:ckb identity cell (live sync path).
+    /// Insert a did:ckb item (live sync path).
     ///
     /// did:ckb entries are written to the identity store, not the spore/object
-    /// store. The item id is the type-script args verbatim and is NOT
-    /// fixed-width on chain (live testnet holds both 32-byte and 20-byte ids).
+    /// store. The item id is the type-script args verbatim, of 20 to 32 bytes
+    /// (`DidCkbParser::is_item_id`; live testnet holds both 32-byte and
+    /// 20-byte ids). A cell under the did:ckb type script with other type
+    /// args is no item and never comes here (`parse_did_cell`).
     pub(crate) fn insert_did_ckb_cell(
         &self,
         did: &ParsedDidCkbCell,
@@ -746,10 +753,10 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        // Ids are stored verbatim at their natural width; only widths outside
-        // the indexable range are rejected. Checked before any write so a
-        // rejected cell leaves no partial state. Same guard in bulk.
-        super::ensure_outpoint_indexable_item_id(&did.did_id, "did:ckb", tx_hash, output_index)?;
+        // The id is an item's by the one rule; no chain data fails this
+        // (see the guard). Checked before any write so a refused call leaves
+        // no partial state. Same guard in bulk.
+        super::ensure_did_ckb_item_id(&did.did_id, tx_hash, output_index)?;
 
         let existing = state.get_identity(self.store.as_ref(), &did.did_id)?;
         let consumed = state
@@ -869,6 +876,9 @@ impl BatchWriter {
 
         let existing = state.get_spore(self.store.as_ref(), &spore.spore_id)?;
         let was_live = existing.as_ref().is_some_and(|e| e.is_live);
+        let consumed_in_same_tx = state
+            .spores_consumed_in_tx
+            .contains(&(spore.spore_id.clone(), tx_hash.to_vec()));
         let old_live_tier = if was_live {
             existing
                 .as_ref()
@@ -1035,21 +1045,32 @@ impl BatchWriter {
                     1,
                     "reactivate or move spore",
                 )?;
+                // A Spore created again by the transaction that consumed it
+                // is a transfer, as the bulk sync counts it
+                // (`ObjectOwner::insert_spore`, `if consumed_in_same_tx`). A
+                // transaction's inputs are consumed before its outputs are
+                // inserted, so a Spore moved by one transaction lands in
+                // this branch, never in the still-live one below: its
+                // transfer was never counted while only that one counted
+                // (lane "rvom harvest", K1).
+                if consumed_in_same_tx {
+                    self.count_spore_hourly_transfer(
+                        cluster_id,
+                        &spore.spore_id,
+                        block_number,
+                        timestamp_ms,
+                        state,
+                    )?;
+                }
             } else {
                 // Re-insert (transfer) — increment hourly bucket for 24h tracking
-                let hour_bucket = ckbadger_common::stats_bucket::stats_hour_index(timestamp_ms)?;
-                let key = ckbadger_store::keys::encode_spore_hourly_key(cluster_id, hour_bucket);
-                state
-                    .stats
-                    .mutate_hourly(self.store.as_ref(), block_number, &key, 1, &|| {
-                        format!(
-                            "spore_hourly cluster_id=0x{} hour_bucket={} block={} spore_id=0x{}",
-                            hex::encode(cluster_id),
-                            hour_bucket,
-                            block_number,
-                            hex::encode(&spore.spore_id)
-                        )
-                    })?;
+                self.count_spore_hourly_transfer(
+                    cluster_id,
+                    &spore.spore_id,
+                    block_number,
+                    timestamp_ms,
+                    state,
+                )?;
                 if old_live_tier != new_live_tier {
                     self.adjust_cluster_tier_count(
                         cluster_id,
@@ -1085,6 +1106,32 @@ impl BatchWriter {
         }
 
         Ok(())
+    }
+
+    /// One hourly transfer of `cluster_id` (the Spore's cluster, or the
+    /// sole-Spores sentinel) in the hour of `timestamp_ms`, journaled in the
+    /// block's scope. Domain store (`stats_spore`).
+    fn count_spore_hourly_transfer(
+        &self,
+        cluster_id: &[u8],
+        spore_id: &[u8],
+        block_number: i64,
+        timestamp_ms: i64,
+        state: &mut SporeBatchState,
+    ) -> Result<()> {
+        let hour_bucket = ckbadger_common::stats_bucket::stats_hour_index(timestamp_ms)?;
+        let key = ckbadger_store::keys::encode_spore_hourly_key(cluster_id, hour_bucket);
+        state
+            .stats
+            .mutate_hourly(self.store.as_ref(), block_number, &key, 1, &|| {
+                format!(
+                    "spore_hourly cluster_id=0x{} hour_bucket={} block={} spore_id=0x{}",
+                    hex::encode(cluster_id),
+                    hour_bucket,
+                    block_number,
+                    hex::encode(spore_id)
+                )
+            })
     }
 
     pub(crate) fn insert_bit_cell(
@@ -1300,6 +1347,9 @@ impl BatchWriter {
             entry.owner_lock_hash = None;
             batch.put_spore(spore_id, &entry);
             state.put_spore(spore_id, entry);
+            state
+                .spores_consumed_in_tx
+                .insert((spore_id.to_vec(), tx_hash.to_vec()));
 
             // Update cluster aggregate
             if let Some(ref cid) = cluster_id {
@@ -2367,6 +2417,71 @@ mod tests {
         );
     }
 
+    /// Lane "rvom harvest", K1, by the bulk sync's expression
+    /// (`ObjectOwner::insert_spore`, `if consumed_in_same_tx`): a Spore
+    /// whose cell one transaction consumes and creates again counts one
+    /// hourly transfer of its cluster; a Spore consumed by one transaction
+    /// and created by another counts none.
+    #[test]
+    fn test_a_spore_moved_by_one_transaction_is_one_hourly_transfer() {
+        let cluster_id = vec![0x11; 32];
+        let spore_id = vec![0x22; 32];
+        let owner_a = vec![0xA1; 32];
+        let owner_b = vec![0xB2; 32];
+        let key = ckbadger_store::keys::encode_spore_hourly_key(&cluster_id, 1);
+        for (what, recreated_by_the_consuming_tx, expected) in [
+            ("moved by one transaction", true, 1i64),
+            ("consumed by one transaction, created by another", false, 0),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+            let writer = BatchWriter::new(store.clone(), store.clone());
+            let mut seed = StoreBatch::new(&store);
+            seed.put_spore(&spore_id, &make_spore_entry(&cluster_id, &owner_a));
+            seed.put_cluster_aggregate(
+                &cluster_id,
+                &ClusterAggregate {
+                    total_count: 1,
+                    live_count: 1,
+                    owner_count: 1,
+                    pure_ckb_count: 1,
+                    ..Default::default()
+                },
+            );
+            seed.put_cluster_owner_count(&cluster_id, &owner_a, 1);
+            seed.commit().unwrap();
+
+            let consuming_tx = [0x52u8; 32];
+            let creating_tx = if recreated_by_the_consuming_tx {
+                consuming_tx
+            } else {
+                [0x53; 32]
+            };
+            let mut batch = StoreBatch::new(writer.store());
+            let stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
+            let mut state = writer.new_spore_batch_state(stats.clone());
+            writer
+                .consume_spore(&spore_id, 2, &consuming_tx, &mut batch, &mut state)
+                .unwrap();
+            writer
+                .insert_spore_cell(
+                    &make_parsed_spore(&spore_id, &cluster_id, &owner_b),
+                    &creating_tx,
+                    0,
+                    2,
+                    3_600_000,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            assert_eq!(
+                stats.current_hourly(writer.store(), &key).unwrap(),
+                expected,
+                "{what}"
+            );
+        }
+    }
+
     #[test]
     fn test_insert_spore_cell_keeps_owner_counts_consistent_for_multi_transfer_in_one_batch() {
         let dir = tempfile::tempdir().unwrap();
@@ -3101,9 +3216,13 @@ mod tests {
         );
     }
 
-    /// The width guard now rejects only what genuinely cannot be indexed: an
-    /// id outside 1..=32 bytes (empty would collapse identities onto one key;
-    /// longer than 32 could never be queried through the API's item-id cap).
+    /// The writer's guard: a did:ckb item handed to it with an id the item
+    /// rule refuses (`DidCkbParser::is_item_id`: outside 20..=32 bytes) fails
+    /// fast before any write. No chain data reaches it since lane "rvom
+    /// harvest", P2d (a cell with such type args is an ordinary cell before
+    /// any writer: `tests/rollback_property.rs`,
+    /// `a_did_ckb_typed_cell_whose_type_args_are_no_id_is_an_ordinary_cell_on_both_sync_paths`);
+    /// this test hands the writer the id by hand.
     #[test]
     fn test_did_ckb_item_id_outside_indexable_width_fails_fast_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -3111,7 +3230,7 @@ mod tests {
         let writer = BatchWriter::new(store.clone(), store.clone());
         let tx_hash = vec![0x7A; 32];
 
-        for bad_id in [Vec::new(), vec![0x01; 33]] {
+        for bad_id in [Vec::new(), vec![0x01; 19], vec![0x01; 33]] {
             let mut batch = StoreBatch::new(writer.store());
             let mut state = writer.new_spore_batch_state(
                 SharedEntityStatsOverlay::standalone(writer.store()).unwrap(),

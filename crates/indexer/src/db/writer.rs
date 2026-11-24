@@ -180,21 +180,57 @@ impl BatchWriter {
     }
 }
 
-/// Guard for identity item ids that are recorded in the spore-outpoint reverse
+/// Guard of the two did:ckb writers (live `insert_did_ckb_cell`, bulk
+/// `ObjectOwner::insert_did`): the id they are handed is a did:ckb item's,
+/// by the one decision (`DidCkbParser::is_item_id`: 20 to 32 bytes, the type
+/// args verbatim; real cells carry 32 bytes, 390 of 421 live testnet cells,
+/// or 20, the remaining 31).
+///
+/// No chain data reaches the error. A cell under the did:ckb type script
+/// whose type args are no id is classified an ordinary cell by that same
+/// rule on both sync paths, before any writer (lane "rvom harvest", P2d:
+/// both paths stopped here at such a cell when its type args were wider
+/// than 32 bytes, the bulk sync before here when they were empty, and a cell
+/// of type args wider than 32 bytes is one the contract's saved source lets
+/// anyone mint; that the deployed binary is that source is not established,
+/// `parser::did_ckb`'s module doc says what is known and how). What
+/// reaches it is a caller that hands a writer a did:ckb item it built without
+/// asking the rule: an indexer bug, stopped before any write with the cell's
+/// place, rather than an id that collapses identities onto one key (empty),
+/// that no item route can ask for (longer than 32 bytes), or that the two
+/// sync paths would not agree on.
+pub(crate) fn ensure_did_ckb_item_id(
+    item_id: &[u8],
+    tx_hash: &[u8],
+    output_index: i16,
+) -> anyhow::Result<()> {
+    use crate::parser::DidCkbParser;
+    if !DidCkbParser::is_item_id(item_id) {
+        anyhow::bail!(
+            "did:ckb item id width is not indexable: item_id=0x{}, actual_len={}, \
+             allowed={}..={}, tx=0x{}, output_index={} (a did:ckb writer was handed a cell the \
+             item rule refuses: an indexer bug, no chain data reaches this)",
+            hex::encode(item_id),
+            item_id.len(),
+            DidCkbParser::ITEM_ID_BYTES.start(),
+            DidCkbParser::ITEM_ID_BYTES.end(),
+            hex::encode(tx_hash),
+            output_index
+        );
+    }
+    Ok(())
+}
+
+/// Guard for a `.cell` name's id, recorded in the spore-outpoint reverse
 /// index (`SPORE_OUTPOINT_BY_ID`), which backs the per-item lifecycle feed
-/// (`/assets/identities/*/items/{id}/activities`).
+/// (`/assets/identities/*/items/{id}/activities`). (The did:ckb writers have
+/// their own guard, [`ensure_did_ckb_item_id`].)
 ///
-/// Item ids are the type-script args verbatim, and every id-keyed store
-/// structure — `CF_IDENTITY_DATA`, `identity_by_collection` and the reverse
-/// index — stores them at their natural width, so real did:ckb cells index
-/// whether their args are 32 bytes (390 of 421 live testnet cells) or 20 bytes
-/// (the remaining 31).
-///
-/// What genuinely cannot be indexed is an id outside `1..=32` bytes: a
-/// zero-length id would collapse distinct identities onto one key, and the API
-/// caps item ids at 32 bytes (`parse_asset_id_max32`), so a longer id would be
-/// indexed but permanently unqueryable. Those fail fast here with locating
-/// context rather than reaching the key encoder's process-aborting assert.
+/// What cannot be indexed is an id outside `1..=32` bytes: a zero-length id
+/// would collapse distinct identities onto one key, and the API caps item
+/// ids at 32 bytes (`parse_asset_id_max32`), so a longer id would be indexed
+/// but permanently unqueryable. Those fail fast here with locating context
+/// rather than reaching the key encoder's process-aborting assert.
 pub(crate) fn ensure_outpoint_indexable_item_id(
     item_id: &[u8],
     protocol: &str,

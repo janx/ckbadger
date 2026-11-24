@@ -375,6 +375,8 @@ pub(crate) fn parse_unique_cell_token_info(data: &[u8]) -> Option<UniqueTokenInf
 /// type args. A typed `ParsedCell` carries its code hash, hash type and args
 /// together (the parser fills the three from one RPC script).
 struct LiveUniqueCandidate<'c> {
+    /// The output's index in its transaction.
+    output_index: usize,
     info: UniqueTokenInfo,
     code_hash: &'c [u8],
     hash_type: i16,
@@ -386,11 +388,13 @@ fn live_unique_cell_candidates(
 ) -> Vec<LiveUniqueCandidate<'_>> {
     cells
         .iter()
-        .filter_map(|cell| {
+        .enumerate()
+        .filter_map(|(output_index, cell)| {
             let args = cell.type_args.as_deref()?;
             let info = unique_cell_candidate(args, &cell.data)?;
             let (code_hash, hash_type) = cell.type_code_hash.as_deref().zip(cell.type_hash_type)?;
             Some(LiveUniqueCandidate {
+                output_index,
                 info,
                 code_hash,
                 hash_type,
@@ -400,18 +404,18 @@ fn live_unique_cell_candidates(
         .collect()
 }
 
-/// [`bound_unique_cell`] over a live transaction's candidates.
-fn live_bound_unique_cell<'a>(
-    candidates: &'a [LiveUniqueCandidate<'_>],
+/// [`bound_unique_cell`] over a live transaction's candidates: the output an
+/// extension naming `args` binds (its info, and which output it is).
+fn live_bound_unique_cell<'a, 'c>(
+    candidates: &'a [LiveUniqueCandidate<'c>],
     args: &[u8],
-) -> Option<&'a UniqueTokenInfo> {
+) -> Option<&'a LiveUniqueCandidate<'c>> {
     bound_unique_cell(
         candidates.iter(),
         args,
         |candidate| candidate.args,
         |candidate| (candidate.code_hash, candidate.hash_type),
     )
-    .map(|candidate| &candidate.info)
 }
 
 /// How an on-chain token-info observation was bound to a token type (one
@@ -438,53 +442,130 @@ impl OnchainTokenInfo {
     }
 }
 
-/// A token's on-chain info binding across one live batch.
+/// A token's on-chain info bindings across one live batch: EVERY binding the
+/// batch's transactions make of the token, extension and co-occurrence alike,
+/// each with the block of its transaction. Transactions arrive in chain
+/// order, so the bindings are in chain order.
 ///
-/// The batch settles on one binding per token (the last extension binding, else
-/// the first co-occurrence binding, in transaction order). A shallow rollback
-/// to a block inside the batch must restore the row a batch ending at that
-/// block would have stored, so every time the batch's choice is (re)assigned the
-/// assignment is kept with the block of the transaction that made it.
-/// Transactions arrive in chain order, so the assignments are in block order.
+/// Which of them is the token's is the rule's to say, once the token's row
+/// is known ([`Self::winner_through`]): the collector cannot, because a
+/// binding counts only from the token's first block, which the row says. (It
+/// kept one choice a batch, the last extension binding or else the first
+/// co-occurrence, made before the row was known: an extension binding from
+/// before the token's first block then shut out a co-occurrence that
+/// counts.) A shallow rollback to a block inside the batch must restore the
+/// row a batch ending at that block would have stored, so each binding keeps
+/// its block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OnchainTokenInfoTimeline {
-    /// `(block, binding)` per assignment, in transaction order; never empty.
-    assignments: Vec<(i64, OnchainTokenInfo)>,
+    /// `(block, binding)` per binding, in transaction order; never empty.
+    bindings: Vec<(i64, OnchainTokenInfo)>,
 }
 
 impl OnchainTokenInfoTimeline {
     fn new(block_number: i64, bound: OnchainTokenInfo) -> Self {
         Self {
-            assignments: vec![(block_number, bound)],
+            bindings: vec![(block_number, bound)],
         }
     }
 
-    fn assign(&mut self, block_number: i64, bound: OnchainTokenInfo) {
-        self.assignments.push((block_number, bound));
+    fn push(&mut self, block_number: i64, bound: OnchainTokenInfo) {
+        self.bindings.push((block_number, bound));
     }
 
-    /// The binding the whole batch settled on (`winner_through` its last block).
+    /// The binding of the whole batch for a token every binding counts for
+    /// ([`Self::winner_through`] from the first block of all to the last).
     #[cfg(test)]
     pub(crate) fn winner(&self) -> &OnchainTokenInfo {
-        &self
-            .assignments
-            .last()
-            .expect("an on-chain info timeline is created with its first assignment")
-            .1
+        self.winner_through(i64::MIN, i64::MAX)
+            .expect("an on-chain info timeline is created with its first binding")
     }
 
-    /// The binding a batch ending at `block_number` would have settled on.
-    pub(crate) fn winner_through(&self, block_number: i64) -> Option<&OnchainTokenInfo> {
-        self.assignments
-            .iter()
+    /// THE binding rule over a batch (the lane "token metadata one rule",
+    /// sentences 1 and 2): the binding a batch ending at `through_block`
+    /// gives a token whose first block is `first_block` (the block its row
+    /// says: the block of its first cell that carries an amount).
+    ///
+    /// A binding counts when its block is at or after the token's first
+    /// block. It is the max-supply claim's rule ([`token_max_supply_claim`]),
+    /// by block and never by the order of transactions inside a block: a
+    /// binding in an earlier block names an id nothing carries yet and is
+    /// not the token's; one earlier in the token's own first block counts.
+    /// Of the bindings that count, the last extension binding; where none
+    /// counts, the first co-occurrence. (The row then takes it by
+    /// `TokenInfo::merge_chain_metadata`, which says what a binding of an
+    /// earlier batch leaves of it.)
+    pub(crate) fn winner_through(
+        &self,
+        first_block: i64,
+        through_block: i64,
+    ) -> Option<&OnchainTokenInfo> {
+        let counted = || {
+            self.bindings
+                .iter()
+                .filter(|(block, _)| (first_block..=through_block).contains(block))
+                .map(|(_, bound)| bound)
+        };
+        counted()
             .rev()
-            .find(|(block, _)| *block <= block_number)
-            .map(|(_, bound)| bound)
+            .find(|bound| bound.binding == OnchainInfoBinding::XudtExtension)
+            .or_else(|| {
+                counted().find(|bound| bound.binding == OnchainInfoBinding::IssuanceCooccurrence)
+            })
     }
 
-    /// The blocks whose transactions assigned a binding.
+    /// The blocks whose transactions made a binding, each once, ascending
+    /// (the bindings are in chain order; one block can make several, one
+    /// transaction an extension binding and a co-occurrence).
     pub(crate) fn blocks(&self) -> impl Iterator<Item = i64> + '_ {
-        self.assignments.iter().map(|(block, _)| *block)
+        let mut previous = None;
+        self.bindings
+            .iter()
+            .map(|(block, _)| *block)
+            .filter(move |block| previous.replace(*block) != Some(*block))
+    }
+}
+
+/// Whether a batch's transactions create a cell under the Unique Cell's
+/// pair ([`is_unique_cell`]): the live UDT stage's opener for bindings (lane
+/// "token metadata one rule", sentence 3).
+///
+/// It is a necessary condition of BOTH kinds of binding, so a batch without
+/// such an output holds none and the opener cannot miss one: an extension
+/// binding is of a transaction's output that IS the Unique Cell by its pair
+/// ([`bound_unique_cell`]), and a co-occurrence needs an output typed by the
+/// Unique Cell ([`collect_issuance_cooccurrence_binding`]). It is cheap: a
+/// typed output's code hash against the registry's few (most decided by the
+/// first byte), the pair asked only on a match, and it stops at the first.
+/// What it lets through beside bindings is a batch that creates a Unique
+/// Cell which binds nothing; the stage then collects no binding and writes
+/// no row.
+pub(crate) fn creates_a_unique_cell(all_tx_data: &[TxData]) -> bool {
+    all_tx_data.iter().any(|tx_data| {
+        tx_data.cells.iter().any(|cell| {
+            cell.type_code_hash
+                .as_deref()
+                .zip(cell.type_hash_type)
+                .is_some_and(|(code_hash, hash_type)| is_unique_cell(code_hash, hash_type))
+        })
+    })
+}
+
+/// Record one binding of `token_type_hash`, made in `block_number`, at the
+/// end of the token's bindings of the batch.
+fn record_binding(
+    bindings: &mut HashMap<Vec<u8>, OnchainTokenInfoTimeline>,
+    token_type_hash: Vec<u8>,
+    block_number: i64,
+    bound: OnchainTokenInfo,
+) {
+    match bindings.entry(token_type_hash) {
+        std::collections::hash_map::Entry::Occupied(mut timeline) => {
+            timeline.get_mut().push(block_number, bound);
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(OnchainTokenInfoTimeline::new(block_number, bound));
+        }
     }
 }
 
@@ -600,9 +681,15 @@ pub(crate) type OutpointTypeHashes<'a> = HashMap<(&'a [u8], i32), &'a [u8]>;
 ///    (RGB++-style `[unique info cell, xudt cells…]`) where the xUDT args are
 ///    a plain owner lock hash without extension flags. Bound only when the tx
 ///    contains at least one output typed with the deployed Unique Cell type
-///    script (all parseable ones agreeing on a single info) AND mints exactly
-///    one xUDT type. An extension binding is never displaced by a
-///    co-occurrence binding.
+///    script that no extension of the tx names (all parseable ones agreeing
+///    on a single info) AND mints exactly one xUDT type
+///    ([`issuance_cooccurrence`]). A Unique Cell an extension names is that
+///    token's: path 1 binds it and path 2 does not read it.
+///
+/// Every binding is collected, in chain order, with its block. Which one is
+/// a token's (the last extension binding that counts, else the first
+/// co-occurrence that counts, from the token's first block) is
+/// [`OnchainTokenInfoTimeline::winner_through`]'s to say, with the token's row.
 ///
 /// `persisted_input_types` carries the types of inputs created before this
 /// batch; without it a transfer of an already-issued token would look like a
@@ -633,6 +720,10 @@ pub(crate) fn collect_token_onchain_info(
     for tx_data in all_tx_data {
         // -- 1. extension-script binding (cryptographic) --------------------
         let unique_candidates = live_unique_cell_candidates(&tx_data.cells);
+        // The outputs an extension of this transaction names: each is
+        // bound by extension to the token, or tokens, whose extension names
+        // it, and the co-occurrence inference below does not read them.
+        let mut named_unique_outputs: Vec<usize> = Vec::new();
         if !unique_candidates.is_empty() {
             for cell in &tx_data.cells {
                 let Some(type_code_hash) = cell.type_code_hash.as_ref() else {
@@ -664,25 +755,18 @@ pub(crate) fn collect_token_onchain_info(
                     if extension.args.len() != UNIQUE_TYPE_ARGS_LEN {
                         continue;
                     }
-                    if let Some(info) = live_bound_unique_cell(&unique_candidates, &extension.args)
+                    if let Some(named) = live_bound_unique_cell(&unique_candidates, &extension.args)
                     {
-                        // Unconditional: an extension binding displaces any
-                        // earlier co-occurrence binding for the same token.
-                        let bound = OnchainTokenInfo {
-                            info: info.clone(),
-                            binding: OnchainInfoBinding::XudtExtension,
-                        };
-                        match result.entry(token_type_hash.clone()) {
-                            std::collections::hash_map::Entry::Occupied(mut timeline) => {
-                                timeline.get_mut().assign(tx_data.block_number, bound);
-                            }
-                            std::collections::hash_map::Entry::Vacant(slot) => {
-                                slot.insert(OnchainTokenInfoTimeline::new(
-                                    tx_data.block_number,
-                                    bound,
-                                ));
-                            }
-                        }
+                        named_unique_outputs.push(named.output_index);
+                        record_binding(
+                            &mut result,
+                            token_type_hash.clone(),
+                            tx_data.block_number,
+                            OnchainTokenInfo {
+                                info: named.info.clone(),
+                                binding: OnchainInfoBinding::XudtExtension,
+                            },
+                        );
                     }
                 }
             }
@@ -691,66 +775,77 @@ pub(crate) fn collect_token_onchain_info(
         // -- 2. issuance co-occurrence binding (heuristic) ------------------
         if let Some((token_type_hash, info)) = collect_issuance_cooccurrence_binding(
             tx_data,
+            &named_unique_outputs,
             &batch_output_types,
             persisted_input_types,
         ) {
-            result.entry(token_type_hash).or_insert_with(|| {
-                OnchainTokenInfoTimeline::new(
-                    tx_data.block_number,
-                    OnchainTokenInfo {
-                        info,
-                        binding: OnchainInfoBinding::IssuanceCooccurrence,
-                    },
-                )
-            });
+            // Every co-occurrence is kept: which binding is the token's is
+            // decided with the token's row (`winner_through`).
+            record_binding(
+                &mut result,
+                token_type_hash,
+                tx_data.block_number,
+                OnchainTokenInfo {
+                    info,
+                    binding: OnchainInfoBinding::IssuanceCooccurrence,
+                },
+            );
         }
     }
 
     result
 }
 
-/// Detect the single-type issuance co-occurrence shape in one transaction and
-/// return the `(token type_hash, unique info)` pair to bind, if any.
+/// THE issuance co-occurrence decision, the one function both sync paths
+/// run (lane "token metadata one rule", sentence 4; it was written twice,
+/// here for the live path and in the bulk token owner): the token a
+/// transaction's Unique Cell names by co-occurrence, and the info it gives
+/// it, if any.
 ///
-/// Safety rules (see `collect_token_onchain_info`): at least one output typed
-/// with the deployed Unique Cell type script, all parseable unique outputs
-/// agreeing on exactly one info, and exactly one minted xUDT type — an
-/// amount-carrying xUDT output whose type is present on no input of the
-/// transaction.
+/// The ecosystem's issuance shape, `[unique info cell, xudt cells…]` with
+/// plain owner-hash xUDT args, where no extension says whose the Unique Cell
+/// is. The inference:
 ///
-/// What the rule does not ask (the same on both paths; `owners/token.rs`
-/// applies the same rule): whether that Unique Cell is bound to ANOTHER
-/// token by that token's own extension in the same transaction. A
-/// transaction that creates a Unique Cell an extension xUDT names, has that
-/// token among its inputs (so it moves and is not minted) and mints exactly
-/// one other xUDT type binds the cell's info to the minted token as well:
-/// one Unique Cell then names two tokens, one by `XudtExtension` and one by
-/// `IssuanceCooccurrence` (seen by a probe of lane "token row and delta
-/// order", round 3; not decided whether it should).
+/// 1. It reads only the transaction's Unique Cell outputs that NO extension
+///    of the transaction names. A Unique Cell an xUDT output's extension
+///    names (the cell [`bound_unique_cell`] gives that extension) is that
+///    token's by its extension, and no token's by inference. (Two tokens
+///    whose extensions name one cell are both bound to it: it is the
+///    inference that is shut out. The inference did not ask: a transaction
+///    that creates a Unique Cell token A's extension names, has A among its
+///    inputs and mints exactly one other xUDT type, B, bound A's cell to B
+///    as well.)
+/// 2. Of those, at least one parses as token info, and the parseable ones
+///    agree on one info.
+/// 3. The transaction mints exactly one xUDT type: an xUDT output that
+///    carries an amount and whose type is on no input of the transaction.
 ///
-/// The input veto set is the union of two disjoint provenances that together
-/// cover every input: cells created by this batch (`batch_output_types`) and
-/// cells created earlier and resolved from the store
-/// (`persisted_input_types`). This mirrors the bulk reducer, which vetoes on
-/// `ResolvedTxFacts::resolved_inputs`; both paths must classify mints
-/// identically or the same chain yields different stored metadata.
-fn collect_issuance_cooccurrence_binding(
-    tx_data: &TxData,
-    batch_output_types: &OutpointTypeHashes<'_>,
-    persisted_input_types: &OutpointTypeHashes<'_>,
-) -> Option<(Vec<u8>, UniqueTokenInfo)> {
-    // Exactly one distinct parsed info among Unique-Cell-typed outputs.
+/// A token that is only among the INPUTS names nothing: an extension is read
+/// from a transaction's outputs, so a Unique Cell beside a token that is
+/// consumed whole is named by no extension and is read here.
+///
+/// `outputs` are the transaction's outputs in order (walked twice, the
+/// second time only once an info is found). `unnamed_unique_cell_data` gives
+/// an output's data when its type script is the Unique Cell by its pair
+/// ([`is_unique_cell`]) and no extension of the transaction names it;
+/// `amount_xudt_type` gives an output's type script hash when it is an xUDT
+/// cell that carries an amount; `input_types` gives the type script hashes
+/// the transaction's inputs carry, and is asked only once an info is found.
+/// Each path reads its own form of a cell through the three; what is decided
+/// is here.
+pub(crate) fn issuance_cooccurrence<'a, 'i, C: Copy>(
+    outputs: impl Iterator<Item = C> + Clone,
+    unnamed_unique_cell_data: impl Fn(C) -> Option<&'a [u8]>,
+    amount_xudt_type: impl Fn(C) -> Option<&'a [u8]>,
+    input_types: impl FnOnce() -> HashSet<&'i [u8]>,
+) -> Option<(&'a [u8], UniqueTokenInfo)> {
+    // Exactly one distinct parsed info among the unnamed Unique Cell outputs.
     let mut unique_info: Option<UniqueTokenInfo> = None;
-    for cell in &tx_data.cells {
-        let (Some(type_code_hash), Some(type_hash_type)) =
-            (cell.type_code_hash.as_ref(), cell.type_hash_type)
-        else {
+    for output in outputs.clone() {
+        let Some(data) = unnamed_unique_cell_data(output) else {
             continue;
         };
-        if !is_unique_cell(type_code_hash, type_hash_type) {
-            continue;
-        }
-        let Some(info) = parse_unique_cell_token_info(&cell.data) else {
+        let Some(info) = parse_unique_cell_token_info(data) else {
             continue;
         };
         match &unique_info {
@@ -761,42 +856,16 @@ fn collect_issuance_cooccurrence_binding(
     }
     let unique_info = unique_info?;
 
-    // Types carried by this transaction's inputs, whichever side they were
-    // resolved from (same-batch outputs or persisted store state).
-    let mut input_types: HashSet<&[u8]> = HashSet::new();
-    for input in &tx_data.inputs {
-        let key = (
-            input.previous_tx_hash.as_slice(),
-            input.previous_output_index,
-        );
-        if let Some(type_hash) = batch_output_types
-            .get(&key)
-            .or_else(|| persisted_input_types.get(&key))
-        {
-            input_types.insert(type_hash);
-        }
-    }
+    // Types carried by the transaction's inputs veto a "mint" of that type.
+    let input_types = input_types();
 
     // Exactly one minted xUDT type among amount-carrying outputs.
-    let mut minted: Option<&Vec<u8>> = None;
-    for cell in &tx_data.cells {
-        let (Some(type_code_hash), Some(type_hash_type)) =
-            (cell.type_code_hash.as_ref(), cell.type_hash_type)
-        else {
+    let mut minted: Option<&'a [u8]> = None;
+    for output in outputs {
+        let Some(token_type_hash) = amount_xudt_type(output) else {
             continue;
         };
-        if !crate::parser::UdtParser::is_udt_code_hash_bytes(type_code_hash, type_hash_type)
-            .is_some_and(|standard| standard.is_xudt())
-        {
-            continue;
-        }
-        if crate::parser::UdtParser::parse_amount(&cell.data).is_none() {
-            continue;
-        }
-        let Some(token_type_hash) = cell.type_script_hash.as_ref() else {
-            continue;
-        };
-        if input_types.contains(token_type_hash.as_slice()) {
+        if input_types.contains(token_type_hash) {
             continue; // moved within the tx: a transfer, not a mint
         }
         match minted {
@@ -806,7 +875,65 @@ fn collect_issuance_cooccurrence_binding(
         }
     }
 
-    minted.map(|token_type_hash| (token_type_hash.clone(), unique_info))
+    minted.map(|token_type_hash| (token_type_hash, unique_info))
+}
+
+/// The issuance co-occurrence of one live transaction
+/// ([`issuance_cooccurrence`], the decision): the `(token type_hash, unique
+/// info)` pair to bind, if any. `named_unique_outputs` are the indexes of
+/// the transaction's outputs an extension of it names
+/// ([`collect_token_onchain_info`] finds them first).
+///
+/// The input veto set is the union of two disjoint provenances that together
+/// cover every input: cells created by this batch (`batch_output_types`) and
+/// cells created earlier and resolved from the store
+/// (`persisted_input_types`). This mirrors the bulk reducer, which vetoes on
+/// `ResolvedTxFacts::resolved_inputs`; both paths must classify mints
+/// identically or the same chain yields different stored metadata.
+fn collect_issuance_cooccurrence_binding(
+    tx_data: &TxData,
+    named_unique_outputs: &[usize],
+    batch_output_types: &OutpointTypeHashes<'_>,
+    persisted_input_types: &OutpointTypeHashes<'_>,
+) -> Option<(Vec<u8>, UniqueTokenInfo)> {
+    issuance_cooccurrence(
+        tx_data.cells.iter().enumerate(),
+        |(output_index, cell)| {
+            let (code_hash, hash_type) = cell.type_code_hash.as_deref().zip(cell.type_hash_type)?;
+            (is_unique_cell(code_hash, hash_type) && !named_unique_outputs.contains(&output_index))
+                .then_some(cell.data.as_slice())
+        },
+        |(_, cell)| {
+            let (code_hash, hash_type) = cell.type_code_hash.as_deref().zip(cell.type_hash_type)?;
+            if !crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, hash_type)
+                .is_some_and(|standard| standard.is_xudt())
+            {
+                return None;
+            }
+            crate::parser::UdtParser::parse_amount(&cell.data)?;
+            cell.type_script_hash.as_deref()
+        },
+        || {
+            // Types carried by this transaction's inputs, whichever side
+            // they were resolved from (same-batch outputs or persisted
+            // store state).
+            tx_data
+                .inputs
+                .iter()
+                .filter_map(|input| {
+                    let key = (
+                        input.previous_tx_hash.as_slice(),
+                        input.previous_output_index,
+                    );
+                    batch_output_types
+                        .get(&key)
+                        .or_else(|| persisted_input_types.get(&key))
+                        .copied()
+                })
+                .collect()
+        },
+    )
+    .map(|(token_type_hash, info)| (token_type_hash.to_vec(), info))
 }
 
 /// Record one claim by `claimant` of `tx`'s output `output_index` on
@@ -923,7 +1050,7 @@ pub(crate) fn collect_token_max_supply_observations(
                 // The extension rule: the Unique Cell it binds, by its pair,
                 // and that cell's total supply.
                 let Some(max_supply) = live_bound_unique_cell(&unique_candidates, &extension.args)
-                    .and_then(|info| info.total_supply)
+                    .and_then(|named| named.info.total_supply)
                 else {
                     continue;
                 };
@@ -2020,15 +2147,359 @@ mod tests {
         let infos = collect_token_onchain_info(&[cooccurrence_tx, extension_tx], &HashMap::new());
         let timeline = infos.get(token_type_hash.as_slice()).unwrap();
         assert_eq!(timeline.blocks().collect::<Vec<_>>(), vec![5, 7]);
-        assert_eq!(timeline.winner_through(4), None);
-        let at = |block| timeline.winner_through(block).map(|b| b.info.name.as_str());
+        assert_eq!(timeline.winner_through(i64::MIN, 4), None);
+        let at = |block| {
+            timeline
+                .winner_through(i64::MIN, block)
+                .map(|b| b.info.name.as_str())
+        };
         assert_eq!(at(5), Some("Other"));
         assert_eq!(at(6), Some("Other"));
         assert_eq!(at(7), Some("Token"));
         assert_eq!(timeline.winner().info.name, "Token");
         assert_eq!(
-            timeline.winner_through(6).unwrap().binding,
+            timeline.winner_through(i64::MIN, 6).unwrap().binding,
             OnchainInfoBinding::IssuanceCooccurrence
+        );
+
+        // Lane "token metadata one rule", sentence 2: a binding counts from
+        // the token's first block. For a token whose first block is 6, the
+        // co-occurrence of block 5 is not its own, and the extension binding
+        // of block 7 is.
+        let from_six = |through| {
+            timeline
+                .winner_through(6, through)
+                .map(|b| b.info.name.as_str())
+        };
+        assert_eq!(from_six(5), None);
+        assert_eq!(from_six(6), None);
+        assert_eq!(from_six(7), Some("Token"));
+        // first block 8: neither
+        assert_eq!(timeline.winner_through(8, i64::MAX), None);
+    }
+
+    /// Lane "token metadata one rule", sentence 4: the one co-occurrence
+    /// decision ([`issuance_cooccurrence`]), over a transaction stated as
+    /// its outputs. An output is a Unique Cell with a data (named by an
+    /// extension of the transaction or not), an xUDT cell with an amount of
+    /// a token, or anything else.
+    ///
+    /// What this holds is the decision GIVEN which Unique Cells are
+    /// unnamed: the closure that says so is this test's own, so it does not
+    /// hold that a path leaves the named ones out. Each path's own closure
+    /// is held where it is made: the live adapter's by
+    /// `test_the_live_co_occurrence_reads_only_the_unique_cells_no_extension_names`
+    /// below, the bulk owner's by
+    /// `token_owner_cooccurrence_reads_only_the_unique_cells_no_extension_names`
+    /// (`bulk_build/owners/token.rs`). (Round 2, T1: it was named
+    /// `test_issuance_cooccurrence_reads_only_the_unique_cells_no_extension_names`,
+    /// which says what it does not hold.)
+    #[test]
+    fn test_issuance_cooccurrence_decides_over_the_unnamed_unique_cells_it_is_handed() {
+        #[derive(Clone, Copy)]
+        enum Output {
+            Unique { named: bool, data: &'static [u8] },
+            Token(&'static [u8]),
+            Other,
+        }
+        use Output::{Other, Token, Unique};
+        // decimals 8, name "A", symbol "AA" / decimals 6, name "B", symbol "BB"
+        const INFO_A: &[u8] = &[8, 1, b'A', 2, b'A', b'A'];
+        const INFO_B: &[u8] = &[6, 1, b'B', 2, b'B', b'B'];
+        const TOKEN_1: &[u8] = &[0x11; 32];
+        const TOKEN_2: &[u8] = &[0x22; 32];
+        let decide = |outputs: &[Output], on_inputs: &[&'static [u8]]| {
+            issuance_cooccurrence(
+                outputs.iter().copied(),
+                |output| match output {
+                    Unique { named: false, data } => Some(data),
+                    _ => None,
+                },
+                |output| match output {
+                    Token(type_hash) => Some(type_hash),
+                    _ => None,
+                },
+                || on_inputs.iter().copied().collect(),
+            )
+            .map(|(token, info)| (token, info.name))
+        };
+        let unnamed = |data| Unique { named: false, data };
+        let named = |data| Unique { named: true, data };
+        let bound = |token: &'static [u8], name: &str| Some((token, name.to_string()));
+
+        // the issuance shape: an unnamed Unique Cell and one minted type
+        assert_eq!(
+            decide(&[unnamed(INFO_A), Token(TOKEN_1)], &[]),
+            bound(TOKEN_1, "A")
+        );
+        // 1. a Unique Cell an extension names is not read: nothing to infer from…
+        assert_eq!(decide(&[named(INFO_A), Token(TOKEN_1)], &[]), None);
+        // … and it does not disturb an unnamed one beside it (it was read
+        // with it: two infos, ambiguous)
+        assert_eq!(
+            decide(&[named(INFO_A), unnamed(INFO_B), Token(TOKEN_1)], &[]),
+            bound(TOKEN_1, "B")
+        );
+        // 2. the unnamed parseable ones agree on one info
+        assert_eq!(
+            decide(&[unnamed(INFO_A), unnamed(INFO_A), Token(TOKEN_1)], &[]),
+            bound(TOKEN_1, "A")
+        );
+        assert_eq!(
+            decide(&[unnamed(INFO_A), unnamed(INFO_B), Token(TOKEN_1)], &[]),
+            None
+        );
+        // an unnamed Unique Cell whose data is no token info is passed by
+        assert_eq!(
+            decide(&[unnamed(&[1, 2]), unnamed(INFO_A), Token(TOKEN_1)], &[]),
+            bound(TOKEN_1, "A")
+        );
+        assert_eq!(decide(&[unnamed(&[1, 2]), Token(TOKEN_1)], &[]), None);
+        // 3. exactly one minted xUDT type: a type on an input is not minted
+        assert_eq!(decide(&[unnamed(INFO_A), Token(TOKEN_1)], &[TOKEN_1]), None);
+        assert_eq!(
+            decide(
+                &[unnamed(INFO_A), Token(TOKEN_1), Token(TOKEN_2)],
+                &[TOKEN_1]
+            ),
+            bound(TOKEN_2, "A")
+        );
+        assert_eq!(
+            decide(&[unnamed(INFO_A), Token(TOKEN_1), Token(TOKEN_2)], &[]),
+            None
+        );
+        assert_eq!(
+            decide(
+                &[unnamed(INFO_A), Token(TOKEN_1), Other, Token(TOKEN_1)],
+                &[]
+            ),
+            bound(TOKEN_1, "A")
+        );
+        assert_eq!(decide(&[unnamed(INFO_A), Other], &[]), None);
+    }
+
+    /// Lane "token metadata one rule", sentence 4, where the live path
+    /// decides it (round 2, T1): `collect_issuance_cooccurrence_binding`
+    /// reads a Unique Cell output only when no extension of the transaction
+    /// names it, by the output indexes its caller hands in
+    /// (`named_unique_outputs`). Output 0 is a Unique Cell ("Token"), output
+    /// 1 another ("B"), output 2 the one minted xUDT type.
+    #[test]
+    fn test_the_live_co_occurrence_reads_only_the_unique_cells_no_extension_names() {
+        let token = [0x9D; 32];
+        let mut other_unique = dummy_unique_token_info_cell(vec![0xAC; UNIQUE_TYPE_ARGS_LEN], 0);
+        // decimals 6, name "B", symbol "BB"
+        other_unique.data = vec![6, 1, b'B', 2, b'B', b'B'];
+        other_unique.data_size = 6;
+        let tx = |with_other: bool| {
+            let mut cells = vec![dummy_unique_token_info_cell(
+                vec![0xAB; UNIQUE_TYPE_ARGS_LEN],
+                42_000,
+            )];
+            if with_other {
+                cells.push(other_unique.clone());
+            }
+            cells.push(dummy_xudt_cell(token, vec![0x02; 32]));
+            dummy_tx_data([0xD7; 32], false, vec![], cells, vec![])
+        };
+        let none: OutpointTypeHashes<'_> = HashMap::new();
+        let bound = |tx: &TxData, named: &[usize]| {
+            collect_issuance_cooccurrence_binding(tx, named, &none, &none)
+                .map(|(token, info)| (token, info.name))
+        };
+        let to = |name: &str| Some((token.to_vec(), name.to_string()));
+
+        // no extension names the Unique Cell: the minted token is bound to it
+        assert_eq!(bound(&tx(false), &[]), to("Token"));
+        // an extension names it: it is that token's, and nothing is read
+        assert_eq!(bound(&tx(false), &[0]), None);
+        // the index is the OUTPUT's: naming another output leaves it read
+        assert_eq!(bound(&tx(false), &[1]), to("Token"));
+        // two unnamed ones with two infos: ambiguous
+        assert_eq!(bound(&tx(true), &[]), None);
+        // one of the two named: the other alone is read
+        assert_eq!(bound(&tx(true), &[0]), to("B"));
+        assert_eq!(bound(&tx(true), &[1]), to("Token"));
+        // both named: nothing
+        assert_eq!(bound(&tx(true), &[0, 1]), None);
+    }
+
+    /// Lane "token metadata one rule", sentence 4, on the live collector: a
+    /// Unique Cell an extension names is that token's. One transaction
+    /// creates the Unique Cell token A's extension names, moves A (A's type
+    /// is on a persisted input) and mints one other xUDT type, B. A is bound
+    /// by its extension and B by nothing. (B took the cell's info too, by
+    /// co-occurrence.)
+    #[test]
+    fn test_collect_token_onchain_info_a_named_unique_cell_names_no_other_token() {
+        let token_a = [0x9C; 32];
+        let token_b = [0x9D; 32];
+        let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
+        let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
+        let ext_type_args = build_xudt_type_args_with_extension_in_args([0x01; 32], &script_vec);
+        let previous = [0xE0; 32];
+        let tx = dummy_tx_data(
+            [0xD7; 32],
+            false,
+            vec![crate::parser::transaction::ParsedInput {
+                previous_tx_hash: previous,
+                previous_output_index: 0,
+                since: 0,
+            }],
+            vec![
+                dummy_unique_token_info_cell(unique_type_args, 42_000),
+                dummy_xudt_cell(token_a, ext_type_args),
+                dummy_xudt_cell(token_b, vec![0x02; 32]),
+            ],
+            vec![],
+        );
+        let persisted: OutpointTypeHashes<'_> =
+            HashMap::from([((previous.as_slice(), 0), token_a.as_slice())]);
+        let infos = collect_token_onchain_info(&[tx], &persisted);
+        assert_eq!(
+            infos
+                .get(token_a.as_slice())
+                .map(|timeline| timeline.winner().binding),
+            Some(OnchainInfoBinding::XudtExtension),
+            "A is bound by its extension"
+        );
+        assert_eq!(
+            infos.get(token_b.as_slice()),
+            None,
+            "A's Unique Cell names no other token"
+        );
+    }
+
+    /// Lane "token metadata one rule", sentence 3: the live UDT stage's
+    /// opener for bindings. A batch that creates a cell under the Unique
+    /// Cell's pair opens it, whatever else the batch holds (here: nothing of
+    /// any token); a batch that creates none does not, and neither does a
+    /// cell under the Unique Cell's code hash by a hash type that runs no
+    /// Unique Cell. Both kinds of binding need such an output, so no batch
+    /// with a binding is left out: the two collectors' transactions (an
+    /// extension binding, a co-occurrence) open it.
+    #[test]
+    fn test_creates_a_unique_cell_is_the_opener_no_binding_can_miss() {
+        let unique = || dummy_unique_token_info_cell(vec![0xAB; UNIQUE_TYPE_ARGS_LEN], 42_000);
+        let plain_xudt = || dummy_xudt_cell([0x9C; 32], vec![0x01; 32]);
+        let tx = |cells| dummy_tx_data([0xD1; 32], false, vec![], cells, vec![]);
+
+        assert!(!creates_a_unique_cell(&[]));
+        assert!(!creates_a_unique_cell(&[tx(vec![plain_xudt()])]));
+        // the Unique Cell alone: no token cell, no claim, no binding either
+        assert!(creates_a_unique_cell(&[tx(vec![unique()])]));
+        // in any transaction of the batch, at any output
+        assert!(creates_a_unique_cell(&[
+            tx(vec![plain_xudt()]),
+            tx(vec![plain_xudt(), unique()])
+        ]));
+        // the Unique Cell's code hash by `type` runs no Unique Cell
+        let mut by_type = unique();
+        by_type.type_hash_type = Some(1);
+        assert!(!creates_a_unique_cell(&[tx(vec![by_type])]));
+
+        // every batch a collector binds in opens it: an extension binding…
+        let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
+        let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
+        let ext_type_args = build_xudt_type_args_with_extension_in_args([0x01; 32], &script_vec);
+        let extension = [tx(vec![
+            dummy_unique_token_info_cell(unique_type_args, 42_000),
+            dummy_xudt_cell([0x9C; 32], ext_type_args),
+        ])];
+        assert_eq!(
+            collect_token_onchain_info(&extension, &HashMap::new())
+                .get([0x9C; 32].as_slice())
+                .map(|timeline| timeline.winner().binding),
+            Some(OnchainInfoBinding::XudtExtension)
+        );
+        assert!(creates_a_unique_cell(&extension));
+        // … and a co-occurrence
+        let cooccurrence = [tx(vec![unique(), plain_xudt()])];
+        assert_eq!(
+            collect_token_onchain_info(&cooccurrence, &HashMap::new())
+                .get([0x9C; 32].as_slice())
+                .map(|timeline| timeline.winner().binding),
+            Some(OnchainInfoBinding::IssuanceCooccurrence)
+        );
+        assert!(creates_a_unique_cell(&cooccurrence));
+    }
+
+    /// Lane "token metadata one rule", sentence 2: every binding of a batch
+    /// is kept, so that the rule can pick with the token's first block. An
+    /// extension binding in block 5 ("Token"), then a co-occurrence in block
+    /// 7 ("Other"): for a token whose first block is 5 or earlier the
+    /// extension binding is its own (the last extension binding that counts);
+    /// for one whose first block is 6 or 7 the extension binding does not
+    /// count and the co-occurrence does (the first co-occurrence that
+    /// counts). The collector kept one choice a batch, made before the row
+    /// was known, and dropped the co-occurrence behind the extension binding.
+    #[test]
+    fn test_collect_token_onchain_info_keeps_a_co_occurrence_behind_an_extension_binding() {
+        let token_type_hash = [0x9C; 32];
+        let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
+        let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
+        let ext_type_args = build_xudt_type_args_with_extension_in_args([0x01; 32], &script_vec);
+        let mut other_info = vec![9u8, 5u8];
+        other_info.extend_from_slice(b"Other");
+        other_info.push(3u8);
+        other_info.extend_from_slice(b"OTH");
+
+        let mut extension_tx = dummy_tx_data(
+            [0xD7; 32],
+            false,
+            vec![],
+            vec![
+                dummy_unique_token_info_cell(unique_type_args, 42_000),
+                dummy_xudt_cell(token_type_hash, ext_type_args.clone()),
+            ],
+            vec![],
+        );
+        extension_tx.block_number = 5;
+        let mut cooccurrence_tx = dummy_tx_data(
+            [0xD6; 32],
+            false,
+            vec![],
+            vec![
+                dummy_unique_info_cell_with_code_hash(
+                    mainnet_unique_code_hash(),
+                    vec![0x9B; UNIQUE_TYPE_ARGS_LEN],
+                    other_info,
+                ),
+                dummy_xudt_cell(token_type_hash, ext_type_args),
+            ],
+            vec![],
+        );
+        cooccurrence_tx.block_number = 7;
+
+        let infos = collect_token_onchain_info(&[extension_tx, cooccurrence_tx], &HashMap::new());
+        let timeline = infos.get(token_type_hash.as_slice()).unwrap();
+        assert_eq!(timeline.blocks().collect::<Vec<_>>(), vec![5, 7]);
+        let of = |first_block, through| {
+            timeline
+                .winner_through(first_block, through)
+                .map(|b| (b.info.name.as_str(), b.binding))
+        };
+        let extension = Some(("Token", OnchainInfoBinding::XudtExtension));
+        let cooccurrence = Some(("Other", OnchainInfoBinding::IssuanceCooccurrence));
+        assert_eq!(
+            [
+                of(5, 7),
+                of(3, 7),
+                of(5, 6),
+                of(6, 7),
+                of(7, 7),
+                of(6, 6),
+                of(8, 9)
+            ],
+            [
+                extension,
+                extension,
+                extension,
+                cooccurrence,
+                cooccurrence,
+                None,
+                None
+            ]
         );
     }
 

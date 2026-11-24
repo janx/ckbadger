@@ -630,6 +630,1706 @@ async fn the_recognized_type_codes_are_written_alike_by_both_paths_and_survive_a
 }
 
 // ---------------------------------------------------------------------------
+// An item moved by one transaction is one hourly transfer, on both sync paths
+// (lane "rvom harvest, re-sync set", round A, K1)
+// ---------------------------------------------------------------------------
+
+/// The item of each standard that one transaction of the protocol chain
+/// moves, and the hourly transfer row the move counts: the standard, the
+/// block of the move, the row's column family and its key.
+///
+/// - the Spore: block 6 spends its cell and creates it again under another
+///   lock, in its cluster (`stats_spore`, the cluster's hour);
+/// - the m-NFT token: block 9 does the same to the token (`stats_mnft`, its
+///   class's hour);
+/// - the `.bit` account: block 13 spends its AccountCell and creates the
+///   account's cell under another lock (`stats_mnft`, the `.bit`
+///   collection's hour).
+///
+/// The bulk sync counts each (`ObjectOwner::insert_spore`,
+/// `insert_mnft_token`, `insert_dotbit`: the item's cell consumed by the
+/// transaction that creates it again; for `.bit`, by another owner).
+fn moved_item_hourly_rows(
+    chain: &[BlockResponseWithCycles],
+) -> [(&'static str, usize, &'static str, Vec<u8>); 3] {
+    let hour = |block: usize| {
+        let timestamp = &chain[block].block.header.timestamp;
+        let ms = i64::from_str_radix(timestamp.trim_start_matches("0x"), 16).unwrap();
+        ckbadger_common::stats_bucket::stats_hour_index(ms).unwrap()
+    };
+    let mut class_id = [0x15u8; 20].to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    [
+        (
+            "Spore",
+            6,
+            ckbadger_store::CF_STATS_SPORE,
+            keys::encode_spore_hourly_key(&[0x11; 32], hour(6)),
+        ),
+        (
+            "m-NFT token",
+            9,
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(&class_id, hour(9)),
+        ),
+        (
+            ".bit account",
+            13,
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(
+                &ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION,
+                hour(13),
+            ),
+        ),
+    ]
+}
+
+/// The rows of `stats_spore` and `stats_mnft`, whole.
+fn object_stats_rows(store: &CkbadgerStore) -> Dump {
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, _), _)| {
+            *cf == ckbadger_store::CF_STATS_SPORE || *cf == ckbadger_store::CF_STATS_MNFT
+        })
+        .collect()
+}
+
+/// K1: a Spore, an m-NFT token and a `.bit` account moved by one transaction
+/// each count one hourly transfer of their collection, on the bulk sync and
+/// on the live path alike: the named row holds 1 in the store the bulk sync
+/// built and in the stores the live path wrote (a block per batch, and the
+/// chain in one batch), and `stats_spore` and `stats_mnft` are the same,
+/// whole, in the three.
+///
+/// The live path consumes a transaction's inputs before it inserts its
+/// outputs, so the moved item's row was never live at the insert and the
+/// live path counted nothing: after a bulk sync each collection's
+/// `transfers24h` decayed to zero at the live tip.
+#[tokio::test]
+async fn an_item_moved_by_one_transaction_is_one_hourly_transfer_on_both_sync_paths() {
+    let chain = protocol_chain(0);
+    let tip = 16usize;
+
+    let FixtureStores {
+        domain: bulk,
+        _append: append,
+        _dirs,
+    } = open_fixture_stores();
+    ckbadger_indexer::sync::bulk_build_into_stores_for_test(&bulk, &append, &chain[..=tip])
+        .unwrap_or_else(|e| panic!("bulk build to {tip}: {e:#}"));
+    let bulk_rows = object_stats_rows(&bulk);
+
+    let per_block = open_stores();
+    sync_prefix(&per_block, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let one_batch = open_stores();
+    sync_prefix(
+        &one_batch,
+        &chain,
+        &chunked_plan(chain.len(), chain.len()),
+        0,
+        tip,
+    )
+    .await;
+
+    let one = 1i64.to_le_bytes().to_vec();
+    let mut failures = Vec::new();
+    for (standard, block, cf, key) in moved_item_hourly_rows(&chain) {
+        assert_eq!(
+            bulk_rows.get(&(cf, key.clone())),
+            Some(&one),
+            "fixture: the bulk sync counts the {standard} moved by block {block} once"
+        );
+        for (shape, live) in [
+            ("a block per batch", &per_block),
+            ("the chain in one batch", &one_batch),
+        ] {
+            let row = object_stats_rows(&live.domain).remove(&(cf, key.clone()));
+            if row.as_ref() != Some(&one) {
+                failures.push(format!(
+                    "{standard} moved by block {block}, live ({shape}): {} holds {}, the bulk \
+                     sync wrote 0x{}",
+                    render_key(cf, &key),
+                    row.map(|value| format!("0x{}", hex::encode(value)))
+                        .unwrap_or_else(|| "no row".to_string()),
+                    hex::encode(&one)
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &object_stats_rows(&live.domain),
+            &bulk_rows,
+            &format!("stats_spore and stats_mnft, live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+/// K1, the rollback: the block that moves the item wrote its hourly
+/// transfer row in its own scope. With the store's tip at that block the row
+/// holds 1; rolled back to the block before, the row is gone and the domain
+/// store is byte-equal to a store that synced only that far; the block
+/// replayed, the store is the one before the rollback again.
+#[tokio::test]
+async fn the_block_that_moves_an_item_rolls_its_hourly_transfer_back_byte_equal() {
+    let chain = protocol_chain(0);
+    let plan = single_block_plan(chain.len());
+    let one = 1i64.to_le_bytes().to_vec();
+    let mut failures = Vec::new();
+    for (standard, block, cf, key) in moved_item_hourly_rows(&chain) {
+        let rolled = open_stores();
+        sync_prefix(&rolled, &chain, &plan, 0, block).await;
+        let at_tip = dump_domain(&rolled.domain);
+        if at_tip.get(&(cf, key.clone())) != Some(&one) {
+            failures.push(format!(
+                "{standard}: the live path at block {block} wrote {} for {}, not 1",
+                at_tip
+                    .get(&(cf, key.clone()))
+                    .map(|value| format!("0x{}", hex::encode(value)))
+                    .unwrap_or_else(|| "no row".to_string()),
+                render_key(cf, &key)
+            ));
+            continue;
+        }
+        reorg_to(&rolled.indexer, block as i64 - 1)
+            .await
+            .unwrap_or_else(|e| panic!("{standard}: rollback {block} -> {}: {e:#}", block - 1));
+        let rolled_back = dump_domain(&rolled.domain);
+        assert_eq!(
+            rolled_back.get(&(cf, key.clone())),
+            None,
+            "{standard}: the rollback of block {block} removes its hourly transfer row"
+        );
+        let reference = open_stores();
+        sync_prefix(&reference, &chain, &plan, 0, block - 1).await;
+        compare_dumps(
+            &rolled_back,
+            &dump_domain(&reference.domain),
+            &format!("{standard}: rollback {block} -> {}", block - 1),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        sync_prefix(&rolled, &chain, &plan, block, block).await;
+        compare_dumps(
+            &dump_domain(&rolled.domain),
+            &at_tip,
+            &format!("{standard}: replay of block {block} after its rollback"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// K1 beyond one move per standard (lane "rvom harvest, re-sync set", round A,
+// part 3): two moves of one item in one block, an id created again after its
+// consume, and a rollback inside a live batch of two moving blocks (an item
+// re-created under another cluster or class is no chain shape: see the note
+// on K1's shape 2 below)
+// ---------------------------------------------------------------------------
+
+const HOUR: u64 = 60 * MINUTE;
+
+/// The items of [`moves_chain`]: a Spore of cluster A, an m-NFT token and a
+/// `.bit` account.
+const MOVES_CLUSTER_A: [u8; 32] = [0x41; 32];
+const MOVES_SPORE_ID: [u8; 32] = [0x43; 32];
+const MOVES_ISSUER_ID: [u8; 20] = [0x45; 20];
+const MOVES_ACCOUNT_ID: [u8; 20] = [0x46; 20];
+
+/// The class of [`moves_chain`]'s m-NFT token: its issuer id and class index
+/// 0, the first 24 bytes of the token's type args.
+fn moves_class_id() -> Vec<u8> {
+    let mut class_id = MOVES_ISSUER_ID.to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    class_id
+}
+
+/// A chain that moves a Spore, an m-NFT token and a `.bit` account in the
+/// shapes the one-move tests above do not hold, ten minutes past each UTC
+/// hour from 15:00 UTC (a block's hour is its own but where said):
+/// - 1 (hour 0): Spore cluster A; an m-NFT issuer and its class;
+/// - 2 (hour 0): the Spore minted into A, the token, the account;
+/// - 3 (hour 1): each item moved TWICE, by two transactions of the block,
+///   the second spending the first's output (shape 1);
+/// - 4 (hour 2): the Spore moved once more;
+/// - 5 and 6 (both hour 3): each item moved once in each block (shape 4,
+///   two moving blocks of one hour, so the rollback of the second leaves
+///   the first's count in the same row);
+/// - 7 (hour 4): each item consumed and created by no output of its
+///   transaction (the Spore melts, the token burns, the account's cell is
+///   spent to a plain cell);
+/// - 8 (hour 5): each created again under its id, by a transaction that
+///   consumes no item (shape 3);
+/// - 9 (hour 6): each moved once (shape 3: the item created again moves as
+///   any item).
+///
+/// Every move hands the item to a new lock and keeps its data whole. The
+/// Spore contract's source (sporeprotocol/spore-contract, master,
+/// `contracts/spore/src/entry.rs`, `process_transfer`) refuses a transfer
+/// whose output's `SporeData` differs from its input's in any byte, the
+/// cluster id included (`ModifySporePermanentField`); that every deployed
+/// Spore binary is that source is not established. So the Spore's moves
+/// here are ones that source admits. Block 8's creations again are not
+/// (shape 3 says per standard what is known); the m-NFT and `.bit`
+/// contracts were not read for the moves.
+fn moves_chain() -> Vec<BlockResponseWithCycles> {
+    let at = |hour: u64, minute: u64| T_EVENING + hour * HOUR + minute * MINUTE;
+    let issuer_type = create_mnft_issuer_type_script(&format!("0x{}", hex::encode([0x44u8; 32])));
+    let class_type = create_mnft_class_type_script(&MOVES_ISSUER_ID, 0);
+    let token_type = create_mnft_token_type_script(&moves_class_id(), 0);
+    let spore = |capacity: u64, owner: u8, cluster: &[u8; 32]| {
+        typed(
+            capacity,
+            owner,
+            create_spore_type_script(&MOVES_SPORE_ID),
+            &create_spore_data("text/plain", b"moves", Some(cluster)),
+        )
+    };
+    let token = |capacity: u64, owner: u8| {
+        typed(
+            capacity,
+            owner,
+            token_type.clone(),
+            &create_mnft_token_data(&[0u8; 8], 0, 0),
+        )
+    };
+    let account = |capacity: u64, owner: u8| {
+        typed(
+            capacity,
+            owner,
+            dotbit_type(),
+            &dotbit_data(MOVES_ACCOUNT_ID),
+        )
+    };
+    let named = || {
+        vec![encode_dotbit_account_cell_witness(
+            &MOVES_ACCOUNT_ID,
+            "moves.bit",
+        )]
+    };
+    let spend = |tag: u16, index: u32| vec![input(tx_hash(tag), index)];
+
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..8).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    // 1: a cluster; an m-NFT issuer and its class.
+    chain.push(
+        at(0, 10),
+        vec![
+            tx(
+                0x0101,
+                vec![funding(0)],
+                vec![
+                    typed(
+                        1_000,
+                        0x01,
+                        create_cluster_type_script(&MOVES_CLUSTER_A),
+                        &create_cluster_data("Moves A", "moves"),
+                    ),
+                    plain(FUND - 1_001, 0x20),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0102,
+                vec![funding(1)],
+                vec![
+                    typed(500, 0x01, issuer_type, &create_mnft_issuer_data(1, 0, None)),
+                    typed(
+                        500,
+                        0x01,
+                        class_type,
+                        &create_mnft_class_data(100, 1, 0, "Moves", "moves"),
+                    ),
+                    plain(FUND - 1_001, 0x21),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    // 2: the Spore into A, the token, the account.
+    chain.push(
+        at(0, 20),
+        vec![
+            tx(
+                0x0201,
+                vec![funding(2)],
+                vec![
+                    spore(1_000, 0x01, &MOVES_CLUSTER_A),
+                    plain(FUND - 1_001, 0x22),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0202,
+                vec![funding(3)],
+                vec![token(1_000, 0x01), plain(FUND - 1_001, 0x23)],
+                vec![],
+            ),
+            tx(
+                0x0203,
+                vec![funding(4)],
+                vec![account(1_000, 0x01), plain(FUND - 1_001, 0x24)],
+                named(),
+            ),
+        ],
+    );
+    // 3 (shape 1): each item moved twice in the block.
+    chain.push(
+        at(1, 10),
+        vec![
+            tx(
+                0x0301,
+                spend(0x0201, 0),
+                vec![spore(999, 0x02, &MOVES_CLUSTER_A)],
+                vec![],
+            ),
+            tx(
+                0x0302,
+                spend(0x0301, 0),
+                vec![spore(998, 0x03, &MOVES_CLUSTER_A)],
+                vec![],
+            ),
+            tx(0x0303, spend(0x0202, 0), vec![token(999, 0x02)], vec![]),
+            tx(0x0304, spend(0x0303, 0), vec![token(998, 0x03)], vec![]),
+            tx(0x0305, spend(0x0203, 0), vec![account(999, 0x02)], named()),
+            tx(0x0306, spend(0x0305, 0), vec![account(998, 0x03)], named()),
+        ],
+    );
+    // 4: the Spore moved once more, its data whole (in this block's place
+    // stood a move into another cluster, which the Spore contract's source
+    // refuses: see the note on K1's shape 2 below).
+    chain.push(
+        at(2, 10),
+        vec![tx(
+            0x0401,
+            spend(0x0302, 0),
+            vec![spore(997, 0x04, &MOVES_CLUSTER_A)],
+            vec![],
+        )],
+    );
+    // 5 and 6 (shape 4): each item moved once in each block, one hour.
+    chain.push(
+        at(3, 10),
+        vec![
+            tx(
+                0x0501,
+                spend(0x0401, 0),
+                vec![spore(996, 0x05, &MOVES_CLUSTER_A)],
+                vec![],
+            ),
+            tx(0x0502, spend(0x0304, 0), vec![token(997, 0x05)], vec![]),
+            tx(0x0503, spend(0x0306, 0), vec![account(997, 0x05)], named()),
+        ],
+    );
+    chain.push(
+        at(3, 20),
+        vec![
+            tx(
+                0x0601,
+                spend(0x0501, 0),
+                vec![spore(995, 0x06, &MOVES_CLUSTER_A)],
+                vec![],
+            ),
+            tx(0x0602, spend(0x0502, 0), vec![token(996, 0x06)], vec![]),
+            tx(0x0603, spend(0x0503, 0), vec![account(996, 0x06)], named()),
+        ],
+    );
+    // 7: each item consumed, none created.
+    chain.push(
+        at(4, 10),
+        vec![
+            tx(0x0701, spend(0x0601, 0), vec![plain(994, 0x06)], vec![]),
+            tx(0x0702, spend(0x0602, 0), vec![plain(995, 0x06)], vec![]),
+            tx(0x0703, spend(0x0603, 0), vec![plain(995, 0x06)], vec![]),
+        ],
+    );
+    // 8 (shape 3): each created again under its id, consuming no item.
+    chain.push(
+        at(5, 10),
+        vec![
+            tx(
+                0x0801,
+                vec![funding(5)],
+                vec![
+                    spore(1_000, 0x07, &MOVES_CLUSTER_A),
+                    plain(FUND - 1_001, 0x25),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0802,
+                vec![funding(6)],
+                vec![token(1_000, 0x07), plain(FUND - 1_001, 0x26)],
+                vec![],
+            ),
+            tx(
+                0x0803,
+                vec![funding(7)],
+                vec![account(1_000, 0x07), plain(FUND - 1_001, 0x27)],
+                named(),
+            ),
+        ],
+    );
+    // 9 (shape 3): each moved once.
+    chain.push(
+        at(6, 10),
+        vec![
+            tx(
+                0x0901,
+                spend(0x0801, 0),
+                vec![spore(999, 0x08, &MOVES_CLUSTER_A)],
+                vec![],
+            ),
+            tx(0x0902, spend(0x0802, 0), vec![token(999, 0x08)], vec![]),
+            tx(0x0903, spend(0x0803, 0), vec![account(999, 0x08)], named()),
+        ],
+    );
+    chain.blocks
+}
+
+/// The shapes of [`moves_chain`] that the tests below hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MoveShape {
+    TwoMovesInOneBlock,
+    IdCreatedAgain,
+}
+
+/// One named hourly transfer row of [`moves_chain`]: the shape, what the row
+/// is, its column family, its key, and its count (`None`: no row).
+type MovesRow = (MoveShape, &'static str, &'static str, Vec<u8>, Option<i64>);
+
+/// The hourly transfer rows each shape of [`moves_chain`] writes (or must
+/// not write), as the bulk sync counts them (`ObjectOwner::insert_spore`,
+/// `insert_mnft_token`, `insert_dotbit`).
+fn moves_chain_hourly_rows(chain: &[BlockResponseWithCycles]) -> Vec<MovesRow> {
+    let hour = |block: usize| {
+        let timestamp = &chain[block].block.header.timestamp;
+        let ms = i64::from_str_radix(timestamp.trim_start_matches("0x"), 16).unwrap();
+        ckbadger_common::stats_bucket::stats_hour_index(ms).unwrap()
+    };
+    let cluster = |cluster: &[u8; 32], block: usize| {
+        (
+            ckbadger_store::CF_STATS_SPORE,
+            keys::encode_spore_hourly_key(cluster, hour(block)),
+        )
+    };
+    let class = |block: usize| {
+        (
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(&moves_class_id(), hour(block)),
+        )
+    };
+    let dotbit = |block: usize| {
+        (
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(
+                &ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION,
+                hour(block),
+            ),
+        )
+    };
+    let row =
+        |shape, what, (cf, key): (&'static str, Vec<u8>), count| (shape, what, cf, key, count);
+    use MoveShape::*;
+    vec![
+        row(
+            TwoMovesInOneBlock,
+            "the Spore moved twice by block 3: cluster A's hour",
+            cluster(&MOVES_CLUSTER_A, 3),
+            Some(2),
+        ),
+        row(
+            TwoMovesInOneBlock,
+            "the m-NFT token moved twice by block 3: its class's hour",
+            class(3),
+            Some(2),
+        ),
+        row(
+            TwoMovesInOneBlock,
+            "the .bit account moved twice by block 3: the .bit collection's hour",
+            dotbit(3),
+            Some(2),
+        ),
+        row(
+            IdCreatedAgain,
+            "the Spore consumed by block 7: no transfer of its cluster in that hour",
+            cluster(&MOVES_CLUSTER_A, 7),
+            None,
+        ),
+        row(
+            IdCreatedAgain,
+            "the m-NFT token burnt by block 7: no transfer of its class in that hour",
+            class(7),
+            None,
+        ),
+        row(
+            IdCreatedAgain,
+            "the .bit account consumed by block 7: no transfer of the collection in that hour",
+            dotbit(7),
+            None,
+        ),
+        row(
+            IdCreatedAgain,
+            "the Spore created again under its id by block 8: no transfer",
+            cluster(&MOVES_CLUSTER_A, 8),
+            None,
+        ),
+        row(
+            IdCreatedAgain,
+            "the m-NFT token created again under its id by block 8: no transfer",
+            class(8),
+            None,
+        ),
+        row(
+            IdCreatedAgain,
+            "the .bit account created again under its id by block 8: no transfer",
+            dotbit(8),
+            None,
+        ),
+        row(
+            IdCreatedAgain,
+            "the Spore created again, then moved by block 9: one transfer",
+            cluster(&MOVES_CLUSTER_A, 9),
+            Some(1),
+        ),
+        row(
+            IdCreatedAgain,
+            "the m-NFT token created again, then moved by block 9: one transfer",
+            class(9),
+            Some(1),
+        ),
+        row(
+            IdCreatedAgain,
+            "the .bit account created again, then moved by block 9: one transfer",
+            dotbit(9),
+            Some(1),
+        ),
+    ]
+}
+
+/// The batch plans the live path syncs [`moves_chain`] by: a block a batch,
+/// the chain in one batch, and two blocks a batch (block 3's two moves in
+/// one batch with the mint, blocks 5 and 6 in two).
+fn moves_chain_live_plans(len: usize) -> [(&'static str, Vec<RangeInclusive<usize>>); 3] {
+    [
+        ("a block per batch", single_block_plan(len)),
+        ("the chain in one batch", chunked_plan(len, len)),
+        ("two blocks a batch", chunked_plan(len, 2)),
+    ]
+}
+
+/// K1, one shape of [`moves_chain`]: its rows hold their count (or are
+/// absent) in the store the bulk sync built and in the stores the live path
+/// wrote by every plan of [`moves_chain_live_plans`], and `stats_spore` and
+/// `stats_mnft` are the same, whole, in all of them.
+async fn assert_moves_shape(shape: MoveShape) {
+    let chain = moves_chain();
+    let FixtureStores {
+        domain: bulk,
+        _append: append,
+        _dirs,
+    } = open_fixture_stores();
+    ckbadger_indexer::sync::bulk_build_into_stores_for_test(&bulk, &append, &chain)
+        .unwrap_or_else(|e| panic!("bulk build of the moves chain: {e:#}"));
+    let bulk_rows = object_stats_rows(&bulk);
+    let mut lives = Vec::new();
+    for (plan_name, plan) in moves_chain_live_plans(chain.len()) {
+        let live = open_stores();
+        sync_prefix(&live, &chain, &plan, 0, chain.len() - 1).await;
+        lives.push((plan_name, live));
+    }
+
+    let mut failures = Vec::new();
+    for (_, what, cf, key, count) in moves_chain_hourly_rows(&chain)
+        .into_iter()
+        .filter(|row| row.0 == shape)
+    {
+        let expected = count.map(|count| count.to_le_bytes().to_vec());
+        assert_eq!(
+            bulk_rows.get(&(cf, key.clone())),
+            expected.as_ref(),
+            "fixture: the bulk sync, {what} ({})",
+            render_key(cf, &key)
+        );
+        for (plan_name, live) in &lives {
+            let row = object_stats_rows(&live.domain).remove(&(cf, key.clone()));
+            if row != expected {
+                let show = |value: Option<&Vec<u8>>| {
+                    value
+                        .map(|value| format!("0x{}", hex::encode(value)))
+                        .unwrap_or_else(|| "no row".to_string())
+                };
+                failures.push(format!(
+                    "{what}, live ({plan_name}): {} holds {}, the bulk sync wrote {}",
+                    render_key(cf, &key),
+                    show(row.as_ref()),
+                    show(expected.as_ref())
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    let reports: Vec<String> = lives
+        .iter()
+        .filter_map(|(plan_name, live)| {
+            compare_dumps(
+                &object_stats_rows(&live.domain),
+                &bulk_rows,
+                &format!("stats_spore and stats_mnft, live ({plan_name}) vs the bulk sync"),
+            )
+            .err()
+        })
+        .collect();
+    assert!(reports.is_empty(), "{}", reports.join("\n\n"));
+}
+
+/// K1, shape 1: an item moved twice in ONE block, by two transactions (the
+/// second spends the output the first created), is two hourly transfers of
+/// its collection, on both sync paths. On the live path the second consume
+/// finds the item's row the first transaction wrote in the same batch.
+#[tokio::test]
+async fn two_moves_of_one_item_in_one_block_are_two_hourly_transfers_on_both_sync_paths() {
+    assert_moves_shape(MoveShape::TwoMovesInOneBlock).await;
+}
+
+// K1, shape 2 (an item re-created under another cluster or class by the
+// transaction that consumes it) has no test, for either standard: it is no
+// chain shape.
+// - Spore: the Spore contract's source (sporeprotocol/spore-contract, master,
+//   `contracts/spore/src/entry.rs`) takes a transaction with the Spore's
+//   type script in one input and one output for a transfer, and
+//   `process_transfer` compares the WHOLE serialized `SporeData` of the two:
+//   `if input_data.as_slice()[..] != output_data.as_slice()[..] { return
+//   Err(Error::ModifySporePermanentField); }`. The cluster id is part of
+//   that data, so a node running that source refuses the block. (That every
+//   deployed Spore binary is that source is not established.)
+// - m-NFT token: a token's id is its type args whole and its class their
+//   first 24 bytes (`MnftParser::parse_token_cell`: `token_id: args`,
+//   `class_id: args[..24]`), so a token under another class is another
+//   token, never the same item moved. (The bulk sync stops at a token row
+//   whose class changes, "mNFT token class changed across writes", which no
+//   parse reaches.)
+// This part's first chain made block 4 such a Spore move, and the two sync
+// paths wrote different cluster DAILY rows for it (`stats_spore` 0x11; the
+// hourly rows agreed): the live precompute charges the consumed cell to the
+// cluster the transaction's own output names, the bulk sync to the input's
+// own cluster. Recorded at the live read (`sync/pipeline.rs`,
+// `precompute_live_batch`) and in docs/STORE_SCHEMA.md under the cluster's
+// daily rows; block 4 is a move with the Spore's data whole now.
+
+/// K1, shape 3: an item consumed by one transaction and created again under
+/// the same id by a later one that consumes no item (the Spore, the m-NFT
+/// token, the `.bit` account) counts no transfer at its consume nor at its
+/// creation, on both sync paths: the creating transaction did not consume
+/// it (the live path's set is keyed by the item and the transaction). Moved
+/// once afterwards, it counts one transfer, as any item.
+///
+/// Whether a chain can say this shape, per standard:
+/// - Spore: no. Its id is a Type ID made from its creating transaction's
+///   first input and the output's index (the Spore contract's source), and
+///   that input is spent by the first creation, so no later transaction can
+///   make the same id (that every deployed Spore binary is that source is
+///   not established);
+/// - m-NFT token: not established;
+/// - `.bit` account: not established.
+///
+/// The two sync paths must agree on it anyway: parity beyond what a chain
+/// can say does no harm.
+#[tokio::test]
+async fn an_item_created_again_under_its_id_after_its_consume_counts_no_transfer_until_it_moves() {
+    assert_moves_shape(MoveShape::IdCreatedAgain).await;
+}
+
+/// K1, shape 4: a rollback INSIDE a multi-block live batch. Blocks 5 and 6
+/// of [`moves_chain`] each move the Spore, the m-NFT token and the `.bit`
+/// account in the same hour, and are written as one live batch; block 6 is
+/// rolled back. Each collection's row of that hour holds 2 at the tip, holds
+/// 1 after the rollback (block 5's count, the value the journal kept at the
+/// end of block 5, not a deleted row), and 2 again after the replay. Rolled
+/// back, the domain store is byte-equal to one the live path synced only to
+/// block 5 with the same batch plan, and its `stats_spore` and `stats_mnft`
+/// are the bulk sync's of blocks 0 to 5; replayed, the store is the one
+/// before the rollback. For two plans: blocks 0 to 4 then 5 and 6 in one
+/// batch, and the chain to 6 in one batch.
+#[tokio::test]
+async fn a_rollback_inside_a_live_batch_of_two_moving_blocks_restores_the_hourly_rows_byte_equal() {
+    let chain = moves_chain();
+    let (tip, fork) = (6usize, 5usize);
+    let hour = {
+        let timestamp = &chain[tip].block.header.timestamp;
+        let ms = i64::from_str_radix(timestamp.trim_start_matches("0x"), 16).unwrap();
+        ckbadger_common::stats_bucket::stats_hour_index(ms).unwrap()
+    };
+    let rows = [
+        (
+            "the Spore's cluster",
+            ckbadger_store::CF_STATS_SPORE,
+            keys::encode_spore_hourly_key(&MOVES_CLUSTER_A, hour),
+        ),
+        (
+            "the m-NFT token's class",
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(&moves_class_id(), hour),
+        ),
+        (
+            "the .bit collection",
+            ckbadger_store::CF_STATS_MNFT,
+            keys::encode_object_hourly_key(
+                &ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION,
+                hour,
+            ),
+        ),
+    ];
+    let count = |n: i64| Some(n.to_le_bytes().to_vec());
+
+    let bulk_at = |upto: usize| {
+        let FixtureStores {
+            domain,
+            _append: append,
+            _dirs,
+        } = open_fixture_stores();
+        ckbadger_indexer::sync::bulk_build_into_stores_for_test(&domain, &append, &chain[..=upto])
+            .unwrap_or_else(|e| panic!("bulk build to {upto}: {e:#}"));
+        object_stats_rows(&domain)
+    };
+    let (bulk_tip, bulk_fork) = (bulk_at(tip), bulk_at(fork));
+    for (what, cf, key) in &rows {
+        assert_eq!(
+            bulk_tip.get(&(*cf, key.clone())),
+            count(2).as_ref(),
+            "fixture: the bulk sync to block {tip}, {what}: two moves in the hour"
+        );
+        assert_eq!(
+            bulk_fork.get(&(*cf, key.clone())),
+            count(1).as_ref(),
+            "fixture: the bulk sync to block {fork}, {what}: one move in the hour"
+        );
+    }
+
+    for (plan_name, plan) in [
+        (
+            "blocks 0 to 4, then 5 and 6 in one batch",
+            vec![0..=4, 5..=6],
+        ),
+        (
+            "the chain to block 6 in one batch",
+            chunked_plan(tip + 1, tip + 1),
+        ),
+    ] {
+        let rolled = open_stores();
+        sync_prefix(&rolled, &chain, &plan, 0, tip).await;
+        let at_tip = dump_domain(&rolled.domain);
+        for (what, cf, key) in &rows {
+            assert_eq!(
+                at_tip.get(&(*cf, key.clone())),
+                count(2).as_ref(),
+                "{plan_name}: {what} at block {tip}"
+            );
+        }
+        reorg_to(&rolled.indexer, fork as i64)
+            .await
+            .unwrap_or_else(|e| panic!("{plan_name}: rollback {tip} -> {fork}: {e:#}"));
+        let rolled_back = dump_domain(&rolled.domain);
+        for (what, cf, key) in &rows {
+            assert_eq!(
+                rolled_back.get(&(*cf, key.clone())),
+                count(1).as_ref(),
+                "{plan_name}: {what} after the rollback of block {tip}: block {fork}'s count"
+            );
+        }
+        let reference = open_stores();
+        sync_prefix(&reference, &chain, &plan, 0, fork).await;
+        compare_dumps(
+            &rolled_back,
+            &dump_domain(&reference.domain),
+            &format!("{plan_name}: rollback {tip} -> {fork} vs a store synced to {fork}"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        compare_dumps(
+            &object_stats_rows(&rolled.domain),
+            &bulk_fork,
+            &format!(
+                "{plan_name}: stats_spore and stats_mnft rolled back to {fork} vs the bulk sync \
+                 to {fork}"
+            ),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+
+        sync_prefix(&rolled, &chain, &plan, fork + 1, tip).await;
+        compare_dumps(
+            &dump_domain(&rolled.domain),
+            &at_tip,
+            &format!("{plan_name}: replay of block {tip} after its rollback"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        compare_dumps(
+            &object_stats_rows(&rolled.domain),
+            &bulk_tip,
+            &format!("{plan_name}: stats_spore and stats_mnft replayed vs the bulk sync to {tip}"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A cell under the did:ckb type script whose type args are no id is an
+// ordinary cell (lane "rvom harvest, re-sync set", round A, P2d)
+// ---------------------------------------------------------------------------
+
+/// The did:ckb type script (mainnet, by `type`) with these type args.
+fn did_type_of(args: &[u8]) -> Script {
+    Script {
+        code_hash: DID_CKB_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// The two did:ckb items of [`did_args_chain`]: ids of the two widths the
+/// chain holds (32 and 20 bytes).
+const DID_ID_32: [u8; 32] = [0x16; 32];
+const DID_ID_20: [u8; 20] = [0x17; 20];
+
+/// The cells of [`did_args_chain`] under the did:ckb type script whose type
+/// args are no id this index holds (an id is 20 to 32 bytes): the owner's
+/// lock byte, the transaction that creates the cell, its output index, and
+/// its type args. The first is what the saved contract admits (33 bytes: it
+/// reads `args[0..20]` and asks nothing of the rest); the other two it
+/// refuses by that reading (shorter than 20 bytes), and the rule holds them
+/// the same way.
+fn did_cells_without_an_id() -> [(u8, u16, u32, Vec<u8>); 3] {
+    [
+        (0x03, 0x0103, 0, vec![0x18; 33]),
+        (0x04, 0x0104, 0, vec![0x19; 19]),
+        (0x05, 0x0104, 1, vec![]),
+    ]
+}
+
+/// A chain of did:ckb cells by the width of their type args.
+/// 1: four transactions create a did:ckb item of a 32-byte id, one of a
+///    20-byte id, a cell whose type args are 33 bytes, and two cells whose
+///    type args are 19 bytes and empty.
+/// 2: the 32-byte item moves to another lock.
+/// 3: three transactions spend the 33-byte cell, the two short ones, and the
+///    20-byte item (a burn).
+fn did_args_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let [(wide_owner, _, _, wide), (short_owner, _, _, short), (empty_owner, _, _, empty)] =
+        did_cells_without_an_id();
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0101,
+                vec![funding(0)],
+                vec![
+                    typed(500, 0x01, did_type_of(&DID_ID_32), b"did"),
+                    plain(FUND - 501, 0x20),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0102,
+                vec![funding(1)],
+                vec![
+                    typed(500, 0x02, did_type_of(&DID_ID_20), b"did"),
+                    plain(FUND - 501, 0x21),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0103,
+                vec![funding(2)],
+                vec![
+                    typed(500, wide_owner, did_type_of(&wide), b"did"),
+                    plain(FUND - 501, 0x22),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0104,
+                vec![funding(3)],
+                vec![
+                    typed(500, short_owner, did_type_of(&short), b"did"),
+                    typed(500, empty_owner, did_type_of(&empty), b"did"),
+                    plain(FUND - 1_001, 0x23),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![typed(499, 0x06, did_type_of(&DID_ID_32), b"did")],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![
+            tx(
+                0x0301,
+                vec![input(tx_hash(0x0103), 0)],
+                vec![plain(499, wide_owner)],
+                vec![],
+            ),
+            tx(
+                0x0302,
+                vec![input(tx_hash(0x0104), 0), input(tx_hash(0x0104), 1)],
+                vec![plain(999, short_owner)],
+                vec![],
+            ),
+            tx(
+                0x0303,
+                vec![input(tx_hash(0x0102), 0)],
+                vec![plain(499, 0x02)],
+                vec![],
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+/// The rows the bulk sync and the live path write alike, byte for byte: every
+/// domain column family, whole, but
+/// - `reorg_undo_log_by_block`, the block journal (the bulk sync writes none);
+/// - `sync_meta` (each path's own cursors and status);
+/// - the activity address rows of `stats_chain` (the bulk sync writes them
+///   for the buckets open at its tip only, the live path keeps every
+///   bucket's until the coverage floor leaves it).
+fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
+    use ckbadger_store::keys::stats_prefix;
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, key), _)| {
+            *cf != ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK
+                && *cf != ckbadger_store::CF_SYNC_META
+                && !(*cf == ckbadger_store::CF_STATS_CHAIN
+                    && matches!(
+                        key.first().copied(),
+                        Some(
+                            stats_prefix::ACTIVITY_DAILY_ADDR_ROW
+                                | stats_prefix::ACTIVITY_HOURLY_ADDR_ROW
+                        )
+                    ))
+        })
+        .collect()
+}
+
+/// [`did_args_chain`] to `tip`, as the bulk sync builds it and as the live
+/// path writes it a block per batch and in one batch; each path's stop, if it
+/// stops.
+async fn did_args_chain_on_three_ways(
+    chain: &[BlockResponseWithCycles],
+    tip: usize,
+) -> Result<(FixtureStores, Stores, Stores), String> {
+    let mut stops = Vec::new();
+    let bulk = open_fixture_stores();
+    if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_for_test(
+        &bulk.domain,
+        &bulk._append,
+        &chain[..=tip],
+    ) {
+        stops.push(format!("the bulk sync stopped: {error:#}"));
+    }
+    let per_block = open_stores();
+    for (number, block) in chain[..=tip].iter().enumerate() {
+        if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
+            stops.push(format!(
+                "the live path (a block per batch) stopped at block {number}: {error:#}"
+            ));
+            break;
+        }
+    }
+    let one_batch = open_stores();
+    if let Err(error) = write_live_batch(&one_batch.indexer, chain[..=tip].to_vec()).await {
+        stops.push(format!(
+            "the live path (the chain in one batch) stopped: {error:#}"
+        ));
+    }
+    if stops.is_empty() {
+        Ok((bulk, per_block, one_batch))
+    } else {
+        Err(stops.join("\n"))
+    }
+}
+
+/// P2d: a cell under the did:ckb type script whose type args are no id this
+/// index holds (20 to 32 bytes) is no did:ckb item. It is an ordinary cell
+/// on both sync paths, where it is created and where it is spent: neither
+/// path stops, both write the same store, and that store holds no identity
+/// row, no outpoint index row and no statistics row for it, while the two
+/// items beside it (a 32-byte id, a 20-byte id) are indexed as before; the
+/// activity rows class it as a cell under a type script the indexer does not
+/// recognise (a type call, no identity item).
+///
+/// Both paths stopped at such a cell ("did:ckb item id width is not
+/// indexable"); by the reading of the saved contract, anyone can create one
+/// with 33 bytes of type args.
+#[tokio::test]
+async fn a_did_ckb_typed_cell_whose_type_args_are_no_id_is_an_ordinary_cell_on_both_sync_paths() {
+    use ckbadger_store::types::{
+        IdentityStandard, ItemKind, TypeCode, DID_CKB_SENTINEL_COLLECTION, TAG_IDENTITY,
+        TAG_TYPE_CALL,
+    };
+    let chain = did_args_chain();
+    let tip = 3usize;
+    let (bulk, per_block, one_batch) = did_args_chain_on_three_ways(&chain, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+
+    // The same store, whole, and the same cell payloads.
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &rows_both_paths_write(&live.domain),
+            &rows_both_paths_write(&bulk.domain),
+            &format!("live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        assert_eq!(
+            cell_payloads(&live._append),
+            cell_payloads(&bulk._append),
+            "CF_CELLS, live ({shape}) vs the bulk sync"
+        );
+    }
+
+    let did_code = TypeCode {
+        code_hash: hex::decode(DID_CKB_CODE_HASH.trim_start_matches("0x"))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        hash_type: 1,
+    };
+    let hash_of =
+        |script: &Script| ckbadger_indexer::parser::ScriptParser::compute_script_hash(script);
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block per batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        let dump = dump_domain(store);
+        let keys_of = |cf: &'static str| -> Vec<Vec<u8>> {
+            dump.keys()
+                .filter(|(name, _)| *name == cf)
+                .map(|(_, key)| key.clone())
+                .collect()
+        };
+
+        // The identity rows: the two items, no other.
+        let mut expected_ids = vec![DID_ID_32.to_vec(), DID_ID_20.to_vec()];
+        expected_ids.sort();
+        assert_eq!(
+            keys_of(ckbadger_store::CF_IDENTITY_DATA),
+            expected_ids,
+            "{path}: identity_data holds the two items and nothing else"
+        );
+        assert_eq!(
+            keys_of(ckbadger_store::store::CF_IDENTITY_BY_COLLECTION).len(),
+            2,
+            "{path}: identity_by_collection holds the two items"
+        );
+        let agg = store
+            .get_identity_collection_aggregate(&DID_CKB_SENTINEL_COLLECTION)
+            .unwrap()
+            .expect("the did:ckb collection");
+        assert_eq!(
+            (agg.total_count, agg.live_count, agg.holders_count),
+            (2, 1, 1),
+            "{path}: the did:ckb collection counts the two items (one burnt)"
+        );
+
+        for (owner, creating_tx, index, args) in did_cells_without_an_id() {
+            let what = format!("{path}: the cell with {} bytes of type args", args.len());
+            let outpoint = keys::encode_outpoint(&tx_hash(creating_tx), index as i16);
+            // No outpoint index row, forward or reverse.
+            for cf in [
+                ckbadger_store::CF_OBJECT_OUTPOINTS,
+                ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+            ] {
+                assert!(
+                    !keys_of(cf).iter().any(|key| key.ends_with(&outpoint)),
+                    "{what}: no {cf} row"
+                );
+            }
+            // No statistics row: no owner of the collection, no type index.
+            assert_eq!(
+                store
+                    .get_identity_owner_count(&DID_CKB_SENTINEL_COLLECTION, &hash_of(&lock(owner)))
+                    .unwrap(),
+                0,
+                "{what}: its lock owns nothing of the did:ckb collection"
+            );
+            assert_eq!(
+                dump.get(&(
+                    ckbadger_store::CF_STATS_MNFT,
+                    keys::encode_object_type_index_key(&hash_of(&did_type_of(&args))).to_vec()
+                )),
+                None,
+                "{what}: no type index row"
+            );
+
+            // The activity rows of its creation and of its spend: the did:ckb
+            // code is a type call with the cell's args, not a recognised
+            // type, and no party holds an identity item.
+            let spending_tx = if creating_tx == 0x0103 {
+                0x0301
+            } else {
+                0x0302
+            };
+            for (event, tx) in [("creation", creating_tx), ("spend", spending_tx)] {
+                let hash = tx_hash(tx);
+                let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+                let actions = store
+                    .get_tx_actions(block, tx_index, &hash)
+                    .unwrap()
+                    .expect("the activity row");
+                assert!(
+                    !actions.recognized_type_codes.contains(&did_code),
+                    "{what}, its {event}: did:ckb is no recognised type of the transaction: \
+                     {actions:?}"
+                );
+                assert!(
+                    actions
+                        .type_calls
+                        .iter()
+                        .any(|call| call.type_code_hash == did_code.code_hash
+                            && call.type_hash_type == 1
+                            && call.type_args == args),
+                    "{what}, its {event}: the type script is a type call: {actions:?}"
+                );
+                for party in &actions.participants {
+                    assert!(
+                        party.item_deltas.is_empty() && party.tags & TAG_IDENTITY == 0,
+                        "{what}, its {event}: no party holds an item: {actions:?}"
+                    );
+                }
+                assert!(
+                    actions
+                        .participants
+                        .iter()
+                        .any(|party| party.tags & TAG_TYPE_CALL != 0),
+                    "{what}, its {event}: a party called a type script: {actions:?}"
+                );
+            }
+        }
+        // The valid items, as before: their outpoint rows, type index rows,
+        // and an identity item on their creation's activity row.
+        for (creating_tx, id) in [
+            (0x0101u16, DID_ID_32.to_vec()),
+            (0x0102, DID_ID_20.to_vec()),
+        ] {
+            let what = format!("{path}: the item of a {}-byte id", id.len());
+            let outpoint = keys::encode_outpoint(&tx_hash(creating_tx), 0);
+            assert!(
+                keys_of(ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID)
+                    .iter()
+                    .any(|key| key.ends_with(&outpoint)),
+                "{what}: its outpoint is indexed by its id"
+            );
+            assert!(
+                dump.contains_key(&(
+                    ckbadger_store::CF_STATS_MNFT,
+                    keys::encode_object_type_index_key(&hash_of(&did_type_of(&id))).to_vec()
+                )),
+                "{what}: its type index row"
+            );
+            let hash = tx_hash(creating_tx);
+            let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+            let actions = store
+                .get_tx_actions(block, tx_index, &hash)
+                .unwrap()
+                .expect("the activity row");
+            assert!(
+                actions.recognized_type_codes.contains(&did_code)
+                    && actions.participants.iter().any(|party| party
+                        .item_deltas
+                        .iter()
+                        .any(|delta| delta.item_id == id
+                            && delta.kind == ItemKind::Identity(IdentityStandard::DidCkb))),
+                "{what}: its creation holds the did:ckb item: {actions:?}"
+            );
+        }
+    }
+
+    // The did:ckb collection's capacity of the day, while the three cells
+    // are live (the store's tip at block 1): the two items' 1,000 CKB, on
+    // both paths. The three cells' 1,500 CKB are not the collection's.
+    let (bulk, per_block, _) = did_args_chain_on_three_ways(&chain, 1)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        let prefix = keys::encode_object_daily_prefix(&DID_CKB_SENTINEL_COLLECTION);
+        let days: Vec<i128> = dump_domain(store)
+            .iter()
+            .filter(|((cf, key), _)| {
+                *cf == ckbadger_store::CF_STATS_MNFT && key.starts_with(&prefix)
+            })
+            .map(|(_, value)| i128::from_le_bytes(value[..16].try_into().unwrap()))
+            .collect();
+        assert_eq!(
+            days,
+            vec![1_000 * 100_000_000],
+            "{path}: the did:ckb collection's capacity at block 1 is the two items'"
+        );
+    }
+}
+
+/// P2d, the rollback: the block that creates the cells whose type args are
+/// no id, and the block that spends them, roll back byte for byte: rolled
+/// back, the domain store equals one that synced only to the fork; replayed,
+/// it is the store before the rollback. A block per batch, and the forks
+/// inside one batch of the whole chain.
+#[tokio::test]
+async fn the_blocks_that_create_and_spend_a_did_ckb_typed_cell_without_an_id_roll_back_byte_equal()
+{
+    let chain = did_args_chain();
+    // 3 -> 2: the spends alone; 3 -> 0: the spends and the creations;
+    // 1 -> 0: the creations alone.
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), 3, &[2, 0]).await;
+    assert_rollback_property(&chain, &single_block_plan(chain.len()), 1, 0).await;
+    assert_rollback_properties(&chain, &chunked_plan(chain.len(), chain.len()), 3, &[2, 0]).await;
+}
+
+// ---------------------------------------------------------------------------
+// P2d beside an item (lane "rvom harvest, re-sync set", round A, part 3): a
+// cell whose type args are no id in the transaction of a did:ckb item, and
+// one whose first 32 bytes are a live item's id
+// ---------------------------------------------------------------------------
+
+/// What stands beside the did:ckb item in [`did_beside_chain`] and
+/// [`did_prefix_chain`]: a cell under the did:ckb type script whose type
+/// args are no id, or the same cell (capacity, lock, data) with no type
+/// script, which makes the chain of the item alone.
+#[derive(Clone, Copy, Debug)]
+enum Beside {
+    CellWithoutAnId,
+    PlainCell,
+}
+
+fn beside(kind: Beside, capacity_ckb: u64, owner: u8, type_args: &[u8]) -> (CellOutput, String) {
+    match kind {
+        Beside::CellWithoutAnId => typed(capacity_ckb, owner, did_type_of(type_args), b"did"),
+        Beside::PlainCell => (output(capacity_ckb, lock(owner), None), data(b"did")),
+    }
+}
+
+/// The column families a did:ckb item's rows live in, whole: its identity
+/// row, the did:ckb collection's index, aggregate, owner counts, activity
+/// feed and activity days, the item's outpoint rows, and `stats_mnft` (the
+/// type index, the collection's daily rows). A cell beside the item that is
+/// no item writes no row in them, as a cell with no type script writes none.
+const DID_ITEM_CFS: &[&str] = &[
+    ckbadger_store::CF_IDENTITY_DATA,
+    ckbadger_store::store::CF_IDENTITY_BY_COLLECTION,
+    ckbadger_store::store::CF_STATS_IDENTITY,
+    ckbadger_store::CF_IDENTITY_AGG,
+    ckbadger_store::CF_IDENTITY_COLLECTION_ACTIVITIES,
+    ckbadger_store::CF_COLLECTION_ACTIVITY_DAILY,
+    ckbadger_store::CF_OBJECT_OUTPOINTS,
+    ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+    ckbadger_store::CF_STATS_MNFT,
+];
+
+fn did_item_rows(store: &CkbadgerStore) -> Dump {
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, _), _)| DID_ITEM_CFS.contains(cf))
+        .collect()
+}
+
+/// What a transaction's activity row says of items, and its `tx_index`
+/// semantic tags: each party (by its id) with its item deltas, the
+/// recognised type codes that ran, and the tags. The type calls are left
+/// out: a cell under the did:ckb type script that is no item is a type call,
+/// the plain cell beside the item alone is none.
+fn did_item_view_of_tx(store: &CkbadgerStore, tag: u16) -> String {
+    let hash = tx_hash(tag);
+    let (block, tx_index) = store
+        .get_tx_location(&hash)
+        .unwrap()
+        .unwrap_or_else(|| panic!("tx 0x{tag:04x} is not indexed"));
+    let actions = store
+        .get_tx_actions(block, tx_index, &hash)
+        .unwrap()
+        .unwrap_or_else(|| panic!("tx 0x{tag:04x} has no activity row"));
+    let mut parties: Vec<String> = actions
+        .participants
+        .iter()
+        .map(|party| format!("{:?} items {:?}", party.id, party.item_deltas))
+        .collect();
+    parties.sort();
+    let semantic_tags = store
+        .get_tx_index(block, tx_index)
+        .unwrap()
+        .expect("the tx_index row")
+        .semantic_tags;
+    format!(
+        "parties {parties:?}; recognised types {:?}; semantic tags {semantic_tags:#06x}",
+        actions.recognized_type_codes
+    )
+}
+
+/// The cell beside the item in [`did_beside_chain`]: 33 bytes of type args.
+const DID_BESIDE_ARGS: [u8; 33] = [0x28; 33];
+
+/// Shape 5's chain, the item and the cell beside it held by ONE lock:
+/// 1: one transaction creates a did:ckb item (a 32-byte id, owner 0x01) and,
+///    beside it, `beside` (owner 0x01 too);
+/// 2: one transaction spends both: the item to owner 0x02, the capacity of
+///    the cell beside it to a plain cell of owner 0x01.
+fn did_beside_chain(kind: Beside) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(500, 0x01, did_type_of(&DID_ID_32), b"did"),
+                beside(kind, 500, 0x01, &DID_BESIDE_ARGS),
+                plain(FUND - 1_001, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0), input(tx_hash(0x0101), 1)],
+            vec![
+                typed(499, 0x02, did_type_of(&DID_ID_32), b"did"),
+                plain(500, 0x01),
+            ],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// The cell of [`did_prefix_chain`] whose type args are no id: 33 bytes, the
+/// first 32 of them the live item's id.
+fn did_prefix_args() -> Vec<u8> {
+    let mut args = DID_ID_32.to_vec();
+    args.push(0x29);
+    args
+}
+
+/// Shape 6's chain:
+/// 1: a did:ckb item of a 32-byte id (owner 0x01);
+/// 2: `beside` (owner 0x03), whose type args are the item's id and one byte
+///    more, created by another transaction while the item is live;
+/// 3: that cell spent to a plain cell;
+/// 4: the item moved to owner 0x04 (its own spend finds its rows whole).
+fn did_prefix_chain(kind: Beside) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(500, 0x01, did_type_of(&DID_ID_32), b"did"),
+                plain(FUND - 501, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![
+                beside(kind, 500, 0x03, &did_prefix_args()),
+                plain(FUND - 501, 0x21),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![plain(499, 0x03)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![typed(499, 0x04, did_type_of(&DID_ID_32), b"did")],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// The two chains of one shape to `tip` on the three ways (the bulk sync, the
+/// live path a block per batch and in one batch): the chain whose cell
+/// beside the item has no id must be written alike by the three ways
+/// (every row both paths write, and `CF_CELLS`), and on each way its item
+/// rows ([`DID_ITEM_CFS`]) and the item's view of `txs`
+/// ([`did_item_view_of_tx`]) must be those of the chain of the item alone.
+/// Returns the three stores of the chain whose cell has no id.
+async fn assert_did_item_rows_as_alone(
+    chain_of: fn(Beside) -> Vec<BlockResponseWithCycles>,
+    tip: usize,
+    txs: &[u16],
+) -> [(&'static str, Arc<CkbadgerStore>); 3] {
+    let (bulk, per_block, one_batch) =
+        did_args_chain_on_three_ways(&chain_of(Beside::CellWithoutAnId), tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+    let (alone_bulk, alone_per_block, alone_one_batch) =
+        did_args_chain_on_three_ways(&chain_of(Beside::PlainCell), tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}, the item alone: {stops}"));
+
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &rows_both_paths_write(&live.domain),
+            &rows_both_paths_write(&bulk.domain),
+            &format!("tip {tip}: live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        assert_eq!(
+            cell_payloads(&live._append),
+            cell_payloads(&bulk._append),
+            "tip {tip}: CF_CELLS, live ({shape}) vs the bulk sync"
+        );
+    }
+
+    let ways = [
+        ("bulk", bulk.domain.clone(), alone_bulk.domain.clone()),
+        (
+            "live, a block per batch",
+            per_block.domain.clone(),
+            alone_per_block.domain.clone(),
+        ),
+        (
+            "live, one batch",
+            one_batch.domain.clone(),
+            alone_one_batch.domain.clone(),
+        ),
+    ];
+    for (path, store, alone) in &ways {
+        compare_dumps(
+            &did_item_rows(store),
+            &did_item_rows(alone),
+            &format!(
+                "tip {tip}, {path}: the item's rows beside a cell without an id vs the item alone"
+            ),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        for &tag in txs {
+            assert_eq!(
+                did_item_view_of_tx(store, tag),
+                did_item_view_of_tx(alone, tag),
+                "tip {tip}, {path}: what tx 0x{tag:04x}'s rows say of items, beside a cell \
+                 without an id vs the item alone"
+            );
+        }
+    }
+    ways.map(|(path, store, _)| (path, store))
+}
+
+/// P2d, shape 5: ONE transaction creates a did:ckb item and, beside it, a
+/// cell under the did:ckb type script whose type args are 33 bytes (no id),
+/// both under one lock; a later transaction spends both. On both sync paths
+/// the item's rows are those of the item alone (the same chain with a plain
+/// cell beside it), at the creation and at the spend, and nothing is written
+/// for the other cell: no identity row, no outpoint row, no type-index row,
+/// and its lock owns one item of the collection, not two.
+#[tokio::test]
+async fn a_did_ckb_item_beside_a_cell_without_an_id_in_one_transaction_has_the_rows_of_the_item_alone(
+) {
+    use ckbadger_store::types::DID_CKB_SENTINEL_COLLECTION;
+    let hash_of =
+        |script: &Script| ckbadger_indexer::parser::ScriptParser::compute_script_hash(script);
+    for (tip, txs, owner_of_item) in [
+        (1usize, &[0x0101u16][..], 0x01u8),
+        (2, &[0x0101, 0x0201], 0x02),
+    ] {
+        for (path, store) in assert_did_item_rows_as_alone(did_beside_chain, tip, txs).await {
+            let what = format!("tip {tip}, {path}");
+            let dump = dump_domain(&store);
+            let keys_of = |cf: &'static str| -> Vec<Vec<u8>> {
+                dump.keys()
+                    .filter(|(name, _)| *name == cf)
+                    .map(|(_, key)| key.clone())
+                    .collect()
+            };
+            assert_eq!(
+                keys_of(ckbadger_store::CF_IDENTITY_DATA),
+                vec![DID_ID_32.to_vec()],
+                "{what}: identity_data holds the item and nothing else"
+            );
+            let outpoint = keys::encode_outpoint(&tx_hash(0x0101), 1);
+            for cf in [
+                ckbadger_store::CF_OBJECT_OUTPOINTS,
+                ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+            ] {
+                assert!(
+                    !keys_of(cf).iter().any(|key| key.ends_with(&outpoint)),
+                    "{what}: no {cf} row for the cell without an id"
+                );
+            }
+            assert_eq!(
+                dump.get(&(
+                    ckbadger_store::CF_STATS_MNFT,
+                    keys::encode_object_type_index_key(&hash_of(&did_type_of(&DID_BESIDE_ARGS)))
+                        .to_vec()
+                )),
+                None,
+                "{what}: no type index row for the cell without an id"
+            );
+            let owners: Vec<(u8, i64)> = [0x01u8, 0x02]
+                .into_iter()
+                .map(|owner| {
+                    (
+                        owner,
+                        store
+                            .get_identity_owner_count(
+                                &DID_CKB_SENTINEL_COLLECTION,
+                                &hash_of(&lock(owner)),
+                            )
+                            .unwrap(),
+                    )
+                })
+                .collect();
+            let expected: Vec<(u8, i64)> = [0x01u8, 0x02]
+                .into_iter()
+                .map(|owner| (owner, i64::from(owner == owner_of_item)))
+                .collect();
+            assert_eq!(
+                owners, expected,
+                "{what}: the item's owner holds one item of the did:ckb collection"
+            );
+        }
+    }
+}
+
+/// P2d, shape 6: a cell under the did:ckb type script whose type args are
+/// 33 bytes, the first 32 of them a LIVE item's id. Its creation (block 2)
+/// and its spend (block 3) leave the item's rows and counts untouched: the
+/// item's identity row is the bytes block 1 wrote, its outpoint is still
+/// indexed, its owner holds one item and the cell's owner none, and every
+/// item row is that of the item alone (the same chain with a plain cell),
+/// on both sync paths. Block 4 moves the item: its own spend finds its rows
+/// whole, and the rows are again those of the item alone.
+#[tokio::test]
+async fn a_cell_whose_type_args_begin_with_a_live_items_id_leaves_the_item_untouched() {
+    use ckbadger_store::types::DID_CKB_SENTINEL_COLLECTION;
+    let hash_of =
+        |script: &Script| ckbadger_indexer::parser::ScriptParser::compute_script_hash(script);
+    let identity_row = |store: &CkbadgerStore| {
+        dump_domain(store)
+            .remove(&(ckbadger_store::CF_IDENTITY_DATA, DID_ID_32.to_vec()))
+            .expect("the item's identity row")
+    };
+    let (_, at_creation, _) = did_args_chain_on_three_ways(&did_prefix_chain(Beside::PlainCell), 1)
+        .await
+        .unwrap_or_else(|stops| panic!("tip 1: {stops}"));
+    let created_row = identity_row(&at_creation.domain);
+
+    for (tip, txs) in [
+        (2usize, &[0x0101u16, 0x0201][..]),
+        (3, &[0x0101, 0x0201, 0x0301]),
+        (4, &[0x0101, 0x0201, 0x0301, 0x0401]),
+    ] {
+        for (path, store) in assert_did_item_rows_as_alone(did_prefix_chain, tip, txs).await {
+            let what = format!("tip {tip}, {path}");
+            let dump = dump_domain(&store);
+            assert!(
+                !dump
+                    .keys()
+                    .any(|(cf, key)| *cf == ckbadger_store::CF_IDENTITY_DATA
+                        && key.as_slice() == did_prefix_args().as_slice()),
+                "{what}: no identity row for the cell without an id"
+            );
+            let item_owner = if tip < 4 { 0x01 } else { 0x04 };
+            let item_outpoint = if tip < 4 {
+                keys::encode_outpoint(&tx_hash(0x0101), 0)
+            } else {
+                keys::encode_outpoint(&tx_hash(0x0401), 0)
+            };
+            assert!(
+                dump.keys()
+                    .any(|(cf, key)| *cf == ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID
+                        && key.ends_with(&item_outpoint)),
+                "{what}: the item's outpoint is indexed by its id"
+            );
+            if tip < 4 {
+                assert_eq!(
+                    identity_row(&store),
+                    created_row,
+                    "{what}: the item's identity row is the one its creation wrote"
+                );
+            }
+            for (owner, expected) in [(item_owner, 1i64), (0x03, 0)] {
+                assert_eq!(
+                    store
+                        .get_identity_owner_count(
+                            &DID_CKB_SENTINEL_COLLECTION,
+                            &hash_of(&lock(owner))
+                        )
+                        .unwrap(),
+                    expected,
+                    "{what}: owner 0x{owner:02x} holds {expected} item(s) of the collection"
+                );
+            }
+            let agg = store
+                .get_identity_collection_aggregate(&DID_CKB_SENTINEL_COLLECTION)
+                .unwrap()
+                .expect("the did:ckb collection");
+            assert_eq!(
+                (agg.total_count, agg.live_count, agg.holders_count),
+                (1, 1, 1),
+                "{what}: the did:ckb collection counts the one item"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The journal oracle (store refactor lane B, B-2 … B-4)
 // ---------------------------------------------------------------------------
 
@@ -2896,6 +4596,320 @@ async fn a_taken_over_store_consumes_each_kind_of_bulk_written_compatible_cell_a
     );
     assert_eq!(payload_amount(&bulk._append, tx_hash(0x6102), 1), Some(500));
     assert_eq!(payload_amount(&bulk._append, tx_hash(0x6101), 1), None);
+}
+
+// ---------------------------------------------------------------------------
+// A token's on-chain metadata through a hand-over and through rollbacks
+// (lane "token metadata one rule", round 2, T4.2 and T4.3)
+// ---------------------------------------------------------------------------
+
+/// The Unique Cell by its registered pair (the mainnet binary by `data1`),
+/// under 20 bytes of `args_byte`.
+fn unique_cell_type(args_byte: u8) -> Script {
+    Script {
+        code_hash: "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628".to_string(),
+        hash_type: "data1".to_string(),
+        args: format!("0x{}", hex::encode([args_byte; 20])),
+    }
+}
+
+/// A Unique Cell's data: decimals, name, symbol (no total supply).
+fn unique_cell_info(decimals: u8, name: &str, symbol: &str) -> Vec<u8> {
+    let mut data = vec![decimals, u8::try_from(name.len()).unwrap()];
+    data.extend_from_slice(name.as_bytes());
+    data.push(u8::try_from(symbol.len()).unwrap());
+    data.extend_from_slice(symbol.as_bytes());
+    data
+}
+
+/// Molecule table (and dynvec, the same layout).
+fn molecule_table_of(items: &[Vec<u8>]) -> Vec<u8> {
+    let header = 4 + 4 * items.len();
+    let total = header + items.iter().map(Vec::len).sum::<usize>();
+    let mut out = u32::try_from(total).unwrap().to_le_bytes().to_vec();
+    let mut offset = header;
+    for item in items {
+        out.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+        offset += item.len();
+    }
+    for item in items {
+        out.extend_from_slice(item);
+    }
+    out
+}
+
+/// An xUDT (by `type`) whose args carry its extension scripts (flags 0x1):
+/// the one extension names the Unique Cell of [`unique_cell_type`]`(0x9a)`.
+fn extension_xudt_type() -> Script {
+    let mut args_bytes = 20u32.to_le_bytes().to_vec();
+    args_bytes.extend_from_slice(&[0x9a; 20]);
+    let extension = molecule_table_of(&[vec![0xcc; 32], vec![1], args_bytes]);
+    let mut args = vec![0xa7u8; 32];
+    args.extend_from_slice(&1u32.to_le_bytes());
+    args.extend_from_slice(&molecule_table_of(&[extension]));
+    Script {
+        code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// What the `tokens` row of the extension token says of its metadata: its
+/// first block, name, symbol, decimals and its binding; `None` without a row.
+type MetadataOfRow = (
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i32>,
+    Option<ckbadger_store::types::OnchainInfoBinding>,
+);
+fn extension_token_metadata(store: &CkbadgerStore) -> Option<MetadataOfRow> {
+    let type_hash =
+        ckbadger_indexer::parser::ScriptParser::compute_script_hash(&extension_xudt_type());
+    store.get_token(&type_hash).unwrap().map(|row| {
+        (
+            row.first_seen_block,
+            row.name,
+            row.symbol,
+            row.decimals,
+            row.chain_metadata.map(|chain| chain.binding),
+        )
+    })
+}
+
+/// The transactions of the chains below. Each spends a funding cell of its
+/// own.
+/// - `early_binding`: a binding of the extension token before the chain
+///   holds an amount of it: the Unique Cell its extension names ("Early
+///   Name", "ERL") and a cell of the token too short for an amount.
+/// - `first_amount`: the token's first cell that carries an amount.
+/// - `first_amount_beside_an_unnamed_cell`: the same beside a Unique Cell no
+///   extension names ("Cooc Name", "COOC"): a co-occurrence.
+/// - `binding_alone`: a binding and nothing else of the token: the Unique
+///   Cell its extension names ("Late Name", "LTE") and a cell of the token
+///   too short for an amount.
+fn metadata_tx(which: &str, tag: u16, funding_index: u32) -> TransactionView {
+    let token = extension_xudt_type;
+    let short = [1u8, 2, 3, 4, 5, 6, 7, 8];
+    let outputs = match which {
+        "early_binding" => vec![
+            typed(
+                300,
+                0x41,
+                unique_cell_type(0x9a),
+                &unique_cell_info(8, "Early Name", "ERL"),
+            ),
+            typed(400, 0x41, token(), &short),
+            plain(FUND - 701, 0x20),
+        ],
+        "first_amount" => vec![
+            typed(400, 0x42, token(), &amount(1_000)),
+            plain(FUND - 401, 0x20),
+        ],
+        "first_amount_beside_an_unnamed_cell" => vec![
+            typed(
+                300,
+                0x42,
+                unique_cell_type(0x9b),
+                &unique_cell_info(6, "Cooc Name", "COOC"),
+            ),
+            typed(400, 0x42, token(), &amount(1_000)),
+            plain(FUND - 701, 0x20),
+        ],
+        "binding_alone" => vec![
+            typed(
+                300,
+                0x43,
+                unique_cell_type(0x9a),
+                &unique_cell_info(8, "Late Name", "LTE"),
+            ),
+            typed(400, 0x43, token(), &short),
+            plain(FUND - 701, 0x20),
+        ],
+        other => panic!("no transaction {other}"),
+    };
+    tx(tag, vec![funding(funding_index)], outputs, vec![])
+}
+
+/// A chain of one transaction a block, from block 1, each of
+/// [`metadata_tx`].
+fn metadata_chain(transactions: &[&str]) -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    for (place, which) in transactions.iter().enumerate() {
+        let number = place as u64 + 1;
+        chain.push(
+            T_EVENING + number * 10 * MINUTE,
+            vec![metadata_tx(which, 0x7000 + number as u16, place as u32)],
+        );
+    }
+    chain.blocks
+}
+
+/// Round 2, T4.2: the hand-over. The bulk sync ends at block 1; the live
+/// path takes the store over and writes block 2, where it meets a
+/// co-occurrence. The token's row is then the row a bulk sync of the whole
+/// chain writes (and the rows of the hand-over column families and the cell
+/// payloads those of an all-live sync), in two shapes:
+/// - the bulk sync ends holding only a binding from BEFORE the token's first
+///   block (an extension binding in block 1, the token's first amount in
+///   block 2): nothing of it is in the store, and nothing has to be, since
+///   it does not count;
+/// - the bulk sync ends with the token's row and no binding (the first
+///   amount in block 1; block 2 mints more of it beside an unnamed Unique
+///   Cell).
+#[tokio::test]
+async fn a_co_occurrence_met_after_the_hand_over_gives_the_row_of_a_bulk_sync_of_the_whole_chain() {
+    use ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence;
+    let cooc = |first_block: i64| {
+        Some((
+            first_block,
+            Some("Cooc Name".to_string()),
+            Some("COOC".to_string()),
+            Some(6),
+            Some(IssuanceCooccurrence),
+        ))
+    };
+    for (shape, transactions, after_the_bulk_sync, at_the_tip) in [
+        (
+            "the bulk sync held only a binding from before the first block",
+            ["early_binding", "first_amount_beside_an_unnamed_cell"],
+            None,
+            cooc(2),
+        ),
+        (
+            "the bulk sync wrote the row without a binding",
+            ["first_amount", "first_amount_beside_an_unnamed_cell"],
+            Some((1, None, None, None, None)),
+            cooc(1),
+        ),
+    ] {
+        let chain = metadata_chain(&transactions);
+        let (taken_over, all_live) =
+            bulk_then_live_against_all_live_of(&chain, 1, 2, &extension_xudt_type(), |store| {
+                assert_eq!(
+                    extension_token_metadata(store),
+                    after_the_bulk_sync,
+                    "{shape}: the row the bulk sync left"
+                );
+            })
+            .await;
+        let FixtureStores {
+            domain: whole,
+            _append: append,
+            _dirs,
+        } = open_fixture_stores();
+        ckbadger_indexer::sync::bulk_build_into_stores_for_test(&whole, &append, &chain[..=2])
+            .unwrap_or_else(|e| panic!("{shape}: bulk build of the whole chain: {e:#}"));
+        let token_rows = |store: &CkbadgerStore| -> Dump {
+            dump_domain(store)
+                .into_iter()
+                .filter(|((cf, _), _)| *cf == ckbadger_store::CF_TOKENS)
+                .collect()
+        };
+        for (path, store) in [
+            ("bulk to block 1, then live", &taken_over.domain),
+            ("live from genesis", &all_live.domain),
+        ] {
+            compare_dumps(
+                &token_rows(store),
+                &token_rows(&whole),
+                &format!("{shape}: `tokens`, {path} vs a bulk sync of the whole chain"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        assert_eq!(extension_token_metadata(&whole), at_the_tip, "{shape}");
+    }
+}
+
+/// Round 2, T4.3: rollbacks around a binding. Each chain is synced to its
+/// tip (a block a batch, and the chain in one batch), rolled back one block
+/// and replayed: rolled back, the domain store is byte-equal to one that
+/// never had the block; replayed, it is the store before the rollback. The
+/// row is stated at the three points.
+/// - a block that holds a binding and nothing else of the token (block 2:
+///   the Unique Cell the token's extension names and a cell of it too short
+///   for an amount; the token's row is from block 1): the row loses the
+///   name and has it again;
+/// - a token's first block that follows an earlier binding (block 1 binds,
+///   block 2 holds the first amount): the row, which has no metadata since
+///   the binding is before its first block, goes with its block and comes
+///   back the same: the rollback needs no memory of the earlier binding;
+/// - the same, the first block holding a co-occurrence too.
+#[tokio::test]
+async fn a_rollback_around_a_binding_leaves_the_store_of_a_chain_that_never_had_the_block() {
+    use ckbadger_store::types::OnchainInfoBinding::{IssuanceCooccurrence, XudtExtension};
+    let named = |first_block: i64, name: &str, symbol: &str, decimals, binding| {
+        Some((
+            first_block,
+            Some(name.to_string()),
+            Some(symbol.to_string()),
+            Some(decimals),
+            Some(binding),
+        ))
+    };
+    for (shape, transactions, at_the_fork, at_the_tip) in [
+        (
+            "the block of a binding and nothing else of the token",
+            ["first_amount", "binding_alone"],
+            Some((1, None, None, None, None)),
+            named(1, "Late Name", "LTE", 8, XudtExtension),
+        ),
+        (
+            "the token's first block, after an earlier binding",
+            ["early_binding", "first_amount"],
+            None,
+            Some((2, None, None, None, None)),
+        ),
+        (
+            "the token's first block with a co-occurrence, after an earlier binding",
+            ["early_binding", "first_amount_beside_an_unnamed_cell"],
+            None,
+            named(2, "Cooc Name", "COOC", 6, IssuanceCooccurrence),
+        ),
+    ] {
+        let chain = metadata_chain(&transactions);
+        for (cut, plan) in [
+            ("a block a batch", single_block_plan(chain.len())),
+            ("one batch", chunked_plan(chain.len(), chain.len())),
+        ] {
+            let what = format!("{shape} ({cut})");
+            let rolled = open_stores();
+            sync_prefix(&rolled, &chain, &plan, 0, 2).await;
+            let at_tip = dump_domain(&rolled.domain);
+            assert_eq!(
+                extension_token_metadata(&rolled.domain),
+                at_the_tip,
+                "{what}: the row at the tip"
+            );
+            reorg_to(&rolled.indexer, 1)
+                .await
+                .unwrap_or_else(|e| panic!("{what}: rollback 2 -> 1: {e:#}"));
+            assert_eq!(
+                extension_token_metadata(&rolled.domain),
+                at_the_fork,
+                "{what}: the row after the rollback"
+            );
+            let reference = open_stores();
+            sync_prefix(&reference, &chain, &plan, 0, 1).await;
+            compare_dumps(
+                &dump_domain(&rolled.domain),
+                &dump_domain(&reference.domain),
+                &format!("{what}: rollback 2 -> 1"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+            sync_prefix(&rolled, &chain, &plan, 2, 2).await;
+            compare_dumps(
+                &dump_domain(&rolled.domain),
+                &at_tip,
+                &format!("{what}: replay of block 2"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

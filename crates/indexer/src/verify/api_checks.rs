@@ -6300,7 +6300,8 @@ impl Check for ParticipantSentMatchesInputLocks {
 /// cell, each output's as the node's own transaction states it, read by the API's direct CKB
 /// RocksDB reader (which must be open: the route's 500 otherwise, this check's error naming it),
 /// the recognition being the activity builder's own, by the pair (`is_recognized_type`, the one
-/// registry a protocol's pair is read by). A code that ran but
+/// registry a protocol's pair is read by) and, for a cell under the did:ckb type script, by its
+/// type args too (a did:ckb item only: an id of 20 to 32 bytes). A code that ran but
 /// is not stated, or a stated code no cell carries, is a finding naming the transaction and the
 /// code. A store synced before the list reads as rows in which no recognised type ran and fails
 /// on every activity whose cells carry one.
@@ -6370,7 +6371,13 @@ fn recognized_types_findings(
                             script.hash_type
                         )
                     })?;
-                if crate::db::writer::activities::is_recognized_type(&code, i16::from(hash_type)) {
+                let args = parse_hex_bytes(&script.args)
+                    .map_err(|e| anyhow::anyhow!("{entity}: {side} {index} type args: {e}"))?;
+                if crate::db::writer::activities::is_recognized_type(
+                    &code,
+                    i16::from(hash_type),
+                    &args,
+                ) {
                     carried.insert((
                         normalize_hex_key(&script.code_hash),
                         script.hash_type.clone(),
@@ -15248,6 +15255,105 @@ mod tests {
         );
         let result = completed.result.expect("a completed run has a result");
         assert_eq!(completed.status, CheckStatus::Pass, "{:?}", result.findings);
+    }
+
+    /// did:ckb, mainnet, by type (`docs/metadata/scripts/did-ckb.toml`).
+    const C7_DID_CKB_CODE: &str =
+        "0x4a06164dc34dccade5afe3e847a97b6db743e79f5477fa3295acf02849c5984a";
+
+    /// A cell under the did:ckb type script with these type args, as the transaction detail
+    /// states it.
+    fn c7_did_ckb_script(type_args: &[u8]) -> serde_json::Value {
+        json!({
+            "codeHash": C7_DID_CKB_CODE,
+            "hashType": "type",
+            "args": format!("0x{}", hex::encode(type_args)),
+        })
+    }
+
+    fn c7_did_ckb_stated() -> serde_json::Value {
+        json!([{ "typeCodeHash": C7_DID_CKB_CODE, "typeHashType": "type", "scriptName": null }])
+    }
+
+    /// Lane "rvom harvest, re-sync set", round A, part 3 (P2d; the reader's T1): the check reads
+    /// a cell under the did:ckb type script by its type args, as the activity builder does
+    /// (`is_recognized_type` with the cell's own args). A cell whose type args are no id (33
+    /// bytes, 19 bytes, none: an id is 20 to 32 bytes) is no did:ckb item and runs no recognised
+    /// type: a row that states none for it passes, and a row that states did:ckb is a finding.
+    /// (The check handed a fixed id, or any 32 bytes, would count did:ckb as run and fail the
+    /// first and pass the second.)
+    #[test]
+    fn recognized_types_check_reads_a_did_ckb_cell_whose_type_args_are_no_id_as_no_recognised_type()
+    {
+        for type_args in [vec![0x18u8; 33], vec![0x19; 19], vec![]] {
+            let width = type_args.len();
+            let cell = c7_did_ckb_script(&type_args);
+            let unstated =
+                run_recognized_types_check(json!([]), cell.clone(), &[cell.clone(), cell.clone()]);
+            let result = unstated.result.expect("a completed run has a result");
+            assert_eq!(
+                unstated.status,
+                CheckStatus::Pass,
+                "{width} bytes of type args, the row states none: {:?}",
+                result.findings
+            );
+
+            let stated = run_recognized_types_check(c7_did_ckb_stated(), cell.clone(), &[cell]);
+            let result = stated.result.expect("a completed run has a result");
+            assert_eq!(
+                stated.status,
+                CheckStatus::Fail,
+                "{width} bytes of type args, the row states did:ckb"
+            );
+            assert_eq!(
+                result.findings[0].details,
+                vec![format!(
+                    "the row states {C7_DID_CKB_CODE} by type, which no input or output of the \
+                     transaction carries as a recognised type"
+                )],
+                "{width} bytes of type args, the row states did:ckb"
+            );
+        }
+    }
+
+    /// ... and a cell whose type args are an id (32 bytes, 20 bytes) is a did:ckb item and runs
+    /// did:ckb: a row that states it passes, and a row that states none is a finding naming
+    /// the code. (The check handed no args, or args of no id, would count did:ckb as not run and
+    /// fail the first and pass the second.)
+    #[test]
+    fn recognized_types_check_reads_a_did_ckb_cell_whose_type_args_are_an_id_as_did_ckb() {
+        for type_args in [vec![0x16u8; 32], vec![0x17; 20]] {
+            let width = type_args.len();
+            let cell = c7_did_ckb_script(&type_args);
+            let stated = run_recognized_types_check(
+                c7_did_ckb_stated(),
+                cell.clone(),
+                std::slice::from_ref(&cell),
+            );
+            let result = stated.result.expect("a completed run has a result");
+            assert_eq!(
+                stated.status,
+                CheckStatus::Pass,
+                "{width} bytes of type args, the row states did:ckb: {:?}",
+                result.findings
+            );
+
+            let unstated = run_recognized_types_check(json!([]), serde_json::Value::Null, &[cell]);
+            let result = unstated.result.expect("a completed run has a result");
+            assert_eq!(
+                unstated.status,
+                CheckStatus::Fail,
+                "{width} bytes of type args, the row states none"
+            );
+            assert_eq!(
+                result.findings[0].details,
+                vec![format!(
+                    "recognised type {C7_DID_CKB_CODE} by type ran on a cell, but the row does \
+                     not state it"
+                )],
+                "{width} bytes of type args, the row states none"
+            );
+        }
     }
 
     // ── participant_sent_matches_input_locks ──────────────────────────────

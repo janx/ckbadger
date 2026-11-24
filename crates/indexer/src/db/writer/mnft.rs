@@ -1,5 +1,5 @@
 use anyhow::{bail, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ckbadger_store::batch::StoreBatch;
 use ckbadger_store::keys;
@@ -26,6 +26,11 @@ enum MnftOutpointKind {
 
 pub(crate) struct MnftBatchState {
     tokens: HashMap<Vec<u8>, Option<ObjectEntry>>,
+    /// The tokens a transaction consumed, by (token id, tx hash): what the
+    /// bulk sync hands `ObjectOwner::insert_mnft_token` as
+    /// `consumed_in_same_tx`, read by the token's re-creation in that
+    /// transaction.
+    tokens_consumed_in_tx: HashSet<(Vec<u8>, Vec<u8>)>,
     collection_aggs: HashMap<Vec<u8>, Option<MnftCollectionAggregate>>,
     collection_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
     stats: SharedEntityStatsOverlay,
@@ -150,6 +155,7 @@ impl BatchWriter {
     pub(crate) fn new_mnft_batch_state(&self, stats: SharedEntityStatsOverlay) -> MnftBatchState {
         MnftBatchState {
             tokens: HashMap::new(),
+            tokens_consumed_in_tx: HashSet::new(),
             collection_aggs: HashMap::new(),
             collection_owner_counts: HashMap::new(),
             stats,
@@ -447,6 +453,9 @@ impl BatchWriter {
     ) -> Result<()> {
         let existing = state.get_token(self.store.as_ref(), &token.token_id)?;
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
+        let consumed_in_same_tx = state
+            .tokens_consumed_in_tx
+            .contains(&(token.token_id.clone(), tx_hash.to_vec()));
         let old_owner = if was_live {
             existing
                 .as_ref()
@@ -560,6 +569,17 @@ impl BatchWriter {
                 state,
             )?;
             state.put_collection_aggregate(&token.class_id, agg, batch);
+            // A token created again by the transaction that consumed it is a
+            // transfer, as the bulk sync counts it
+            // (`ObjectOwner::insert_mnft_token`, `if consumed_in_same_tx`). A
+            // transaction's inputs are consumed before its outputs are
+            // inserted, so a token moved by one transaction lands in this
+            // branch, never in the still-live one below: its transfer was
+            // never counted while only that one counted (lane "rvom
+            // harvest", K1).
+            if consumed_in_same_tx {
+                self.count_mnft_hourly_transfer(token, block_number, timestamp_ms, state)?;
+            }
         } else {
             if old_owner.is_none() {
                 bail!(
@@ -588,19 +608,7 @@ impl BatchWriter {
             state.put_collection_aggregate(&token.class_id, agg, batch);
 
             // Re-insert (transfer) — increment hourly bucket for 24h tracking
-            let hour_bucket = ckbadger_common::stats_bucket::stats_hour_index(timestamp_ms)?;
-            let key = ckbadger_store::keys::encode_object_hourly_key(&token.class_id, hour_bucket);
-            state
-                .stats
-                .mutate_hourly(self.store.as_ref(), block_number, &key, 1, &|| {
-                    format!(
-                        "object_hourly class_id=0x{} hour_bucket={} block={} token_id=0x{}",
-                        hex::encode(&token.class_id),
-                        hour_bucket,
-                        block_number,
-                        hex::encode(&token.token_id)
-                    )
-                })?;
+            self.count_mnft_hourly_transfer(token, block_number, timestamp_ms, state)?;
         }
         self.put_mnft_outpoint_row(
             MnftOutpointKind::Token,
@@ -609,6 +617,30 @@ impl BatchWriter {
             output_index,
             batch,
         )
+    }
+
+    /// One hourly transfer of `token`'s class in the hour of `timestamp_ms`,
+    /// journaled in the block's scope. Domain store (`stats_mnft`).
+    fn count_mnft_hourly_transfer(
+        &self,
+        token: &ParsedMnftToken,
+        block_number: i64,
+        timestamp_ms: i64,
+        state: &mut MnftBatchState,
+    ) -> Result<()> {
+        let hour_bucket = ckbadger_common::stats_bucket::stats_hour_index(timestamp_ms)?;
+        let key = ckbadger_store::keys::encode_object_hourly_key(&token.class_id, hour_bucket);
+        state
+            .stats
+            .mutate_hourly(self.store.as_ref(), block_number, &key, 1, &|| {
+                format!(
+                    "object_hourly class_id=0x{} hour_bucket={} block={} token_id=0x{}",
+                    hex::encode(&token.class_id),
+                    hour_bucket,
+                    block_number,
+                    hex::encode(&token.token_id)
+                )
+            })
     }
 
     pub(crate) fn consume_mnft_token_with_state(
@@ -642,6 +674,9 @@ impl BatchWriter {
             entry.owner_lock_hash = None;
             batch.put_mnft(token_id, &entry);
             state.put_token(token_id, entry);
+            state
+                .tokens_consumed_in_tx
+                .insert((token_id.to_vec(), tx_hash.to_vec()));
 
             // Decrement collection's live_count
             if let Some(ref cid) = collection_id {
@@ -1055,6 +1090,68 @@ mod tests {
         let value = writer.store().get_stats_key(&key).unwrap().unwrap();
         let transfer_count = i64::from_le_bytes(value[..8].try_into().unwrap());
         assert_eq!(transfer_count, 2);
+    }
+
+    /// Lane "rvom harvest", K1, by the bulk sync's expression
+    /// (`ObjectOwner::insert_mnft_token`, `if consumed_in_same_tx`): a token
+    /// whose cell one transaction consumes and creates again counts one
+    /// hourly transfer of its class; a token consumed by one transaction and
+    /// created by another counts none.
+    #[test]
+    fn test_a_token_moved_by_one_transaction_is_one_hourly_transfer() {
+        let class = sample_class();
+        let key = ckbadger_store::keys::encode_object_hourly_key(&class.class_id, 1);
+        for (what, recreated_by_the_consuming_tx, expected) in [
+            ("moved by one transaction", true, 1i64),
+            ("consumed by one transaction, created by another", false, 0),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+            let writer = BatchWriter::new(store.clone(), store.clone());
+            let token = sample_token(0x12, class.class_id.clone(), 0x42);
+            let mut seed = StoreBatch::new(writer.store());
+            in_one_batch(&writer, &mut seed, |batch, state| {
+                writer.insert_mnft_class_with_state(&class, &[0x51; 32], 7, 1, batch, state)?;
+                writer.insert_mnft_token_with_state(&token, &[0x51; 32], 8, 1, 0, batch, state)
+            })
+            .unwrap();
+            seed.commit().unwrap();
+
+            let consuming_tx = [0x52u8; 32];
+            let creating_tx = if recreated_by_the_consuming_tx {
+                consuming_tx
+            } else {
+                [0x53; 32]
+            };
+            let mut batch = StoreBatch::new(writer.store());
+            let stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
+            let mut state = writer.new_mnft_batch_state(stats.clone());
+            writer
+                .consume_mnft_token_with_state(
+                    &token.token_id,
+                    2,
+                    &consuming_tx,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            writer
+                .insert_mnft_token_with_state(
+                    &sample_token(0x12, class.class_id.clone(), 0x55),
+                    &creating_tx,
+                    0,
+                    2,
+                    3_600_000,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            assert_eq!(
+                stats.current_hourly(writer.store(), &key).unwrap(),
+                expected,
+                "{what}"
+            );
+        }
     }
 
     #[test]

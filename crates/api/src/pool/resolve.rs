@@ -354,6 +354,7 @@ impl ResolvedPoolTx {
             tags |= ckbadger_indexer::sync::classify_type_script_semantic_tag(
                 cell.type_code_hash.as_deref(),
                 cell.type_hash_type,
+                cell.type_args.as_deref(),
             )
             .to_bit();
         }

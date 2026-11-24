@@ -2255,7 +2255,20 @@ impl Indexer {
             // every transaction. (It was read inside the UDT stage only, so a
             // claim in a batch with no UDT movement was dropped.)
             let max_supply_observations = collect_token_max_supply_observations(&all_tx_data);
-            if !udt_tx_contexts.is_empty() || !max_supply_observations.is_empty() {
+            // A binding of a token's on-chain metadata is a chain fact of the
+            // block that makes it too, and it needs neither a token cell
+            // that carries an amount nor a claim: a Unique Cell beside a
+            // cell of the token too short for an amount binds. Every binding
+            // needs an output under the Unique Cell's pair, so that is the
+            // third opener of this stage (`creates_a_unique_cell`: it cannot
+            // miss a binding). (The stage was entered for the first two
+            // only, so a binding in a batch with neither was not looked for
+            // and never reached the token's stored row.)
+            let creates_a_unique_cell = creates_a_unique_cell(&all_tx_data);
+            if !udt_tx_contexts.is_empty()
+                || !max_supply_observations.is_empty()
+                || creates_a_unique_cell
+            {
                 // Types carried by inputs created before this batch, projected
                 // from the prefetched input view this write already resolved —
                 // no second resolution path. Every input of every non-cellbase
@@ -2407,8 +2420,12 @@ impl Indexer {
                 // - on-chain metadata bound to it (`onchain_token_info`).
                 // (The fourth was missing here when the loop was made one: a
                 // binding in a batch with no transfer, first cell or claim
-                // was collected above and then not written.) Each row is
-                // written in the scope of the block that changes it.
+                // was collected above and then not written.) These four are
+                // every opener: the stage itself is entered for a token cell
+                // with an amount (a transfer or a first cell), a claim, or a
+                // Unique Cell output (which every binding needs), and each of
+                // those reaches this call through one of the four. Each row
+                // is written in the scope of the block that changes it.
                 if !all_transfers.is_empty()
                     || !token_first_cells.is_empty()
                     || !max_supply_observations.is_empty()
@@ -2799,8 +2816,21 @@ impl Indexer {
                                         );
                                     }
                                 } else if let Some((tch, tht)) = consumed_type_code_hash.as_ref() {
+                                    // A consumed did:ckb ITEM must have its
+                                    // outpoint row. A cell under the did:ckb
+                                    // type script whose type args are no id
+                                    // never was an item (the one decision,
+                                    // `DidCkbParser::is_item_id`, read from
+                                    // the type script the spend sees): it
+                                    // has no row and is spent as any ordinary
+                                    // cell (P2d).
+                                    let consumed_did_ckb_item = input_cell_info
+                                        .get(&key)
+                                        .or_else(|| batch_cell_infos.get(&key))
+                                        .and_then(|info| info.type_args.as_deref())
+                                        .is_some_and(|args| DidCkbParser::is_item(tch, *tht, args));
                                     if SporeParser::is_spore_nft_type_script(tch, *tht)
-                                        || DidCkbParser::is_type_script(tch, *tht)
+                                        || consumed_did_ckb_item
                                         || BitCellParser::is_type_script(tch, *tht)
                                     {
                                         bail!(
@@ -2909,6 +2939,24 @@ impl Indexer {
                                     .writer
                                     .consume_dotbit_account_with_state(
                                         account_id,
+                                        // The consumed AccountCell's own
+                                        // lock: pass 3 derived the script
+                                        // hashes of every input it resolved
+                                        // (and fails the batch at an input
+                                        // it cannot resolve), so no chain
+                                        // shape lacks them here.
+                                        &input_script_hashes
+                                            .get(&key)
+                                            .ok_or_else(|| {
+                                                anyhow!(
+                                                    "consumed .bit AccountCell has no derived script hashes: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                                    parsed.number,
+                                                    hex::encode(tx_data.hash),
+                                                    hex::encode(&key.0),
+                                                    key.1
+                                                )
+                                            })?
+                                            .0,
                                         parsed.number,
                                         &tx_data.hash,
                                         &mut data_batch,
@@ -3020,6 +3068,17 @@ impl Indexer {
                             checked_usize_to_i32(tx_idx, "tx_idx")?,
                             ts_ms,
                             true,
+                        );
+                    }
+                    // A cell under the did:ckb type script whose type args
+                    // are no id is no item (`parse_did_cells…` above leaves
+                    // it out): an ordinary cell, named once in the log.
+                    for (output_index, type_args_len) in DidCkbParser::outputs_without_an_id(tx) {
+                        DidCkbParser::log_cell_without_an_id(
+                            "live sync",
+                            &tx_data.hash,
+                            output_index,
+                            type_args_len,
                         );
                     }
                     for bit_cell_output in BitCellParser::parse_cells(tx)? {
@@ -11777,7 +11836,7 @@ mod tests {
         /// Every row of the token column families, the activity rows and the
         /// cell payloads are the same on the store the live path wrote and in
         /// what the bulk sync writes; the live store's payloads by out point.
-        fn assert_both_paths_wrote_alike(
+        pub(super) fn assert_both_paths_wrote_alike(
             bulk: &crate::sync::bulk_build::BulkArtifactSnapshot,
             live: &CkbadgerStore,
         ) -> std::collections::HashMap<Vec<u8>, ckbadger_store::types::LiveCellInfo> {
@@ -17291,6 +17350,1043 @@ mod tests {
             assert_eq!(
                 row.chain_metadata.as_ref().map(|chain| chain.binding),
                 Some(ckbadger_store::types::OnchainInfoBinding::XudtExtension)
+            );
+        }
+
+        // ── Lane "token metadata one rule": a token's on-chain metadata is a
+        //    function of the chain, not of where a live batch is cut ──────────
+
+        /// A Unique Cell's data: its decimals, its name and its symbol
+        /// (either may be empty) and no total supply, so the cell makes no
+        /// max-supply claim.
+        fn unique_data_of(decimals: u8, name: &str, symbol: &str) -> String {
+            let mut data = vec![decimals, u8::try_from(name.len()).unwrap()];
+            data.extend_from_slice(name.as_bytes());
+            data.push(u8::try_from(symbol.len()).unwrap());
+            data.extend_from_slice(symbol.as_bytes());
+            format!("0x{}", hex::encode(data))
+        }
+
+        /// A Unique Cell that no extension of these fixtures names: the pair
+        /// of [`unique_type_script`] under other args (the extension token's
+        /// extension names the args `9a…`).
+        fn other_unique_type_script(args_byte: u8) -> Script {
+            assert_ne!(args_byte, 0x9a, "the extension token names these args");
+            Script {
+                args: format!("0x{}", format!("{args_byte:02x}").repeat(20)),
+                ..unique_type_script()
+            }
+        }
+
+        fn unique_cell(script: Script, data: String) -> (CellOutput, String) {
+            (output(CELL_CAPACITY, lock_script(), Some(script)), data)
+        }
+
+        /// A cell of the extension token ([`xudt_ext_type_script`], whose
+        /// extension names the Unique Cell of args `9a…`) with `data`.
+        fn ext_token_cell(lock: Script, data: String) -> (CellOutput, String) {
+            (
+                output(EXT_CELL_CAPACITY, lock, Some(xudt_ext_type_script())),
+                data,
+            )
+        }
+
+        /// A cell of a plain xUDT (no extension) holding `amount`.
+        fn plain_token_cell(owner_byte: u8, lock: Script, amount: u128) -> (CellOutput, String) {
+            (
+                output(CELL_CAPACITY, lock, Some(xudt_type_script(owner_byte))),
+                amount_data(amount),
+            )
+        }
+
+        fn change_cell(capacity: u64) -> (CellOutput, String) {
+            (output(capacity, lock_script(), None), "0x".to_string())
+        }
+
+        /// What a `tokens` row says of its token's on-chain metadata: its
+        /// name, symbol, decimals, the source and the binding it keeps.
+        type ChainFields = (
+            Option<String>,
+            Option<String>,
+            Option<i32>,
+            Option<ckbadger_store::types::TokenMetadataSource>,
+            Option<ckbadger_store::types::ChainTokenMetadata>,
+        );
+
+        fn chain_fields(row: &TokenInfo) -> ChainFields {
+            (
+                row.name.clone(),
+                row.symbol.clone(),
+                row.decimals,
+                row.metadata_source,
+                row.chain_metadata.clone(),
+            )
+        }
+
+        /// The fields of a row bound to ONE binding, whole: the binding's
+        /// name and symbol (`None` where the Unique Cell's is empty) and its
+        /// decimals, the source chain, and the binding itself.
+        fn bound_whole(
+            name: Option<&str>,
+            symbol: Option<&str>,
+            decimals: u8,
+            binding: ckbadger_store::types::OnchainInfoBinding,
+        ) -> ChainFields {
+            (
+                name.map(str::to_string),
+                symbol.map(str::to_string),
+                Some(i32::from(decimals)),
+                Some(ckbadger_store::types::TokenMetadataSource::Chain),
+                Some(ckbadger_store::types::ChainTokenMetadata {
+                    name: name.map(str::to_string),
+                    symbol: symbol.map(str::to_string),
+                    decimals,
+                    binding,
+                }),
+            )
+        }
+
+        /// The `tokens` row of `type_hash` (`None`: the token has no row) as
+        /// the chain `blocks` gives it on THREE ways: the bulk sync, the live
+        /// path a block a batch, and the live path with every block after
+        /// the funding block in ONE batch. The three are one row (all of its
+        /// fields; the report states the three), and each live store is the
+        /// bulk sync's as the parity harness compares
+        /// (`token_daily_parity`'s: every token column family, the activity
+        /// rows, the cell payloads). A row holds the chain's values only:
+        /// its name, symbol and decimals are its one binding's.
+        async fn token_row_on_three_ways(
+            what: &str,
+            blocks: &[BlockResponseWithCycles],
+            type_hash: &[u8],
+        ) -> Option<TokenInfo> {
+            let bulk_snapshot =
+                materialize_bulk_artifacts_for_test(blocks).expect("bulk build must succeed");
+            let bulk = bulk_snapshot
+                .core
+                .token_state
+                .tokens
+                .get(type_hash)
+                .cloned();
+            let a_block_a_batch = write_batches_live(&per_block(blocks), None).await;
+            let in_one_batch =
+                write_batches_live(&[blocks[..1].to_vec(), blocks[1..].to_vec()], None).await;
+            let row = |store: &CkbadgerStore| store.get_token(type_hash).unwrap();
+            assert_eq!(
+                (row(&a_block_a_batch), row(&in_one_batch)),
+                (bulk.clone(), bulk.clone()),
+                "{what}: the token's row on the live path a block a batch and on the live path \
+                 in one batch (left) is the bulk sync's (right, twice)"
+            );
+            if let Some(row) = &bulk {
+                let (name, symbol, decimals, source, chain) = chain_fields(row);
+                let of_the_binding = chain.as_ref().map(|chain| {
+                    (
+                        chain.name.clone(),
+                        chain.symbol.clone(),
+                        Some(i32::from(chain.decimals)),
+                    )
+                });
+                assert_eq!(
+                    (
+                        (name, symbol, decimals) == of_the_binding.unwrap_or((None, None, None)),
+                        source,
+                    ),
+                    (
+                        true,
+                        chain
+                            .is_some()
+                            .then_some(ckbadger_store::types::TokenMetadataSource::Chain)
+                    ),
+                    "{what}: a stored row holds its one binding's values and no other: {row:?}"
+                );
+            }
+            for (cut, live) in [
+                ("a block a batch", &a_block_a_batch),
+                ("in one batch", &in_one_batch),
+            ] {
+                // panics with the column family that differs
+                let _ = (
+                    cut,
+                    super::token_daily_parity::assert_both_paths_wrote_alike(&bulk_snapshot, live),
+                );
+            }
+            bulk
+        }
+
+        /// The chain of test 3a: 101 issues the extension token to lock A
+        /// with the Unique Cell its extension names, which says
+        /// `first`; 102 moves the token to lock B, consumes that Unique Cell
+        /// and creates it again saying `second` (a Type ID continues through
+        /// one input and one output of its script; whether the Unique Cell's
+        /// own script lets its data change is not known from here, and the
+        /// rule must not depend on it).
+        fn two_extension_bindings(
+            first: (u8, &str, &str),
+            second: (u8, &str, &str),
+        ) -> Vec<BlockResponseWithCycles> {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    unique_cell(
+                        unique_type_script(),
+                        unique_data_of(first.0, first.1, first.2),
+                    ),
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let rename = d3_tx(
+                0xe2,
+                vec![input(0xe1, 0), input(0xe1, 1), input(0xe1, 2)],
+                vec![
+                    unique_cell(
+                        unique_type_script(),
+                        unique_data_of(second.0, second.1, second.2),
+                    ),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            vec![funding_block(), d3_block(101, issue), d3_block(102, rename)]
+        }
+
+        /// Sentence 1, test 3a: an extension binding with a name, then one
+        /// with an EMPTY name. The token's metadata is its last extension
+        /// binding's, whole: no name. The live path merged field by field (an
+        /// extension binding replaced only the fields it states), so with the
+        /// two blocks in separate batches the first binding's name stayed in
+        /// the row beside the second binding's symbol and decimals; in one
+        /// batch, and on the bulk sync, the row had no name.
+        #[tokio::test]
+        async fn an_extension_binding_with_an_empty_name_leaves_no_name_of_an_earlier_one() {
+            let blocks = two_extension_bindings((8, "First Name", "FST"), (6, "", "SND"));
+            let row = token_row_on_three_ways(
+                "an extension binding with a name, then one with an empty name",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 101);
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    None,
+                    Some("SND"),
+                    6,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the later extension binding's values, whole"
+            );
+        }
+
+        /// Sentence 1, test 3b: an extension binding with an EMPTY name
+        /// (101), then a co-occurrence with a name (102: the token is minted
+        /// again, its type on no input, beside a Unique Cell its extension
+        /// does not name). The token's metadata is its extension binding's,
+        /// whole: no name. A co-occurrence filled what an earlier binding
+        /// left empty on the live path, so with the blocks in separate
+        /// batches the row took the co-occurrence's name.
+        #[tokio::test]
+        async fn a_co_occurrence_fills_no_field_an_extension_binding_left_empty() {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    unique_cell(unique_type_script(), unique_data_of(8, "", "EXT")),
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let mint_again = d3_tx(
+                0xe2,
+                vec![input(0xe1, 2)],
+                vec![
+                    unique_cell(
+                        other_unique_type_script(0x9b),
+                        unique_data_of(6, "Cooc Name", "COOC"),
+                    ),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - 2 * CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, issue),
+                d3_block(102, mint_again),
+            ];
+            let row = token_row_on_three_ways(
+                "an extension binding with an empty name, then a co-occurrence with a name",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    None,
+                    Some("EXT"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the extension binding's values, whole"
+            );
+        }
+
+        /// Sentence 1, test 3c: two co-occurrences with different infos (a
+        /// plain xUDT minted in 101 beside a Unique Cell with an EMPTY name,
+        /// and minted again in 102 beside another Unique Cell with a name).
+        /// The token's metadata is the FIRST co-occurrence's, whole. On the
+        /// live path, with the blocks in separate batches, the second filled
+        /// the name the first left empty.
+        #[tokio::test]
+        async fn a_second_co_occurrence_fills_no_field_the_first_left_empty() {
+            let mint =
+                |hash: u8, funding: CellInput, unique: Script, info: (u8, &str, &str), spent| {
+                    d3_tx(
+                        hash,
+                        vec![funding],
+                        vec![
+                            unique_cell(unique, unique_data_of(info.0, info.1, info.2)),
+                            plain_token_cell(0xb2, lock_script_b(), TOKEN_AMOUNT),
+                            change_cell(FUNDING_CAPACITY - spent),
+                        ],
+                        vec!["0x".to_string()],
+                    )
+                };
+            let blocks = vec![
+                funding_block(),
+                d3_block(
+                    101,
+                    mint(
+                        0xe1,
+                        input(0xc0, 0),
+                        other_unique_type_script(0x9b),
+                        (8, "", "ONE"),
+                        2 * CELL_CAPACITY,
+                    ),
+                ),
+                d3_block(
+                    102,
+                    mint(
+                        0xe2,
+                        input(0xe1, 2),
+                        other_unique_type_script(0x9c),
+                        (6, "Two Name", "TWO"),
+                        4 * CELL_CAPACITY,
+                    ),
+                ),
+            ];
+            let row = token_row_on_three_ways(
+                "two co-occurrences with different infos",
+                &blocks,
+                &token_type_hash(0xb2),
+            )
+            .await
+            .expect("the plain token has its row");
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    None,
+                    Some("ONE"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "the first co-occurrence's values, whole"
+            );
+        }
+
+        /// Sentence 1, test 3d: a co-occurrence with a name (101: the
+        /// extension token is minted beside a Unique Cell its extension does
+        /// not name), then an extension binding with an EMPTY name (102).
+        /// The token's metadata is the extension binding's, whole: no name.
+        /// On the live path, with the blocks in separate batches, the
+        /// co-occurrence's name stayed beside the extension's symbol.
+        #[tokio::test]
+        async fn an_extension_binding_takes_the_place_of_a_co_occurrence_whole() {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    unique_cell(
+                        other_unique_type_script(0x9b),
+                        unique_data_of(8, "Cooc Name", "COOC"),
+                    ),
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let name = d3_tx(
+                0xe2,
+                vec![input(0xe1, 1), input(0xe1, 2)],
+                vec![
+                    unique_cell(unique_type_script(), unique_data_of(6, "", "EXT")),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - 2 * CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![funding_block(), d3_block(101, issue), d3_block(102, name)];
+            let row = token_row_on_three_ways(
+                "a co-occurrence with a name, then an extension binding with an empty name",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    None,
+                    Some("EXT"),
+                    6,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the extension binding's values, whole"
+            );
+        }
+
+        /// Sentence 1, the reorg: an extension binding with a name in block
+        /// 101 and one with an empty name in block 102 (test 3a's chain).
+        /// After 102 the row has no name; 102 rolled back, the name is back
+        /// and the row is, byte for byte, the row of a store that never had
+        /// the block; 102 written again, the name is gone again and the row
+        /// is the row before the rollback, byte for byte. With 101 and 102
+        /// written a block a batch and in one batch (the rollback then lands
+        /// inside the batch: the row is journaled per block).
+        #[tokio::test]
+        async fn a_rollback_of_the_block_that_bound_an_empty_name_gives_the_name_back() {
+            let blocks = two_extension_bindings((8, "First Name", "FST"), (6, "", "SND"));
+            let raw = |store: &CkbadgerStore| {
+                crate::sync::bulk_build::collect_token_raw_rows(store)
+                    .unwrap()
+                    .tokens
+                    .get(&ext_type_hash())
+                    .cloned()
+            };
+            let name = |store: &CkbadgerStore| {
+                store
+                    .get_token(&ext_type_hash())
+                    .unwrap()
+                    .expect("the row")
+                    .name
+            };
+            for (cut, batches, surviving) in [
+                (
+                    "a block a batch",
+                    per_block(&blocks),
+                    per_block(&blocks[..2]),
+                ),
+                (
+                    "101 and 102 in one batch",
+                    vec![blocks[..1].to_vec(), blocks[1..].to_vec()],
+                    vec![blocks[..1].to_vec(), blocks[1..2].to_vec()],
+                ),
+            ] {
+                // as `write_batches_live`, with the indexer kept for the replay
+                let store = Arc::new(CkbadgerStore::open_test_unified_temp().unwrap());
+                store
+                    .set_secondary_epoch_reward(61_369_863_013_698)
+                    .unwrap();
+                super::live_dao_fee::seed_pre_parent_header(store.as_ref());
+                let indexer = indexer_for_live_write_test(store.clone());
+                for batch in &batches {
+                    super::live_dao_fee::write_live_blocks_with_parser_token_daily(
+                        &indexer,
+                        batch.clone(),
+                    )
+                    .await
+                    .unwrap();
+                }
+                assert_eq!(name(&store), None, "{cut}: block 102 leaves no name");
+                let with_102 = raw(&store);
+
+                indexer.writer.cleanup_batch_range(102, 102).unwrap();
+                // as the writer loop does after a cleanup
+                indexer.reconcile_hodl_tracker_with_tip(101).unwrap();
+                indexer.reconcile_cell_dist_tracker_with_tip(101).unwrap();
+                let never_had_102 = write_batches_live(&surviving, None).await;
+                assert_eq!(
+                    name(&store).as_deref(),
+                    Some("First Name"),
+                    "{cut}: 102 rolled back, the name is back"
+                );
+                assert_eq!(
+                    raw(&store),
+                    raw(&never_had_102),
+                    "{cut}: 102 rolled back, the row is the row of block 101, byte for byte"
+                );
+
+                // every consumed input is read from the store
+                indexer.udt_cell_cache.clear();
+                super::live_dao_fee::write_live_blocks_with_parser_token_daily(
+                    &indexer,
+                    vec![blocks[2].clone()],
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{cut}: block 102 written again: {error:#}"));
+                assert_eq!(
+                    name(&store),
+                    None,
+                    "{cut}: 102 replayed, the name is gone again"
+                );
+                assert_eq!(
+                    raw(&store),
+                    with_102,
+                    "{cut}: 102 replayed, the row is the row before the rollback, byte for byte"
+                );
+            }
+        }
+
+        /// The fields of a row no binding counts for.
+        fn unbound() -> ChainFields {
+            (None, None, None, None, None)
+        }
+
+        /// A transaction that binds the extension token before the chain
+        /// holds any amount of it: it creates the Unique Cell the token's
+        /// extension names ("Early Name", "ERL", 8 decimals) and a cell of
+        /// the token whose data is 8 bytes, too short for an amount. Its
+        /// change is its output 2.
+        fn early_binding_tx() -> TransactionView {
+            d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    unique_cell(unique_type_script(), unique_data_of(8, "Early Name", "ERL")),
+                    ext_token_cell(lock_script(), "0x0102030405060708".to_string()),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            )
+        }
+
+        /// The extension token's first cell that carries an amount, made
+        /// from [`early_binding_tx`]'s change.
+        fn first_amount_cell_tx() -> TransactionView {
+            d3_tx(
+                0xe2,
+                vec![input(0xe1, 2)],
+                vec![
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            )
+        }
+
+        /// Sentence 2, test 1a: a binding in a block BEFORE the token's first
+        /// block. Block 101 binds the extension token (a cell of it too short
+        /// for an amount, and the Unique Cell its extension names); its first
+        /// cell that carries an amount is made in 102, the block its row
+        /// says. The binding names an id nothing carries yet: it is not the
+        /// token's, and the row has no metadata, on all three ways. The bulk
+        /// sync kept it; the live path dropped it with the blocks in separate
+        /// batches (no row to take it) and merged it with them in one.
+        #[tokio::test]
+        async fn a_binding_in_a_block_before_the_tokens_first_block_is_not_the_tokens() {
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, early_binding_tx()),
+                d3_block(102, first_amount_cell_tx()),
+            ];
+            let row = token_row_on_three_ways(
+                "a binding in the block before the token's first block",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 102);
+            assert_eq!(chain_fields(&row), unbound(), "no binding counts");
+        }
+
+        /// Sentence 2, test 1b: the binding in the token's FIRST block, in a
+        /// transaction before the one that creates its first cell with an
+        /// amount (the two transactions of 1a in one block). The rule is by
+        /// block, never by the order of transactions inside one: the binding
+        /// counts, on all three ways. (It did before; this is its pin.)
+        #[tokio::test]
+        async fn a_binding_earlier_in_the_tokens_first_block_is_the_tokens() {
+            let blocks = vec![
+                funding_block(),
+                block(
+                    101,
+                    AR,
+                    vec![
+                        cellbase_tx(0xc1, 500_00000000),
+                        early_binding_tx(),
+                        first_amount_cell_tx(),
+                    ],
+                ),
+            ];
+            let row = token_row_on_three_ways(
+                "a binding earlier in the token's first block",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 101);
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    Some("Early Name"),
+                    Some("ERL"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the binding of the token's first block counts"
+            );
+        }
+
+        /// Sentence 2 with sentence 1: an extension binding before the
+        /// token's first block (101, as 1a), then a co-occurrence in its
+        /// first block (102: the token's first amount is minted beside a
+        /// Unique Cell its extension does not name). The extension binding
+        /// does not count, so no extension binding counts and the token's
+        /// metadata is the co-occurrence's. The live path in one batch and
+        /// the bulk sync kept the extension binding and let it shut the
+        /// co-occurrence out; the live path a block a batch took the
+        /// co-occurrence.
+        #[tokio::test]
+        async fn a_co_occurrence_counts_where_the_only_extension_binding_is_before_the_first_block()
+        {
+            let mint = d3_tx(
+                0xe2,
+                vec![input(0xe1, 2)],
+                vec![
+                    unique_cell(
+                        other_unique_type_script(0x9b),
+                        unique_data_of(6, "Cooc Name", "COOC"),
+                    ),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - 2 * CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, early_binding_tx()),
+                d3_block(102, mint),
+            ];
+            let row = token_row_on_three_ways(
+                "an extension binding before the first block, then a co-occurrence in it",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!(row.first_seen_block, 102);
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    Some("Cooc Name"),
+                    Some("COOC"),
+                    6,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "the co-occurrence of the token's first block"
+            );
+        }
+
+        /// Sentence 3, test 2: after the token's first block, a binding in a
+        /// batch that holds NO token cell with an amount, created or consumed,
+        /// and no max-supply claim. Block 101 issues the extension token (its
+        /// row, unnamed). Block 102 spends a plain cell and creates the Unique
+        /// Cell the token's extension names, without a total supply, and a
+        /// cell of the token too short for an amount: a binding, and nothing
+        /// else of any token. It counts, on all three ways. The live UDT
+        /// stage was entered for a batch that moves a token cell with an
+        /// amount or holds a claim and for no other, so with 102 in a batch
+        /// of its own the stage never looked for the binding; with 101 and
+        /// 102 in one batch, and on the bulk sync, the token was named.
+        #[tokio::test]
+        async fn a_binding_in_a_batch_without_a_token_amount_or_a_claim_reaches_the_tokens_row() {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let name = d3_tx(
+                0xe2,
+                // the plain change of the issuance, and nothing of a token
+                vec![input(0xe1, 1)],
+                vec![
+                    unique_cell(unique_type_script(), unique_data_of(8, "Late Name", "LTE")),
+                    ext_token_cell(lock_script_b(), "0x0102030405060708".to_string()),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![funding_block(), d3_block(101, issue), d3_block(102, name)];
+            let row = token_row_on_three_ways(
+                "a binding in a batch with no token amount and no claim",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("the extension token has its row");
+            assert_eq!((row.first_seen_block, row.transfers_count), (101, 1));
+            assert_eq!(
+                row.max_supply, None,
+                "the Unique Cell states no total supply"
+            );
+            assert_eq!(
+                chain_fields(&row),
+                bound_whole(
+                    Some("Late Name"),
+                    Some("LTE"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "the binding of block 102"
+            );
+        }
+
+        /// The chain of test 4: 101 issues the extension token A to lock A.
+        /// 102 moves A to lock B (A is among the inputs: it is not minted),
+        /// creates the Unique Cell A's extension names ("Named A", "AAA"),
+        /// creates `more` Unique Cells no extension names, and mints a plain
+        /// xUDT, B (owner byte 0xb7): exactly one xUDT type is minted.
+        fn named_cell_beside_a_mint(
+            more: Vec<(CellOutput, String)>,
+        ) -> Vec<BlockResponseWithCycles> {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let spent = (2 + more.len() as u64) * CELL_CAPACITY + EXT_CELL_CAPACITY;
+            let mut outputs = vec![unique_cell(
+                unique_type_script(),
+                unique_data_of(8, "Named A", "AAA"),
+            )];
+            outputs.extend(more);
+            outputs.extend([
+                ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                plain_token_cell(0xb7, lock_script_b(), TOKEN_AMOUNT),
+                change_cell(FUNDING_CAPACITY - spent),
+            ]);
+            let move_and_mint = d3_tx(
+                0xe2,
+                vec![input(0xe1, 0), input(0xe1, 1)],
+                outputs,
+                vec!["0x".to_string()],
+            );
+            vec![
+                funding_block(),
+                d3_block(101, issue),
+                d3_block(102, move_and_mint),
+            ]
+        }
+
+        /// Sentence 4, test 4: a Unique Cell an extension names is that
+        /// token's. Token A's extension names the Unique Cell; in the
+        /// transaction that creates it A moves (it is among the inputs) and
+        /// exactly one other xUDT type, B, is minted. A has the binding; B
+        /// has none: the co-occurrence inference reads only the
+        /// transaction's Unique Cell outputs that no extension of it names,
+        /// and here there is none. Both paths gave B the name of A's cell
+        /// too, as a co-occurrence: the inference did not ask whose the cell
+        /// is.
+        #[tokio::test]
+        async fn a_unique_cell_an_extension_names_gives_no_name_to_another_token_minted_beside_it()
+        {
+            let blocks = named_cell_beside_a_mint(vec![]);
+            let a = token_row_on_three_ways(
+                "token A, named by its extension",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("A has its row");
+            assert_eq!(
+                chain_fields(&a),
+                bound_whole(
+                    Some("Named A"),
+                    Some("AAA"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "A is bound by its extension"
+            );
+            let b = token_row_on_three_ways(
+                "token B, minted beside A's Unique Cell",
+                &blocks,
+                &token_type_hash(0xb7),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(b.first_seen_block, 102);
+            assert_eq!(
+                chain_fields(&b),
+                unbound(),
+                "the Unique Cell is A's: it names no other token"
+            );
+        }
+
+        /// Sentence 4, its other half: the inference's other conditions are
+        /// unchanged, over the Unique Cells no extension names. The chain of
+        /// test 4 with one more Unique Cell in the minting transaction, which
+        /// no extension names ("Cooc B", "BBB"): A has its extension binding,
+        /// and B, the one minted xUDT type, is bound to the unnamed cell by
+        /// co-occurrence. Both paths read A's cell with it, saw two Unique
+        /// Cells with different infos, and bound B to nothing.
+        #[tokio::test]
+        async fn an_unnamed_unique_cell_beside_a_named_one_still_names_the_one_minted_token() {
+            let blocks = named_cell_beside_a_mint(vec![unique_cell(
+                other_unique_type_script(0x9b),
+                unique_data_of(6, "Cooc B", "BBB"),
+            )]);
+            let a = token_row_on_three_ways(
+                "token A, named by its extension",
+                &blocks,
+                &ext_type_hash(),
+            )
+            .await
+            .expect("A has its row");
+            assert_eq!(
+                chain_fields(&a),
+                bound_whole(
+                    Some("Named A"),
+                    Some("AAA"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "A is bound by its extension"
+            );
+            let b = token_row_on_three_ways(
+                "token B, minted beside A's Unique Cell and an unnamed one",
+                &blocks,
+                &token_type_hash(0xb7),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(
+                chain_fields(&b),
+                bound_whole(
+                    Some("Cooc B"),
+                    Some("BBB"),
+                    6,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "the unnamed Unique Cell names the one minted token"
+            );
+        }
+
+        /// Round 2, T4.1: sentence 4 where the namer is a WITNESS-mode
+        /// extension (flags 0x2: the type args hold the hash of the
+        /// extension scripts, the transaction's witness the scripts). 101
+        /// issues the witness-mode token W to lock A. 102 moves W to lock B
+        /// (W is among the inputs), creates the Unique Cell W's extension
+        /// names ("Named W", "WWW"), with the witness that states the
+        /// extension, and mints a plain xUDT, B. W is bound by its
+        /// extension; B, the one minted type, by nothing: a Unique Cell a
+        /// witness-mode extension names is that token's as one an args-mode
+        /// extension names is (the tests above name by args mode).
+        ///
+        /// That the naming is what shuts B out: the same chain WITHOUT the
+        /// witness. No extension is read (the args hold a hash only), the
+        /// Unique Cell is named by none, W has no binding, and B, the one
+        /// minted type, takes the cell by co-occurrence.
+        #[tokio::test]
+        async fn a_unique_cell_a_witness_mode_extension_names_gives_no_name_to_another_token_minted_beside_it(
+        ) {
+            let w_type_hash = ScriptParser::compute_script_hash(&xudt_witness_ext_type_script());
+            let chain = |witness: String| {
+                let token_w = Some(xudt_witness_ext_type_script());
+                let issue = d3_tx(
+                    0xe1,
+                    vec![input(0xc0, 0)],
+                    vec![
+                        (
+                            output(CELL_CAPACITY, lock_script(), token_w.clone()),
+                            amount_data(TOKEN_AMOUNT),
+                        ),
+                        change_cell(FUNDING_CAPACITY - CELL_CAPACITY),
+                    ],
+                    vec!["0x".to_string()],
+                );
+                let move_and_mint = d3_tx(
+                    0xe2,
+                    vec![input(0xe1, 0), input(0xe1, 1)],
+                    vec![
+                        unique_cell(unique_type_script(), unique_data_of(8, "Named W", "WWW")),
+                        (
+                            output(CELL_CAPACITY, lock_script_b(), token_w),
+                            amount_data(TOKEN_AMOUNT),
+                        ),
+                        plain_token_cell(0xb8, lock_script_b(), TOKEN_AMOUNT),
+                        change_cell(FUNDING_CAPACITY - 3 * CELL_CAPACITY),
+                    ],
+                    vec![witness],
+                );
+                vec![
+                    funding_block(),
+                    d3_block(101, issue),
+                    d3_block(102, move_and_mint),
+                ]
+            };
+
+            let unwitnessed = chain("0x".to_string());
+            let w = token_row_on_three_ways(
+                "token W, its extension's witness absent",
+                &unwitnessed,
+                &w_type_hash,
+            )
+            .await
+            .expect("W has its row");
+            assert_eq!(chain_fields(&w), unbound(), "no extension is read");
+            let b = token_row_on_three_ways(
+                "token B, minted beside a Unique Cell no extension names",
+                &unwitnessed,
+                &token_type_hash(0xb8),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(
+                chain_fields(&b),
+                bound_whole(
+                    Some("Named W"),
+                    Some("WWW"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::IssuanceCooccurrence
+                ),
+                "fixture: unnamed, the Unique Cell names the one minted token"
+            );
+
+            let blocks = chain(xudt_extension_witness());
+            let w = token_row_on_three_ways(
+                "token W, named by its witness-mode extension",
+                &blocks,
+                &w_type_hash,
+            )
+            .await
+            .expect("W has its row");
+            assert_eq!(
+                chain_fields(&w),
+                bound_whole(
+                    Some("Named W"),
+                    Some("WWW"),
+                    8,
+                    ckbadger_store::types::OnchainInfoBinding::XudtExtension
+                ),
+                "W is bound by its witness-mode extension"
+            );
+            let b = token_row_on_three_ways(
+                "token B, minted beside W's Unique Cell",
+                &blocks,
+                &token_type_hash(0xb8),
+            )
+            .await
+            .expect("B has its row");
+            assert_eq!(b.first_seen_block, 102);
+            assert_eq!(
+                chain_fields(&b),
+                unbound(),
+                "the Unique Cell is W's: the co-occurrence does not read it"
+            );
+        }
+
+        /// [`xudt_ext_type_script`] under another owner: another token, whose
+        /// one extension names the same Unique Cell (args `9a…`).
+        fn second_xudt_ext_type_script() -> Script {
+            let first = xudt_ext_type_script();
+            let mut args = hex::decode(&first.args[2..]).unwrap();
+            args[..32].copy_from_slice(&[EXT_OWNER + 1; 32]);
+            Script {
+                args: format!("0x{}", hex::encode(args)),
+                ..first
+            }
+        }
+
+        /// Round 2, T4.4: TWO tokens whose extensions name ONE Unique Cell
+        /// are both bound to it, on all three ways. 101 issues the extension
+        /// token A. 102 creates the Unique Cell both extensions name
+        /// ("Shared Name", "SHR"), moves A and issues a second extension
+        /// token, A2 (the same extension under another owner). The rule
+        /// shuts out only the INFERENCE (a co-occurrence does not read a
+        /// cell an extension names); it does not make a Unique Cell one
+        /// token's alone: each xUDT output whose extension names it is bound
+        /// to it.
+        #[tokio::test]
+        async fn two_tokens_whose_extensions_name_one_unique_cell_are_both_bound_to_it() {
+            let issue = d3_tx(
+                0xe1,
+                vec![input(0xc0, 0)],
+                vec![
+                    ext_token_cell(lock_script(), amount_data(TOKEN_AMOUNT)),
+                    change_cell(FUNDING_CAPACITY - EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let name_both = d3_tx(
+                0xe2,
+                vec![input(0xe1, 0), input(0xe1, 1)],
+                vec![
+                    unique_cell(
+                        unique_type_script(),
+                        unique_data_of(8, "Shared Name", "SHR"),
+                    ),
+                    ext_token_cell(lock_script_b(), amount_data(TOKEN_AMOUNT)),
+                    (
+                        output(
+                            EXT_CELL_CAPACITY,
+                            lock_script_b(),
+                            Some(second_xudt_ext_type_script()),
+                        ),
+                        amount_data(TOKEN_AMOUNT),
+                    ),
+                    change_cell(FUNDING_CAPACITY - CELL_CAPACITY - 2 * EXT_CELL_CAPACITY),
+                ],
+                vec!["0x".to_string()],
+            );
+            let blocks = vec![
+                funding_block(),
+                d3_block(101, issue),
+                d3_block(102, name_both),
+            ];
+            let shared = bound_whole(
+                Some("Shared Name"),
+                Some("SHR"),
+                8,
+                ckbadger_store::types::OnchainInfoBinding::XudtExtension,
+            );
+            let a = token_row_on_three_ways("token A", &blocks, &ext_type_hash())
+                .await
+                .expect("A has its row");
+            assert_eq!(
+                (a.first_seen_block, chain_fields(&a)),
+                (101, shared.clone())
+            );
+            let a2 = token_row_on_three_ways(
+                "token A2, whose extension names the same Unique Cell",
+                &blocks,
+                &ScriptParser::compute_script_hash(&second_xudt_ext_type_script()),
+            )
+            .await
+            .expect("A2 has its row");
+            assert_eq!(
+                (a2.first_seen_block, chain_fields(&a2)),
+                (102, shared),
+                "both tokens are bound to the one Unique Cell by their extensions"
             );
         }
 

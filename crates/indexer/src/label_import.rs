@@ -290,17 +290,18 @@ impl ScriptNetworkMetadata {
     }
 }
 
-/// Describe label fields that would overwrite a *different* pre-existing
-/// value (chain-derived on-chain info or an earlier label). Returns None when
-/// the label agrees with, or only fills, the existing metadata.
+/// The label's fields that differ from what the chain's row of the token
+/// says (`stored -> label`); `None` when the label agrees with the row, or
+/// the row states nothing there.
 ///
-/// This observer only sees what is already in the store when the indexer
-/// starts. It can therefore never see a chain value that the store does not
-/// yet hold — for tokens whose only on-chain metadata binding is the issuance
-/// co-occurrence heuristic, the stored value at startup *is* this same label,
-/// so nothing diverges. Detecting label-vs-chain disagreement is the job of
-/// the sync write path, which is the only place both values coexist; see
-/// `crate::db::writer::udt::apply_onchain_token_info`.
+/// The stored row holds the chain's values alone (its one binding's; no
+/// label is in a row), so this is the label against the chain, as of the
+/// import: at every start, for a label whose token has a row by then. A
+/// token the chain binds later is compared at the next import, and by the
+/// API whenever it joins the label (`TokenInfo::chain_metadata_conflict`,
+/// the `conflict` it serves). The sync write path compares a token's
+/// bindings with one another, never with a label
+/// (`crate::db::writer::udt::apply_onchain_token_info`).
 fn label_override_conflicts(
     existing: &ckbadger_store::types::TokenInfo,
     label: &TokenMetadata,
@@ -3709,11 +3710,17 @@ mod bundled_label_chain_consistency_tests {
         found
     }
 
-    /// The corpus-wide guard. A bundled label is written before the first
-    /// block is indexed and (for the issuance co-occurrence binding) keeps
-    /// winning forever, so a label that contradicts the chain would otherwise
-    /// be discoverable only by a human noticing the wrong symbol in the UI —
-    /// which is exactly how the RGB++ row was found.
+    /// The corpus-wide guard of the write path's report
+    /// (`apply_onchain_token_info`'s warning): a row that states a bundled
+    /// label's values and a binding that states others are reported, under
+    /// both binding kinds. (It began as the guard of a label written into
+    /// the token's row before the first block, which, against a
+    /// co-occurrence, won unseen: how the wrong RGB++ symbol was found only
+    /// by a human in the UI. No row holds a label any more: the rows here
+    /// are states no store holds, as said at `db/writer/udt.rs`
+    /// `test_apply_onchain_token_info_extension_binding_still_overwrites`,
+    /// and what a label that contradicts the chain meets today is label
+    /// import's own log line and the API's `conflict`.)
     ///
     /// Pinning one known-good vector guards one row out of ~1470. This walks
     /// every bundled label on every network through the real write path and

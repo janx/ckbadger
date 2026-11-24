@@ -319,9 +319,17 @@ pub(crate) fn add_token_daily_tx(
 /// the store, and the API's tx-pool mirror, which has only the raw scripts of
 /// an uncommitted transaction — routes through here, so `semantic_tags` on a
 /// pool row and on the same transaction once committed cannot disagree.
+///
+/// The pair decides, but for one pair whose cells the type args tell apart:
+/// a cell under the did:ckb type script is `DidCkb` only when it is a did:ckb
+/// item (`DidCkbParser::is_item_id`, the one decision: type args of 20 to 32
+/// bytes) and `Plain`, an ordinary cell, with any other args, as the bulk
+/// sync's `binary_facts::cell_semantic_tag` tags it (lane "rvom harvest",
+/// P2d). A type script's args come with its pair from every caller.
 pub fn classify_type_script_semantic_tag(
     type_code_hash: Option<&[u8]>,
     type_hash_type: Option<i16>,
+    type_args: Option<&[u8]>,
 ) -> CellSemanticTag {
     // A type script is a pair: a cell with no type script carries no type. A
     // code hash without its hash type reaches here from no caller (resync fix
@@ -362,7 +370,11 @@ pub fn classify_type_script_semantic_tag(
     }
 
     if DidCkbParser::is_type_script(type_code_hash, type_hash_type) {
-        return CellSemanticTag::DidCkb;
+        return if type_args.is_some_and(DidCkbParser::is_item_id) {
+            CellSemanticTag::DidCkb
+        } else {
+            CellSemanticTag::Plain
+        };
     }
 
     if DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {
@@ -377,7 +389,11 @@ pub fn classify_type_script_semantic_tag(
 }
 
 pub(crate) fn classify_bulk_cell_semantic_tag(cell: &ParsedCell) -> CellSemanticTag {
-    classify_type_script_semantic_tag(cell.type_code_hash.as_deref(), cell.type_hash_type)
+    classify_type_script_semantic_tag(
+        cell.type_code_hash.as_deref(),
+        cell.type_hash_type,
+        cell.type_args.as_deref(),
+    )
 }
 
 /// Classify a resolved input cell (from the store) into a semantic tag.
@@ -385,6 +401,7 @@ pub(crate) fn classify_live_cell_semantic_tag(cell: &LiveCellInfo) -> CellSemant
     classify_type_script_semantic_tag(
         cell.type_code_hash.as_ref().map(|hash| hash.as_slice()),
         cell.type_hash_type,
+        cell.type_args.as_deref(),
     )
 }
 
@@ -967,6 +984,25 @@ pub(crate) fn precompute_live_batch(
                         info.type_hash_type,
                     ) {
                         if SporeParser::is_spore_nft_type_script(type_code_hash, type_hash_type) {
+                            // KNOWN DIFFERENCE from the bulk sync, left for the
+                            // round that reworks this precompute: the consumed
+                            // Spore cell's cluster is read here through the
+                            // cache by its type script hash, which a Spore keeps
+                            // across its cells, AFTER this transaction's own
+                            // outputs filled that cache (above, the created
+                            // side). So the cell is charged to the cluster this
+                            // transaction's new cell of the Spore names; the
+                            // bulk sync charges it to the cluster the consumed
+                            // cell's own data names (`ObjectOwner`,
+                            // `record_spore_daily_delta`, by the input's facts).
+                            // The two differ only for a Spore whose data changes
+                            // inside one transaction (another cluster), which
+                            // the Spore contract's source refuses: a transfer
+                            // keeps the whole `SporeData`
+                            // (`ModifySporePermanentField`; that every deployed
+                            // binary is that source is not established). Seen
+                            // in lane "rvom harvest, re-sync set", round A,
+                            // part 3, on a chain the contract refuses.
                             let spore_index = match load_optional_index_from_store(
                                 &mut spore_type_index_cache,
                                 type_script_hash,
@@ -4180,7 +4216,7 @@ mod tests {
                 "live classifier disagrees for {label}"
             );
             assert_eq!(
-                classify_type_script_semantic_tag(type_code_hash.as_deref(), hash_type),
+                classify_type_script_semantic_tag(type_code_hash.as_deref(), hash_type, None),
                 expected,
                 "shared classifier disagrees for {label}"
             );

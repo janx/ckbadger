@@ -454,6 +454,27 @@ did:ckb / .bit Cell, `0x04` for .bit AccountCell). Their value is one `AssetActi
 burn 2, recycle 3, renew 4, update 5. Bulk and live use the same prior-owner/expiry classifier;
 transaction-wide .bit actions cannot turn a recreated neighbour into a mint or transfer.
 
+A did:ckb item is a cell under the did:ckb type script whose type args are an id this index holds:
+20 to 32 bytes, the args verbatim (`DidCkbParser::is_item_id`, the ONE decision the bulk sync's
+and the live path's classification, the collection statistics, the activity builder and the API's
+cell display all read). A cell under that type script with any other type args is NO item: an
+ordinary cell on both sync paths, where it is created and where it is spent (both see the type
+script, so no marker row tells a spend), with no `identity_data` row, no outpoint row
+(`object_outpoints`, `object_outpoint_by_id`), no type-index or daily row of the did:ckb
+collection, no did:ckb bit of its own in its transactions' `semantic_tags` (a transaction that
+also holds a did:ckb item carries the bit, from the item), and on its `activities` rows a type
+call with its args (not a recognised type code, no identity item); each sync path names it in
+its log at the block that creates it, each time it writes that block (a retried batch, or a
+replay after a rollback, names it again). What the contract admits is known from a saved copy
+of its source (did-ckb-ts, `entry.rs`: `entry()` first calls `check_type_id(0, 20)`), read with
+that function as `ckb-std` 1.1.0 has it (it loads `args[0..20]`, fails when the args are
+shorter, and reads nothing after byte 20): by that reading anyone can mint a cell whose type
+args are longer than 32 bytes, and none whose args are shorter than 20 bytes can be created or
+spent. That the deployed binary is built from that source, and against which `ckb-std`, is not
+established, and the script is referenced by `type`, so its code cell can be replaced; the rule
+holds every width outside 20 to 32 the same way, whatever the contract admits. The writers keep
+a guard for an id outside the rule (`ensure_did_ckb_item_id`), which no chain data reaches.
+
 Domain `ScriptVersionInfo.registered_references` preserves all `(reference_hash, hash_type)`
 forms explicitly imported for a binary, including multiple Type ID references. Chain observations
 never add registrations or replace the imported preferred canonical reference. The first metadata
@@ -612,8 +633,8 @@ namespace includes:
   10's live path made the row from a transfer only: a token whose first cells held zero had no
   row, and then a row dated from a later block, with its claim window), lets what a Unique Cell
   says of a token with a stored row reach the row in every batch the live UDT stage enters,
-  whether or not the token itself moves in it (the batches the stage does not enter are an open
-  difference, stated under `tokens` below), stores a party's
+  whether or not the token itself moves in it (the batches the stage did not enter are layout
+  12's), stores a party's
   token deltas in the chain's order (the arrived as its created cells first show them, then the
   departed as its consumed cells do; layout 10 stored them in a hash order of the build), and
   numbers a block's journal rows in the order of (cf, key) (layout 10 numbered them as written,
@@ -622,7 +643,27 @@ namespace includes:
   in an `activities` row and a `token_transfers` row's amount, the two row formats layout 11
   changes (both held a fixed `u128`, both hold the amount compact now; a layout-10 build stopped
   on both sync paths at a valid transaction whose cells of one token sum above `u128::MAX` for one
-  lock). A store stamped 2, 3, 4, 5, 6, 7, 8, 9 or 10 is refused.
+  lock); layout 12 (lane "token metadata one rule") makes a token's on-chain metadata a function
+  of the chain, by one rule on both sync paths, stated under `tokens` below (a layout-11 row the
+  live path wrote was merged field by field by where its batches were cut and missed a binding
+  made in a batch with no token amount and no claim; one the bulk sync wrote took a binding made
+  before its token's first block; on both paths a token minted beside another token's named
+  Unique Cell took that cell's name, and one minted beside a named and an unnamed Unique Cell
+  had no metadata where it now has the unnamed cell's): no row format changes. Layout 12's
+  re-sync set carries two more changes with no number of their own (lane "rvom harvest, re-sync
+  set"). K1: the live path counts the hourly transfer of a Spore, an m-NFT token or a `.bit`
+  account moved by one transaction, as the bulk sync does (stated under `stats_spore` and
+  `stats_mnft` below); a layout-11 build's live path counted none, so a layout-11 store holds the
+  hourly transfer rows of the blocks its bulk sync built and none of the blocks its live path
+  wrote (each such collection's 24-hour count fell to zero within a day of the hand-over). P2d: a
+  cell under the did:ckb type script whose type args are no id is an ordinary cell (stated under
+  "Protocol history" above). An older build stops at such a cell on both sync paths when its type
+  args are wider than 32 bytes or empty, so no older store holds one of those; one of 1 to 19
+  bytes it indexed as a did:ckb item on both paths (an identity row, outpoint rows, the
+  collection's statistics), which this build reads as an ordinary cell. By the contract's saved
+  source no cell can carry 1 to 19 bytes of type args, so no store of a real chain should hold
+  one; that rests on the source, not on the deployed binary. A store stamped 2, 3, 4, 5, 6, 7, 8,
+  9, 10 or 11 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
@@ -748,44 +789,60 @@ inline as Class C sealed aggregates:
   (resync fix round 2, B): its `name` / `symbol` / `decimals` are what the token's bound Unique Cell
   says, `metadata_source` is `Chain` (`None` exactly when all three are `None`), and
   `chain_metadata` (a `ChainTokenMetadata` with `name`, `symbol`, `decimals` and `binding`,
-  `XudtExtension` or `IssuanceCooccurrence`) keeps the bound Unique Cell's own values. The live
-  writer and the bulk snapshot writer both call `TokenInfo::merge_chain_metadata` through
-  `udt::apply_onchain_token_info` (an extension binding overwrites and replaces the chain values;
-  a co-occurrence fills gaps only and never displaces an earlier binding), on the same bytes on
-  both paths whatever labels exist, with the three exceptions listed here. The live writer writes
-  a token's row once a batch with all the batch says of the token (a transfer, its first cell that
-  carries an amount, a claim, a binding: one loop, `process_udt_transfers_batch_with_state`, called
-  for a batch that says any of the four), so a binding the live UDT stage collects reaches a stored
-  row whether or not the token itself moves in the batch. Three differences between the paths are
-  open (lane "token row and delta order", rounds 2 and 3). All three are on the live path and by
-  where a batch is cut: with the blocks concerned in ONE live batch the live row equals the bulk
-  sync's.
-  1. A binding made in a batch BEFORE the one that creates the token's first cell with an amount
-     is kept by the bulk sync and dropped by the live path: the token has no row to take it.
-  2. A live batch with no token cell that carries an amount, created or consumed, and no
-     max-supply claim does not look for bindings at all (`sync::batch`, the UDT stage's gate): a
-     binding made in such a batch is dropped by the live path and kept by the bulk sync.
-  3. Several bindings of one token. The bulk sync keeps ONE binding for the whole chain (the last
-     extension binding, else the first co-occurrence) and merges it into a fresh row; the live
-     path merges each batch's binding into the stored row. They differ in both directions:
-     - a later binding leaves empty a field an earlier one filled: an extension binding to a
-       Unique Cell with a name, then, in a later batch, one to a Unique Cell with an empty name,
-       leaves the first name in the live row and none in the bulk row (`chain_metadata` is the
-       later binding's on both);
-     - a later co-occurrence fills a field an earlier binding left empty: an extension binding to
-       a Unique Cell with an empty name, then, in a later batch, a co-occurrence with a Unique
-       Cell that has a name, puts that name in the live row (a co-occurrence fills gaps) and none
-       in the bulk row, whose one binding is the extension's (`chain_metadata` is the extension
-       binding's on both).
+  `XudtExtension` or `IssuanceCooccurrence`) keeps the bound Unique Cell's own values. A token's
+  on-chain metadata is a function of the chain, by ONE rule on both sync paths (layout 12, lane
+  "token metadata one rule"), in four sentences:
+  1. **One binding, whole.** The metadata is the values of ONE binding of the token: the last
+     extension binding in chain order among those that count (sentence 2), and where none counts
+     the first co-occurrence that counts. `name`, `symbol`, `decimals` and `chain_metadata` are
+     that binding's; a name or symbol its Unique Cell leaves empty is empty in the row. No field of
+     one binding fills what another left empty. `TokenInfo::merge_chain_metadata` is that as a
+     fold over the chain's bindings (an extension binding takes the place of whatever the row
+     held; a co-occurrence is taken only by a row that has no binding yet), so the row is the same
+     however the live path cuts the chain into batches. It leans on a stored row holding the
+     chain's values and nothing else (no writer reads a label): a row with any of the three fields
+     has `chain_metadata`, and the fields are that binding's.
+  2. **From the token's first block.** A binding counts when its block is at or after the token's
+     first block (the block its row says: the block of its first cell that carries an amount, zero
+     included). It is the max-supply claim's rule (`token_max_supply_claim`, above), by block and
+     never by the order of transactions inside a block: a binding in an earlier block names an id
+     nothing carries yet and is not the token's; one earlier in the token's own first block
+     counts. A co-occurrence always counts (it mints an amount of the token); an extension
+     binding can be earlier (a cell of the token too short for an amount beside the Unique Cell).
+  3. **The live path looks wherever a binding can be.** Every binding needs an output under the
+     Unique Cell's pair, so the live UDT stage is entered for a batch that creates one
+     (`token_helpers::creates_a_unique_cell`), as it is for a batch that moves a token cell with
+     an amount or holds a max-supply claim: a binding made in a batch with nothing else of a token
+     reaches the token's stored row. The bulk sync reads every transaction.
+  4. **A named Unique Cell is not read by the inference.** In one transaction, a Unique Cell
+     output that an xUDT output's extension names (the cell `bound_unique_cell` gives that
+     extension) is bound to that token by its extension, as it is to every token whose extension
+     names it (two tokens whose extensions name one cell are both bound to it); what it is shut
+     out of is the co-occurrence inference (`token_helpers::issuance_cooccurrence`, the one
+     function of both paths), which reads only the transaction's Unique Cell outputs that no
+     extension of the transaction names: at least one of them parses as token info, the parseable
+     ones agree on one info, and the transaction mints exactly one xUDT type (an xUDT output with
+     an amount whose type is on no input). A token that is only among a transaction's INPUTS
+     names nothing: an extension is read from outputs, so a Unique Cell created beside a token
+     that is consumed whole is named by no extension and is read by the inference.
 
-  Cases 1 and 2 need an xUDT cell too short for an amount whose extension names the Unique Cell;
-  case 3 needs two bindings of one token, one of them with an empty name or symbol. One property
-  of the co-occurrence rule is the same on both paths and is not a difference: it does not ask
-  whether the transaction's Unique Cell is bound to another token by that token's extension. A
-  transaction that creates a Unique Cell an extension xUDT names, has that token among its inputs
-  (it moves, it is not minted) and mints exactly one other xUDT type gives the minted token the
-  same cell's name, symbol and decimals too, as an `IssuanceCooccurrence` binding. The API joins
-  the token's curated label when it reads the token
+  Where the rule lives: the live path keeps every binding a batch makes of a token, in chain
+  order with its block (`OnchainTokenInfoTimeline`), and picks with the token's row
+  (`winner_through`: the row's first block); the token writer writes a token's row once a batch
+  with all the batch says of the token (a transfer, its first cell that carries an amount, a
+  claim, a binding: one loop, `process_udt_transfers_batch_with_state`, called for a batch that
+  says any of the four), in the scope of each block that changes it, so a rollback restores the
+  binding of any block. The bulk sync keeps a token's one binding with its block (the last
+  extension binding; a co-occurrence where the slot is empty or holds a binding from before the
+  token's first block) and its snapshot row takes it if it counts. Both merge through
+  `udt::apply_onchain_token_info`, on the same bytes on both paths whatever labels exist. (Layout
+  11 and earlier: the live path merged field by field, batch by batch, had no place for a binding
+  made before the token's row and did not look at a batch with no token amount and no claim; the
+  bulk sync kept a binding made before the token's first block; on both paths a token minted
+  beside another token's named Unique Cell took that cell's name as a co-occurrence; and on both
+  paths a token minted beside a named Unique Cell and an unnamed one that says other values had
+  no metadata, the two read together being ambiguous, where it now has the unnamed cell's.) The
+  API joins the token's curated label when it reads the token
   (`crates/api/src/token_identity.rs`, by `TokenInfo::attach_label`: the label wins where it states
   a field, the chain's values stay in `chain_metadata`, `metadata_source` becomes `Label`), every
   route through that one module, and reads `checked_metadata_source`, `chain_metadata_conflict` and
@@ -822,7 +879,26 @@ inline as Class C sealed aggregates:
   running supply that a day's burns would take below zero, a record count without its amount (or the
   reverse), and a `transfer_tx_count` above `tx_count` or zero beside mint / burn records. A rollback restores the whole row from the block journal. The script,
   cluster, spore and object daily rows keep the 32-byte pair codec (`apply_daily_pair`); each codec
-  rejects the other's width.
+  rejects the other's width. A cluster's daily row (`stats_spore` `0x11`) takes a consumed Spore
+  cell from a cluster that the two paths read differently, left for the round that reworks the live
+  precompute: the bulk sync from the cluster the consumed cell's own data names
+  (`record_spore_daily_delta`), the live path (`precompute_live_batch`) from the cluster its cache
+  by the Spore's type script hash names once the transaction's own outputs are read, which is the
+  cluster of the cell the same transaction creates again; they differ only for a Spore whose data
+  changes inside one transaction, which the Spore contract's source refuses (a transfer keeps the
+  whole `SporeData`; that every deployed binary is that source is not established).
+- `stats_spore` and `stats_mnft` hold the hourly transfer buckets of a Spore cluster (`0x0D`, by
+  the cluster id or the sole-Spores sentinel) and of an m-NFT class or the `.bit` collection
+  (`0x0E`): an i64 count per UTC hour. An item counts one transfer when one transaction consumes
+  its cell and creates it again (a `.bit` account only when the consumed AccountCell's lock is not
+  the new owner's), on both sync paths by one expression: the bulk sync in
+  `ObjectOwner::insert_spore`, `insert_mnft_token` and `insert_dotbit`, the live path in
+  `insert_spore_cell`, `insert_mnft_token_with_state` and `insert_dotbit_account_with_action`,
+  which read "consumed by this transaction" from the batch state its consume step fills (the live
+  path consumes a transaction's inputs before it inserts its outputs, so the item's row is never
+  live at the insert). Their readers are the asset catalog's 24-hour window
+  (`scan_all_spore_24h_transfers`, `scan_all_object_24h_transfers`, read by the API's warmup
+  alone) and the hourly retention sweep, which deletes the expired rows of m-NFT classes.
 
 ### Derived Aggregates
 

@@ -171,12 +171,84 @@ use rocksdb::DB;
 ///   row without an item delta has the same bytes. The bulk sync writes the
 ///   same `tokens` rows as layout 10's; only a re-sync puts the rows an
 ///   older LIVE path wrote, and every older row's token deltas, right.
+/// - 12: a token's on-chain metadata is a function of the chain, by one
+///   rule on both sync paths (lane "token metadata one rule"): the `name`,
+///   `symbol`, `decimals`, `metadata_source` and `chain_metadata` of a
+///   `tokens` row are the values of ONE binding of the token, whole: the
+///   last extension binding in chain order among those that count, and
+///   where none counts the first co-occurrence that counts; a binding
+///   counts from the token's first block (the block its row says); a
+///   Unique Cell an xUDT output's extension names is not read by the
+///   co-occurrence inference (it is bound by extension to each token whose
+///   extension names it: two tokens that name one cell are both bound to
+///   it). What a layout-11 store holds otherwise:
+///   - a row the LIVE path wrote was merged field by field, batch by batch
+///     (an extension binding replaced only the fields it stated, a
+///     co-occurrence filled the empty ones), so it can hold the name of one
+///     binding beside the symbol of another, by where the batches were cut;
+///     and it missed a binding made in a batch that held no token cell with
+///     an amount and no max-supply claim, which the live path did not look
+///     at;
+///   - a row the BULK sync wrote took a binding made in a block before its
+///     token's first block (the live path took it or not by the cut);
+///   - on both paths, a token minted in the transaction that creates
+///     another token's Unique Cell (named by that token's extension, that
+///     token not minted itself: it is among the inputs, or its naming
+///     output carries no amount) took that cell's name, symbol and decimals
+///     as a co-occurrence;
+///   - on both paths, a token minted beside a NAMED Unique Cell and an
+///     UNNAMED one that says other values has no metadata (the two infos,
+///     read together, were ambiguous); in layout 12 it has the unnamed
+///     cell's, by co-occurrence. This is the one direction in which layout
+///     12 gives the inference's name where layout 11 gave none.
+///
+///   No row format and no column family changes: the rows differ in what
+///   they say, and nothing in a layout-11 row tells which rule wrote it.
+///
+///   The re-sync set of layout 12 carries more, with no number of its own
+///   (lane "rvom harvest, re-sync set", round A):
+///   - K1: a Spore, an m-NFT token or a `.bit` account moved by one
+///     transaction (its cell consumed and created again by it; a `.bit`
+///     account for another owner) counts one hourly transfer of its
+///     collection (`stats_spore` 0x0D by the cluster, `stats_mnft` 0x0E by
+///     the class or the `.bit` collection) on the live path as on the bulk
+///     sync. A layout-11 build's LIVE path counted none (it consumed the
+///     transaction's inputs before it inserted the outputs and counted only
+///     a row still live at the insert), so a layout-11 store holds the
+///     hourly transfer rows of the blocks its bulk sync built and none of
+///     the blocks its live path wrote: each such collection's 24-hour
+///     transfer count fell to zero within a day of the hand-over. The key
+///     and the value are the same.
+///   - P2d: a cell under the did:ckb type script whose type args are no id
+///     this index holds (an id is 20 to 32 bytes) is no did:ckb item: an
+///     ordinary cell on both sync paths, where it is created and where it
+///     is spent, with no identity row, no outpoint index row and no
+///     collection statistics, its type script a type call on its activity
+///     rows (the indexer's `DidCkbParser::is_item_id`, one decision for
+///     every reader). What an older build did with such a cell, by the
+///     width of its type args:
+///     - wider than 32 bytes: it stops, on both sync paths ("did:ckb item
+///       id width is not indexable"), so no older store holds one. By the
+///       contract's saved source, read with `ckb-std` 1.1.0 (its Type ID
+///       check reads `args[0..20]` only), anyone can mint such a cell;
+///       that the deployed binary is that source is not established (the
+///       script is referenced by `type`, so its code can be replaced);
+///     - none: it stops too, on both paths (the bulk sync "did:ckb cell
+///       has empty type-script args", the live path the width error);
+///     - 1 to 19 bytes: it indexed the cell as a did:ckb ITEM on both
+///       paths (an identity row, outpoint rows, the collection's
+///       statistics), and this build reads it as an ordinary cell, so an
+///       older store that holds one holds rows this build does not write.
+///       By the saved contract source no cell can carry such args (its Type
+///       ID check needs 20 bytes, at a creation and at a spend), so no
+///       store of a real chain should hold one; that rests on the source,
+///       not on the deployed binary.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 11;
+pub const STORE_LAYOUT: u32 = 12;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -190,7 +262,11 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      script indexed with its lock and whether its type is Type ID, the amounts of xUDT-compatible \
      tokens on both sync paths, a token's row from its first cell that carries an amount on both \
      sync paths, a party's token deltas in the chain's order, token sums exact above u128 (a \
-     token delta and a transfer row hold their amount in a compact form)";
+     token delta and a transfer row hold their amount in a compact form), a token's on-chain \
+     metadata the values of one binding, counted from the token's first block, on both sync \
+     paths, a Unique Cell an extension names not read by the co-occurrence inference, the \
+     hourly transfer of a Spore, an m-NFT token or a .bit account moved by one transaction \
+     counted on the live path as on the bulk sync";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

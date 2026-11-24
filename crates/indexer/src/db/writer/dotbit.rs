@@ -371,9 +371,24 @@ struct OwnerTransitionContext<'a> {
     existing_entry: Option<&'a IdentityEntry>,
 }
 
+/// A `.bit` account a transaction consumed, kept for the account's
+/// re-creation in that transaction's outputs: the row's state before the
+/// consumption (the item action reads it) and the consumed AccountCell's own
+/// lock hash, the previous owner an hourly transfer is counted from. The two
+/// sources the bulk sync keeps per consumed account
+/// (`ConsumedIdentityAction` in `sync/bulk_build/owners/object.rs`: `state`
+/// and `dotbit_input_owner`).
+#[derive(Debug, Clone, Copy)]
+struct ConsumedDotbitAccount {
+    action: IdentityActionState,
+    input_owner: [u8; 32],
+}
+
 pub(crate) struct DotbitBatchState {
     accounts: HashMap<Vec<u8>, Option<IdentityEntry>>,
-    consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), IdentityActionState>,
+    /// The accounts consumed by a transaction, by (account id, tx hash),
+    /// taken by the account's re-creation in that transaction.
+    consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), ConsumedDotbitAccount>,
     stats: SharedEntityStatsOverlay,
     identity_aggs: HashMap<Vec<u8>, IdentityCollectionAggregate>,
     identity_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
@@ -634,14 +649,18 @@ impl BatchWriter {
         let consumed = state
             .consumed_for_actions
             .remove(&(account.account_id.clone(), tx_hash.to_vec()));
-        let previous =
-            IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
-                format!(
-                    ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
-                    hex::encode(&account.account_id),
-                    hex::encode(tx_hash)
-                )
-            })?;
+        let consumed_in_same_tx_owner = consumed.map(|consumed| consumed.input_owner);
+        let previous = IdentityActionState::for_output(
+            consumed.map(|consumed| consumed.action),
+            existing.as_ref(),
+        )
+        .with_context(|| {
+            format!(
+                ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
+                hex::encode(&account.account_id),
+                hex::encode(tx_hash)
+            )
+        })?;
         let action = classify_identity_output_action(
             previous.as_ref(),
             &account.owner_lock_hash,
@@ -742,32 +761,45 @@ impl BatchWriter {
         )?;
         state.put_identity_agg(cid, agg, batch);
 
-        // Track hourly transfers for existing live accounts being transferred
-        if was_live {
-            if old_owner.is_none() {
-                bail!(
-                    "dotbit live account missing owner_lock_hash during transfer: account_id=0x{}",
-                    hex::encode(&account.account_id)
-                );
-            }
-            if old_owner.as_deref() != Some(account.owner_lock_hash.as_slice()) {
-                let hour_bucket = ckbadger_common::stats_bucket::stats_hour_index(timestamp_ms)?;
-                let key = ckbadger_store::keys::encode_object_hourly_key(
-                    &DOTBIT_SENTINEL_COLLECTION,
-                    hour_bucket,
-                );
-                state.stats.mutate_hourly(
-                    self.store.as_ref(),
-                    block_number,
-                    &key,
-                    1,
-                    &|| {
-                        format!(
-                            "object_hourly .bit collection hour_bucket={hour_bucket} block={block_number}"
-                        )
-                    },
-                )?;
-            }
+        if was_live && old_owner.is_none() {
+            bail!(
+                "dotbit live account missing owner_lock_hash during transfer: account_id=0x{}",
+                hex::encode(&account.account_id)
+            );
+        }
+        // One hourly transfer of the `.bit` collection when the account has a
+        // previous owner that is not its new owner. The previous owner is
+        // read as the bulk sync reads it (`ObjectOwner::insert_dotbit`:
+        // `transfer_from_owner`): the row's owner while the row is still live
+        // at this insert, otherwise the lock of the AccountCell this same
+        // transaction consumed. A transaction's inputs are consumed before
+        // its outputs are inserted, so an account moved by one transaction
+        // never finds its row live here: its transfer was never counted
+        // while this read the row alone (lane "rvom harvest", K1).
+        let transfer_from_owner = if was_live {
+            old_owner.as_deref()
+        } else {
+            consumed_in_same_tx_owner.as_ref().map(<[u8; 32]>::as_slice)
+        };
+        if transfer_from_owner.is_some()
+            && transfer_from_owner != Some(account.owner_lock_hash.as_slice())
+        {
+            let hour_bucket = ckbadger_common::stats_bucket::stats_hour_index(timestamp_ms)?;
+            let key = ckbadger_store::keys::encode_object_hourly_key(
+                &DOTBIT_SENTINEL_COLLECTION,
+                hour_bucket,
+            );
+            state.stats.mutate_hourly(
+                self.store.as_ref(),
+                block_number,
+                &key,
+                1,
+                &|| {
+                    format!(
+                        "object_hourly .bit collection hour_bucket={hour_bucket} block={block_number}"
+                    )
+                },
+            )?;
         }
         batch.put_dotbit_account_outpoint(
             tx_hash,
@@ -799,9 +831,14 @@ impl BatchWriter {
     }
 
     /// Consume a .bit account. Returns `Some(DOTBIT_SENTINEL_COLLECTION)` if consumed.
+    ///
+    /// `input_owner` is the consumed AccountCell's own lock hash: the
+    /// previous owner of the account's re-creation in this transaction, if
+    /// the transaction creates it again.
     pub(crate) fn consume_dotbit_account_with_state(
         &self,
         account_id: &[u8],
+        input_owner: &[u8; 32],
         block_number: i64,
         tx_hash: &[u8],
         batch: &mut StoreBatch,
@@ -832,13 +869,16 @@ impl BatchWriter {
             let entry_snapshot = entry.clone();
             state.consumed_for_actions.insert(
                 (account_id.to_vec(), tx_hash.to_vec()),
-                IdentityActionState::from_entry(&entry).with_context(|| {
-                    format!(
-                        ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
-                        hex::encode(account_id),
-                        hex::encode(tx_hash)
-                    )
-                })?,
+                ConsumedDotbitAccount {
+                    action: IdentityActionState::from_entry(&entry).with_context(|| {
+                        format!(
+                            ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
+                            hex::encode(account_id),
+                            hex::encode(tx_hash)
+                        )
+                    })?,
+                    input_owner: *input_owner,
+                },
             );
             entry.is_live = false;
             entry.owner_lock_hash = None;
@@ -954,16 +994,21 @@ mod tests {
         })
     }
 
+    /// Consume `account_id`'s AccountCell, whose own lock hash is
+    /// `input_owner`.
     fn consume_account(
         writer: &BatchWriter,
         account_id: &[u8],
+        input_owner: &[u8],
         block_number: i64,
         tx_hash: &[u8],
         batch: &mut StoreBatch,
     ) -> Result<Option<Vec<u8>>> {
+        let input_owner: [u8; 32] = input_owner.try_into().expect("a 32-byte lock hash");
         in_one_batch(writer, batch, |batch, state| {
             writer.consume_dotbit_account_with_state(
                 account_id,
+                &input_owner,
                 block_number,
                 tx_hash,
                 batch,
@@ -1171,6 +1216,7 @@ mod tests {
         let err = consume_account(
             &writer,
             &account.account.account_id,
+            &account.account.owner_lock_hash,
             2,
             &[0x48; 32],
             &mut batch,
@@ -1405,6 +1451,7 @@ mod tests {
         consume_account(
             &writer,
             &account.account.account_id,
+            &account.account.owner_lock_hash,
             2,
             &tx_hash,
             &mut batch,
@@ -1416,6 +1463,7 @@ mod tests {
         let err = consume_account(
             &writer,
             &account.account.account_id,
+            &account.account.owner_lock_hash,
             3,
             &tx_hash,
             &mut batch,
@@ -1469,6 +1517,12 @@ mod tests {
         writer
             .consume_dotbit_account_with_state(
                 &account.account.account_id,
+                account
+                    .account
+                    .owner_lock_hash
+                    .as_slice()
+                    .try_into()
+                    .unwrap(),
                 2,
                 &consume_tx_hash,
                 &mut batch,
@@ -1498,6 +1552,96 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(entry.is_live);
+    }
+
+    /// Lane "rvom harvest", K1, the rule's three cases, by the bulk sync's
+    /// expression (`ObjectOwner::insert_dotbit`): an account whose
+    /// AccountCell one transaction consumes and creates again counts one
+    /// hourly transfer of the `.bit` collection when the consumed cell's
+    /// lock is not the new owner; none when it is (a renewal, an edit); and
+    /// none when another transaction creates it (no previous owner: the row
+    /// is not live and that transaction consumed no cell of the account).
+    #[test]
+    fn test_an_account_moved_by_one_transaction_is_one_hourly_transfer() {
+        let hour_ms = 3_600_000_i64;
+        let key = ckbadger_store::keys::encode_object_hourly_key(&DOTBIT_SENTINEL_COLLECTION, 1);
+        let account_of = |owner: u8| ParsedDotbitAccountOutput {
+            output_index: 0,
+            account: crate::parser::dotbit::ParsedDotbitAccount {
+                account_id: vec![0x11; 20],
+                account: Some("alice.bit".to_string()),
+                type_script_hash: vec![0x21; 32],
+                next_account_id: None,
+                expired_at: None,
+                registered_at: None,
+                status: None,
+                owner_lock_hash: vec![owner; 32],
+            },
+        };
+        // (the consumed cell's lock, the transaction that creates the account
+        // again: the consuming one or another, the new owner) -> transfers
+        for (what, recreated_by_the_consuming_tx, new_owner, expected) in [
+            (
+                "moved to another owner by one transaction",
+                true,
+                0x32u8,
+                1i64,
+            ),
+            (
+                "created again by its consuming transaction for its owner",
+                true,
+                0x31,
+                0,
+            ),
+            (
+                "consumed by one transaction, created by another",
+                false,
+                0x32,
+                0,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+            let writer = BatchWriter::new(store.clone(), store.clone());
+            let mut batch = StoreBatch::new(writer.store());
+            insert_account(&writer, &account_of(0x31), &[0x41; 32], 1, 0, &mut batch).unwrap();
+            batch.commit().unwrap();
+
+            let consuming_tx = [0x42u8; 32];
+            let creating_tx = if recreated_by_the_consuming_tx {
+                consuming_tx
+            } else {
+                [0x43; 32]
+            };
+            let mut batch = StoreBatch::new(writer.store());
+            let stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
+            let mut state = writer.new_dotbit_batch_state(stats.clone());
+            writer
+                .consume_dotbit_account_with_state(
+                    &[0x11; 20],
+                    &[0x31; 32],
+                    2,
+                    &consuming_tx,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            writer
+                .insert_dotbit_account_with_state(
+                    &account_of(new_owner),
+                    &creating_tx,
+                    2,
+                    hour_ms,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+            assert_eq!(
+                stats.current_hourly(writer.store(), &key).unwrap(),
+                expected,
+                "{what}"
+            );
+        }
     }
 
     #[test]
@@ -1531,6 +1675,12 @@ mod tests {
         writer
             .consume_dotbit_account_with_state(
                 &account.account.account_id,
+                account
+                    .account
+                    .owner_lock_hash
+                    .as_slice()
+                    .try_into()
+                    .unwrap(),
                 1,
                 &tx_hash,
                 &mut batch,
@@ -1798,6 +1948,7 @@ mod tests {
         let result = writer
             .consume_dotbit_account_with_state(
                 &account_id,
+                owner.as_slice().try_into().unwrap(),
                 200,
                 &[0xFF; 32],
                 &mut batch,
@@ -1971,7 +2122,7 @@ mod tests {
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 120, |batch| {
-            consume_account(&writer, &account_id, 120, &[0xD1; 32], batch).unwrap();
+            consume_account(&writer, &account_id, &owner, 120, &[0xD1; 32], batch).unwrap();
             script_rows(batch, 1, 0, 0);
         })
         .unwrap();

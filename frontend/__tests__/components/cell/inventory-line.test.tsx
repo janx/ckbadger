@@ -19,6 +19,7 @@ import {
   RUSD_TYPE_HASH,
 } from '@/__tests__/utils/compatible-token-cell';
 import { dasRootAccountCell } from '@/__tests__/utils/das-root-account-cell';
+import { didCkbCellWithoutAnId } from '@/__tests__/utils/did-ckb-cell-without-an-id';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -416,6 +417,21 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
       /^This cell is a dep group of 2 cells$/
     );
+  });
+
+  // Lane "rvom harvest, re-sync set", round A (P2d): a cell under the did:ckb type script whose type
+  // args are no id (the API answers `display: null` for it since 7d6d6b96) was named a did:ckb
+  // identity from its type args, a link to an item page that has no row. It is an ordinary cell
+  // under that type script, said as every such cell is.
+  it('says a did:ckb-typed cell with no display by its type script, not an identity link and not an error in place', () => {
+    view(didCkbCellWithoutAnId(), { typeName: 'did:ckb' });
+    expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+    expect(screen.queryByTestId('cell-inventory')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByTestId('cell-kind')).toHaveTextContent(
+      /^This cell carries the type script did:ckb$/
+    );
+    expect(api.getItemProtocol).not.toHaveBeenCalled();
   });
 
   // Lane "rvom harvest", A3: the DAS root AccountCell (a `.bit` AccountCell naming no account;

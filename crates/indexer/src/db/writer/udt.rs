@@ -958,9 +958,11 @@ impl TokenRowThroughBatch<'_> {
         ) {
             apply_observed_max_supply(self.type_hash, &mut row, claim.max_supply, report);
         }
+        // The token's row says which bindings count too: those from its
+        // first block on (`OnchainTokenInfoTimeline::winner_through`).
         if let Some(bound) = self
             .onchain
-            .and_then(|timeline| timeline.winner_through(block_number))
+            .and_then(|timeline| timeline.winner_through(row.first_seen_block, block_number))
         {
             if report {
                 apply_onchain_token_info(self.type_hash, &mut row, Some(bound));
@@ -1050,19 +1052,34 @@ fn claims_of<'a>(
 
 /// How a token's on-chain Unique Cell metadata merges into the row about to
 /// be stored. Both sync modes call this: live sync from the batch writer,
-/// bulk sync from `TokenOwner::emit_snapshot_rows`. The rule itself —
-/// precedence by binding, the stored source, the kept chain values — is
-/// `TokenInfo::merge_chain_metadata` (`ckbadger-store` `token_metadata.rs`),
-/// the one definition label import and the API also read (IV-26).
+/// bulk sync from `TokenOwner::emit_snapshot_rows`, each with the binding
+/// that counts for the token (`OnchainTokenInfoTimeline::winner_through`;
+/// the bulk owner's one binding, from the token's first block). The rule
+/// itself — one binding, whole: an extension binding takes the place of
+/// what the row held, a co-occurrence is taken only by a row without a
+/// binding — is `TokenInfo::merge_chain_metadata` (`ckbadger-store`
+/// `token_metadata.rs`), the one definition (IV-26).
 ///
-/// `info` must already carry whatever the store holds for this token, because
-/// precedence is decided against it.
+/// `info` must already carry whatever the store holds for this token: whether
+/// a co-occurrence is taken is decided against it, and the report compares
+/// with it.
 ///
-/// Whichever side wins, a *disagreement* is reported and persisted (the
-/// stored source plus `chain_metadata`, which the API serves as `conflict`).
-/// This is the only moment in the process where both values exist: label
-/// import runs before the first block is indexed, so the conflict check it
-/// performs can only compare a label against the label it wrote itself.
+/// What is reported (a warning, for the batch's final row): the binding
+/// states a name, a symbol or decimals other than `info` holds
+/// (`stored -> binding`). A stored row holds the values of one binding of
+/// the token and no label, so this is a later binding against the one the
+/// row holds. It fires on the live path, when the token's row is stored
+/// already and the batch's binding that counts states other values: an
+/// extension binding (the row then takes it, whole) or a co-occurrence (the
+/// row keeps what it holds; the co-occurrence's values are kept nowhere).
+/// It does not fire for a row the batch itself creates (a fresh row states
+/// nothing), nor in the bulk sync, which merges a token's one binding into a
+/// fresh row: so whether two bindings of a token are reported apart depends
+/// on where the live batches are cut, as no stored row does. Nothing of a
+/// disagreement is stored. A curated label against the chain is another
+/// comparison, made where the label is: label import's log line
+/// (`label_import::label_override_conflicts`) and the API's `conflict` on
+/// the row it joins the label to.
 pub(crate) fn apply_onchain_token_info(
     type_hash: &[u8],
     info: &mut TokenInfo,
@@ -1076,14 +1093,17 @@ pub(crate) fn apply_onchain_token_info(
             token_type_hash = %hex::encode(type_hash),
             binding = ?bound.binding,
             %divergence,
-            authority = match bound.binding {
-                crate::sync::token_helpers::OnchainInfoBinding::XudtExtension => "chain",
-                crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence => "stored",
+            row = match bound.binding {
+                crate::sync::token_helpers::OnchainInfoBinding::XudtExtension => {
+                    "takes the binding, whole"
+                }
+                crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence => {
+                    "keeps what it holds"
+                }
             },
-            "stored token metadata disagrees with the token's own on-chain Unique Cell \
-             (shown as `stored -> chain`); if the stored value came from a bundled label, \
-             the label contradicts the chain and the correction belongs upstream in \
-             token-labels"
+            "a binding of the token states other values than its stored row, which holds an \
+             earlier binding's (shown as `stored -> binding`): an extension binding takes the \
+             row's place, a co-occurrence leaves the row as it is"
         );
     }
 }
@@ -3789,33 +3809,79 @@ mod tests {
         }
     }
 
+    /// A STORED row with the fields of [`token_with_metadata`]: the chain's,
+    /// bound to a Unique Cell that says them, by `binding`. (A stored row
+    /// holds no label; what gives it a name is a binding.)
+    fn token_bound_by(binding: crate::sync::token_helpers::OnchainInfoBinding) -> TokenInfo {
+        TokenInfo {
+            metadata_source: Some(ckbadger_store::types::TokenMetadataSource::Chain),
+            chain_metadata: Some(ckbadger_store::types::ChainTokenMetadata {
+                name: Some("Labelled".to_string()),
+                symbol: Some("LBL".to_string()),
+                decimals: 4,
+                binding,
+            }),
+            ..token_with_metadata()
+        }
+    }
+
+    /// A co-occurrence is taken, whole, only by a row that has no binding
+    /// yet; a row bound already, by an extension or by an earlier
+    /// co-occurrence, keeps what it holds.
+    ///
+    /// (Re-pinned in lane "token metadata one rule", sentence 1, from
+    /// `test_apply_onchain_token_info_cooccurrence_fills_gaps_only`: the
+    /// rule changed by the owner's word, from a merge field by field to one
+    /// binding, whole. Its second half fed a row whose fields a label had
+    /// written and that held no binding, which no store holds (a stored row
+    /// is the chain's, resync fix round 2, B); "already-known metadata is
+    /// never overwritten" is asserted of the rows that exist: one bound by
+    /// an extension, one by an earlier co-occurrence.)
     #[test]
-    fn test_apply_onchain_token_info_cooccurrence_fills_gaps_only() {
+    fn test_apply_onchain_token_info_cooccurrence_is_taken_only_by_a_row_without_a_binding() {
         let type_hash = vec![0xAB; 32];
         let map = onchain_map(
             &type_hash,
             crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
         );
 
-        // Gaps are filled…
+        // A row without a binding takes it, whole…
         let mut empty = token_without_metadata();
         apply_onchain_token_info(&type_hash, &mut empty, map.get(&type_hash));
         assert_eq!(empty.name.as_deref(), Some("OnChain"));
         assert_eq!(empty.symbol.as_deref(), Some("OC"));
         assert_eq!(empty.decimals, Some(8));
+        assert_eq!(
+            empty.chain_metadata.as_ref().map(|chain| chain.binding),
+            Some(crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence)
+        );
 
         // …but already-known metadata is never overwritten.
-        let mut labelled = token_with_metadata();
-        apply_onchain_token_info(&type_hash, &mut labelled, map.get(&type_hash));
-        assert_eq!(labelled.name.as_deref(), Some("Labelled"));
-        assert_eq!(labelled.symbol.as_deref(), Some("LBL"));
-        assert_eq!(labelled.decimals, Some(4));
+        for binding in [
+            crate::sync::token_helpers::OnchainInfoBinding::XudtExtension,
+            crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
+        ] {
+            let mut bound = token_bound_by(binding);
+            let before = bound.clone();
+            apply_onchain_token_info(&type_hash, &mut bound, map.get(&type_hash));
+            assert_eq!(bound.name.as_deref(), Some("Labelled"));
+            assert_eq!(bound.symbol.as_deref(), Some("LBL"));
+            assert_eq!(bound.decimals, Some(4));
+            assert_eq!(bound, before, "{binding:?}: the row keeps its binding");
+        }
     }
 
     #[test]
     fn test_apply_onchain_token_info_extension_binding_still_overwrites() {
-        // The cryptographic extension binding keeps its long-standing
-        // always-write semantics (label import re-overwrites at startup).
+        // An extension binding takes the place of whatever the row holds,
+        // whole.
+        //
+        // (Round 2, T3: `token_with_metadata()` is a row whose fields a
+        // LABEL wrote and that holds no binding. That is not a stored row's
+        // state: a stored row is the chain's, and a label is joined when it
+        // is read. This test and the others that hand the merge such a row,
+        // here and in `label_import.rs`, hold the merge and its report on
+        // that hand-made state.)
         let type_hash = vec![0xAC; 32];
         let map = onchain_map(
             &type_hash,
@@ -3831,18 +3897,29 @@ mod tests {
 
     #[test]
     fn test_cooccurrence_binding_reports_metadata_it_is_forbidden_to_write() {
-        // The regression: a curated label that contradicts the token's own
-        // Unique Cell keeps winning here forever (label import runs before the
-        // first block is indexed, so the row is never empty by the time the
-        // chain value shows up). Silently dropping the chain value is what made
-        // the wrong RGB++ symbol survive until a human noticed it in the UI.
+        // A co-occurrence that states other values than the row holds
+        // writes nothing (the row keeps its binding) and is reported: a
+        // disagreement dropped in silence is seen by nobody. (The test began
+        // as the regression of a row a curated label had written, which won
+        // over the token's own Unique Cell unseen: how the wrong RGB++
+        // symbol survived until a human noticed it in the UI. No row holds a
+        // label any more.)
+        //
+        // (Re-pinned in lane "token metadata one rule", sentence 1: the row
+        // was one a label had written, with no binding, and the test pinned
+        // that a co-occurrence filled gaps only. No store holds that row, and
+        // a co-occurrence is taken whole by a row without a binding. The row
+        // is now one the chain bound, by an extension, to the same values:
+        // the co-occurrence that disagrees is still reported and still
+        // writes nothing, which is what the test holds.)
         let type_hash = vec![0xAD; 32];
         let map = onchain_map(
             &type_hash,
             crate::sync::token_helpers::OnchainInfoBinding::IssuanceCooccurrence,
         );
 
-        let mut labelled = token_with_metadata();
+        let mut labelled =
+            token_bound_by(crate::sync::token_helpers::OnchainInfoBinding::XudtExtension);
         let (_, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
             apply_onchain_token_info(&type_hash, &mut labelled, map.get(&type_hash));
         });
@@ -3903,9 +3980,15 @@ mod tests {
 
     #[test]
     fn test_empty_onchain_strings_assert_nothing_and_are_not_reported() {
-        // A Unique Cell may carry an empty name/symbol. The write path skips
-        // those, so the divergence check must skip them too — otherwise it
-        // reports a conflict against a value that is never written.
+        // A Unique Cell may carry an empty name/symbol. An empty field
+        // asserts nothing, so the divergence check reports no conflict
+        // against it.
+        //
+        // (Re-pinned in lane "token metadata one rule", sentence 1: the rule
+        // changed by the owner's word. The write path skipped an empty name
+        // or symbol of an extension binding and the row kept what it held;
+        // the binding is now the row's, whole, so the name and the symbol
+        // it leaves empty are empty in the row. The report is as it was.)
         let type_hash = vec![0xB0; 32];
         let mut map = onchain_map(
             &type_hash,
@@ -3921,7 +4004,18 @@ mod tests {
             apply_onchain_token_info(&type_hash, &mut labelled, map.get(&type_hash));
         });
         assert!(logs.is_empty(), "empty chain fields assert nothing: {logs}");
-        assert_eq!(labelled.name.as_deref(), Some("Labelled"));
-        assert_eq!(labelled.symbol.as_deref(), Some("LBL"));
+        assert_eq!(
+            (
+                labelled.name.as_deref(),
+                labelled.symbol.as_deref(),
+                labelled.decimals
+            ),
+            (None, None, Some(4)),
+            "the extension binding, whole: its empty name and symbol are the row's"
+        );
+        assert_eq!(
+            labelled.metadata_source,
+            Some(ckbadger_store::types::TokenMetadataSource::Chain)
+        );
     }
 }

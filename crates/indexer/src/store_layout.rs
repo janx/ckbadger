@@ -331,6 +331,62 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(10));
     }
 
+    /// Lane "token metadata one rule" (layout 12): a store stamped 11 holds
+    /// `tokens` rows whose on-chain metadata is not a function of the chain.
+    /// A row the LIVE path wrote was merged field by field, by where its
+    /// batches were cut (the name of one binding beside the symbol of
+    /// another), and missed a binding made in a batch with no token amount
+    /// and no claim; a row the BULK sync wrote took a binding made before
+    /// its token's first block; and on both paths a token minted beside
+    /// another token's named Unique Cell took that cell's name, and one
+    /// minted beside a named and an unnamed Unique Cell had none (it has
+    /// the unnamed cell's now). Refused before anything is written, both
+    /// layouts named.
+    ///
+    /// (Round 2, W1: the last phrase of the refusal's words read "a Unique
+    /// Cell an extension names naming no other token", which says more
+    /// than the rule: only the co-occurrence inference is shut out, and two
+    /// tokens whose extensions name one cell are both bound to it. The
+    /// phrase asserted here follows the words.)
+    ///
+    /// (Lane "rvom harvest, re-sync set", round A, part 3, W-c: the re-sync
+    /// set of layout 12 carries K1 too, a change of what a store holds
+    /// against layout 11 (the hourly transfer rows a layout-11 LIVE path
+    /// never wrote), which the layout's doc said and the refusal's words did
+    /// not. The words now say it, and the phrase is asserted here beside the
+    /// others: a re-pin by adding, nothing taken out.)
+    #[test]
+    fn a_store_stamped_before_the_one_metadata_rule_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(11).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 11")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "a token's on-chain metadata the values of one binding, counted from the \
+                     token's first block, on both sync paths"
+                )
+                && words.contains(
+                    "a Unique Cell an extension names not read by the co-occurrence inference"
+                )
+                && words.contains(
+                    "the hourly transfer of a Spore, an m-NFT token or a .bit account moved by \
+                     one transaction counted on the live path as on the bulk sync"
+                )
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(11));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();

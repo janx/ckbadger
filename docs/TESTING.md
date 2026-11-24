@@ -738,7 +738,28 @@ calendar, with **zero tolerance** —
   held to it (`db/writer/udt.rs`); every API route over a live-written
   store, exact strings (`crates/api/tests/api_address_holdings.rs`); the
   pool mirror, a pending spend and a pending mint (`crates/api/src/pool`);
-  and S19's lookup and run above u128 (`verify/api_checks.rs`). The
+  and S19's lookup and run above u128 (`verify/api_checks.rs`). A token's
+  name, symbol and decimals are no verify check's: they are the values of
+  ONE binding of the token to a Unique Cell, whole, counted from the
+  token's first block, the same row on the bulk sync and however the live
+  path is cut into batches (`docs/STORE_SCHEMA.md`, `tokens`; store layout
+  12). What holds that: `sync::batch`'s `live_token_binding`, each chain
+  written by the bulk sync, by the live path a block a batch and by the
+  live path in one batch (`token_row_on_three_ways`: one row, and each live
+  store the bulk sync's by the parity harness), for a binding before and
+  in the token's first block, a binding in a batch with no token amount
+  and no claim, several bindings of one token, a Unique Cell one token's
+  extension names beside another token's mint, and a rollback of the block
+  that changed the binding, a Unique Cell a witness-mode extension names, and
+  two tokens whose extensions name one Unique Cell; the hand-over (the bulk
+  sync ends before a co-occurrence the live path then meets: the row of a
+  bulk sync of the whole chain) and rollbacks of a block that holds a binding
+  alone and of a token's first block after an earlier binding
+  (`tests/rollback_property.rs`); `/tokens/{hash}` over a store whose block 1
+  the bulk sync wrote and whose block 2 the live path wrote
+  (`crates/api/tests/api_address_holdings.rs`); and the unit tests of the
+  fold (`ckbadger-store`'s `token_metadata`) and of the collectors
+  (`sync/token_helpers.rs`, the bulk token owner). The
   oracle states the rule independently rather than borrowing the writers'
   parser, so a writer that drifts from it fails here.
 - **Selection.** `--entity token:<type_hash>` (repeatable) picks entities

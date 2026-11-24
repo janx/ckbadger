@@ -19,6 +19,10 @@ import {
   RUSD_TYPE_HASH,
 } from '@/__tests__/utils/compatible-token-cell';
 import { dasRootAccountCell } from '@/__tests__/utils/das-root-account-cell';
+import {
+  DID_CKB_ARGS_WITHOUT_AN_ID,
+  didCkbCellWithoutAnId,
+} from '@/__tests__/utils/did-ckb-cell-without-an-id';
 
 // Real cells from the local mainnet API (2026-11-03): the user's Nervape Mask object, an RGB++
 // token cell, a DAO deposit and a withdraw request, one cell of each identity standard and an
@@ -298,6 +302,31 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
       } as unknown as Cell['dataAnalysis'],
     });
     expect(cellInventoryItem(ring, 'row')).toBe(null);
+  });
+
+  // Lane "rvom harvest, re-sync set", round A (P2d). A cell under the did:ckb type script whose type
+  // args are no id (wider than 32 bytes; anyone can mint one) is an ordinary cell on both sync paths
+  // since 7d6d6b96, and the API gives it `display: null`. The line named it a did:ckb identity from
+  // its type args all the same, linking to an item page that has no row. A cell is what the API's
+  // `display` says it is: with none it is no item, and the page says it by its scripts.
+  it('names no item for a did:ckb-typed cell the API gives no display (type args that are no id)', () => {
+    const wide = didCkbCellWithoutAnId();
+    expect(wide.protocolScript?.type).toBe('did-ckb');
+    expect(wide.type?.args).toBe(DID_CKB_ARGS_WITHOUT_AN_ID);
+    expect(wide.display).toBe(null);
+    expect(cellInventoryItem(wide, 'row')).toBe(null);
+    // args shorter than an id (the contract refuses them; the API's rule gives them no display too)
+    // are no item either, not an in-place error on their width
+    expect(cellInventoryItem({ ...wide, type: { ...wide.type!, args: '0x' } }, 'row')).toBe(null);
+    // the page does not judge the width itself: the same cell without the API's `display: null`
+    // (as the capture, older than the field) is still read as the item its type args name
+    expect(cellInventoryItem({ ...wide, display: undefined } as unknown as Cell, 'row')).toEqual({
+      kind: 'identity',
+      standard: 'did',
+      id: DID_CKB_ARGS_WITHOUT_AN_ID,
+      name: null,
+      href: `/identities/did/${DID_CKB_ARGS_WITHOUT_AN_ID}`,
+    });
   });
 
   // Lane "rvom harvest", A3. The API gives a `.bit` AccountCell whose data names no account (the

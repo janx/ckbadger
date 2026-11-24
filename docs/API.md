@@ -540,8 +540,12 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     on every other cell.
   - `display: TransactionCellDisplay | null` — the token / object / identity / file display the
     transaction detail serves for this cell (`transaction_cells::from_parts`), `null` when its
-    type script has none, and for a `.bit` AccountCell whose data names no account (the DAS root
-    AccountCell): the indexer gives such a cell no identity, so it has no display.
+    type script has none, for a cell under the did:ckb type script whose type args are no
+    id (an id is 20 to 32 bytes): such a cell is no did:ckb item, on this endpoint, on the
+    transaction detail and among an address's cells (where its `class` is `script`); its
+    `typeCellType` / `cellType` stays `did-ckb`, the script it is under; and for a `.bit`
+    AccountCell whose data names no account (the DAS root AccountCell): the indexer gives such
+    a cell no identity, so it has no display.
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,
@@ -739,7 +743,7 @@ handler reads. Both are always present (the route answers 503 until the store ha
 
 `/statistics/network` also states `storeLayout: number | null`: the layout the domain store was built
 with (`sync_meta` `store_layout`, stamped by the indexer; `null` on a store not stamped yet). The
-API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 11 at this
+API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 12 at this
 writing), so a running API answers its own layout; the verify check `store_layout_matches_build`
 holds the field to the verifier's build, so a skipped re-sync or a mismatched API build is seen.
 

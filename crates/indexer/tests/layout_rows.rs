@@ -60,7 +60,11 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// no item delta, and `token_transfers` is not among the picks (the two
 /// formats are pinned byte for byte by the store's
 /// `a_token_delta_and_a_transfer_row_hold_their_sum_compact_and_exact`).
-const EXPECTED_STORE_LAYOUT: u32 = 11;
+/// Layout 12 (lane "token metadata one rule") changes what a `tokens` row
+/// says of its token's on-chain metadata (one binding, whole, from the
+/// token's first block), not a row format; re-pinned on purpose from 11, the
+/// rows below unchanged (no `tokens` row is among the picks).
+const EXPECTED_STORE_LAYOUT: u32 = 12;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

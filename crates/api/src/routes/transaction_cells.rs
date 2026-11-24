@@ -94,6 +94,12 @@ pub fn read_udt_amount(standard: &UdtStandard, data: &[u8]) -> UdtAmountReading 
     }
 }
 
+/// Whether a cell under this type script has a display, by its pair; a cell
+/// under the did:ckb type script only when it is a did:ckb item (its type
+/// args an id of 20 to 32 bytes: the indexer's one decision,
+/// `DidCkbParser::is_item_id`). With other args it is an ordinary cell the
+/// index holds no identity of, and has no display (lane "rvom harvest",
+/// P2d).
 pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
     let Some(script) = script else {
         return Ok(false);
@@ -103,21 +109,23 @@ pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
         ckbadger_common::hash_type_from_label(&script.hash_type)
             .ok_or_else(|| anyhow!("invalid script hash type {}", script.hash_type))?,
     );
-    Ok(
-        UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type).is_some()
-            || matches!(
-                PROTOCOL_REGISTRY.protocol(&code_hash, hash_type),
-                Some(
-                    ProtocolScript::SporeNft
-                        | ProtocolScript::MnftToken
-                        | ProtocolScript::DidCkb
-                        | ProtocolScript::BitCell
-                        | ProtocolScript::DotbitAccount
-                        | ProtocolScript::DotCellAccount
-                        | ProtocolScript::Ckbfs
-                )
-            ),
-    )
+    if UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type).is_some() {
+        return Ok(true);
+    }
+    Ok(match PROTOCOL_REGISTRY.protocol(&code_hash, hash_type) {
+        Some(
+            ProtocolScript::SporeNft
+            | ProtocolScript::MnftToken
+            | ProtocolScript::BitCell
+            | ProtocolScript::DotbitAccount
+            | ProtocolScript::DotCellAccount
+            | ProtocolScript::Ckbfs,
+        ) => true,
+        Some(ProtocolScript::DidCkb) => {
+            DidCkbParser::is_item_id(&hex::decode(script.args.trim_start_matches("0x"))?)
+        }
+        _ => false,
+    })
 }
 
 /// Whether a `.bit` AccountCell is an account: ONE decision, the indexer's.
@@ -296,13 +304,16 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
         return Ok(Some(result));
     }
     let (id, name, standard) = match protocol {
-        Some(ProtocolScript::DidCkb) => (
-            DidCkbParser::parse_did_parsed_cell(cell)
-                .ok_or_else(malformed)?
-                .did_id,
-            None,
-            IdentityStandard::DidCkb,
-        ),
+        // A did:ckb item, or (type args that are no id) no item at all:
+        // the one decision, read through the parse. Not a malformed cell:
+        // the index holds it as an ordinary cell, and a chain can carry one
+        // (above 32 bytes, by the contract's saved source; that the
+        // deployed binary is that source is not established: the indexer's
+        // `parser::did_ckb` module doc says what is known and how).
+        Some(ProtocolScript::DidCkb) => match DidCkbParser::parse_did_parsed_cell(cell) {
+            Some(did) => (did.did_id, None, IdentityStandard::DidCkb),
+            None => return Ok(None),
+        },
         Some(ProtocolScript::BitCell) => {
             let p = BitCellParser::parse_parsed_cell(cell).ok_or_else(malformed)?;
             (p.identity_id, Some(p.account), IdentityStandard::BitCell)
@@ -783,6 +794,74 @@ mod tests {
         )
         .unwrap()
         .is_none());
+    }
+    /// Lane "rvom harvest", P2d: a cell under the did:ckb type script has a
+    /// display exactly when its type args are an id this index holds (20 to
+    /// 32 bytes, the indexer's one rule `DidCkbParser::is_item_id`): an
+    /// indexed cell and a pending one alike. With other args it is no item:
+    /// no display, and no error for the identity row it has none of (the
+    /// display answered `missing indexed identity metadata` for an indexed
+    /// one, and named a pending one an identity of its args).
+    #[test]
+    fn a_did_ckb_typed_cell_has_a_display_exactly_when_its_type_args_are_an_id() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
+            .protocol_pairs()
+            .find(|(_, p)| *p == ProtocolScript::DidCkb)
+            .unwrap();
+        let script_of = |args_len: usize| ScriptResponse {
+            code_hash: format!("0x{}", hex::encode(code_hash)),
+            hash_type: ckbadger_common::hash_type_label(hash_type).unwrap().into(),
+            args: format!("0x{}", "71".repeat(args_len)),
+        };
+        for (args_len, is_item) in [
+            (0, false),
+            (19, false),
+            (20, true),
+            (32, true),
+            (33, false),
+            (64, false),
+        ] {
+            let script = script_of(args_len);
+            assert_eq!(
+                has_display(Some(&script)).unwrap(),
+                is_item,
+                "{args_len} bytes of type args"
+            );
+            // a pending cell (no row is asked for)
+            let pending = from_parts(
+                &store,
+                "100000000000",
+                &script,
+                Some(&script),
+                b"did",
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                pending
+                    .as_ref()
+                    .map(|display| (display.kind, display.id.clone())),
+                is_item.then(|| ("identity", script.args.clone())),
+                "{args_len} bytes of type args, pending"
+            );
+            // an indexed cell: an item must find its row, a cell that is no
+            // item has none to find
+            let indexed = from_parts(&store, "100000000000", &script, Some(&script), b"did", true);
+            if is_item {
+                assert!(
+                    format!("{:#}", indexed.unwrap_err())
+                        .contains("missing indexed identity metadata"),
+                    "{args_len} bytes of type args, indexed"
+                );
+            } else {
+                assert!(
+                    indexed.unwrap().is_none(),
+                    "{args_len} bytes of type args, indexed"
+                );
+            }
+        }
     }
     #[test]
     fn pending_spore_has_exact_identity_without_inventing_media_or_collection_name() {

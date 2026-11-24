@@ -371,16 +371,17 @@ process telemetry (`runtime_status`, `sync_progress`, `memory_stats`, `backgroun
 session marker; `network_identity`, `genesis_baseline`, `secondary_epoch_reward`; derive state
 (`derive:*`) and the three derived aggregates' rows (derive scheduler and reset); the pending
 reconciliation marker (`reorg_reconcile_pending`) and the deep-fork withdrawal of `live_cell_summary:current`;
-the DAO tip summary's rows; and label import's rows (`tokens`, `token_labels`,
-`script_info`, `script_versions` with their label / family indexes, `script_families`,
-`script_family_by_name`). Label metadata is not chain state: a rollback through a block journaled
+the DAO tip summary's rows; and label import's rows (`token_labels`, `script_info`,
+`script_versions` with their label / family indexes, `script_families`, `script_family_by_name`;
+no `tokens` row: a token's row holds what the chain says, and label import keeps a curated label
+in `token_labels` alone). Label metadata is not chain state: a rollback through a block journaled
 before a label change restores that block's pre-change rows until the next import. An entry marked
 never-journaled is staged straight into the commit even by a journaled batch; the others are also
 journaled by live batches in their block's scope.
 
-An entry that covers a whole column family — the three derived aggregates and label import's eight
-CFs, `tokens` and `dao_live_agg` among them, which live batches also journal (`script_info` and
-`token_labels` no batch journals) — names the **one
+An entry that covers a whole column family — the three derived aggregates and label import's seven
+CFs, `script_versions` and `dao_live_agg` among them, which live batches also journal
+(`script_info` and `token_labels` no batch journals) — names the **one
 writer** it admits (`OutsideWriter`): the derive scheduler writes through
 `StoreBatch::outside_journal(store, OutsideWriter::Derive)`, and `label_import::import_all` opens
 `CkbadgerStore::outside_journal_scope(OutsideWriter::LabelImport)` for its direct writes (a scope

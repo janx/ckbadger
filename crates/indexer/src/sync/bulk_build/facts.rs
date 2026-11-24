@@ -697,22 +697,22 @@ pub(crate) fn parse_protocol_facts(
             })))
         }
         CellSemanticTag::DidCkb => {
+            // The tag is given to did:ckb ITEMS only (`cell_semantic_tag`,
+            // by `DidCkbParser::is_item_id`), and the parse reads the same
+            // rule: a tagged cell always parses, to an id of 20 to 32 bytes
+            // (the type args verbatim). The error is for a caller that hands
+            // in the tag for a cell the rule refuses; no chain data does
+            // (a cell under the did:ckb type script whose type args are no
+            // id is tagged `Plain` and never comes here: P2d).
             let did = DidCkbParser::parse_did_parsed_cell(cell).ok_or_else(|| {
                 anyhow!(
-                    "failed to parse did:ckb cell semantics in protocol facts: tx=0x{}, output_index={}",
+                    "a cell tagged did:ckb is no did:ckb item (the tag and the item rule \
+                     disagree): tx=0x{}, output_index={}, type_args_len={}",
                     hex::encode(tx_hash),
-                    output_index
+                    output_index,
+                    cell.type_args.as_ref().map_or(0, Vec::len)
                 )
             })?;
-            // The identity item id is the type-script args verbatim; an empty
-            // id would collapse distinct identities onto one store key.
-            if did.did_id.is_empty() {
-                return Err(anyhow!(
-                    "did:ckb cell has empty type-script args (empty item id): tx=0x{}, output_index={}",
-                    hex::encode(tx_hash),
-                    output_index
-                ));
-            }
             Ok(Some(CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
                 did_id: did.did_id,
             })))

@@ -2202,6 +2202,17 @@ mod short_data_token_chain {
         }
     }
 
+    /// The did:ckb type script (the mainnet deployment, by `type`) with
+    /// these type args.
+    pub(super) fn did_ckb_type(args: &[u8]) -> Script {
+        Script {
+            code_hash: "0x4a06164dc34dccade5afe3e847a97b6db743e79f5477fa3295acf02849c5984a"
+                .to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", hex::encode(args)),
+        }
+    }
+
     /// An sUDT whose OWNER is the funder: its args are the hash of the
     /// funder's lock. The live block's transaction spends the funder's
     /// change, so it runs the script in owner mode, where `simple_udt.c`
@@ -2839,6 +2850,13 @@ async fn the_live_path_consumes_a_zero_amount_cell_the_bulk_sync_wrote_and_its_t
 /// another token. `/tokens/{T}` then states what the chain says of T: the
 /// live writer handed a stored row its on-chain metadata only for a transfer
 /// of that token (or in a batch without any transfer), so T stayed unnamed.
+///
+/// Lane "token metadata one rule", sentence 4 (its test 4, through the API):
+/// the Unique Cell is T's, named by T's extension, so it names no other
+/// token. The other token, B, is the one xUDT type that transaction mints
+/// (T is among its inputs); `/tokens/{B}` states no name, symbol or
+/// decimals and no metadata. Both paths bound T's cell to B too, as a
+/// co-occurrence, and the API served B as "RGB++ Protocol".
 #[tokio::test]
 async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served_with_its_name() {
     use short_data_token_chain::{
@@ -2875,6 +2893,153 @@ async fn a_token_named_by_a_unique_cell_beside_another_tokens_transfer_is_served
         ),
         "the token's name, symbol and decimals are its Unique Cell's: {page}"
     );
+
+    let other = Token::Minted.type_hash();
+    let (status, page) = get(&chain.app, &format!("/api/v1/tokens/{other}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["totalSupply"], "1000", "{page}");
+    assert_eq!(
+        (
+            &page["name"],
+            &page["symbol"],
+            &page["decimals"],
+            &page["metadata"]
+        ),
+        (
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null
+        ),
+        "T's Unique Cell names T and no other token: {page}"
+    );
+}
+
+/// Lane "rvom harvest, re-sync set", round A, P2d, through the API: a cell
+/// under the did:ckb type script whose type args are no id this index holds
+/// (33 bytes here; an id is 20 to 32) is an ordinary cell. Block 1 (the bulk
+/// sync) creates a did:ckb item of a 32-byte id and such a cell for the
+/// holder; block 2 (the live path) spends the cell and creates another.
+/// Both sync paths stopped at the cell. Now the transaction detail of both
+/// blocks, the cell page of each cell and the holder's cells answer 200:
+/// the cell is under the did:ckb script (`cellType` / `typeCellType`
+/// `did-ckb`), has no display (it is no item), and is a `script` cell of
+/// its holder; the item beside it is displayed as before.
+#[tokio::test]
+async fn a_did_ckb_typed_cell_whose_type_args_are_no_id_is_served_as_an_ordinary_cell() {
+    use short_data_token_chain::{did_ckb_type, holder, holder_cell, synced_chain};
+    let data = || "0x646964".to_string();
+    let item_id = [0x16u8; 32];
+    let chain = synced_chain(
+        // a plain cell first, so that `held` names each block's transaction
+        &[(None, 0, 0)],
+        vec![
+            holder_cell(did_ckb_type(&item_id), data()),
+            holder_cell(did_ckb_type(&[0x18; 33]), data()),
+        ],
+        // block 2 spends block 1's cell with 33 bytes of type args
+        &[2],
+        &[(None, 0, 0)],
+        vec![holder_cell(did_ckb_type(&[0x19; 33]), data())],
+    )
+    .await;
+    let (first, second) = (&chain.held[0].tx_hash, &chain.held[1].tx_hash);
+    let item_hex = format!("0x{}", hex::encode(item_id));
+
+    // Block 1's transaction: the item (output 1) and the cell (output 2).
+    let (status, tx) = get(&chain.app, &format!("/api/v1/transactions/{first}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{tx}");
+    let item = &tx["outputs"][1];
+    assert_eq!(
+        (
+            &item["cellType"],
+            &item["display"]["kind"],
+            &item["display"]["id"]
+        ),
+        (
+            &serde_json::json!("did-ckb"),
+            &serde_json::json!("identity"),
+            &serde_json::json!(item_hex)
+        ),
+        "the did:ckb item is displayed as before: {tx}"
+    );
+    let cell = &tx["outputs"][2];
+    assert_eq!(
+        cell["type"]["args"],
+        format!("0x{}", "18".repeat(33)),
+        "{tx}"
+    );
+    assert_eq!(
+        (&cell["cellType"], &cell["display"], &cell["status"]),
+        (
+            &serde_json::json!("did-ckb"),
+            &serde_json::Value::Null,
+            &serde_json::json!("consumed")
+        ),
+        "the cell is under the did:ckb script and is no item: {tx}"
+    );
+
+    // Block 2's transaction: the spent cell (input 1) and the new one (output 1).
+    let (status, tx) = get(&chain.app, &format!("/api/v1/transactions/{second}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{tx}");
+    for (side, cell) in [("input", &tx["inputs"][1]), ("output", &tx["outputs"][1])] {
+        assert_eq!(
+            (&cell["cellType"], &cell["display"]),
+            (&serde_json::json!("did-ckb"), &serde_json::Value::Null),
+            "{side}: the cell is under the did:ckb script and is no item: {tx}"
+        );
+    }
+
+    // The cell page of each: the spent one, the live one, and the item.
+    for (what, tx_hash, index, displayed) in [
+        ("the spent cell", first, 2, false),
+        ("the live cell", second, 1, false),
+        ("the item", first, 1, true),
+    ] {
+        let (status, cell) = get(&chain.app, &format!("/api/v1/cells/{tx_hash}/{index}")).await;
+        assert_eq!(status, StatusCode::OK, "{what}: {cell}");
+        assert_eq!(cell["typeCellType"], "did-ckb", "{what}: {cell}");
+        assert_eq!(!cell["display"].is_null(), displayed, "{what}: {cell}");
+    }
+
+    // The holder's cells: the live cell is a cell under a script, the item
+    // an identity.
+    let (status, cells) = get(
+        &chain.app,
+        &format!("/api/v1/addresses/{}/cells?limit=100", holder()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cells}");
+    let row = |tx_hash: &str, index: u64| {
+        cells["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["txHash"] == tx_hash && row["outputIndex"] == index)
+            .unwrap_or_else(|| panic!("no row {tx_hash}:{index}: {cells}"))
+    };
+    let live = row(second, 1);
+    assert_eq!(
+        (&live["class"], &live["typeCellType"], &live["display"]),
+        (
+            &serde_json::json!("script"),
+            &serde_json::json!("did-ckb"),
+            &serde_json::Value::Null
+        ),
+        "{cells}"
+    );
+    let item = row(first, 1);
+    assert_eq!(
+        (&item["class"], &item["display"]["id"]),
+        (&serde_json::json!("identity"), &serde_json::json!(item_hex)),
+        "{cells}"
+    );
+    let (status, holdings) = get(
+        &chain.app,
+        &format!("/api/v1/addresses/{}/holdings", holder()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{holdings}");
 }
 
 /// Lane "token row and delta order", round 5: what the API answers over a
