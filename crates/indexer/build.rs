@@ -197,6 +197,13 @@ struct ScriptDeployment {
     canonical_hash_type: ValidatedHashType,
     #[serde(default)]
     deprecated: bool,
+    /// Whether the contract, run by this version's binary under a data hash
+    /// type, validates a cell of its own script as it does one under the
+    /// reference (re-sync round E, rule 2): `validated`, `not_validated` or
+    /// `unread`. The registry requires it of every version of a script it
+    /// reads (`parser::registry::registered_pairs_by_network`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binary_pairs: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -207,7 +214,12 @@ struct ScriptDeploymentRaw {
     canonical_hash_type: String,
     #[serde(default)]
     deprecated: bool,
+    #[serde(default)]
+    binary_pairs: Option<String>,
 }
+
+/// The values of a version's `binary_pairs`.
+const BINARY_PAIRS: [&str; 3] = ["validated", "not_validated", "unread"];
 
 impl TryFrom<ScriptDeploymentRaw> for ScriptDeployment {
     type Error = String;
@@ -221,6 +233,14 @@ impl TryFrom<ScriptDeploymentRaw> for ScriptDeployment {
                 "canonical_hash_type",
             )?,
             deprecated: raw.deprecated,
+            binary_pairs: match raw.binary_pairs {
+                Some(value) if !BINARY_PAIRS.contains(&value.as_str()) => {
+                    return Err(format!(
+                        "invalid binary_pairs `{value}`: one of {BINARY_PAIRS:?}"
+                    ))
+                }
+                value => value,
+            },
         })
     }
 }

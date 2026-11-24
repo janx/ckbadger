@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "Cells Sale Lock"
 description = "Lock of a .cell sale offer cell; args = seller lock hash (32) + asking price in shannons (u64 LE). A listed name records this lock's hash as its owner; the lock releases only in a transaction that pays the seller."
 website = "https://cellula.id/"
@@ -9,6 +15,8 @@ category = "lock"
 canonical_ref_hash = "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879"
 version_hash = "0xf1160f64a82e3509211b2903fc54f9f15cbdc4758d058f107608d30727072a93"
 canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@ac4780e (the build of this data hash, .github/workflows/test.yml) contracts/sale-lock/src/main.rs:74-130 checks the payment of its own group by its own code hash and hash type
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
@@ -16,3 +24,5 @@ canonical_hash_type = "type"
 canonical_ref_hash = "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4"
 version_hash = "0xa8476c83a6752f9894871f780efcc9530d12e392973e9a3e468c4094c71de4d9"
 canonical_hash_type = "type"
+# no commit of LusoCryptoLabs/cells-contracts is named as this testnet build
+binary_pairs = "unread"

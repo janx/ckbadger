@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "Unique Cell"
 description = "A unique cell can be created on the Nervos CKB through TypeID which makes sure the unique cell cannot be updated or destroyed."
 
@@ -6,9 +12,13 @@ description = "A unique cell can be created on the Nervos CKB through TypeID whi
 canonical_ref_hash = "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628"
 version_hash = "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628"
 canonical_hash_type = "data1"
+# utxostack/unique-cell@beabe978 contracts/unique-type/src/entry.rs:17-44 checks its own script (load_script, GroupOutput)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x8e341bcfec6393dcd41e635733ff2dca00a6af546949f70c57a706c0f344df8b"
 version_hash = "0xcc2518c2c1384f2473c96f63c4e74074984296f358512ee7f54c848d4c135040"
 canonical_hash_type = "type"
+# utxostack/unique-cell@beabe978 contracts/unique-type/src/entry.rs:17-44 checks its own script (load_script, GroupOutput)
+binary_pairs = "validated"

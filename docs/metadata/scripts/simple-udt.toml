@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "Simple UDT"
 description = "Simple UDT provides a way for dapp developers to issue custom tokens on Nervos CKB."
 category = "udt"
@@ -7,15 +13,21 @@ category = "udt"
 canonical_ref_hash = "0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5"
 version_hash = "0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-production-scripts@26b0b4f1 c/simple_udt.c:140,172 sums its own group (CKB_SOURCE_GROUP_INPUT, CKB_SOURCE_GROUP_OUTPUT)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212"
 version_hash = "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212"
 canonical_hash_type = "data"
+# nervosnetwork/ckb-production-scripts@26b0b4f1 c/simple_udt.c:140,172 sums its own group (CKB_SOURCE_GROUP_INPUT, CKB_SOURCE_GROUP_OUTPUT)
+binary_pairs = "validated"
 deprecated = true
 
 [[testnet.versions]]
 canonical_ref_hash = "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4"
 version_hash = "0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-production-scripts@26b0b4f1 c/simple_udt.c:140,172 sums its own group (CKB_SOURCE_GROUP_INPUT, CKB_SOURCE_GROUP_OUTPUT)
+binary_pairs = "validated"

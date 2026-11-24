@@ -452,6 +452,18 @@ pub(crate) mod tests {
                     "a .bit account's name, registered_at and status what the witness entity its \
                      cell commits to stated, else its row's, else none"
                 )
+                // Re-sync round E: the registry read on the store's network,
+                // and a binary's data-hash pair the protocol's only where its
+                // contract validates the cell.
+                && words.contains(
+                    "every registered pair read on the store's network alone (a lock under the \
+                     other network's Type ID an ordinary cell)"
+                )
+                && words.contains(
+                    "a binary's data-hash pair a protocol's only where its contract validates \
+                     the cell (a cell under the .bit Cell, .bit AccountCell, RGB++ lock or BTC \
+                     time lock binary by a data hash type an ordinary cell)"
+                )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
         );

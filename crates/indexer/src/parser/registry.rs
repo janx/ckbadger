@@ -262,19 +262,23 @@ pub struct ProtocolRegistry {
     unique_cell_code_hashes: Vec<[u8; 32]>,
 }
 
-/// The registry file stem of the Nervos DAO.
-const DAO_SLUG: &str = "nervos-dao";
-
 /// THE pair rule: every pair (code hash, hash type byte) the registry entry
 /// `meta` (file stem `slug`) runs at, each with the networks it runs on
 /// ([`Network::bit`]s) — each deployment's registered reference
 /// (`canonical_ref_hash` by `canonical_hash_type`, or a pseudo deployment's
 /// pair; by `type` on the network whose deployment lists it, by a data hash
 /// type on both), and each registered version's binary by every data hash
-/// type (data, data1, data2: the same code on each VM, on either network).
-/// The Nervos DAO is its consensus reference alone: the consensus computes
-/// compensation for the DAO type script by type, never for its binary by a
-/// data hash type.
+/// type (data, data1, data2: the same code on each VM, on either network)
+/// where the version's `binary_pairs` says the contract validates a cell
+/// under them as it does one under the reference (re-sync round E, rule 2).
+/// Where it does not (`not_validated`: the did-cell-type and account-cell-type
+/// contracts, the RGB++ and BTC time locks, and the Nervos DAO, whose
+/// compensation the consensus pays for its reference by type alone), a cell
+/// under the binary by a data hash type is checked as no protocol cell is,
+/// and those pairs are no pair of the script; `unread` (the contract's source
+/// could not be read) keeps them the script's. A version of a script the
+/// indexer reads that does not say is refused here: the fact lives in the
+/// metadata, never in a list beside this code.
 ///
 /// The one enumeration of what a registry entry runs: the protocol registry
 /// ([`PROTOCOL_REGISTRY`]), the xUDT-compatible pairs and the script layouts
@@ -337,12 +341,22 @@ fn registered_pairs_by_network(
                             panic!("{slug}: bundled version entry: {e} — build.rs validates this")
                         });
                     match attachment {
-                        crate::label_import::VersionAttachment::Attachable(_)
-                            if slug == DAO_SLUG => {}
                         crate::label_import::VersionAttachment::Attachable(binary) => {
-                            let binary = key(binary);
-                            for data_type in [0u8, 2, 4] {
-                                pairs.push((network, (binary, data_type)));
+                            use crate::label_import::BinaryPairs;
+                            match version.binary_pairs {
+                                Some(BinaryPairs::Validated | BinaryPairs::Unread) => {
+                                    let binary = key(binary);
+                                    for data_type in [0u8, 2, 4] {
+                                        pairs.push((network, (binary, data_type)));
+                                    }
+                                }
+                                Some(BinaryPairs::NotValidated) => {}
+                                None => panic!(
+                                    "{slug}: version {} states no `binary_pairs`: whether its \
+                                     contract validates a cell under its binary by a data hash \
+                                     type (docs/metadata/scripts/{slug}.toml)",
+                                    version.version_hash
+                                ),
                             }
                         }
                         crate::label_import::VersionAttachment::NoVersion => {}
@@ -377,11 +391,6 @@ impl ProtocolRegistry {
                 (None, None) if slug == UNIQUE_CELL_SLUG => RegisteredScript::UniqueCell,
                 (None, None) => continue,
             };
-            assert_eq!(
-                slug == DAO_SLUG,
-                script == RegisteredScript::Protocol(ProtocolScript::Dao),
-                "{slug}: the DAO's slug and the DAO protocol must agree"
-            );
             for ((code_hash, hash_type), networks) in registered_pairs(&meta, slug) {
                 let entry = by_pair
                     .entry((code_hash, hash_type))
@@ -529,6 +538,21 @@ impl ProtocolRegistry {
             self.script_on(network, code_hash, hash_type),
             Some(RegisteredScript::StandardLock(_))
         )
+    }
+
+    /// Every registered pair of `network` and what it runs: the registry's
+    /// whole statement of one network, for the pin of every pair beside the
+    /// store layout (`tests/layout_rows.rs`).
+    pub fn scripts_on(
+        &self,
+        network: Network,
+    ) -> impl Iterator<Item = ((&[u8], u8), RegisteredScript)> + '_ {
+        self.by_pair
+            .iter()
+            .filter(move |(_, entry)| entry.networks & network.bit() != 0)
+            .map(|((code_hash, hash_type), entry)| {
+                ((code_hash.as_slice(), *hash_type), entry.script)
+            })
     }
 
     /// Every pair a protocol runs at on `network`.
@@ -1428,6 +1452,14 @@ mod tests {
             let Some(slug) = meta.metadata_slug.as_deref() else {
                 continue;
             };
+            // The scripts the registry reads (a label-only entry states no
+            // `binary_pairs` and is no registered script).
+            if slug_to_protocol(slug).is_none()
+                && slug_to_standard_lock(slug).is_none()
+                && slug != UNIQUE_CELL_SLUG
+            {
+                continue;
+            }
             for (network, pair) in registered_pairs_by_network(&meta, slug) {
                 listed.entry(pair).or_default().push(network);
             }

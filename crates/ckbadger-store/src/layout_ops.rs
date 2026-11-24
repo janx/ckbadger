@@ -382,6 +382,28 @@ use rocksdb::DB;
 ///   `identity_data` row key. Round D changes those two keys' form and no
 ///   other row's.
 ///
+///   Round E, "a pair is a protocol's only on the network that deploys it,
+///   and only where the protocol's contract validates the cell": no row
+///   format and no column family; fewer rows. Every reader of the registry
+///   asks it for the store's network, so a cell whose lock names the OTHER
+///   network's Type ID (it runs no code here and can never be spent) is a
+///   cell under a lock nothing registers: no protocol action, count or
+///   label, and a standard lock of the other network is a lock the
+///   transaction calls (`lock_calls`). A version's binary by data, data1 and
+///   data2 is a protocol's pair only where its contract validates a cell of
+///   its own script under it as under its reference
+///   (`docs/metadata/scripts/*.toml` `binary_pairs`): the `.bit Cell` and
+///   `.bit` AccountCell binaries (the DAS contracts find the cells they check
+///   by the configured Type ID) and the RGB++ and BTC time lock binaries (their
+///   config is read from the code cell's own transaction, chosen by the spender
+///   under a data hash type) are no such pairs, so a cell under them is an
+///   ordinary cell on both sync paths, with no item row, marker or action. A
+///   layout-12 store read the other network's `type` pairs as the protocol's
+///   and these binaries' pairs as the items': a `.bit Cell` under its binary
+///   was an identity (two of one id spent stopped both sync paths). Every
+///   registered pair by network and role is pinned beside this number
+///   (`tests/layout_rows.rs`).
+///
 ///   The stamp names the whole re-sync set, not a round: the set is merged
 ///   as one change, so no store of an intermediate build of it (round D's
 ///   first round wrote no by-id kind but 0x01) exists outside its
@@ -421,7 +443,11 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      as the Spore contracts read it, the .cell namespace a fact of the network, an identity row \
      keyed by its standard and its id, each identity standard's out points by id under its own \
      kind, a .bit account's name, registered_at and status what the witness entity its cell \
-     commits to stated, else its row's, else none";
+     commits to stated, else its row's, else none, every registered pair read on the store's \
+     network alone (a lock under the other network's Type ID an ordinary cell), a binary's \
+     data-hash pair a protocol's only where its contract validates the cell (a cell under the \
+     .bit Cell, .bit AccountCell, RGB++ lock or BTC time lock binary by a data hash type an \
+     ordinary cell)";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

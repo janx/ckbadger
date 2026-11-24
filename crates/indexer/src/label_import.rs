@@ -162,6 +162,27 @@ pub(crate) struct ScriptDeploymentEntry {
     pub canonical_hash_type: ValidatedHashType,
     #[serde(default)]
     pub deprecated: bool,
+    /// `binary_pairs`: whether the contract, run by this version's binary
+    /// under a data hash type, validates a cell of its own script as it does
+    /// one under the reference (re-sync round E, rule 2). Read by the
+    /// registry ([`crate::parser::registry`]), not by import.
+    pub binary_pairs: Option<BinaryPairs>,
+}
+
+/// A version's `binary_pairs` (`docs/metadata/scripts/*.toml`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BinaryPairs {
+    /// The contract validates a cell of its own script under the binary by
+    /// data, data1 and data2 as it does one under the reference: those pairs
+    /// are the script's.
+    Validated,
+    /// It does not (it finds the cells it validates by the Type ID it
+    /// carries, or reads its config by its own pair, or the consensus pays
+    /// the reference alone): a cell under those pairs is an ordinary cell.
+    NotValidated,
+    /// The contract's source could not be read: the pairs stay the script's
+    /// until it is.
+    Unread,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -172,6 +193,8 @@ struct ScriptDeploymentEntryRaw {
     canonical_hash_type: String,
     #[serde(default)]
     deprecated: bool,
+    #[serde(default)]
+    binary_pairs: Option<String>,
 }
 
 impl TryFrom<ScriptDeploymentEntryRaw> for ScriptDeploymentEntry {
@@ -186,6 +209,15 @@ impl TryFrom<ScriptDeploymentEntryRaw> for ScriptDeploymentEntry {
                 "canonical_hash_type",
             )?,
             deprecated: raw.deprecated,
+            binary_pairs: raw
+                .binary_pairs
+                .map(|value| match value.as_str() {
+                    "validated" => Ok(BinaryPairs::Validated),
+                    "not_validated" => Ok(BinaryPairs::NotValidated),
+                    "unread" => Ok(BinaryPairs::Unread),
+                    other => Err(format!("invalid binary_pairs: `{other}`")),
+                })
+                .transpose()?,
         })
     }
 }
@@ -2573,6 +2605,7 @@ canonical_hash_type = "data1"
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),
@@ -2590,6 +2623,7 @@ canonical_hash_type = "data1"
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),
@@ -2648,6 +2682,7 @@ canonical_hash_type = "data1"
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),
@@ -2679,6 +2714,7 @@ canonical_hash_type = "data1"
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),
@@ -3125,6 +3161,7 @@ canonical_hash_type = "data1"
             mainnet: Some(ScriptNetworkMetadata {
                 versions: vec![ScriptDeploymentEntry {
                     deprecated: true,
+                    binary_pairs: None,
                     canonical_hash_type: ValidatedHashType::new(
                         "type".to_string(),
                         "canonical_hash_type",
@@ -3195,6 +3232,7 @@ canonical_hash_type = "data1"
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),
@@ -3212,6 +3250,7 @@ canonical_hash_type = "data1"
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),
@@ -3893,6 +3932,7 @@ mod version_identity_tests {
             canonical_hash_type: ValidatedHashType::new("type".to_string(), "canonical_hash_type")
                 .unwrap(),
             deprecated: false,
+            binary_pairs: None,
         }
     }
 
@@ -4007,6 +4047,7 @@ mod version_identity_tests {
                     )
                     .unwrap(),
                     deprecated: false,
+                    binary_pairs: None,
                 }],
                 pseudo: None,
             }),

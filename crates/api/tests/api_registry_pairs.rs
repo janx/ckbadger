@@ -11,9 +11,18 @@
 //! args no layout decodes. The chain is written by the bulk sync and, apart,
 //! by the live path, on each network, and the API answers alike over both
 //! stores.
+//!
+//! Rule 2, through the API. A cell under a binary's data-hash pair is the
+//! protocol's only where the protocol's contract validates the cell. The
+//! did-cell-type contract (`.bit Cell`) checks only the cells under its Type
+//! ID, and the RGB++ lock reads its config from the transaction holding the
+//! code cell its own pair names: a `.bit Cell`-shaped cell under the binary
+//! by `data1` is no identity on any page, and a cell under the RGB++ binary
+//! names no protocol and makes no action.
 
 use crate::api_layout_pins::{
-    hex32, node_block, plain, Chain, FUND, GENESIS_C, GENESIS_CELLBASE, SECONDARY_EPOCH_REWARD,
+    hex32, lock, lock_hash, node_block, plain, Chain, FUND, GENESIS_C, GENESIS_CELLBASE,
+    SECONDARY_EPOCH_REWARD,
 };
 use crate::common::*;
 use ckbadger_indexer::rpc::{BlockResponseWithCycles, CellOutput, Script};
@@ -364,6 +373,113 @@ async fn a_lock_under_the_other_networks_type_id_is_no_protocols_through_the_api
                 if !actions.is_empty() || !calls.iter().any(|(code, _)| code == sale_other) {
                     wrong.push(format!("{what}: the sale activity {actions:?} {calls:?}"));
                 }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Transaction tags of [`binary_fixture`]'s block 1.
+const BINARY_BIT_CELL: u16 = 0x0201;
+const BINARY_RGBPP: u16 = 0x0202;
+
+const BIT_CELL_BINARY_MAINNET: &str =
+    "0x45721f0b3b48458087f4316410c4118d4d58b20b9de408073f8f59c745e1d6cd";
+const RGBPP_BINARY_MAINNET: &str =
+    "0x1c629e18b5b072b44c8befe045ce78ea662bac8dafe614e89629e6b688601324";
+/// A current mainnet `.bit Cell` (`888899.bit`): its type args and data.
+const REAL_BIT_CELL_ARGS: &str = "006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026";
+const REAL_BIT_CELL_DATA: &str = "6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
+
+/// A script under a binary's data-hash pair (`data1`).
+fn binary_pair(version_hash: &str, args: &[u8]) -> Script {
+    Script {
+        code_hash: version_hash.to_string(),
+        hash_type: "data1".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// Block 1 on mainnet: a `.bit Cell`-shaped cell (a real cell's args and
+/// data) under the did-cell-type binary by `data1`, owner 0x30
+/// (`BINARY_BIT_CELL`); an xUDT cell under the RGB++ lock binary by `data1`
+/// (`BINARY_RGBPP`).
+fn binary_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let bit_cell = c.tx(
+        BINARY_BIT_CELL,
+        vec![c.input(GENESIS_CELLBASE, 0)],
+        vec![
+            locked(
+                500,
+                lock(0x30),
+                Some(binary_pair(
+                    BIT_CELL_BINARY_MAINNET,
+                    &hex::decode(REAL_BIT_CELL_ARGS).unwrap(),
+                )),
+                &hex::decode(REAL_BIT_CELL_DATA).unwrap(),
+            ),
+            plain(FUND - 501, 0x20),
+        ],
+    );
+    let rgbpp = c.tx(
+        BINARY_RGBPP,
+        vec![c.input(GENESIS_CELLBASE, 1)],
+        vec![
+            locked(
+                500,
+                binary_pair(RGBPP_BINARY_MAINNET, &rgbpp_args(3)),
+                Some(xudt(0x43)),
+                &10u128.to_le_bytes(),
+            ),
+            plain(FUND - 501, 0x21),
+        ],
+    );
+    let b1 = c.block(1, 0, vec![bit_cell, rgbpp]);
+    (c, vec![genesis, b1])
+}
+
+/// Re-sync round E, rule 2, through the API on mainnet over either sync
+/// path: the `.bit Cell`-shaped cell under the binary's data-hash pair has no
+/// protocol and no display on its cell page and is its owner's `script`
+/// cell (a cell under a type nothing registers), not an identity; the cell
+/// under the RGB++ lock binary names no protocol and its transaction makes
+/// no action.
+#[tokio::test]
+async fn a_cell_under_a_binary_its_contract_does_not_validate_is_no_protocols_through_the_api() {
+    let mut wrong = Vec::new();
+    for written in [Written::Bulk, Written::Live] {
+        let app = app_on("mainnet", written, binary_fixture()).await;
+        let path = format!("/cells/{}/0", hex32(app.chain.tx_hash(BINARY_BIT_CELL)));
+        if let Some(body) = answer(&app, &path, &mut wrong).await {
+            if !body["protocolScript"]["type"].is_null() || !body["display"].is_null() {
+                wrong.push(format!(
+                    "{written:?}: the binary-pair .bit Cell: {} {}",
+                    body["protocolScript"], body["display"]
+                ));
+            }
+        }
+        let path = format!("/addresses/{}/cells", lock_hash(0x30));
+        if let Some(body) = answer(&app, &path, &mut wrong).await {
+            let classes: Vec<serde_json::Value> = body["data"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{path}: {body}"))
+                .iter()
+                .map(|row| row["class"].clone())
+                .collect();
+            if classes != vec![serde_json::json!("script")] {
+                wrong.push(format!("{written:?}: the owner's cells {classes:?}"));
+            }
+        }
+        if let Some((slug, _)) = cell_lock_reading(&app, BINARY_RGBPP, 0, &mut wrong).await {
+            if !slug.is_null() {
+                wrong.push(format!("{written:?}: the RGB++ binary cell's lock: {slug}"));
+            }
+        }
+        if let Some((actions, _)) = activity_reading(&app, BINARY_RGBPP, &mut wrong).await {
+            if !actions.is_empty() {
+                wrong.push(format!("{written:?}: the RGB++ binary actions {actions:?}"));
             }
         }
     }

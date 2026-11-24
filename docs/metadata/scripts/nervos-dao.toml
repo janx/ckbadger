@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "Nervos DAO"
 description = "Nervos DAO is a smart contract with which users can interact the same way as any smart contract on CKB."
 category = "dao"
@@ -7,9 +13,13 @@ category = "dao"
 canonical_ref_hash = "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e"
 version_hash = "0x32064a14ce10d95d4b7343054cc19d73b25b16ae61a6c681011ca781a60c7923"
 canonical_hash_type = "type"
+# the consensus pays compensation for the DAO's reference by `type` alone (a cell under the binary by a data hash type is no deposit)
+binary_pairs = "not_validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e"
 version_hash = "0x32064a14ce10d95d4b7343054cc19d73b25b16ae61a6c681011ca781a60c7923"
 canonical_hash_type = "type"
+# the consensus pays compensation for the DAO's reference by `type` alone (a cell under the binary by a data hash type is no deposit)
+binary_pairs = "not_validated"

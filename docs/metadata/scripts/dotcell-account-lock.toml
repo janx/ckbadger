@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "Cells Account Lock"
 description = "Lock a .cell name sits under. Always-success by design: authority is decided by the Cells Account type script from the owner and manager hashes in the cell."
 website = "https://cellula.id/"
@@ -9,6 +15,8 @@ category = "lock"
 canonical_ref_hash = "0x9f0f0ba142b58cba2fe047546cfd8481d5b1769437cd3533e6458b21b61871ab"
 version_hash = "0xa46c19f2262abc0d0db0de3952b7477792b36b392645e0f60e74637ae3e3f13b"
 canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@6d29dab2 (README: this data hash) contracts/account-lock/src/main.rs:23-25 always succeeds, under any pair
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
@@ -16,3 +24,5 @@ canonical_hash_type = "type"
 canonical_ref_hash = "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd"
 version_hash = "0xa46c19f2262abc0d0db0de3952b7477792b36b392645e0f60e74637ae3e3f13b"
 canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@6d29dab2 (README: this data hash) contracts/account-lock/src/main.rs:23-25 always succeeds, under any pair
+binary_pairs = "validated"

@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "xUDT"
 description = "Extensible UDT that derived from sUDT's programmability to support a wider range of scenarios"
 website = "https://blog.cryptape.com/enhance-sudts-programmability-with-xudt#heading-xudt-cell"
@@ -8,6 +14,8 @@ category = "udt"
 canonical_ref_hash = "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95"
 version_hash = "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95"
 canonical_hash_type = "data1"
+# nervosnetwork/ckb-production-scripts@26b0b4f1 c/xudt_rce.c:547,579 sums its own group (CKB_SOURCE_GROUP_INPUT, CKB_SOURCE_GROUP_OUTPUT)
+binary_pairs = "validated"
 
 # USDI's mainnet Type ID deploys this same xUDT binary, not a separate script family.
 # Node-verified 2026-10-26: f6a5eef65101899db9709c8de1cc28f23c1bee90d857ebe176f6647ef109e20d:0,
@@ -17,9 +25,13 @@ canonical_hash_type = "data1"
 canonical_ref_hash = "0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc"
 version_hash = "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-production-scripts@26b0b4f1 c/xudt_rce.c:547,579 sums its own group (CKB_SOURCE_GROUP_INPUT, CKB_SOURCE_GROUP_OUTPUT)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb"
 version_hash = "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-production-scripts@26b0b4f1 c/xudt_rce.c:547,579 sums its own group (CKB_SOURCE_GROUP_INPUT, CKB_SOURCE_GROUP_OUTPUT)
+binary_pairs = "validated"

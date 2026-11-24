@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "wCKB Asset"
 website = "https://github.com/duanyytop/wckb"
 category = "udt"
@@ -7,3 +13,5 @@ category = "udt"
 canonical_ref_hash = "0x42a0b2aacc836c0fc2bbd421a9020de42b8411584190f30be547fdf54214acc3"
 version_hash = "0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf"
 canonical_hash_type = "type"
+# the website's repository (duanyytop/wckb, 64d52c6b) holds an app, not this type script
+binary_pairs = "unread"

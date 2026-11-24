@@ -350,31 +350,62 @@ stamp, and later refuse an older store); there is no migration.
 
 **Protocols by their pair (resync/protocol-pairs).** The indexer recognises a protocol, and a
 standard lock, by the pair its script runs: one registry (`parser::registry::PROTOCOL_REGISTRY`,
-built from `docs/metadata/scripts/*.toml`) keyed by `(code hash, hash type)`, one lookup
-(`ProtocolRegistry::script`, both networks' pairs together) for every detector, lock and type
-alike, the bulk path's semantic tags and the API's cell protocol slug, but for Fiber's: a Fiber
-cell's role reads `ProtocolRegistry::script_on` (`protocol_on`), the pairs of the store's network
-only (layout 13, re-sync round B). A registered script runs at each deployment's registered
-reference on that deployment's network (`canonical_ref_hash` by `canonical_hash_type`, or a pseudo
-deployment's pair) and at each registered version's binary by every data hash type on either
-network (`version_hash` by data, data1 and data2). The registry records the networks of each pair;
-every reader but Fiber's role still reads a `type` pair as the protocol's on both networks (the
-other network's Type ID is held by no cell here, so a lock naming it runs no code); those readers
-are a later round's. Among them the item protocols (Spore, Cluster, m-NFT issuer / class / token,
+built from `docs/metadata/scripts/*.toml`) keyed by `(code hash, hash type)`, read for ONE network,
+the store's (`ProtocolRegistry::script_on` and the lookups beside it, the xUDT-compatible pairs,
+`SCRIPT_LAYOUTS`; layout 13, re-sync rounds B and E), by every detector, lock and type alike, the
+bulk path's semantic tags, the API's cell protocol slug, hints and lock-args decode, and Fiber's
+role. There is no lookup of both networks' pairs together. A registered script runs at each
+deployment's registered reference on that deployment's network (`canonical_ref_hash` by
+`canonical_hash_type`, or a pseudo deployment's pair; by `type` on the network whose deployment
+lists it, by a data hash type on both) and at each registered version's binary by every data hash
+type on either network (`version_hash` by data, data1 and data2) where the version's
+`binary_pairs` says its contract validates a cell of its own script under them as under its
+reference (re-sync round E, rule 2). A lock runs only when its cell is spent, so anyone can create
+a cell whose lock names the OTHER network's Type ID: it runs no code here and can never be spent,
+and it is a cell under a lock nothing registers (no action, count or label; a standard lock of
+the other network is a lock the transaction calls). For a type script the network changes no
+answer (a type runs when its cell is created, and the other network's Type ID cell cannot be made
+here). Among the protocols the item protocols (Spore, Cluster, m-NFT issuer / class / token,
 did:ckb, `.bit` AccountCell, `.bit Cell`, `.cell` name): the pair classifies a cell as the
 protocol's (its semantic tag), and whether it is the protocol's item, and which, is the protocol's
 ONE read of the cell's own bytes (`parser::protocol_cell`, layout 13, re-sync round C; see
-"Protocol history" below), which reads a `.cell` name's namespace by the store's network, the
-same `Network` value Fiber's role reads. Nothing else is that protocol: a cell locked by a
-protocol lock's code hash under another hash type (anyone can create one; it runs a binary whose data hash is that code hash, which no
-deployment holds) writes no channel, action, listing or claim and is a lock the transaction calls
+"Protocol history" below), which reads a `.cell` name's namespace by the store's network. Nothing
+else is that protocol: a cell locked by a protocol lock's code hash under another hash type
+(anyone can create one; it runs a binary whose data hash is that code hash, which no deployment
+holds) writes no channel, action, listing or claim and is a lock the transaction calls
 (`lock_calls`). For a type script the pair is exact by construction (a type runs when its cell is
 created). The upgrade catch: a `type` reference runs whatever its Type ID cell holds now, so the
 pair stays the protocol's across upgrades; a binary pair names one version's code, so a new
 version's binary is the protocol's only once that version is registered in the metadata, and a
 cell under the new binary's data hash before then is no protocol's (registering it later needs a
 re-sync to reclassify history). The rows this decides (protocol actions, Fiber channels, `.cell`
-listings, max-supply claims, semantic tags, `lock_calls`) are `STORE_LAYOUT` 6's.
+listings, max-supply claims, semantic tags, `lock_calls`) are `STORE_LAYOUT` 6's; the network and
+`binary_pairs` are layout 13's, and every registered pair by network and role is pinned beside the
+layout (`crates/indexer/tests/layout_rows.rs`).
+
+Whether a binary's data-hash pairs are a protocol's, from the contract's source (re-sync round E;
+each version's evidence is the comment beside its `binary_pairs`):
+
+| Script                                                     | Binary pairs                                                                        | Why                                                                                                                                                                  |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spore, Cluster (and the cluster agent / proxy)             | validated                                                                           | spore-contract 0.1.0, 0.2.2-beta.1/2: each checks its own group (`GroupInput`, `GroupOutput`)                                                                        |
+| m-NFT issuer, class, token                                 | validated                                                                           | ckb-nft-scripts b5af002e (the Lina deployment): each checks its own script's code hash and hash type                                                                 |
+| did:ckb                                                    | validated                                                                           | did-ckb f37c14af: `check_type_id(0, 20)` on its own group                                                                                                            |
+| `.bit Cell`                                                | not validated                                                                       | did-contracts 5186304b: did-cell-type checks only the cells under its Type ID by `type` (`find_cells_by_type_id`)                                                    |
+| `.bit` AccountCell                                         | not validated                                                                       | did-contracts 5186304b: account-cell-type leaves an AccountCell's creation and sale to types that find AccountCells by the configured Type ID alone                  |
+| `.cell` name, account lock, sale lock, price               | validated (mainnet's current builds); unread (the deploy build, the testnet builds) | cells-contracts ac4780e / 6d29dab2: each finds its cells by its own script hash, a ring starts only by its namespace's genesis token                                 |
+| sUDT, xUDT                                                 | validated                                                                           | ckb-production-scripts 26b0b4f1: each sums its own group                                                                                                             |
+| the xUDT-compatible UDTs (Stable++, ccBTC, USDI, wCKB)     | unread                                                                              | no public source found                                                                                                                                               |
+| Unique Cell                                                | validated                                                                           | unique-cell beabe978: checks its own script                                                                                                                          |
+| CKBFS                                                      | validated                                                                           | ckbfs 4ee6689b: finds its cells by its own script hash                                                                                                               |
+| Nervos DAO                                                 | not validated                                                                       | the consensus pays compensation for its reference by `type` alone                                                                                                    |
+| RGB++ lock, BTC time lock                                  | not validated                                                                       | rgbpp 4abd216d: the config (the BTC light client) is read from the transaction of the code cell its own pair names, so under a data hash type the spender chooses it |
+| Fiber funding, commitment locks                            | validated                                                                           | fiber-scripts 6bfcebfb: each checks its own group by its own script                                                                                                  |
+| UTXOSwap intent lock, Stable++ locks and types             | unread                                                                              | no public source found                                                                                                                                               |
+| default lock, multisig, anyone-can-pay, omni-lock, pw-lock | validated                                                                           | each checks its own group's witnesses                                                                                                                                |
+| JoyID                                                      | unread                                                                              | no public source found                                                                                                                                               |
+
+"Unread" keeps the binary's pairs the script's (as before round E) until the source can be read.
 
 The pair is not yet a version: `type` references are current-state dependent and may resolve
 differently across upgrades, and exact version attribution for historical execution must come from

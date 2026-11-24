@@ -1006,8 +1006,11 @@ const DID_TX: u16 = 0x0d01;
 const BIT_CELL_TX: u16 = 0x0e01;
 const DID_MOVED: u16 = 0x0f01;
 /// The mainnet `.bit Cell` binary (`docs/metadata/scripts/bit-cell.toml`
-/// `version_hash`), registered by every data hash type.
+/// `version_hash`): its contract validates no cell under it by a data hash
+/// type (re-sync round E, rule 2), so such a cell is an ordinary cell.
 const BIT_CELL_BINARY: &str = "0x45721f0b3b48458087f4316410c4118d4d58b20b9de408073f8f59c745e1d6cd";
+/// The mainnet `.bit Cell` Type ID (`bit-cell.toml` `canonical_ref_hash`).
+const BIT_CELL_TYPE_ID: &str = "0xcfba73b58b6f30e70caed8a999748781b164ef9a1e218424a6fb55ebf641cb33";
 /// A current mainnet `.bit Cell`'s data (`888899.bit`).
 const REAL_BIT_CELL_DATA: &str = "6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
 
@@ -1018,14 +1021,15 @@ struct DidAndBitCell {
 }
 
 /// 1: a did:ckb item of id [`SHARED_32`] (owner 0x0a). Then a `.bit Cell`
-/// whose args are that id, under the binary's `data1` pair (owner 0x0b: the
-/// chain reaches this pair today; whether its binary checks such a cell is a
-/// later round of the set), and the did:ckb item moved to owner 0x0c:
+/// whose args are that id, under its `type` pair (`by_type`) or under the
+/// binary's `data1` pair (owner 0x0b), and the did:ckb item moved to owner
+/// 0x0c:
 /// - `together`: block 2, ONE transaction does both (output 0 the `.bit Cell`,
 ///   output 1 the did:ckb item);
 /// - else: block 2 creates the `.bit Cell`, block 3 moves the did:ckb item.
 fn did_and_bit_cell_fixture(
     together: bool,
+    by_type: bool,
 ) -> ((Chain, Vec<BlockResponseWithCycles>), DidAndBitCell) {
     let mut c = Chain::default();
     let genesis = c.block(0, 0, vec![]);
@@ -1038,8 +1042,13 @@ fn did_and_bit_cell_fixture(
         1_000,
         0x0b,
         Script {
-            code_hash: BIT_CELL_BINARY.to_string(),
-            hash_type: "data1".to_string(),
+            code_hash: if by_type {
+                BIT_CELL_TYPE_ID
+            } else {
+                BIT_CELL_BINARY
+            }
+            .to_string(),
+            hash_type: if by_type { "type" } else { "data1" }.to_string(),
             args: hex(&SHARED_32),
         },
         &hex::decode(REAL_BIT_CELL_DATA).unwrap(),
@@ -1102,13 +1111,20 @@ fn did_and_bit_cell_fixture(
 /// blocks and in one transaction. RED at bb4d957c: kind `0x01` held both
 /// standards' rows under the one id, so the readers by id took the other
 /// standard's cell for their own (500s; activities of the other item).
+///
+/// RE-PINNED (re-sync round E, rule 2): the `.bit Cell` is under its `type`
+/// pair. Under its binary's `data1` pair, the one way a chain reached the
+/// shape while that pair was the protocol's, it is an ordinary cell now
+/// ([`a_bit_cell_shaped_cell_under_the_binary_is_no_identity_beside_a_did_ckb_item_of_its_id`]);
+/// by the validated pairs the two ids are Type IDs, equal only by a hash
+/// collision, so this holds the readers on rows no chain reaches.
 #[tokio::test]
 async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_each_served_by_their_standard() {
     let id = hex(&SHARED_32);
     let mut wrong = Vec::new();
     for together in [false, true] {
         for written in [Written::Live, Written::Bulk] {
-            let (fixture, at) = did_and_bit_cell_fixture(together);
+            let (fixture, at) = did_and_bit_cell_fixture(together, true);
             let tip = fixture.1.len() - 1;
             let app = app_over(written, fixture, tip).await;
             let mut here = Vec::new();
@@ -1200,6 +1216,67 @@ async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_each_served_by_their_standa
                     if held.len() != 1 || held[0]["txHash"] != **tx {
                         here.push(format!("{path}: {cells}"));
                     }
+                }
+            }
+            let shape = if together {
+                "one transaction"
+            } else {
+                "two blocks"
+            };
+            wrong.extend(
+                here.into_iter()
+                    .map(|line| format!("{shape}, {written:?}: {line}")),
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Re-sync round E, rule 2: the `.bit Cell`-shaped cell under the binary's
+/// `data1` pair beside a did:ckb item of its id is an ordinary cell over
+/// either sync path, created in two blocks and in one transaction: no `.bit
+/// Cell` item of the id (404) and none in the `.bit Cell` list, its holder
+/// holds no identity cell, the cell has no display; the did:ckb item is
+/// served as it is alone.
+#[tokio::test]
+async fn a_bit_cell_shaped_cell_under_the_binary_is_no_identity_beside_a_did_ckb_item_of_its_id() {
+    let id = hex(&SHARED_32);
+    let mut wrong = Vec::new();
+    for together in [false, true] {
+        for written in [Written::Live, Written::Bulk] {
+            let (fixture, at) = did_and_bit_cell_fixture(together, false);
+            let tip = fixture.1.len() - 1;
+            let app = app_over(written, fixture, tip).await;
+            let mut here = Vec::new();
+            let did_tx = hex32(app.chain.tx_hash(at.did_current.0));
+            let cell_tx = hex32(app.chain.tx_hash(at.bit_cell_current.0));
+            let path = format!("/assets/identities/did/items/{id}");
+            if let Some(item) = answer(&app, &path, &mut here).await {
+                if item["txHash"] != did_tx || item["outputIndex"] != at.did_current.1 {
+                    here.push(format!("{path}: {item}"));
+                }
+            }
+            let path = format!("/assets/identities/bit-cell/items/{id}");
+            let (status, body) = get_json(&app.app, &path).await;
+            if status != StatusCode::NOT_FOUND {
+                here.push(format!("{path}: {status} {body}"));
+            }
+            // The chain holds no `.bit Cell`: the standard has no collection.
+            let path = "/assets/identities/bit_cell/items?limit=50".to_string();
+            let (status, body) = get_json(&app.app, &path).await;
+            if status != StatusCode::NOT_FOUND {
+                here.push(format!("{path}: {status} {body}"));
+            }
+            let path = format!("/addresses/{}/cells?class=identity", lock_hash(0x0b));
+            if let Some(cells) = answer(&app, &path, &mut here).await {
+                if cells["data"].as_array().is_none_or(|rows| !rows.is_empty()) {
+                    here.push(format!("{path}: {cells}"));
+                }
+            }
+            let path = format!("/cells/{cell_tx}/{}", at.bit_cell_current.1);
+            if let Some(cell) = answer(&app, &path, &mut here).await {
+                if !cell["display"].is_null() {
+                    here.push(format!("{path}: {}", cell["display"]));
                 }
             }
             let shape = if together {

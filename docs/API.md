@@ -266,7 +266,12 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   binary whose data hash it is), and has no name where it resolves to none. Where the named pair
   is not the registry's reference for that code (another data hash type; a Type ID where the
   registry registers the data hash, or the reverse), `lockKindBy` is the pair's hash type, which a
-  page writes beside the name ("xUDT · by data2"); `null` otherwise. Every route that names a
+  page writes beside the name ("xUDT · by data2"); `null` otherwise. A name is not a role: a
+  pair named by its binary may run no protocol (re-sync round E: where a contract does not
+  validate a cell under its binary by a data hash type, as for the `.bit Cell`, `.bit`
+  AccountCell, RGB++ lock and BTC time lock binaries, or where a lock names the other network's
+  Type ID), and a cell under it is named so with no protocol slug (`protocolScript`), no
+  `display` and no action. Every route that names a
   script carries the same pair of fields: `lockKind`/`lockKindBy` (holders, owners, issuer, supply
   events, gallery rows, activity participants), `scriptName`/`scriptNameBy` (activity type calls
   and `recognizedTypes`), `lockScriptName`/`lockScriptNameBy` and `typeScriptName`/`typeScriptNameBy`

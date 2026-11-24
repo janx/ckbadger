@@ -10131,10 +10131,9 @@ fn binary_pair(version_hash: &str, args: &[u8]) -> Script {
 }
 
 /// The mainnet `.bit Cell` binary (`docs/metadata/scripts/bit-cell.toml`
-/// `version_hash`) and AccountCell binary (`bit-account.toml`): registered
-/// by every data hash type, so a cell under either is the protocol's item
-/// whatever its args (whether the binary checks such a cell is a later round
-/// of the set).
+/// `version_hash`) and AccountCell binary (`bit-account.toml`). Neither
+/// contract validates a cell under its binary by a data hash type (re-sync
+/// round E, rule 2), so a cell under either is an ordinary cell.
 const BIT_CELL_BINARY_MAINNET: &str =
     "0x45721f0b3b48458087f4316410c4118d4d58b20b9de408073f8f59c745e1d6cd";
 const ACCOUNT_CELL_BINARY_MAINNET: &str =
@@ -10147,35 +10146,32 @@ const TWICE_LABEL: &str = "twice.bit";
 
 /// 1: a `.bit Cell` (tx 0x0101, owner 0x01) and the `.bit` account
 ///    `twice.bit` (tx 0x0102, owner 0x02, its witness), each under its
-///    binary's data-hash pair;
+///    `type` pair (`by_type`) or under its binary's data-hash pair;
 /// 2: ONE transaction spends the `.bit Cell` and creates two `.bit Cell`
 ///    cells of its id (0x0201: owner 0x03, then the spent cell's own owner
 ///    0x01), another spends the account and creates two AccountCells of its
 ///    id (0x0202: owner 0x05, then 0x02, the spent cell's; the witness).
-fn two_outputs_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
+fn two_outputs_of_one_id_chain(by_type: bool) -> Vec<BlockResponseWithCycles> {
     let t = |n: u64| T_EVENING + n * 10 * MINUTE;
     let bit_cell_args = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
     let bit_cell_data = hex::decode(REAL_BIT_CELL_DATA).unwrap();
-    let bit_cell = |owner: u8, capacity: u64| {
-        typed(
-            capacity,
-            owner,
-            binary_pair(BIT_CELL_BINARY_MAINNET, &bit_cell_args),
-            &bit_cell_data,
-        )
+    let bit_cell_type = if by_type {
+        bit_cell_by_type(&bit_cell_args)
+    } else {
+        binary_pair(BIT_CELL_BINARY_MAINNET, &bit_cell_args)
     };
+    let account_type = if by_type {
+        dotbit_type()
+    } else {
+        binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[])
+    };
+    let bit_cell =
+        |owner: u8, capacity: u64| typed(capacity, owner, bit_cell_type.clone(), &bit_cell_data);
     let account_id = dotbit_account_id_of(TWICE_LABEL);
     let witness = encode_dotbit_account_cell_witness(&account_id, TWICE_LABEL);
     // Every AccountCell commits to the witness's entity (round 3).
     let data = dotbit_data_of(account_id, &witness);
-    let account = |owner: u8, capacity: u64| {
-        typed(
-            capacity,
-            owner,
-            binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[]),
-            &data,
-        )
-    };
+    let account = |owner: u8, capacity: u64| typed(capacity, owner, account_type.clone(), &data);
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
@@ -10225,37 +10221,62 @@ fn two_outputs_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
 /// decided: here the first output is a transfer and the second, under the
 /// spent cell's own owner, is not. The live path took that state at the
 /// first output only (`remove`) and decided the second against the first
-/// output's row (a transfer back). `.bit` and `.bit Cell` are the
-/// standards under whose registered pairs a chain can write two cells of one
-/// id in one transaction (a binary's data-hash pair); did:ckb's script checks
-/// its Type ID under every pair, and two `.cell` names of one id in one
-/// transaction stop the `.cell` detector ("created twice", not this round's).
-/// RED at 70551318: the second output's `object_outpoint_by_id` value (its
-/// action byte) differed between the live path and the bulk sync.
+/// output's row (a transfer back). RED at 70551318: the second output's
+/// `object_outpoint_by_id` value (its action byte) differed between the live
+/// path and the bulk sync.
+///
+/// RE-PINNED (re-sync round E, rule 2): the cells are under the `type` pairs.
+/// They were under the binaries' data-hash pairs, the one way a chain reached
+/// the shape while those pairs were the protocols'; neither contract
+/// validates such a cell, so those cells are ordinary now
+/// ([`two_cells_of_one_id_under_the_binaries_are_ordinary_cells`]). By its
+/// own pair neither contract admits two outputs of one id (account-cell-type
+/// counts one AccountCell in and out, did-cell-type one `.bit Cell` an
+/// account), so this holds the writers' rule on a shape no chain reaches.
 #[tokio::test]
 async fn two_outputs_of_one_identity_id_in_one_transaction_are_written_alike() {
-    assert_written_alike_everywhere("two outputs of one id", &two_outputs_of_one_id_chain()).await;
+    assert_written_alike_everywhere("two outputs of one id", &two_outputs_of_one_id_chain(true))
+        .await;
+}
+
+/// Re-sync round E, rule 2: [`two_outputs_of_one_id_chain`] under the
+/// binaries' data-hash pairs writes ordinary cells: no item row and no marker
+/// at any tip, on every path; written alike everywhere.
+#[tokio::test]
+async fn two_cells_of_one_id_under_the_binaries_are_ordinary_cells() {
+    let chain = two_outputs_of_one_id_chain(false);
+    assert_written_alike_everywhere("two cells of one id under the binaries", &chain).await;
+    for tip in 1..chain.len() {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip).await.unwrap();
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let rows = item_rows_and_markers(store);
+            assert!(rows.is_empty(), "tip {tip}, {path}: {rows:?}");
+        }
+    }
 }
 
 /// Re-sync round D, round 2, R5: a did:ckb item and a `.bit Cell` of ONE
-/// 32-byte id (the `.bit Cell` under its binary's `data1` pair, args the
-/// did:ckb item's id): 1 the did:ckb item (owner 0x01); 2 the `.bit Cell`
-/// (owner 0x02) in its own transaction; 3 ONE transaction moves the did:ckb
-/// item (owner 0x03) and spends the `.bit Cell` into a new one (owner 0x04);
-/// 4 both spent to plain cells (the did:ckb item burnt, the `.bit Cell`
-/// recycled).
-fn did_and_bit_cell_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
+/// 32-byte id (the `.bit Cell` under its `type` pair, `by_type`, or under its
+/// binary's `data1` pair; args the did:ckb item's id): 1 the did:ckb item
+/// (owner 0x01); 2 the `.bit Cell` (owner 0x02) in its own transaction; 3 ONE
+/// transaction moves the did:ckb item (owner 0x03) and spends the `.bit
+/// Cell` into a new one (owner 0x04); 4 both spent to plain cells (the
+/// did:ckb item burnt, the `.bit Cell` recycled).
+fn did_and_bit_cell_of_one_id_chain(by_type: bool) -> Vec<BlockResponseWithCycles> {
     let t = |n: u64| T_EVENING + n * 10 * MINUTE;
     let id = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
     let bit_cell_data = hex::decode(REAL_BIT_CELL_DATA).unwrap();
-    let bit_cell = |owner: u8, capacity: u64| {
-        typed(
-            capacity,
-            owner,
-            binary_pair(BIT_CELL_BINARY_MAINNET, &id),
-            &bit_cell_data,
-        )
+    let bit_cell_type = if by_type {
+        bit_cell_by_type(&id)
+    } else {
+        binary_pair(BIT_CELL_BINARY_MAINNET, &id)
     };
+    let bit_cell =
+        |owner: u8, capacity: u64| typed(capacity, owner, bit_cell_type.clone(), &bit_cell_data);
     let did = |owner: u8, capacity: u64| typed(capacity, owner, did_type_of(&id), b"did");
     let mut chain = ChainBuilder::new();
     chain.genesis(
@@ -10305,9 +10326,15 @@ fn did_and_bit_cell_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
 /// (did:ckb `0x06`, `.bit Cell` `0x07`) alike, on every cut, with the parser
 /// ahead and every block rolled back; and each list by id holds its own
 /// item's cells only.
+///
+/// RE-PINNED (re-sync round E, rule 2): the `.bit Cell` is under its `type`
+/// pair; under its binary's data-hash pair it is an ordinary cell now
+/// ([`a_bit_cell_shaped_cell_under_the_binary_beside_a_did_ckb_item_is_an_ordinary_cell`]).
+/// By the validated pairs both ids are Type IDs, equal only by a hash
+/// collision: this holds the writers' rows on a shape no chain reaches.
 #[tokio::test]
 async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_written_alike() {
-    let chain = did_and_bit_cell_of_one_id_chain();
+    let chain = did_and_bit_cell_of_one_id_chain(true);
     assert_written_alike_everywhere("did:ckb and .bit Cell of one id", &chain).await;
     let id = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
     let (bulk, per_block, _) = on_three_ways(&chain, 3).await.unwrap();
@@ -10327,6 +10354,37 @@ async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_written_alike() {
         assert_eq!(
             bit_cell,
             vec![(tx_hash(0x0201).to_vec(), 0), (tx_hash(0x0301).to_vec(), 1)]
+        );
+    }
+}
+
+/// Re-sync round E, rule 2: [`did_and_bit_cell_of_one_id_chain`] with the
+/// `.bit Cell` under its binary's `data1` pair: an ordinary cell. The did:ckb
+/// item's by-id rows are its own, no `.bit Cell` row is written, both paths
+/// alike everywhere.
+#[tokio::test]
+async fn a_bit_cell_shaped_cell_under_the_binary_beside_a_did_ckb_item_is_an_ordinary_cell() {
+    let chain = did_and_bit_cell_of_one_id_chain(false);
+    assert_written_alike_everywhere("a .bit Cell-shaped cell under the binary", &chain).await;
+    let id = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
+    let (bulk, per_block, _) = on_three_ways(&chain, 3).await.unwrap();
+    for store in [&bulk.domain, &per_block.domain] {
+        let mut did = store
+            .list_item_outpoints_by_id(ckbadger_store::ItemById::DidCkb, &id)
+            .unwrap();
+        did.sort();
+        assert_eq!(
+            did,
+            vec![(tx_hash(0x0101).to_vec(), 0), (tx_hash(0x0301).to_vec(), 0)]
+        );
+        assert_eq!(
+            store
+                .list_item_outpoints_by_id(ckbadger_store::ItemById::BitCell, &id)
+                .unwrap(),
+            Vec::<(Vec<u8>, i16)>::new()
+        );
+        assert!(
+            identity_entry(store, ckbadger_store::types::IdentityStandard::BitCell, &id).is_none()
         );
     }
 }
@@ -11330,6 +11388,238 @@ async fn a_lock_under_the_other_networks_type_id_is_an_ordinary_cell_on_both_syn
                         "{network}, {}, {path}: held {held:?}, not {expected:?}",
                         lock.what
                     ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round E, rule 2: a binary's data-hash pair is the protocol's only
+// where the protocol's contract validates the cell
+// ---------------------------------------------------------------------------
+
+/// The RGB++ lock and BTC time lock mainnet binaries
+/// (`docs/metadata/scripts/rgb.toml`, `btc-time-lock.toml` `version_hash`).
+const RGBPP_BINARY_MAINNET: &str =
+    "0x1c629e18b5b072b44c8befe045ce78ea662bac8dafe614e89629e6b688601324";
+const BTC_TIME_LOCK_BINARY_MAINNET: &str =
+    "0xfac2c0484baf71419420c6abcbd4a54c4f6061eb34fe703e8f254dbeb0439699";
+
+/// The `.bit Cell` type script by the mainnet Type ID with these args.
+fn bit_cell_by_type(args: &[u8]) -> Script {
+    Script {
+        args: format!("0x{}", hex::encode(args)),
+        ..crate::object_protocol_state::create_bit_cell_type_script()
+    }
+}
+
+/// Re-sync round E, rule 2, on mainnet. Block 1: tx 0x0101 makes a real
+/// `.bit Cell` (by its `type` pair, the id of [`REAL_BIT_CELL_ARGS`], owner
+/// 0x01); tx 0x0102 the real `.bit` AccountCell `named.bit` (owner 0x02, its
+/// witness). Block 2: tx 0x0201 moves the `.bit Cell` (owner 0x03), tx 0x0202
+/// the account (owner 0x04). With `binary_cells`, each transaction also holds
+/// cells under the binary's data-hash pair (`data1`), placed after the real
+/// item's outputs: in 0x0101 a `.bit Cell` of the real item's id and two of
+/// one other id; in 0x0102 an AccountCell of the real account's id and two of
+/// one other id; in 0x0103 an xUDT cell under the RGB++ lock binary and one
+/// under the BTC time lock binary; block 2 spends every one of them (0x0201,
+/// 0x0202, 0x0203).
+fn binary_pair_cells_chain(binary_cells: bool) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let id = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
+    let other_id = [0x5e; 32];
+    let bit_cell_data = hex::decode(REAL_BIT_CELL_DATA).unwrap();
+    let witness = encode_dotbit_account_cell_witness(&NAMED_ACCOUNT, NAMED_LABEL);
+    let account_data = dotbit_data_of(NAMED_ACCOUNT, &witness);
+    let other_account = dotbit_data_of([0x6e; 20], &witness);
+    let extra = |cells: Vec<(CellOutput, String)>| if binary_cells { cells } else { vec![] };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let mut bit_cells = vec![
+        typed(1_000, 0x01, bit_cell_by_type(&id), &bit_cell_data),
+        plain(FUND - 1_000 - 4 * 300 - 1, 0x20),
+    ];
+    bit_cells.extend(extra(vec![
+        typed(
+            300,
+            0x11,
+            binary_pair(BIT_CELL_BINARY_MAINNET, &id),
+            &bit_cell_data,
+        ),
+        typed(
+            300,
+            0x12,
+            binary_pair(BIT_CELL_BINARY_MAINNET, &other_id),
+            &bit_cell_data,
+        ),
+        typed(
+            300,
+            0x13,
+            binary_pair(BIT_CELL_BINARY_MAINNET, &other_id),
+            &bit_cell_data,
+        ),
+    ]));
+    let mut accounts = vec![
+        typed(1_000, 0x02, dotbit_type(), &account_data),
+        plain(FUND - 1_000 - 4 * 300 - 1, 0x21),
+    ];
+    accounts.extend(extra(vec![
+        typed(
+            300,
+            0x14,
+            binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[]),
+            &account_data,
+        ),
+        typed(
+            300,
+            0x15,
+            binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[]),
+            &other_account,
+        ),
+        typed(
+            300,
+            0x16,
+            binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[]),
+            &other_account,
+        ),
+    ]));
+    let mut locks = vec![plain(FUND - 2 * 300 - 1, 0x22)];
+    locks.extend(extra(vec![
+        locked_by(
+            300,
+            RGBPP_BINARY_MAINNET,
+            "data1",
+            &rgbpp_args(0x71),
+            Some(xudt_of(0x71)),
+            &amount(10),
+        ),
+        locked_by(
+            300,
+            BTC_TIME_LOCK_BINARY_MAINNET,
+            "data1",
+            &[0x72; 36],
+            Some(xudt_of(0x72)),
+            &amount(10),
+        ),
+    ]));
+    let witnesses = |count: usize| vec!["0x".to_string(); count];
+    let mut account_witnesses = vec![witness.clone()];
+    account_witnesses.resize(accounts.len(), "0x".to_string());
+    chain.push(
+        t(1),
+        vec![
+            tx(0x0101, vec![funding(0)], bit_cells, witnesses(1)),
+            tx(0x0102, vec![funding(1)], accounts, account_witnesses),
+            tx(0x0103, vec![funding(2)], locks, witnesses(1)),
+        ],
+    );
+    let spent = |tag: u16| -> Vec<CellInput> {
+        if binary_cells {
+            (0..3).map(|k| input(tx_hash(tag), 2 + k)).collect()
+        } else {
+            vec![]
+        }
+    };
+    let mut block2 = vec![
+        tx(
+            0x0201,
+            [vec![input(tx_hash(0x0101), 0)], spent(0x0101)].concat(),
+            [
+                vec![typed(999, 0x03, bit_cell_by_type(&id), &bit_cell_data)],
+                extra(vec![plain(899, 0x31)]),
+            ]
+            .concat(),
+            vec![],
+        ),
+        tx(
+            0x0202,
+            [vec![input(tx_hash(0x0102), 0)], spent(0x0102)].concat(),
+            [
+                vec![typed(999, 0x04, dotbit_type(), &account_data)],
+                extra(vec![plain(899, 0x32)]),
+            ]
+            .concat(),
+            vec![witness.clone()],
+        ),
+    ];
+    if binary_cells {
+        block2.push(tx(
+            0x0203,
+            vec![input(tx_hash(0x0103), 1), input(tx_hash(0x0103), 2)],
+            vec![plain(599, 0x33)],
+            vec![],
+        ));
+    }
+    chain.push(t(2), block2);
+    chain.blocks
+}
+
+/// The item rows of a store, the unindexed-protocol markers among them
+/// ([`ITEM_ROW_CFS`], whole): a cell no protocol's pair names carries none.
+fn item_rows_and_markers(store: &CkbadgerStore) -> Dump {
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, _), _)| ITEM_ROW_CFS.contains(cf))
+        .collect()
+}
+
+/// Re-sync round E, rule 2 (the lead's): an item pair is one by which the
+/// protocol's contract validates the cell. By the contracts' source, the
+/// did-cell-type contract (`.bit Cell`) checks only the cells under its Type
+/// ID by `type` (das-core `find_cells_by_type_id`), the account-cell-type
+/// contract (`.bit` AccountCell) leaves an AccountCell's creation to types
+/// that find AccountCells by the configured Type ID alone, and the RGB++ and
+/// BTC time locks read their config from the transaction that holds the code
+/// cell their own pair names, so under a data-hash pair the spender chooses
+/// it: a cell under any of these binaries by a data hash type is checked as
+/// no protocol cell is. Such cells are ordinary cells on both sync paths:
+/// created and spent, of the real item's id beside the real item, two of one
+/// id created and spent together, the real items' rows are those of the
+/// chain without them, they carry no marker and make no action; neither path
+/// stops; three ways, every cut, the parser ahead, every block rolled back.
+///
+/// The registry registered every version's binary by data, data1 and data2,
+/// so these cells were the protocols': a forged `.bit Cell` identity, the
+/// real one's row taken over, and the sync stopped at two of one id spent
+/// ("`.bit Cell` identity already consumed").
+#[tokio::test]
+async fn a_cell_under_a_binary_whose_contract_does_not_validate_it_is_an_ordinary_cell() {
+    let chain = binary_pair_cells_chain(true);
+    let alone = binary_pair_cells_chain(false);
+    assert_written_alike_everywhere("binary-pair cells", &chain).await;
+    let mut wrong = Vec::new();
+    for tip in 1..chain.len() {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        let (alone_bulk, ..) = on_three_ways(&alone, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}, the items alone: {stops}"));
+        let expected = item_rows_and_markers(&alone_bulk.domain);
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            if let Err(report) = compare_dumps(
+                &item_rows_and_markers(store),
+                &expected,
+                &format!("tip {tip}, {path}: the items' rows vs the items alone"),
+            ) {
+                wrong.push(report);
+            }
+            for tag in [0x0103, 0x0203] {
+                if tip == 1 && tag == 0x0203 {
+                    continue;
+                }
+                let (actions, _) = network_lock_tx_of(store, tag);
+                if !actions.is_empty() {
+                    wrong.push(format!("tip {tip}, {path}, tx {tag:#06x}: {actions:?}"));
                 }
             }
         }

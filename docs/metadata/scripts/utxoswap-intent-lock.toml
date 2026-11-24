@@ -1,3 +1,9 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": the contract's source could not be read,
+# so they stay the script's until it is. The evidence is the comment beside each value.
+
 name = "UTXOSwap Intent Lock"
 description = "UTXOSwap v1 intent lock. On-chain verified as authentic but the v1 generation is superseded; the current production lock is served from a gated API and is undocumented."
 website = "https://utxoswap.xyz/"
@@ -13,6 +19,8 @@ codec = "utxoswap_intent"
 canonical_ref_hash = "0x3547c9aa563804e47ba3ebd37e6012e447c91a238f7aa71b1a75319f11df060e"
 version_hash = "0x6fb9173d1dae0d686030ec24889c754d15f18c7e87c7d92c4a1431621054e7b9"
 canonical_hash_type = "type"
+# no public source of the UTXOSwap intent lock was found (the UTXOSwap organisation publishes its SDK only, 2026-11-25)
+binary_pairs = "unread"
 deprecated = true
 
 [testnet]
@@ -22,4 +30,6 @@ deprecated = true
 canonical_ref_hash = "0x4e9c30c8d6ce275740fbe69eae49c3d8c213578c5bd066f4938fe3c7dec6e101"
 version_hash = "0x04a2dd40c570d9cbfb8ed71550830d92e2b39b713c1ad2e30d5ad4d1e2f8a72b"
 canonical_hash_type = "type"
+# no public source of the UTXOSwap intent lock was found (the UTXOSwap organisation publishes its SDK only, 2026-11-25)
+binary_pairs = "unread"
 deprecated = true
