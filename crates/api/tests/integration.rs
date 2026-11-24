@@ -34,6 +34,7 @@ mod api_token_redesign;
 mod api_tokens;
 mod api_transaction_cells;
 mod api_transactions;
+mod api_unreadable_protocol_cells;
 mod api_verify;
 mod api_verify_asset_contract;
 mod api_verify_calendar_contract;

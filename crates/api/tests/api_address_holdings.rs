@@ -1390,9 +1390,12 @@ async fn address_routes_refuse_a_bit_account_cell_with_neither_its_account_nor_t
         let (s, error) = get(&app, &path).await;
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {error}");
         let message = error["message"].as_str().unwrap_or_default();
+        // Re-pinned in re-sync round C: the record is the one every item
+        // protocol's out point has (`recorded_protocol_item`); its words
+        // name the item id and the unindexed-protocol marker.
         assert!(
             message.contains(&format!("0x{}:1", hex::encode(&hash)))
-                && message.contains("neither its account id nor the marker"),
+                && message.contains("neither its item id nor the unindexed-protocol marker"),
             "{path}: {error}"
         );
     }

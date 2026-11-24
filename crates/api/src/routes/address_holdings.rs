@@ -495,10 +495,21 @@ fn classify(
         return Ok(result);
     }
     let (id, item) = match protocol {
+        // Whether the cell is an item is the index's record of its creation's
+        // one read: the item's out-point row, or the unindexed-protocol marker
+        // (an ordinary cell, a cell under a script like any other; re-sync
+        // round C). Neither, or both, is an error naming the out point.
         Some(ProtocolScript::SporeNft) => {
-            let id = store
-                .get_spore_id_by_outpoint(hash, index)?
-                .context("missing indexed Spore outpoint")?;
+            let Some(id) = transaction_cells::recorded_protocol_item(
+                store,
+                "Spore",
+                hash,
+                index,
+                store.get_spore_id_by_outpoint(hash, index)?,
+            )?
+            else {
+                return Ok(result);
+            };
             ensure!(
                 id == args,
                 "Spore outpoint identity disagrees with type args"
@@ -514,12 +525,19 @@ fn classify(
             (id, Item::Object(entry))
         }
         Some(ProtocolScript::MnftToken) => {
-            let id = store
-                .get_cf(
+            let Some(id) = transaction_cells::recorded_protocol_item(
+                store,
+                "m-NFT token",
+                hash,
+                index,
+                store.get_cf(
                     store.cf_object_outpoints(),
                     &keys::encode_mnft_token_outpoint_key(hash, index),
-                )?
-                .context("missing indexed mNFT outpoint")?;
+                )?,
+            )?
+            else {
+                return Ok(result);
+            };
             ensure!(
                 id == args,
                 "mNFT outpoint identity disagrees with type args"
@@ -559,10 +577,27 @@ fn classify(
                     Some(id) => id,
                     None => return Ok(result),
                 }
-            } else {
+            } else if p == ProtocolScript::DidCkb {
+                // A did:ckb item's verdict is in its type args (read above):
+                // no marker, its out-point row always written.
                 store
                     .get_spore_id_by_outpoint(hash, index)?
                     .context("missing indexed identity outpoint")?
+            } else {
+                match transaction_cells::recorded_protocol_item(
+                    store,
+                    if p == ProtocolScript::BitCell {
+                        ".bit Cell"
+                    } else {
+                        ".cell name"
+                    },
+                    hash,
+                    index,
+                    store.get_spore_id_by_outpoint(hash, index)?,
+                )? {
+                    Some(id) => id,
+                    None => return Ok(result),
+                }
             };
             if p == ProtocolScript::DotCellAccount && id == derive_dotcell_id("") {
                 let ring = store
@@ -640,11 +675,14 @@ fn object_collection(
 ) -> Result<(Option<String>, CompositionTier)> {
     match &entry.extra {
         ObjectExtra::Spore { media_profile, .. } => {
+            // A readable Spore may name a cluster the index holds no row of
+            // (a cluster cell its read could not read is an ordinary cell;
+            // re-sync round C, P3c): no name, no error.
             let name = visible_collection_id(entry)
                 .map(|id| -> Result<_> {
-                    let c = store
-                        .get_spore(id)?
-                        .context("missing indexed Spore collection")?;
+                    let Some(c) = store.get_spore(id)? else {
+                        return Ok(None);
+                    };
                     ensure!(
                         c.standard == ObjectStandard::SporeCluster
                             && matches!(c.extra, ObjectExtra::SporeCluster),
@@ -661,9 +699,12 @@ fn object_collection(
                 .collection_id
                 .as_deref()
                 .context("mNFT token lacks collection id")?;
-            let c = store
-                .get_mnft(id)?
-                .context("missing indexed mNFT collection")?;
+            // A readable token may name a class the index holds no row of
+            // (a class cell its read could not read is an ordinary cell;
+            // re-sync round C): no name and an unknown tier, no error.
+            let Some(c) = store.get_mnft(id)? else {
+                return Ok((None, CompositionTier::Unknown));
+            };
             ensure!(
                 c.standard == ObjectStandard::MnftClass,
                 "invalid mNFT collection standard"
@@ -1126,7 +1167,6 @@ fn cell_response(
 ) -> Result<Cell> {
     // Derived once per row by `owner_cell` / `classify`; never re-hashed here.
     let (lock_hash, type_hash) = (evidence.lock_hash, evidence.type_hash);
-    let lock = script(&info.lock_code_hash, info.lock_hash_type, &info.lock_args)?;
     let typed = info
         .type_code_hash
         .as_ref()
@@ -1144,8 +1184,10 @@ fn cell_response(
     let type_cell_type = transaction_structure::cell_type(typed.as_ref())
         .map_err(|(_, error)| anyhow!("type cell type: {}", error.0.message))?;
     let mut display = if transaction_cells::has_display(typed.as_ref())? {
-        let data = if info.data_size == 0 {
-            Vec::new()
+        // The cell's data, and the witness at its own output index in its
+        // creating transaction (a `.cell` name's records), for the one read.
+        let (data, own_witness) = if info.data_size == 0 {
+            (Vec::new(), None)
         } else {
             let reader = state
                 .ckb_store
@@ -1169,14 +1211,18 @@ fn cell_response(
                     "cell data hash disagrees with immutable payload"
                 );
             }
-            data.to_vec()
+            let own_witness = tx
+                .witnesses()
+                .get(index as usize)
+                .map(|witness| witness.raw_data().to_vec());
+            (data.to_vec(), own_witness)
         };
         transaction_cells::from_parts(
             &state.store,
-            &info.capacity.to_string(),
-            &lock,
+            state.is_mainnet(),
             typed.as_ref(),
             &data,
+            transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
             true,
         )?
     } else {

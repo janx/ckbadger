@@ -2119,7 +2119,7 @@ async fn get_transaction_activity(
     let actions = canonical_transaction_actions(
         &state.store,
         state.ckb_store.as_deref(),
-        state.ckb_network == "mainnet",
+        state.is_mainnet(),
         block,
         index,
         &tx,

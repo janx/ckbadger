@@ -772,7 +772,8 @@ impl BatchWriter {
     /// store. The item id is the type-script args verbatim, of 20 to 32 bytes
     /// (`DidCkbParser::is_item_id`; live testnet holds both 32-byte and
     /// 20-byte ids). A cell under the did:ckb type script with other type
-    /// args is no item and never comes here (`parse_did_cell`).
+    /// args is no item and never comes here (it is tagged no protocol at
+    /// classification, `protocol_cell::read_did_ckb`).
     pub(crate) fn insert_did_ckb_cell(
         &self,
         did: &ParsedDidCkbCell,

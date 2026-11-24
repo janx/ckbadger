@@ -140,6 +140,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Whether this API serves CKB mainnet: its configured network
+    /// (`ckb_network`), the fact the indexer's `Config::is_mainnet` reads. The
+    /// protocol read names the `.cell` namespace by it (re-sync round C).
+    pub fn is_mainnet(&self) -> bool {
+        self.ckb_network == ckbadger_common::NETWORK_MAINNET
+    }
+
     /// How this network's miners are named (address encoding, pool names).
     pub fn miner_naming(&self) -> utils::miner::MinerNaming<'_> {
         utils::miner::MinerNaming {

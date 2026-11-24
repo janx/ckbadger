@@ -1030,9 +1030,16 @@ async fn test_cell_detail_exposes_registry_protocol_slugs() {
 /// registered on mainnet (tx 0xf20d2e96…663e output 1), 105 bytes.
 const DOTCELL_SUPPORT_DATA: &str = "0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e265b5fe7e7070b506f69bd8cabf9e4272111066455e00926c0057d926a44d83fc13b21ce037b1e31f4223e3c86757d926a44d83fc13b21ce037b1e31f4223e3c867737570706f7274";
 
+/// `support.cell`'s records witness, at its own output index of its
+/// registration (`M2_WITNESS_1` in the indexer's dotcell fixtures, mainnet tx
+/// 0xf20d2e96…663e): `blake2b(records)` is `DOTCELL_SUPPORT_DATA[1..33]`.
+const DOTCELL_SUPPORT_WITNESS: &str = "0x7f00000010000000550000007900000041000000ed734597ab6870f7b776f2a8027ff177955199ed326d8b9f87cf746459a90bb12a1bae3b6cf42d8099d6415562f9130513ae3200ce29175aeb395eec71e81f2f01200000007a3f3bc54d2f38c95ee986d87a0d3b4d2b1265a150bb56d82ea281397247490d020000000000";
+
 /// Seed a CKB-node-format chain holding one transaction whose output 0 is a
-/// mainnet `.cell` name cell with `data`, plus the matching live-cell row in
-/// the domain store. Returns the router and the transaction hash.
+/// mainnet `.cell` name cell with `data` and, at its own index, the records
+/// witness of `support.cell` (the one read reads a name with its records,
+/// re-sync round C), plus the matching live-cell row in the domain store.
+/// Returns the router and the transaction hash.
 async fn dotcell_name_cell_app(data: Vec<u8>) -> (axum::Router, [u8; 32], TestCkbChain) {
     dotcell_name_cell_app_locked_by(data, ckb_types::core::ScriptHashType::Type).await
 }
@@ -1072,6 +1079,7 @@ async fn dotcell_name_cell_app_locked_by(
     let tx = TransactionBuilder::default()
         .output(output)
         .output_data(Bytes::from(data.clone()).pack())
+        .witness(Bytes::from(hex::decode(&DOTCELL_SUPPORT_WITNESS[2..]).unwrap()).pack())
         .build();
     let tx_hash: [u8; 32] = tx.hash().unpack();
     let block = ckb_types::core::BlockBuilder::default()
@@ -1177,23 +1185,28 @@ async fn test_cell_detail_classes_a_dotcell_name_cell_as_an_identity() {
     assert!(json.get("cellType").is_none(), "got {json}");
 }
 
-/// A Cells Account cell whose bytes do not decode cannot have been stored by
-/// the indexer; the cell page reports it with the outpoint instead of
-/// rendering a guess.
+/// Re-pinned in re-sync round C (rule 7: a Cells Account cell the one read
+/// cannot read is an ordinary cell, stored as one by both sync paths with
+/// the unindexed-protocol marker). It was
+/// `test_cell_detail_undecodable_dotcell_data_is_an_internal_error`, which
+/// pinned a 500 naming the out point and "need>=98" for a 97-byte Cells
+/// Account cell ("cannot have been stored by the indexer"). Now the page
+/// answers 200 with no display and no `.cell` decode.
 #[tokio::test]
-async fn test_cell_detail_undecodable_dotcell_data_is_an_internal_error() {
+async fn test_cell_detail_of_an_undecodable_dotcell_cell_is_an_ordinary_cell() {
     let mut data = hex::decode(DOTCELL_SUPPORT_DATA).unwrap();
     data.truncate(97);
     let (app, tx_hash, _chain) = dotcell_name_cell_app(data).await;
 
     let (status, json) = get_json(&app, &format!("/cells/0x{}/0", hex::encode(tx_hash))).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "got {json}");
-    let message = json["message"].as_str().unwrap_or_default();
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert!(json["display"].is_null(), "got {}", json["display"]);
     assert!(
-        message.contains(&format!("outpoint=0x{}:0", hex::encode(tx_hash))),
-        "got {message}"
+        json["dataAnalysis"]["deterministic"].is_null(),
+        "got {}",
+        json["dataAnalysis"]
     );
-    assert!(message.contains("need>=98"), "got {message}");
+    assert_eq!(json["protocolScript"]["type"], "dotcell-account");
 }
 
 #[tokio::test]

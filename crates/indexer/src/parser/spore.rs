@@ -227,7 +227,12 @@ impl SporeParser {
         Self::parse_spore_data(data).map(|parsed| parsed.content)
     }
 
-    pub(crate) fn parse_spore_data(data: &[u8]) -> Option<SporeData> {
+    /// Where a `SporeData` table's fields lie in a cell's data, as the Spore
+    /// read reads them ([`Self::parse_spore_data`] is this layout's bytes): the
+    /// API's cell data decode places its segments by it, so the bytes of a
+    /// Spore are read one way (re-sync round C, rule 7). `None` exactly where
+    /// the read finds no `SporeData` table.
+    pub fn spore_data_layout(data: &[u8]) -> Option<SporeDataLayout> {
         if data.len() < 16 {
             return None;
         }
@@ -241,22 +246,70 @@ impl SporeParser {
         let offset_content = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
         let offset_cluster_id = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
 
-        let content_type = Self::read_bytes_field(data, offset_content_type, offset_content)?;
-        let content_type_str = bytes_to_safe_string(&content_type);
-
-        let content = Self::read_bytes_field(data, offset_content, offset_cluster_id)?;
+        let content_type = Self::bytes_field(data, offset_content_type, offset_content)?;
+        let content = Self::bytes_field(data, offset_content, offset_cluster_id)?;
 
         let cluster_id = if offset_cluster_id < total_size {
-            Self::read_bytes_opt_field(data, offset_cluster_id, total_size)
+            Self::cluster_id_field(data, offset_cluster_id, total_size)
         } else {
             None
         };
 
-        Some(SporeData {
-            content_type: content_type_str,
+        Some(SporeDataLayout {
+            total_size,
+            offset_content_type,
+            offset_content,
+            offset_cluster_id,
+            content_type,
             content,
             cluster_id,
         })
+    }
+
+    pub(crate) fn parse_spore_data(data: &[u8]) -> Option<SporeData> {
+        let layout = Self::spore_data_layout(data)?;
+        Some(SporeData {
+            content_type: bytes_to_safe_string(&data[layout.content_type.value.clone()]),
+            content: data[layout.content.value].to_vec(),
+            cluster_id: match layout.cluster_id {
+                Some(SporeClusterIdField::Bytes(field)) => Some(data[field.value].to_vec()),
+                Some(SporeClusterIdField::None { .. }) | None => None,
+            },
+        })
+    }
+
+    /// A Molecule `Bytes` field at `start`, bounded by `end` (the next
+    /// field's offset): its length word and its value. The read's own
+    /// bounds: the value must lie within the data (not within `end`).
+    fn bytes_field(data: &[u8], start: usize, end: usize) -> Option<SporeBytesField> {
+        if start >= end || start + 4 > data.len() {
+            return None;
+        }
+
+        let content_len = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
+        let content_start = start + 4;
+
+        if content_start + content_len > data.len() {
+            return None;
+        }
+
+        Some(SporeBytesField {
+            start,
+            value: content_start..content_start + content_len,
+        })
+    }
+
+    /// The optional cluster id at `start`: a zero header word is the
+    /// `None` marker; a field the read cannot place is no cluster id (`None`).
+    fn cluster_id_field(data: &[u8], start: usize, end: usize) -> Option<SporeClusterIdField> {
+        if start >= end || start >= data.len() || start + 4 > data.len() {
+            return None;
+        }
+        let opt_header = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
+        if opt_header == 0 {
+            return Some(SporeClusterIdField::None { start });
+        }
+        Self::bytes_field(data, start, end).map(SporeClusterIdField::Bytes)
     }
 
     pub(crate) fn parse_cluster_data(data: &[u8]) -> Option<ClusterData> {
@@ -293,37 +346,38 @@ impl SporeParser {
     }
 
     fn read_bytes_field(data: &[u8], start: usize, end: usize) -> Option<Vec<u8>> {
-        if start >= end || start + 4 > data.len() {
-            return None;
-        }
-
-        let content_len = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-        let content_start = start + 4;
-
-        if content_start + content_len > data.len() {
-            return None;
-        }
-
-        Some(data[content_start..content_start + content_len].to_vec())
+        Self::bytes_field(data, start, end).map(|field| data[field.value].to_vec())
     }
+}
 
-    fn read_bytes_opt_field(data: &[u8], start: usize, end: usize) -> Option<Vec<u8>> {
-        if start >= end || start >= data.len() {
-            return None;
-        }
+/// Where a `SporeData` table's fields lie ([`SporeParser::spore_data_layout`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SporeDataLayout {
+    pub total_size: usize,
+    pub offset_content_type: usize,
+    pub offset_content: usize,
+    pub offset_cluster_id: usize,
+    pub content_type: SporeBytesField,
+    pub content: SporeBytesField,
+    /// `None`: the table has no cluster id field the read reads.
+    pub cluster_id: Option<SporeClusterIdField>,
+}
 
-        if start + 4 > data.len() {
-            return None;
-        }
+/// A Molecule `Bytes` field: its length word at `start`, its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SporeBytesField {
+    pub start: usize,
+    pub value: std::ops::Range<usize>,
+}
 
-        let opt_header = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-
-        if opt_header == 0 {
-            return None;
-        }
-
-        Self::read_bytes_field(data, start, end)
-    }
+/// A Spore's optional cluster id field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SporeClusterIdField {
+    /// The zero header word at `start`: no cluster.
+    None {
+        start: usize,
+    },
+    Bytes(SporeBytesField),
 }
 
 pub(crate) struct SporeData {
@@ -766,6 +820,75 @@ mod tests {
         let data = [0u8; 8];
         let result = SporeParser::parse_cluster_data(&data);
         assert!(result.is_none());
+    }
+
+    /// Re-sync round C, rule 7: the layout the API's data decode places its
+    /// segments by is the read's: its fields' bytes are what
+    /// `parse_spore_data` reads, the cluster id's `None` marker and absence
+    /// included, and it finds no table exactly where the read finds none (a
+    /// value that runs past its field's slot but not past the data is read
+    /// by both, as the read has always read it).
+    #[test]
+    fn spore_data_layout_is_the_reads_bytes() {
+        let with_cluster = create_spore_data("image/png", b"test", Some(&[0xab; 32]));
+        let without = create_spore_data("text/plain", b"hello", None);
+        let mut none_marker = create_spore_data("text/plain", b"x", None);
+        let total = none_marker.len() as u32 + 4;
+        none_marker[0..4].copy_from_slice(&total.to_le_bytes());
+        none_marker.extend_from_slice(&0u32.to_le_bytes());
+        // content's length word says one byte more than its slot holds; the
+        // data goes on (the cluster marker), so the read still reads it.
+        let mut overlong = none_marker.clone();
+        let content_at = u32::from_le_bytes(overlong[8..12].try_into().unwrap()) as usize;
+        overlong[content_at..content_at + 4].copy_from_slice(&2u32.to_le_bytes());
+        for (name, data) in [
+            ("with a cluster", &with_cluster),
+            ("without", &without),
+            ("with the None marker", &none_marker),
+            ("overlong content", &overlong),
+        ] {
+            let layout = SporeParser::spore_data_layout(data).unwrap_or_else(|| panic!("{name}"));
+            let read = SporeParser::parse_spore_data(data).unwrap();
+            assert_eq!(
+                bytes_to_safe_string(&data[layout.content_type.value.clone()]),
+                read.content_type,
+                "{name}"
+            );
+            assert_eq!(
+                data[layout.content.value.clone()].to_vec(),
+                read.content,
+                "{name}"
+            );
+            assert_eq!(
+                match &layout.cluster_id {
+                    Some(SporeClusterIdField::Bytes(field)) =>
+                        Some(data[field.value.clone()].to_vec()),
+                    _ => None,
+                },
+                read.cluster_id,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            SporeParser::spore_data_layout(&none_marker)
+                .unwrap()
+                .cluster_id,
+            Some(SporeClusterIdField::None {
+                start: none_marker.len() - 4
+            })
+        );
+        assert_eq!(
+            SporeParser::spore_data_layout(&without).unwrap().cluster_id,
+            None
+        );
+        for bad in [
+            &with_cluster[..15],
+            &with_cluster[..with_cluster.len() - 1],
+            &[0u8; 16][..],
+        ] {
+            assert!(SporeParser::spore_data_layout(bad).is_none());
+            assert!(SporeParser::parse_spore_data(bad).is_none());
+        }
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub async fn refresh_pool_mirror_loop(state: Arc<AppState>, poll_interval: Durat
         state.pool_mirror.clone(),
         PoolRefresherConfig {
             max_tracked_txs: state.pool_max_tracked_txs,
-            is_mainnet: state.ckb_network == "mainnet",
+            is_mainnet: state.is_mainnet(),
         },
     );
 

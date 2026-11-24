@@ -551,14 +551,23 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     input (save the genesis Satoshi output, whose `cellType` there is the burn marker). `cellType`
     on this endpoint stays the genesis burn marker: `genesis_special_burn` on that output, absent
     on every other cell.
-  - `display: TransactionCellDisplay | null` — the token / object / identity / file display the
-    transaction detail serves for this cell (`transaction_cells::from_parts`), `null` when its
-    type script has none, for a cell under the did:ckb type script whose type args are no
-    id (an id is 20 to 32 bytes): such a cell is no did:ckb item, on this endpoint, on the
-    transaction detail and among an address's cells (where its `class` is `script`); its
-    `typeCellType` / `cellType` stays `did-ckb`, the script it is under; and for a `.bit`
-    AccountCell whose data names no account (the DAS root AccountCell): the indexer gives such
-    a cell no identity, so it has no display.
+  - `display: TransactionCellDisplay | null` — the token / object / identity / collection / file
+    display the transaction detail serves for this cell (`transaction_cells::from_parts`): a
+    `collection` is a readable Spore cluster or m-NFT class cell (`standard` `spore` / `m-nft`,
+    its id, and the name its own data gives). Whether a cell under an item protocol's type
+    script (Spore, Spore cluster, m-NFT class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
+    `.cell` name) is that protocol's item is the indexer's one read of the cell
+    (`protocol_cell::read_classified_cell`, re-sync round C): `null` when its type script has
+    none, and for a cell the read does not read as an item, an ordinary cell on this endpoint,
+    on the transaction detail and among an address's cells (where its `class` is `script`),
+    never an error: a cell under the did:ckb type script whose type args are no id (an id is 20
+    to 32 bytes); a `.bit` AccountCell whose data names no account (the DAS root AccountCell); a
+    `.cell` name whose records witness is missing or does not hash to its records hash, or that
+    is under another network's namespace; any cell whose data the protocol does not read. Its
+    `typeCellType` / `cellType` stays the slug of the script it is under. A CKBFS-typed cell
+    whose data names no file has no display either. `dataAnalysis.deterministic` decodes such a
+    cell by no protocol (the `.bit` AccountCell's byte map excepted, which says the cell names
+    no account).
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,
@@ -615,10 +624,11 @@ index in one pinned read view. It returns:
 - `holdings`: `dao` counts live DAO cells (both phases), `token` counts distinct
   types with a positive balance, `object` and `identity` count current items.
   A cell under a protocol's type script that the indexer records as no item (the
-  `.cell` ring root; a `.bit` AccountCell whose data names no account, the DAS
-  root AccountCell, by the indexer's marker) is a `script` cell with no display; a
-  `.bit` AccountCell with neither its account id nor that marker fails the request,
-  named (the index lost a row).
+  `.cell` ring root; a cell its protocol's one read could not read, by the
+  indexer's unindexed-protocol marker: the DAS root AccountCell, an unreadable
+  Spore, `.bit Cell` or `.cell` name, …) is a `script` cell with no display; a
+  cell under an item protocol's type script with neither its item's out-point row
+  nor that marker fails the request, named (the index lost a row).
   A zero-amount token cell contributes capacity and a token cell count, but no
   positive-balance token holding; this agrees with `/addresses/{addr}/tokens`.
   So does a cell under a token's type script whose data is too short to hold an
