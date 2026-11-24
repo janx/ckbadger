@@ -375,6 +375,16 @@ struct App {
 /// The fixture's blocks `0..=tip` written by `written`, and the API over the
 /// stores and the node database.
 async fn app(written: Written, tip: usize) -> App {
+    app_over(written, fixture(), tip).await
+}
+
+/// `chain`'s blocks `0..=tip` written by `written`, and the API over the
+/// stores and the node database.
+async fn app_over(
+    written: Written,
+    (chain, blocks): (Chain, Vec<BlockResponseWithCycles>),
+    tip: usize,
+) -> App {
     let domain_dir = tempfile::tempdir().unwrap();
     let append_dir = tempfile::tempdir().unwrap();
     let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
@@ -389,7 +399,6 @@ async fn app(written: Written, tip: usize) -> App {
     domain
         .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
         .unwrap();
-    let (chain, blocks) = fixture();
     let blocks = &blocks[..=tip];
     match written {
         Written::Bulk => {
@@ -734,6 +743,134 @@ async fn a_dotbit_account_is_named_only_by_a_witness_over_either_sync_path() {
     for tip in [2, 4] {
         for written in [Written::Live, Written::Bulk] {
             wrong.extend(check_dotbit_fields_at(written, tip).await);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Tags of [`dotbit_first_fixture`].
+const FIRST_ACCOUNT: u16 = 0x0901;
+const SECOND_NAME: u16 = 0x0a01;
+const ACCOUNT_MOVED: u16 = 0x0b01;
+const ACCOUNT_BURNT: u16 = 0x0c01;
+
+/// The other creation order: block 1 the `.bit` account `alice.bit`, block 2
+/// the `.cell` name `alice.bit` while the account is live, block 3 the
+/// account moved (re-created with its witness), block 4 the account burnt.
+fn dotbit_first_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let witness = das_account_witness(&alice_id(), LABEL, 0, DOTBIT_STATUS);
+    let account = tx(
+        &mut c,
+        FIRST_ACCOUNT,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![
+            account_cell(&alice_id(), Some(&witness), 1_000),
+            plain(FUND - 1_001, 0x20),
+        ],
+        vec!["0x".to_string(), witness.clone()],
+    );
+    let b1 = c.block(1, 0, vec![account]);
+    let name = tx(
+        &mut c,
+        SECOND_NAME,
+        &[(GENESIS_CELLBASE, 1)],
+        vec![dotcell_name(1_000), plain(FUND - 1_001, 0x21)],
+        vec![records_witness(), "0x".to_string()],
+    );
+    let b2 = c.block(2, 0, vec![name]);
+    let moved = tx(
+        &mut c,
+        ACCOUNT_MOVED,
+        &[(FIRST_ACCOUNT, 0)],
+        vec![account_cell(&alice_id(), Some(&witness), 999)],
+        vec![witness.clone()],
+    );
+    let b3 = c.block(3, 0, vec![moved]);
+    let burnt = tx(
+        &mut c,
+        ACCOUNT_BURNT,
+        &[(ACCOUNT_MOVED, 0)],
+        vec![plain(998, 0x22)],
+        vec![],
+    );
+    let b4 = c.block(4, 0, vec![burnt]);
+    (c, vec![genesis, b1, b2, b3, b4])
+}
+
+/// The `.bit` account first, then the `.cell` name of its id while the
+/// account is live, then the account moved and burnt: over a store each sync
+/// path wrote, at every tip from the name's block, each standard's routes
+/// serve their own item, the name's cell its own display, and the account's
+/// moves leave the name as it is. RED at 4535d291: both sync paths stopped
+/// at the name ("identity id 0x631b…b044 already used by standard dotbit —
+/// dotcell id collision").
+#[tokio::test]
+async fn a_dotbit_account_then_a_dotcell_name_of_its_id_are_each_served_over_either_sync_path() {
+    let alice = hex(&alice_id());
+    let mut wrong = Vec::new();
+    for tip in 2..=4usize {
+        for written in [Written::Live, Written::Bulk] {
+            let app = app_over(written, dotbit_first_fixture(), tip).await;
+            let mut here = Vec::new();
+            let path = format!("/assets/identities/dotbit/items/{alice}");
+            if let Some(item) = answer(&app, &path, &mut here).await {
+                let (live, last) = match tip {
+                    2 => (true, FIRST_ACCOUNT),
+                    3 => (true, ACCOUNT_MOVED),
+                    _ => (false, ACCOUNT_MOVED),
+                };
+                if item["name"] != LABEL || item["isLive"] != live {
+                    here.push(format!("{path}: {item}"));
+                }
+                let versions = format!("/assets/identities/dotbit/items/{alice}/cell-versions");
+                if let Some(body) = answer(&app, &versions, &mut here).await {
+                    let last = hex32(app.chain.tx_hash(last));
+                    if !body.to_string().contains(&last[2..]) {
+                        here.push(format!("{versions}: no version of {last}: {body}"));
+                    }
+                }
+            }
+            for reference in [alice.clone(), LABEL.to_string()] {
+                let path = format!("/assets/identities/dotcell/items/{reference}");
+                if let Some(item) = answer(&app, &path, &mut here).await {
+                    if item["identityId"] != alice
+                        || item["name"] != "alice.bit.cell"
+                        || item["isLive"] != true
+                        || item["liveOutPoint"]["txHash"] != hex32(app.chain.tx_hash(SECOND_NAME))
+                    {
+                        here.push(format!("{path}: not the live .cell name alice.bit: {item}"));
+                    }
+                }
+            }
+            check_display(
+                &app,
+                FIRST_ACCOUNT,
+                &identity("dotbit", &alice_id(), Some(LABEL)),
+                &mut here,
+            )
+            .await;
+            check_display(
+                &app,
+                SECOND_NAME,
+                &identity("dotcell", &alice_id(), Some("alice.bit.cell")),
+                &mut here,
+            )
+            .await;
+            for path in [
+                format!("/assets/identities/did/items/{alice}"),
+                format!("/assets/identities/bit-cell/items/{alice}"),
+            ] {
+                let (status, body) = get_json(&app.app, &path).await;
+                if status != StatusCode::NOT_FOUND {
+                    here.push(format!("{path}: {status} {body}, not 404"));
+                }
+            }
+            wrong.extend(
+                here.into_iter()
+                    .map(|line| format!("{written:?}, tip {tip}: {line}")),
+            );
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
