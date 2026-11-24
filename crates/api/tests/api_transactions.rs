@@ -165,13 +165,20 @@ async fn committed_detail_uses_transaction_output_data_without_cell_data_cf() {
 /// A2 at the transaction detail's two node-DB sites (round 3 of lane "rvom
 /// harvest, no re-sync", item 5: the reader found A2 tested at the pool output
 /// only): a committed transaction's stored INPUT and node OUTPUT each go
-/// through the one lock -> address path, `null` only for a lock with no
-/// address form (600 bytes of args), the address for any other. (A lock that
-/// is no CKB script cannot reach these two sites: a node output's code hash
-/// is the packed 32 bytes and a stored cell's a fixed array, and both hash
-/// types are read through the one table before the address.)
+/// through the one lock -> address path, and every lock has an address, one
+/// with 600 bytes of args too. (A lock that is no CKB script cannot reach
+/// these two sites: a node output's code hash is the packed 32 bytes and a
+/// stored cell's a fixed array, and both hash types are read through the one
+/// table before the address.)
+///
+/// RE-PINNED (A1; it was
+/// `committed_detail_serves_a_null_address_only_for_a_lock_with_no_address_form`,
+/// which expected `address: null` for the lock with 600 bytes of args on main's
+/// ruling of 71725c86, "no address form"; RFC 0021 sets no length limit, 1,023
+/// characters is the `bech32` crate's): that input and that output carry the
+/// reference address.
 #[tokio::test]
-async fn committed_detail_serves_a_null_address_only_for_a_lock_with_no_address_form() {
+async fn committed_detail_serves_the_address_of_a_lock_with_600_bytes_of_args() {
     use ckb_types::bytes::Bytes;
     use ckb_types::core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder};
     use ckb_types::packed;
@@ -284,13 +291,19 @@ async fn committed_detail_serves_a_null_address_only_for_a_lock_with_no_address_
     assert_eq!(status, StatusCode::OK, "{json}");
     let ordinary =
         ckbadger_api::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap();
-    assert!(json["inputs"][0]["address"].is_null(), "{json}");
+    assert_eq!(
+        json["inputs"][0]["address"], SECP_ARGS_600_OF_11_ADDRESS,
+        "{json}"
+    );
     assert_eq!(
         json["inputs"][0]["lock"]["args"],
         format!("0x{}", "11".repeat(600))
     );
     assert_eq!(json["outputs"][0]["address"], ordinary, "{json}");
-    assert!(json["outputs"][1]["address"].is_null(), "{json}");
+    assert_eq!(
+        json["outputs"][1]["address"], SECP_ARGS_600_OF_11_ADDRESS,
+        "{json}"
+    );
     assert_eq!(
         json["outputs"][1]["lock"]["args"],
         format!("0x{}", "11".repeat(600))

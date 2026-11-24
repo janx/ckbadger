@@ -3329,23 +3329,33 @@ mod tests {
         }
     }
 
-    /// A2's one `null`, at both pool sites (round 3, item 5): a lock with no
-    /// address form (600 bytes of args, main's ruling of 71725c86) is served
-    /// with `address: null` as an input and as an output, beside the address
-    /// of an ordinary lock.
+    /// secp256k1-blake160, hash_type `type`, args 0x11 × 600, mainnet: 1,025
+    /// characters. From an independent BIP-350 encoder with no length cap
+    /// (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A), not
+    /// from the encoder under test.
+    const SECP_ARGS_600_OF_11_MAINNET: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg9zd4mt";
+
+    /// RE-PINNED (A1; it was
+    /// `a_pool_cell_whose_lock_has_no_address_form_is_served_with_a_null_address`,
+    /// which served a lock with 600 bytes of args as `address: null` on main's
+    /// ruling of 71725c86, "no address form"; RFC 0021 sets no length limit,
+    /// 1,023 characters is the `bech32` crate's): at both pool sites, input
+    /// and output, a lock with 600 bytes of args is served with its reference
+    /// address, beside the address of an ordinary lock.
     #[test]
-    fn a_pool_cell_whose_lock_has_no_address_form_is_served_with_a_null_address() {
+    fn a_pool_cell_whose_lock_has_600_bytes_of_args_is_served_with_its_address() {
         let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
             .unwrap();
         let long = (secp.clone(), 1, vec![0x11; 600]);
         let ordinary = (secp.clone(), 1, vec![0x11; 20]);
         let address = crate::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap();
+        let long_address = Some(SECP_ARGS_600_OF_11_MAINNET.to_string());
         let io = pool_io(long.clone(), ordinary.clone()).unwrap();
-        assert_eq!(io.inputs[0].address, None);
+        assert_eq!(io.inputs[0].address, long_address);
         assert_eq!(io.outputs[0].address, Some(address.clone()));
         let io = pool_io(ordinary, long).unwrap();
         assert_eq!(io.inputs[0].address, Some(address));
-        assert_eq!(io.outputs[0].address, None);
+        assert_eq!(io.outputs[0].address, long_address);
     }
 
     /// Regression: the `txSize` a response serves and the `feeRate` it serves
