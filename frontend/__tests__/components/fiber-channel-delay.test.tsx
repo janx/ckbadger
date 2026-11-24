@@ -11,6 +11,7 @@ import notEpochEvidence from '@/__tests__/fixtures/fiber-first-settlement-not-ep
 import p2wshDetail from '@/__tests__/fixtures/fiber-p2wsh-detail.json';
 import p2wshEvidence from '@/__tests__/fixtures/fiber-p2wsh-evidence.json';
 import epochDetail from '@/__tests__/fixtures/fiber-force-closed.json';
+import openChannel from '@/__tests__/fixtures/fiber-open.json';
 import cellbaseDetail from '@/__tests__/fixtures/fiber-cellbase-detail.json';
 import cellbaseEvidence from '@/__tests__/fixtures/fiber-cellbase-evidence.json';
 
@@ -94,8 +95,12 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
     );
     expect(lede().textContent!.length).toBeLessThanOrEqual(67);
     const words = tier2(container);
+    // Re-pinned on purpose (round 2, R6): the API's channel has one observed party, so the summary
+    // says what happened to the funding cell and no more (it said "one side closed it without a
+    // joint signature: the commitment carries the last agreed split"); the two-party wording of a
+    // delay that is not a relative epoch is held below.
     expect(within(words).getByTestId('channel-summary')).toHaveTextContent(
-      /10m later one side closed it without a joint signature: the commitment carries the last agreed split\.$/
+      /10m later its funding cell was spent into a commitment cell\.$/
     );
     expect(words).toHaveTextContent(
       'A force close moves the funding cell to a commitment lock, so the other side can answer with a newer state. Its delay (absolute · block #42) is not a relative epoch, so the wait is not computed here.'
@@ -112,6 +117,25 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
     ).toBeInTheDocument();
     // no wait counted in epochs anywhere (stage epochs, "at epoch …", are positions, not a wait)
     expect(document.body).not.toHaveTextContent(/\d epochs?\b/);
+  });
+
+  it('two observed parties and a delay that is not a relative epoch: who acted, no wait named', () => {
+    // the parties of the API's open channel fixture over the block-delay channel (round 2, R6:
+    // the page says who acted only for two observed parties)
+    const two: FiberChannelDetail = {
+      ...block,
+      observedParties: (openChannel as FiberChannelDetail).observedParties,
+    };
+    expect(two.observedParties).toHaveLength(2);
+    const { container, unmount } = render(<FiberChannelBoard channel={two} />);
+    expect(within(tier2(container)).getByTestId('channel-summary')).toHaveTextContent(
+      /10m later one side closed it without a joint signature: the commitment carries the last agreed split\.$/
+    );
+    unmount();
+    const settled = render(<FiberChannelBoard channel={settledOf(two)} />);
+    expect(within(tier2(settled.container)).getByTestId('channel-summary')).toHaveTextContent(
+      /10m later the channel was closed without a joint signature: the commitment carried the last agreed split, and the settlement paid it out\.$/
+    );
   });
 
   it('a delay CKB rejects (reserved bits set): said to be no valid since', () => {
@@ -140,8 +164,10 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
   it('a settled channel whose delay is not a relative epoch: settled, with no wait named', () => {
     const { container } = render(<FiberChannelBoard channel={settledOf(block)} />);
     expect(lede()).toHaveTextContent(/^Force-closed 10m after it opened, then settled\.$/);
+    // Re-pinned on purpose (round 2, R6): one observed party (it said "the channel was closed
+    // without a joint signature: … and the settlement paid it out"); two are held below.
     expect(within(tier2(container)).getByTestId('channel-summary')).toHaveTextContent(
-      /10m later the channel was closed without a joint signature: the commitment carried the last agreed split, and the settlement paid it out\.$/
+      /10m later its funding cell was spent into a commitment cell, and the settlement spent that cell\.$/
     );
     expect(screen.getByTestId('step-2')).toHaveTextContent(
       '2 · Force close | → step 3 / the commitment lock lets the latest state / be challenged before payout'

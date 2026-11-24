@@ -36,6 +36,35 @@ impl CkbadgerStore {
         )
     }
 
+    /// Every commitment cell of the transaction `tx_hash` a channel tracked,
+    /// as `(output index, channel id)` in output order: one prefix seek of the
+    /// commitment index (its key is the cell's out point, the transaction hash
+    /// first). A transaction makes at most one tracked commitment cell (its
+    /// first commitment output, when its first tracked Fiber input is a
+    /// channel's), so this is empty or one row on a store the indexer wrote.
+    pub fn fiber_commitments_tracked_in_tx(
+        &self,
+        tx_hash: &[u8],
+    ) -> anyhow::Result<Vec<(u32, Vec<u8>)>> {
+        anyhow::ensure!(
+            tx_hash.len() == 32,
+            "fiber_channel_by_commitment: a transaction hash of {} bytes",
+            tx_hash.len()
+        );
+        self.prefix_iterator_cf(self.cf_fiber_channel_by_commitment(), tx_hash)
+            .map(|row| {
+                let (key, value) = row?;
+                anyhow::ensure!(
+                    key.len() == keys::FIBER_OUTPOINT_SIZE,
+                    "fiber_channel_by_commitment: a key of {} bytes (expected {})",
+                    key.len(),
+                    keys::FIBER_OUTPOINT_SIZE
+                );
+                Ok((keys::decode_fiber_outpoint(&key).1, value.to_vec()))
+            })
+            .collect()
+    }
+
     /// List Fiber channels with optional state filter, ordered by channel_id.
     ///
     /// `cursor` is the last channel_id seen (exclusive start for next page).
@@ -315,6 +344,30 @@ mod tests {
             .get_fiber_channel_id_by_commitment(&[0xFF; 32], 1)
             .unwrap()
             .is_none());
+    }
+
+    /// Re-sync round B, round 2 (R6): a transaction's tracked commitment
+    /// cells, by one prefix seek of the index, and no other transaction's
+    /// (the neighbours on either side of its hash are not read).
+    #[test]
+    fn a_transactions_tracked_commitment_cells_are_read_by_its_hash() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let mut batch = StoreBatch::new(&store);
+        batch.put_fiber_channel_by_commitment(&[0xDC; 32], 0, &[0x01; 32]);
+        batch.put_fiber_channel_by_commitment(&[0xDD; 32], 2, &[0x02; 32]);
+        batch.put_fiber_channel_by_commitment(&[0xDE; 32], 0, &[0x03; 32]);
+        batch.commit().unwrap();
+
+        assert_eq!(
+            store.fiber_commitments_tracked_in_tx(&[0xDD; 32]).unwrap(),
+            vec![(2, vec![0x02; 32])]
+        );
+        assert!(store
+            .fiber_commitments_tracked_in_tx(&[0xDB; 32])
+            .unwrap()
+            .is_empty());
+        assert!(store.fiber_commitments_tracked_in_tx(&[0xDD; 31]).is_err());
     }
 
     #[test]

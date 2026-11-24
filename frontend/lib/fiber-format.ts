@@ -17,6 +17,21 @@ export const FIBER_STATE_WORDS: Record<FiberChannelState, string> = {
  */
 export const NO_OBSERVED_PARTY = 'no observed party';
 
+/**
+ * Whether the channel page may say who acted (re-sync round B, round 2, R6): "the two closed it
+ * together", "one side closed it", "without a joint signature" and the like are said only of a
+ * channel with two observed parties, whose close made no other channel's commitment cell. For a
+ * channel with none or one (a splice's new channel, a cellbase's, a cell anyone made) and for a
+ * funding cell spent inside another channel's force close, the page states what happened to the
+ * cell and no more.
+ */
+export function saysWhoActed(channel: {
+  observedParties: readonly unknown[];
+  closeCommitmentChannelId: string | null;
+}): boolean {
+  return channel.observedParties.length === 2 && channel.closeCommitmentChannelId === null;
+}
+
 /** An exact millisecond string from the API on the site's one duration form. */
 export function fiberDuration(ms: string, what: string): string {
   if (!/^(0|[1-9]\d*)$/.test(ms)) throw new Error(`Fiber ${what}: invalid duration ${ms}`);

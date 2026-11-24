@@ -42,6 +42,7 @@
       "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
     }
   ],
+  "closeCommitmentChannelId": null,
   "udtAmount": null,
   "udtTypeHash": null
 }

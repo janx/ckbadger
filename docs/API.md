@@ -1161,7 +1161,12 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
 **Responses**
 
 - `CursorPaginatedResponse<FiberChannelResponse>` — channel_id, state, capacity, UDT info, participants, funding/closing tx info
-- `FiberChannelDetailResponse` — channel + `timeline: Vec<FiberTimelineEvent>`
+- `FiberChannelDetailResponse` — channel + `timeline: Vec<FiberTimelineEvent>` +
+  `closeCommitmentChannelId`: the channel, other than this one, that tracked a commitment cell this
+  channel's close transaction made (its funding cell was spent inside that channel's force close or
+  rotation); `null` for every other channel. Read by one prefix seek of
+  `fiber_channel_by_commitment` by the close transaction's hash. The page says who acted only for
+  a channel with two observed parties and this field `null`.
 - `Vec<FiberChannelResponse>` for address listing
 - `FiberStatsResponse` — totals
 

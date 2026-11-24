@@ -96,6 +96,13 @@ pub struct FiberChannelDetailResponse {
     #[serde(flatten)]
     pub channel: FiberChannelResponse,
     pub timeline: Vec<FiberTimelineEvent>,
+    /// The channel, other than this one, that tracked a commitment cell this
+    /// channel's close transaction made: a funding cell spent inside another
+    /// channel's force close (or rotation), so the transaction that closed
+    /// this channel made a commitment cell, which is not this channel's (re-
+    /// sync round B, round 2, R6). `null` for every other channel (a force
+    /// close's commitment cell is its own).
+    pub close_commitment_channel_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1011,10 +1018,22 @@ async fn get_channel(
     .map_err(|e| ApiError::internal(e.to_string()))?;
     let timeline = build_timeline(&channel)
         .map_err(|error| ApiError::internal(format!("fiber channel {}: {error}", channel_id)))?;
+    let close_commitment_channel_id = match &channel.close_tx_hash {
+        None => None,
+        Some(close) => state
+            .store
+            .fiber_commitments_tracked_in_tx(close)
+            .map_err(|e| ApiError::internal(format!("fiber channel {channel_id}: {e:#}")))?
+            .into_iter()
+            .map(|(_, other)| other)
+            .find(|other| other.as_slice() != id_bytes.as_slice())
+            .map(|other| format_hex(&other)),
+    };
 
     ok(FiberChannelDetailResponse {
         channel: resp,
         timeline,
+        close_commitment_channel_id,
     })
 }
 
@@ -1479,11 +1498,13 @@ mod tests {
                 block: 1,
                 timestamp: "1000".to_string(),
             }],
+            close_commitment_channel_id: None,
         };
         let json = serde_json::to_value(&detail).unwrap();
         // Flattened: channelId should be at top level
         assert_eq!(json["channelId"], "0xaa");
         assert!(json["timeline"].is_array());
         assert_eq!(json["timeline"][0]["event"], "open");
+        assert_eq!(json["closeCommitmentChannelId"], serde_json::Value::Null);
     }
 }

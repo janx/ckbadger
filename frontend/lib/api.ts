@@ -4025,6 +4025,12 @@ interface FiberTimelineEvent {
 
 interface FiberChannelDetail extends FiberChannel {
   timeline: FiberTimelineEvent[];
+  /**
+   * The channel, other than this one, that tracked a commitment cell this channel's close
+   * transaction made: its funding cell was spent inside that channel's force close (or rotation).
+   * Null for every other channel (re-sync round B, round 2).
+   */
+  closeCommitmentChannelId: string | null;
 }
 
 interface FiberStatsApiResponse {

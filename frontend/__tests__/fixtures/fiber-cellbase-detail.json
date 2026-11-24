@@ -34,6 +34,7 @@
       "txHash": "0xc9c748d6335865d82c5e1ea2a5c5acf0ce4972f06449cc2f779d46206b385a94"
     }
   ],
+  "closeCommitmentChannelId": null,
   "udtAmount": null,
   "udtTypeHash": null
 }

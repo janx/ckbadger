@@ -2215,6 +2215,36 @@ async fn every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store() {
         // The splice's channel has no party: both its cells had a Fiber role.
         let splice = ok_json(&app, &format!("/fiber/channels/{}", id(shapes.splice, 0))).await;
         assert_eq!(splice["participants"], serde_json::json!([]), "{path}");
+        // Round 2 (R6): S's funding cell was spent inside B1's force close,
+        // into the commitment cell B1 tracks; every other channel's close made
+        // no commitment cell another channel tracks.
+        for (channel, _) in &channels {
+            let detail = ok_json(&app, &format!("/fiber/channels/{channel}")).await;
+            let expected = if *channel == id(shapes.splice, 0) {
+                serde_json::json!(id(shapes.open_b, 0))
+            } else {
+                serde_json::Value::Null
+            };
+            assert_eq!(
+                detail["closeCommitmentChannelId"], expected,
+                "{path} {channel}: {detail}"
+            );
+        }
+        if path == "live" {
+            // The frontend's fixtures of channels with fewer than two observed
+            // parties (round 2, R6): S (none, closed inside B1's force close),
+            // B1 (one, force closed), C (one, settled).
+            for (name, channel) in [
+                ("fiber-spent-into-commitment-detail", id(shapes.splice, 0)),
+                ("fiber-one-party-force-closed-detail", id(shapes.open_b, 0)),
+                ("fiber-one-party-settled-detail", id(shapes.open_cd, 0)),
+            ] {
+                export_fiber_fixture(
+                    name,
+                    &ok_json(&app, &format!("/fiber/channels/{channel}")).await,
+                );
+            }
+        }
         // The other network's funding Type ID opened nothing.
         let (status, _) = get_json(
             &app,

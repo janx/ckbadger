@@ -23,6 +23,7 @@ import {
   commitmentDelay,
   commitmentWait,
   fiberDuration,
+  saysWhoActed,
   stageEpoch,
   type FiberWait,
 } from '@/lib/fiber-format';
@@ -186,18 +187,40 @@ function Summary({
     ({ party, amount }) => ({ party, net: amount })
   );
   const wait = forcedWait(channel)?.words ?? null;
-  const story =
-    channel.state === 'open'
-      ? `It has been open for ${lifetime}; the payments inside it never touch the chain.`
-      : channel.state === 'cooperativelyClosed'
-        ? `${lifetime} later the two closed it together in one transaction, which paid out the final split.`
-        : channel.state === 'forceClosed'
-          ? `${lifetime} later one side closed it without a joint signature: the commitment carries the last agreed split${
-              wait ? `, and it can be paid out after a wait of ${wait}` : ''
-            }.`
-          : `${lifetime} later the channel was closed without a joint signature: the commitment carried the last agreed split, and ${
-              wait ? `after a wait of ${wait} ` : ''
-            }the settlement paid it out.`;
+  const other = channel.closeCommitmentChannelId;
+  const story: ReactNode =
+    channel.state === 'open' ? (
+      `It has been open for ${lifetime}; the payments inside it never touch the chain.`
+    ) : !saysWhoActed(channel) ? (
+      // R6: what happened to the funding cell, and no more
+      channel.state === 'cooperativelyClosed' ? (
+        other === null ? (
+          `${lifetime} later its funding cell was spent with no commitment cell.`
+        ) : (
+          <>
+            {lifetime} later its funding cell was spent into the commitment cell of channel{' '}
+            <Link look="inline" href={`/fiber/channels/${other}`}>
+              <ShortId value={other} kind="hash" size="row" />
+            </Link>
+            .
+          </>
+        )
+      ) : channel.state === 'forceClosed' ? (
+        `${lifetime} later its funding cell was spent into a commitment cell.`
+      ) : (
+        `${lifetime} later its funding cell was spent into a commitment cell, and the settlement spent that cell.`
+      )
+    ) : channel.state === 'cooperativelyClosed' ? (
+      `${lifetime} later the two closed it together in one transaction, which paid out the final split.`
+    ) : channel.state === 'forceClosed' ? (
+      `${lifetime} later one side closed it without a joint signature: the commitment carries the last agreed split${
+        wait ? `, and it can be paid out after a wait of ${wait}` : ''
+      }.`
+    ) : (
+      `${lifetime} later the channel was closed without a joint signature: the commitment carried the last agreed split, and ${
+        wait ? `after a wait of ${wait} ` : ''
+      }the settlement paid it out.`
+    );
   return (
     <p data-testid="channel-summary">
       {/* readability R5: a sentence's figures take the summary form, their exact values in their
@@ -235,7 +258,12 @@ function ledeSentence(channel: FiberChannelDetail): string {
     case 'open':
       return `Open for ${lifetime}; its payments never touch the chain.`;
     case 'cooperativelyClosed':
-      return `Closed together ${lifetime} after it opened, in one transaction.`;
+      // R6: "together" only where the row shows both
+      if (saysWhoActed(channel))
+        return `Closed together ${lifetime} after it opened, in one transaction.`;
+      return channel.closeCommitmentChannelId === null
+        ? `Spent ${lifetime} after it opened, with no commitment cell.`
+        : `Spent ${lifetime} after it opened, into another channel’s commitment cell.`;
     case 'forceClosed': {
       const shape = delay();
       return `Force-closed ${lifetime} after it opened; ${
@@ -429,7 +457,10 @@ function channelSteps(
       txHash: channel.fundingTxHash,
       blockNumber: channel.openBlock,
       timestamp: channel.openTimestamp,
-      description: `The parties put CKB${channel.udtTypeHash ? ' and the token' : ''} into one cell under Fiber Funding Lock, which only the two of them together can unlock.`,
+      // R6: who put it in is said only where the row shows the two
+      description: saysWhoActed(channel)
+        ? `The parties put CKB${channel.udtTypeHash ? ' and the token' : ''} into one cell under Fiber Funding Lock, which only the two of them together can unlock.`
+        : `CKB${channel.udtTypeHash ? ' and the token' : ''} went into one cell under Fiber Funding Lock, which only its two key holders together can unlock.`,
       carries: { index: channel.fundingOutputIndex, role: 'Fiber funding' },
       box:
         channel.state === 'open'
@@ -462,9 +493,15 @@ function channelSteps(
       blockNumber: required(channel.closeBlock, 'a close block', id),
       timestamp: required(channel.closeTimestamp, 'a close time', id),
       // R13 / R14: one caption per step; what the wait is for is said in tier 2.
-      description: forced
-        ? 'One side posted the commitment: the last state both had signed.'
-        : 'Both signed one transaction that spent the funding cell and paid out the final split.',
+      description: !saysWhoActed(channel)
+        ? forced
+          ? 'The funding cell was spent into a commitment cell.'
+          : channel.closeCommitmentChannelId === null
+            ? 'The funding cell was spent with no commitment cell.'
+            : 'The funding cell was spent into another channel’s commitment cell.'
+        : forced
+          ? 'One side posted the commitment: the last state both had signed.'
+          : 'Both signed one transaction that spent the funding cell and paid out the final split.',
       consumes: { ...funding, role: 'Fiber funding' },
       carries: carriesCommitment,
       box: !forced

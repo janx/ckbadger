@@ -3,7 +3,12 @@
 import type { FiberChannelDetail } from '@/lib/api';
 import { FIBER_COLORS } from '@/lib/design-tokens';
 import { formatBlockNumber } from '@/lib/format-block';
-import { commitmentDelay, fiberDuration, type FiberCommitmentDelay } from '@/lib/fiber-format';
+import {
+  commitmentDelay,
+  fiberDuration,
+  saysWhoActed,
+  type FiberCommitmentDelay,
+} from '@/lib/fiber-format';
 import { formatUtc8Date } from '@/lib/utils';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
@@ -143,7 +148,9 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
     channel.state === 'open'
       ? `Opened, open for ${lifetime} at the indexed tip`
       : channel.state === 'cooperativelyClosed'
-        ? `Opened, closed together ${lifetime} later`
+        ? saysWhoActed(channel)
+          ? `Opened, closed together ${lifetime} later`
+          : `Opened, funding cell spent ${lifetime} later`
         : channel.state === 'forceClosed'
           ? `Opened, force-closed ${lifetime} later, not settled yet`
           : delay?.kind === 'relativeEpoch'
