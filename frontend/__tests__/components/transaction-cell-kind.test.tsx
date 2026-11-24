@@ -62,11 +62,37 @@ describe('kindOf: every cell is classed by its display, never by its item protoc
     expect(kindOf(unreadable)).toBe('other');
   });
 
-  it('keeps the DAO and token classes by their type, as before', () => {
+  // Re-pinned (re-sync round C, round 2, R4; was 'keeps the DAO and token classes by their type,
+  // as before'): the token class came from a `cellType` arm (`udt | sudt | xudt`) the API's answers
+  // never reach, since it gives every cell of a token standard (sUDT, xUDT, an xUDT-compatible
+  // deployment) a token display wherever it sends `cellType` (`transaction_cells::from_parts`: a
+  // UDT pair's cell is a `token`, `has_display` true for every UDT pair). A token cell is classed
+  // by its display, as every item cell is; DAO, which has no display, by its type.
+  it('keeps the DAO class by its type and classes a token cell by its display', () => {
     expect(kindOf({ type: { codeHash: '0x01' }, cellType: 'nervos-dao', display: null })).toBe(
       'dao'
     );
-    expect(kindOf({ type: { codeHash: '0x01' }, cellType: 'xudt', display: null })).toBe('tokens');
+    const token = {
+      kind: 'token',
+      standard: 'xudt',
+      id: '0x01',
+      name: null,
+      collectionId: null,
+      collectionName: null,
+      symbol: null,
+      decimals: null,
+      amount: '1',
+      noAmountReason: null,
+      compositionTier: null,
+    } as const;
+    for (const cellType of ['sudt', 'xudt', 'xudt_compatible']) {
+      expect(kindOf({ type: { codeHash: '0x01' }, cellType, display: token }), cellType).toBe(
+        'tokens'
+      );
+      expect(kindOf({ type: { codeHash: '0x01' }, cellType, display: null }), cellType).toBe(
+        'other'
+      );
+    }
     expect(kindOf({ type: null, cellType: 'plain', display: null })).toBe('ckb');
   });
 });

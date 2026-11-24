@@ -24,12 +24,12 @@ function required<T>(value: T | null | undefined, hash: string, field: string): 
   return value;
 }
 /**
- * The class a cell is drawn in (its tile, its seal, its group mark): the item class its display
- * names, else its type's class. Whether a cell is an item is the display, the API's verdict (the
+ * The class a cell is drawn in (its tile, its seal, its group mark): the class its display names,
+ * else its type's class. Whether a cell is an item is the display, the API's verdict (the
  * indexer's one read of the cell, re-sync round C): an item protocol's cell with none is a typed
  * cell, whatever script guards it, and a readable cluster or m-NFT class (a `collection` display)
- * is the typed cell it always was. DAO and token cells are classed by their type (no display for
- * DAO; a token cell's is its).
+ * is the typed cell it always was. A token cell is classed by its display, which the API gives
+ * every cell of a token standard (round 2, R4); DAO, which has no display, by its type.
  */
 export function kindOf(cell: {
   /** `null` is the API's: a cellbase's null-out-point input has no cell, so no type. */
@@ -50,10 +50,6 @@ export function kindOf(cell: {
   switch (cell.cellType) {
     case 'nervos-dao':
       return 'dao';
-    case 'udt':
-    case 'sudt':
-    case 'xudt':
-      return 'tokens';
     default:
       return cell.type ? 'other' : 'ckb';
   }
