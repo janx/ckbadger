@@ -9951,3 +9951,63 @@ async fn a_dotbit_account_keeps_the_fields_a_witness_stated_on_both_sync_paths()
     let forks: Vec<usize> = (0..last).collect();
     assert_rollback_properties(&chain, &single_block_plan(chain.len()), last, &forks).await;
 }
+
+/// The append-only store on round D's touched paths: the identity writes are
+/// domain rows only. On the chains of the shared id and of the `.bit` witness
+/// fields, every out point the chain creates carries one payload, a rollback
+/// below the block that creates the second item of the id (or re-creates the
+/// AccountCell without its witness) deletes and rewrites no payload, and the
+/// replay appends nothing new.
+#[tokio::test]
+async fn the_identity_paths_append_cell_payloads_once_and_a_rollback_leaves_cf_cells_as_it_was() {
+    for (name, chain, fork) in [
+        (
+            ".cell name first, burnt",
+            shared_id_chain(SharedItem::Dotcell, false),
+            2,
+        ),
+        (
+            ".bit account first, live",
+            shared_id_chain(SharedItem::Dotbit, true),
+            1,
+        ),
+        (".bit witness fields", dotbit_witness_fields_chain(), 1),
+    ] {
+        let plan = single_block_plan(chain.len());
+        let tip = chain.len() - 1;
+        let stores = open_stores();
+        sync_prefix(&stores, &chain, &plan, 0, tip).await;
+        let cells = cell_payloads(&stores._append);
+        let created: Vec<Vec<u8>> = chain
+            .iter()
+            .flat_map(|block| block.block.transactions.iter())
+            .flat_map(|tx| {
+                let hash: [u8; 32] = hex::decode(tx.hash.trim_start_matches("0x"))
+                    .unwrap()
+                    .try_into()
+                    .unwrap();
+                (0..tx.outputs.len())
+                    .map(move |index| keys::encode_outpoint(&hash, index as i16).to_vec())
+            })
+            .collect();
+        let mut expected = created.clone();
+        expected.sort();
+        assert_eq!(
+            cells.keys().cloned().collect::<Vec<_>>(),
+            expected,
+            "{name}: one payload an out point the chain creates"
+        );
+        reorg_to(&stores.indexer, fork as i64).await.unwrap();
+        assert_eq!(
+            cell_payloads(&stores._append),
+            cells,
+            "{name}: a rollback to {fork} deletes and rewrites no payload"
+        );
+        sync_prefix(&stores, &chain, &plan, fork + 1, tip).await;
+        assert_eq!(
+            cell_payloads(&stores._append),
+            cells,
+            "{name}: the replay appends nothing new"
+        );
+    }
+}
