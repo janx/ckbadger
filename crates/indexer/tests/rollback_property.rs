@@ -11764,3 +11764,110 @@ async fn an_account_cell_is_the_account_its_data_names_whatever_its_type_args() 
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert_written_alike_everywhere("an AccountCell under type args", &chain).await;
 }
+
+/// A `.cell` cell of mainnet's namespace with `next`: the ring root when
+/// `label` is empty (owner zero), else a name owned by `owner`.
+fn dotcell_ring_cell(label: &str, next: [u8; 20], owner: [u8; 20]) -> (CellOutput, String) {
+    let (cell, _) = dotcell_name(1_000, label, owner);
+    let mut bytes = vec![3u8];
+    bytes.extend_from_slice(&DotCellParser::records_hash(&[0, 0]));
+    bytes.extend_from_slice(&next);
+    bytes.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(label.as_bytes());
+    (cell, data(&bytes))
+}
+
+/// F1's chain on the parity runner (no chain here drew a registration with
+/// its root): block 1 creates the ring root; block 2 registers `ring.cell`
+/// after it, re-creating the root beside the name (`[output 0: the root,
+/// output 1: the name]`, as mainnet's registrations of blocks 20,516,387 to
+/// 20,518,585); block 3 recycles the name, re-creating the root alone.
+fn root_registration_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let records = witness_with_records(&[0, 0]);
+    let name_id = ckbadger_store::types::derive_dotcell_id(ROOT_REGISTERED_LABEL);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                dotcell_ring_cell("", [0; 20], [0; 20]),
+                plain(FUND - 1_001, 0x20),
+            ],
+            vec![records.clone(), "0x".to_string()],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0), funding(1)],
+            vec![
+                dotcell_ring_cell("", name_id, [0; 20]),
+                dotcell_ring_cell(ROOT_REGISTERED_LABEL, [0; 20], [0x55; 20]),
+                plain(FUND - 1_001, 0x21),
+            ],
+            vec![records.clone(), records.clone(), "0x".to_string()],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0), input(tx_hash(0x0201), 1)],
+            vec![dotcell_ring_cell("", [0; 20], [0; 20])],
+            vec![records, "0x".to_string()],
+        )],
+    );
+    chain.blocks
+}
+
+const ROOT_REGISTERED_LABEL: &str = "ring.cell";
+
+/// Re-sync round E, round 2, F1, on the parity runner: a registration that
+/// re-creates the ring root, and a recycle that re-creates it alone, write
+/// the name's identity row and none for the root, on both sync paths (three
+/// ways, every cut, the parser ahead, every block rolled back). The 500 F1
+/// fixes was the API's (`routes/collection_context.rs`): this chain wrote one
+/// store before the fix as after it.
+#[tokio::test]
+async fn a_registration_that_re_creates_the_ring_root_writes_the_name_alone() {
+    let chain = root_registration_chain();
+    let name_id = ckbadger_store::types::derive_dotcell_id(ROOT_REGISTERED_LABEL);
+    let root_id = ckbadger_store::types::derive_dotcell_id("");
+    let mut wrong = Vec::new();
+    for tip in 1..chain.len() {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let standard = ckbadger_store::types::IdentityStandard::DotCell;
+            let name = identity_entry(store, standard, &name_id).map(|entry| entry.is_live);
+            let expected = (tip >= 2).then_some(tip == 2);
+            if name != expected {
+                wrong.push(format!(
+                    "tip {tip}, {path}: the name's row is live {name:?}, not {expected:?}"
+                ));
+            }
+            if let Some(root) = identity_entry(store, standard, &root_id) {
+                wrong.push(format!(
+                    "tip {tip}, {path}: the ring root has a row: {root:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_written_alike_everywhere("a registration beside the ring root", &chain).await;
+}

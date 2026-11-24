@@ -1900,3 +1900,126 @@ async fn a_dotbit_accounts_item_and_evidence_read_the_entity_its_cell_commits_to
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A `.cell` cell under the mainnet namespace: version 3, the records hash
+/// of an empty payload, `next`, an expiry, owner = manager (`owner`'s lock,
+/// or zero for the ring root), `label` (empty for the root).
+fn dotcell_cell(label: &str, next: [u8; 20], owner: Option<u8>) -> (CellOutput, String) {
+    let (template, _) = dotcell_name(1_000);
+    let owner = owner.map_or([0u8; 20], owner20);
+    let mut data = vec![3u8];
+    data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(&[
+        0, 0,
+    ]));
+    data.extend_from_slice(&next);
+    data.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    data.extend_from_slice(&owner);
+    data.extend_from_slice(&owner);
+    data.extend_from_slice(label.as_bytes());
+    (template, hex(&data))
+}
+
+/// F1's chain (the mainnet registrations of blocks 20,516,387 to
+/// 20,518,585, e.g. `0x8ee4e6fe…d35a`): block 1 creates the ring root
+/// (0x0101); block 2 registers `alice.bit` after it, re-creating the root
+/// beside the name (`[output 0: the root, output 1: the name]`, 0x0201);
+/// block 3 recycles the name, re-creating the root alone (0x0301).
+fn root_registration_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let root = tx(
+        &mut c,
+        0x0101,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![dotcell_cell("", [0; 20], None), plain(FUND - 1_001, 0x20)],
+        vec![records_witness(), "0x".to_string()],
+    );
+    let b1 = c.block(1, 0, vec![root]);
+    let registration = tx(
+        &mut c,
+        0x0201,
+        &[(0x0101, 0), (GENESIS_CELLBASE, 1)],
+        vec![
+            dotcell_cell("", alice_id(), None),
+            dotcell_cell(LABEL, [0; 20], Some(DOTCELL_OWNER)),
+            plain(FUND - 1_001, 0x21),
+        ],
+        vec![records_witness(), records_witness(), "0x".to_string()],
+    );
+    let b2 = c.block(2, 0, vec![registration]);
+    let recycle = tx(
+        &mut c,
+        0x0301,
+        &[(0x0201, 0), (0x0201, 1)],
+        vec![dotcell_cell("", [0; 20], None)],
+        vec![records_witness(), "0x".to_string()],
+    );
+    let b3 = c.block(3, 0, vec![recycle]);
+    (c, vec![genesis, b1, b2, b3])
+}
+
+/// Re-sync round E, round 2, F1 (the lead's rule: an identity collection's
+/// items are the ids its standard has an `identity_data` row of). The `.cell`
+/// ring root has out-point rows under the `.cell` kind and no identity row:
+/// a registration that re-creates it beside the new name, and a recycle that
+/// re-creates it alone, touch one item of the `.cell` collection, the name.
+/// Over a store each sync path wrote, at each tip: the collection's two
+/// feeds answer 200, the transaction's row's `collectionContext` names the
+/// name alone, and the name's own routes answer.
+///
+/// Round D's R5 made every output whose by-id row is under the standard's
+/// kind an item of the collection: the root's meaning was asked, no `.cell`
+/// action names it, and the whole page was 500.
+#[tokio::test]
+async fn a_registration_that_re_creates_the_ring_root_touches_the_name_alone() {
+    let alice = hex(&alice_id());
+    let mut wrong = Vec::new();
+    for written in [Written::Live, Written::Bulk] {
+        for (tip, tag, change) in [
+            (2usize, 0x0201u16, ("mint", "minted")),
+            (3, 0x0301, ("burn", "burned")),
+        ] {
+            let app = app_over(written, root_registration_fixture(), tip).await;
+            let mut here = Vec::new();
+            let current = hex32(app.chain.tx_hash(tag));
+            let expected = serde_json::json!({
+                "action": change.0,
+                "minted": u32::from(change.0 == "mint"),
+                "burned": u32::from(change.0 == "burn"),
+                "transferred": 0,
+                "updated": 0,
+                "items": [{"id": alice, "change": change.1}],
+            });
+            // The activity feed names a row's transaction `txHash`, the
+            // transactions feed `hash`.
+            for (feed, key) in [("activity-feed", "txHash"), ("transactions", "hash")] {
+                let path = format!("/assets/identities/dotcell/{feed}");
+                if let Some(page) = answer(&app, &path, &mut here).await {
+                    let row = page["data"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|row| row[key] == current));
+                    if row.map(|row| &row["collectionContext"]) != Some(&expected) {
+                        here.push(format!("{path}: the row of {current}: {page}"));
+                    }
+                }
+            }
+            for tail in ["", "/cell-versions", "/protocol", "/activities"] {
+                let path = format!("/assets/identities/dotcell/items/{alice}{tail}");
+                answer(&app, &path, &mut here).await;
+            }
+            let path = "/assets/identities/dotcell/items?limit=50".to_string();
+            if let Some(list) = answer(&app, &path, &mut here).await {
+                let rows = rows_of(&list, &alice_id());
+                let live = rows.first().map(|row| row["isLive"].clone());
+                if rows.len() != 1 || live != Some(serde_json::json!(tip == 2)) {
+                    here.push(format!("{path}: {list}"));
+                }
+            }
+            wrong.extend(
+                here.into_iter()
+                    .map(|line| format!("tip {tip}, {written:?}: {line}")),
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

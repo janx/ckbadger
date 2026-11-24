@@ -85,6 +85,7 @@ impl CollectionMembers {
     /// standard's when the standard's own reverse index by id holds it
     /// (re-sync round D, round 2, R5; a `.bit Cell` and a did:ckb item of one
     /// id created in one transaction are two items of two collections).
+    /// Whether the id is an item of the collection is [`Self::members`]'s.
     fn created_items(
         &self,
         store: &CkbadgerStore,
@@ -147,10 +148,22 @@ impl CollectionMembers {
                     id.len() == class.len() + MNFT_TOKEN_INDEX_LEN && id.starts_with(class)
                 })
                 .collect()),
-            // Every candidate is this standard's item: an item delta typed by
-            // it, or an output its own reverse index by id holds
-            // (`created_items`).
-            Self::Identity(_) => Ok(candidates),
+            // An identity collection's items are the ids its standard has an
+            // `identity_data` row of, what its item list is read from (re-sync
+            // round E, round 2, F1). The by-id row says which standard an
+            // OUTPUT is under (`created_items`); the row says whether the id
+            // is an item: the `.cell` ring root has out-point rows under the
+            // `.cell` kind and no identity row, so a registration or recycle
+            // that re-creates it touches the name alone.
+            Self::Identity(standard) => {
+                let mut items = Vec::with_capacity(candidates.len());
+                for id in candidates {
+                    if store.get_identity(*standard, &id)?.is_some() {
+                        items.push(id);
+                    }
+                }
+                Ok(items)
+            }
         }
     }
 }

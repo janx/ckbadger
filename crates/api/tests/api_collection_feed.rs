@@ -20,6 +20,28 @@ fn seeded_hash(tag: u8, seed: u32) -> [u8; 32] {
     hash
 }
 
+/// The `.bit` account row the indexer writes with every account (re-sync
+/// round E, round 2, F1: an identity collection's items are the ids its
+/// standard has a row of, so a seeded feed writes it as a sync does).
+fn put_dotbit_account_row(batch: &mut StoreBatch, account: &[u8], block: i64, tx_hash: &[u8]) {
+    batch.put_identity(
+        account,
+        &ckbadger_store::types::IdentityEntry {
+            standard: IdentityStandard::DotBit,
+            owner_lock_hash: Some(vec![0x11; 32]),
+            name: None,
+            is_live: true,
+            created_at_block: block,
+            created_at_tx: tx_hash.to_vec(),
+            extra: ckbadger_store::types::IdentityExtra::DotBit {
+                expired_at: None,
+                registered_at: None,
+                status: None,
+            },
+        },
+    );
+}
+
 fn identity_delta(id: &[u8], standard: IdentityStandard, delta: i8) -> ItemDelta {
     ItemDelta {
         item_id: id.to_vec(),
@@ -151,6 +173,7 @@ fn seed_dotbit_registrations(store: &Arc<CkbadgerStore>, n: u32) -> Vec<(i64, i3
         put_feed_tx(&mut batch, &tx);
         batch.put_dotbit_account_outpoint(&tx.hash, 0, account);
         batch.put_dotbit_outpoint_by_account_id(account, &tx.hash, 0, AssetAction::Mint);
+        put_dotbit_account_row(&mut batch, account, tx.block, &tx.hash);
         batch.put_identity_collection_activity(
             &DOTBIT_SENTINEL_COLLECTION,
             tx.block,
@@ -536,6 +559,7 @@ async fn identity_collection_renewal_is_an_update() {
     put_feed_tx(&mut batch, &tx);
     batch.put_dotbit_account_outpoint(&renew_tx, 0, &account);
     batch.put_dotbit_outpoint_by_account_id(&account, &renew_tx, 0, AssetAction::Renew);
+    put_dotbit_account_row(&mut batch, &account, 0, &[0xE6; 32]);
     batch.put_identity_collection_activity(
         &DOTBIT_SENTINEL_COLLECTION,
         7,
