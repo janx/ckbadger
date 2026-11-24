@@ -465,6 +465,11 @@ pub struct ProtocolActionResponse {
     /// Protocol-specific JSON; every integer in it is an exact decimal
     /// string (`utils::exact_json`).
     pub metadata: serde_json::Value,
+    /// Fiber actions only: the action's cell and the channel it belongs to,
+    /// resolved at read time (`channelId: null` when it belongs to none).
+    /// Absent for every other protocol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fiber_channel: Option<super::fiber::FiberActionChannelResponse>,
 }
 
 /// A transaction's activity across its parties: a feed's and a list's row (the parties it draws,
@@ -999,7 +1004,11 @@ fn convert_type_calls(
         .collect()
 }
 
-type ArgsDecoder = fn(&[u8]) -> Option<serde_json::Value>;
+/// A lock-args decoder: `(lock code hash, args)`. Most layouts read the same
+/// under every code hash whose registry entry names their codec; the Fiber
+/// commitment lock's depend on the deployment the code hash is (the 20-byte
+/// P2WSH layout ran under the testnet Type ID only).
+type ArgsDecoder = fn(&[u8], &[u8]) -> Option<serde_json::Value>;
 
 /// Parse a 0x-prefixed hex string into bytes. Panics on invalid hex (test constants only).
 #[cfg(test)]
@@ -1015,23 +1024,30 @@ fn parse_hex_code_hash(hex_str: &str) -> Vec<u8> {
 /// this file.
 fn lock_args_codec(name: &str) -> Option<(ArgsDecoder, &'static str)> {
     Some(match name {
-        "secp256k1_blake160" => (decode_secp256k1_blake160_args, "20 bytes"),
-        "multisig" => (decode_multisig_args, "20 or 28 bytes"),
-        "anyone_can_pay" => (decode_anyone_can_pay_args, "20 to 22 bytes"),
+        "secp256k1_blake160" => (|_, args| decode_secp256k1_blake160_args(args), "20 bytes"),
+        "multisig" => (|_, args| decode_multisig_args(args), "20 or 28 bytes"),
+        "anyone_can_pay" => (|_, args| decode_anyone_can_pay_args(args), "20 to 22 bytes"),
         "omnilock" => (
-            decode_omnilock_args,
+            |_, args| decode_omnilock_args(args),
             "a 21-byte auth, a flags byte using only bits 0x01-0x08, then exactly the fields \
              those flags turn on",
         ),
-        "rgbpp" => (decode_rgbpp_lock_args, "at least 36 bytes"),
-        "btc_time_lock" => (decode_btc_time_lock_args, "at least 36 bytes"),
-        "fiber_funding" => (decode_fiber_funding_lock_args, "at least 20 bytes"),
+        "rgbpp" => (|_, args| decode_rgbpp_lock_args(args), "at least 36 bytes"),
+        "btc_time_lock" => (
+            |_, args| decode_btc_time_lock_args(args),
+            "at least 36 bytes",
+        ),
+        "fiber_funding" => (
+            |_, args| decode_fiber_funding_lock_args(args),
+            "at least 20 bytes",
+        ),
         "fiber_commitment" => (
             decode_fiber_commitment_lock_args,
-            "36, 56 or 57 bytes, or 58 bytes ending in the features byte 0x01",
+            "36, 56 or 57 bytes, or 58 bytes ending in the features byte 0x01 (or 20 bytes \
+             under the testnet Type ID)",
         ),
         "utxoswap_intent" => (
-            decode_utxoswap_intent_args,
+            |_, args| decode_utxoswap_intent_args(args),
             "at least 57 bytes with a known intent type at byte 56",
         ),
         _ => return None,
@@ -1077,7 +1093,7 @@ pub(crate) fn decode_lock_args(
                     script.name, script.slug
                 )
             })?;
-            decoder(args).ok_or_else(|| {
+            decoder(code_hash, args).ok_or_else(|| {
                 format!(
                     "{}: args are {} bytes, layout {codec} expects {expects}",
                     script.name,
@@ -1291,12 +1307,23 @@ fn decode_fiber_funding_lock_args(args: &[u8]) -> Option<serde_json::Value> {
     }))
 }
 
-/// Fiber commitment-lock args read by the indexer's one commitment-lock
-/// arbiter (`parser::fiber::parse_commitment_lock_args`): only the layouts a
-/// deployed lock accepts. The 57- and 58-byte layouts add the settlement hash
-/// and flag.
-fn decode_fiber_commitment_lock_args(args: &[u8]) -> Option<serde_json::Value> {
-    let parsed = ckbadger_indexer::parser::fiber::parse_commitment_lock_args(args)?;
+/// Fiber commitment-lock args read by the layout step of the indexer's one
+/// role function (`parser::fiber::parse_commitment_lock`): only the layouts
+/// the deployment under `code_hash` accepted. The 57- and 58-byte layouts add
+/// the settlement hash and flag; the testnet 20-byte P2WSH layout is the
+/// witness-script hash alone.
+fn decode_fiber_commitment_lock_args(code_hash: &[u8], args: &[u8]) -> Option<serde_json::Value> {
+    use ckbadger_indexer::parser::fiber::{parse_commitment_lock, CommitmentLock};
+    let parsed = match parse_commitment_lock(code_hash, args)? {
+        CommitmentLock::WitnessScriptHash(witness_script_hash) => {
+            return Some(serde_json::json!({
+                "protocol": "fiber",
+                "action": "commitment",
+                "witnessScriptHash": format!("0x{}", hex::encode(witness_script_hash)),
+            }));
+        }
+        CommitmentLock::Args(parsed) => parsed,
+    };
     let mut obj = serde_json::json!({
         "protocol": "fiber",
         "action": "commitment",
@@ -1368,8 +1395,13 @@ fn convert_lock_calls(
         .collect()
 }
 
+/// A stored protocol action as the API serves it. `committed`: the action is
+/// a committed transaction's (false for a tx-pool row), which decides what a
+/// Fiber action may say of its channel ([`super::fiber::fiber_action_channel`]).
 fn convert_protocol_action(
+    store: &CkbadgerStore,
     action: &ckbadger_store::types::ProtocolAction,
+    committed: bool,
 ) -> anyhow::Result<ProtocolActionResponse> {
     let metadata = action.metadata_value().map_err(|e| {
         anyhow::anyhow!(
@@ -1388,11 +1420,15 @@ fn convert_protocol_action(
         )
     })?;
     let context = format!("{}/{} protocol metadata", action.protocol, action.action);
+    let fiber_channel = (action.protocol == "fiber")
+        .then(|| super::fiber::fiber_action_channel(store, &action.action, &metadata, committed))
+        .transpose()?;
     Ok(ProtocolActionResponse {
         protocol: action.protocol.clone(),
         protocol_name: protocol_name.to_string(),
         action: action.action.clone(),
         metadata: integers_as_strings(metadata, &context).map_err(anyhow::Error::msg)?,
+        fiber_channel,
     })
 }
 
@@ -1450,7 +1486,7 @@ pub(crate) fn build_activity_response(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(convert_protocol_action)
+            .map(|action| convert_protocol_action(store, action, pool.is_none()))
             .collect::<anyhow::Result<Vec<_>>>()?,
         roles: participant_roles::names(participant.roles),
         tags: participant.tags,
@@ -1553,7 +1589,7 @@ pub(crate) fn build_global_activity_response_with_pool(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(convert_protocol_action)
+            .map(|action| convert_protocol_action(store, action, pool_record.is_none()))
             .collect::<anyhow::Result<Vec<_>>>()?,
         type_calls: convert_type_calls(script_info_cache, &actions.type_calls)?,
         lock_calls: convert_lock_calls(script_info_cache, &actions.lock_calls)?,
@@ -2471,7 +2507,7 @@ mod tests {
         // settlement_flag [56] = 1
         args[56] = 1;
 
-        let result = decode_fiber_commitment_lock_args(&args).unwrap();
+        let result = decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).unwrap();
         assert_eq!(result["protocol"], "fiber");
         assert_eq!(result["action"], "commitment");
         assert_eq!(
@@ -2490,7 +2526,7 @@ mod tests {
     #[test]
     fn test_decode_fiber_commitment_lock_args_too_short() {
         let args = vec![0; 35]; // 1 byte short of minimum 36
-        assert!(decode_fiber_commitment_lock_args(&args).is_none());
+        assert!(decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).is_none());
     }
 
     /// The decoder is the indexer's commitment-lock arbiter: lengths no
@@ -2509,14 +2545,15 @@ mod tests {
             with(&[[0x22; 20].as_slice(), &[0x01, 0x00]].concat()),
         ] {
             assert!(
-                decode_fiber_commitment_lock_args(&args).is_none(),
+                decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).is_none(),
                 "{} bytes",
                 args.len()
             );
         }
-        let v1 = decode_fiber_commitment_lock_args(&with(
-            &[[0x22; 20].as_slice(), &[0x01, 0x01]].concat(),
-        ))
+        let v1 = decode_fiber_commitment_lock_args(
+            &MAINNET_COMMITMENT,
+            &with(&[[0x22; 20].as_slice(), &[0x01, 0x01]].concat()),
+        )
         .unwrap();
         assert_eq!(
             v1["settlementHash"],
@@ -2524,7 +2561,8 @@ mod tests {
         );
         assert_eq!(v1["settlementFlag"], 1);
         assert_eq!(v1["delayEpoch"], 42);
-        let daric56 = decode_fiber_commitment_lock_args(&with(&[0x22; 20])).unwrap();
+        let daric56 =
+            decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &with(&[0x22; 20])).unwrap();
         assert_eq!(daric56["version"], 3);
         assert!(daric56.get("settlementHash").is_none());
         assert!(daric56.get("settlementFlag").is_none());
@@ -2538,11 +2576,54 @@ mod tests {
         args[20..28].copy_from_slice(&42u64.to_le_bytes()); // delay_epoch
         args[28..36].copy_from_slice(&3u64.to_be_bytes()); // version
 
-        let result = decode_fiber_commitment_lock_args(&args).unwrap();
+        let result = decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).unwrap();
         assert_eq!(result["delayEpoch"], 42);
         assert_eq!(result["version"], 3);
         assert!(result.get("settlementHash").is_none());
         assert!(result.get("settlementFlag").is_none());
+    }
+
+    /// The mainnet commitment lock's Type ID.
+    const MAINNET_COMMITMENT: [u8; 32] = [
+        0x2d, 0x45, 0xc4, 0xd3, 0xed, 0x3e, 0x94, 0x2f, 0x19, 0x45, 0x38, 0x6e, 0xe8, 0x2a, 0x5d,
+        0x1b, 0x7e, 0x4b, 0xb1, 0x6d, 0x7f, 0xe1, 0xab, 0x01, 0x54, 0x21, 0x17, 0x4a, 0xb7, 0x47,
+        0x40, 0x6c,
+    ];
+
+    /// Lane "re-sync round B", rule 1: the commitment lock's display decodes
+    /// through the layout step of the indexer's role function. The testnet
+    /// lock also accepted the 20-byte P2WSH args (the witness-script hash);
+    /// the mainnet lock never did, so there 20 bytes fit no layout.
+    #[test]
+    fn test_decode_fiber_commitment_lock_args_reads_testnet_p2wsh_only() {
+        let testnet =
+            parse_hex_code_hash(ckbadger_indexer::parser::fiber::COMMITMENT_LOCK_CODE_HASH_TESTNET);
+        assert_eq!(
+            MAINNET_COMMITMENT.to_vec(),
+            parse_hex_code_hash(ckbadger_indexer::parser::fiber::COMMITMENT_LOCK_CODE_HASH_MAINNET)
+        );
+        let args = [0x5a; 20];
+        let decoded = decode_fiber_commitment_lock_args(&testnet, &args).unwrap();
+        assert_eq!(decoded["protocol"], "fiber");
+        assert_eq!(decoded["action"], "commitment");
+        assert_eq!(
+            decoded["witnessScriptHash"],
+            "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+        );
+        assert!(decoded.get("delayEpoch").is_none());
+        assert!(decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).is_none());
+        let read = decode_lock_args(&testnet, 1, &args).unwrap();
+        assert_eq!(read.decoded, Some(decoded));
+        assert_eq!(read.error, None);
+        let refused = decode_lock_args(&MAINNET_COMMITMENT, 1, &args).unwrap();
+        assert_eq!(refused.decoded, None);
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("20 bytes under the testnet Type ID")),
+            "{refused:?}"
+        );
     }
 
     /// Every codec the scripts registry names is implemented, and each

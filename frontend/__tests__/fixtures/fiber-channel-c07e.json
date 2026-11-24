@@ -15,11 +15,11 @@
     "commitmentTxHash": "0xf2ad37221b696d404583f7ecc293a74964ed4750bb9632127b131c2074f34849",
     "delayEpoch": "11529216145580097542",
     "delayEpochDecoded": {
-      "relative": true,
       "epochs": 6,
       "index": 0,
       "length": 1
     },
+    "delaySince": null,
     "settlementBlock": 15643185,
     "settlementTimestamp": "1742018027989",
     "settlementTxHash": "0x9345967025b585df70efda45f325564988d1ddbb3b20d30d60aef08efa2f187c",
@@ -60,7 +60,8 @@
         "txHash": "0x9345967025b585df70efda45f325564988d1ddbb3b20d30d60aef08efa2f187c",
         "timestamp": "1742018027989"
       }
-    ]
+    ],
+    "closeCommitmentChannelId": null
   },
   "evidence": {
     "channelId": "0xc07e3fa53b35983136108532e1dd105608cfd1f49c234ae5c1831a76c3efeee6",
@@ -86,13 +87,14 @@
       "isLive": false,
       "consumedByTx": "0x9345967025b585df70efda45f325564988d1ddbb3b20d30d60aef08efa2f187c",
       "pubkeyHash": "0xf959178a80133b437afc9b1a03c30e8457b61ed2",
+      "witnessScriptHash": null,
       "delayEpoch": "11529216145580097542",
       "delayEpochDecoded": {
-        "relative": true,
         "epochs": 6,
         "index": 0,
         "length": 1
       },
+      "delaySince": null,
       "version": "2",
       "settlementHash": null,
       "settlementFlag": null,

@@ -38,10 +38,11 @@ pub struct StoreBatch<'a> {
     /// observe earlier writes. A batch only ever writes a channel row; only a
     /// rollback (the block journal) removes one.
     pending_fiber_channels: HashMap<Vec<u8>, FiberChannel>,
-    /// Transaction-local commitment-hash index, read before committed RocksDB
-    /// like `pending_fiber_channels`. `None` represents a staged delete (a
-    /// rotation drops the spent commitment's row).
-    pending_fiber_channel_by_commitment: HashMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Transaction-local commitment index (commitment out point → channel),
+    /// read before committed RocksDB like `pending_fiber_channels`. Rows are
+    /// only ever added: a commitment cell is tracked once and never untracked
+    /// (only a rollback, the block journal, removes a row).
+    pending_fiber_channel_by_commitment: HashMap<Vec<u8>, Vec<u8>>,
     /// A journaled batch routes every write to a `Journal`-class domain CF into
     /// the live batch's block overlay instead of its own `WriteBatch`.
     journal: Option<Journal>,
@@ -1950,41 +1951,45 @@ impl<'a> StoreBatch<'a> {
             .insert(channel_id.to_vec(), channel.clone());
     }
 
-    /// Read the commitment index through this batch's transactional view.
+    /// Read the commitment index through this batch's transactional view:
+    /// the channel that tracked the commitment cell at
+    /// `commitment_tx_hash:commitment_index`.
     pub fn get_fiber_channel_id_by_commitment(
         &mut self,
-        commitment_hash: &[u8],
+        commitment_tx_hash: &[u8],
+        commitment_index: u32,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        if let Some(channel_id) = self
-            .pending_fiber_channel_by_commitment
-            .get(commitment_hash)
-        {
-            return Ok(channel_id.clone());
+        let key = keys::encode_fiber_outpoint(commitment_tx_hash, commitment_index);
+        if let Some(channel_id) = self.pending_fiber_channel_by_commitment.get(&key) {
+            return Ok(Some(channel_id.clone()));
         }
 
         self.store
-            .get_fiber_channel_id_by_commitment(commitment_hash)
+            .get_fiber_channel_id_by_commitment(commitment_tx_hash, commitment_index)
     }
 
-    pub fn put_fiber_channel_by_commitment(&mut self, commitment_hash: &[u8], channel_id: &[u8]) {
+    /// Record that `channel_id` tracks the commitment cell at
+    /// `commitment_tx_hash:commitment_index`. Written once, when the cell is
+    /// created; its spend leaves the row (only a reorg rollback removes it).
+    pub fn put_fiber_channel_by_commitment(
+        &mut self,
+        commitment_tx_hash: &[u8],
+        commitment_index: u32,
+        channel_id: &[u8],
+    ) {
+        let key = keys::encode_fiber_outpoint(commitment_tx_hash, commitment_index);
         self.put_cf(
             self.store.cf_fiber_channel_by_commitment(),
-            commitment_hash,
+            &key,
             channel_id,
         );
         self.pending_fiber_channel_by_commitment
-            .insert(commitment_hash.to_vec(), Some(channel_id.to_vec()));
+            .insert(key, channel_id.to_vec());
     }
 
     pub fn put_addr_fiber_channel(&mut self, lock_hash: &[u8], channel_id: &[u8]) {
         let key = keys::encode_addr_fiber_channel_key(lock_hash, channel_id);
         self.put_cf(self.store.cf_addr_fiber_channels(), key, []);
-    }
-
-    pub fn delete_fiber_channel_by_commitment(&mut self, commitment_hash: &[u8]) {
-        self.delete_cf(self.store.cf_fiber_channel_by_commitment(), commitment_hash);
-        self.pending_fiber_channel_by_commitment
-            .insert(commitment_hash.to_vec(), None);
     }
 
     // ---- Tracker batch methods ----

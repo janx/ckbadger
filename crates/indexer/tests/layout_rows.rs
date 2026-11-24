@@ -63,10 +63,16 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// Layout 12 (lane "token metadata one rule") changes what a `tokens` row
 /// says of its token's on-chain metadata (one binding, whole, from the
 /// token's first block), not a row format; re-pinned on purpose from 11, the
-/// rows below unchanged (no `tokens` row is among the picks).
-/// Layout 13 (re-sync round C) changes which cells have item rows and the
-/// unindexed-protocol marker (a cell its protocol's one read cannot read),
-/// not a row format; re-pinned on purpose from 12, the rows below unchanged.
+/// rows below unchanged (no `tokens` row is among the picks). Layout 13
+/// (re-sync round B, Fiber by cell) changes the key of
+/// `fiber_channel_by_commitment` (the commitment out point, 36 bytes, pinned
+/// by the store's `test_fiber_channel_by_commitment_lookup`) and what Fiber
+/// rows and Fiber actions say; re-pinned on purpose from 12, the rows below
+/// unchanged (the protocol chain's Fiber channel tracks no commitment cell,
+/// and no Fiber row or action is among the picks). Layout 13 (re-sync round
+/// C) also changes which cells have item rows and the unindexed-protocol
+/// marker (a cell its protocol's one read cannot read), not a row format;
+/// the rows below unchanged by it.
 const EXPECTED_STORE_LAYOUT: u32 = 13;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
@@ -178,4 +184,160 @@ async fn one_row_of_every_pointer_layout_cf_has_its_pinned_bytes() {
             rendered.join("\n")
         );
     }
+}
+
+/// Fiber's registered pairs on each network, `(code hash, hash type byte,
+/// role)`, as the store layout above holds them (re-sync round B, round 2,
+/// R2). A Fiber cell's role is decided from its lock pair by the registry of
+/// the build that reads it, at the cell's creation and again at its spend; the
+/// store's Fiber rows are written under this list. A change to this list is a
+/// new `STORE_LAYOUT`: a cell created under the old list would be spent under
+/// the new one (a funding cell the old build called ordinary, spent as one
+/// that opened a channel), which is the one state the kept errors of the
+/// Fiber state machine cannot survive. Change both together, and re-sync.
+const EXPECTED_FIBER_PAIRS: &[(&str, &str, u8, &str)] = &[
+    // the deployments' Type IDs, each its own network's
+    (
+        "mainnet",
+        "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c",
+        1,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1",
+        1,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x6c67887fe201ee0c7853f1682c0b77c0e6214044c156c7558269390a8afa6d7c",
+        1,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x740dee83f87c6f309824d8fd3fbdd3c8380ee6fc9acc90b1a748438afcdf81d8",
+        1,
+        "commitment",
+    ),
+    // the registered binaries, by data, data1 and data2, on both networks
+    (
+        "mainnet",
+        "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+        0,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+        2,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+        4,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        0,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        2,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        4,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+        0,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+        2,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+        4,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        0,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        2,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        4,
+        "commitment",
+    ),
+];
+
+#[test]
+fn fibers_registered_pairs_are_the_layouts_own() {
+    use ckbadger_indexer::parser::registry::{Network, ProtocolScript, PROTOCOL_REGISTRY};
+    assert_eq!(
+        ckbadger_store::STORE_LAYOUT,
+        EXPECTED_STORE_LAYOUT,
+        "Fiber's pairs below are layout {EXPECTED_STORE_LAYOUT}'s: a new layout re-reads them"
+    );
+    let mut actual = std::collections::BTreeSet::new();
+    for ((code_hash, hash_type), protocol) in PROTOCOL_REGISTRY.protocol_pairs() {
+        let role = match protocol {
+            ProtocolScript::FiberFunding => "funding",
+            ProtocolScript::FiberCommitment => "commitment",
+            _ => continue,
+        };
+        for (network, name) in [(Network::Mainnet, "mainnet"), (Network::Testnet, "testnet")] {
+            if PROTOCOL_REGISTRY.protocol_on(network, code_hash, i16::from(hash_type))
+                == Some(protocol)
+            {
+                actual.insert((
+                    name.to_string(),
+                    format!("0x{}", hex::encode(code_hash)),
+                    hash_type,
+                    role.to_string(),
+                ));
+            }
+        }
+    }
+    let expected: std::collections::BTreeSet<_> = EXPECTED_FIBER_PAIRS
+        .iter()
+        .map(|(network, code_hash, hash_type, role)| {
+            (
+                network.to_string(),
+                code_hash.to_string(),
+                *hash_type,
+                role.to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual, expected,
+        "Fiber's registered pairs changed: a new STORE_LAYOUT (cells created under the old list \
+         would be spent under the new one) and a re-sync"
+    );
 }

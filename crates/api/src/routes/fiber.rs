@@ -29,7 +29,9 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/fiber/network", get(get_network))
 }
 
+mod delay;
 mod evidence;
+use delay::{delay_fields, FiberDelaySince, FiberEpochDelay};
 use evidence::get_channel_evidence;
 
 // ── Response types ──────────────────────────────────────────────────────
@@ -59,9 +61,16 @@ pub struct FiberChannelResponse {
     pub commitment_tx_hash: Option<String>,
     /// The commitment lock's `since`-encoded delay as an exact decimal string:
     /// its relative-epoch flag bits put it above 2^53, where a JSON number is
-    /// rounded by every browser.
+    /// rounded by every browser. `None` before a force close, and for the
+    /// testnet P2WSH commitment, whose delay is in its witness script.
     pub delay_epoch: Option<String>,
+    /// `delay_epoch` when it is a valid relative epoch `since`; `None` for any
+    /// other value, which `delay_since` describes.
     pub delay_epoch_decoded: Option<FiberEpochDelay>,
+    /// `delay_epoch` when it is anything but a valid relative epoch `since`:
+    /// absolute, another metric, or a value CKB rejects. Exactly one of the
+    /// two is set whenever `delay_epoch` is.
+    pub delay_since: Option<FiberDelaySince>,
     pub settlement_tx_hash: Option<String>,
     pub settlement_block: Option<i64>,
     pub settlement_timestamp: Option<String>,
@@ -83,41 +92,17 @@ pub struct FiberParticipantResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FiberEpochDelay {
-    pub relative: bool,
-    pub epochs: u64,
-    pub index: u64,
-    pub length: u64,
-}
-
-fn decode_epoch_delay(raw: u64) -> Result<FiberEpochDelay, String> {
-    if raw & 0x6000_0000_0000_0000 != 0x2000_0000_0000_0000 || raw & 0x1f00_0000_0000_0000 != 0 {
-        return Err(format!(
-            "Fiber commitment delay is not a valid epoch since: {raw:#x}"
-        ));
-    }
-    let index = (raw >> 24) & 0xffff;
-    let length = (raw >> 40) & 0xffff;
-    // RFC 0017 normalizes the encoded zero fraction 0/0 to 0/1.
-    if (length == 0 && index != 0) || (length != 0 && index >= length) {
-        return Err(format!(
-            "Fiber commitment delay has invalid epoch fraction: {raw:#x} ({index}/{length})"
-        ));
-    }
-    Ok(FiberEpochDelay {
-        relative: raw >> 63 != 0,
-        epochs: raw & 0xff_ffff,
-        index,
-        length: if length == 0 { 1 } else { length },
-    })
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct FiberChannelDetailResponse {
     #[serde(flatten)]
     pub channel: FiberChannelResponse,
     pub timeline: Vec<FiberTimelineEvent>,
+    /// The channel, other than this one, that tracked a commitment cell this
+    /// channel's close transaction made: a funding cell spent inside another
+    /// channel's force close (or rotation), so the transaction that closed
+    /// this channel made a commitment cell, which is not this channel's (re-
+    /// sync round B, round 2, R6). `null` for every other channel (a force
+    /// close's commitment cell is its own).
+    pub close_commitment_channel_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +240,109 @@ fn format_hex(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
+/// The channel a Fiber activity action belongs to, resolved when the API reads
+/// it: the indexer's activity rows describe a transaction's Fiber cells
+/// without its tracking state (re-sync round B, rule 2), so which channel — if
+/// any — an action's cell belongs to is read here, from the same store the
+/// channel pages read.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FiberActionChannelResponse {
+    /// The channel the action's cell belongs to, named only when that
+    /// channel's row exists in the request's view (re-sync round B, round 2,
+    /// R5). `null`: a commitment-lock cell no channel tracked (`noChannel`),
+    /// or, in a tx-pool row, a cell the committed store holds no channel for
+    /// yet (a pending open's funding cell; a commitment cell whose force close
+    /// is pending too).
+    pub channel_id: Option<String>,
+    /// `true` only for a COMMITTED transaction's commitment-lock cell that no
+    /// channel tracked: it belongs to no channel, an ordinary cell. A tx-pool
+    /// row never says so: what its cell belongs to is not known until the
+    /// block.
+    pub no_channel: bool,
+    /// The action's Fiber cell: the out point its metadata names, decoded —
+    /// the funding cell of an open / close / force close, the spent commitment
+    /// cell of a settlement / revocation. Named whether or not a channel
+    /// tracked it, so a cell that belongs to none can still be opened.
+    pub cell: FiberActionCell,
+}
+
+/// A Fiber action's cell, as the API's other responses name an out point.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FiberActionCell {
+    pub tx_hash: String,
+    pub index: u32,
+}
+
+/// Resolve a Fiber action's channel from the out point its metadata names:
+/// a funding cell's out point (`channelOutpoint` of `channel_open`,
+/// `channel_close`, `force_close`) is its channel's identity (the id is its
+/// blake2b); a spent commitment cell's (`commitmentOutpoint` of `settlement`,
+/// `oldCommitmentOutpoint` of `commitment_revocation`) channel is the one the
+/// commitment index says tracked it, or none. A Fiber action without its out
+/// point, or of an unknown kind, is the indexer's row contradicting this
+/// reader: an error, never a guess.
+///
+/// The channel is named only when its row exists in `store` (the request's
+/// view). A `committed` transaction's funding cell always has one, and an
+/// index row always names an existing channel: a missing row is an error. A
+/// tx-pool row (`committed` false) resolves against the committed store: a
+/// pending open's funding cell has no channel row until the block, so it
+/// names none; and it never says a cell belongs to no channel (`no_channel`).
+pub(crate) fn fiber_action_channel(
+    store: &ckbadger_store::CkbadgerStore,
+    action: &str,
+    metadata: &serde_json::Value,
+    committed: bool,
+) -> anyhow::Result<FiberActionChannelResponse> {
+    let (key, tracked_commitment) = match action {
+        "channel_open" | "channel_close" | "force_close" => ("channelOutpoint", false),
+        "settlement" => ("commitmentOutpoint", true),
+        "commitment_revocation" => ("oldCommitmentOutpoint", true),
+        other => anyhow::bail!("unknown fiber action {other}"),
+    };
+    let encoded = metadata
+        .get(key)
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| anyhow::anyhow!("fiber {action} metadata has no {key}"))?;
+    let out_point = encoded
+        .strip_prefix("0x")
+        .and_then(|digits| hex::decode(digits).ok())
+        .filter(|bytes| bytes.len() == ckbadger_store::keys::FIBER_OUTPOINT_SIZE)
+        .ok_or_else(|| {
+            anyhow::anyhow!("fiber {action} {key} is not a 36-byte out point: {encoded}")
+        })?;
+    let (tx_hash, index) = ckbadger_store::keys::decode_fiber_outpoint(&out_point);
+    let named = if tracked_commitment {
+        store.get_fiber_channel_id_by_commitment(&tx_hash, index)?
+    } else {
+        Some(ckbadger_store::keys::encode_fiber_channel_id(
+            &tx_hash, index,
+        ))
+    };
+    let channel_id = match named {
+        None => None,
+        Some(id) if store.get_fiber_channel(&id)?.is_some() => Some(id),
+        // A pool row's funding cell no committed channel has: its open is
+        // pending.
+        Some(_) if !committed && !tracked_commitment => None,
+        Some(id) => anyhow::bail!(
+            "fiber {action} {key} {encoded} names channel {} with no channel row \
+             (committed transaction: {committed})",
+            format_hex(&id)
+        ),
+    };
+    Ok(FiberActionChannelResponse {
+        no_channel: committed && tracked_commitment && channel_id.is_none(),
+        channel_id: channel_id.map(|id| format_hex(&id)),
+        cell: FiberActionCell {
+            tx_hash: format_hex(&tx_hash),
+            index,
+        },
+    })
+}
+
 fn format_participant(lock_hash: &[u8]) -> String {
     // FiberChannel stores raw lock_hashes (32 bytes), not lock script components.
     // We cannot reconstruct a CKB address from a lock_hash alone (we would need
@@ -265,8 +353,9 @@ fn format_participant(lock_hash: &[u8]) -> String {
 fn build_channel_response(
     channel_id: &[u8],
     ch: &ckbadger_store::types::FiberChannel,
-) -> Result<FiberChannelResponse, String> {
-    Ok(FiberChannelResponse {
+) -> FiberChannelResponse {
+    let (delay_epoch_decoded, delay_since) = delay_fields(ch.delay_epoch);
+    FiberChannelResponse {
         channel_id: format_hex(channel_id),
         state: state_to_str(ch.state).to_string(),
         capacity: ch.capacity.to_string(),
@@ -289,11 +378,12 @@ fn build_channel_response(
         close_timestamp: ch.close_timestamp.map(|t| t.to_string()),
         commitment_tx_hash: ch.commitment_tx_hash.as_ref().map(|h| format_hex(h)),
         delay_epoch: ch.delay_epoch.map(|delay| delay.to_string()),
-        delay_epoch_decoded: ch.delay_epoch.map(decode_epoch_delay).transpose()?,
+        delay_epoch_decoded,
+        delay_since,
         settlement_tx_hash: ch.settlement_tx_hash.as_ref().map(|h| format_hex(h)),
         settlement_block: ch.settlement_block,
         settlement_timestamp: ch.settlement_timestamp.map(|t| t.to_string()),
-    })
+    }
 }
 
 fn build_timeline(
@@ -467,7 +557,7 @@ fn enrich_channel(
     tip_number: i64,
     tip_chain_time_ms: i64,
 ) -> anyhow::Result<FiberChannelResponse> {
-    let mut response = build_channel_response(id, ch).map_err(anyhow::Error::msg)?;
+    let mut response = build_channel_response(id, ch);
     response.observed_parties = ch
         .participants
         .iter()
@@ -928,10 +1018,22 @@ async fn get_channel(
     .map_err(|e| ApiError::internal(e.to_string()))?;
     let timeline = build_timeline(&channel)
         .map_err(|error| ApiError::internal(format!("fiber channel {}: {error}", channel_id)))?;
+    let close_commitment_channel_id = match &channel.close_tx_hash {
+        None => None,
+        Some(close) => state
+            .store
+            .fiber_commitments_tracked_in_tx(close)
+            .map_err(|e| ApiError::internal(format!("fiber channel {channel_id}: {e:#}")))?
+            .into_iter()
+            .map(|(_, other)| other)
+            .find(|other| other.as_slice() != id_bytes.as_slice())
+            .map(|other| format_hex(&other)),
+    };
 
     ok(FiberChannelDetailResponse {
         channel: resp,
         timeline,
+        close_commitment_channel_id,
     })
 }
 
@@ -1003,6 +1105,106 @@ async fn get_network(State(state): State<Arc<AppState>>) -> ApiResult<FiberNetwo
 mod tests {
     use super::*;
 
+    /// A Fiber action's channel is resolved from the out point it names; an
+    /// action without one, or of a kind this reader does not know, is the
+    /// indexer's row contradicting the reader: an error, never a guess.
+    /// Re-sync round B, round 2 (R5): the channel is named only when its row
+    /// exists; "no channel" is said only of a committed transaction.
+    #[test]
+    fn fiber_action_channel_needs_the_actions_out_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ckbadger_store::CkbadgerStore::open_domain(dir.path()).unwrap();
+        let out_point = format!(
+            "0x{}",
+            hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&[0x52; 32], 3))
+        );
+        let other = format!(
+            "0x{}",
+            hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&[0x53; 32], 0))
+        );
+        let channel_id = ckbadger_store::keys::encode_fiber_channel_id(&[0x52; 32], 3);
+        let mut batch = ckbadger_store::batch::StoreBatch::new(&store);
+        batch.put_fiber_channel(
+            &channel_id,
+            &ckbadger_store::types::FiberChannel {
+                funding_tx_hash: vec![0x52; 32],
+                funding_output_index: 3,
+                state: FiberChannelState::Open,
+                capacity: 500_00000000,
+                udt_type_hash: None,
+                udt_amount: None,
+                open_block: 100,
+                open_timestamp: 1_700_000_000,
+                close_tx_hash: None,
+                close_block: None,
+                close_timestamp: None,
+                commitment_tx_hash: None,
+                commitment_output_index: None,
+                delay_epoch: None,
+                settlement_tx_hash: None,
+                settlement_block: None,
+                settlement_timestamp: None,
+                participants: vec![],
+                funding_lock_args: vec![0xCC; 20],
+            },
+        );
+        batch.commit().unwrap();
+        let resolve = |action: &str, key: &str, out_point: &str, committed: bool| {
+            fiber_action_channel(
+                &store,
+                action,
+                &serde_json::json!({ key: out_point }),
+                committed,
+            )
+        };
+
+        // An untracked commitment cell of a committed transaction belongs to
+        // no channel, said; its cell is named. In a pool row, nothing is said.
+        assert_eq!(
+            resolve("settlement", "commitmentOutpoint", &out_point, true).unwrap(),
+            FiberActionChannelResponse {
+                channel_id: None,
+                no_channel: true,
+                cell: FiberActionCell {
+                    tx_hash: format_hex(&[0x52; 32]),
+                    index: 3
+                }
+            }
+        );
+        let pending = resolve("settlement", "commitmentOutpoint", &out_point, false).unwrap();
+        assert_eq!((pending.channel_id, pending.no_channel), (None, false));
+        // A funding out point is its channel, when the channel's row exists.
+        for committed in [true, false] {
+            let close = resolve("channel_close", "channelOutpoint", &out_point, committed).unwrap();
+            assert_eq!(
+                (close.channel_id, close.no_channel),
+                (Some(format_hex(&channel_id)), false)
+            );
+        }
+        // A pool row's pending open: its funding cell has no channel row yet.
+        let open = resolve("channel_open", "channelOutpoint", &other, false).unwrap();
+        assert_eq!((open.channel_id, open.no_channel), (None, false));
+        // A committed funding cell whose channel has no row is the store
+        // contradicting itself.
+        let broken = resolve("channel_open", "channelOutpoint", &other, true)
+            .unwrap_err()
+            .to_string();
+        assert!(broken.contains("with no channel row"), "{broken}");
+
+        let missing = fiber_action_channel(&store, "settlement", &serde_json::json!({}), true)
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("has no commitmentOutpoint"), "{missing}");
+        let short = resolve("force_close", "channelOutpoint", "0x1234", true)
+            .unwrap_err()
+            .to_string();
+        assert!(short.contains("is not a 36-byte out point"), "{short}");
+        let unknown = resolve("open", "channelOutpoint", &out_point, true)
+            .unwrap_err()
+            .to_string();
+        assert!(unknown.contains("unknown fiber action open"), "{unknown}");
+    }
+
     #[test]
     fn test_parse_state_filter_valid() {
         assert_eq!(parse_state_filter("open").unwrap(), FiberChannelState::Open);
@@ -1048,9 +1250,18 @@ mod tests {
     #[test]
     fn zero_epoch_fraction_is_valid_and_nonzero_over_zero_is_not() {
         // RFC 0017 permits 0/0 as an encoding of 0/1.
-        let zero = decode_epoch_delay(0xa000_0000_0000_0001).unwrap();
+        let delay::FiberDelay::RelativeEpoch(zero) = delay::decode_delay(0xa000_0000_0000_0001)
+        else {
+            panic!("0/0 is a valid relative epoch");
+        };
         assert_eq!((zero.epochs, zero.index, zero.length), (1, 0, 1));
-        assert!(decode_epoch_delay(0xa000_0000_0100_0001).is_err());
+        // Re-sync round B, rule 5 (re-pinned: 1/0 was `decode_epoch_delay(..)
+        // .is_err()`, a 500 on the channel pages for a value a chain can
+        // carry): the decoder is total, so 1/0 is a since CKB rejects.
+        let delay::FiberDelay::Since(nonzero) = delay::decode_delay(0xa000_0000_0100_0001) else {
+            panic!("1/0 is not a valid relative epoch");
+        };
+        assert!(!nonzero.valid);
     }
 
     #[test]
@@ -1083,7 +1294,7 @@ mod tests {
             funding_lock_args: vec![0xCC; 20],
         };
         let id = [0xFF; 32];
-        let resp = build_channel_response(&id, &channel).unwrap();
+        let resp = build_channel_response(&id, &channel);
 
         assert_eq!(resp.channel_id, format_hex(&id));
         assert_eq!(resp.state, "open");
@@ -1215,6 +1426,7 @@ mod tests {
             commitment_tx_hash: None,
             delay_epoch: None,
             delay_epoch_decoded: None,
+            delay_since: None,
             settlement_tx_hash: None,
             settlement_block: None,
             settlement_timestamp: None,
@@ -1273,6 +1485,7 @@ mod tests {
             commitment_tx_hash: None,
             delay_epoch: None,
             delay_epoch_decoded: None,
+            delay_since: None,
             settlement_tx_hash: None,
             settlement_block: None,
             settlement_timestamp: None,
@@ -1285,11 +1498,13 @@ mod tests {
                 block: 1,
                 timestamp: "1000".to_string(),
             }],
+            close_commitment_channel_id: None,
         };
         let json = serde_json::to_value(&detail).unwrap();
         // Flattened: channelId should be at top level
         assert_eq!(json["channelId"], "0xaa");
         assert!(json["timeline"].is_array());
         assert_eq!(json["timeline"][0]["event"], "open");
+        assert_eq!(json["closeCommitmentChannelId"], serde_json::Value::Null);
     }
 }

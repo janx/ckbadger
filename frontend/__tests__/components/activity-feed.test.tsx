@@ -328,8 +328,11 @@ describe('ActivityFeed', () => {
     expect(within(row).getByText('Fiber · Channel Close')).toBeInTheDocument();
     // re-pinned on purpose (the P3 follow-up's 2c): a fact in a line is the summary form, cut, its
     // exact value in its title (it was the padded column form in the line)
+    // re-pinned on purpose (re-sync round B, rule 5): a Fiber action names the channel the API
+    // resolved for its cell (it read an invented `0x…:0` out point no API sends, as the funding
+    // cell)
     expect(row.querySelector('[data-role="detail"]')).toHaveTextContent(
-      'channel 0x0d3870bb…006e26:0 · 750 CKB'
+      'channel 0x5c2d61a7…0091f0 · 750 CKB'
     );
     expect(
       [

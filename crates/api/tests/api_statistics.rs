@@ -3651,7 +3651,26 @@ async fn daily_activity_kinds_are_what_the_activity_filter_lists_and_sum_to_all(
                 is_cellbase: index == 0,
                 protocol_actions: protocols
                     .iter()
-                    .map(|(p, a)| ProtocolAction::new(*p, *a, serde_json::json!({})))
+                    .map(|(p, a)| {
+                        // A Fiber action names its cell's out point, as the
+                        // indexer writes it (re-sync round B: the API
+                        // resolves the action's channel from it, and refuses
+                        // an action without one).
+                        let metadata = if *p == "fiber" {
+                            serde_json::json!({
+                                "channelOutpoint": format!(
+                                    "0x{}",
+                                    hex::encode(ckbadger_store::keys::encode_fiber_outpoint(
+                                        &[0x40 + index as u8; 32],
+                                        0
+                                    ))
+                                )
+                            })
+                        } else {
+                            serde_json::json!({})
+                        };
+                        ProtocolAction::new(*p, *a, metadata)
+                    })
                     .collect(),
                 type_calls: if type_call {
                     vec![TypeCallEntry {
@@ -3727,6 +3746,7 @@ async fn daily_activity_kinds_are_what_the_activity_filter_lists_and_sum_to_all(
         BatchWriter::accumulate_tx_activity_stats(classified, &mut day).unwrap();
         // A cellbase has its `tx_index` row and no `activities` row.
         index_tx_of_actions(&mut batch, actions);
+        put_fiber_channels_of_actions(&mut batch, actions);
         if !actions.is_cellbase {
             batch.put_tx_actions(classified);
         }

@@ -243,8 +243,53 @@ use rocksdb::DB;
 ///       ID check needs 20 bytes, at a creation and at a spend), so no
 ///       store of a real chain should hold one; that rests on the source,
 ///       not on the deployed binary.
-/// - 13 (re-sync round C, "a protocol cell the protocol's one read cannot
-///   read is an ordinary cell"): ONE read per item protocol (Spore, Cluster,
+/// - 13: the re-sync set of rounds B, C and D (lane "rvom harvest, re-sync
+///   set"). Round B, Fiber by cell: every Fiber cell's role (funding,
+///   commitment, none) is decided by one function from the cell's own bytes
+///   and the store's network, the same at its creation and at its spend, on
+///   both sync paths, in the activity detector and in the API; channels are
+///   tracked by cell, by one state machine on both paths (the live path
+///   applies it to the cellbase as the bulk sync does). What a layout-12
+///   store holds otherwise:
+///   - `fiber_channel_by_commitment` was keyed by `blake2b(args)` (32 bytes),
+///     a rotation deleted the row and a settlement left it (so a second cell
+///     of a settled channel's args stopped the sync); its key is the
+///     commitment cell's out
+///     point now (`tx_hash ‖ index LE`, 36 bytes), the row names the channel
+///     that tracked the cell and is never deleted by a spend (only a
+///     rollback). A layout-12 row's key reads as no out point: a 32-byte
+///     key is no row of this layout;
+///   - `fiber_channels`: one channel per funding output (layout 12 opened
+///     one per transaction, from its first funding output, and dropped a
+///     second funding input, whose channel stayed open); a channel tracks ONE
+///     commitment cell, the first commitment output of a transaction whose
+///     first tracked Fiber input is the channel's (layout 12 tracked the
+///     first commitment output of any force close or revocation, by its
+///     args); a channel's participants are the transaction's cells with no
+///     Fiber role, and may be none (layout 12 stopped the bulk sync, "has no
+///     non-fiber participants"); the testnet's 20-byte P2WSH commitment is a
+///     commitment cell (a force close into one was a cooperative close), with
+///     no delay; a lock naming the other network's Fiber Type ID is an
+///     ordinary cell (layout 12 opened, force-closed and tracked channels by
+///     it). The row format is the same;
+///   - `addr_fiber_channels`: the rows of those channels' participants;
+///   - `tx_actions`: one Fiber action per Fiber-role input (in input order)
+///     and one `channel_open` per funding output, each naming its cell's out
+///     point (`channelOutpoint`; `commitmentOutpoint`; `oldCommitmentOutpoint`
+///     and `newCommitmentOutpoint`), from the transaction's shape alone, never
+///     from what the indexer tracks (layout 12 wrote one action a
+///     transaction, from its first Fiber cell, with no commitment out
+///     points).
+///
+///   A layout-12 build stopped BOTH sync paths, on every instance of a
+///   network, at a spent Fiber-lock cell it did not track ("references a
+///   channel with no indexed open"), at two channels force-closed into
+///   equal commitment args ("duplicate commitment mapping") and at a second
+///   commitment cell of a settled channel's args: shapes anyone can write (a
+///   lock does not run when its cell is created).
+///
+///   Round C, "a protocol cell the protocol's one read cannot read is an
+///   ordinary cell": ONE read per item protocol (Spore, Cluster,
 ///   m-NFT issuer / class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
 ///   `.cell` name; `parser::protocol_cell`) says from the cell's own bytes
 ///   whether it is the protocol's item and which; the bulk sync, the live
@@ -318,13 +363,15 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      metadata the values of one binding, counted from the token's first block, on both sync \
      paths, a Unique Cell an extension names not read by the co-occurrence inference, the \
      hourly transfer of a Spore, an m-NFT token or a .bit account moved by one transaction \
-     counted on the live path as on the bulk sync, a cell under an item protocol's type script \
-     that its one read cannot read an ordinary cell with the unindexed-protocol marker on both \
-     sync paths, a consumed Cluster, m-NFT issuer or m-NFT class not live on the live path as \
-     on the bulk sync, the daily rows of an item's collection by the cell's own read on the \
-     live path as on the bulk sync, an m-NFT token id that two live cells hold one row on both \
-     sync paths, a Spore's cluster read from its data as the Spore contracts read it, the .cell \
-     namespace a fact of the network";
+     counted on the live path as on the bulk sync, Fiber channels tracked by cell (the commitment \
+     index keyed by the commitment cell's out point, one action per Fiber cell, the testnet \
+     P2WSH commitment read, the other network's Fiber Type ID an ordinary cell), a cell under \
+     an item protocol's type script that its one read cannot read an ordinary cell with the \
+     unindexed-protocol marker on both sync paths, a consumed Cluster, m-NFT issuer or m-NFT \
+     class not live on the live path as on the bulk sync, the daily rows of an item's \
+     collection by the cell's own read on the live path as on the bulk sync, an m-NFT token id \
+     that two live cells hold one row on both sync paths, a Spore's cluster read from its data \
+     as the Spore contracts read it, the .cell namespace a fact of the network";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

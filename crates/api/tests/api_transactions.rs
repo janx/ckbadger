@@ -2769,11 +2769,25 @@ async fn transaction_protocol_kind_lists_exactly_the_protocol_bucket() {
         actions.protocol_actions = protocols
             .iter()
             .map(|(protocol, action)| {
-                ProtocolAction::new(*protocol, *action, serde_json::json!({}))
+                // A Fiber action names its cell's out point, as the indexer
+                // writes it (re-sync round B: the API resolves the action's
+                // channel from it, and refuses an action without one).
+                let metadata = if *protocol == "fiber" {
+                    serde_json::json!({
+                        "channelOutpoint": format!(
+                            "0x{}",
+                            hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&hash, 0))
+                        )
+                    })
+                } else {
+                    serde_json::json!({})
+                };
+                ProtocolAction::new(*protocol, *action, metadata)
             })
             .collect();
         index_tx_of_actions(&mut batch, &actions);
         batch.put_tx_actions(&actions);
+        put_fiber_channels_of_actions(&mut batch, &actions);
         batch.put_cell(&hash, 0, &cell, 11);
     }
     batch.commit().unwrap();

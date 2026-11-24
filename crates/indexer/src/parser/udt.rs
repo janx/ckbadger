@@ -214,10 +214,7 @@ impl UdtParser {
     pub const AMOUNT_BYTES: usize = 16;
 
     pub fn parse_amount(data: &[u8]) -> Option<u128> {
-        if data.len() < 16 {
-            return None;
-        }
-        let bytes: [u8; 16] = data[..16].try_into().ok()?;
+        let bytes: [u8; Self::AMOUNT_BYTES] = data.get(..Self::AMOUNT_BYTES)?.try_into().ok()?;
         Some(u128::from_le_bytes(bytes))
     }
 

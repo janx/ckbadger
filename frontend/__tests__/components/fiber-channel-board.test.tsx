@@ -63,8 +63,10 @@ const waitingEvidence: FiberChannelEvidence = {
     isLive: true,
     consumedByTx: null,
     pubkeyHash: `0x${'44'.repeat(20)}`,
+    witnessScriptHash: null,
     delayEpoch: forceClosed.delayEpoch!,
     delayEpochDecoded: forceClosed.delayEpochDecoded!,
+    delaySince: null,
     version: '9007199254740993',
     settlementHash: `0x${'66'.repeat(20)}`,
     settlementFlag: 1,
@@ -328,11 +330,14 @@ describe('FiberChannelBoard', () => {
       '0x01000000000100a0 = 0xa000010000000001 · relative · 1 + 0/1 epoch'
     );
     expect(screen.queryByText('11529216145580097537')).toBeNull();
-    expect(formatEpochDelay({ relative: false, epochs: 180, index: 3, length: 10 }, 'x')).toBe(
-      'absolute · 180 + 3/10 epochs'
+    // Re-sync round B, rule 5 (H3, re-pinned: an absolute epoch was "absolute · 180 + 3/10
+    // epochs"): a decoded epoch delay is relative by its shape (an absolute epoch is a
+    // `delaySince`, worded by `sinceDelayWords`); the same assertion of the fraction stands.
+    expect(formatEpochDelay({ epochs: 180, index: 3, length: 10 }, 'x')).toBe(
+      'relative · 180 + 3/10 epochs'
     );
     expect(() =>
-      formatEpochDelay({ relative: true, epochs: 1, index: 2, length: 2 }, '11529216145580097537')
+      formatEpochDelay({ epochs: 1, index: 2, length: 2 }, '11529216145580097537')
     ).toThrow('Fiber delay 11529216145580097537: invalid decoded epoch');
   });
 

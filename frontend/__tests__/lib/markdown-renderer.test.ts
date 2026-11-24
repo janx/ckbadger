@@ -67,6 +67,7 @@ describe('renderMarkdownPage', () => {
       commitmentTxHash: null,
       delayEpoch: null,
       delayEpochDecoded: null,
+      delaySince: null,
       settlementBlock: null,
       settlementTimestamp: null,
       settlementTxHash: null,
@@ -77,6 +78,7 @@ describe('renderMarkdownPage', () => {
       timeline: [
         { event: 'open', blockNumber: 42, txHash: '0xfunding', timestamp: '2026-09-08T00:00:00Z' },
       ],
+      closeCommitmentChannelId: null,
     };
     vi.mocked(api.getFiberChannels).mockResolvedValue(
       pagedRead({

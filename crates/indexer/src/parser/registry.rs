@@ -1,6 +1,15 @@
 //! Data-driven protocol-script detection, built once from the bundled label
-//! registry (`docs/metadata/scripts/*.toml`). Network-agnostic union: a
-//! code_hash uniquely identifies a protocol across networks (no collisions).
+//! registry (`docs/metadata/scripts/*.toml`), keyed by the pair CKB names a
+//! script by (code hash, hash type).
+//!
+//! A pair by `type` names whatever code a Type ID cell of ONE network holds:
+//! on the other network no cell carries that Type ID, so the pair runs no
+//! code there. A pair by a data hash type names a binary, which runs the same
+//! code on either network. [`ProtocolRegistry::script_on`] reads the pairs of
+//! one network (its own `type` pairs and every binary pair);
+//! [`ProtocolRegistry::script`] reads the union of both networks' pairs, the
+//! other network's `type` pairs included (lane "re-sync round B": only the
+//! Fiber role reads by network yet).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -141,6 +150,49 @@ pub fn protocol_display_name(id: &str) -> Option<&'static str> {
 /// of each.
 pub const HASH_TYPES: [i16; 4] = [0, 1, 2, 4];
 
+/// The hash type byte `type`: a script that runs the code a Type ID cell
+/// holds.
+const HASH_TYPE_TYPE: u8 = 1;
+
+/// A CKB network: the network a store is of, whose registered pairs by
+/// `type` are the ones that run code there ([`ProtocolRegistry::script_on`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Network {
+    Mainnet,
+    Testnet,
+}
+
+impl Network {
+    pub fn from_is_mainnet(is_mainnet: bool) -> Self {
+        if is_mainnet {
+            Self::Mainnet
+        } else {
+            Self::Testnet
+        }
+    }
+
+    /// This network's bit in a [`RegisteredPair`]'s network set.
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Mainnet => 0b01,
+            Self::Testnet => 0b10,
+        }
+    }
+}
+
+/// Both networks' bits: a binary pair (by a data hash type) runs the same
+/// code on either network.
+const BOTH_NETWORKS: u8 = 0b11;
+
+/// What a registered pair runs, and on which networks it runs it: its own
+/// network(s) for a pair by `type`, both for a binary pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RegisteredPair {
+    pub(crate) script: RegisteredScript,
+    /// [`Network::bit`]s.
+    networks: u8,
+}
+
 /// A lock that carries no protocol: the registry's standard locks (access
 /// control only). A transaction does not "call" one (`lock_calls`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,7 +253,7 @@ pub enum RegisteredScript {
 /// binary pair names one version's code, and a new version's binary is a
 /// protocol's pair only once its version is registered here.
 pub struct ProtocolRegistry {
-    pub(crate) by_pair: HashMap<([u8; 32], u8), RegisteredScript>,
+    pub(crate) by_pair: HashMap<([u8; 32], u8), RegisteredPair>,
     /// The code hashes of the Unique Cell's registered pairs (a fixed
     /// handful, both networks), compared before its pair is looked up: bulk's
     /// serial lane asks [`Self::is_unique_cell`] for every typed output
@@ -225,7 +277,21 @@ const DAO_SLUG: &str = "nervos-dao";
 /// call's args layout and a type's CoBuild schema) are both keyed by it, so a
 /// pair that runs no registered code is no protocol, decodes nothing and is
 /// named nothing (resync fix round S2).
+///
+/// The union of both networks' pairs; [`registered_pairs_by_network`] says
+/// which network listed each.
 fn registered_pairs(meta: &crate::label_import::ScriptMetadata, slug: &str) -> Vec<([u8; 32], u8)> {
+    registered_pairs_by_network(meta, slug)
+        .into_iter()
+        .map(|(_, pair)| pair)
+        .collect()
+}
+
+/// [`registered_pairs`], each with the network whose deployments list it.
+fn registered_pairs_by_network(
+    meta: &crate::label_import::ScriptMetadata,
+    slug: &str,
+) -> Vec<(Network, ([u8; 32], u8))> {
     let key = |code_hash: Vec<u8>| -> [u8; 32] {
         code_hash.as_slice().try_into().unwrap_or_else(|_| {
             panic!(
@@ -235,16 +301,22 @@ fn registered_pairs(meta: &crate::label_import::ScriptMetadata, slug: &str) -> V
         })
     };
     let mut pairs = Vec::new();
-    for net in [meta.mainnet.as_ref(), meta.testnet.as_ref()]
-        .into_iter()
-        .flatten()
+    for (network, net) in [
+        (Network::Mainnet, meta.mainnet.as_ref()),
+        (Network::Testnet, meta.testnet.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(network, net)| net.map(|net| (network, net)))
     {
         for dep in net.import_deployments() {
             match &dep {
                 ImportDeployment::Version(version) => {
                     pairs.push((
-                        key(parse_hex_to_bytes(&version.canonical_ref_hash)),
-                        hash_type_byte(version.canonical_hash_type.as_str(), slug),
+                        network,
+                        (
+                            key(parse_hex_to_bytes(&version.canonical_ref_hash)),
+                            hash_type_byte(version.canonical_hash_type.as_str(), slug),
+                        ),
                     ));
                     let attachment = crate::label_import::version_attachment(version)
                         .unwrap_or_else(|e| {
@@ -256,7 +328,7 @@ fn registered_pairs(meta: &crate::label_import::ScriptMetadata, slug: &str) -> V
                         crate::label_import::VersionAttachment::Attachable(binary) => {
                             let binary = key(binary);
                             for data_type in [0u8, 2, 4] {
-                                pairs.push((binary, data_type));
+                                pairs.push((network, (binary, data_type)));
                             }
                         }
                         crate::label_import::VersionAttachment::NoVersion => {}
@@ -266,8 +338,11 @@ fn registered_pairs(meta: &crate::label_import::ScriptMetadata, slug: &str) -> V
                     }
                 }
                 ImportDeployment::Pseudo(pseudo) => pairs.push((
-                    key(parse_hex_to_bytes(&pseudo.code_hash)),
-                    hash_type_byte(pseudo.hash_type.as_str(), slug),
+                    network,
+                    (
+                        key(parse_hex_to_bytes(&pseudo.code_hash)),
+                        hash_type_byte(pseudo.hash_type.as_str(), slug),
+                    ),
                 )),
             }
         }
@@ -277,7 +352,7 @@ fn registered_pairs(meta: &crate::label_import::ScriptMetadata, slug: &str) -> V
 
 impl ProtocolRegistry {
     fn from_bundled() -> Self {
-        let mut by_pair: HashMap<([u8; 32], u8), RegisteredScript> = HashMap::new();
+        let mut by_pair: HashMap<([u8; 32], u8), RegisteredPair> = HashMap::new();
         for meta in script_labels() {
             let Some(slug) = meta.metadata_slug.as_deref() else {
                 continue;
@@ -293,14 +368,27 @@ impl ProtocolRegistry {
                 script == RegisteredScript::Protocol(ProtocolScript::Dao),
                 "{slug}: the DAO's slug and the DAO protocol must agree"
             );
-            for (code_hash, hash_type) in registered_pairs(&meta, slug) {
-                if let Some(prev) = by_pair.insert((code_hash, hash_type), script) {
-                    assert_eq!(
-                        prev, script,
-                        "protocol registry pair collision: 0x{} by {hash_type} maps to both {prev:?} and {script:?} — two scripts/*.toml register one pair",
-                        hex::encode(code_hash)
-                    );
-                }
+            for (network, (code_hash, hash_type)) in registered_pairs_by_network(&meta, slug) {
+                // A pair by `type` runs on the network whose deployment lists
+                // it; a binary pair on both.
+                let networks = if hash_type == HASH_TYPE_TYPE {
+                    network.bit()
+                } else {
+                    BOTH_NETWORKS
+                };
+                let entry = by_pair
+                    .entry((code_hash, hash_type))
+                    .or_insert(RegisteredPair {
+                        script,
+                        networks: 0,
+                    });
+                assert_eq!(
+                    entry.script, script,
+                    "protocol registry pair collision: 0x{} by {hash_type} maps to both {:?} and {script:?} — two scripts/*.toml register one pair",
+                    hex::encode(code_hash),
+                    entry.script
+                );
+                entry.networks |= networks;
             }
         }
         for required in [
@@ -311,17 +399,19 @@ impl ProtocolRegistry {
             assert!(
                 by_pair
                     .values()
-                    .any(|s| *s == RegisteredScript::Protocol(required)),
+                    .any(|entry| entry.script == RegisteredScript::Protocol(required)),
                 "protocol registry missing required-core protocol {required:?} — check docs/metadata/scripts"
             );
         }
         assert!(
-            by_pair.values().any(|s| *s == RegisteredScript::UniqueCell),
+            by_pair
+                .values()
+                .any(|entry| entry.script == RegisteredScript::UniqueCell),
             "protocol registry missing the Unique Cell — check docs/metadata/scripts/unique-cell.toml"
         );
         let mut unique_cell_code_hashes: Vec<[u8; 32]> = by_pair
             .iter()
-            .filter(|(_, script)| **script == RegisteredScript::UniqueCell)
+            .filter(|(_, entry)| entry.script == RegisteredScript::UniqueCell)
             .map(|((code_hash, _), _)| *code_hash)
             .collect();
         unique_cell_code_hashes.sort_unstable();
@@ -344,7 +434,35 @@ impl ProtocolRegistry {
     /// lock's code hash by another hash type, and that cell is no protocol's.
     ///
     /// A hash type outside the CKB bytes is no registered pair.
+    ///
+    /// The union of both networks: a pair by `type` that only the OTHER
+    /// network's deployment lists is read as its script here too, though on
+    /// this network it runs no code ([`Self::script_on`] reads one network).
     pub fn script(&self, code_hash: &[u8], hash_type: i16) -> Option<RegisteredScript> {
+        self.pair(code_hash, hash_type).map(|entry| entry.script)
+    }
+
+    /// THE lookup of one network: what the script `(code_hash, hash_type)`
+    /// runs on `network`, if it is registered there. A pair by `type` is
+    /// `network`'s only when `network`'s deployments list it: the other
+    /// network's Type ID is held by no cell here, so a lock naming it (which
+    /// anyone can put on a cell: a lock runs only when its cell is spent)
+    /// runs no code and is no protocol's. A binary pair (by a data hash type)
+    /// is the same code on either network, so it is both networks'.
+    ///
+    /// One map lookup, as [`Self::script`]; the network is a bit test.
+    pub fn script_on(
+        &self,
+        network: Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> Option<RegisteredScript> {
+        self.pair(code_hash, hash_type)
+            .filter(|entry| entry.networks & network.bit() != 0)
+            .map(|entry| entry.script)
+    }
+
+    fn pair(&self, code_hash: &[u8], hash_type: i16) -> Option<RegisteredPair> {
         // No allocation: the key is the 32 bytes and the hash type byte (a
         // code hash of another width or a hash type outside the bytes is no
         // registered pair).
@@ -353,9 +471,23 @@ impl ProtocolRegistry {
         self.by_pair.get(&(code_hash, hash_type)).copied()
     }
 
-    /// The protocol the pair runs ([`Self::script`]).
+    /// The protocol the pair runs ([`Self::script`], both networks' union).
     pub fn protocol(&self, code_hash: &[u8], hash_type: i16) -> Option<ProtocolScript> {
-        match self.script(code_hash, hash_type)? {
+        Self::protocol_of(self.script(code_hash, hash_type)?)
+    }
+
+    /// The protocol the pair runs on `network` ([`Self::script_on`]).
+    pub fn protocol_on(
+        &self,
+        network: Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> Option<ProtocolScript> {
+        Self::protocol_of(self.script_on(network, code_hash, hash_type)?)
+    }
+
+    fn protocol_of(script: RegisteredScript) -> Option<ProtocolScript> {
+        match script {
             RegisteredScript::Protocol(protocol) => Some(protocol),
             RegisteredScript::StandardLock(_) | RegisteredScript::UniqueCell => None,
         }
@@ -399,9 +531,9 @@ impl ProtocolRegistry {
     pub fn protocol_pairs(&self) -> impl Iterator<Item = ((&[u8], u8), ProtocolScript)> + '_ {
         self.by_pair
             .iter()
-            .filter_map(|((code_hash, hash_type), script)| match script {
+            .filter_map(|((code_hash, hash_type), entry)| match entry.script {
                 RegisteredScript::Protocol(protocol) => {
-                    Some(((code_hash.as_slice(), *hash_type), *protocol))
+                    Some(((code_hash.as_slice(), *hash_type), protocol))
                 }
                 RegisteredScript::StandardLock(_) | RegisteredScript::UniqueCell => None,
             })
@@ -1188,14 +1320,110 @@ mod tests {
         assert!(r
             .by_pair
             .values()
-            .any(|p| *p == RegisteredScript::Protocol(ProtocolScript::Dao)));
+            .any(|p| p.script == RegisteredScript::Protocol(ProtocolScript::Dao)));
         assert!(r
             .by_pair
             .values()
-            .any(|p| *p == RegisteredScript::Protocol(ProtocolScript::Sudt)));
+            .any(|p| p.script == RegisteredScript::Protocol(ProtocolScript::Sudt)));
         assert!(r
             .by_pair
             .values()
-            .any(|p| *p == RegisteredScript::Protocol(ProtocolScript::Xudt)));
+            .any(|p| p.script == RegisteredScript::Protocol(ProtocolScript::Xudt)));
+    }
+
+    /// Lane "re-sync round B", rule 4: a pair by `type` is the network's
+    /// whose deployment lists it. For every registered pair, read on each
+    /// network: a binary pair (data, data1, data2) runs the same script on
+    /// both; a pair by `type` runs its script on the network(s) whose
+    /// deployments list it, and nothing on the other. The union lookup
+    /// ([`ProtocolRegistry::script`]) is the script on either.
+    #[test]
+    fn a_type_pair_runs_only_on_the_networks_that_list_it() {
+        let mut listed: HashMap<([u8; 32], u8), Vec<Network>> = HashMap::new();
+        for meta in script_labels() {
+            let Some(slug) = meta.metadata_slug.as_deref() else {
+                continue;
+            };
+            for (network, pair) in registered_pairs_by_network(&meta, slug) {
+                listed.entry(pair).or_default().push(network);
+            }
+        }
+        let r = &*PROTOCOL_REGISTRY;
+        let mut one_network_type_pairs = 0usize;
+        for (&(code_hash, hash_type), entry) in &r.by_pair {
+            let networks = &listed[&(code_hash, hash_type)];
+            for network in [Network::Mainnet, Network::Testnet] {
+                let runs = hash_type != HASH_TYPE_TYPE || networks.contains(&network);
+                assert_eq!(
+                    r.script_on(network, &code_hash, i16::from(hash_type)),
+                    runs.then_some(entry.script),
+                    "0x{} by {hash_type} on {network:?} (listed by {networks:?})",
+                    hex::encode(code_hash)
+                );
+            }
+            assert_eq!(
+                r.script(&code_hash, i16::from(hash_type)),
+                Some(entry.script)
+            );
+            if hash_type == HASH_TYPE_TYPE
+                && !(networks.contains(&Network::Mainnet) && networks.contains(&Network::Testnet))
+            {
+                one_network_type_pairs += 1;
+            }
+        }
+        assert!(
+            one_network_type_pairs > 0,
+            "the registry holds type pairs of one network only"
+        );
+    }
+
+    /// Rule 4 for Fiber, written out: the funding and commitment locks by
+    /// `type` are each network's own Type ID; the registered binary of each
+    /// (one binary on both networks) runs on both by data, data1 and data2.
+    #[test]
+    fn the_fiber_locks_type_pairs_are_each_networks_own() {
+        use crate::parser::fiber::{
+            COMMITMENT_LOCK_CODE_HASH_MAINNET, COMMITMENT_LOCK_CODE_HASH_TESTNET,
+            FUNDING_LOCK_CODE_HASH_MAINNET, FUNDING_LOCK_CODE_HASH_TESTNET,
+        };
+        let r = &*PROTOCOL_REGISTRY;
+        for (protocol, mainnet, testnet, binary) in [
+            (
+                ProtocolScript::FiberFunding,
+                FUNDING_LOCK_CODE_HASH_MAINNET,
+                FUNDING_LOCK_CODE_HASH_TESTNET,
+                "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+            ),
+            (
+                ProtocolScript::FiberCommitment,
+                COMMITMENT_LOCK_CODE_HASH_MAINNET,
+                COMMITMENT_LOCK_CODE_HASH_TESTNET,
+                "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+            ),
+        ] {
+            let (mainnet, testnet, binary) = (
+                parse_hex_to_bytes(mainnet),
+                parse_hex_to_bytes(testnet),
+                parse_hex_to_bytes(binary),
+            );
+            assert_eq!(r.protocol_on(Network::Mainnet, &mainnet, 1), Some(protocol));
+            assert_eq!(r.protocol_on(Network::Testnet, &mainnet, 1), None);
+            assert_eq!(r.protocol_on(Network::Testnet, &testnet, 1), Some(protocol));
+            assert_eq!(r.protocol_on(Network::Mainnet, &testnet, 1), None);
+            for network in [Network::Mainnet, Network::Testnet] {
+                for hash_type in [0, 2, 4] {
+                    assert_eq!(
+                        r.protocol_on(network, &binary, hash_type),
+                        Some(protocol),
+                        "{protocol:?} binary by {hash_type} on {network:?}"
+                    );
+                }
+                assert_eq!(r.protocol_on(network, &binary, 1), None);
+                assert_eq!(r.protocol_on(network, &mainnet, 0), None);
+            }
+            // The union reads both networks' Type IDs.
+            assert_eq!(r.protocol(&mainnet, 1), Some(protocol));
+            assert_eq!(r.protocol(&testnet, 1), Some(protocol));
+        }
     }
 }
