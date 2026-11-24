@@ -3,7 +3,7 @@ import { builtinEnvironments, type Environment } from 'vitest/environments';
 // The test realm: Vitest's jsdom environment with one set of fetch and abort primitives, as a
 // browser's single realm has (vitest.config.mts names this file as the environment).
 //
-// Vitest 2's jsdom environment copies jsdom's window onto the global. Its key list puts jsdom's
+// Vitest 3's jsdom environment copies jsdom's window onto the global. Its key list puts jsdom's
 // AbortController, AbortSignal, Headers, URL and URLSearchParams over Node's, while fetch, Request
 // and Response stay Node's (undici), as jsdom has none. Node's Request then makes its own signal
 // from the global (jsdom's) AbortController, yet checks a signal it is given against Node's own
