@@ -984,7 +984,6 @@ fn maybe_parse_dotbit_decode(
         network,
         type_code_hash,
         type_hash_type,
-        info.type_args.as_deref(),
         data,
     )
     .is_some();

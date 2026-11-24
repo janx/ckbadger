@@ -11626,3 +11626,141 @@ async fn a_cell_under_a_binary_whose_contract_does_not_validate_it_is_an_ordinar
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The account an AccountCell with 20 non-zero bytes of type args names by
+/// its data (re-sync round E, E-add 1).
+const ARGS_CELL_DATA_ACCOUNT: [u8; 20] = [0x6c; 20];
+
+/// The `.bit` AccountCell type script with `args`.
+fn dotbit_type_with_args(args: &[u8]) -> Script {
+    Script {
+        args: format!("0x{}", hex::encode(args)),
+        ..dotbit_type()
+    }
+}
+
+/// E-add 1's chain:
+/// 1: `named.bit` created with its witness (0x0101, owner 0x61); an
+///    AccountCell whose type args are `named.bit`'s id and whose data names
+///    [`ARGS_CELL_DATA_ACCOUNT`] (0x0102, owner 0x66);
+/// 2: the args cell spent to a plain cell (0x0201).
+fn account_cell_with_type_args_chain() -> Vec<BlockResponseWithCycles> {
+    use crate::object_protocol_state::encode_dotbit_account_cell_witness_at;
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let first = encode_dotbit_account_cell_witness_at(
+        &NAMED_ACCOUNT,
+        NAMED_LABEL,
+        FIRST_REGISTERED_AT,
+        FIRST_STATUS,
+    );
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0101,
+                vec![funding(0)],
+                vec![
+                    typed(
+                        1_000,
+                        0x61,
+                        dotbit_type(),
+                        &dotbit_data_of(NAMED_ACCOUNT, &first),
+                    ),
+                    plain(FUND - 1_001, 0x20),
+                ],
+                vec![first.clone()],
+            ),
+            tx(
+                0x0102,
+                vec![funding(1)],
+                vec![
+                    typed(
+                        1_000,
+                        0x66,
+                        dotbit_type_with_args(&NAMED_ACCOUNT),
+                        &dotbit_data(ARGS_CELL_DATA_ACCOUNT),
+                    ),
+                    plain(FUND - 1_001, 0x21),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0102), 0)],
+            vec![plain(999, 0x66)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Re-sync round E, E-add 1: a `.bit` account's id is the bytes the DAS
+/// contracts bind, `data[32..52]` (das-core `data_parser::account_cell::get_id`;
+/// proposal-cell-type `is_account_correct` and `verify_witness_id` check the
+/// account's hash and the witness's id against them), never the cell's type
+/// args, which no DAS contract reads for an AccountCell: the cells they check
+/// are found by code hash and hash type alone (das-core
+/// `find_cells_by_type_id`, proposal-cell-type `verify_cell_type_id`). So an
+/// AccountCell with 20 non-zero bytes of type args is the account its data
+/// names: `named.bit`'s row is its own cell's at every tip, the args cell's
+/// account has its own row, on both sync paths (three ways, every cut, the
+/// parser ahead, every block rolled back).
+///
+/// The read took the id from the type args when they were 20 non-zero
+/// bytes, so the args cell was filed under `named.bit`'s id: another
+/// account's row rewritten by a cell its contract never bound to that id.
+#[tokio::test]
+async fn an_account_cell_is_the_account_its_data_names_whatever_its_type_args() {
+    let chain = account_cell_with_type_args_chain();
+    let owner = |byte: u8| {
+        Some(ckbadger_indexer::parser::ScriptParser::compute_script_hash(&lock(byte)).to_vec())
+    };
+    let mut wrong = Vec::new();
+    for tip in 1..chain.len() {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let named = identity_entry(
+                store,
+                ckbadger_store::types::IdentityStandard::DotBit,
+                &NAMED_ACCOUNT,
+            )
+            .map(|entry| (entry.name, entry.owner_lock_hash, entry.is_live));
+            let expected = Some((Some(NAMED_LABEL.to_string()), owner(0x61), true));
+            if named != expected {
+                wrong.push(format!(
+                    "tip {tip}, {path}: named.bit's row is {named:?}, not {expected:?}"
+                ));
+            }
+            let other = identity_entry(
+                store,
+                ckbadger_store::types::IdentityStandard::DotBit,
+                &ARGS_CELL_DATA_ACCOUNT,
+            )
+            .map(|entry| entry.is_live);
+            let expected = Some(tip == 1);
+            if other != expected {
+                wrong.push(format!(
+                    "tip {tip}, {path}: the account the args cell's data names is live {other:?}, \
+                     not {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_written_alike_everywhere("an AccountCell under type args", &chain).await;
+}

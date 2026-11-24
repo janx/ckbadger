@@ -200,13 +200,11 @@ impl DotbitParser {
     ) -> Option<ParsedDotbitAccount> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
-        let type_args = parse_hex_to_bytes(&type_script.args);
         let data = parse_hex_to_bytes(data_hex);
         let parsed = Self::parse_identity_cell_data(
             network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
-            &type_args,
             &data,
         )?;
 
@@ -230,12 +228,10 @@ impl DotbitParser {
         cell: &ParsedCell,
     ) -> Option<ParsedDotbitAccount> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
-        let type_args = cell.type_args.as_deref().unwrap_or_default();
         let parsed = Self::parse_identity_cell_data(
             network,
             type_code_hash,
             cell.type_hash_type?,
-            type_args,
             &cell.data,
         )?;
 
@@ -257,23 +253,16 @@ impl DotbitParser {
     /// go through `parse_identity_cell_data`, and read by the API's decode of
     /// the cell's data (the cell page). `None` when the cell names no
     /// account: data shorter than `hash(32) + id(20)`, or an all-zero id (the
-    /// DAS root AccountCell). Mainnet AccountCells carry empty type args; the
-    /// id sits at `data[32..52]`.
+    /// DAS root AccountCell). The id is `data[32..52]` whatever the cell's
+    /// type args ([`Self::parse_legacy_account_cell_data`]).
     pub fn parse_account_id_from_data(
         network: crate::parser::registry::Network,
         type_code_hash: &[u8],
         type_hash_type: i16,
-        type_args: Option<&[u8]>,
         data: &[u8],
     ) -> Option<Vec<u8>> {
-        Self::parse_identity_cell_data(
-            network,
-            type_code_hash,
-            type_hash_type,
-            type_args.unwrap_or_default(),
-            data,
-        )
-        .map(|parsed| parsed.account_id)
+        Self::parse_identity_cell_data(network, type_code_hash, type_hash_type, data)
+            .map(|parsed| parsed.account_id)
     }
 
     /// The DAS root AccountCell: the head of the account ring. Its data has
@@ -292,7 +281,6 @@ impl DotbitParser {
         network: crate::parser::registry::Network,
         type_code_hash: &[u8],
         type_hash_type: i16,
-        type_args: &[u8],
         data: &[u8],
     ) -> Option<ParsedDotbitCellData> {
         use crate::parser::registry::ProtocolScript;
@@ -302,31 +290,34 @@ impl DotbitParser {
             type_code_hash,
             type_hash_type,
         ) {
-            Some(ProtocolScript::DotbitAccount) => {
-                Self::parse_legacy_account_cell_data(type_args, data)
-            }
+            Some(ProtocolScript::DotbitAccount) => Self::parse_legacy_account_cell_data(data),
             _ => None,
         }
     }
 
-    pub(crate) fn parse_legacy_account_cell_data(
-        type_args: &[u8],
-        data: &[u8],
-    ) -> Option<ParsedDotbitCellData> {
+    /// An AccountCell's data: `hash(32) ‖ id(20) ‖ next(20) ‖ expired_at(8) ‖
+    /// account`. The account's id is `data[32..52]`, the bytes the DAS
+    /// contracts bind (re-sync round E, E-add 1): das-core
+    /// `data_parser::account_cell::get_id` reads them, proposal-cell-type's
+    /// `is_account_correct` and `verify_witness_id` check the account's hash
+    /// and the witness's id against them (dotbitHQ/did-contracts 5186304b,
+    /// contracts/proposal-cell-type/src/entry.rs 1101-1150). No DAS contract
+    /// reads an AccountCell's type args: the cells they check are found by
+    /// code hash and hash type alone (das-core `find_cells_by_type_id`,
+    /// libs/das-core/src/util.rs 93-138; `verify_cell_type_id`, entry.rs
+    /// 867-888), so a cell under any args is the account its data names.
+    /// `None`: data shorter than `hash + id`, or an all-zero id.
+    pub(crate) fn parse_legacy_account_cell_data(data: &[u8]) -> Option<ParsedDotbitCellData> {
         let min_len = HASH_BYTES_LEN + ACCOUNT_ID_LEN;
         if data.len() < min_len {
             return None;
         }
 
         let account_id_from_data = &data[HASH_BYTES_LEN..HASH_BYTES_LEN + ACCOUNT_ID_LEN];
-        let account_id =
-            if type_args.len() == ACCOUNT_ID_LEN && !type_args.iter().all(|&byte| byte == 0) {
-                type_args.to_vec()
-            } else if !account_id_from_data.iter().all(|&byte| byte == 0) {
-                account_id_from_data.to_vec()
-            } else {
-                return None;
-            };
+        if account_id_from_data.iter().all(|&byte| byte == 0) {
+            return None;
+        }
+        let account_id = account_id_from_data.to_vec();
 
         let next_account_id = if data.len() >= HASH_BYTES_LEN + ACCOUNT_ID_LEN * 2 {
             let next_id =
@@ -1091,8 +1082,13 @@ mod tests {
         assert!(parsed.next_account_id.is_none());
     }
 
+    /// RE-PINNED (re-sync round E, E-add 1; was
+    /// `test_parse_account_cell_uses_type_args_account_id_when_data_is_placeholder`,
+    /// which took the args' id): the DAS contracts bind `data[32..52]` as the
+    /// account's id and never read an AccountCell's type args, so a cell
+    /// whose data id is zero names no account, whatever its args.
     #[test]
-    fn test_parse_account_cell_uses_type_args_account_id_when_data_is_placeholder() {
+    fn test_parse_account_cell_takes_no_id_from_type_args_when_data_is_placeholder() {
         let network = crate::parser::registry::Network::Mainnet;
         let account_id_from_args: [u8; 20] = [0x44; 20];
         let placeholder_data_account_id: [u8; 20] = [0x00; 20];
@@ -1109,10 +1105,7 @@ mod tests {
         let data_hex = format!("0x{}", hex::encode(&data));
 
         let result = DotbitParser::parse_account_cell(network, &output, &data_hex);
-        assert!(result.is_some());
-
-        let parsed = result.unwrap();
-        assert_eq!(parsed.account_id, account_id_from_args.to_vec());
+        assert!(result.is_none(), "{result:?}");
     }
 
     use super::fixtures::*;
@@ -1125,20 +1118,30 @@ mod tests {
         let id = crate::rpc::parse_hex_to_bytes(MAINNET_ACCOUNT_CELL_ID);
 
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, Some(&[]), &data),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, &data),
             Some(id)
         );
     }
 
     /// The type args never stand in for a missing id: mainnet args are empty,
     /// and an input without its indexed id names no account.
+    ///
+    /// RE-PINNED (re-sync round E, E-add 1): the id reader takes no type args
+    /// (no DAS contract reads them), so the cell with 20 non-zero bytes of
+    /// args and no data goes through the read that sees its type script.
     #[test]
     fn test_account_id_never_comes_from_type_args_alone() {
         let network = crate::parser::registry::Network::Mainnet;
         let code_hash = crate::rpc::parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
         let args = [0x2d; 20];
+        let output = CellOutput {
+            capacity: "0x174876e800".to_string(),
+            lock: create_lock_script(),
+            type_: Some(create_account_cell_type_script_with_args(&args)),
+        };
+        assert!(DotbitParser::parse_account_cell(network, &output, "0x").is_none());
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, Some(&args), &[]),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, &[]),
             None
         );
     }
@@ -1153,27 +1156,15 @@ mod tests {
         let root = crate::rpc::parse_hex_to_bytes(MAINNET_ROOT_ACCOUNT_CELL_DATA);
         assert_eq!(root.len(), 176);
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, Some(&[]), &root),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, &root),
             None
         );
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(
-                network,
-                &code_hash,
-                1,
-                Some(&[]),
-                &[0xAA; 20]
-            ),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, &[0xAA; 20]),
             None
         );
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(
-                network,
-                &code_hash,
-                1,
-                Some(&[]),
-                &[0xAA; 51]
-            ),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, &[0xAA; 51]),
             None
         );
     }
@@ -1364,7 +1355,6 @@ mod tests {
                 network,
                 &parse_hex_to_bytes(&type_script.code_hash),
                 1,
-                Some(&parse_hex_to_bytes(&type_script.args)),
                 &parse_hex_to_bytes(data_hex),
             );
             let partitioned = outputs
@@ -1376,22 +1366,26 @@ mod tests {
         }
     }
 
+    /// RE-PINNED (re-sync round E, E-add 1; was
+    /// `test_parse_accounts_resolves_account_id_from_type_args`, whose cell
+    /// carried the id in its args and a zero id in its data): the account's
+    /// id is the data's, the bytes the DAS contracts bind; 20 non-zero bytes
+    /// of type args naming another account change nothing.
     #[test]
-    fn test_parse_accounts_resolves_account_id_from_type_args() {
+    fn test_parse_accounts_takes_the_account_id_from_data_not_type_args() {
         let network = crate::parser::registry::Network::Mainnet;
         let account_id = account_id_of("alice.bit"); // the DAS id of the name the witness states (R2 (a))
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
-            type_: Some(create_account_cell_type_script_with_args(&account_id)),
+            type_: Some(create_account_cell_type_script_with_args(&[0x44; 20])),
         };
-        let placeholder_data_account_id = [0u8; 20];
         let witness = encode_dotbit_account_cell_witness(&account_id, "alice.bit");
         // The cell commits to its witness's entity (round 3).
         let data_hex = format!(
             "0x{}",
             hex::encode(committing(
-                create_account_cell_data(&placeholder_data_account_id, None, None),
+                create_account_cell_data(&account_id, None, None),
                 &witness
             ))
         );
@@ -1425,6 +1419,9 @@ mod tests {
         );
     }
 
+    /// RE-PINNED (re-sync round E, E-add 1): the account's id is in the
+    /// cell's data, where the DAS contracts bind it (it was in the type args,
+    /// with a zero data id, which names no account).
     #[test]
     fn test_parse_accounts_preserves_original_output_index() {
         let network = crate::parser::registry::Network::Mainnet;
@@ -1432,11 +1429,11 @@ mod tests {
         let dotbit_output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
-            type_: Some(create_account_cell_type_script_with_args(&account_id)),
+            type_: Some(create_account_cell_type_script_with_args(&[])),
         };
         let dotbit_data_hex = format!(
             "0x{}",
-            hex::encode(create_account_cell_data(&[0u8; 20], None, None))
+            hex::encode(create_account_cell_data(&account_id, None, None))
         );
 
         let other_output = CellOutput {

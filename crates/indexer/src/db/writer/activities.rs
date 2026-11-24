@@ -1877,7 +1877,6 @@ pub(crate) mod test_fixtures {
                 Some(data.to_vec())
             }
             super::AssetKind::Dotbit => crate::parser::protocol_cell::read_dotbit_account(
-                args,
                 data,
                 &crate::parser::dotbit::DotbitWitnessBundle::default(),
             )

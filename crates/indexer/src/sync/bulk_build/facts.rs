@@ -683,7 +683,6 @@ mod tests {
                 network,
                 nameless.type_code_hash.as_deref().unwrap(),
                 1,
-                nameless.type_args.as_deref(),
                 &nameless.data,
             ),
             Some(expected_id)

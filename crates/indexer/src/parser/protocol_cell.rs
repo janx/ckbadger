@@ -297,7 +297,7 @@ pub(crate) fn read_protocol_cell(
         CellSemanticTag::DidCkb => read_did_ckb(args).map(CellProtocolFacts::DidCkb),
         CellSemanticTag::BitCell => read_bit_cell(args, data).map(CellProtocolFacts::BitCell),
         CellSemanticTag::Dotbit => {
-            read_dotbit_account(args, data, witness_bundle).map(CellProtocolFacts::Dotbit)
+            read_dotbit_account(data, witness_bundle).map(CellProtocolFacts::Dotbit)
         }
         CellSemanticTag::DotCell => read_dotcell(
             crate::parser::dotcell::dotcell_namespace(network),
@@ -583,16 +583,16 @@ pub fn read_bit_cell(
     })
 }
 
-/// A `.bit` AccountCell: data naming a non-zero account id (or 20-byte type
-/// args naming it). The entity of the transaction's DAS witnesses that the
+/// A `.bit` AccountCell: data naming a non-zero account id at `data[32..52]`,
+/// whatever its type args (re-sync round E, E-add 1:
+/// [`DotbitParser::parse_legacy_account_cell_data`]). The entity of the transaction's DAS witnesses that the
 /// cell commits to (the one read, `DotbitWitnessBundle::account_cell_data`)
 /// only supplies the account's name and its witness-stated fields.
 pub(crate) fn read_dotbit_account(
-    type_args: &[u8],
     data: &[u8],
     witness_bundle: &DotbitWitnessBundle,
 ) -> Result<DotbitProtocolFacts, UnreadableProtocolCell> {
-    let Some(account) = DotbitParser::parse_legacy_account_cell_data(type_args, data) else {
+    let Some(account) = DotbitParser::parse_legacy_account_cell_data(data) else {
         return Err(if DotbitParser::is_das_root_account_cell(data) {
             UnreadableProtocolCell {
                 protocol: DOTBIT_ACCOUNT,
@@ -1020,7 +1020,6 @@ mod tests {
         }
 
         let root = read_dotbit_account(
-            &[],
             &crate::rpc::parse_hex_to_bytes(
                 crate::parser::dotbit::fixtures::MAINNET_ROOT_ACCOUNT_CELL_DATA,
             ),
