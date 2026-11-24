@@ -330,6 +330,7 @@ fn owner_cell(
     owner: &[u8],
     key: &[u8],
 ) -> Result<(Vec<u8>, i16, PositionedCellInfo, Evidence)> {
+    let network = state.network();
     ensure!(
         key.len() == 74 && key.starts_with(owner),
         "invalid owner live-cell index key owner=0x{} key=0x{}",
@@ -372,7 +373,7 @@ fn owner_cell(
             i128::from(info.occupied_capacity()),
         )
         .map_err(anyhow::Error::msg)?;
-        let evidence = classify(&state.store, &hash, index, &info, lock_hash)?;
+        let evidence = classify(network, &state.store, &hash, index, &info, lock_hash)?;
         Ok((hash.to_vec(), index, info, evidence))
     })()
     .with_context(|| context)
@@ -381,6 +382,7 @@ fn owner_cell(
 /// Registry classification plus the indexer's own outpoint identity. No raw
 /// node bytes are needed to count current holdings or distinguish ring roots.
 fn classify(
+    network: ckbadger_indexer::parser::registry::Network,
     store: &CkbadgerStore,
     hash: &[u8],
     index: i16,
@@ -421,7 +423,7 @@ fn classify(
         .as_deref()
         .context("typed cell missing type args")?;
     result.class = Class::Script;
-    if UdtParser::is_udt_code_hash_bytes(code, hash_type).is_some() {
+    if UdtParser::is_udt_code_hash_bytes(network, code, hash_type).is_some() {
         // A cell under a token's type script is a token cell of the address,
         // whatever it holds. Its amount is read from its payload by the one
         // rule (`UdtParser::recorded_amount`): the amount recorded when it
@@ -445,10 +447,10 @@ fn classify(
         result.class = Class::Token;
         return Ok(result);
     }
-    let protocol = PROTOCOL_REGISTRY.protocol(code, hash_type);
+    let protocol = PROTOCOL_REGISTRY.protocol_on(network, code, hash_type);
     // The DAO by its consensus pair, the one function (resync fix round,
     // logic NOTE N2).
-    if ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(code, hash_type) {
+    if ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(network, code, hash_type) {
         ensure!(
             info.data_size == 8,
             "invalid DAO cell data size {}",
@@ -1173,6 +1175,7 @@ fn cell_response(
     evidence: Evidence,
     held_since: Option<i64>,
 ) -> Result<Cell> {
+    let network = state.network();
     // Derived once per row by `owner_cell` / `classify`; never re-hashed here.
     let (lock_hash, type_hash) = (evidence.lock_hash, evidence.type_hash);
     let typed = info
@@ -1189,9 +1192,9 @@ fn cell_response(
         .transpose()?;
     // The cell's class by the transaction detail's own function, as the cell
     // detail serves it; the caller's context names the outpoint.
-    let type_cell_type = transaction_structure::cell_type(typed.as_ref())
+    let type_cell_type = transaction_structure::cell_type(network, typed.as_ref())
         .map_err(|(_, error)| anyhow!("type cell type: {}", error.0.message))?;
-    let mut display = if transaction_cells::has_display(typed.as_ref())? {
+    let mut display = if transaction_cells::has_display(network, typed.as_ref())? {
         // The cell's data, and the witness at its own output index in its
         // creating transaction (a `.cell` name's records), for the one read.
         let (data, own_witness) = if info.data_size == 0 {

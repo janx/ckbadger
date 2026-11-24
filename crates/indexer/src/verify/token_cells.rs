@@ -216,7 +216,7 @@ impl UdtPair {
 /// the registry holds on the other network only is filed as a token's on
 /// this one too, so its pair is walked here. Sorted by code hash, then hash
 /// type.
-fn udt_pairs() -> anyhow::Result<Vec<UdtPair>> {
+fn udt_pairs(network: crate::parser::registry::Network) -> anyhow::Result<Vec<UdtPair>> {
     let mut code_hashes: BTreeSet<Vec<u8>> = BTreeSet::new();
     for meta in script_labels() {
         for deployments in [meta.mainnet.as_ref(), meta.testnet.as_ref()]
@@ -239,7 +239,8 @@ fn udt_pairs() -> anyhow::Result<Vec<UdtPair>> {
     let mut pairs = Vec::new();
     for code_hash in code_hashes {
         for hash_type in HASH_TYPES {
-            let Some(standard) = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type) else {
+            let Some(standard) = UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type)
+            else {
                 continue;
             };
             pairs.push(UdtPair {
@@ -1388,7 +1389,7 @@ impl Check for TokenRowsMatchNodeCells {
 
         // The walk: the tokens the node holds under every pair.
         let node = Node { ctx, url: rpc_url };
-        let pairs = udt_pairs()?;
+        let pairs = udt_pairs(ctx.registry_network()?)?;
         ensure!(!pairs.is_empty(), "the registry names no UDT pair");
         progress.set_message("the tokens under each pair");
         let mut walks: Vec<(&UdtPair, Vec<Script>)> = Vec::new();
@@ -3159,13 +3160,14 @@ mod tests {
     /// every network's.
     #[test]
     fn udt_pairs_are_the_registrys_token_pairs_of_every_network() {
-        let pairs = udt_pairs().unwrap();
+        let network = crate::parser::registry::Network::Mainnet;
+        let pairs = udt_pairs(network).unwrap();
         let ours: Vec<([u8; 32], u8)> = pairs
             .iter()
             .map(|pair| (pair.code_hash, pair.hash_type))
             .collect();
         let mut registrys: Vec<([u8; 32], u8)> =
-            crate::parser::registry::udt_category_pairs_for_test()
+            crate::parser::registry::udt_category_pairs_for_test(network)
                 .into_iter()
                 .map(|(_, code_hash, hash_type)| (code_hash, hash_type))
                 .collect();
@@ -3200,7 +3202,7 @@ mod tests {
         }
         // testnet's xUDT reference, beside mainnet's pairs
         let testnet_xudt = Pair {
-            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE,
+            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET,
             hash_type: "type",
             standard: "xudt",
         };
@@ -3282,7 +3284,8 @@ mod tests {
     }
 
     fn xudt_pair() -> UdtPair {
-        udt_pairs()
+        let network = crate::parser::registry::Network::Mainnet;
+        udt_pairs(network)
             .unwrap()
             .into_iter()
             .find(|pair| {

@@ -180,20 +180,30 @@ pub struct DotbitParser;
 impl DotbitParser {
     /// Return whether a type script is the canonical `.bit` AccountCell.
     /// `.bit Cell` is a separate identity asset with an independent lifecycle.
-    pub fn is_account_cell_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_account_cell_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::DotbitAccount,
         )
     }
 
-    pub fn parse_account_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedDotbitAccount> {
+    pub fn parse_account_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedDotbitAccount> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
         let type_args = parse_hex_to_bytes(&type_script.args);
         let data = parse_hex_to_bytes(data_hex);
         let parsed = Self::parse_identity_cell_data(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
             &type_args,
@@ -215,10 +225,14 @@ impl DotbitParser {
         })
     }
 
-    pub fn parse_account_parsed_cell(cell: &ParsedCell) -> Option<ParsedDotbitAccount> {
+    pub fn parse_account_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedDotbitAccount> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
         let type_args = cell.type_args.as_deref().unwrap_or_default();
         let parsed = Self::parse_identity_cell_data(
+            network,
             type_code_hash,
             cell.type_hash_type?,
             type_args,
@@ -246,12 +260,14 @@ impl DotbitParser {
     /// DAS root AccountCell). Mainnet AccountCells carry empty type args; the
     /// id sits at `data[32..52]`.
     pub fn parse_account_id_from_data(
+        network: crate::parser::registry::Network,
         type_code_hash: &[u8],
         type_hash_type: i16,
         type_args: Option<&[u8]>,
         data: &[u8],
     ) -> Option<Vec<u8>> {
         Self::parse_identity_cell_data(
+            network,
             type_code_hash,
             type_hash_type,
             type_args.unwrap_or_default(),
@@ -273,6 +289,7 @@ impl DotbitParser {
     }
 
     fn parse_identity_cell_data(
+        network: crate::parser::registry::Network,
         type_code_hash: &[u8],
         type_hash_type: i16,
         type_args: &[u8],
@@ -280,7 +297,11 @@ impl DotbitParser {
     ) -> Option<ParsedDotbitCellData> {
         use crate::parser::registry::ProtocolScript;
 
-        match crate::parser::registry::PROTOCOL_REGISTRY.protocol(type_code_hash, type_hash_type) {
+        match crate::parser::registry::PROTOCOL_REGISTRY.protocol_on(
+            network,
+            type_code_hash,
+            type_hash_type,
+        ) {
             Some(ProtocolScript::DotbitAccount) => {
                 Self::parse_legacy_account_cell_data(type_args, data)
             }
@@ -342,8 +363,11 @@ impl DotbitParser {
         parse_dotbit_witness_bundle(witnesses).action
     }
 
-    pub fn parse_accounts(tx: &TransactionView) -> Result<Vec<ParsedDotbitAccountOutput>> {
-        Ok(Self::parse_account_outputs(tx)?.accounts)
+    pub fn parse_accounts(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Result<Vec<ParsedDotbitAccountOutput>> {
+        Ok(Self::parse_account_outputs(network, tx)?.accounts)
     }
 
     /// Every `.bit` AccountCell output of `tx`, split into the accounts the
@@ -356,7 +380,10 @@ impl DotbitParser {
     /// DAS witness only supplies the display name. The unindexed list is
     /// recorded so a later consumption can tell "never an account" from a lost
     /// index row.
-    pub fn parse_account_outputs(tx: &TransactionView) -> Result<DotbitAccountOutputs> {
+    pub fn parse_account_outputs(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Result<DotbitAccountOutputs> {
         if tx.outputs.len() != tx.outputs_data.len() {
             return Err(anyhow!(
                 "transaction outputs mismatch while parsing dotbit accounts: tx_hash={}, outputs={}, outputs_data={}",
@@ -375,6 +402,7 @@ impl DotbitParser {
                 continue;
             };
             if !Self::is_account_cell_type_script(
+                network,
                 &parse_hex_to_bytes(&type_script.code_hash),
                 ScriptParser::hash_type_to_i16(&type_script.hash_type),
             ) {
@@ -388,7 +416,7 @@ impl DotbitParser {
                 )
             })?;
             let data = parse_hex_to_bytes(data_hex);
-            let Some(mut account) = Self::parse_account_cell(output, data_hex) else {
+            let Some(mut account) = Self::parse_account_cell(network, output, data_hex) else {
                 log_unindexed_account_cell(&tx.hash, output_index, &data);
                 outputs.unindexed_output_indices.push(output_index);
                 continue;
@@ -992,25 +1020,30 @@ mod tests {
 
     #[test]
     fn test_is_account_cell_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let hash = parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
-        assert!(DotbitParser::is_account_cell_type_script(&hash, 1));
+        assert!(DotbitParser::is_account_cell_type_script(network, &hash, 1));
 
         let other = parse_hex_to_bytes(
             "0x0000000000000000000000000000000000000000000000000000000000000000",
         );
-        assert!(!DotbitParser::is_account_cell_type_script(&other, 1));
+        assert!(!DotbitParser::is_account_cell_type_script(
+            network, &other, 1
+        ));
     }
 
     #[test]
     fn detects_testnet_bit_account() {
+        let network = crate::parser::registry::Network::Testnet;
         let t = crate::rpc::parse_hex_to_bytes(
             "0x1106d9eaccde0995a7e07e80dd0ce7509f21752538dfdd1ee2526d24574846b1",
         );
-        assert!(DotbitParser::is_account_cell_type_script(&t, 1));
+        assert!(DotbitParser::is_account_cell_type_script(network, &t, 1));
     }
 
     #[test]
     fn test_parse_account_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id: [u8; 20] = [0xab; 20];
         let next_account_id: [u8; 20] = [0xcd; 20];
         let expired_at = 1735689600u64;
@@ -1024,7 +1057,7 @@ mod tests {
         let data = create_account_cell_data(&account_id, Some(&next_account_id), Some(expired_at));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = DotbitParser::parse_account_cell(&output, &data_hex);
+        let result = DotbitParser::parse_account_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -1036,6 +1069,7 @@ mod tests {
 
     #[test]
     fn test_parse_account_cell_no_next() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id: [u8; 20] = [0xab; 20];
         let expired_at = 1735689600u64;
 
@@ -1048,7 +1082,7 @@ mod tests {
         let data = create_account_cell_data(&account_id, None, Some(expired_at));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = DotbitParser::parse_account_cell(&output, &data_hex);
+        let result = DotbitParser::parse_account_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -1059,6 +1093,7 @@ mod tests {
 
     #[test]
     fn test_parse_account_cell_uses_type_args_account_id_when_data_is_placeholder() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id_from_args: [u8; 20] = [0x44; 20];
         let placeholder_data_account_id: [u8; 20] = [0x00; 20];
 
@@ -1073,7 +1108,7 @@ mod tests {
         let data = create_account_cell_data(&placeholder_data_account_id, None, None);
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = DotbitParser::parse_account_cell(&output, &data_hex);
+        let result = DotbitParser::parse_account_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -1084,12 +1119,13 @@ mod tests {
 
     #[test]
     fn test_account_id_of_real_mainnet_account_cell_comes_from_data_with_empty_args() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = crate::rpc::parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
         let data = crate::rpc::parse_hex_to_bytes(MAINNET_ACCOUNT_CELL_DATA);
         let id = crate::rpc::parse_hex_to_bytes(MAINNET_ACCOUNT_CELL_ID);
 
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&[]), &data),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, Some(&[]), &data),
             Some(id)
         );
     }
@@ -1098,10 +1134,11 @@ mod tests {
     /// and an input without its indexed id names no account.
     #[test]
     fn test_account_id_never_comes_from_type_args_alone() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = crate::rpc::parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
         let args = [0x2d; 20];
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&args), &[]),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, Some(&args), &[]),
             None
         );
     }
@@ -1111,25 +1148,39 @@ mod tests {
     /// not an already-resolved id.
     #[test]
     fn test_root_and_short_account_cells_name_no_account() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = crate::rpc::parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
         let root = crate::rpc::parse_hex_to_bytes(MAINNET_ROOT_ACCOUNT_CELL_DATA);
         assert_eq!(root.len(), 176);
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&[]), &root),
+            DotbitParser::parse_account_id_from_data(network, &code_hash, 1, Some(&[]), &root),
             None
         );
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&[]), &[0xAA; 20]),
+            DotbitParser::parse_account_id_from_data(
+                network,
+                &code_hash,
+                1,
+                Some(&[]),
+                &[0xAA; 20]
+            ),
             None
         );
         assert_eq!(
-            DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&[]), &[0xAA; 51]),
+            DotbitParser::parse_account_id_from_data(
+                network,
+                &code_hash,
+                1,
+                Some(&[]),
+                &[0xAA; 51]
+            ),
             None
         );
     }
 
     #[test]
     fn test_parse_account_cell_falls_back_to_data_account_id_when_type_args_missing() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id_from_data: [u8; 20] = [0x55; 20];
 
         let output = CellOutput {
@@ -1141,7 +1192,7 @@ mod tests {
         let data = create_account_cell_data(&account_id_from_data, None, None);
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = DotbitParser::parse_account_cell(&output, &data_hex);
+        let result = DotbitParser::parse_account_cell(network, &output, &data_hex);
         assert!(result.is_some());
         let parsed = result.unwrap();
         assert_eq!(parsed.account_id, account_id_from_data.to_vec());
@@ -1149,18 +1200,20 @@ mod tests {
 
     #[test]
     fn test_parse_account_cell_no_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: None,
         };
 
-        let result = DotbitParser::parse_account_cell(&output, "0x");
+        let result = DotbitParser::parse_account_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_account_cell_wrong_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -1172,12 +1225,13 @@ mod tests {
             }),
         };
 
-        let result = DotbitParser::parse_account_cell(&output, "0x");
+        let result = DotbitParser::parse_account_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_account_cell_data_too_short() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -1187,16 +1241,18 @@ mod tests {
         let short_data = vec![0u8; 40];
         let data_hex = format!("0x{}", hex::encode(&short_data));
 
-        let result = DotbitParser::parse_account_cell(&output, &data_hex);
+        let result = DotbitParser::parse_account_cell(network, &output, &data_hex);
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_accounts_extracts_human_readable_name_from_witness() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = account_id_of("alice.bit"); // the DAS id of the name the witness states (R2 (a))
         let tx = create_dotbit_tx(&account_id, true);
 
-        let parsed_accounts = DotbitParser::parse_accounts(&tx).expect("parse dotbit accounts");
+        let parsed_accounts =
+            DotbitParser::parse_accounts(network, &tx).expect("parse dotbit accounts");
         assert_eq!(parsed_accounts.len(), 1);
         assert_eq!(parsed_accounts[0].output_index, 0);
         assert_eq!(parsed_accounts[0].account.account_id, account_id.to_vec());
@@ -1208,6 +1264,7 @@ mod tests {
 
     #[test]
     fn test_parse_account_parsed_cell_matches_raw_path() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = [0x19u8; 20];
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -1225,8 +1282,9 @@ mod tests {
         let parsed_cell =
             crate::parser::cell::CellParser::parse_output(&output, &data_hex).expect("parsed cell");
 
-        let raw = DotbitParser::parse_account_cell(&output, &data_hex).expect("raw");
-        let preparsed = DotbitParser::parse_account_parsed_cell(&parsed_cell).expect("preparsed");
+        let raw = DotbitParser::parse_account_cell(network, &output, &data_hex).expect("raw");
+        let preparsed =
+            DotbitParser::parse_account_parsed_cell(network, &parsed_cell).expect("preparsed");
 
         assert_eq!(preparsed.account_id, raw.account_id);
         assert_eq!(preparsed.type_script_hash, raw.type_script_hash);
@@ -1242,10 +1300,11 @@ mod tests {
     /// name is simply unknown.
     #[test]
     fn test_parse_accounts_indexes_an_account_whose_name_the_witness_lacks() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = [0x22u8; 20];
         let tx = create_dotbit_tx(&account_id, false);
 
-        let outputs = DotbitParser::parse_account_outputs(&tx).unwrap();
+        let outputs = DotbitParser::parse_account_outputs(network, &tx).unwrap();
         assert!(outputs.unindexed_output_indices.is_empty());
         assert_eq!(outputs.accounts.len(), 1);
         assert_eq!(outputs.accounts[0].account.account_id, account_id.to_vec());
@@ -1259,6 +1318,7 @@ mod tests {
     /// neither.
     #[test]
     fn test_parse_account_outputs_partition_is_the_activity_identity_rule() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = [0x23u8; 20];
         let mut tx = create_dotbit_tx(&account_id, true);
         let mut root = tx.outputs[0].clone();
@@ -1285,7 +1345,7 @@ mod tests {
         tx.outputs_data
             .push(format!("0x{}", hex::encode([0xAA; 51])));
 
-        let outputs = DotbitParser::parse_account_outputs(&tx).unwrap();
+        let outputs = DotbitParser::parse_account_outputs(network, &tx).unwrap();
         assert_eq!(
             outputs
                 .accounts
@@ -1301,6 +1361,7 @@ mod tests {
                 continue;
             };
             let from_data = DotbitParser::parse_account_id_from_data(
+                network,
                 &parse_hex_to_bytes(&type_script.code_hash),
                 1,
                 Some(&parse_hex_to_bytes(&type_script.args)),
@@ -1317,6 +1378,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_resolves_account_id_from_type_args() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = account_id_of("alice.bit"); // the DAS id of the name the witness states (R2 (a))
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -1352,7 +1414,8 @@ mod tests {
             witnesses: vec![encode_dotbit_account_cell_witness(&account_id, "alice.bit")],
         };
 
-        let parsed_accounts = DotbitParser::parse_accounts(&tx).expect("parse dotbit accounts");
+        let parsed_accounts =
+            DotbitParser::parse_accounts(network, &tx).expect("parse dotbit accounts");
         assert_eq!(parsed_accounts.len(), 1);
         assert_eq!(parsed_accounts[0].output_index, 0);
         assert_eq!(parsed_accounts[0].account.account_id, account_id.to_vec());
@@ -1364,6 +1427,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_preserves_original_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = [0x44u8; 20];
         let dotbit_output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -1399,7 +1463,8 @@ mod tests {
             witnesses: vec![encode_dotbit_account_cell_witness(&account_id, "alice.bit")],
         };
 
-        let parsed_accounts = DotbitParser::parse_accounts(&tx).expect("parse dotbit accounts");
+        let parsed_accounts =
+            DotbitParser::parse_accounts(network, &tx).expect("parse dotbit accounts");
         assert_eq!(parsed_accounts.len(), 1);
         assert_eq!(parsed_accounts[0].output_index, 1);
         assert_eq!(parsed_accounts[0].account.account_id, account_id.to_vec());
@@ -1659,6 +1724,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_extracts_registered_at_and_status() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = account_id_of("bob.bit"); // the DAS id of the name the witness states (R2 (a))
         let registered_at = 1700000000u64;
         let status = 1u8; // selling
@@ -1735,7 +1801,7 @@ mod tests {
             witnesses: vec![witness_hex],
         };
 
-        let parsed = DotbitParser::parse_accounts(&tx).expect("parse");
+        let parsed = DotbitParser::parse_accounts(network, &tx).expect("parse");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].account.account.as_deref(), Some("bob.bit"));
         assert_eq!(parsed[0].account.registered_at, Some(registered_at));
@@ -1744,6 +1810,7 @@ mod tests {
 
     #[test]
     fn test_parse_account_parsed_cell_falls_back_to_data_when_type_args_absent() {
+        let network = crate::parser::registry::Network::Mainnet;
         let account_id = [0x55u8; 20];
         // Build a ParsedCell with type_code_hash set to DotBit AccountCell
         // but type_args = None (simulating historical cells without type args).
@@ -1767,7 +1834,7 @@ mod tests {
             data,
         };
 
-        let result = DotbitParser::parse_account_parsed_cell(&parsed_cell);
+        let result = DotbitParser::parse_account_parsed_cell(network, &parsed_cell);
         assert!(
             result.is_some(),
             "should fall back to data[32..52] when type_args is None"
@@ -1777,6 +1844,7 @@ mod tests {
 
     #[test]
     fn test_parse_account_parsed_cell_returns_none_when_both_sources_zero() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dotbit_code_hash = crate::rpc::parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
 
         let zero_account_id = [0u8; 20];
@@ -1797,7 +1865,7 @@ mod tests {
             data,
         };
 
-        let result = DotbitParser::parse_account_parsed_cell(&parsed_cell);
+        let result = DotbitParser::parse_account_parsed_cell(network, &parsed_cell);
         assert!(
             result.is_none(),
             "should return None when both type_args and data account_id are zero"
@@ -1806,6 +1874,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_errors_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = TransactionView {
             hash: "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_string(),
             version: "0x0".to_string(),
@@ -1821,7 +1890,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let err = DotbitParser::parse_accounts(&tx).unwrap_err();
+        let err = DotbitParser::parse_accounts(network, &tx).unwrap_err();
         assert!(err
             .to_string()
             .contains("transaction outputs mismatch while parsing dotbit accounts"));
@@ -1906,7 +1975,8 @@ mod tests {
     /// What `parse_account_outputs` takes of the transaction's one account:
     /// (name, registered_at, status).
     fn read_of(tx: &TransactionView) -> (Option<String>, Option<u64>, Option<u8>) {
-        let outputs = DotbitParser::parse_account_outputs(tx).expect("parse");
+        let network = crate::parser::registry::Network::Mainnet;
+        let outputs = DotbitParser::parse_account_outputs(network, tx).expect("parse");
         let account = &outputs.accounts.first().expect("the account").account;
         (
             account.account.clone(),

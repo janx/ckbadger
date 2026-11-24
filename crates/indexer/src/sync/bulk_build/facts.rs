@@ -655,6 +655,7 @@ mod tests {
     /// name; one whose data names none (the root AccountCell) gets none.
     #[test]
     fn dotbit_facts_follow_the_activity_identity_rule_not_the_witness_name() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::dotbit::fixtures::{
             MAINNET_ACCOUNT_CELL_DATA, MAINNET_ACCOUNT_CELL_ID, MAINNET_ROOT_ACCOUNT_CELL_DATA,
         };
@@ -679,6 +680,7 @@ mod tests {
         }
         assert_eq!(
             DotbitParser::parse_account_id_from_data(
+                network,
                 nameless.type_code_hash.as_deref().unwrap(),
                 1,
                 nameless.type_args.as_deref(),

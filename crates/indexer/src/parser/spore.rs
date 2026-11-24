@@ -55,27 +55,42 @@ impl SporeParser {
     /// Spore NFT type scripts only. did:ckb is an independent identity
     /// protocol handled by `DidCkbParser`; it must never enter the Spore
     /// object pipeline.
-    pub fn is_spore_nft_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_spore_nft_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::SporeNft,
         )
     }
 
-    pub fn is_cluster_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_cluster_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::Cluster,
         )
     }
 
-    pub fn parse_spore_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedSporeCell> {
+    pub fn parse_spore_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedSporeCell> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_spore_nft_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -100,12 +115,15 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_spore_parsed_cell(cell: &ParsedCell) -> Option<ParsedSporeCell> {
+    pub fn parse_spore_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedSporeCell> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
         let type_args = cell.type_args.as_ref()?;
         let type_script_hash = cell.type_script_hash.as_ref()?;
 
-        if !Self::is_spore_nft_type_script(type_code_hash, cell.type_hash_type?) {
+        if !Self::is_spore_nft_type_script(network, type_code_hash, cell.type_hash_type?) {
             return None;
         }
 
@@ -125,11 +143,16 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_cluster_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedClusterCell> {
+    pub fn parse_cluster_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedClusterCell> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_cluster_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -152,11 +175,14 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_cluster_parsed_cell(cell: &ParsedCell) -> Option<ParsedClusterCell> {
+    pub fn parse_cluster_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedClusterCell> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
         let type_args = cell.type_args.as_ref()?;
         let type_script_hash = cell.type_script_hash.as_ref()?;
-        if !Self::is_cluster_type_script(type_code_hash, cell.type_hash_type?)
+        if !Self::is_cluster_type_script(network, type_code_hash, cell.type_hash_type?)
             || type_args.len() != 32
         {
             return None;
@@ -172,37 +198,47 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_spores(tx: &TransactionView) -> Vec<ParsedSporeCell> {
+    pub fn parse_spores(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<ParsedSporeCell> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_spore_cell(output, data_hex))
+            .filter_map(|(output, data_hex)| Self::parse_spore_cell(network, output, data_hex))
             .collect()
     }
 
-    pub fn parse_spores_with_output_indices(tx: &TransactionView) -> Vec<(usize, ParsedSporeCell)> {
+    pub fn parse_spores_with_output_indices(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<(usize, ParsedSporeCell)> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())
             .enumerate()
             .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_spore_cell(output, data_hex).map(|spore| (output_index, spore))
+                Self::parse_spore_cell(network, output, data_hex).map(|spore| (output_index, spore))
             })
             .collect()
     }
 
-    pub fn parse_clusters(tx: &TransactionView) -> Vec<ParsedClusterCell> {
+    pub fn parse_clusters(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<ParsedClusterCell> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_cluster_cell(output, data_hex))
+            .filter_map(|(output, data_hex)| Self::parse_cluster_cell(network, output, data_hex))
             .collect()
     }
 
     pub fn parse_clusters_with_output_indices(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
     ) -> Vec<(usize, ParsedClusterCell)> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
@@ -211,7 +247,8 @@ impl SporeParser {
             .zip(tx.outputs_data.iter())
             .enumerate()
             .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_cluster_cell(output, data_hex).map(|cluster| (output_index, cluster))
+                Self::parse_cluster_cell(network, output, data_hex)
+                    .map(|cluster| (output_index, cluster))
             })
             .collect()
     }
@@ -445,14 +482,23 @@ mod tests {
 
     #[test]
     fn test_is_spore_nft_type_script_excludes_bit_cell_and_did_ckb() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         let spore_hash = parse_hex_to_bytes(SPORE_CODE_HASH_MAINNET_V2);
         // registered by data1
-        assert!(SporeParser::is_spore_nft_type_script(&spore_hash, 2));
+        assert!(SporeParser::is_spore_nft_type_script(
+            network,
+            &spore_hash,
+            2
+        ));
 
         let bit_cell_hash = parse_hex_to_bytes(BIT_CELL_CODE_HASH_MAINNET);
-        assert!(!SporeParser::is_spore_nft_type_script(&bit_cell_hash, 1));
+        assert!(!SporeParser::is_spore_nft_type_script(
+            network,
+            &bit_cell_hash,
+            1
+        ));
 
         // did:ckb is an independent identity protocol, never a Spore NFT.
         for did_hash in [
@@ -460,6 +506,7 @@ mod tests {
             real_did_ckb::TYPE_CODE_HASH_MAINNET,
         ] {
             assert!(!SporeParser::is_spore_nft_type_script(
+                network,
                 &parse_hex_to_bytes(did_hash),
                 1
             ));
@@ -468,45 +515,63 @@ mod tests {
         let other_hash = parse_hex_to_bytes(
             "0x0000000000000000000000000000000000000000000000000000000000000000",
         );
-        assert!(!SporeParser::is_spore_nft_type_script(&other_hash, 1));
+        assert!(!SporeParser::is_spore_nft_type_script(
+            network,
+            &other_hash,
+            1
+        ));
     }
 
     #[test]
     fn test_is_cluster_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let cluster_hash = parse_hex_to_bytes(CLUSTER_CODE_HASH_MAINNET_V2);
         // registered by data1
-        assert!(SporeParser::is_cluster_type_script(&cluster_hash, 2));
+        assert!(SporeParser::is_cluster_type_script(
+            network,
+            &cluster_hash,
+            2
+        ));
 
         let other_hash = parse_hex_to_bytes(
             "0x0000000000000000000000000000000000000000000000000000000000000000",
         );
-        assert!(!SporeParser::is_cluster_type_script(&other_hash, 1));
+        assert!(!SporeParser::is_cluster_type_script(
+            network,
+            &other_hash,
+            1
+        ));
     }
 
     #[test]
     fn test_real_did_ckb_cells_do_not_parse_as_spores() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         // did:ckb identity cells are handled by DidCkbParser; the Spore object
         // pipeline must reject them on both the live and bulk parse paths.
         for (output, data_hex) in [real_did_ckb::cell_32(), real_did_ckb::cell_20()] {
-            assert!(SporeParser::parse_spore_cell(&output, data_hex).is_none());
+            assert!(SporeParser::parse_spore_cell(network, &output, data_hex).is_none());
             let parsed_cell = CellParser::parse_output(&output, data_hex).expect("parsed cell");
-            assert!(SporeParser::parse_spore_parsed_cell(&parsed_cell).is_none());
+            assert!(SporeParser::parse_spore_parsed_cell(network, &parsed_cell).is_none());
         }
     }
 
     #[test]
     fn excludes_testnet_bit_cell_from_spore() {
+        let network = crate::parser::registry::Network::Mainnet;
         let t = parse_hex_to_bytes(
             "0x0b1f412fbae26853ff7d082d422c2bdd9e2ff94ee8aaec11240a5b34cc6e890f",
         );
-        assert!(!crate::parser::did_ckb::DidCkbParser::is_type_script(&t, 1));
-        assert!(!SporeParser::is_spore_nft_type_script(&t, 1));
+        assert!(!crate::parser::did_ckb::DidCkbParser::is_type_script(
+            network, &t, 1
+        ));
+        assert!(!SporeParser::is_spore_nft_type_script(network, &t, 1));
     }
 
     #[test]
     fn test_parse_spore_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -517,7 +582,7 @@ mod tests {
         let data = create_spore_data("image/png", b"fake png data", None);
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_spore_cell(&output, &data_hex);
+        let result = SporeParser::parse_spore_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -530,6 +595,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_cell_with_cluster() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let cluster_id = [0xab; 32];
         let output = CellOutput {
@@ -541,7 +607,7 @@ mod tests {
         let data = create_spore_data("text/plain", b"hello world", Some(&cluster_id));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_spore_cell(&output, &data_hex);
+        let result = SporeParser::parse_spore_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -551,6 +617,7 @@ mod tests {
 
     #[test]
     fn test_parse_bit_cell_is_not_spore() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_args = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -558,7 +625,7 @@ mod tests {
             type_: Some(create_bit_cell_type_script(type_args)),
         };
 
-        assert!(SporeParser::parse_spore_cell(&output, "0x0102030405").is_none());
+        assert!(SporeParser::parse_spore_cell(network, &output, "0x0102030405").is_none());
     }
 
     #[test]
@@ -572,6 +639,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_cell_non_spore_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -583,19 +651,20 @@ mod tests {
             }),
         };
 
-        let result = SporeParser::parse_spore_cell(&output, "0x");
+        let result = SporeParser::parse_spore_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_spore_cell_no_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: None,
         };
 
-        let result = SporeParser::parse_spore_cell(&output, "0x");
+        let result = SporeParser::parse_spore_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
@@ -628,6 +697,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_v1_live_preserves_description() {
+        let network = crate::parser::registry::Network::Mainnet;
         for (name, description) in [
             ("Legacy", "A legacy collection"),
             ("", "描述 🦋"),
@@ -635,6 +705,7 @@ mod tests {
         ] {
             let raw = create_cluster_v1_data(name, description);
             let parsed = SporeParser::parse_cluster_cell(
+                network,
                 &cluster_v1_output(),
                 &format!("0x{}", hex::encode(&raw)),
             )
@@ -646,6 +717,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_v1_bulk_preserves_description() {
+        let network = crate::parser::registry::Network::Mainnet;
         for (name, description) in [
             ("Legacy", "A legacy collection"),
             ("", "描述 🦋"),
@@ -655,7 +727,7 @@ mod tests {
             let cell =
                 CellParser::parse_output(&cluster_v1_output(), &format!("0x{}", hex::encode(&raw)))
                     .unwrap();
-            let parsed = SporeParser::parse_cluster_parsed_cell(&cell).unwrap();
+            let parsed = SporeParser::parse_cluster_parsed_cell(network, &cell).unwrap();
             assert_eq!(parsed.name.as_deref(), Some(name));
             assert_eq!(parsed.description.as_deref(), Some(description));
             assert_eq!(
@@ -667,6 +739,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let cluster_id = "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -677,7 +750,7 @@ mod tests {
         let data = create_cluster_data("My Collection", "A collection of art");
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_cluster_cell(&output, &data_hex);
+        let result = SporeParser::parse_cluster_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -689,6 +762,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_parsed_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -699,7 +773,8 @@ mod tests {
         let data_hex = format!("0x{}", hex::encode(&data));
         let parsed_cell = CellParser::parse_output(&output, &data_hex).expect("parsed cell");
 
-        let parsed = SporeParser::parse_spore_parsed_cell(&parsed_cell).expect("spore facts");
+        let parsed =
+            SporeParser::parse_spore_parsed_cell(network, &parsed_cell).expect("spore facts");
 
         assert_eq!(parsed.spore_id.len(), 32);
         assert_eq!(parsed.content_type, "image/png");
@@ -713,6 +788,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_parsed_cell_excludes_bit_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_args = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -721,11 +797,12 @@ mod tests {
         };
         let parsed_cell = CellParser::parse_output(&output, "0x0102030405").expect("parsed cell");
 
-        assert!(SporeParser::parse_spore_parsed_cell(&parsed_cell).is_none());
+        assert!(SporeParser::parse_spore_parsed_cell(network, &parsed_cell).is_none());
     }
 
     #[test]
     fn test_parse_cluster_parsed_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let cluster_id = "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -736,7 +813,8 @@ mod tests {
         let data_hex = format!("0x{}", hex::encode(&data));
         let parsed_cell = CellParser::parse_output(&output, &data_hex).expect("parsed cell");
 
-        let parsed = SporeParser::parse_cluster_parsed_cell(&parsed_cell).expect("cluster facts");
+        let parsed =
+            SporeParser::parse_cluster_parsed_cell(network, &parsed_cell).expect("cluster facts");
 
         assert_eq!(parsed.cluster_id.len(), 32);
         assert_eq!(parsed.name, Some("My Collection".to_string()));
@@ -749,6 +827,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_cell_non_cluster_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -760,7 +839,7 @@ mod tests {
             }),
         };
 
-        let result = SporeParser::parse_cluster_cell(&output, "0x");
+        let result = SporeParser::parse_cluster_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
@@ -963,6 +1042,7 @@ mod tests {
 
     #[test]
     fn test_cluster_id_parsed_as_32_bytes_not_28() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let cluster_id_32_bytes = [0xab; 32];
         let output = CellOutput {
@@ -974,7 +1054,7 @@ mod tests {
         let data = create_spore_data("image/png", b"test", Some(&cluster_id_32_bytes));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_spore_cell(&output, &data_hex);
+        let result = SporeParser::parse_spore_cell(network, &output, &data_hex);
         let parsed = result.expect("Should parse successfully");
 
         let cluster_id = parsed.cluster_id.expect("Should have cluster_id");
@@ -999,6 +1079,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_spores_panics_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = TransactionView {
             hash: "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_string(),
             version: "0x0".to_string(),
@@ -1013,12 +1094,13 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = SporeParser::parse_spores(&tx);
+        let _ = SporeParser::parse_spores(network, &tx);
     }
 
     #[test]
     #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_clusters_panics_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = TransactionView {
             hash: "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".to_string(),
             version: "0x0".to_string(),
@@ -1033,11 +1115,12 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = SporeParser::parse_clusters(&tx);
+        let _ = SporeParser::parse_clusters(network, &tx);
     }
 
     #[test]
     fn test_parse_spores_with_output_indices_preserves_real_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let non_spore_output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -1063,7 +1146,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let parsed = SporeParser::parse_spores_with_output_indices(&tx);
+        let parsed = SporeParser::parse_spores_with_output_indices(network, &tx);
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].0, 1,

@@ -3277,6 +3277,7 @@ mod tests {
 
     #[test]
     fn test_real_testnet_did_ckb_cell_roundtrips_identity_store() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         let dir = tempfile::tempdir().unwrap();
@@ -3285,7 +3286,7 @@ mod tests {
 
         // Real audited testnet cell 0x00290adc…:0 (block 18082860).
         let (output, _data_hex) = real_did_ckb::cell_32();
-        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(&output)
+        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(network, &output)
             .expect("real did:ckb output must be classified for the identity write path");
         let tx_hash = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_32_TX_HASH);
         let item_id = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_32_ARGS);
@@ -3343,6 +3344,7 @@ mod tests {
     /// reverse index that backs the item's `/activities` route.
     #[test]
     fn test_real_testnet_did_ckb_20_byte_item_id_roundtrips_identity_store() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         let dir = tempfile::tempdir().unwrap();
@@ -3351,7 +3353,7 @@ mod tests {
 
         // Real testnet cell 0x1d43c10b…:0 with a 20-byte args item id.
         let (output, _data_hex) = real_did_ckb::cell_20();
-        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(&output)
+        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(network, &output)
             .expect("real 20-byte-args did:ckb output must be classified");
         let tx_hash = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_20_TX_HASH);
         let item_id = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_20_ARGS);

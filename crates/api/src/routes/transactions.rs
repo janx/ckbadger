@@ -943,6 +943,7 @@ fn identify_code_cells(
 /// decoder activity lock calls use ([`super::activities::decode_lock_args`]);
 /// args that do not fit their registry layout get the reason, not an error.
 fn decode_detail_lock_args(
+    network: ckbadger_indexer::parser::registry::Network,
     inputs: &mut [TransactionInputResponse],
     outputs: &mut [TransactionOutputResponse],
     tx: &str,
@@ -962,7 +963,7 @@ fn decode_detail_lock_args(
             })?;
         let args = decode_hex_bytes_with_context(&lock.args, "lock args", at, None)?;
         // By the pair the lock runs (resync fix round S2).
-        super::activities::decode_lock_args(&code_hash, i16::from(hash_type), &args)
+        super::activities::decode_lock_args(network, &code_hash, i16::from(hash_type), &args)
             .map_err(|e| ApiError::internal(format!("{at}: {e}")))
     };
     for (index, input) in inputs.iter_mut().enumerate() {
@@ -1282,7 +1283,9 @@ fn dotcell_names_for_tx(
             None,
         )?;
         let hash_type = parse_hash_type_label_to_i16(&type_script.hash_type)?;
-        if !ckbadger_indexer::parser::DotCellParser::is_account_type_script(&code_hash, hash_type) {
+        if !ckbadger_indexer::parser::DotCellParser::is_account_type_script(
+            network, &code_hash, hash_type,
+        ) {
             continue;
         }
         let data =
@@ -1490,6 +1493,7 @@ async fn get_transaction_detail(
     // read-view middleware (unit tests mounting `routes()` directly).
     read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<TransactionDetailResponse> {
+    let network = state.network();
     let hash_bytes = parse_hash32(&hash, "transaction hash")?;
 
     let store = state.store.clone();
@@ -1692,6 +1696,7 @@ async fn get_transaction_detail(
             .map(|cell| cell.data.as_slice())
             .collect();
         super::transaction_structure::attach_content_witnesses(
+            network,
             &mut script_groups,
             &io.witnesses,
             &outputs_data,
@@ -1702,7 +1707,7 @@ async fn get_transaction_detail(
             ))
         })?;
         let fee_paid_by = settle_fee_payers_and_change(&io.inputs, &mut io.outputs, &hash)?;
-        decode_detail_lock_args(&mut io.inputs, &mut io.outputs, &hash)?;
+        decode_detail_lock_args(network, &mut io.inputs, &mut io.outputs, &hash)?;
         identify_code_cells(&state, &mut io.outputs, &outputs_data, &hash)?;
         // A cellbase is never pending; one the node has committed and this
         // store has not indexed yet still names the block it pays. This
@@ -1719,6 +1724,7 @@ async fn get_transaction_detail(
             super::transaction_structure::witness_details(&io.witnesses, pool_is_cellbase)
                 .map_err(|e| ApiError::internal(e.to_string()))?;
         super::transaction_structure::name_cobuild_actions(
+            network,
             &mut witness_details,
             &io.inputs,
             &io.outputs,
@@ -1941,6 +1947,7 @@ async fn get_transaction_detail(
     )
     .map_err(|e| ApiError::internal(format!("transaction {tx_hash_hex} group cycles: {e}")))?;
     super::transaction_structure::attach_content_witnesses(
+        network,
         &mut script_groups,
         &witnesses,
         &outputs_data,
@@ -1954,7 +1961,7 @@ async fn get_transaction_detail(
     let header_deps = header_deps_response(&state.store, &header_deps, true, &tx_hash_hex)?;
     let cellbase_witness = cellbase_witness_response(is_cellbase, &witnesses, &tx_hash_hex)?;
     let fee_paid_by = settle_fee_payers_and_change(&inputs, &mut outputs, &tx_hash_hex)?;
-    decode_detail_lock_args(&mut inputs, &mut outputs, &tx_hash_hex)?;
+    decode_detail_lock_args(network, &mut inputs, &mut outputs, &tx_hash_hex)?;
     let output_data_slices: Vec<&[u8]> = outputs_data.iter().map(|data| data.as_ref()).collect();
     identify_code_cells(&state, &mut outputs, &output_data_slices, &tx_hash_hex)?;
     let pays = if is_cellbase {
@@ -1966,10 +1973,13 @@ async fn get_transaction_detail(
     let mut witness_details =
         super::transaction_structure::witness_details(&witnesses, is_cellbase)
             .map_err(|e| ApiError::internal(e.to_string()))?;
-    super::transaction_structure::name_cobuild_actions(&mut witness_details, &inputs, &outputs)
-        .map_err(|e| {
-            ApiError::internal(format!("transaction {tx_hash_hex} CoBuild actions: {e:#}"))
-        })?;
+    super::transaction_structure::name_cobuild_actions(
+        network,
+        &mut witness_details,
+        &inputs,
+        &outputs,
+    )
+    .map_err(|e| ApiError::internal(format!("transaction {tx_hash_hex} CoBuild actions: {e:#}")))?;
     ok(TransactionDetailResponse {
         pays,
         fee_paid_by,
@@ -2151,6 +2161,7 @@ fn build_inputs_outputs_from_pool_tx(
                 used_capacity: Some(occupied_bytes.to_string()),
                 lock,
                 cell_type: Some(super::transaction_structure::cell_type(
+                    read_network,
                     type_script.as_ref(),
                 )?),
                 r#type: type_script,
@@ -2232,6 +2243,7 @@ fn build_inputs_outputs_from_pool_tx(
                 } else {
                     (
                         Some(super::transaction_structure::cell_type(
+                            read_network,
                             type_script.as_ref(),
                         )?),
                         None,
@@ -2482,49 +2494,50 @@ fn build_inputs_outputs_from_ckb(
                 )
             };
 
-            let display = if super::transaction_cells::has_display(type_script.as_ref())
-                .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?
-            {
-                let hash: [u8; 32] = prev_tx_hash_bytes
-                    .as_slice()
-                    .try_into()
-                    .expect("validated input hash");
-                let previous = reader
-                    .get_transaction(&hash)
-                    .map_err(ApiError::node_store)?
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "missing CKB RocksDB input transaction while {input_context}"
-                        ))
-                    })?;
-                let data = previous
-                    .outputs_data()
-                    .get(prev_index as usize)
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "missing CKB RocksDB input data while {input_context}"
-                        ))
-                    })?
-                    .raw_data();
-                // The witness at the consumed cell's own index in the
-                // transaction that created it: the one read's (a `.cell`
-                // name's records).
-                let own_witness = previous
-                    .witnesses()
-                    .get(prev_index as usize)
-                    .map(|witness| witness.raw_data());
-                super::transaction_cells::from_parts(
-                    core_store,
-                    read_network,
-                    type_script.as_ref(),
-                    &data,
-                    super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
-                    true,
-                )
-                .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?
-            } else {
-                None
-            };
+            let display =
+                if super::transaction_cells::has_display(read_network, type_script.as_ref())
+                    .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?
+                {
+                    let hash: [u8; 32] = prev_tx_hash_bytes
+                        .as_slice()
+                        .try_into()
+                        .expect("validated input hash");
+                    let previous = reader
+                        .get_transaction(&hash)
+                        .map_err(ApiError::node_store)?
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "missing CKB RocksDB input transaction while {input_context}"
+                            ))
+                        })?;
+                    let data = previous
+                        .outputs_data()
+                        .get(prev_index as usize)
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "missing CKB RocksDB input data while {input_context}"
+                            ))
+                        })?
+                        .raw_data();
+                    // The witness at the consumed cell's own index in the
+                    // transaction that created it: the one read's (a `.cell`
+                    // name's records).
+                    let own_witness = previous
+                        .witnesses()
+                        .get(prev_index as usize)
+                        .map(|witness| witness.raw_data());
+                    super::transaction_cells::from_parts(
+                        core_store,
+                        read_network,
+                        type_script.as_ref(),
+                        &data,
+                        super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
+                        true,
+                    )
+                    .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?
+                } else {
+                    None
+                };
 
             Ok(TransactionInputResponse {
                 lock_args_decoded: None,
@@ -2537,6 +2550,7 @@ fn build_inputs_outputs_from_ckb(
                 since: since.clone(),
                 cell_type: if capacity.is_some() {
                     Some(super::transaction_structure::cell_type(
+                        read_network,
                         type_script.as_ref(),
                     )?)
                 } else {
@@ -2646,7 +2660,10 @@ fn build_inputs_outputs_from_ckb(
                     )
                 } else {
                     (
-                        Some(super::transaction_structure::cell_type(type_resp.as_ref())?),
+                        Some(super::transaction_structure::cell_type(
+                            read_network,
+                            type_resp.as_ref(),
+                        )?),
                         None,
                     )
                 };

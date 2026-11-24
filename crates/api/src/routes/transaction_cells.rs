@@ -96,7 +96,10 @@ pub fn read_udt_amount(standard: &UdtStandard, data: &[u8]) -> UdtAmountReading 
 /// its type args are an id (20 to 32 bytes: the indexer's one decision,
 /// `DidCkbParser::is_item_id`, made at classification). A caller asks it
 /// before it fetches the cell's data.
-pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
+pub fn has_display(
+    network: ckbadger_indexer::parser::registry::Network,
+    script: Option<&ScriptResponse>,
+) -> Result<bool> {
     let Some(script) = script else {
         return Ok(false);
     };
@@ -105,27 +108,29 @@ pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
         ckbadger_common::hash_type_from_label(&script.hash_type)
             .ok_or_else(|| anyhow!("invalid script hash type {}", script.hash_type))?,
     );
-    if UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type).is_some() {
+    if UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type).is_some() {
         return Ok(true);
     }
-    Ok(match PROTOCOL_REGISTRY.protocol(&code_hash, hash_type) {
-        Some(
-            ProtocolScript::SporeNft
-            | ProtocolScript::Cluster
-            | ProtocolScript::MnftClass
-            | ProtocolScript::MnftToken
-            | ProtocolScript::BitCell
-            | ProtocolScript::DotbitAccount
-            | ProtocolScript::DotCellAccount
-            | ProtocolScript::Ckbfs,
-        ) => true,
-        Some(ProtocolScript::DidCkb) => {
-            ckbadger_indexer::parser::did_ckb::DidCkbParser::is_item_id(&hex::decode(
-                script.args.trim_start_matches("0x"),
-            )?)
-        }
-        _ => false,
-    })
+    Ok(
+        match PROTOCOL_REGISTRY.protocol_on(network, &code_hash, hash_type) {
+            Some(
+                ProtocolScript::SporeNft
+                | ProtocolScript::Cluster
+                | ProtocolScript::MnftClass
+                | ProtocolScript::MnftToken
+                | ProtocolScript::BitCell
+                | ProtocolScript::DotbitAccount
+                | ProtocolScript::DotCellAccount
+                | ProtocolScript::Ckbfs,
+            ) => true,
+            Some(ProtocolScript::DidCkb) => {
+                ckbadger_indexer::parser::did_ckb::DidCkbParser::is_item_id(&hex::decode(
+                    script.args.trim_start_matches("0x"),
+                )?)
+            }
+            _ => false,
+        },
+    )
 }
 
 /// What the index records of an out point under an item protocol's type
@@ -241,7 +246,7 @@ pub fn from_parts(
     read: ProtocolRead<'_>,
     indexed: bool,
 ) -> Result<Option<CellDisplay>> {
-    if !has_display(type_script)? {
+    if !has_display(network, type_script)? {
         return Ok(None);
     }
     let type_script = type_script.expect("has_display is false without a type script");
@@ -253,7 +258,7 @@ pub fn from_parts(
     let args = hex::decode(type_script.args.trim_start_matches("0x"))?;
     let type_hash =
         crate::utils::address::compute_script_hash(&code_hash, type_hash_type as u8, &args);
-    if let Some(standard) = UdtParser::is_udt_code_hash_bytes(&code_hash, type_hash_type) {
+    if let Some(standard) = UdtParser::is_udt_code_hash_bytes(network, &code_hash, type_hash_type) {
         let mut result = CellDisplay::new("token", standard.as_str(), &type_hash);
         match read_udt_amount(&standard, data) {
             UdtAmountReading::Amount(amount) => result.amount = Some(amount.to_string()),
@@ -281,7 +286,7 @@ pub fn from_parts(
         }
         return Ok(Some(result));
     }
-    let protocol = PROTOCOL_REGISTRY.protocol(&code_hash, type_hash_type);
+    let protocol = PROTOCOL_REGISTRY.protocol_on(network, &code_hash, type_hash_type);
     if protocol == Some(ProtocolScript::Ckbfs) {
         // A CKBFS-typed cell whose data the file read cannot read is an
         // ordinary cell, by the rule every protocol read follows (re-sync
@@ -954,10 +959,11 @@ mod tests {
     /// one, and named a pending one an identity of its args).
     #[test]
     fn a_did_ckb_typed_cell_has_a_display_exactly_when_its_type_args_are_an_id() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == ProtocolScript::DidCkb)
             .unwrap();
         let script_of = |args_len: usize| ScriptResponse {
@@ -975,7 +981,7 @@ mod tests {
         ] {
             let script = script_of(args_len);
             assert_eq!(
-                has_display(Some(&script)).unwrap(),
+                has_display(network, Some(&script)).unwrap(),
                 is_item,
                 "{args_len} bytes of type args"
             );
@@ -1022,11 +1028,12 @@ mod tests {
     }
     #[test]
     fn pending_spore_has_exact_identity_without_inventing_media_or_collection_name() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         // a pair Spore runs, its hash type with it (resync/protocol-pairs)
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == ProtocolScript::SporeNft)
             .unwrap();
         let script = ScriptResponse {
@@ -1293,6 +1300,7 @@ mod tests {
     }
     #[test]
     fn spore_metadata_payload_variant_mismatch_is_contextual() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         use ckbadger_store::types::ObjectEntry;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
@@ -1316,7 +1324,7 @@ mod tests {
             .unwrap();
         // a pair Spore runs, its hash type with it (resync/protocol-pairs)
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == ProtocolScript::SporeNft)
             .unwrap();
         let script = ScriptResponse {
@@ -1343,8 +1351,9 @@ mod tests {
 
     /// A type script of `protocol`'s first registered pair with `args`.
     fn deployment(protocol: ProtocolScript, args: &[u8]) -> ScriptResponse {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == protocol)
             .unwrap();
         ScriptResponse {
@@ -1402,6 +1411,7 @@ mod tests {
     /// cannot read has none, whether the display reads it or the caller did.
     #[test]
     fn a_readable_cluster_or_class_cell_shows_a_collection_display() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let cluster_id = [0x57; 32];
@@ -1426,7 +1436,7 @@ mod tests {
             ),
         ];
         for (script, data, standard, id) in &cases {
-            assert!(has_display(Some(script)).unwrap(), "{standard}");
+            assert!(has_display(network, Some(script)).unwrap(), "{standard}");
             for indexed in [true, false] {
                 let shown = from_parts(
                     &store,
@@ -1479,6 +1489,7 @@ mod tests {
     /// An m-NFT issuer cell has no display.
     #[test]
     fn an_indexed_collection_cell_requires_its_row_and_an_issuer_has_none() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let script = deployment(ProtocolScript::Cluster, &[0x59; 32]);
@@ -1501,7 +1512,7 @@ mod tests {
         );
         assert_eq!(shown(false).unwrap().unwrap().kind, "collection");
         let issuer = deployment(ProtocolScript::MnftIssuer, &[0x5b; 32]);
-        assert!(!has_display(Some(&issuer)).unwrap());
+        assert!(!has_display(network, Some(&issuer)).unwrap());
     }
 
     /// Re-sync round C, rule 7: a CKBFS-typed cell whose data the file read

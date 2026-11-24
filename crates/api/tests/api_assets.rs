@@ -4662,8 +4662,11 @@ async fn test_assets_dotcell_item_sale_state_resolves_through_sale_lock() {
     let seller32 = hex32(SUPPORT_OWNER_LOCK_HASH);
     let mut sale_args = seller32.to_vec();
     sale_args.extend_from_slice(&10_000_000_000u64.to_le_bytes());
+    // The mainnet Sale Lock: the app serves mainnet (re-sync round E, rule 1:
+    // it was the testnet Sale Lock, which runs nothing on mainnet and which
+    // the union of both networks read as the Sale Lock there).
     let sale_lock = ckbadger_store::types::LockScriptEntry {
-        code_hash: hex::decode(DOTCELL_SALE_LOCK_CODE_HASH_TESTNET.trim_start_matches("0x"))
+        code_hash: hex::decode(DOTCELL_SALE_LOCK_CODE_HASH_MAINNET.trim_start_matches("0x"))
             .unwrap(),
         hash_type: 1,
         args: sale_args,

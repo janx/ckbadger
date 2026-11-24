@@ -300,6 +300,7 @@ fn current_pattern(
 }
 
 pub(crate) fn spore_content(
+    network: ckbadger_indexer::parser::registry::Network,
     state: &AppState,
     id: &[u8],
 ) -> Result<ckbadger_indexer::parser::spore::ParsedSporeCell> {
@@ -310,6 +311,7 @@ pub(crate) fn spore_content(
     let tx = asset_protocol::raw_transaction(state, first)?;
     let index = first.response.output_index as usize;
     let parsed = ckbadger_indexer::parser::SporeParser::parse_spore_cell(
+        network,
         &tx.outputs[index],
         &tx.outputs_data[index],
     )
@@ -344,6 +346,7 @@ async fn object(State(state): State<Arc<AppState>>, Path(raw): Path<String>) -> 
         .map_err(|e| ApiError::internal(e.to_string()))?
 }
 fn object_read(state: Arc<AppState>, raw: String) -> ApiResult<Value> {
+    let network = state.network();
     let id = parse_hash32(&raw, "spore ID")?;
     let entry = state
         .store
@@ -352,7 +355,7 @@ fn object_read(state: Arc<AppState>, raw: String) -> ApiResult<Value> {
         .filter(|entry| entry.standard == ObjectStandard::Spore)
         .ok_or_else(|| ApiError::not_found("Spore not found"))?;
     let result = (|| -> Result<Value> {
-        let parsed = spore_content(&state, &id)?;
+        let parsed = spore_content(network, &state, &id)?;
         if !matches!(
             ckbadger_indexer::sync::dob_decode_worker::parse_dob_version_from_content_type(
                 &parsed.content_type
@@ -469,6 +472,7 @@ fn gallery_read(
     raw: String,
     params: GalleryParams,
 ) -> ApiResult<CursorPaginatedResponse<Value>> {
+    let network = state.network();
     let id = super::spore::parse_cluster_id_param(&raw)?;
     super::spore::read_cluster(&state, &id)?;
     let limit = params.limit.clamp(1, 100);
@@ -565,8 +569,8 @@ fn gallery_read(
                 entry.created_at_block
             ))
         })?;
-        let parsed =
-            spore_content(&state, &item_id).map_err(|e| ApiError::internal(format!("{e:#}")))?;
+        let parsed = spore_content(network, &state, &item_id)
+            .map_err(|e| ApiError::internal(format!("{e:#}")))?;
         let (dna, number) = item_dna_number(&parsed.content_type, &parsed.content);
         let versions =
             asset_history::checked_versions(&state, &item_id, NftLifecycleStandard::Spore)?;

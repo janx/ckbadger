@@ -1,5 +1,5 @@
-use ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
-use ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID_TESTNET;
+use ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET;
+use ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID;
 use ckbadger_indexer::parser::mnft::{
     MNFT_CLASS_CODE_HASH, MNFT_ISSUER_CODE_HASH, MNFT_TOKEN_CODE_HASH,
 };
@@ -137,17 +137,24 @@ pub(crate) fn create_spore_type_script(spore_id: &[u8; 32]) -> Script {
     }
 }
 
+/// The `.bit Cell` type script by the mainnet Type ID: the seams build a
+/// mainnet store (re-sync round E, rule 1: it was the testnet Type ID, which
+/// runs nothing on mainnet and the union of both networks read as a `.bit
+/// Cell` there).
 pub(crate) fn create_bit_cell_type_script() -> Script {
     Script {
-        code_hash: BIT_CELL_CODE_HASH_TESTNET.to_string(),
+        code_hash: BIT_CELL_CODE_HASH_MAINNET.to_string(),
         hash_type: "type".to_string(),
         args: "0x".to_string(),
     }
 }
 
-fn create_testnet_dotbit_account_type_script() -> Script {
+/// The `.bit` AccountCell type script by the mainnet Type ID, for a testnet
+/// capture written to a mainnet store (re-sync round E, rule 1: it was the
+/// testnet Type ID, read as the AccountCell's on mainnet by the union).
+fn create_dotbit_account_type_script() -> Script {
     Script {
-        code_hash: DOTBIT_ACCOUNT_CELL_TYPE_ID_TESTNET.to_string(),
+        code_hash: DOTBIT_ACCOUNT_CELL_TYPE_ID.to_string(),
         hash_type: "type".to_string(),
         args: "0x".to_string(),
     }
@@ -681,7 +688,7 @@ fn failed_testnet_transaction_fixture_with_account_and_bit_cell() -> Vec<BlockRe
             CellOutput {
                 capacity: format!("0x{:x}", 200_00000000u64),
                 lock: fixture_lock_script(&format!("0x{}", "03".repeat(20))),
-                type_: Some(create_testnet_dotbit_account_type_script()),
+                type_: Some(create_dotbit_account_type_script()),
             },
             CellOutput {
                 capacity: format!("0x{:x}", 200_00000000u64),

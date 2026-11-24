@@ -395,6 +395,7 @@ fn parsed_consumed_dao_capacity(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
+    network: crate::parser::registry::Network,
     tx_slice: &[TxData],
     block_date: NaiveDate,
     consumed_dao_map: &DaoConsumedMap,
@@ -419,8 +420,11 @@ pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
             if let Some((type_code_hash, type_hash_type)) =
                 cell.type_code_hash.as_deref().zip(cell.type_hash_type)
             {
-                if crate::parser::dao::DaoParser::is_dao_code_hash(type_code_hash, type_hash_type)
-                    && cell.data_size == 8
+                if crate::parser::dao::DaoParser::is_dao_code_hash(
+                    network,
+                    type_code_hash,
+                    type_hash_type,
+                ) && cell.data_size == 8
                     && cell.data.len() == 8
                     && cell.data.iter().all(|&b| b == 0)
                 {
@@ -1443,6 +1447,7 @@ mod tests {
     /// the code hash alone).
     #[test]
     fn a_deposit_shaped_cell_under_the_dao_code_hash_by_data_is_no_deposit() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let tx_hash = [0xAC; 32];
         let mut by_data = dummy_dao_cell(20_000_000_000, true);
@@ -1459,6 +1464,7 @@ mod tests {
         let mut daily_new_deposits_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &HashMap::new(),
@@ -1497,6 +1503,7 @@ mod tests {
 
     #[test]
     fn test_phase1_subtracts_active_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Phase-1 (withdraw request) subtracts from daily_active_delta,
         // matching the CKB explorer convention.
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
@@ -1548,6 +1555,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1592,6 +1600,7 @@ mod tests {
 
     #[test]
     fn test_same_batch_deposit_then_phase1_nets_active_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 8, 6).unwrap();
         let deposit_tx_hash = [0x61; 32];
         let lock_args = vec![0x71; 32];
@@ -1632,6 +1641,7 @@ mod tests {
 
         for tx in [deposit, phase1] {
             accumulate_dao_snapshot_deltas_for_txs(
+                network,
                 &[tx],
                 block_date,
                 &consumed_dao_map,
@@ -1669,6 +1679,7 @@ mod tests {
 
     #[test]
     fn test_phase2_tracks_withdrawal_without_active_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Phase-2 (withdraw completion) increments daily_withdrawals_delta
         // but does NOT subtract from daily_active_delta (already done at phase-1).
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
@@ -1715,6 +1726,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1757,6 +1769,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_counts_status1_inputs_as_withdrawals() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let input_hash_vec = vec![0x33; 32];
         let input_hash: [u8; 32] = input_hash_vec.clone().try_into().unwrap();
@@ -1799,6 +1812,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1828,6 +1842,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_counts_status1_inputs_in_mixed_tx() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let input_hash_vec = vec![0x34; 32];
         let input_hash: [u8; 32] = input_hash_vec.clone().try_into().unwrap();
@@ -1871,6 +1886,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1895,6 +1911,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_errors_on_invalid_capacity_string() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Phase-2 must fail fast on a bad capacity string — test with status=1.
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let input_hash_vec = vec![0x44; 32];
@@ -1937,6 +1954,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         let err = accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1960,6 +1978,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_tracks_unique_active_depositors() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Verify that depositor counts increment on deposit and decrement on phase-2,
         // and that phase-1 does NOT modify depositor counts.
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
@@ -2041,6 +2060,7 @@ mod tests {
 
         // After deposit: 2 active deposits, 1 unique depositor.
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[deposit_tx],
             block_date,
             &empty_consumed,
@@ -2078,6 +2098,7 @@ mod tests {
             },
         );
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[phase1_first],
             block_date,
             &consumed_dao_map_phase1,
@@ -2111,6 +2132,7 @@ mod tests {
         // After phase-2 (first withdrawal completes): no further depositor
         // change (already decremented at phase-1).
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[phase2_first],
             block_date,
             &consumed_dao_map_phase2,

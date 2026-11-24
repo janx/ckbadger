@@ -308,7 +308,7 @@ pub(crate) fn read_protocol_cell(
         .map(CellProtocolFacts::DotCell),
         // One tag for three type scripts: the pair names which one.
         CellSemanticTag::Mnft => {
-            match PROTOCOL_REGISTRY.protocol(cell.type_code_hash, cell.type_hash_type) {
+            match PROTOCOL_REGISTRY.protocol_on(network, cell.type_code_hash, cell.type_hash_type) {
                 Some(ProtocolScript::MnftIssuer) => {
                     read_mnft_issuer(cell.type_script_hash, data).map(CellProtocolFacts::MnftIssuer)
                 }
@@ -344,6 +344,7 @@ pub fn read_classified_cell(
     own_witness: Option<&[u8]>,
 ) -> ProtocolCellRead {
     let tag = crate::sync::classify_type_script_semantic_tag(
+        network,
         Some(cell.type_code_hash),
         Some(cell.type_hash_type),
         Some(cell.type_args),
@@ -937,6 +938,7 @@ mod tests {
     /// network is under its network's constant.
     #[test]
     fn the_namespace_constants_are_the_captured_cells_args() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::dotcell::{dotcell_namespace, DotCellParser};
         use crate::parser::test_helpers::real_dotcell as fixture;
         use crate::rpc::parse_hex_to_bytes;
@@ -971,7 +973,7 @@ mod tests {
                     continue;
                 };
                 let code_hash = parse_hex_to_bytes(code_hash);
-                if !DotCellParser::is_account_type_script(&code_hash, 1) {
+                if !DotCellParser::is_account_type_script(network, &code_hash, 1) {
                     continue;
                 }
                 let network =

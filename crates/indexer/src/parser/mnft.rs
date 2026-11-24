@@ -53,35 +53,55 @@ pub struct ParsedMnftToken {
 pub struct MnftParser;
 
 impl MnftParser {
-    pub fn is_issuer_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_issuer_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::MnftIssuer,
         )
     }
 
-    pub fn is_class_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_class_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::MnftClass,
         )
     }
 
-    pub fn is_token_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_token_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::MnftToken,
         )
     }
 
-    pub fn parse_issuer_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedMnftIssuer> {
+    pub fn parse_issuer_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedMnftIssuer> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_issuer_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -106,9 +126,12 @@ impl MnftParser {
         })
     }
 
-    pub fn parse_issuer_parsed_cell(cell: &ParsedCell) -> Option<ParsedMnftIssuer> {
+    pub fn parse_issuer_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedMnftIssuer> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
-        if !Self::is_issuer_type_script(type_code_hash, cell.type_hash_type?) {
+        if !Self::is_issuer_type_script(network, type_code_hash, cell.type_hash_type?) {
             return None;
         }
 
@@ -126,11 +149,16 @@ impl MnftParser {
         })
     }
 
-    pub fn parse_class_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedMnftClass> {
+    pub fn parse_class_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedMnftClass> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_class_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -167,9 +195,12 @@ impl MnftParser {
         })
     }
 
-    pub fn parse_class_parsed_cell(cell: &ParsedCell) -> Option<ParsedMnftClass> {
+    pub fn parse_class_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedMnftClass> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
-        if !Self::is_class_type_script(type_code_hash, cell.type_hash_type?) {
+        if !Self::is_class_type_script(network, type_code_hash, cell.type_hash_type?) {
             return None;
         }
 
@@ -194,11 +225,16 @@ impl MnftParser {
         })
     }
 
-    pub fn parse_token_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedMnftToken> {
+    pub fn parse_token_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedMnftToken> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_token_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -233,9 +269,12 @@ impl MnftParser {
         })
     }
 
-    pub fn parse_token_parsed_cell(cell: &ParsedCell) -> Option<ParsedMnftToken> {
+    pub fn parse_token_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedMnftToken> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
-        if !Self::is_token_type_script(type_code_hash, cell.type_hash_type?) {
+        if !Self::is_token_type_script(network, type_code_hash, cell.type_hash_type?) {
             return None;
         }
 
@@ -259,16 +298,20 @@ impl MnftParser {
         })
     }
 
-    pub fn parse_issuers(tx: &TransactionView) -> Vec<ParsedMnftIssuer> {
+    pub fn parse_issuers(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<ParsedMnftIssuer> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_issuer_cell(output, data_hex))
+            .filter_map(|(output, data_hex)| Self::parse_issuer_cell(network, output, data_hex))
             .collect()
     }
 
     pub fn parse_issuers_with_output_indices(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
     ) -> Vec<(usize, ParsedMnftIssuer)> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
@@ -277,12 +320,14 @@ impl MnftParser {
             .zip(tx.outputs_data.iter())
             .enumerate()
             .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_issuer_cell(output, data_hex).map(|issuer| (output_index, issuer))
+                Self::parse_issuer_cell(network, output, data_hex)
+                    .map(|issuer| (output_index, issuer))
             })
             .collect()
     }
 
     pub fn parse_classes_with_output_indices(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
     ) -> Vec<(usize, ParsedMnftClass)> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
@@ -291,19 +336,22 @@ impl MnftParser {
             .zip(tx.outputs_data.iter())
             .enumerate()
             .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_class_cell(output, data_hex).map(|class| (output_index, class))
+                Self::parse_class_cell(network, output, data_hex).map(|class| (output_index, class))
             })
             .collect()
     }
 
-    pub fn parse_tokens_with_output_indices(tx: &TransactionView) -> Vec<(usize, ParsedMnftToken)> {
+    pub fn parse_tokens_with_output_indices(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<(usize, ParsedMnftToken)> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())
             .enumerate()
             .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_token_cell(output, data_hex).map(|token| (output_index, token))
+                Self::parse_token_cell(network, output, data_hex).map(|token| (output_index, token))
             })
             .collect()
     }
@@ -526,39 +574,44 @@ mod tests {
 
     #[test]
     fn test_is_issuer_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let hash = parse_hex_to_bytes(MNFT_ISSUER_CODE_HASH);
-        assert!(MnftParser::is_issuer_type_script(&hash, 1));
+        assert!(MnftParser::is_issuer_type_script(network, &hash, 1));
 
         let other = parse_hex_to_bytes(
             "0x0000000000000000000000000000000000000000000000000000000000000000",
         );
-        assert!(!MnftParser::is_issuer_type_script(&other, 1));
+        assert!(!MnftParser::is_issuer_type_script(network, &other, 1));
     }
 
     #[test]
     fn test_is_class_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let hash = parse_hex_to_bytes(MNFT_CLASS_CODE_HASH);
-        assert!(MnftParser::is_class_type_script(&hash, 1));
+        assert!(MnftParser::is_class_type_script(network, &hash, 1));
     }
 
     #[test]
     fn test_is_token_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let hash = parse_hex_to_bytes(MNFT_TOKEN_CODE_HASH);
-        assert!(MnftParser::is_token_type_script(&hash, 1));
+        assert!(MnftParser::is_token_type_script(network, &hash, 1));
     }
 
     #[test]
     fn detects_testnet_mnft_issuer() {
-        // Testnet mNFT issuer type script — resolved via the network-agnostic
-        // ProtocolRegistry (previously undetected by the mainnet-only byte table).
+        let network = crate::parser::registry::Network::Testnet;
+        // Testnet mNFT issuer type script — resolved via the ProtocolRegistry's
+        // testnet pairs (previously undetected by the mainnet-only byte table).
         let t = parse_hex_to_bytes(
             "0xb59879b6ea6fff985223117fa499ce84f8cfb028c4ffdfdf5d3ec19e905a11ed",
         );
-        assert!(MnftParser::is_issuer_type_script(&t, 1));
+        assert!(MnftParser::is_issuer_type_script(network, &t, 1));
     }
 
     #[test]
     fn test_parse_issuer_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -570,7 +623,7 @@ mod tests {
         let data = create_issuer_data(5, 2, Some(info));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = MnftParser::parse_issuer_cell(&output, &data_hex);
+        let result = MnftParser::parse_issuer_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -582,6 +635,7 @@ mod tests {
 
     #[test]
     fn test_parse_class_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0xab; 20];
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -592,7 +646,7 @@ mod tests {
         let data = create_class_data(100, 50, 0b00000011, "Test Class", "A test NFT collection");
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = MnftParser::parse_class_cell(&output, &data_hex);
+        let result = MnftParser::parse_class_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -609,6 +663,7 @@ mod tests {
 
     #[test]
     fn test_parse_class_cell_with_extended_args_uses_first_24_bytes() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0xcd; 20];
         let mut args = issuer_id.to_vec();
         args.extend_from_slice(&7u32.to_be_bytes());
@@ -627,13 +682,14 @@ mod tests {
         let data = create_class_data(10, 1, 0, "Extended Args Class", "desc");
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let parsed = MnftParser::parse_class_cell(&output, &data_hex).expect("must parse");
+        let parsed = MnftParser::parse_class_cell(network, &output, &data_hex).expect("must parse");
         assert_eq!(parsed.class_id, args[..24].to_vec());
         assert_eq!(parsed.issuer_id, issuer_id.to_vec());
     }
 
     #[test]
     fn test_parse_token_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0xab; 20];
         let mut class_id = issuer_id.to_vec();
         class_id.extend_from_slice(&3u32.to_be_bytes());
@@ -648,7 +704,7 @@ mod tests {
         let data = create_token_data(&characteristic, 0b00000001, 0b00000000);
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = MnftParser::parse_token_cell(&output, &data_hex);
+        let result = MnftParser::parse_token_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -661,6 +717,7 @@ mod tests {
 
     #[test]
     fn test_parse_token_parsed_cell_matches_raw_path() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0xab; 20];
         let mut class_id = issuer_id.to_vec();
         class_id.extend_from_slice(&3u32.to_be_bytes());
@@ -677,8 +734,9 @@ mod tests {
         let parsed_cell =
             crate::parser::cell::CellParser::parse_output(&output, &data_hex).expect("parsed cell");
 
-        let raw = MnftParser::parse_token_cell(&output, &data_hex).expect("raw");
-        let preparsed = MnftParser::parse_token_parsed_cell(&parsed_cell).expect("preparsed");
+        let raw = MnftParser::parse_token_cell(network, &output, &data_hex).expect("raw");
+        let preparsed =
+            MnftParser::parse_token_parsed_cell(network, &parsed_cell).expect("preparsed");
 
         assert_eq!(preparsed.token_id, raw.token_id);
         assert_eq!(preparsed.type_script_hash, raw.type_script_hash);
@@ -692,18 +750,20 @@ mod tests {
 
     #[test]
     fn test_parse_issuer_cell_no_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: None,
         };
 
-        let result = MnftParser::parse_issuer_cell(&output, "0x");
+        let result = MnftParser::parse_issuer_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_class_cell_invalid_args() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -714,7 +774,7 @@ mod tests {
             }),
         };
 
-        let result = MnftParser::parse_class_cell(&output, "0x");
+        let result = MnftParser::parse_class_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
@@ -737,6 +797,7 @@ mod tests {
 
     #[test]
     fn test_parse_issuer_cell_big_endian_info_size() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_id = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -752,7 +813,8 @@ mod tests {
         data.extend_from_slice(info.as_bytes());
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let parsed = MnftParser::parse_issuer_cell(&output, &data_hex).expect("must parse");
+        let parsed =
+            MnftParser::parse_issuer_cell(network, &output, &data_hex).expect("must parse");
         assert_eq!(parsed.class_count, 1);
         assert_eq!(parsed.set_count, 2);
         assert_eq!(parsed.name.as_deref(), Some("BE Issuer"));
@@ -760,6 +822,7 @@ mod tests {
 
     #[test]
     fn test_parse_class_cell_big_endian_vartext_layout() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0x11; 20];
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -778,7 +841,7 @@ mod tests {
         data.extend_from_slice(&0u16.to_be_bytes());
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let parsed = MnftParser::parse_class_cell(&output, &data_hex).expect("must parse");
+        let parsed = MnftParser::parse_class_cell(network, &output, &data_hex).expect("must parse");
         assert_eq!(parsed.total, 20);
         assert_eq!(parsed.issued, 7);
         assert_eq!(parsed.configure, 0xc0);
@@ -788,6 +851,7 @@ mod tests {
 
     #[test]
     fn test_parse_tokens_with_output_indices_preserves_real_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0xab; 20];
         let mut class_id = issuer_id.to_vec();
         class_id.extend_from_slice(&3u32.to_be_bytes());
@@ -820,7 +884,7 @@ mod tests {
             vec![non_mnft_data, token_data_hex, "0x".to_string()],
         );
 
-        let parsed = MnftParser::parse_tokens_with_output_indices(&tx);
+        let parsed = MnftParser::parse_tokens_with_output_indices(network, &tx);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0, 1);
         assert_eq!(parsed[0].1.token_index, 7);
@@ -828,6 +892,7 @@ mod tests {
 
     #[test]
     fn test_parse_classes_with_output_indices_preserves_real_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let issuer_id = [0xcd; 20];
         let non_mnft_output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -848,7 +913,7 @@ mod tests {
             vec!["0x".to_string(), "0x".to_string(), class_data_hex],
         );
 
-        let parsed = MnftParser::parse_classes_with_output_indices(&tx);
+        let parsed = MnftParser::parse_classes_with_output_indices(network, &tx);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0, 2);
         assert_eq!(parsed[0].1.total, 10);
@@ -856,6 +921,7 @@ mod tests {
 
     #[test]
     fn test_parse_issuers_with_output_indices_preserves_real_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let non_mnft_output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -877,7 +943,7 @@ mod tests {
             vec!["0x".to_string(), "0x".to_string(), data_hex],
         );
 
-        let parsed = MnftParser::parse_issuers_with_output_indices(&tx);
+        let parsed = MnftParser::parse_issuers_with_output_indices(network, &tx);
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].0, 2,
@@ -887,6 +953,7 @@ mod tests {
 
     #[test]
     fn test_parse_token_index_big_endian_real_chain_args() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Real mainnet mNFT token args (class "0x8f67efedd50c61c9dd332defd4051f08
         // a02d797700000014"): the official contract decodes the trailing 4-byte
         // token id big-endian (nervina-labs/ckb-nft-scripts
@@ -908,7 +975,8 @@ mod tests {
             let data = create_token_data(&[0u8; 8], 0xc0, 0);
             let data_hex = format!("0x{}", hex::encode(&data));
 
-            let raw = MnftParser::parse_token_cell(&output, &data_hex).expect("must parse");
+            let raw =
+                MnftParser::parse_token_cell(network, &output, &data_hex).expect("must parse");
             assert_eq!(
                 raw.token_index, expected_index,
                 "token args suffix {index_suffix_hex} must decode big-endian"
@@ -916,7 +984,8 @@ mod tests {
 
             let parsed_cell = crate::parser::cell::CellParser::parse_output(&output, &data_hex)
                 .expect("parsed cell");
-            let preparsed = MnftParser::parse_token_parsed_cell(&parsed_cell).expect("must parse");
+            let preparsed =
+                MnftParser::parse_token_parsed_cell(network, &parsed_cell).expect("must parse");
             assert_eq!(
                 preparsed.token_index, expected_index,
                 "parsed-cell path must decode big-endian too"
@@ -927,6 +996,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_issuers_panics_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = create_dummy_tx(
             vec![CellOutput {
                 capacity: "0x174876e800".to_string(),
@@ -935,6 +1005,6 @@ mod tests {
             }],
             vec![],
         );
-        let _ = MnftParser::parse_issuers(&tx);
+        let _ = MnftParser::parse_issuers(network, &tx);
     }
 }

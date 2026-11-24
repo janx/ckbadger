@@ -9,9 +9,10 @@ use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::types::AddressBalance;
 
 fn script(protocol: ProtocolScript, args: &[u8]) -> packed::Script {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     // a pair the protocol runs (resync/protocol-pairs: its hash type with it)
     let ((hash, hash_type), _) = PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|(_, p)| *p == protocol)
         // a reference by type first, as the fixtures' cells are
         .min_by_key(|((hash, hash_type), _)| (*hash_type != 1, *hash, *hash_type))
@@ -2207,7 +2208,7 @@ mod short_data_token_chain {
         args.extend_from_slice(&1u32.to_le_bytes());
         args.extend_from_slice(&molecule_table(&[extension]));
         Script {
-            code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+            code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
             hash_type: "type".to_string(),
             args: format!("0x{}", hex::encode(args)),
         }

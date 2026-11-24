@@ -312,7 +312,10 @@ fn fibers_registered_pairs_are_the_layouts_own() {
         "Fiber's pairs below are layout {EXPECTED_STORE_LAYOUT}'s: a new layout re-reads them"
     );
     let mut actual = std::collections::BTreeSet::new();
-    for ((code_hash, hash_type), protocol) in PROTOCOL_REGISTRY.protocol_pairs() {
+    for ((code_hash, hash_type), protocol) in PROTOCOL_REGISTRY
+        .protocol_pairs_on(Network::Mainnet)
+        .chain(PROTOCOL_REGISTRY.protocol_pairs_on(Network::Testnet))
+    {
         let role = match protocol {
             ProtocolScript::FiberFunding => "funding",
             ProtocolScript::FiberCommitment => "commitment",

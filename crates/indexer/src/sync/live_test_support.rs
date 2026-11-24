@@ -202,7 +202,8 @@ pub fn parse_live_batch(
     blocks: Vec<BlockResponseWithCycles>,
     cell_cache: &DashMap<([u8; 32], i16), CachedCellInfo>,
 ) -> Result<ParsedLiveBatch> {
-    let (parsed_blocks, mut all_tx_data, all_input_outpoints) = parse_blocks_parallel(&blocks)?;
+    let (parsed_blocks, mut all_tx_data, all_input_outpoints) =
+        parse_blocks_parallel(indexer.config.network(), &blocks)?;
     let (Some(first), Some(last)) = (parsed_blocks.first(), parsed_blocks.last()) else {
         bail!("live test batch has no blocks");
     };

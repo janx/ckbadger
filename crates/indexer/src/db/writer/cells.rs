@@ -529,7 +529,7 @@ mod tests {
         let writer = BatchWriter::new(store.clone(), store.clone());
 
         let type_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE);
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET);
         let cell = build_udt_cell(type_code_hash, vec![]);
         let tx_hash = vec![0xAA; 32];
         let all_cells = vec![(tx_hash.as_slice(), 0i16, &cell, at(1))];
@@ -560,7 +560,7 @@ mod tests {
         let writer = BatchWriter::new(store.clone(), store.clone());
 
         let type_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE);
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET);
         let cell = build_udt_cell(type_code_hash, vec![]);
         let tx_hash = vec![0xAB; 32];
         let all_cells = vec![(tx_hash.as_slice(), 1i16, &cell, at(8))];
@@ -843,7 +843,7 @@ mod tests {
         let mut type_id = [0u8; 32];
         type_id[25..].copy_from_slice(b"TYPE_ID");
         let xudt: [u8; 32] =
-            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE)
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET)
                 .try_into()
                 .unwrap();
         let elf = build_data_cell(b"\x7fELF\x02\x01\x01binary".to_vec(), None);

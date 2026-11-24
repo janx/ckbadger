@@ -107,6 +107,18 @@ pub struct CheckContext {
     pub source_profile: std::sync::Mutex<Option<super::report::SourceProfileReport>>,
 }
 
+impl CheckContext {
+    /// The registry's [`Network`](crate::parser::registry::Network) of the
+    /// network being verified: the pairs a check reads a script by.
+    pub fn registry_network(&self) -> anyhow::Result<crate::parser::registry::Network> {
+        match self.network {
+            "mainnet" => Ok(crate::parser::registry::Network::Mainnet),
+            "testnet" => Ok(crate::parser::registry::Network::Testnet),
+            other => anyhow::bail!("verify: no registry network is named {other}"),
+        }
+    }
+}
+
 /// Progress reporter wrapping indicatif. Checks call .inc() to advance progress.
 pub struct ProgressReporter {
     bar: Option<indicatif::ProgressBar>,

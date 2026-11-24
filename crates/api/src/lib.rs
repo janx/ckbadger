@@ -139,6 +139,14 @@ pub struct AppState {
     pub store_readiness: Arc<StoreReadiness>,
 }
 
+/// The registry's network of a configured CKB network name (`ckb_network`):
+/// [`AppState::network`]'s rule, for a reader that holds the name.
+pub(crate) fn registry_network(ckb_network: &str) -> ckbadger_indexer::parser::registry::Network {
+    ckbadger_indexer::parser::registry::Network::from_is_mainnet(
+        ckb_network == ckbadger_common::NETWORK_MAINNET,
+    )
+}
+
 impl AppState {
     /// The CKB network this API serves: its configured network
     /// (`ckb_network`), the fact the indexer's `Config::network` reads. The
@@ -146,9 +154,7 @@ impl AppState {
     /// namespace, re-sync round C; a Fiber cell's role, round B; the join,
     /// J1).
     pub fn network(&self) -> ckbadger_indexer::parser::registry::Network {
-        ckbadger_indexer::parser::registry::Network::from_is_mainnet(
-            self.ckb_network == ckbadger_common::NETWORK_MAINNET,
-        )
+        registry_network(&self.ckb_network)
     }
 
     /// How this network's miners are named (address encoding, pool names).

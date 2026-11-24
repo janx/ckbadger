@@ -6355,6 +6355,7 @@ struct TransactionCellsRecord {
 
 /// The findings of one activity: its stated codes against the recognised codes of its cells.
 fn recognized_types_findings(
+    network: crate::parser::registry::Network,
     activity: &RecognizedTypesActivityRecord,
     tx: &TransactionCellsRecord,
 ) -> anyhow::Result<Vec<Finding>> {
@@ -6387,6 +6388,7 @@ fn recognized_types_findings(
                 let args = parse_hex_bytes(&script.args)
                     .map_err(|e| anyhow::anyhow!("{entity}: {side} {index} type args: {e}"))?;
                 if crate::db::writer::activities::is_recognized_type(
+                    network,
                     &code,
                     i16::from(hash_type),
                     &args,
@@ -6449,6 +6451,7 @@ impl Check for ActivityRecognizedTypesMatchCells {
     }
     fn run(&self, ctx: &CheckContext, progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
         let limit = ctx.sample_count.min(RECOGNIZED_TYPES_ACTIVITY_LIMIT);
+        let network = ctx.registry_network()?;
         if limit == 0 {
             anyhow::bail!(
                 "activity_recognized_types_match_cells was run with --sample-count 0: an empty \
@@ -6465,7 +6468,7 @@ impl Check for ActivityRecognizedTypesMatchCells {
         for activity in &page.data {
             let tx: TransactionCellsRecord =
                 api_get(ctx, &transaction_cells_path(&activity.tx_hash))?;
-            findings.extend(recognized_types_findings(activity, &tx)?);
+            findings.extend(recognized_types_findings(network, activity, &tx)?);
             checked += 1;
             progress.inc(1);
         }

@@ -550,6 +550,7 @@ mod tests {
     /// equal the row produced by the bulk reducer, field for field.
     #[test]
     fn live_and_bulk_channel_open_rows_identical_for_udt_vector() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::db::writer::activities::{
             build_tx_actions_for_block, InputCellView, OutputCellView, ProtocolDetector, TxView,
         };
@@ -753,7 +754,7 @@ mod tests {
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(
             crate::db::writer::fiber_detector::FiberDetector::new(Network::Testnet),
         )];
-        build_tx_actions_for_block(std::slice::from_ref(&tx_view), &detectors).unwrap();
+        build_tx_actions_for_block(network, std::slice::from_ref(&tx_view), &detectors).unwrap();
 
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
@@ -1085,7 +1086,8 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         for view in [open_view, fc_view] {
-            build_tx_actions_for_block(std::slice::from_ref(&view), &detectors).unwrap();
+            build_tx_actions_for_block(Network::Mainnet, std::slice::from_ref(&view), &detectors)
+                .unwrap();
             let mut batch = StoreBatch::new(&store);
             crate::db::writer::fiber::apply_fiber_tx_view(&mut batch, Network::Mainnet, &view)
                 .unwrap();
@@ -1427,7 +1429,7 @@ mod tests {
                     })
                     .collect(),
             };
-            build_tx_actions_for_block(std::slice::from_ref(&view), &detectors)?;
+            build_tx_actions_for_block(network, std::slice::from_ref(&view), &detectors)?;
             let mut batch = StoreBatch::new(&store);
             crate::db::writer::fiber::apply_fiber_tx_view(&mut batch, network, &view)?;
             batch.commit()?;

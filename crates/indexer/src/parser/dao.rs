@@ -58,18 +58,24 @@ impl DaoParser {
     /// compensation for that script only). Every site that identifies the DAO
     /// asks this function, never the code hash alone or a second hash type
     /// check.
-    pub fn is_dao_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_dao_code_hash(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::Dao,
         )
     }
 
-    pub fn is_dao_cell(output: &CellOutput) -> bool {
+    pub fn is_dao_cell(network: crate::parser::registry::Network, output: &CellOutput) -> bool {
         if let Some(ref type_script) = output.type_ {
             let code_hash = parse_hex_to_bytes(&type_script.code_hash);
             return Self::is_dao_code_hash(
+                network,
                 &code_hash,
                 crate::parser::script::ScriptParser::hash_type_to_i16(&type_script.hash_type),
             );
@@ -100,8 +106,12 @@ impl DaoParser {
         Some(u64::from_le_bytes(bytes))
     }
 
-    pub fn parse_dao_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedDaoCell> {
-        if !Self::is_dao_cell(output) {
+    pub fn parse_dao_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedDaoCell> {
+        if !Self::is_dao_cell(network, output) {
             return None;
         }
 
@@ -127,6 +137,7 @@ impl DaoParser {
     }
 
     pub fn parse_deposits_from_cells(
+        network: crate::parser::registry::Network,
         tx_hash: &[u8],
         cells: &[super::cell::ParsedCell],
     ) -> anyhow::Result<Vec<ParsedDaoDeposit>> {
@@ -140,7 +151,7 @@ impl DaoParser {
                 };
                 // The DAO by its consensus pair (its reference by type), the
                 // one function: no second hash type check beside it.
-                if !Self::is_dao_code_hash(type_code_hash, cell.type_hash_type.ok_or_else(|| anyhow::anyhow!("a typed cell without a hash type: tx=0x{} output={idx}", hex::encode(tx_hash)))?) {
+                if !Self::is_dao_code_hash(network, type_code_hash, cell.type_hash_type.ok_or_else(|| anyhow::anyhow!("a typed cell without a hash type: tx=0x{} output={idx}", hex::encode(tx_hash)))?) {
                     return Ok(None);
                 }
                 if cell.data_size != 8 {
@@ -173,6 +184,7 @@ impl DaoParser {
     }
 
     pub fn parse_withdraw_requests(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
         tx_hash: &[u8],
         input_cells: &[(Vec<u8>, i32, CellOutput, String)],
@@ -183,7 +195,7 @@ impl DaoParser {
             .zip(tx.outputs_data.iter())
             .enumerate()
             .map(|(idx, (output, data_hex))| -> anyhow::Result<Option<ParsedDaoWithdrawRequest>> {
-                let dao_cell = match Self::parse_dao_cell(output, data_hex) {
+                let dao_cell = match Self::parse_dao_cell(network, output, data_hex) {
                     Some(c) => c,
                     None => return Ok(None),
                 };
@@ -233,32 +245,34 @@ mod tests {
 
     #[test]
     fn test_is_dao_code_hash() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dao_hash = parse_hex_to_bytes(
             "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
         );
-        assert!(DaoParser::is_dao_code_hash(&dao_hash, 1));
+        assert!(DaoParser::is_dao_code_hash(network, &dao_hash, 1));
 
         let other_hash = vec![0u8; 32];
-        assert!(!DaoParser::is_dao_code_hash(&other_hash, 1));
+        assert!(!DaoParser::is_dao_code_hash(network, &other_hash, 1));
 
         let secp_hash = parse_hex_to_bytes(
             "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
         );
-        assert!(!DaoParser::is_dao_code_hash(&secp_hash, 1));
+        assert!(!DaoParser::is_dao_code_hash(network, &secp_hash, 1));
     }
 
     #[test]
     fn detects_dao_via_registry_not_other_protocols() {
+        let network = crate::parser::registry::Network::Mainnet;
         // DAO shares one code_hash across mainnet and testnet; detection now
         // flows through PROTOCOL_REGISTRY. The canonical DAO hash must classify,
         // and a *different* registered protocol (sUDT) must NOT be seen as DAO.
         let dao = parse_hex_to_bytes(DAO_CODE_HASH);
-        assert!(DaoParser::is_dao_code_hash(&dao, 1));
+        assert!(DaoParser::is_dao_code_hash(network, &dao, 1));
 
         let sudt = parse_hex_to_bytes(
             "0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5",
         );
-        assert!(!DaoParser::is_dao_code_hash(&sudt, 1));
+        assert!(!DaoParser::is_dao_code_hash(network, &sudt, 1));
     }
 
     #[test]
@@ -317,6 +331,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "DAO cell data length invariant violation while parsing DAO cell")]
     fn test_parse_dao_cell_panics_on_invalid_data_length_for_dao_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = crate::rpc::CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: crate::rpc::Script {
@@ -331,7 +346,7 @@ mod tests {
             }),
         };
 
-        let _ = DaoParser::parse_dao_cell(&output, "0x0102");
+        let _ = DaoParser::parse_dao_cell(network, &output, "0x0102");
     }
 
     #[test]
@@ -391,6 +406,7 @@ mod tests {
 
     #[test]
     fn test_parse_deposits_from_cells_deposit() {
+        let network = crate::parser::registry::Network::Mainnet;
         use super::super::cell::ParsedCell;
 
         let dao_hash = parse_hex_to_bytes(DAO_CODE_HASH);
@@ -411,7 +427,7 @@ mod tests {
             data: vec![0; 8],
         }];
 
-        let deposits = DaoParser::parse_deposits_from_cells(&[0; 32], &cells).unwrap();
+        let deposits = DaoParser::parse_deposits_from_cells(network, &[0; 32], &cells).unwrap();
         assert_eq!(deposits.len(), 1);
         assert_eq!(deposits[0].capacity, 300_00000000);
         assert_eq!(deposits[0].occupied_capacity, 142_00000000);
@@ -419,6 +435,7 @@ mod tests {
 
     #[test]
     fn test_parse_deposits_from_cells_withdrawing_not_counted() {
+        let network = crate::parser::registry::Network::Mainnet;
         use super::super::cell::ParsedCell;
 
         let dao_hash = parse_hex_to_bytes(DAO_CODE_HASH);
@@ -438,12 +455,13 @@ mod tests {
             data: block_num.to_le_bytes().to_vec(),
         }];
 
-        let deposits = DaoParser::parse_deposits_from_cells(&[0; 32], &cells).unwrap();
+        let deposits = DaoParser::parse_deposits_from_cells(network, &[0; 32], &cells).unwrap();
         assert_eq!(deposits.len(), 0);
     }
 
     #[test]
     fn test_parse_withdraw_requests_errors_on_missing_input() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dao_code_hash = DAO_CODE_HASH.to_string();
         let lock = crate::rpc::Script {
             code_hash: "0x".to_string() + &"11".repeat(32),
@@ -487,12 +505,14 @@ mod tests {
 
         // Should error: output[0] matches input[0], but output[1] has
         // no corresponding input — this is an invariant violation.
-        let err = DaoParser::parse_withdraw_requests(&tx, &[0xCC; 32], &input_cells).unwrap_err();
+        let err = DaoParser::parse_withdraw_requests(network, &tx, &[0xCC; 32], &input_cells)
+            .unwrap_err();
         assert!(err.to_string().contains("no corresponding input cell"));
     }
 
     #[test]
     fn test_parse_withdraw_requests_positional_match() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dao_code_hash = DAO_CODE_HASH.to_string();
         let lock = crate::rpc::Script {
             code_hash: "0x".to_string() + &"11".repeat(32),
@@ -531,7 +551,8 @@ mod tests {
             "0x00".to_string(),
         )];
 
-        let parsed = DaoParser::parse_withdraw_requests(&tx, &[0xCC; 32], &input_cells).unwrap();
+        let parsed =
+            DaoParser::parse_withdraw_requests(network, &tx, &[0xCC; 32], &input_cells).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].original_tx_hash, vec![0xAB; 32]);
         assert_eq!(parsed[0].original_output_index, 0);
@@ -540,6 +561,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_withdraw_requests_panics_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = crate::rpc::TransactionView {
             hash: "0x".to_string() + &"bb".repeat(32),
             version: "0x0".to_string(),
@@ -558,7 +580,7 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = DaoParser::parse_withdraw_requests(&tx, &[0xCC; 32], &[]);
+        let _ = DaoParser::parse_withdraw_requests(network, &tx, &[0xCC; 32], &[]);
     }
 }
 

@@ -133,7 +133,7 @@ pub(crate) fn live_protocol_outputs(
     let mut witness_bundle: Option<crate::parser::dotbit::DotbitWitnessBundle> = None;
     let no_witness_bundle = crate::parser::dotbit::DotbitWitnessBundle::default();
     for (output_index, cell) in tx_data.cells.iter().enumerate() {
-        let tag = super::pipeline::classify_bulk_cell_semantic_tag(cell);
+        let tag = super::pipeline::classify_bulk_cell_semantic_tag(network, cell);
         if !tag.is_item_protocol() {
             continue;
         }
@@ -327,6 +327,7 @@ pub(crate) struct ConsumedItemDailies {
 /// contradicting itself: an error naming the out point. Cluster, m-NFT
 /// issuer and class cells are in no day.
 pub(crate) fn consumed_item_dailies(
+    network: crate::parser::registry::Network,
     store: &CkbadgerStore,
     all_tx_data: &[TxData],
     protocol_outputs: &[LiveProtocolOutputs],
@@ -390,14 +391,14 @@ pub(crate) fn consumed_item_dailies(
                         hex::encode(&key.0)
                     )
                 })?;
-            let tag = super::pipeline::classify_live_cell_semantic_tag(info);
+            let tag = super::pipeline::classify_live_cell_semantic_tag(network, info);
             let is_token = tag == CellSemanticTag::Mnft
                 && info
                     .type_code_hash
                     .as_ref()
                     .zip(info.type_hash_type)
                     .is_some_and(|(code_hash, hash_type)| {
-                        PROTOCOL_REGISTRY.protocol(code_hash.as_slice(), hash_type)
+                        PROTOCOL_REGISTRY.protocol_on(network, code_hash.as_slice(), hash_type)
                             == Some(ProtocolScript::MnftToken)
                     });
             let in_a_day = matches!(
@@ -555,6 +556,7 @@ fn ensure_pipeline_bulk_path_disabled(
 }
 
 fn resolve_live_dotbit_account_id_for_consume(
+    network: crate::parser::registry::Network,
     key: &(Vec<u8>, i16),
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
@@ -571,7 +573,9 @@ fn resolve_live_dotbit_account_id_for_consume(
             .type_code_hash
             .as_ref()
             .zip(info.type_hash_type)
-            .filter(|(tc, hash_type)| DotbitParser::is_account_cell_type_script(*tc, *hash_type))
+            .filter(|(tc, hash_type)| {
+                DotbitParser::is_account_cell_type_script(network, *tc, *hash_type)
+            })
             .and_then(|_| dotbit_map.get(key).cloned()),
         None => dotbit_map.get(key).cloned(),
     }
@@ -612,6 +616,7 @@ fn resolve_consumed_stats(
 }
 
 fn parsed_cell_summary_projection(
+    network: crate::parser::registry::Network,
     cell: &crate::parser::cell::ParsedCell,
     context: CellSummaryContext<'_>,
 ) -> Result<LiveCellSummaryProjection> {
@@ -621,7 +626,7 @@ fn parsed_cell_summary_projection(
         .type_code_hash
         .as_deref()
         .zip(cell.type_hash_type)
-        .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(hash, hash_type));
+        .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(network, hash, hash_type));
     LiveCellSummaryProjection::from_parts(
         has_type_script,
         has_type_code_hash,
@@ -632,6 +637,7 @@ fn parsed_cell_summary_projection(
 }
 
 fn positioned_cell_summary_projection(
+    network: crate::parser::registry::Network,
     cell: &PositionedCellInfo,
     context: CellSummaryContext<'_>,
 ) -> Result<LiveCellSummaryProjection> {
@@ -644,7 +650,9 @@ fn positioned_cell_summary_projection(
         .type_code_hash
         .as_ref()
         .zip(cell.type_hash_type)
-        .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(hash.as_slice(), hash_type));
+        .is_some_and(|(hash, hash_type)| {
+            DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
+        });
     LiveCellSummaryProjection::from_parts(
         has_type_script,
         has_type_code_hash,
@@ -670,6 +678,7 @@ struct BlockSyncCounts {
 /// The only RocksDB reads are the previous current/history point records. Cell
 /// payloads are never re-read and no live-cell scan is possible on this path.
 fn prepare_live_cell_summary_snapshots(
+    network: crate::parser::registry::Network,
     store: &CkbadgerStore,
     all_parsed_blocks: &[crate::parser::block::ParsedBlock],
     all_tx_data: &[TxData],
@@ -817,7 +826,7 @@ fn prepare_live_cell_summary_snapshots(
                         &input.previous_tx_hash,
                         i64::from(output_index),
                     );
-                    let projection = positioned_cell_summary_projection(cell, context)?;
+                    let projection = positioned_cell_summary_projection(network, cell, context)?;
                     counter = counter.after_spend(projection, context)?;
                     consumed_delta = consumed_delta.checked_add(1).ok_or_else(|| {
                         anyhow!(
@@ -839,7 +848,7 @@ fn prepare_live_cell_summary_snapshots(
                 })?;
                 let context =
                     CellSummaryContext::new("birth", block.number, &tx.hash, output_index_i64);
-                let projection = parsed_cell_summary_projection(cell, context)?;
+                let projection = parsed_cell_summary_projection(network, cell, context)?;
                 counter = counter.after_birth(projection, context)?;
                 created_delta = created_delta.checked_add(1).ok_or_else(|| {
                     anyhow!(
@@ -906,6 +915,7 @@ struct ActivityInputIndexes<'a> {
 /// the writer's one read of each (`output_items`, from
 /// [`live_protocol_outputs`]).
 fn build_live_activity_tx_view<'a>(
+    network: crate::parser::registry::Network,
     tx_data: &'a TxData,
     output_items: &'a [Option<crate::parser::protocol_cell::CellProtocolFacts>],
     block_number: i64,
@@ -923,7 +933,7 @@ fn build_live_activity_tx_view<'a>(
         );
     }
     let dotbit_action = indexes.das_actions.get(&tx_data.hash).map(String::as_str);
-    let inputs = build_activity_input_views(tx_data, block_number, indexes)?;
+    let inputs = build_activity_input_views(network, tx_data, block_number, indexes)?;
     let outputs = tx_data
         .cells
         .iter()
@@ -960,6 +970,7 @@ fn build_live_activity_tx_view<'a>(
 }
 
 fn build_activity_input_views<'a>(
+    network: crate::parser::registry::Network,
     tx_data: &'a TxData,
     block_number: i64,
     indexes: ActivityInputIndexes<'a>,
@@ -1026,7 +1037,7 @@ fn build_activity_input_views<'a>(
                 .type_code_hash
                 .as_ref()
                 .zip(info.type_hash_type)
-                .is_some_and(|(hash, hash_type)| DotbitParser::is_account_cell_type_script(hash.as_slice(), hash_type));
+                .is_some_and(|(hash, hash_type)| DotbitParser::is_account_cell_type_script(network, hash.as_slice(), hash_type));
             let item_id = indexes.item_ids.get(&key).map(Vec::as_slice);
             let data: &[u8] = match (consumed_is_account_cell, item_id) {
                 (true, Some(account_id)) => account_id,
@@ -1222,6 +1233,7 @@ fn should_consume_grouped_mnft_token(
 /// hint could never change the answer, and a label's standard is no
 /// indexer decision's input).
 fn parse_udt_outputs(
+    network: crate::parser::registry::Network,
     tx: &crate::rpc::TransactionView,
 ) -> Result<Vec<(i16, crate::parser::ParsedUdtCell)>> {
     if tx.outputs.len() != tx.outputs_data.len() {
@@ -1236,7 +1248,7 @@ fn parse_udt_outputs(
     for (output_index, (output, data_hex)) in
         tx.outputs.iter().zip(tx.outputs_data.iter()).enumerate()
     {
-        if let Some(cell) = UdtParser::parse_udt_cell(output, data_hex) {
+        if let Some(cell) = UdtParser::parse_udt_cell(network, output, data_hex) {
             let output_index_i16 =
                 checked_usize_to_i16(output_index, "UDT output index while parsing outputs")
                     .map_err(|e| anyhow!("{}: tx_hash={}", e, tx.hash))?;
@@ -1315,6 +1327,7 @@ fn lost_amount_with_its_consumer(
 /// Cache hits are safe during bulk sync: cells are consumed sequentially and same-batch outputs
 /// are guaranteed valid. Cache is populated from both output parsing and DB results.
 fn resolve_input_udt_info_from_live_cells(
+    network: crate::parser::registry::Network,
     writer: &BatchWriter,
     udt_cache: &DashMap<([u8; 32], i16), CachedUdtCellInfo>,
     all_input_outpoints_udt: &[(Vec<u8>, i16)],
@@ -1361,7 +1374,8 @@ fn resolve_input_udt_info_from_live_cells(
             .iter()
             .map(|(h, i)| (h.as_slice(), *i))
             .collect();
-        let db_results = writer.get_udt_cells_info_batch(&outpoint_refs, input_script_hashes)?;
+        let db_results =
+            writer.get_udt_cells_info_batch(network, &outpoint_refs, input_script_hashes)?;
 
         for ((tx_hash, idx), info) in &db_results {
             let key = tx_hash_key32(
@@ -1766,6 +1780,7 @@ fn collect_committed_proposal_ids(txs: &[TxData]) -> Vec<String> {
 
 pub(super) use super::types::ScriptReferenceUsageChanges;
 pub(super) fn parse_blocks_parallel(
+    network: crate::parser::registry::Network,
     blocks: &[BlockResponseWithCycles],
 ) -> Result<(
     Vec<crate::parser::block::ParsedBlock>,
@@ -1815,7 +1830,7 @@ pub(super) fn parse_blocks_parallel(
                         let mut output_semantic_tags: u16 = 0;
                         for cell in &cells {
                             output_semantic_tags |=
-                                super::pipeline::classify_bulk_cell_semantic_tag(cell).to_bit();
+                                super::pipeline::classify_bulk_cell_semantic_tag(network, cell).to_bit();
                         }
                         let cycles = if tx_index == 0 {
                             None
@@ -2011,6 +2026,7 @@ impl Indexer {
         if all_parsed_blocks.is_empty() {
             return Ok(BatchWriteMetrics::default());
         }
+        let network = self.config.network();
 
         // Safe: early return on empty guarantees .first()/.last() are Some.
         let first_block = all_parsed_blocks.first().unwrap().number;
@@ -2087,6 +2103,7 @@ impl Indexer {
         }
 
         let live_cell_summary_snapshots = prepare_live_cell_summary_snapshots(
+            network,
             self.writer.store(),
             all_parsed_blocks,
             &all_tx_data,
@@ -2121,7 +2138,8 @@ impl Indexer {
                     .or_else(|| batch_cell_infos.get(&key))
                 {
                     tx_data.semantic_tags |=
-                        super::pipeline::classify_live_cell_semantic_tag(&info.cell).to_bit();
+                        super::pipeline::classify_live_cell_semantic_tag(network, &info.cell)
+                            .to_bit();
                 }
             }
         }
@@ -2153,6 +2171,7 @@ impl Indexer {
         // A resolution failure is a deterministic property of the chain and
         // the committed lifecycle: retrying the batch cannot change it.
         let live_dao = LiveDaoBatch::resolve(
+            network,
             self.writer.store(),
             &all_tx_data,
             &batch_dao_ars,
@@ -2458,6 +2477,7 @@ impl Indexer {
         // The consumed side of the item dailies is the writer's (re-sync
         // round C, R2): the parser's precompute writes only the created side.
         let consumed = consumed_item_dailies(
+            network,
             self.writer.store(),
             &all_tx_data,
             &protocol_outputs,
@@ -2559,7 +2579,7 @@ impl Indexer {
                     }
                     let tx = &block_response.block.transactions[tx_idx];
                     let mut output_udts: Vec<crate::parser::ParsedUdtCell> = Vec::new();
-                    for (output_index, udt_cell) in parse_udt_outputs(tx)? {
+                    for (output_index, udt_cell) in parse_udt_outputs(network, tx)? {
                         batch_udt_cells
                             .insert((tx_data.hash.to_vec(), output_index), udt_cell.clone());
                         self.udt_cell_cache.insert(
@@ -2612,7 +2632,7 @@ impl Indexer {
                 // writer's refusal gains the transaction that spends the
                 // cell, and on this path is the rebuild-required stop
                 // (`lost_stored_udt_amount`).
-                input_udt_info = resolve_input_udt_info_from_live_cells(
+                input_udt_info = resolve_input_udt_info_from_live_cells(network,
                     &self.writer,
                     &self.udt_cell_cache,
                     &all_input_outpoints_udt,
@@ -2662,7 +2682,8 @@ impl Indexer {
             // moves a UDT: read in every batch, as bulk build reads it in
             // every transaction. (It was read inside the UDT stage only, so a
             // claim in a batch with no UDT movement was dropped.)
-            let max_supply_observations = collect_token_max_supply_observations(&all_tx_data);
+            let max_supply_observations =
+                collect_token_max_supply_observations(network, &all_tx_data);
             // A binding of a token's on-chain metadata is a chain fact of the
             // block that makes it too, and it needs neither a token cell
             // that carries an amount nor a claim: a Unique Cell beside a
@@ -2672,7 +2693,7 @@ impl Indexer {
             // miss a binding). (The stage was entered for the first two
             // only, so a binding in a batch with neither was not looked for
             // and never reached the token's stored row.)
-            let creates_a_unique_cell = creates_a_unique_cell(&all_tx_data);
+            let creates_a_unique_cell = creates_a_unique_cell(network, &all_tx_data);
             if !udt_tx_contexts.is_empty()
                 || !max_supply_observations.is_empty()
                 || creates_a_unique_cell
@@ -2710,7 +2731,7 @@ impl Indexer {
                     .filter_map(Result::transpose)
                     .collect::<Result<_>>()?;
                 let onchain_token_info =
-                    collect_token_onchain_info(&all_tx_data, &persisted_input_types);
+                    collect_token_onchain_info(network, &all_tx_data, &persisted_input_types);
                 let mut all_transfers: Vec<(crate::parser::ParsedUdtTransfer, Vec<u8>, i64)> =
                     Vec::new();
                 // The holders' changes, from the same cells the transfers are
@@ -3174,7 +3195,9 @@ impl Indexer {
                                 .or_else(|| batch_cell_infos.get(&key));
                             let consumed_tag = consumed_info
                                 .map(|info| {
-                                    super::pipeline::classify_live_cell_semantic_tag(&info.cell)
+                                    super::pipeline::classify_live_cell_semantic_tag(
+                                        network, &info.cell,
+                                    )
                                 })
                                 .unwrap_or(crate::sync::CellSemanticTag::Plain);
 
@@ -3341,7 +3364,8 @@ impl Indexer {
                                     }
                                     crate::sync::CellSemanticTag::Mnft => {
                                         let protocol = consumed_info.and_then(|info| {
-                                            crate::parser::registry::PROTOCOL_REGISTRY.protocol(
+                                            crate::parser::registry::PROTOCOL_REGISTRY.protocol_on(
+                                                network,
                                                 info.type_code_hash.as_ref()?.as_slice(),
                                                 info.type_hash_type?,
                                             )
@@ -3471,6 +3495,7 @@ impl Indexer {
 
                             // DotBit consumption (runs in all sync modes)
                             let dotbit_account_id = resolve_live_dotbit_account_id_for_consume(
+                                network,
                                 &key,
                                 &input_cell_info,
                                 &batch_cell_infos,
@@ -3670,7 +3695,9 @@ impl Indexer {
                     // are no id is no item (the classification tags it no
                     // protocol, so the read above never sees it): an
                     // ordinary cell, named once in the log.
-                    for (output_index, type_args_len) in DidCkbParser::outputs_without_an_id(tx) {
+                    for (output_index, type_args_len) in
+                        DidCkbParser::outputs_without_an_id(network, tx)
+                    {
                         DidCkbParser::log_cell_without_an_id(
                             "live sync",
                             &tx_data.hash,
@@ -3935,6 +3962,7 @@ impl Indexer {
                     .zip(&block_output_items)
                     .map(|(td, output_items)| {
                         build_live_activity_tx_view(
+                            network,
                             td,
                             output_items,
                             parsed.number,
@@ -3959,6 +3987,7 @@ impl Indexer {
                 // a consumed UDT cell whose stored amount is lost is the
                 // rebuild-required stop here (`lost_stored_udt_amount`).
                 let built_list = crate::db::writer::activities::build_tx_actions_for_block_with_io(
+                    network,
                     &tx_views,
                     &protocol_detectors,
                 )
@@ -4254,7 +4283,7 @@ impl Indexer {
                         .as_deref()
                         .zip(cell.type_hash_type)
                         .is_some_and(|(hash, hash_type)| {
-                            DaoParser::is_dao_code_hash(hash, hash_type)
+                            DaoParser::is_dao_code_hash(network, hash, hash_type)
                         })
                     {
                         touched_lock_hashes.insert(cell.lock_script_hash.clone());
@@ -4279,7 +4308,7 @@ impl Indexer {
                                 .as_ref()
                                 .zip(info.type_hash_type)
                                 .is_some_and(|(hash, hash_type)| {
-                                    DaoParser::is_dao_code_hash(hash.as_slice(), hash_type)
+                                    DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
                                 })
                         })
                     {
@@ -4577,6 +4606,7 @@ impl Indexer {
 
             // DAO per-day deltas for snapshot accumulation (mirrors T7 bulk path)
             accumulate_dao_snapshot_deltas_for_txs(
+                network,
                 tx_slice,
                 block_date,
                 consumed_dao_for_stats,
@@ -5532,6 +5562,7 @@ mod tests {
 
     #[test]
     fn live_batch_summary_uses_resolved_transitions_without_scanning_store_cells() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let tx0_hash = [0x21; 32];
@@ -5606,6 +5637,7 @@ mod tests {
         )]);
 
         let snapshots = prepare_live_cell_summary_snapshots(
+            network,
             &store,
             &[block],
             &[tx0, tx1],
@@ -5640,6 +5672,7 @@ mod tests {
     #[test]
     fn test_resolve_live_dotbit_account_id_for_consume_skips_outpoint_fallback_when_metadata_is_not_dotbit(
     ) {
+        let network = crate::parser::registry::Network::Mainnet;
         let key = (vec![0x11; 32], 0i16);
         let mut live_info = dummy_live_cell_info();
         live_info.type_code_hash = Some(
@@ -5658,6 +5691,7 @@ mod tests {
         dotbit_map.insert(key.clone(), vec![0x22; 20]);
 
         let resolved = resolve_live_dotbit_account_id_for_consume(
+            network,
             &key,
             &input_cell_info,
             &HashMap::new(),
@@ -5673,12 +5707,14 @@ mod tests {
     #[test]
     fn test_resolve_live_dotbit_account_id_for_consume_uses_outpoint_fallback_when_metadata_is_missing(
     ) {
+        let network = crate::parser::registry::Network::Mainnet;
         let key = (vec![0x33; 32], 1i16);
         let expected_account_id = vec![0x44; 20];
         let mut dotbit_map = HashMap::new();
         dotbit_map.insert(key.clone(), expected_account_id.clone());
 
         let resolved = resolve_live_dotbit_account_id_for_consume(
+            network,
             &key,
             &HashMap::new(),
             &HashMap::new(),
@@ -5707,6 +5743,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_errors_when_input_cell_is_missing() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x44; 32];
         let tx = dummy_tx_data(
             [0x11; 32],
@@ -5732,6 +5769,7 @@ mod tests {
             &empty_batch_info,
         );
         let err = match build_activity_input_views(
+            network,
             &tx,
             99,
             ActivityInputIndexes {
@@ -5757,6 +5795,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_uses_batch_fallback_cell_info() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x55; 32];
         let tx = dummy_tx_data(
             [0x22; 32],
@@ -5793,6 +5832,7 @@ mod tests {
             &batch_cell_infos,
         );
         let inputs = build_activity_input_views(
+            network,
             &tx,
             100,
             ActivityInputIndexes {
@@ -5816,6 +5856,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_marks_dao_withdraw_request_inputs() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x66; 32];
         let tx = dummy_tx_data(
             [0x33; 32],
@@ -5861,6 +5902,7 @@ mod tests {
             &empty_batch_info,
         );
         let inputs = build_activity_input_views(
+            network,
             &tx,
             200,
             ActivityInputIndexes {
@@ -5883,6 +5925,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_carries_legacy_bit_cell_identity_id() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x67; 32];
         let outpoint = (previous_tx_hash.to_vec(), 1_i16);
         let tx = dummy_tx_data(
@@ -5920,6 +5963,7 @@ mod tests {
             &empty_batch_info,
         );
         let inputs = build_activity_input_views(
+            network,
             &tx,
             201,
             ActivityInputIndexes {
@@ -5982,6 +6026,7 @@ mod tests {
         input: &DotbitParityCell,
         output: &DotbitParityCell,
     ) -> Result<Vec<crate::db::writer::activities::BuiltTxActions>> {
+        let network = crate::parser::registry::Network::Mainnet;
         let key = (DOTBIT_PARITY_PREV_TX.to_vec(), 0i16);
         let mut info = dummy_live_cell_info();
         info.capacity = 300_00000000;
@@ -6035,6 +6080,7 @@ mod tests {
             crate::sync::types::derive_input_script_hashes([&tx], &cell_info, &empty_cell_info);
         let output_items = live_protocol_outputs(&tx, 5_867_661, Network::Mainnet)?.items;
         let view = build_live_activity_tx_view(
+            network,
             &tx,
             &output_items,
             5_867_661,
@@ -6052,7 +6098,7 @@ mod tests {
                 das_actions: &NO_DAS_ACTIONS,
             },
         )?;
-        crate::db::writer::activities::build_tx_actions_for_block_with_io(&[view], &[])
+        crate::db::writer::activities::build_tx_actions_for_block_with_io(network, &[view], &[])
     }
 
     /// The bulk activity builder over the same tx, with the input's protocol
@@ -6061,6 +6107,7 @@ mod tests {
         input: &DotbitParityCell,
         output: &DotbitParityCell,
     ) -> Result<Vec<crate::db::writer::activities::BuiltTxActions>> {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::sync::bulk_build::facts::{
             CellFacts, CellProtocolFacts, CellSemanticTag, DotbitProtocolFacts, OutPointKey,
             ResolvedInputFacts, ResolvedTxFacts, TxFacts,
@@ -6148,6 +6195,7 @@ mod tests {
             cells: vec![output_cell].into(),
         };
         crate::sync::bulk_build::build_tx_actions_list_for_bulk(
+            network,
             &[tx],
             &[resolved],
             &interner.snapshot_for_reads(),
@@ -6483,6 +6531,7 @@ mod tests {
     /// marker is a lost index row: the live builder stops with the outpoint.
     #[test]
     fn live_dotbit_input_without_id_or_unindexed_marker_fails_fast() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = dummy_tx_data(
             DOTBIT_PARITY_TX,
             false,
@@ -6511,6 +6560,7 @@ mod tests {
         let script_hashes =
             crate::sync::types::derive_input_script_hashes([&tx], &cell_info, &empty_cell_info);
         let err = match build_activity_input_views(
+            network,
             &tx,
             77,
             ActivityInputIndexes {
@@ -6590,6 +6640,7 @@ mod tests {
 
     #[test]
     fn test_parse_udt_outputs_preserves_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let lock = crate::rpc::Script {
             code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
                 .to_string(),
@@ -6626,7 +6677,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let parsed = parse_udt_outputs(&tx).unwrap();
+        let parsed = parse_udt_outputs(network, &tx).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0, 1);
         assert_eq!(parsed[0].1.amount, 1);
@@ -6638,6 +6689,7 @@ mod tests {
     /// gone with the fallback.)
     #[test]
     fn test_parse_udt_outputs_reads_no_store_for_a_non_udt_pair() {
+        let network = crate::parser::registry::Network::Mainnet;
         let lock = crate::rpc::Script {
             code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
                 .to_string(),
@@ -6664,11 +6716,12 @@ mod tests {
             witnesses: vec![],
         };
 
-        assert!(parse_udt_outputs(&tx).unwrap().is_empty());
+        assert!(parse_udt_outputs(network, &tx).unwrap().is_empty());
     }
 
     #[test]
     fn test_parse_udt_outputs_errors_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = crate::rpc::TransactionView {
             hash: format!("0x{}", "bb".repeat(32)),
             version: "0x0".to_string(),
@@ -6689,7 +6742,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let err = parse_udt_outputs(&tx).unwrap_err();
+        let err = parse_udt_outputs(network, &tx).unwrap_err();
         assert!(err
             .to_string()
             .contains("transaction outputs mismatch while parsing UDT outputs"));
@@ -6697,6 +6750,7 @@ mod tests {
 
     #[test]
     fn test_resolve_input_udt_info_returns_cache_hit_without_db_lookup() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store);
@@ -6720,6 +6774,7 @@ mod tests {
         // Cache entries are trusted — no DB round-trip needed.
         // During bulk sync, cached outputs from the same batch are guaranteed valid.
         let resolved = resolve_input_udt_info_from_live_cells(
+            network,
             &writer,
             &cache,
             &[(tx_hash.clone(), output_index)],
@@ -6737,6 +6792,7 @@ mod tests {
 
     #[test]
     fn test_resolve_input_udt_info_reads_live_cells_and_refreshes_cache() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -6795,6 +6851,7 @@ mod tests {
             (live_cell.lock_script_hash(), live_cell.type_script_hash()),
         )]);
         let resolved = resolve_input_udt_info_from_live_cells(
+            network,
             &writer,
             &cache,
             &[(tx_hash.clone(), output_index)],
@@ -7709,11 +7766,13 @@ mod tests {
             input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
             batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
         ) -> Result<TokenDailyChanges<UndatedEntityKey>> {
+            let network = crate::parser::registry::Network::Mainnet;
             let mut changes = TokenDailyChanges::<UndatedEntityKey>::new();
             for tx_data in all_tx_data {
                 let mut members: Vec<crate::sync::pipeline::TokenDailyMember> = Vec::new();
                 for cell in &tx_data.cells {
                     if let Some(type_hash) = crate::sync::pipeline::token_daily_member(
+                        network,
                         cell.type_script_hash.as_deref(),
                         cell.type_code_hash.as_deref(),
                         cell.type_hash_type,
@@ -7751,6 +7810,7 @@ mod tests {
                             })?;
                         let type_script_hash = info.type_script_hash();
                         if let Some(type_hash) = crate::sync::pipeline::token_daily_member(
+                            network,
                             type_script_hash.as_ref().map(|hash| hash.as_slice()),
                             info.type_code_hash.as_ref().map(|hash| hash.as_slice()),
                             info.type_hash_type,
@@ -7924,8 +7984,9 @@ mod tests {
             blocks: Vec<BlockResponseWithCycles>,
             token_daily: FixtureTokenDaily,
         ) -> Result<crate::sync::types::BatchWriteMetrics> {
+            let network = crate::parser::registry::Network::Mainnet;
             let (all_parsed_blocks, mut all_tx_data, all_input_outpoints) =
-                parse_blocks_parallel(&blocks)?;
+                parse_blocks_parallel(network, &blocks)?;
 
             let mut batch_cell_infos: HashMap<(Vec<u8>, i16), PositionedCellInfo> = HashMap::new();
             for tx_data in &all_tx_data {
@@ -7935,8 +7996,12 @@ mod tests {
                     // Mirror the parser's Pass 1 (`pipeline.rs`): UDT outputs
                     // carry their parsed amount into `batch_cell_infos`, which
                     // is what the write path persists as live cell state.
-                    let udt_amount =
-                        parse_parsed_cell_udt_amount(cell, &tx_data.hash, output_index_i16)?;
+                    let udt_amount = parse_parsed_cell_udt_amount(
+                        network,
+                        cell,
+                        &tx_data.hash,
+                        output_index_i16,
+                    )?;
                     batch_cell_infos.insert(
                         (tx_data.hash.to_vec(), output_index_i16),
                         PositionedCellInfo::new(
@@ -7956,6 +8021,7 @@ mod tests {
                 .get_full_cells_info_batch_chunk(&outpoint_refs)?;
 
             compute_parser_input_capacities_and_fees(
+                network,
                 &mut all_tx_data,
                 &input_cell_info,
                 &batch_cell_infos,
@@ -11613,13 +11679,13 @@ mod tests {
             FUNDING_CAPACITY,
         };
         use super::*;
-        use crate::parser::udt::XUDT_CODE_HASH_TYPE;
+        use crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
         use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
         use ckbadger_store::TokenDailyDelta;
 
         fn xudt_type() -> Script {
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", "5c".repeat(32)),
             }
@@ -14155,6 +14221,7 @@ mod tests {
         #[tokio::test]
         async fn a_cell_has_its_amount_and_its_script_a_token_row_exactly_for_a_udt_pair_on_both_paths(
         ) {
+            let network = crate::parser::registry::Network::Mainnet;
             use crate::parser::registry::{udt_category_pairs_for_test, HASH_TYPES};
             const CELL: u64 = 200_00000000;
             const FEE: u64 = 1_00000000;
@@ -14162,7 +14229,7 @@ mod tests {
                 crate::db::writer::activities::test_detector_override::without_extra_detectors();
 
             let mut pairs: Vec<([u8; 32], i16)> = Vec::new();
-            for (_, code_hash, _) in udt_category_pairs_for_test() {
+            for (_, code_hash, _) in udt_category_pairs_for_test(network) {
                 for hash_type in HASH_TYPES {
                     pairs.push((code_hash, hash_type));
                 }
@@ -14241,7 +14308,7 @@ mod tests {
             for (place, ((code_hash, hash_type), script)) in pairs.iter().zip(&scripts).enumerate()
             {
                 let pair = format!("0x{} by hash type {hash_type}", hex::encode(code_hash));
-                let by_rule = UdtParser::is_udt_code_hash_bytes(code_hash, *hash_type);
+                let by_rule = UdtParser::is_udt_code_hash_bytes(network, code_hash, *hash_type);
                 let cell = &payloads
                     [ckbadger_store::keys::encode_outpoint(&[0xf1; 32], place as i16).as_slice()];
                 assert_eq!(
@@ -14273,7 +14340,7 @@ mod tests {
             );
             assert_eq!(
                 udt_pairs,
-                udt_category_pairs_for_test().len(),
+                udt_category_pairs_for_test(network,).len(),
                 "the UDT pairs are the registry's `udt` category, each once"
             );
             // Every cell is consumed in 102: no holder is left on either path.
@@ -14295,12 +14362,17 @@ mod tests {
         /// the verdict is the detector's reading of its supply in.
         #[tokio::test]
         async fn a_bulk_built_stablepp_transaction_reads_the_consumed_rusd_amount() {
+            let network = crate::parser::registry::Network::Mainnet;
             let (asset_code, asset_hash_type) = (
                 crate::rpc::parse_hex_to_bytes(crate::parser::stablepp::ASSET_CODE_HASH_MAINNET),
                 1i16,
             );
             assert_eq!(
-                crate::parser::UdtParser::is_udt_code_hash_bytes(&asset_code, asset_hash_type),
+                crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    network,
+                    &asset_code,
+                    asset_hash_type
+                ),
                 Some(crate::parser::UdtStandard::XudtCompatible),
                 "RUSD's asset is a deployment of the compatible list"
             );
@@ -16716,7 +16788,10 @@ mod tests {
             let id_b = typed_script(type_id_hash, 0xb1);
             let generic = typed_script(format!("0x{}", hex::encode([0x42; 32])), 0xc1);
             let generic_reference = ScriptParser::compute_script_hash(&generic);
-            let xudt = typed_script(crate::parser::udt::XUDT_CODE_HASH_TYPE.to_string(), 0xd1);
+            let xudt = typed_script(
+                crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
+                0xd1,
+            );
             let xudt_reference = ScriptParser::compute_script_hash(&xudt);
             let generic_user_lock = Script {
                 code_hash: format!("0x{}", hex::encode(&generic_reference)),
@@ -17023,7 +17098,7 @@ mod tests {
     mod live_token_binding {
         use super::live_dao_fee::{block, cellbase_tx, indexer_for_live_write_test, lock_script};
         use super::*;
-        use crate::parser::udt::XUDT_CODE_HASH_TYPE;
+        use crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
         use crate::parser::ScriptParser;
         use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
         use crate::sync::materialize_bulk_artifacts_for_test;
@@ -17051,7 +17126,7 @@ mod tests {
         /// rule exists for.
         fn xudt_type_script(owner_byte: u8) -> Script {
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", format!("{owner_byte:02x}").repeat(32)),
             }
@@ -17346,7 +17421,7 @@ mod tests {
             args.extend_from_slice(&1u32.to_le_bytes());
             args.extend_from_slice(&molecule_table(&[extension]));
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", hex::encode(args)),
             }
@@ -19057,7 +19132,7 @@ mod tests {
                 &script_vec_naming_unique_cell(),
             ));
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", hex::encode(args)),
             }
@@ -19461,7 +19536,7 @@ mod tests {
         /// Supply token `seed` owned by `supply_omnilock_by(seed, lock_by)`.
         fn supply_token_type_by(seed: u8, lock_by: &str) -> Script {
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!(
                     "0x{}",

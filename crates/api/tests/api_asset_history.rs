@@ -35,8 +35,9 @@ fn seed_tx_at_time(
 /// hash the registry does not know (resync/protocol-pairs: Spore and Cluster
 /// deployments are data1 deployments).
 fn registered_type(code: &[u8]) -> u8 {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|((hash, _), _)| *hash == code)
         .map(|((_, hash_type), _)| hash_type)
         .min()

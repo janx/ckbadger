@@ -1633,12 +1633,13 @@ struct CoreOwners {
 
 impl CoreOwners {
     /// The owners of one network's bulk build: the Fiber owner decides each
-    /// cell's role by that network's registered pairs.
+    /// cell's role, and the token owner which lock is Omnilock and which type
+    /// the Unique Cell, by that network's registered pairs.
     fn new(network: Network) -> Self {
         Self {
             address: Default::default(),
             script: Default::default(),
-            token: Default::default(),
+            token: owners::token::TokenOwner::new(network),
             dao: Default::default(),
             fiber: owners::fiber::FiberOwner::new(network),
             object: Default::default(),
@@ -4093,7 +4094,11 @@ pub(crate) fn materialize_bulk_stage_then_complete_sync_status_for_test(
         bulk_sync_threshold,
         "bulk-build-stage-completion",
         |domain_store, _append_store, state| {
-            apply_pipeline_sync_status_for_test(domain_store, &blocks[state.processed_blocks..])?;
+            apply_pipeline_sync_status_for_test(
+                Network::Mainnet,
+                domain_store,
+                &blocks[state.processed_blocks..],
+            )?;
 
             let bulk_sync_allowed = std::sync::atomic::AtomicBool::new(true);
             let was_bulk_sync_active = std::sync::atomic::AtomicBool::new(false);
@@ -4305,6 +4310,7 @@ fn run_bulk_stage_on_stores(
 }
 
 fn apply_pipeline_sync_status_for_test(
+    network: Network,
     store: &CkbadgerStore,
     blocks: &[BlockResponseWithCycles],
 ) -> Result<()> {
@@ -4312,7 +4318,7 @@ fn apply_pipeline_sync_status_for_test(
         return Ok(());
     }
 
-    let (parsed_blocks, all_tx_data, _) = super::batch::parse_blocks_parallel(blocks)?;
+    let (parsed_blocks, all_tx_data, _) = super::batch::parse_blocks_parallel(network, blocks)?;
     let last_block = parsed_blocks.last().ok_or_else(|| {
         anyhow!("pipeline completion test helper received non-empty blocks without parsed blocks")
     })?;
@@ -4820,6 +4826,7 @@ fn build_history_batches(
             let block_txs = &arena.txs[block.tx_range.clone()];
             let block_resolved = &resolved[block.tx_range.clone()];
             build_history_rows_for_block(
+                network,
                 block,
                 block_txs,
                 block_resolved,
@@ -4942,6 +4949,7 @@ pub(in crate::sync) fn bulk_input_dotbit_account_id(
 }
 
 pub(in crate::sync) fn build_tx_actions_list_for_bulk(
+    network: crate::parser::registry::Network,
     block_txs: &[facts::TxFacts],
     block_resolved: &[facts::ResolvedTxFacts<'_>],
     interner: &interner::FrozenIdentityView,
@@ -5087,7 +5095,7 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
         )
         .collect::<Vec<_>>();
 
-    crate::db::writer::activities::build_tx_actions_for_block_with_io(&tx_views, detectors)
+    crate::db::writer::activities::build_tx_actions_for_block_with_io(network, &tx_views, detectors)
 }
 
 /// Serialize into a pre-allocated Vec, avoiding realloc overhead of `bincode::serialize`
@@ -5137,6 +5145,7 @@ fn fold_collection_activity_row(
 
 #[allow(clippy::too_many_arguments)]
 fn build_history_rows_for_block(
+    network: crate::parser::registry::Network,
     block: &facts::BlockFacts,
     block_txs: &[facts::TxFacts],
     block_resolved: &[facts::ResolvedTxFacts<'_>],
@@ -5201,7 +5210,7 @@ fn build_history_rows_for_block(
     // still pushed later in this function, alongside the in-memory list returned
     // for stats.
     let built_list =
-        build_tx_actions_list_for_bulk(block_txs, block_resolved, interner, detectors)?;
+        build_tx_actions_list_for_bulk(network, block_txs, block_resolved, interner, detectors)?;
     if built_list.len() != block_txs.len() {
         bail!(
             "bulk build TxActions count mismatch with block_txs: block={} tx_actions={} block_txs={}",
@@ -7139,7 +7148,7 @@ fn build_unique_temp_test_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
+    use crate::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET;
     use crate::parser::fiber::FUNDING_LOCK_CODE_HASH_MAINNET;
     use crate::parser::spore::{CLUSTER_CODE_HASH_MAINNET_V2, SPORE_CODE_HASH_MAINNET_V2};
     use crate::parser::udt::SUDT_CODE_HASH;
@@ -7459,9 +7468,12 @@ mod tests {
         }
     }
 
+    // The mainnet `.bit Cell` Type ID: these chains are mainnet's (re-sync
+    // round E, rule 1: it was the testnet Type ID, which runs nothing on
+    // mainnet and the union read as a `.bit Cell`).
     fn create_bit_cell_type_script() -> Script {
         Script {
-            code_hash: BIT_CELL_CODE_HASH_TESTNET.to_string(),
+            code_hash: BIT_CELL_CODE_HASH_MAINNET.to_string(),
             hash_type: "type".to_string(),
             args: "0x".to_string(),
         }
@@ -11911,6 +11923,7 @@ mod tests {
     /// production per-block path (`build_history_rows_for_block`).
     #[test]
     fn collection_activity_day_is_folded_once_per_collection_per_transaction() {
+        let network = crate::parser::registry::Network::Mainnet;
         use ckbadger_store::CollectionActivityDailyCounts;
         let cluster_id = [0x61; 32];
         let spore = |id: u8| [id; 32];
@@ -12046,6 +12059,7 @@ mod tests {
         for (block, expected) in arena.blocks.iter().zip(expected) {
             COLLECTION_DAY_FOLDS.with(|folds| folds.borrow_mut().clear());
             let rows = build_history_rows_for_block(
+                network,
                 block,
                 &arena.txs[block.tx_range.clone()],
                 &resolved[block.tx_range.clone()],

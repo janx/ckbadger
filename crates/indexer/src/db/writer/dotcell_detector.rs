@@ -136,7 +136,10 @@ fn hex0x(bytes: &[u8]) -> String {
 /// any args in any transaction: that is the input domain, not a broken
 /// invariant (PROTO-011). Such a cell is simply not an instance; a name whose
 /// owner prefix points at it classifies as an ordinary transfer.
-fn sale_instances(tx: &TxView<'_>) -> Result<HashMap<[u8; 20], ([u8; 32], u64)>> {
+fn sale_instances(
+    network: crate::parser::registry::Network,
+    tx: &TxView<'_>,
+) -> Result<HashMap<[u8; 20], ([u8; 32], u64)>> {
     let mut instances = HashMap::new();
     let cells = tx
         .inputs
@@ -158,7 +161,7 @@ fn sale_instances(tx: &TxView<'_>) -> Result<HashMap<[u8; 20], ([u8; 32], u64)>>
             )
         }));
     for (code_hash, hash_type, args, script_hash) in cells {
-        if !DotCellParser::is_sale_lock(code_hash, hash_type) {
+        if !DotCellParser::is_sale_lock(network, code_hash, hash_type) {
             continue;
         }
         let (seller, price) = match DotCellParser::parse_sale_lock_args(args) {
@@ -316,7 +319,10 @@ fn unattributed_ring_links(transitions: &[DotCellTransition]) -> Vec<[u8; 20]> {
 }
 
 /// Diff the `.cell` names on both sides of a transaction.
-pub(crate) fn classify_dotcell_transitions(tx: &TxView<'_>) -> Result<Vec<DotCellTransition>> {
+pub(crate) fn classify_dotcell_transitions(
+    network: crate::parser::registry::Network,
+    tx: &TxView<'_>,
+) -> Result<Vec<DotCellTransition>> {
     let mut prev: BTreeMap<[u8; 20], &DotCellNameData> = BTreeMap::new();
     for input in &tx.inputs {
         if let Some(name) = input.dotcell {
@@ -352,7 +358,7 @@ pub(crate) fn classify_dotcell_transitions(tx: &TxView<'_>) -> Result<Vec<DotCel
         return Ok(Vec::new());
     }
 
-    let sales = sale_instances(tx)?;
+    let sales = sale_instances(network, tx)?;
     let relinks = RingRelinks::of(&prev, &next, tx.tx_hash);
     let ids: BTreeSet<[u8; 20]> = prev.keys().chain(next.keys()).copied().collect();
     let mut out = Vec::with_capacity(ids.len());
@@ -831,6 +837,8 @@ pub(crate) fn build_dotcell_tx_activity_entry(
 }
 
 pub(crate) struct DotCellDetector {
+    /// The network whose `.cell` deployments the detector reads.
+    network: crate::parser::registry::Network,
     account_code_hashes: HashSet<[u8; 32]>,
     /// The builder asks a detector once per participating owner (`detect`)
     /// and once more for its named parties, all for the same transaction.
@@ -847,11 +855,12 @@ struct ClassifiedTx {
 }
 
 impl DotCellDetector {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(network: crate::parser::registry::Network) -> Self {
         let mut account_code_hashes = HashSet::new();
         // A batch pre-filter: the code hashes of the Cells Account's
-        // registered pairs (the detector then reads each cell's pair).
-        for ((code_hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs() {
+        // registered pairs on the network (the detector then reads each
+        // cell's pair).
+        for ((code_hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs_on(network) {
             if protocol != ProtocolScript::DotCellAccount {
                 continue;
             }
@@ -864,6 +873,7 @@ impl DotCellDetector {
             account_code_hashes.insert(hash);
         }
         Self {
+            network,
             account_code_hashes,
             last: Mutex::new(None),
             classifications: AtomicUsize::new(0),
@@ -882,7 +892,7 @@ impl DotCellDetector {
                 return Ok(cached.transitions.clone());
             }
         }
-        let transitions = classify_dotcell_transitions(tx)?;
+        let transitions = classify_dotcell_transitions(self.network, tx)?;
         self.classifications.fetch_add(1, Ordering::Relaxed);
         *last = Some(ClassifiedTx {
             tx_hash: tx.tx_hash.to_vec(),
@@ -923,7 +933,7 @@ impl ProtocolDetector for DotCellDetector {
                     .type_code_hash
                     .zip(output.type_hash_type)
                     .is_some_and(|(code_hash, hash_type)| {
-                        DotCellParser::is_account_type_script(code_hash, hash_type)
+                        DotCellParser::is_account_type_script(self.network, code_hash, hash_type)
                     })
             })
     }
@@ -981,14 +991,16 @@ mod tests {
         /// decodes to under the Cells Account type script. The detector reads
         /// only the name of the facts, so the fixture carries no records.
         item: std::cell::OnceCell<Option<CellProtocolFacts>>,
+        /// The network the fixture was captured from.
+        network: crate::parser::registry::Network,
     }
 
     impl OwnedCell {
-        fn from_fixture(cell: &CellFixture) -> Self {
+        fn from_fixture(network: crate::parser::registry::Network, cell: &CellFixture) -> Self {
             let lock = cell.lock_script();
             let type_script = cell.type_script();
             let data = parse_hex_to_bytes(cell.data);
-            let dotcell = DotCellParser::parse_name_cell(&cell.output(), cell.data)
+            let dotcell = DotCellParser::parse_name_cell(network, &cell.output(), cell.data)
                 .expect("fixture name cell must decode");
             Self {
                 capacity: i64::from_str_radix(cell.capacity.trim_start_matches("0x"), 16)
@@ -1002,14 +1014,16 @@ mod tests {
                 data,
                 dotcell,
                 item: std::cell::OnceCell::new(),
+                network,
             }
         }
 
         fn item(&self) -> Option<&CellProtocolFacts> {
+            let network = self.network;
             self.item
                 .get_or_init(|| {
                     let is_name_cell = self.type_code_hash.as_deref().is_some_and(|code_hash| {
-                        DotCellParser::is_account_type_script(code_hash, 1)
+                        DotCellParser::is_account_type_script(network, code_hash, 1)
                     });
                     let namespace_args: [u8; 20] = self.type_args.as_deref()?.try_into().ok()?;
                     let name = DotCellParser::parse_name_data(&self.data).ok()?;
@@ -1082,8 +1096,16 @@ mod tests {
             Self {
                 tx_hash: parse_hex_to_bytes(f.tx_hash),
                 block_hash: parse_hex_to_bytes(f.block_hash),
-                inputs: f.inputs.iter().map(OwnedCell::from_fixture).collect(),
-                outputs: f.outputs.iter().map(OwnedCell::from_fixture).collect(),
+                inputs: f
+                    .inputs
+                    .iter()
+                    .map(|cell| OwnedCell::from_fixture(f.registry_network(), cell))
+                    .collect(),
+                outputs: f
+                    .outputs
+                    .iter()
+                    .map(|cell| OwnedCell::from_fixture(f.registry_network(), cell))
+                    .collect(),
             }
         }
 
@@ -1125,8 +1147,9 @@ mod tests {
     }
 
     fn transitions(f: &TxFixture) -> Vec<DotCellTransition> {
+        let network = f.registry_network();
         let owned = OwnedTx::from_fixture(f);
-        classify_dotcell_transitions(&owned.view()).expect("classification")
+        classify_dotcell_transitions(network, &owned.view()).expect("classification")
     }
 
     fn actions_for(f: &TxFixture) -> Vec<ckbadger_store::types::ProtocolAction> {
@@ -1142,10 +1165,12 @@ mod tests {
     /// with named roles merged into the lock participant when that party also
     /// holds a cell here.
     fn built_participants(f: &TxFixture) -> Vec<ckbadger_store::types::ParticipantDelta> {
+        let network = f.registry_network();
         let owned = OwnedTx::from_fixture(f);
         let built = build_tx_actions_for_block_with_io(
+            network,
             &[owned.view()],
-            &[Box::new(DotCellDetector::new()) as Box<dyn ProtocolDetector>],
+            &[Box::new(DotCellDetector::new(network)) as Box<dyn ProtocolDetector>],
         )
         .expect("build");
         built
@@ -1299,6 +1324,7 @@ mod tests {
     /// standalone participant of their own.
     #[test]
     fn m4_transfer_recipient_absent_from_tx_is_still_named() {
+        let network = crate::parser::registry::Network::Mainnet;
         let recipient = hex20("0x1e3a88ca5cc39f1bd38c091b53e33b7c29ebd019");
         let owned = OwnedTx::from_fixture(&fixture::M4_TRANSFER_APT);
         let tx = owned.view();
@@ -1314,8 +1340,9 @@ mod tests {
         );
 
         let built = build_tx_actions_for_block_with_io(
+            network,
             &[tx],
-            &[Box::new(DotCellDetector::new()) as Box<dyn ProtocolDetector>],
+            &[Box::new(DotCellDetector::new(network)) as Box<dyn ProtocolDetector>],
         )
         .expect("build");
         let apt_id = hex20("0x37561deee27ed512016aa4fd60418487fec9f944");
@@ -1337,6 +1364,7 @@ mod tests {
     /// lock stays a called lock.
     #[test]
     fn the_sale_lock_lists_only_by_its_registered_pair() {
+        let network = crate::parser::registry::Network::Mainnet;
         let sale_lock = parse_hex_to_bytes(
             "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879",
         );
@@ -1349,9 +1377,10 @@ mod tests {
             "the fixture lists under the registered Sale Lock"
         );
         let detectors: Vec<Box<dyn crate::db::writer::activities::ProtocolDetector>> =
-            vec![Box::new(DotCellDetector::new())];
+            vec![Box::new(DotCellDetector::new(network))];
         let registered =
-            build_tx_actions_for_block_with_io(std::slice::from_ref(&tx), &detectors).unwrap();
+            build_tx_actions_for_block_with_io(network, std::slice::from_ref(&tx), &detectors)
+                .unwrap();
         assert!(registered[0]
             .actions
             .protocol_actions
@@ -1360,13 +1389,13 @@ mod tests {
 
         let by_data = crate::db::writer::activities::with_lock_by(&tx, &sale_lock, 0);
         assert!(
-            sale_instances(&by_data).unwrap().is_empty(),
+            sale_instances(network, &by_data).unwrap().is_empty(),
             "no sale instance"
         );
         // a fresh detector: it caches a transaction's transitions by its hash
         let detectors: Vec<Box<dyn crate::db::writer::activities::ProtocolDetector>> =
-            vec![Box::new(DotCellDetector::new())];
-        let built = build_tx_actions_for_block_with_io(&[by_data], &detectors).unwrap();
+            vec![Box::new(DotCellDetector::new(network))];
+        let built = build_tx_actions_for_block_with_io(network, &[by_data], &detectors).unwrap();
         let actions = &built[0].actions;
         assert!(
             !actions
@@ -1623,8 +1652,12 @@ mod tests {
     /// must still read the same thing: `RingRoot`, which emits nothing.
     #[test]
     fn a_consumed_ring_root_is_ring_root_whatever_the_input_view_holds() {
+        let network = crate::parser::registry::Network::Mainnet;
         let root_cell = |as_input: bool| {
-            let mut cell = OwnedCell::from_fixture(&fixture::M1_RING_ROOT.outputs[0]);
+            let mut cell = OwnedCell::from_fixture(
+                fixture::M1_RING_ROOT.registry_network(),
+                &fixture::M1_RING_ROOT.outputs[0],
+            );
             if !as_input {
                 cell.dotcell = None;
             }
@@ -1634,7 +1667,7 @@ mod tests {
         // (bulk) and without it (live).
         for input_view_has_root in [true, false] {
             let owned = synthetic_tx(vec![root_cell(input_view_has_root)], vec![root_cell(false)]);
-            let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+            let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
             assert_eq!(ts.len(), 1);
             assert_eq!(
                 ts[0].kind,
@@ -1646,7 +1679,7 @@ mod tests {
         }
         // Consumed and not re-created: still infrastructure, not a recycle.
         let owned = synthetic_tx(vec![root_cell(true)], vec![]);
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         assert_eq!(ts[0].kind, DotCellTransitionKind::RingRoot);
         assert!(protocol_actions_for(&ts).is_empty());
         assert!(named_participants_for(&ts).is_empty());
@@ -1687,6 +1720,7 @@ mod tests {
             data: data.clone(),
             dotcell: as_input.then_some(name),
             item: std::cell::OnceCell::new(),
+            network: crate::parser::registry::Network::Mainnet,
         }
     }
 
@@ -1701,6 +1735,7 @@ mod tests {
 
     #[test]
     fn recycle_is_input_only() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let owned = synthetic_tx(
             vec![synthetic_cell(
@@ -1709,7 +1744,7 @@ mod tests {
             )],
             vec![],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         assert_eq!(ts.len(), 1);
         assert_eq!(
             ts[0].kind,
@@ -1733,6 +1768,7 @@ mod tests {
     /// infrastructure: the registration names no relinked neighbour.
     #[test]
     fn registration_after_the_ring_root_names_no_relinked_neighbour() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let fresh = DotCellParser::derive_id("fresh");
         let old_successor = [0x99u8; 20];
@@ -1759,7 +1795,7 @@ mod tests {
                 ),
             ],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         let actions = protocol_actions_for(&ts);
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].action, "register");
@@ -1779,6 +1815,7 @@ mod tests {
     /// neighbour; the second's predecessor is the first, which is new.
     #[test]
     fn adjacent_registrations_name_only_the_rewritten_neighbour() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let a = DotCellParser::derive_id("aaa");
         let b = DotCellParser::derive_id("bbb");
@@ -1803,7 +1840,7 @@ mod tests {
                 ),
             ],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         let relinked = |id: [u8; 20]| match &ts.iter().find(|t| t.id == id).unwrap().kind {
             DotCellTransitionKind::Register { relinked, .. } => *relinked,
             other => panic!("not a registration: {other:?}"),
@@ -1816,6 +1853,7 @@ mod tests {
     /// names that neighbour the same way a registration does.
     #[test]
     fn recycle_names_the_neighbour_it_relinked() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let gone = DotCellParser::derive_id("gone");
         let after = [0x77u8; 20];
@@ -1835,7 +1873,7 @@ mod tests {
             ],
             vec![p(after, false)],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         let actions = protocol_actions_for(&ts);
         assert_eq!(
             actions.len(),
@@ -1855,6 +1893,7 @@ mod tests {
     /// each neighbour is recorded as its own `ring_relink` (no feed entry).
     #[test]
     fn two_neighbours_relinked_to_one_successor_are_attributed_to_neither() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let target = DotCellParser::derive_id("target");
         let cell = |label: &str, next: [u8; 20], as_input: bool| {
@@ -1871,7 +1910,8 @@ mod tests {
                 cell("target", [0x03; 20], false),
             ],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).expect("never stops the sync");
+        let ts =
+            classify_dotcell_transitions(network, &owned.view()).expect("never stops the sync");
         let register = ts.iter().find(|t| t.id == target).unwrap();
         assert!(
             matches!(
@@ -1921,6 +1961,7 @@ mod tests {
     /// `ring_relink` naming it, with no participants and no feed entry.
     #[test]
     fn a_relink_without_registration_or_recycle_is_unattributed() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let p = |next: [u8; 20], as_input: bool| {
             synthetic_cell(
@@ -1929,7 +1970,7 @@ mod tests {
             )
         };
         let owned = synthetic_tx(vec![p([0x01; 20], true)], vec![p([0x02; 20], false)]);
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         assert_eq!(ts[0].kind, DotCellTransitionKind::UnattributedRingLink);
         let actions = protocol_actions_for(&ts);
         assert_eq!(actions.len(), 1);
@@ -1992,6 +2033,7 @@ mod tests {
 
     #[test]
     fn expiry_decrease_is_an_error() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let owned = synthetic_tx(
             vec![synthetic_cell(
@@ -2003,12 +2045,13 @@ mod tests {
                 false,
             )],
         );
-        let err = classify_dotcell_transitions(&owned.view()).unwrap_err();
+        let err = classify_dotcell_transitions(network, &owned.view()).unwrap_err();
         assert!(err.to_string().contains("expiry decreased"), "{err}");
     }
 
     #[test]
     fn a_name_consumed_twice_in_one_tx_is_an_error() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let data = name_data("dup", owner, owner, 1_700_000_000, [0u8; 20], [0u8; 32]);
         let owned = synthetic_tx(
@@ -2018,12 +2061,13 @@ mod tests {
             ],
             vec![],
         );
-        let err = classify_dotcell_transitions(&owned.view()).unwrap_err();
+        let err = classify_dotcell_transitions(network, &owned.view()).unwrap_err();
         assert!(err.to_string().contains("consumed twice"), "{err}");
     }
 
     #[test]
     fn multi_change_tx_emits_one_action_with_changes_list() {
+        let network = crate::parser::registry::Network::Mainnet;
         let old_owner = [0x44u8; 20];
         let new_owner = [0x55u8; 20];
         let owned = synthetic_tx(
@@ -2050,7 +2094,7 @@ mod tests {
                 false,
             )],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         assert_eq!(ts.len(), 1);
         assert_eq!(
             ts[0].kind,
@@ -2120,6 +2164,7 @@ mod tests {
             data: Vec::new(),
             dotcell: None,
             item: std::cell::OnceCell::new(),
+            network: crate::parser::registry::Network::Mainnet,
         }
     }
 
@@ -2128,22 +2173,24 @@ mod tests {
     /// transaction means.
     #[test]
     fn junk_sale_lock_output_is_not_an_instance_and_does_not_error() {
+        let network = crate::parser::registry::Network::Mainnet;
         let clean = OwnedTx::from_fixture(&fixture::M2_REGISTER_SUPPORT);
-        let expected = classify_dotcell_transitions(&clean.view()).expect("clean registration");
+        let expected =
+            classify_dotcell_transitions(network, &clean.view()).expect("clean registration");
 
         let mut junk = OwnedTx::from_fixture(&fixture::M2_REGISTER_SUPPORT);
         junk.outputs.push(sale_lock_coded_cell(Vec::new()));
         junk.outputs.push(sale_lock_coded_cell(vec![0x5a; 39]));
         let view = junk.view();
 
-        let transitions =
-            classify_dotcell_transitions(&view).expect("junk Sale Lock cells are not an error");
+        let transitions = classify_dotcell_transitions(network, &view)
+            .expect("junk Sale Lock cells are not an error");
         assert_eq!(
             transitions, expected,
             "junk Sale Lock cells must not change the classification"
         );
 
-        let detector = DotCellDetector::new();
+        let detector = DotCellDetector::new(network);
         let accum = OwnerAccum::default();
         let actions = detector
             .detect(&view, &[], &accum, &[], &[], &[])
@@ -2172,6 +2219,7 @@ mod tests {
     /// for sale, because no sale instance exists.
     #[test]
     fn a_listing_whose_sale_lock_args_are_malformed_classifies_as_transfer() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let offer = sale_lock_coded_cell(vec![0x5a; 39]);
         let junk_sale20: [u8; 20] = offer.lock_script_hash[..20].try_into().unwrap();
@@ -2195,7 +2243,7 @@ mod tests {
                 offer,
             ],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).expect("not an error");
+        let ts = classify_dotcell_transitions(network, &owned.view()).expect("not an error");
         assert_eq!(ts.len(), 1);
         assert_eq!(
             ts[0].kind,
@@ -2222,6 +2270,7 @@ mod tests {
     /// somebody bought the name and listed it again. The buy is not lost.
     #[test]
     fn buy_and_relist_in_one_tx_yields_buy_then_list() {
+        let network = crate::parser::registry::Network::Mainnet;
         let seller_a = [0xa1u8; 32];
         let seller_b = [0xb1u8; 32];
         let offer_a = sale_lock_coded_cell(sale_args(seller_a, 10_000));
@@ -2258,7 +2307,7 @@ mod tests {
                 offer_b,
             ],
         );
-        let ts = classify_dotcell_transitions(&owned.view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
         assert_eq!(
             ts.iter().map(|t| t.kind.clone()).collect::<Vec<_>>(),
             vec![
@@ -2313,8 +2362,9 @@ mod tests {
 
         // Through the builder the buyer is one participant holding no cell.
         let built = build_tx_actions_for_block_with_io(
+            network,
             &[owned.view()],
-            &[Box::new(DotCellDetector::new()) as Box<dyn ProtocolDetector>],
+            &[Box::new(DotCellDetector::new(network)) as Box<dyn ProtocolDetector>],
         )
         .expect("build");
         let buyer: Vec<_> = built[0]
@@ -2332,6 +2382,7 @@ mod tests {
     /// re-pricing: cancel, then list.
     #[test]
     fn cancel_and_relist_in_one_tx_yields_cancel_then_list() {
+        let network = crate::parser::registry::Network::Mainnet;
         let seller = [0xa1u8; 32];
         let offer_a = sale_lock_coded_cell(sale_args(seller, 10_000));
         let offer_b = sale_lock_coded_cell(sale_args(seller, 20_000));
@@ -2367,7 +2418,7 @@ mod tests {
                 offer_b,
             ],
         );
-        let kinds: Vec<_> = classify_dotcell_transitions(&owned.view())
+        let kinds: Vec<_> = classify_dotcell_transitions(network, &owned.view())
             .unwrap()
             .into_iter()
             .map(|t| t.kind)
@@ -2396,6 +2447,7 @@ mod tests {
     /// Mint semantics), not a transfer from the lapsed owner.
     #[test]
     fn expired_name_takeover_is_a_takeover_not_a_transfer() {
+        let network = crate::parser::registry::Network::Mainnet;
         let lapsed = [0x44u8; 20];
         let taker = [0x55u8; 20];
         // The synthetic tx's block time is 1_700_000_000 s.
@@ -2412,7 +2464,7 @@ mod tests {
                 )],
             )
         };
-        let ts = classify_dotcell_transitions(&tx_with_expiry(expired_at).view()).unwrap();
+        let ts = classify_dotcell_transitions(network, &tx_with_expiry(expired_at).view()).unwrap();
         assert_eq!(ts.len(), 1);
         assert_eq!(
             ts[0].kind,
@@ -2442,7 +2494,8 @@ mod tests {
 
         // Exactly at the end of the grace period it is still the owner's.
         let at_grace_end = 1_700_000_000 - DOTCELL_GRACE_SECONDS;
-        let ts = classify_dotcell_transitions(&tx_with_expiry(at_grace_end).view()).unwrap();
+        let ts =
+            classify_dotcell_transitions(network, &tx_with_expiry(at_grace_end).view()).unwrap();
         assert_eq!(
             ts[0].kind,
             DotCellTransitionKind::Transfer {
@@ -2454,9 +2507,11 @@ mod tests {
 
     #[test]
     fn classification_runs_once_per_tx() {
+        let network = crate::parser::registry::Network::Mainnet;
         let owned = OwnedTx::from_fixture(&fixture::M3_TRANSFER_ABUSE);
-        let detector = DotCellDetector::new();
+        let detector = DotCellDetector::new(network);
         let built = build_tx_actions_for_block_with_io(
+            network,
             &[owned.view()],
             &[Box::new(detector) as Box<dyn ProtocolDetector>],
         )
@@ -2466,7 +2521,7 @@ mod tests {
             "the builder asks the detector once per participating owner"
         );
 
-        let detector = DotCellDetector::new();
+        let detector = DotCellDetector::new(network);
         let view = owned.view();
         let accum = OwnerAccum::default();
         for _ in 0..3 {
@@ -2566,7 +2621,9 @@ mod tests {
     #[test]
     fn detector_batch_prefilter_skips_batches_without_account_type() {
         use std::collections::HashSet;
-        let detector = DotCellDetector::new();
+        // The testnet type on a testnet detector (re-sync round E, rule 1: a
+        // mainnet detector reads the mainnet pairs only, below).
+        let detector = DotCellDetector::new(crate::parser::registry::Network::Testnet);
         let empty: HashSet<[u8; 32]> = HashSet::new();
         assert!(!detector.might_apply_batch(&empty, &empty));
 
@@ -2577,6 +2634,10 @@ mod tests {
                 .unwrap(),
         );
         assert!(detector.might_apply_batch(&empty, &types));
+        assert!(
+            !DotCellDetector::new(crate::parser::registry::Network::Mainnet)
+                .might_apply_batch(&empty, &types)
+        );
 
         // The locks are not enough on their own: the name cell's TYPE script is
         // what makes a transaction a `.cell` transaction.

@@ -152,6 +152,7 @@ impl LiveDaoBatch {
     /// `input_cell` resolves any input outpoint to its cell, committed or
     /// created earlier in the batch.
     pub(crate) fn resolve<'c, F>(
+        network: crate::parser::registry::Network,
         store: &CkbadgerStore,
         txs: &[TxData],
         block_ars: &HashMap<i64, i64>,
@@ -164,7 +165,7 @@ impl LiveDaoBatch {
         let mut batch = Self::default();
         for tx in txs.iter().filter(|tx| !tx.is_cellbase) {
             batch
-                .apply_tx(store, tx, block_ars, chain_times, &input_cell)
+                .apply_tx(network, store, tx, block_ars, chain_times, &input_cell)
                 .with_context(|| {
                     format!(
                         "resolving DAO lifecycle: block={}, tx=0x{}",
@@ -328,6 +329,7 @@ impl LiveDaoBatch {
 
     fn apply_tx<'c, F>(
         &mut self,
+        network: crate::parser::registry::Network,
         store: &CkbadgerStore,
         tx: &TxData,
         block_ars: &HashMap<i64, i64>,
@@ -340,7 +342,7 @@ impl LiveDaoBatch {
         let block_ar = *block_ars
             .get(&tx.block_number)
             .ok_or_else(|| anyhow!("missing DAO AR for live batch block {}", tx.block_number))?;
-        let outputs = dao_tx_outputs(tx)?;
+        let outputs = dao_tx_outputs(network, tx)?;
 
         for (input_index, input) in tx.inputs.iter().enumerate() {
             let output_index = i16::try_from(input.previous_output_index).map_err(|_| {
@@ -363,7 +365,7 @@ impl LiveDaoBatch {
                 .as_ref()
                 .zip(cell.type_hash_type)
                 .is_some_and(|(hash, hash_type)| {
-                    DaoParser::is_dao_code_hash(hash.as_slice(), hash_type)
+                    DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
                 })
             {
                 continue;
@@ -410,7 +412,7 @@ impl LiveDaoBatch {
 
         // Outputs after inputs, as the chain applies them: a transaction can
         // never spend a cell it creates.
-        for deposit in DaoParser::parse_deposits_from_cells(&tx.hash, &tx.cells)? {
+        for deposit in DaoParser::parse_deposits_from_cells(network, &tx.hash, &tx.cells)? {
             let output_index = i16::try_from(deposit.output_index).map_err(|_| {
                 anyhow!(
                     "DAO deposit output_index exceeds i16 range: output_index={}",
@@ -641,7 +643,7 @@ impl LiveDaoBatch {
     }
 }
 
-fn dao_tx_outputs(tx: &TxData) -> Result<DaoTxOutputs> {
+fn dao_tx_outputs(network: crate::parser::registry::Network, tx: &TxData) -> Result<DaoTxOutputs> {
     let mut requests = Vec::with_capacity(tx.cells.len());
     let mut withdraw_to_candidates = Vec::new();
     for (idx, cell) in tx.cells.iter().enumerate() {
@@ -651,7 +653,7 @@ fn dao_tx_outputs(tx: &TxData) -> Result<DaoTxOutputs> {
             .type_code_hash
             .as_deref()
             .zip(cell.type_hash_type)
-            .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(hash, hash_type));
+            .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(network, hash, hash_type));
         if !is_dao || cell.data_size != 8 {
             withdraw_to_candidates.push((output_index, cell.lock_script_hash.clone()));
             requests.push(None);
@@ -1125,6 +1127,7 @@ mod tests {
         /// Resolve `txs` with every input visible: committed cells plus the
         /// outputs of `txs` themselves (the live `batch_cell_infos`).
         fn resolve(&self, txs: &[TxData], block_ars: &HashMap<i64, i64>) -> Result<LiveDaoBatch> {
+            let network = crate::parser::registry::Network::Mainnet;
             let mut batch_cells = HashMap::new();
             for tx in txs {
                 // Outputs past the i16 range are never spendable inputs here;
@@ -1143,7 +1146,7 @@ mod tests {
                 .iter()
                 .map(|tx| (tx.block_number, tx.timestamp.timestamp_millis()))
                 .collect();
-            LiveDaoBatch::resolve(&self.store, txs, block_ars, &chain_times, |key| {
+            LiveDaoBatch::resolve(network, &self.store, txs, block_ars, &chain_times, |key| {
                 self.committed.get(key).or_else(|| batch_cells.get(key))
             })
         }

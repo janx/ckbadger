@@ -1214,6 +1214,7 @@ async fn get_dotcell_item_detail(
     State(state): State<Arc<AppState>>,
     Path(id_or_name): Path<String>,
 ) -> ApiResult<DotCellItemResponse> {
+    let network = state.network();
     let identity_id = decode_dotcell_item_ref(&id_or_name)?;
     let store = state.store.clone();
     let entry = tokio::task::spawn_blocking(move || {
@@ -1301,6 +1302,7 @@ async fn get_dotcell_item_detail(
     let sale = match owner_lock {
         Some(ResolvedLock { lock_hash, entry })
             if ckbadger_indexer::parser::DotCellParser::is_sale_lock(
+                network,
                 &entry.code_hash,
                 entry.hash_type,
             ) =>

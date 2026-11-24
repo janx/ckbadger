@@ -28,13 +28,17 @@ enum FiberLockType {
     Other,
 }
 
-/// The Fiber lock a lock script's pair runs on either network: the batch /
-/// transaction prefilter (a superset: each cell's role is the role
-/// function's, on the detector's network).
-fn classify_lock(code_hash: &[u8], hash_type: i16) -> FiberLockType {
-    if is_funding_lock(code_hash, hash_type) {
+/// The Fiber lock a lock script's pair runs on `network`: the batch /
+/// transaction prefilter (each cell's role is the role function's, on the
+/// same network).
+fn classify_lock(
+    network: crate::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> FiberLockType {
+    if is_funding_lock(network, code_hash, hash_type) {
         FiberLockType::FundingLock
-    } else if is_commitment_lock(code_hash, hash_type) {
+    } else if is_commitment_lock(network, code_hash, hash_type) {
         FiberLockType::CommitmentLock
     } else {
         FiberLockType::Other
@@ -215,15 +219,17 @@ impl ProtocolDetector for FiberDetector {
         lock_code_hashes.iter().any(|h| {
             crate::parser::registry::HASH_TYPES
                 .iter()
-                .any(|&ht| classify_lock(h, ht) != FiberLockType::Other)
+                .any(|&ht| classify_lock(self.network, h, ht) != FiberLockType::Other)
         })
     }
 
     fn might_apply(&self, tx: &TxView<'_>) -> bool {
         tx.inputs.iter().any(|input| {
-            classify_lock(input.lock_code_hash, input.lock_hash_type) != FiberLockType::Other
+            classify_lock(self.network, input.lock_code_hash, input.lock_hash_type)
+                != FiberLockType::Other
         }) || tx.outputs.iter().any(|output| {
-            classify_lock(output.lock_code_hash, output.lock_hash_type) != FiberLockType::Other
+            classify_lock(self.network, output.lock_code_hash, output.lock_hash_type)
+                != FiberLockType::Other
         })
     }
 
@@ -291,6 +297,7 @@ mod tests {
 
     impl OwnedInput {
         fn view(&self) -> crate::db::writer::activities::InputCellView<'_> {
+            let network = crate::parser::registry::Network::Mainnet;
             crate::db::writer::activities::InputCellView {
                 previous_tx_hash: &self.previous_tx_hash,
                 previous_output_index: self.previous_output_index,
@@ -313,7 +320,7 @@ mod tests {
                     .type_code_hash
                     .as_deref()
                     .and_then(|code_hash| {
-                        crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, 1)
+                        crate::parser::UdtParser::is_udt_code_hash_bytes(network, code_hash, 1)
                     })
                     .and_then(|_| crate::parser::UdtParser::parse_amount(&self.data)),
                 item_id: None,
@@ -407,6 +414,7 @@ mod tests {
 
     #[test]
     fn test_channel_open() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Funding-lock output, no funding-lock input -> channel_open
         let funding_code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -460,7 +468,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -508,6 +516,7 @@ mod tests {
 
     #[test]
     fn test_channel_close() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Funding-lock input consumed, no commitment-lock output -> channel_close
         let funding_code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -551,7 +560,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -582,6 +591,7 @@ mod tests {
 
     #[test]
     fn test_force_close() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Funding-lock input consumed + commitment-lock output -> force_close
         let funding_code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
         let commitment_code_hash = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
@@ -643,7 +653,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -777,6 +787,7 @@ mod tests {
 
     #[test]
     fn test_settlement() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Commitment-lock input consumed -> settlement
         let commitment_code_hash = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -824,7 +835,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -858,6 +869,7 @@ mod tests {
     /// the new funding cell's spend closes the new channel.
     #[test]
     fn test_splice_closes_the_old_channel_and_opens_the_new_one() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::db::writer::fiber::apply_fiber_tx_view;
         use ckbadger_store::batch::StoreBatch;
         use ckbadger_store::types::FiberChannelState;
@@ -954,7 +966,7 @@ mod tests {
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list =
-            build_tx_actions_for_block(std::slice::from_ref(&tx), &detectors).unwrap();
+            build_tx_actions_for_block(network, std::slice::from_ref(&tx), &detectors).unwrap();
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
 
@@ -1034,6 +1046,7 @@ mod tests {
 
     #[test]
     fn test_no_fiber_action_for_standard_locks_only() {
+        let network = crate::parser::registry::Network::Mainnet;
         // No fiber locks in tx -> no fiber protocol actions
         let standard_lock = vec![0x11; 32];
         let alice: u8 = 0xAA;
@@ -1071,7 +1084,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         assert!(
@@ -1082,6 +1095,7 @@ mod tests {
 
     #[test]
     fn test_channel_open_outpoint_encoding() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Verify the outpoint is tx_hash + LE u32 output_index
         let funding_code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -1134,7 +1148,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         let actions = &actions_list[0];
         let open_action = actions
@@ -1212,6 +1226,7 @@ mod tests {
 
     #[test]
     fn test_commitment_revocation() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Commitment-lock input consumed + commitment-lock output -> commitment_revocation
         let commitment_code_hash = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -1285,7 +1300,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -1395,9 +1410,10 @@ mod tests {
     }
 
     fn fiber_detect_mainnet(tx: TxView<'_>) -> ckbadger_store::types::TxActions {
+        let network = crate::parser::registry::Network::Mainnet;
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Mainnet))];
-        let mut list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let mut list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
         assert_eq!(list.len(), 1);
         list.remove(0)
     }
@@ -1426,6 +1442,7 @@ mod tests {
     /// pick up the USDI change output (index 1) that also carries the type.
     #[test]
     fn test_channel_open_udt_funded_real_vector_carries_udt_metadata() {
+        let network = crate::parser::registry::Network::Mainnet;
         const OPEN_TX_HASH: &str =
             "0x4d49307f8d0572947e53bfbf35b06ce9c56a4affa43eef1a3ded311b67e28e4c";
         const USDI_CODE_HASH: &str =
@@ -1533,7 +1550,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Testnet))];
-        let mut list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let mut list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
         let actions = list.remove(0);
         let open = find_fiber_action(&actions, "channel_open");
         let meta = open.metadata_value().unwrap();
@@ -1690,6 +1707,7 @@ mod tests {
     /// channel funding cell. No channel event; its lock is an ordinary owner.
     #[test]
     fn test_channel_open_udt_funding_output_with_short_data_is_an_ordinary_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let inputs = vec![real_input(
             "0x7f76488c606aadf8f9cae974336c9c81a97829618b7fccb14d4097bf4ca4a3c5",
             2,
@@ -1725,7 +1743,7 @@ mod tests {
 
         let detectors: Vec<Box<dyn ProtocolDetector>> =
             vec![Box::new(FiberDetector::new(Network::Testnet))];
-        let actions = build_tx_actions_for_block(&[tx], &detectors)
+        let actions = build_tx_actions_for_block(network, &[tx], &detectors)
             .expect("a typed funding-lock cell with short data must not fail the build");
         assert_eq!(actions.len(), 1);
         assert!(

@@ -173,17 +173,30 @@ impl<'a> CommitmentLockArgs<'a> {
     }
 }
 
-/// Whether the lock pair runs a Fiber funding lock on EITHER network (the
-/// registry's union): a prefilter of the activity detector's batch scan.
-/// Whether a cell is a funding cell is [`fiber_cell_role`]'s alone.
-pub fn is_funding_lock(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::FiberFunding)
+/// Whether the lock pair runs a Fiber funding lock on `network`: a
+/// prefilter of the activity detector's batch scan. Whether a cell is a
+/// funding cell is [`fiber_cell_role`]'s alone.
+pub fn is_funding_lock(
+    network: crate::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::FiberFunding)
 }
 
-/// Whether the lock pair runs a Fiber commitment lock on EITHER network (the
-/// registry's union): a prefilter, as [`is_funding_lock`].
-pub fn is_commitment_lock(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::FiberCommitment)
+/// Whether the lock pair runs a Fiber commitment lock on `network`: a
+/// prefilter, as [`is_funding_lock`].
+pub fn is_commitment_lock(
+    network: crate::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(
+        network,
+        code_hash,
+        hash_type,
+        ProtocolScript::FiberCommitment,
+    )
 }
 
 /// Whether the lock pair runs a Fiber lock (funding or commitment) on
@@ -407,52 +420,60 @@ mod tests {
 
     #[test]
     fn test_is_funding_lock_mainnet() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
-        assert!(is_funding_lock(&code_hash, 1));
+        assert!(is_funding_lock(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_funding_lock_testnet() {
+        let network = crate::parser::registry::Network::Testnet;
         let code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_TESTNET);
-        assert!(is_funding_lock(&code_hash, 1));
+        assert!(is_funding_lock(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_funding_lock_rejects_commitment_hash() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
-        assert!(!is_funding_lock(&code_hash, 1));
+        assert!(!is_funding_lock(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_funding_lock_rejects_zero() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = vec![0u8; 32];
-        assert!(!is_funding_lock(&code_hash, 1));
+        assert!(!is_funding_lock(network, &code_hash, 1));
     }
 
     // --- is_commitment_lock tests ---
 
     #[test]
     fn test_is_commitment_lock_mainnet() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
-        assert!(is_commitment_lock(&code_hash, 1));
+        assert!(is_commitment_lock(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_commitment_lock_testnet() {
+        let network = crate::parser::registry::Network::Testnet;
         let code_hash = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_TESTNET);
-        assert!(is_commitment_lock(&code_hash, 1));
+        assert!(is_commitment_lock(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_commitment_lock_rejects_funding_hash() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
-        assert!(!is_commitment_lock(&code_hash, 1));
+        assert!(!is_commitment_lock(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_commitment_lock_rejects_zero() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = vec![0u8; 32];
-        assert!(!is_commitment_lock(&code_hash, 1));
+        assert!(!is_commitment_lock(network, &code_hash, 1));
     }
 
     // --- all_fiber_lock_code_hashes tests ---
@@ -1159,14 +1180,15 @@ mod tests {
 
     #[test]
     fn test_funding_and_commitment_hashes_are_distinct() {
+        let network = crate::parser::registry::Network::Mainnet;
         let funding_mainnet = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
         let commitment_mainnet = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
         assert_ne!(funding_mainnet, commitment_mainnet);
 
         // Funding hash should not match commitment check
-        assert!(!is_commitment_lock(&funding_mainnet, 1));
+        assert!(!is_commitment_lock(network, &funding_mainnet, 1));
         // Commitment hash should not match funding check
-        assert!(!is_funding_lock(&commitment_mainnet, 1));
+        assert!(!is_funding_lock(network, &commitment_mainnet, 1));
     }
 
     #[test]

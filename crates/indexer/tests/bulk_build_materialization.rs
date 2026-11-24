@@ -1,5 +1,5 @@
 use ckbadger_common::dao::SHANNON;
-use ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
+use ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET;
 use ckbadger_indexer::parser::spore::{CLUSTER_CODE_HASH_MAINNET_V2, SPORE_CODE_HASH_MAINNET_V2};
 use ckbadger_indexer::parser::ScriptParser;
 use ckbadger_indexer::rpc::{
@@ -316,9 +316,11 @@ fn create_spore_type_script(spore_id: &[u8; 32]) -> Script {
     }
 }
 
+/// The `.bit Cell` type script by the mainnet Type ID: the seams build a
+/// mainnet store (re-sync round E, rule 1: it was the testnet Type ID).
 fn create_bit_cell_type_script() -> Script {
     Script {
-        code_hash: BIT_CELL_CODE_HASH_TESTNET.to_string(),
+        code_hash: BIT_CELL_CODE_HASH_MAINNET.to_string(),
         hash_type: "type".to_string(),
         args: "0x".to_string(),
     }

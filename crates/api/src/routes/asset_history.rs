@@ -631,6 +631,7 @@ pub(crate) fn canonical_live_type_version(
 /// instead proved by the canonical live type-instance index, across every
 /// Cluster deployment recognized by the same registry as the owning parser.
 pub(crate) fn cluster_current(
+    network: ckbadger_indexer::parser::registry::Network,
     state: &AppState,
     id: &[u8],
 ) -> anyhow::Result<Option<CanonicalCellVersion>> {
@@ -638,7 +639,7 @@ pub(crate) fn cluster_current(
     let mut found = None;
     // Every pair a Cluster deployment runs at (the registry's own pairs).
     for ((code, hash_type), _) in PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|(_, kind)| *kind == ProtocolScript::Cluster)
     {
         {

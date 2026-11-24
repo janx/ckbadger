@@ -157,7 +157,7 @@ impl ResolvedCell {
         ) = match type_script {
             Some((code_hash, hash_type, args)) => {
                 let script_hash = compute_script_hash(&code_hash, hash_type as u8, &args);
-                let udt_amount = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type)
+                let udt_amount = UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type)
                     .and_then(|_| UdtParser::parse_amount(&data));
                 // The one read: a cell under an item protocol's type script
                 // it cannot read is an ordinary cell here as on both sync
@@ -213,11 +213,16 @@ impl ResolvedCell {
     ///
     /// DAO cell data is the 8-byte deposit block number: all zero for a
     /// deposit, non-zero once a withdrawal has been requested.
-    pub fn is_dao_withdraw_request(&self) -> bool {
+    pub fn is_dao_withdraw_request(
+        &self,
+        network: ckbadger_indexer::parser::registry::Network,
+    ) -> bool {
         self.type_code_hash
             .as_deref()
             .zip(self.type_hash_type)
-            .is_some_and(|(code_hash, hash_type)| DaoParser::is_dao_code_hash(code_hash, hash_type))
+            .is_some_and(|(code_hash, hash_type)| {
+                DaoParser::is_dao_code_hash(network, code_hash, hash_type)
+            })
             && DaoParser::parse_dao_state(&self.data) == Some(DaoState::WithdrawRequest)
     }
 }
@@ -291,6 +296,7 @@ impl ResolvedPoolTx {
     /// positions.
     pub fn tx_view<'a>(
         &'a self,
+        network: ckbadger_indexer::parser::registry::Network,
         zero_block_hash: &'a [u8; 32],
         timestamp_ms: i64,
     ) -> Option<TxView<'a>> {
@@ -331,7 +337,7 @@ impl ResolvedPoolTx {
                 // resolver priced every spent withdraw-request cell, so the
                 // builder emits `dao:withdraw_complete` with the exact
                 // compensation (and refuses a request cell without one).
-                is_dao_withdraw_request: cell.is_dao_withdraw_request(),
+                is_dao_withdraw_request: cell.is_dao_withdraw_request(network),
                 dao_compensation: cell.dao_compensation,
             });
         }
@@ -372,7 +378,7 @@ impl ResolvedPoolTx {
     /// `semantic_tags` for this transaction, derived through the indexer's one
     /// shared classifier over every input and output type script — the same
     /// rule (outputs OR inputs) the live-sync tx_index writer applies.
-    pub fn semantic_tags(&self) -> u16 {
+    pub fn semantic_tags(&self, network: ckbadger_indexer::parser::registry::Network) -> u16 {
         if self.is_cellbase {
             return 0;
         }
@@ -383,6 +389,7 @@ impl ResolvedPoolTx {
             .chain(self.inputs.iter().filter_map(|input| input.cell.as_ref()))
         {
             tags |= ckbadger_indexer::sync::classify_type_script_semantic_tag(
+                network,
                 cell.type_code_hash.as_deref(),
                 cell.type_hash_type,
                 cell.type_args.as_deref(),
@@ -477,7 +484,7 @@ pub async fn resolve_previous_outputs(
         for index in &from_node[&parent_hash] {
             let cell = output_cell(parent_tx, *index, network)
                 .map_err(|e| format!("{}, output {index}: {e}", context()))?;
-            if cell.is_dao_withdraw_request() {
+            if cell.is_dao_withdraw_request(network) {
                 match (lookup.status, lookup.block_hash) {
                     (NodeTxStatus::Committed, Some(block_hash)) => {
                         request_blocks.insert((parent_hash, *index), block_hash);
@@ -495,7 +502,7 @@ pub async fn resolve_previous_outputs(
         }
     }
 
-    price_dao_withdrawals(source, &mut resolved, &request_blocks).await?;
+    price_dao_withdrawals(network, source, &mut resolved, &request_blocks).await?;
     Ok(resolved)
 }
 
@@ -506,13 +513,14 @@ pub async fn resolve_previous_outputs(
 /// capacity, `AR_deposit` from the block its data names, `AR_withdraw` from the
 /// block that committed the request.
 async fn price_dao_withdrawals(
+    network: ckbadger_indexer::parser::registry::Network,
     source: &dyn PoolSource,
     resolved: &mut HashMap<OutPointKey, ResolvedCell>,
     request_blocks: &HashMap<OutPointKey, [u8; 32]>,
 ) -> Result<(), String> {
     let mut withdrawals: Vec<(OutPointKey, [u8; 32], u64)> = Vec::new();
     for (outpoint, cell) in resolved.iter() {
-        if !cell.is_dao_withdraw_request() {
+        if !cell.is_dao_withdraw_request(network) {
             continue;
         }
         let describe = || {

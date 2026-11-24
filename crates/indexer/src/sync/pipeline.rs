@@ -93,6 +93,7 @@ pub(crate) fn resolve_parsed_input<'a>(
 }
 
 pub(crate) fn compute_parser_input_capacities_and_fees(
+    network: crate::parser::registry::Network,
     all_tx_data: &mut [TxData],
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
@@ -119,7 +120,7 @@ pub(crate) fn compute_parser_input_capacities_and_fees(
                 .as_ref()
                 .zip(info.type_hash_type)
                 .is_some_and(|(hash, hash_type)| {
-                    DaoParser::is_dao_code_hash(hash.as_slice(), hash_type)
+                    DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
                 })
             {
                 has_dao_input = true;
@@ -223,11 +224,12 @@ impl BatchFailureTracker {
 /// `classify_type_script_semantic_tag` derives from the same
 /// `UdtParser::is_udt_code_hash_bytes` test.
 pub(crate) fn token_daily_member<'a>(
+    network: crate::parser::registry::Network,
     type_script_hash: Option<&'a [u8]>,
     type_code_hash: Option<&[u8]>,
     type_hash_type: Option<i16>,
 ) -> Option<&'a [u8]> {
-    UdtParser::is_udt_code_hash_bytes(type_code_hash?, type_hash_type?)?;
+    UdtParser::is_udt_code_hash_bytes(network, type_code_hash?, type_hash_type?)?;
     type_script_hash
 }
 
@@ -328,6 +330,7 @@ pub(crate) fn add_token_daily_tx(
 /// sync's `binary_facts::cell_semantic_tag` tags it (lane "rvom harvest",
 /// P2d). A type script's args come with its pair from every caller.
 pub fn classify_type_script_semantic_tag(
+    network: crate::parser::registry::Network,
     type_code_hash: Option<&[u8]>,
     type_hash_type: Option<i16>,
     type_args: Option<&[u8]>,
@@ -341,36 +344,38 @@ pub fn classify_type_script_semantic_tag(
         return CellSemanticTag::Plain;
     };
 
-    if DaoParser::is_dao_code_hash(type_code_hash, type_hash_type) {
+    if DaoParser::is_dao_code_hash(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Dao;
     }
 
     {
-        if let Some(standard) = UdtParser::is_udt_code_hash_bytes(type_code_hash, type_hash_type) {
+        if let Some(standard) =
+            UdtParser::is_udt_code_hash_bytes(network, type_code_hash, type_hash_type)
+        {
             return CellSemanticTag::of_udt(standard);
         }
     }
 
-    if DotbitParser::is_account_cell_type_script(type_code_hash, type_hash_type) {
+    if DotbitParser::is_account_cell_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Dotbit;
     }
 
-    if BitCellParser::is_type_script(type_code_hash, type_hash_type) {
+    if BitCellParser::is_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::BitCell;
     }
 
-    if MnftParser::is_issuer_type_script(type_code_hash, type_hash_type)
-        || MnftParser::is_class_type_script(type_code_hash, type_hash_type)
-        || MnftParser::is_token_type_script(type_code_hash, type_hash_type)
+    if MnftParser::is_issuer_type_script(network, type_code_hash, type_hash_type)
+        || MnftParser::is_class_type_script(network, type_code_hash, type_hash_type)
+        || MnftParser::is_token_type_script(network, type_code_hash, type_hash_type)
     {
         return CellSemanticTag::Mnft;
     }
 
-    if SporeParser::is_cluster_type_script(type_code_hash, type_hash_type) {
+    if SporeParser::is_cluster_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Cluster;
     }
 
-    if DidCkbParser::is_type_script(type_code_hash, type_hash_type) {
+    if DidCkbParser::is_type_script(network, type_code_hash, type_hash_type) {
         return if type_args.is_some_and(DidCkbParser::is_item_id) {
             CellSemanticTag::DidCkb
         } else {
@@ -378,19 +383,23 @@ pub fn classify_type_script_semantic_tag(
         };
     }
 
-    if DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {
+    if DotCellParser::is_account_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::DotCell;
     }
 
-    if SporeParser::is_spore_nft_type_script(type_code_hash, type_hash_type) {
+    if SporeParser::is_spore_nft_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Spore;
     }
 
     CellSemanticTag::Plain
 }
 
-pub(crate) fn classify_bulk_cell_semantic_tag(cell: &ParsedCell) -> CellSemanticTag {
+pub(crate) fn classify_bulk_cell_semantic_tag(
+    network: crate::parser::registry::Network,
+    cell: &ParsedCell,
+) -> CellSemanticTag {
     classify_type_script_semantic_tag(
+        network,
         cell.type_code_hash.as_deref(),
         cell.type_hash_type,
         cell.type_args.as_deref(),
@@ -398,8 +407,12 @@ pub(crate) fn classify_bulk_cell_semantic_tag(cell: &ParsedCell) -> CellSemantic
 }
 
 /// Classify a resolved input cell (from the store) into a semantic tag.
-pub(crate) fn classify_live_cell_semantic_tag(cell: &LiveCellInfo) -> CellSemanticTag {
+pub(crate) fn classify_live_cell_semantic_tag(
+    network: crate::parser::registry::Network,
+    cell: &LiveCellInfo,
+) -> CellSemanticTag {
     classify_type_script_semantic_tag(
+        network,
         cell.type_code_hash.as_ref().map(|hash| hash.as_slice()),
         cell.type_hash_type,
         cell.type_args.as_deref(),
@@ -498,6 +511,7 @@ pub(crate) fn precompute_live_batch(
                 }
             };
             let udt_amount = match parse_parsed_cell_udt_amount(
+                network,
                 cell,
                 &tx_data.hash,
                 output_index_i16,
@@ -540,9 +554,12 @@ pub(crate) fn precompute_live_batch(
 
     // Pass 2: Compute input capacity + fee
     let compute_fee_started = Instant::now();
-    if let Err(err) =
-        compute_parser_input_capacities_and_fees(all_tx_data, input_cell_info, &batch_cell_infos)
-    {
+    if let Err(err) = compute_parser_input_capacities_and_fees(
+        network,
+        all_tx_data,
+        input_cell_info,
+        &batch_cell_infos,
+    ) {
         error!(
             start_block,
             end_block, "Parser: invalid tx fee accounting: {}", err
@@ -750,6 +767,7 @@ pub(crate) fn precompute_live_batch(
                 );
             }
             if let Some(type_script_hash) = token_daily_member(
+                network,
                 cell.type_script_hash.as_deref(),
                 cell.type_code_hash.as_deref(),
                 cell.type_hash_type,
@@ -949,6 +967,7 @@ pub(crate) fn precompute_live_batch(
                         );
                     }
                     if let Some(type_script_hash) = token_daily_member(
+                        network,
                         type_script_hash.as_ref().map(|hash| hash.as_slice()),
                         info.type_code_hash.as_ref().map(|hash| hash.as_slice()),
                         info.type_hash_type,
@@ -1345,8 +1364,10 @@ impl Indexer {
 
                 let blocks_ref = Arc::clone(&blocks);
                 let (all_parsed_blocks, mut all_tx_data, all_input_outpoints) =
-                    match tokio::task::spawn_blocking(move || parse_blocks_parallel(&blocks_ref))
-                        .await
+                    match tokio::task::spawn_blocking(move || {
+                        parse_blocks_parallel(network_for_parser, &blocks_ref)
+                    })
+                    .await
                     {
                         Ok(Ok(parsed)) => parsed,
                         Ok(Err(e)) => {
@@ -3241,6 +3262,7 @@ mod tests {
     /// of naming it.
     #[test]
     fn an_unresolvable_input_fails_the_parser_with_its_location() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx_hash = [0x5e; 32];
         let missing = [0x6f; 32];
         let mut all_tx_data = vec![TxData {
@@ -3266,6 +3288,7 @@ mod tests {
             semantic_tags: 0,
         }];
         let error = compute_parser_input_capacities_and_fees(
+            network,
             &mut all_tx_data,
             &HashMap::new(),
             &HashMap::new(),
@@ -3299,6 +3322,7 @@ mod tests {
 
     #[test]
     fn bulk_semantic_tag_classifies_real_did_ckb_cells() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::parser::cell::CellParser;
         use crate::parser::dotbit::DotbitWitnessBundle;
         use crate::parser::test_helpers::real_did_ckb;
@@ -3313,7 +3337,7 @@ mod tests {
             (real_did_ckb::cell_20(), real_did_ckb::CELL_20_ARGS),
         ] {
             let cell = CellParser::parse_output(&output, data_hex).expect("parsed cell");
-            let tag = classify_bulk_cell_semantic_tag(&cell);
+            let tag = classify_bulk_cell_semantic_tag(network, &cell);
             assert_eq!(
                 tag,
                 CellSemanticTag::DidCkb,
@@ -4014,6 +4038,7 @@ mod tests {
     /// drift a matter of time.
     #[test]
     fn test_semantic_tag_classification_agrees_across_entry_points() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::dao::DAO_CODE_HASH;
         use crate::rpc::parse_hex_to_bytes;
 
@@ -4074,17 +4099,22 @@ mod tests {
             };
 
             assert_eq!(
-                classify_bulk_cell_semantic_tag(&parsed),
+                classify_bulk_cell_semantic_tag(network, &parsed),
                 expected,
                 "bulk classifier disagrees for {label}"
             );
             assert_eq!(
-                classify_live_cell_semantic_tag(&live),
+                classify_live_cell_semantic_tag(network, &live),
                 expected,
                 "live classifier disagrees for {label}"
             );
             assert_eq!(
-                classify_type_script_semantic_tag(type_code_hash.as_deref(), hash_type, None),
+                classify_type_script_semantic_tag(
+                    network,
+                    type_code_hash.as_deref(),
+                    hash_type,
+                    None
+                ),
                 expected,
                 "shared classifier disagrees for {label}"
             );

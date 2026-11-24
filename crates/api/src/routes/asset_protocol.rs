@@ -795,6 +795,7 @@ pub(crate) fn protocol(
     raw: &str,
     standard: super::assets::NftLifecycleStandard,
 ) -> crate::response::ApiResult<ProtocolResponse> {
+    let network = state.network();
     use super::assets::NftLifecycleStandard as S;
     use crate::response::{ok, ApiError};
     let id = super::asset_history::parse_item_id(raw, standard)?;
@@ -821,7 +822,7 @@ pub(crate) fn protocol(
                 },
                 S::MnftToken=>{anyhow::ensure!(data.len()>=11,"mNFT token data shorter than 11 bytes");fields.push(field(&data,"version",0,1)?);fields.push(field(&data,"characteristic",1,9)?);fields.push(field(&data,"configure",9,10)?);fields.push(field(&data,"state",10,11)?);serde_json::json!({"characteristicHex":format!("0x{}",hex::encode(&data[1..9])),"configure":data[9],"state":data[10],"permissions":mnft_permissions(data[9]),"claimed":data[10]&1!=0,"locked":data[10]&2!=0})},
                 S::Spore=>{
-                    let parsed=ckbadger_indexer::parser::SporeParser::parse_spore_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid Spore molecule content"))?;
+                    let parsed=ckbadger_indexer::parser::SporeParser::parse_spore_cell(network, &tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid Spore molecule content"))?;
                     anyhow::ensure!(parsed.spore_id==id,"Spore payload ID differs from indexed item");
                     // R3 (re-sync round C, round 2): the fields where the one
                     // read reads them, as the Spore contracts read a
@@ -833,7 +834,7 @@ pub(crate) fn protocol(
                     serde_json::json!({"contentHex":format!("0x{}",hex::encode(parsed.content)),"dnaHex":dna.map(|d|format!("0x{d}"))})
                 },
                 S::BitCell=>{
-                    let bit=ckbadger_indexer::parser::BitCellParser::parse_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid .bit Cell payload"))?;
+                    let bit=ckbadger_indexer::parser::BitCellParser::parse_cell(network, &tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid .bit Cell payload"))?;
                     anyhow::ensure!(bit.identity_id==id,".bit Cell identity differs from indexed item");
                     if data.get(..4)==Some(&[0,0,0,0]) {
                         let slices=molecule_fields(&data[4..])?;
@@ -850,7 +851,7 @@ pub(crate) fn protocol(
                     serde_json::json!({"identityId":format!("0x{}",hex::encode(&id)),"accountId":format!("0x{}",hex::encode(bit.account_id)),"account":bit.account,"expiredAt":bit.expired_at.to_string(),"linkedAccount":linked,"linkedAccountSource":"currentCanonicalAccount"})
                 },
                 S::DotBit=>{
-                    let account=ckbadger_indexer::parser::DotbitParser::parse_account_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid .bit account cell"))?;
+                    let account=ckbadger_indexer::parser::DotbitParser::parse_account_cell(network, &tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid .bit account cell"))?;
                     anyhow::ensure!(account.account_id==id,".bit cell identity differs from indexed item");
                     // R3 (lane J): what the witnesses cannot give is stated on
                     // this version (`witnessUnreadable`), and what the lock
@@ -977,16 +978,17 @@ pub(crate) async fn cluster_protocol(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
     axum::extract::Path(raw): axum::extract::Path<String>,
 ) -> crate::response::ApiResult<Value> {
+    let network = state.network();
     tokio::task::spawn_blocking(move||{
         let id=super::spore::parse_cluster_id_param(&raw)?;
         super::spore::read_cluster(&state,&id)?;
         let result=(||->Result<Value>{
-            let current=super::asset_history::cluster_current(&state,&id)?;
+            let current=super::asset_history::cluster_current(network, &state,&id)?;
             let Some(current)=current else {return Ok(serde_json::json!({"kind":"spore_cluster","clusterId":format!("0x{}",hex::encode(&id)),"source":"canonicalLiveTypeIndex","current":null}))};
             let tx=raw_transaction(&state,&current)?;
             let index=usize::try_from(current.response.output_index)?;
             let data=hex::decode(tx.outputs_data[index].trim_start_matches("0x"))?;
-            let parsed=ckbadger_indexer::parser::SporeParser::parse_cluster_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid cluster payload"))?;
+            let parsed=ckbadger_indexer::parser::SporeParser::parse_cluster_cell(network, &tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid cluster payload"))?;
             anyhow::ensure!(parsed.cluster_id==id,"cluster payload ID disagrees with canonical index");
             // R3 (re-sync round C, round 2): the fields where the one read
             // reads a `ClusterData`, as the Cluster contracts read it (two

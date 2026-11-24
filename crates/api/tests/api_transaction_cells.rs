@@ -30,6 +30,7 @@ fn bytes(data: &[u8]) -> Vec<u8> {
 }
 
 async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::Router, String) {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     let store = test_store();
     seed_genesis_baseline(&store);
     let script = |hash: &str, args: &[u8]| {
@@ -46,7 +47,7 @@ async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::R
     );
     // Select a real bundled Spore deployment instead of duplicating its hashes.
     let spore_code = ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|((_, hash_type), p)| {
             *p == ckbadger_indexer::parser::registry::ProtocolScript::SporeNft && *hash_type == 2
         })
@@ -57,7 +58,7 @@ async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::R
         .to_vec();
     let spore = script(&hex::encode(&spore_code), &[0x51; 32]);
     let token_code = ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|((_, hash_type), p)| {
             *p == ckbadger_indexer::parser::registry::ProtocolScript::Sudt && *hash_type == 2
         })
@@ -68,7 +69,7 @@ async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::R
         .to_vec();
     let token = script(&hex::encode(&token_code), &[0x61; 32]);
     let did_code = ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|((_, hash_type), p)| {
             *p == ckbadger_indexer::parser::registry::ProtocolScript::DidCkb && *hash_type == 2
         })
@@ -376,9 +377,10 @@ async fn transaction_cells_reject_malformed_registered_file_data() {
 
 /// The type script of `protocol`'s first bundled registry deployment.
 fn registered(protocol: ProtocolScript, args: &[u8]) -> packed::Script {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     // a pair the protocol runs (resync/protocol-pairs: its hash type with it)
     let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|(_, p)| *p == protocol)
         // a reference by type first, as the fixtures' cells are
         .min_by_key(|((hash, hash_type), _)| (*hash_type != 1, *hash, *hash_type))

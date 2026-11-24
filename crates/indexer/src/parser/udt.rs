@@ -12,7 +12,13 @@ pub const SUDT_CODE_HASH: &str =
 pub const XUDT_CODE_HASH_DATA1: &str =
     "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95";
 
-pub const XUDT_CODE_HASH_TYPE: &str =
+/// The xUDT's reference by `type` on mainnet (`docs/metadata/scripts/xudt.toml`).
+pub const XUDT_CODE_HASH_TYPE_MAINNET: &str =
+    "0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc";
+
+/// The xUDT's reference by `type` on testnet: on mainnet no cell holds this
+/// Type ID, so it runs no xUDT there (re-sync round E, rule 1).
+pub const XUDT_CODE_HASH_TYPE_TESTNET: &str =
     "0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,19 +192,30 @@ impl std::fmt::Display for LostUdtAmount {
 }
 
 impl UdtParser {
-    pub fn is_udt_type_script(code_hash_hex: &str, hash_type: &str) -> Option<UdtStandard> {
+    pub fn is_udt_type_script(
+        network: crate::parser::registry::Network,
+        code_hash_hex: &str,
+        hash_type: &str,
+    ) -> Option<UdtStandard> {
         Self::is_udt_code_hash_bytes(
+            network,
             &crate::rpc::parse_hex_to_bytes(code_hash_hex),
             crate::parser::script::ScriptParser::hash_type_to_i16(hash_type),
         )
     }
 
-    pub fn is_udt_code_hash_bytes(code_hash: &[u8], hash_type: i16) -> Option<UdtStandard> {
+    /// The token standard a type script `(code_hash, hash_type)` runs on
+    /// `network`, by the registry's pairs of that network.
+    pub fn is_udt_code_hash_bytes(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> Option<UdtStandard> {
         use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
-        match PROTOCOL_REGISTRY.protocol(code_hash, hash_type) {
+        match PROTOCOL_REGISTRY.protocol_on(network, code_hash, hash_type) {
             Some(ProtocolScript::Sudt) => Some(UdtStandard::Sudt),
             Some(ProtocolScript::Xudt) => Some(UdtStandard::Xudt),
-            _ if crate::parser::registry::is_xudt_compatible(code_hash, hash_type) => {
+            _ if crate::parser::registry::is_xudt_compatible(network, code_hash, hash_type) => {
                 Some(UdtStandard::XudtCompatible)
             }
             _ => None,
@@ -263,20 +280,28 @@ impl UdtParser {
         Err(LostUdtAmount)
     }
 
-    pub fn parse_udt_cells(tx: &TransactionView) -> Vec<ParsedUdtCell> {
+    pub fn parse_udt_cells(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<ParsedUdtCell> {
         super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_udt_cell(output, data_hex))
+            .filter_map(|(output, data_hex)| Self::parse_udt_cell(network, output, data_hex))
             .collect()
     }
 
     /// The output as a UDT cell, when its type pair is a UDT (THE pair rule);
     /// no other source makes it one (resync fix round 2, B).
-    pub fn parse_udt_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedUdtCell> {
+    pub fn parse_udt_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedUdtCell> {
         let type_script = output.type_.as_ref()?;
-        let standard = Self::is_udt_type_script(&type_script.code_hash, &type_script.hash_type)?;
+        let standard =
+            Self::is_udt_type_script(network, &type_script.code_hash, &type_script.hash_type)?;
 
         let data = parse_hex_to_bytes(data_hex);
         let amount = Self::parse_amount(&data)?;
@@ -500,14 +525,15 @@ impl UdtParser {
     }
 
     pub fn parse_transfers(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
         input_cells: &[(CellOutput, String)],
     ) -> Vec<ParsedUdtTransfer> {
-        let output_udts = Self::parse_udt_cells(tx);
+        let output_udts = Self::parse_udt_cells(network, tx);
 
         let input_udts: Vec<ParsedUdtCell> = input_cells
             .iter()
-            .filter_map(|(output, data_hex)| Self::parse_udt_cell(output, data_hex))
+            .filter_map(|(output, data_hex)| Self::parse_udt_cell(network, output, data_hex))
             .collect();
 
         Self::build_transfers_from_cells(&input_udts, &output_udts)
@@ -530,7 +556,7 @@ mod tests {
 
     fn create_xudt_type_script() -> Script {
         Script {
-            code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+            code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
             hash_type: "type".to_string(),
             args: "0x927f3e74dceb87c81ba65a19da4f098b4de75a0d".to_string(),
         }
@@ -538,50 +564,59 @@ mod tests {
 
     #[test]
     fn test_is_udt_type_script_sudt() {
-        let result = UdtParser::is_udt_type_script(SUDT_CODE_HASH, "type");
+        let network = crate::parser::registry::Network::Mainnet;
+        let result = UdtParser::is_udt_type_script(network, SUDT_CODE_HASH, "type");
         assert!(result.is_some());
         assert!(matches!(result.unwrap(), UdtStandard::Sudt));
     }
 
     #[test]
     fn test_is_udt_type_script_xudt_type() {
-        let result = UdtParser::is_udt_type_script(XUDT_CODE_HASH_TYPE, "type");
+        let network = crate::parser::registry::Network::Mainnet;
+        let result = UdtParser::is_udt_type_script(network, XUDT_CODE_HASH_TYPE_MAINNET, "type");
         assert!(result.is_some());
         assert!(matches!(result.unwrap(), UdtStandard::Xudt));
     }
 
     #[test]
     fn test_is_udt_type_script_xudt_data1() {
-        let result = UdtParser::is_udt_type_script(XUDT_CODE_HASH_DATA1, "data1");
+        let network = crate::parser::registry::Network::Mainnet;
+        let result = UdtParser::is_udt_type_script(network, XUDT_CODE_HASH_DATA1, "data1");
         assert!(result.is_some());
         assert!(matches!(result.unwrap(), UdtStandard::Xudt));
     }
 
     #[test]
     fn test_is_udt_type_script_reads_the_pair() {
+        let network = crate::parser::registry::Network::Mainnet;
         // resync/protocol-pairs: a UDT is the pair its deployment registers
         // (the registry's one lookup). sUDT's mainnet reference is by `type`;
         // the xUDT binary 0x50bd… runs by the data hash types. The same code
         // hashes by another hash type are no UDT (for a type script the pair
         // is exact by construction: such a cell's type never ran).
         assert!(matches!(
-            UdtParser::is_udt_type_script(SUDT_CODE_HASH, "type"),
+            UdtParser::is_udt_type_script(network, SUDT_CODE_HASH, "type"),
             Some(UdtStandard::Sudt)
         ));
-        assert_eq!(UdtParser::is_udt_type_script(SUDT_CODE_HASH, "data"), None);
+        assert_eq!(
+            UdtParser::is_udt_type_script(network, SUDT_CODE_HASH, "data"),
+            None
+        );
         assert!(matches!(
-            UdtParser::is_udt_type_script(XUDT_CODE_HASH_DATA1, "data1"),
+            UdtParser::is_udt_type_script(network, XUDT_CODE_HASH_DATA1, "data1"),
             Some(UdtStandard::Xudt)
         ));
         assert_eq!(
-            UdtParser::is_udt_type_script(XUDT_CODE_HASH_DATA1, "type"),
+            UdtParser::is_udt_type_script(network, XUDT_CODE_HASH_DATA1, "type"),
             None
         );
     }
 
     #[test]
     fn test_is_udt_type_script_unknown() {
+        let network = crate::parser::registry::Network::Mainnet;
         let result = UdtParser::is_udt_type_script(
+            network,
             "0x0000000000000000000000000000000000000000000000000000000000000000",
             "type",
         );
@@ -598,19 +633,21 @@ mod tests {
 
     #[test]
     fn test_is_udt_code_hash_bytes_sudt() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(SUDT_CODE_HASH);
-        let result = UdtParser::is_udt_code_hash_bytes(&code_hash, 1);
+        let result = UdtParser::is_udt_code_hash_bytes(network, &code_hash, 1);
         assert!(result.is_some());
         assert!(matches!(result.unwrap(), UdtStandard::Sudt));
     }
 
     #[test]
     fn detects_testnet_sudt() {
+        let network = crate::parser::registry::Network::Testnet;
         let t = crate::rpc::parse_hex_to_bytes(
             "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4",
         );
         assert_eq!(
-            UdtParser::is_udt_code_hash_bytes(&t, 1),
+            UdtParser::is_udt_code_hash_bytes(network, &t, 1),
             Some(UdtStandard::Sudt)
         );
     }
@@ -620,29 +657,33 @@ mod tests {
     /// detection must derive the same identity from the script registry.
     #[test]
     fn detects_legacy_testnet_sudt_data_hash() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = crate::rpc::parse_hex_to_bytes(
             "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212",
         );
         assert_eq!(
-            UdtParser::is_udt_code_hash_bytes(&code_hash, 0),
+            UdtParser::is_udt_code_hash_bytes(network, &code_hash, 0),
             Some(UdtStandard::Sudt)
         );
     }
 
     #[test]
     fn test_is_udt_code_hash_bytes_xudt() {
-        let code_hash = parse_hex_to_bytes(XUDT_CODE_HASH_TYPE);
-        let result = UdtParser::is_udt_code_hash_bytes(&code_hash, 1);
+        let network = crate::parser::registry::Network::Mainnet;
+        let code_hash = parse_hex_to_bytes(XUDT_CODE_HASH_TYPE_MAINNET);
+        let result = UdtParser::is_udt_code_hash_bytes(network, &code_hash, 1);
         assert!(result.is_some());
         assert!(matches!(result.unwrap(), UdtStandard::Xudt));
 
         let code_hash = parse_hex_to_bytes(XUDT_CODE_HASH_DATA1);
-        let result = UdtParser::is_udt_code_hash_bytes(&code_hash, 2);
+        let result = UdtParser::is_udt_code_hash_bytes(network, &code_hash, 2);
         assert!(result.is_some());
     }
 
     #[test]
     fn test_is_udt_code_hash_bytes_bundled_xudt_compatible() {
+        // Both are testnet references (USDI, Stable++), so testnet's.
+        let network = crate::parser::registry::Network::Testnet;
         for code_hash in [
             "0xcc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037",
             "0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a",
@@ -650,7 +691,7 @@ mod tests {
             let code_hash = parse_hex_to_bytes(code_hash);
             // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is its own
             assert_eq!(
-                UdtParser::is_udt_code_hash_bytes(&code_hash, 1),
+                UdtParser::is_udt_code_hash_bytes(network, &code_hash, 1),
                 Some(UdtStandard::XudtCompatible)
             );
         }
@@ -663,18 +704,19 @@ mod tests {
     /// data1 is that token code; the binary by `type` runs no registered code.
     #[test]
     fn test_an_xudt_compatible_binary_is_a_udt_by_the_one_pair_rule() {
+        let network = crate::parser::registry::Network::Mainnet;
         let binary = parse_hex_to_bytes(
             "0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945",
         );
         for data_type in [0i16, 2, 4] {
             assert_eq!(
-                UdtParser::is_udt_code_hash_bytes(&binary, data_type),
+                UdtParser::is_udt_code_hash_bytes(network, &binary, data_type),
                 // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is its own
                 Some(UdtStandard::XudtCompatible),
                 "the Stable++ Asset binary by hash type {data_type}"
             );
         }
-        assert_eq!(UdtParser::is_udt_code_hash_bytes(&binary, 1), None);
+        assert_eq!(UdtParser::is_udt_code_hash_bytes(network, &binary, 1), None);
     }
 
     /// Tests report NOTE-6 (N3's own question): a compatible deployment's
@@ -682,18 +724,19 @@ mod tests {
     /// no code (the reference is no binary's data hash).
     #[test]
     fn test_an_xudt_compatible_type_id_reference_is_a_udt_by_type_only() {
+        let network = crate::parser::registry::Network::Mainnet;
         let reference = parse_hex_to_bytes(
             "0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b",
         );
         assert_eq!(
-            UdtParser::is_udt_code_hash_bytes(&reference, 1),
+            UdtParser::is_udt_code_hash_bytes(network, &reference, 1),
             // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is its own
             Some(UdtStandard::XudtCompatible),
             "the Stable++ Asset reference by type"
         );
         for data_type in [0i16, 2, 4] {
             assert_eq!(
-                UdtParser::is_udt_code_hash_bytes(&reference, data_type),
+                UdtParser::is_udt_code_hash_bytes(network, &reference, data_type),
                 None,
                 "the Stable++ Asset reference by hash type {data_type}"
             );
@@ -816,6 +859,7 @@ mod tests {
 
     #[test]
     fn test_parse_udt_cell_sudt() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -825,7 +869,7 @@ mod tests {
         let data = amount.to_le_bytes().to_vec();
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = UdtParser::parse_udt_cell(&output, &data_hex);
+        let result = UdtParser::parse_udt_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -837,6 +881,7 @@ mod tests {
 
     #[test]
     fn test_parse_udt_cell_xudt() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -846,25 +891,27 @@ mod tests {
         let data = amount.to_le_bytes().to_vec();
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = UdtParser::parse_udt_cell(&output, &data_hex);
+        let result = UdtParser::parse_udt_cell(network, &output, &data_hex);
         assert!(result.is_some());
         assert!(matches!(result.unwrap().standard, UdtStandard::Xudt));
     }
 
     #[test]
     fn test_parse_udt_cell_no_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: None,
         };
 
-        let result = UdtParser::parse_udt_cell(&output, "0x");
+        let result = UdtParser::parse_udt_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_udt_cell_non_udt_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -876,19 +923,20 @@ mod tests {
             }),
         };
 
-        let result = UdtParser::parse_udt_cell(&output, "0x");
+        let result = UdtParser::parse_udt_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_udt_cell_invalid_data() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: Some(create_sudt_type_script()),
         };
 
-        let result = UdtParser::parse_udt_cell(&output, "0x1234");
+        let result = UdtParser::parse_udt_cell(network, &output, "0x1234");
         assert!(result.is_none());
     }
 
@@ -948,6 +996,7 @@ mod tests {
     /// NOTE-11, both cells kept.)
     #[test]
     fn test_parse_udt_cell_of_an_unknown_code_hash_is_none() {
+        let network = crate::parser::registry::Network::Mainnet;
         for code in ["42", "43"] {
             let output = CellOutput {
                 capacity: "0x174876e800".to_string(),
@@ -960,7 +1009,8 @@ mod tests {
                 }),
             };
             assert!(
-                UdtParser::parse_udt_cell(&output, "0x01000000000000000000000000000000").is_none(),
+                UdtParser::parse_udt_cell(network, &output, "0x01000000000000000000000000000000")
+                    .is_none(),
                 "0x{code}…"
             );
         }
@@ -969,6 +1019,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_udt_cells_panics_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::TransactionView;
 
         let tx = TransactionView {
@@ -986,11 +1037,12 @@ mod tests {
             witnesses: vec![],
         };
 
-        let _ = UdtParser::parse_udt_cells(&tx);
+        let _ = UdtParser::parse_udt_cells(network, &tx);
     }
 
     #[test]
     fn test_parse_transfers_burn_no_output() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::TransactionView;
 
         let tx = TransactionView {
@@ -1021,7 +1073,7 @@ mod tests {
             input_data_hex,
         )];
 
-        let transfers = UdtParser::parse_transfers(&tx, &input_cells);
+        let transfers = UdtParser::parse_transfers(network, &tx, &input_cells);
 
         assert_eq!(transfers.len(), 1);
         let burn = &transfers[0];
@@ -1034,6 +1086,7 @@ mod tests {
 
     #[test]
     fn test_parse_transfers_to_different_address() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::TransactionView;
 
         let sender_lock = create_lock_script();
@@ -1072,7 +1125,7 @@ mod tests {
             data_hex,
         )];
 
-        let transfers = UdtParser::parse_transfers(&tx, &input_cells);
+        let transfers = UdtParser::parse_transfers(network, &tx, &input_cells);
 
         assert_eq!(transfers.len(), 1);
         let transfer = &transfers[0];

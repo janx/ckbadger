@@ -1809,9 +1809,11 @@ disabled = true
     /// `.cell` cells as plain cells (PROTO-003).
     #[test]
     fn dotcell_scripts_classify_on_both_networks() {
-        use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
+        use crate::parser::registry::{Network, ProtocolScript, PROTOCOL_REGISTRY};
         use crate::rpc::parse_hex_to_bytes;
-        for (hash, expected) in [
+        // Each script's mainnet reference, then its testnet one: each is its
+        // network's and nothing on the other (re-sync round E, rule 1).
+        for (index, (hash, expected)) in [
             (
                 "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54",
                 ProtocolScript::DotCellAccount,
@@ -1844,11 +1846,24 @@ disabled = true
                 "0xe1057caf161b3c720fcdb80190e89c6efc36b6b4256b3c99635fda63a9dd4294",
                 ProtocolScript::DotCellPrice,
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (network, other) = if index % 2 == 0 {
+                (Network::Mainnet, Network::Testnet)
+            } else {
+                (Network::Testnet, Network::Mainnet)
+            };
             assert_eq!(
-                PROTOCOL_REGISTRY.protocol(&parse_hex_to_bytes(hash), 1),
+                PROTOCOL_REGISTRY.protocol_on(network, &parse_hex_to_bytes(hash), 1),
                 Some(expected),
-                "{hash} must classify as {expected:?}"
+                "{hash} must classify as {expected:?} on {network:?}"
+            );
+            assert_eq!(
+                PROTOCOL_REGISTRY.protocol_on(other, &parse_hex_to_bytes(hash), 1),
+                None,
+                "{hash} runs nothing on {other:?}"
             );
         }
     }
@@ -3366,7 +3381,10 @@ mod bundled_label_chain_consistency_tests {
                 let Some(deployment) = deployment else {
                     continue;
                 };
+                let registry_network =
+                    crate::parser::registry::Network::from_is_mainnet(network == "mainnet");
                 let runs = crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    registry_network,
                     &crate::rpc::parse_hex_to_bytes(&deployment.code_hash),
                     crate::parser::script::ScriptParser::hash_type_to_i16(&deployment.hash_type),
                 )
@@ -3511,10 +3529,12 @@ mod bundled_label_chain_consistency_tests {
     /// first block is any block: these checks read the metadata only.
     fn row_created_with_label(
         store: &CkbadgerStore,
+        network: &str,
         deployment: &TokenDeployment,
         type_hash: &[u8],
         symbol: &str,
     ) -> TokenInfo {
+        let network = crate::parser::registry::Network::from_is_mainnet(network == "mainnet");
         assert!(
             store.get_token(type_hash).unwrap().is_none(),
             "label import writes no token row for {symbol} (0x{})",
@@ -3536,6 +3556,7 @@ mod bundled_label_chain_consistency_tests {
             // the chain's: what the deployment's pair runs (resync fix round 4,
             // item 1)
             standard: crate::parser::UdtParser::is_udt_code_hash_bytes(
+                network,
                 &crate::rpc::parse_hex_to_bytes(&deployment.code_hash),
                 crate::parser::script::ScriptParser::hash_type_to_i16(&deployment.hash_type),
             )
@@ -3574,7 +3595,8 @@ mod bundled_label_chain_consistency_tests {
             if !seen.insert(type_hash.clone()) {
                 continue;
             }
-            let info = row_created_with_label(store, deployment, &type_hash, &token.symbol);
+            let info =
+                row_created_with_label(store, network, deployment, &type_hash, &token.symbol);
             rows.push((type_hash, info));
         }
         rows
@@ -3655,7 +3677,8 @@ mod bundled_label_chain_consistency_tests {
             result.errors
         );
 
-        let stored = row_created_with_label(&store, deployment, &expected_type_hash, "USDI");
+        let stored =
+            row_created_with_label(&store, "testnet", deployment, &expected_type_hash, "USDI");
         assert_eq!(stored.name.as_deref(), Some("USDI"));
         assert_eq!(stored.symbol.as_deref(), Some("USDI"));
         assert_eq!(stored.decimals, Some(6));
@@ -3825,7 +3848,8 @@ mod bundled_label_chain_consistency_tests {
         let dir = TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path().to_str().unwrap()).unwrap();
         super::run_label_import_bundled(&store, "mainnet").unwrap();
-        let mut row = row_created_with_label(&store, deployment, &type_hash, &label.symbol);
+        let mut row =
+            row_created_with_label(&store, "mainnet", deployment, &type_hash, &label.symbol);
 
         // RGB++ carries a plain owner-lock-hash in its xUDT args, so the chain
         // binds its Unique Cell by issuance co-occurrence.

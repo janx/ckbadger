@@ -841,7 +841,7 @@ fn build_record(
         )
     })?;
 
-    let built = match resolved.tx_view(&zero_block_hash, time_added_ms) {
+    let built = match resolved.tx_view(network, &zero_block_hash, time_added_ms) {
         Some(view) => {
             let mut built = build_tx_actions_with_production_detectors_with_io(&[view], network)
                 .map_err(|e| format!("activity interpretation failed: {e}"))?;
@@ -905,7 +905,7 @@ fn build_record(
         participants,
         inputs_count,
         outputs_count,
-        semantic_tags: resolved.semantic_tags(),
+        semantic_tags: resolved.semantic_tags(network),
         is_cellbase: resolved.is_cellbase,
         interpretation,
         first_seen_ms,

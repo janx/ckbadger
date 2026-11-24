@@ -4081,6 +4081,7 @@ async fn cobuild_detail_with_a_spore_type_by(
     hash_type_label: &str,
     hash_type_byte: u8,
 ) -> serde_json::Value {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
     let store = test_store();
     seed_genesis_baseline(&store);
@@ -4093,7 +4094,7 @@ async fn cobuild_detail_with_a_spore_type_by(
     .await;
     // the Spore binary: a registered Spore pair by data1
     let spore_code = PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|((_, hash_type), p)| *p == ProtocolScript::SporeNft && *hash_type == 2)
         .min_by_key(|((hash, _), _)| *hash)
         .unwrap()

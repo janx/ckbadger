@@ -1292,6 +1292,7 @@ async fn gone_records_resolve_concurrently() {
 /// pool and another once committed.
 #[tokio::test]
 async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::{
         build_tx_actions_with_production_detectors, InputCellView, OutputCellView, TxView,
     };
@@ -1335,7 +1336,7 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     let pool_actions = build_tx_actions_with_production_detectors(
         &[pool_view],
@@ -1415,6 +1416,7 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
 /// a consumed asset cell too short for an amount holds none.
 #[test]
 fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_one() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
 
@@ -1499,7 +1501,7 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     assert_eq!(
         view.inputs
@@ -1538,14 +1540,19 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
 /// interpretation fails as a failed one (`build_record`).
 #[test]
 fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
-    use ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE;
+    use ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
     let zero_block_hash = [0u8; 32];
     // sUDT, xUDT and an xUDT-compatible deployment, each by its reference.
-    for udt in [SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE, ASSET_CODE_HASH_MAINNET] {
+    for udt in [
+        SUDT_CODE_HASH,
+        XUDT_CODE_HASH_TYPE_MAINNET,
+        ASSET_CODE_HASH_MAINNET,
+    ] {
         let udt_cell = |data: Vec<u8>| {
             ResolvedCell::new(
                 14_200_000_000,
@@ -1575,7 +1582,7 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
             )
             .unwrap();
             let view = resolved
-                .tx_view(&zero_block_hash, 1_700_000_000_000)
+                .tx_view(network, &zero_block_hash, 1_700_000_000_000)
                 .expect("all inputs resolved");
             let handed_over = (view.inputs[0].udt_amount, view.inputs[0].data_size);
             (
@@ -1635,8 +1642,9 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
 /// error's own line) say who refused, why, and which cell.
 #[test]
 fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpretation() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
-    use ckbadger_indexer::parser::udt::{LostUdtAmountAt, XUDT_CODE_HASH_TYPE};
+    use ckbadger_indexer::parser::udt::{LostUdtAmountAt, XUDT_CODE_HASH_TYPE_MAINNET};
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
     let mut lost = ResolvedCell::new(
@@ -1644,7 +1652,7 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
         code(SECP_LOCK_CODE_HASH),
         1,
         vec![0xAA; 20],
-        Some((code(XUDT_CODE_HASH_TYPE), 1, vec![0x77; 32])),
+        Some((code(XUDT_CODE_HASH_TYPE_MAINNET), 1, vec![0x77; 32])),
         500u128.to_le_bytes().to_vec(),
         ckbadger_indexer::parser::registry::Network::Mainnet,
         None,
@@ -1664,7 +1672,7 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
     )
     .unwrap();
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(network, &[0u8; 32], 1_700_000_000_000)
         .expect("all inputs resolved");
     let error = build_tx_actions_with_production_detectors(
         &[view],
@@ -1707,6 +1715,7 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
 /// − 2 × u128::MAX, exactly.
 #[test]
 fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_above_u128() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
@@ -1739,7 +1748,7 @@ fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_abo
     )
     .unwrap();
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(network, &[0u8; 32], 1_700_000_000_000)
         .expect("all inputs resolved");
     let actions = build_tx_actions_with_production_detectors(
         &[view],
@@ -1979,6 +1988,7 @@ fn dotcell_records_witness(payload: &[u8]) -> String {
 /// watching the mempool must not be told.
 #[tokio::test]
 async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::{
         build_tx_actions_with_production_detectors, InputCellView, OutputCellView, TxView,
     };
@@ -2040,7 +2050,7 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     let pool_actions = build_tx_actions_with_production_detectors(
         &[pool_view],

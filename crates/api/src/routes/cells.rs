@@ -37,8 +37,9 @@ use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::{keys, CkbadgerStore};
 
 // All protocol detection (DAO / sUDT / xUDT / .bit-account / mNFT issuer·class·token /
-// Spore NFT / Spore Cluster) is delegated to the shared network-agnostic
-// `ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY`, which covers mainnet + testnet.
+// Spore NFT / Spore Cluster) is delegated to the shared
+// `ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY`, read for the API's network
+// (`AppState::network`; re-sync round E: it read the mainnet + testnet union).
 // The string consts below survive only as TEST fixtures that construct cells whose
 // type_code_hash matches a known protocol; they are compiled under `cfg(test)` so the
 // library build carries no dead detection constants.
@@ -254,12 +255,15 @@ pub struct CellProtocolScript {
     pub type_script: Option<String>,
 }
 
-fn cell_protocol_script(info: &ckbadger_store::LiveCellInfo) -> CellProtocolScript {
+fn cell_protocol_script(
+    network: ckbadger_indexer::parser::registry::Network,
+    info: &ckbadger_store::LiveCellInfo,
+) -> CellProtocolScript {
     // The registry's protocol of each script's pair: a code hash by a hash
     // type no deployment registers is no protocol's (resync/protocol-pairs).
     let slug_of = |code_hash: &[u8], hash_type: i16| {
         PROTOCOL_REGISTRY
-            .protocol(code_hash, hash_type)
+            .protocol_on(network, code_hash, hash_type)
             .map(|protocol| protocol.slug().to_string())
     };
     CellProtocolScript {
@@ -308,34 +312,62 @@ pub(crate) fn parse_dep_group(data: &[u8]) -> DepGroupParseResult {
     }
 }
 
-fn is_spore_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::SporeNft)
+fn is_spore_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::SporeNft)
 }
 
-fn is_cluster_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::Cluster)
+fn is_cluster_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::Cluster)
 }
 
-fn is_dotbit_account_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DotbitAccount)
+fn is_dotbit_account_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::DotbitAccount)
 }
 
 /// The DAO by its consensus pair: the one function
 /// (`DaoParser::is_dao_code_hash`, resync fix round, logic NOTE N2).
-fn is_dao_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(code_hash, hash_type)
+fn is_dao_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(network, code_hash, hash_type)
 }
 
-fn is_mnft_issuer_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftIssuer)
+fn is_mnft_issuer_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::MnftIssuer)
 }
 
-fn is_mnft_class_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftClass)
+fn is_mnft_class_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::MnftClass)
 }
 
-fn is_mnft_token_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftToken)
+fn is_mnft_token_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::MnftToken)
 }
 
 /// Layer-0 decode of a Spore: the segments of the `SporeData` table where
@@ -514,13 +546,14 @@ fn summarize_spore_content_human_value(content_type: &str, content: &[u8]) -> St
 }
 
 fn maybe_parse_cluster_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     use ckbadger_indexer::parser::spore::SporeParser;
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    if !is_cluster_type_code_hash(type_code_hash, type_hash_type) {
+    if !is_cluster_type_code_hash(network, type_code_hash, type_hash_type) {
         return None;
     }
     // The fields where the one read reads a `ClusterData` (re-sync round C,
@@ -579,13 +612,14 @@ fn read_u16_text_field(data: &[u8], offset: usize) -> Option<(usize, usize, Stri
 }
 
 fn maybe_parse_mnft_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
 
-    if is_mnft_issuer_type_code_hash(type_code_hash, type_hash_type) {
+    if is_mnft_issuer_type_code_hash(network, type_code_hash, type_hash_type) {
         if data.len() < 9 {
             return None;
         }
@@ -660,7 +694,7 @@ fn maybe_parse_mnft_decode(
         });
     }
 
-    if is_mnft_class_type_code_hash(type_code_hash, type_hash_type) {
+    if is_mnft_class_type_code_hash(network, type_code_hash, type_hash_type) {
         if data.len() < 10 {
             return None;
         }
@@ -763,7 +797,7 @@ fn maybe_parse_mnft_decode(
         });
     }
 
-    if is_mnft_token_type_code_hash(type_code_hash, type_hash_type) {
+    if is_mnft_token_type_code_hash(network, type_code_hash, type_hash_type) {
         if data.len() < 11 {
             return None;
         }
@@ -824,12 +858,13 @@ fn maybe_parse_mnft_decode(
 }
 
 fn maybe_parse_dao_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    if !is_dao_type_code_hash(type_code_hash, type_hash_type) {
+    if !is_dao_type_code_hash(network, type_code_hash, type_hash_type) {
         return None;
     }
     // The indexer's one rule (`DaoParser`): 8 zero bytes are a deposit, any
@@ -870,18 +905,23 @@ fn maybe_parse_dao_decode(
     }
 }
 
-fn detect_udt_standard_from_code_hash(code_hash: &[u8], hash_type: i16) -> Option<&'static str> {
-    ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(code_hash, hash_type)
+fn detect_udt_standard_from_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> Option<&'static str> {
+    ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(network, code_hash, hash_type)
         .map(|standard| standard.as_str())
 }
 
 fn maybe_parse_udt_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    let standard = detect_udt_standard_from_code_hash(type_code_hash, type_hash_type)?;
+    let standard = detect_udt_standard_from_code_hash(network, type_code_hash, type_hash_type)?;
     // The one amount rule; data too short for it has no decode here and is
     // described as `dataAnalysis.token.noAmountReason` (lane B, B3).
     let amount = ckbadger_indexer::parser::udt::UdtParser::parse_amount(data)?;
@@ -928,18 +968,20 @@ fn maybe_parse_udt_decode(
 /// not UTF-8. Neither is an error: the indexer keeps both cells, the first
 /// as no account, the second as the account its id names.
 fn maybe_parse_dotbit_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    if !is_dotbit_account_type_code_hash(type_code_hash, type_hash_type) {
+    if !is_dotbit_account_type_code_hash(network, type_code_hash, type_hash_type) {
         return None;
     }
     if data.len() < 52 {
         return None;
     }
     let names_account = ckbadger_indexer::parser::dotbit::DotbitParser::parse_account_id_from_data(
+        network,
         type_code_hash,
         type_hash_type,
         info.type_args.as_deref(),
@@ -1488,54 +1530,58 @@ fn build_heuristic_guesses(data: &[u8]) -> Vec<CellDataGuess> {
 }
 
 fn build_script_hint_guess(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDataGuess> {
     let (Some(type_code_hash), Some(type_hash_type)) =
         (info.type_code_hash.as_ref(), info.type_hash_type)
     else {
-        return build_lock_script_hint_guess(info, data);
+        return build_lock_script_hint_guess(network, info, data);
     };
 
-    let (label, expectation, confidence) = if is_dao_type_code_hash(type_code_hash, type_hash_type)
-    {
+    let (label, expectation, confidence) = if is_dao_type_code_hash(
+        network,
+        type_code_hash,
+        type_hash_type,
+    ) {
         (
             "DAO",
             "expected exactly 8 bytes (deposit marker or deposit block number)",
             "high",
         )
-    } else if is_spore_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_spore_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "Spore",
             "expected Molecule table layout: [total_size, offsets, content_type, content, optional cluster_id]",
             "high",
         )
-    } else if is_cluster_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_cluster_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "Spore Cluster",
             "expected Molecule table layout: [total_size, offsets, name, description, mutant_id]",
             "high",
         )
-    } else if is_mnft_issuer_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_mnft_issuer_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "mNFT Issuer",
             "expected binary layout: version(1) + class_count(4) + set_count(4) + optional info blob",
             "medium",
         )
-    } else if is_mnft_class_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_mnft_class_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "mNFT Class",
             "expected binary layout: version(1) + total(4) + issued(4) + configure(1) + vartext fields",
             "medium",
         )
-    } else if is_mnft_token_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_mnft_token_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "mNFT Token",
             "expected binary layout: version(1) + characteristic(8) + configure(1) + state(1)",
             "medium",
         )
     } else if let Some(standard) =
-        detect_udt_standard_from_code_hash(type_code_hash, type_hash_type)
+        detect_udt_standard_from_code_hash(network, type_code_hash, type_hash_type)
     {
         let upper = standard.to_uppercase();
         return Some(CellDataGuess {
@@ -1556,13 +1602,14 @@ fn build_script_hint_guess(
                 data.len()
             )),
         });
-    } else if is_dotbit_account_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_dotbit_account_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "dotbit account",
             "expected at least 52 bytes: account_hash(32) + account_id(20)",
             "high",
         )
-    } else if PROTOCOL_REGISTRY.is(
+    } else if PROTOCOL_REGISTRY.is_on(
+        network,
         type_code_hash,
         type_hash_type,
         ProtocolScript::DotCellAccount,
@@ -1575,7 +1622,12 @@ fn build_script_hint_guess(
             "expected 98-byte header (version, records hash, next id, u40 expiry, owner, manager) + UTF-8 label",
             "high",
         )
-    } else if PROTOCOL_REGISTRY.is(type_code_hash, type_hash_type, ProtocolScript::DotCellPrice) {
+    } else if PROTOCOL_REGISTRY.is_on(
+        network,
+        type_code_hash,
+        type_hash_type,
+        ProtocolScript::DotCellPrice,
+    ) {
         // A price cell is not decoded on this page; say what it is without
         // claiming its bytes are wrong.
         return Some(CellDataGuess {
@@ -1590,7 +1642,7 @@ fn build_script_hint_guess(
             )),
         });
     } else {
-        return build_lock_script_hint_guess(info, data);
+        return build_lock_script_hint_guess(network, info, data);
     };
 
     Some(CellDataGuess {
@@ -1613,10 +1665,11 @@ fn build_script_hint_guess(
 /// explain them: a Sale Lock offer cell, or an Account Lock cell that does
 /// not carry the Account type.
 fn build_lock_script_hint_guess(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDataGuess> {
-    let (reason, expectation) = match PROTOCOL_REGISTRY.protocol(&info.lock_code_hash, info.lock_hash_type) {
+    let (reason, expectation) = match PROTOCOL_REGISTRY.protocol_on(network, &info.lock_code_hash, info.lock_hash_type) {
         Some(ProtocolScript::DotCellSaleLock) => (
             "Lock script indicates Cells Sale Lock (.cell offer cell); its payload is not decoded here",
             "lock args = seller_lock_hash(32) + price_shannons(u64 LE); data = molecule Script of the seller's payout lock",
@@ -1647,6 +1700,7 @@ fn build_lock_script_hint_guess(
 /// AccountCell decode is the exception: it states the bytes of an
 /// AccountCell that names no account too, and says so (5332a1fc).
 fn analyze_cell_data(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
     read: &ProtocolCellRead,
@@ -1657,18 +1711,18 @@ fn analyze_cell_data(
         }
         ProtocolCellRead::Item(CellProtocolFacts::Spore(_)) => Some(spore_decode(data)?),
         ProtocolCellRead::Item(CellProtocolFacts::Cluster(_)) => {
-            maybe_parse_cluster_decode(info, data)
+            maybe_parse_cluster_decode(network, info, data)
         }
         ProtocolCellRead::Item(
             CellProtocolFacts::MnftIssuer(_)
             | CellProtocolFacts::MnftClass(_)
             | CellProtocolFacts::MnftToken(_),
-        ) => maybe_parse_mnft_decode(info, data),
+        ) => maybe_parse_mnft_decode(network, info, data),
         // The rest: no item protocol's decode but the `.bit` AccountCell's;
         // a cell the read cannot read gets none of them.
-        _ => maybe_parse_dotbit_decode(info, data)
-            .or_else(|| maybe_parse_dao_decode(info, data))
-            .or_else(|| maybe_parse_udt_decode(info, data))
+        _ => maybe_parse_dotbit_decode(network, info, data)
+            .or_else(|| maybe_parse_dao_decode(network, info, data))
+            .or_else(|| maybe_parse_udt_decode(network, info, data))
             .or_else(|| {
                 if info.type_code_hash.is_none() {
                     maybe_parse_dep_group_decode(data)
@@ -1684,7 +1738,7 @@ fn analyze_cell_data(
         Vec::new()
     };
     if deterministic.is_none() {
-        if let Some(script_hint) = build_script_hint_guess(info, data) {
+        if let Some(script_hint) = build_script_hint_guess(network, info, data) {
             heuristic_guesses.insert(0, script_hint);
         }
     }
@@ -2267,6 +2321,7 @@ fn cell_info_to_response(
     network: &str,
     virtual_occupied: i128,
 ) -> Result<CellResponse, ApiRouteError> {
+    let registry_network = crate::registry_network(network);
     let is_special_burn = info.created_at_block == 0
         && ckbadger_common::burn_policy::burn_policy(network)
             .is_some_and(|p| info.lock_args.as_slice() == p.lock_args);
@@ -2326,7 +2381,9 @@ fn cell_info_to_response(
             .type_code_hash
             .as_ref()
             .zip(info.type_hash_type)
-            .and_then(|(hash, hash_type)| PROTOCOL_REGISTRY.protocol(hash, hash_type))
+            .and_then(|(hash, hash_type)| {
+                PROTOCOL_REGISTRY.protocol_on(registry_network, hash, hash_type)
+            })
             .map(|protocol| protocol.slug().to_string()),
         data_size: info.data_size,
         created_at_block: info.created_at_block,
@@ -3779,6 +3836,7 @@ async fn get_cell(
     State(state): State<Arc<AppState>>,
     axum::extract::Path((tx_hash, output_index)): axum::extract::Path<(String, i32)>,
 ) -> ApiResult<CellDetailResponse> {
+    let network = state.network();
     let hash_bytes = parse_hash32(&tx_hash, "tx_hash")?;
 
     // The old `as i16` wrapped: output 65536 became output 0 and this handler
@@ -4045,7 +4103,7 @@ async fn get_cell(
 
     let mut data_analysis = cell_data
         .as_ref()
-        .map(|d| analyze_cell_data(&info, d, &protocol_read))
+        .map(|d| analyze_cell_data(network, &info, d, &protocol_read))
         .transpose()
         .map_err(|e| {
             ApiError::internal(format!(
@@ -4058,7 +4116,9 @@ async fn get_cell(
         .as_ref()
         .zip(info.type_hash_type)
         .and_then(|(code_hash, hash_type)| {
-            ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(code_hash, hash_type)
+            ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(
+                network, code_hash, hash_type,
+            )
         });
     if let (Some(analysis), Some(type_hash), Some(standard), Some(data)) = (
         &mut data_analysis,
@@ -4271,8 +4331,8 @@ async fn get_cell(
     // The cell's class, from the transaction detail's own two functions over
     // the cell's verified bytes (the data matched its indexed hash above):
     // the `cellType` and `display` that endpoint serves for this cell.
-    let type_cell_type =
-        super::transaction_structure::cell_type(type_script.as_ref()).map_err(|(_, error)| {
+    let type_cell_type = super::transaction_structure::cell_type(network, type_script.as_ref())
+        .map_err(|(_, error)| {
             ApiError::internal(format!(
                 "cell {outpoint} type cell type: {}",
                 error.0.message
@@ -4327,7 +4387,7 @@ async fn get_cell(
         live_age_at_block,
         lock,
         type_script,
-        protocol_script: cell_protocol_script(&info),
+        protocol_script: cell_protocol_script(network, &info),
         data: cell_data.map(|d| format!("0x{}", hex::encode(d))),
         data_analysis,
         is_dep_group: dep_group_result.is_dep_group,
@@ -4947,6 +5007,22 @@ mod tests {
         data: &[u8],
         own_witness: Option<&[u8]>,
     ) -> anyhow::Result<CellDataAnalysis> {
+        analyze_on_with(
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            info,
+            data,
+            own_witness,
+        )
+    }
+
+    /// [`analyze_with`] on `network`'s pairs (re-sync round E, rule 1: a
+    /// testnet capture is read as testnet's).
+    fn analyze_on_with(
+        network: ckbadger_indexer::parser::registry::Network,
+        info: &ckbadger_store::PositionedCellInfo,
+        data: &[u8],
+        own_witness: Option<&[u8]>,
+    ) -> anyhow::Result<CellDataAnalysis> {
         let read = match (info.type_code_hash.as_ref(), info.type_hash_type) {
             (Some(code_hash), Some(hash_type)) => super::super::transaction_cells::read_cell(
                 &ScriptResponse {
@@ -4958,12 +5034,24 @@ mod tests {
                     ),
                 },
                 data,
-                ckbadger_indexer::parser::registry::Network::Mainnet,
+                network,
                 own_witness,
             )?,
             _ => ProtocolCellRead::NoItemProtocol,
         };
-        analyze_cell_data(info, data, &read)
+        analyze_cell_data(network, info, data, &read)
+    }
+
+    fn analyze_testnet(
+        info: &ckbadger_store::PositionedCellInfo,
+        data: &[u8],
+    ) -> anyhow::Result<CellDataAnalysis> {
+        analyze_on_with(
+            ckbadger_indexer::parser::registry::Network::Testnet,
+            info,
+            data,
+            None,
+        )
     }
 
     fn analyze(
@@ -5088,10 +5176,11 @@ mod tests {
     /// unless it sets a hash type: a type script is a pair
     /// (resync/protocol-pairs).
     fn positioned(mut cell: LiveCellInfo) -> ckbadger_store::PositionedCellInfo {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         if let (Some(code_hash), None) = (cell.type_code_hash, cell.type_hash_type) {
             cell.type_hash_type = Some(
                 PROTOCOL_REGISTRY
-                    .protocol_pairs()
+                    .protocol_pairs_on(network)
                     .filter(|((hash, _), _)| *hash == code_hash.as_slice())
                     .map(|((_, hash_type), _)| i16::from(hash_type))
                     .min()
@@ -5433,7 +5522,7 @@ mod tests {
             data_size: 16,
             ..make_payload()
         });
-        let analysis = analyze(&info, &300_000_000u128.to_le_bytes()).unwrap();
+        let analysis = analyze_testnet(&info, &300_000_000u128.to_le_bytes()).unwrap();
         assert_eq!(analysis.deterministic.unwrap().kind, "udt_amount");
         assert!(analysis.heuristic_guesses.is_empty());
     }
@@ -5466,7 +5555,8 @@ mod tests {
 
     // Testnet sUDT type-script code_hash. Distinct from the mainnet SUDT_CODE_HASH,
     // it is only classifiable because detection now flows through the shared
-    // network-agnostic PROTOCOL_REGISTRY instead of mainnet-only local consts.
+    // PROTOCOL_REGISTRY (testnet's pairs on a testnet store) instead of mainnet-only
+    // local consts.
     const TESTNET_SUDT_CODE_HASH: &str =
         "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4";
 
@@ -5486,7 +5576,7 @@ mod tests {
         let mut data = vec![0u8; 16];
         data[0] = 0x2a;
 
-        let analysis = analyze(&info, &data).expect("cell data analysis");
+        let analysis = analyze_testnet(&info, &data).expect("cell data analysis");
         let deterministic = analysis
             .deterministic
             .expect("testnet sUDT must classify as UDT via the registry");
@@ -5629,12 +5719,13 @@ mod tests {
 
     #[test]
     fn test_bit_cell_is_not_classified_as_spore() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         for code_hash in [
             "0xcfba73b58b6f30e70caed8a999748781b164ef9a1e218424a6fb55ebf641cb33",
             "0x0b1f412fbae26853ff7d082d422c2bdd9e2ff94ee8aaec11240a5b34cc6e890f",
         ] {
             let bytes = hex::decode(code_hash.trim_start_matches("0x")).unwrap();
-            assert!(!is_spore_type_code_hash(&bytes, 1));
+            assert!(!is_spore_type_code_hash(network, &bytes, 1));
         }
     }
 
@@ -5850,7 +5941,7 @@ mod tests {
         data.push(0x00); // configure
         data.push(0x00); // state
 
-        let analysis = analyze(&info, &data).expect("cell data analysis");
+        let analysis = analyze_testnet(&info, &data).expect("cell data analysis");
         let deterministic = analysis
             .deterministic
             .expect("testnet mNFT token must classify via the registry");
@@ -6384,6 +6475,7 @@ mod tests {
 
     #[test]
     fn test_cell_protocol_script_uses_registry_slugs() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let name_cell = LiveCellInfo {
             lock_code_hash: hex_bytes(DOTCELL_ACCOUNT_LOCK_MAINNET).try_into().unwrap(),
             lock_args: vec![],
@@ -6392,14 +6484,14 @@ mod tests {
             type_args: Some(hex_bytes("0xb4f4302965b7d6421481a520ee7eb5971a5e808c")),
             ..make_payload()
         };
-        let protocol = cell_protocol_script(&name_cell);
+        let protocol = cell_protocol_script(network, &name_cell);
         assert_eq!(protocol.lock.as_deref(), Some("dotcell-account-lock"));
         assert_eq!(protocol.type_script.as_deref(), Some("dotcell-account"));
 
         // A plain lock with no type script names no protocol on either side;
         // `{lock: null, type: null}` is itself an answer, not an absence.
         let plain = make_payload();
-        let protocol = cell_protocol_script(&plain);
+        let protocol = cell_protocol_script(network, &plain);
         assert_eq!(protocol.lock, None);
         assert_eq!(protocol.type_script, None);
         let json = serde_json::to_value(&protocol).unwrap();

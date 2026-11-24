@@ -3338,7 +3338,17 @@ fn dotcell_names_on_testnet_chain() -> Vec<BlockResponseWithCycles> {
                 tag,
                 vec![funding(n as u32 - 1)],
                 vec![
-                    dotcell_name_under(namespace, 300, label, [0x0a; 20]),
+                    {
+                        // The testnet Cells Account type script and lock (re-sync
+                        // round E, rule 1: it was mainnet's, whose Type IDs run
+                        // nothing on testnet; the union read them as `.cell`'s).
+                        let (mut cell, bytes) =
+                            dotcell_name_under(namespace, 300, label, [0x0a; 20]);
+                        cell.lock.code_hash = DOTCELL_ACCOUNT_LOCK_TESTNET.to_string();
+                        cell.type_.as_mut().unwrap().code_hash =
+                            DOTCELL_ACCOUNT_TYPE_TESTNET.to_string();
+                        (cell, bytes)
+                    },
                     plain(FUND - 301, 0x20 + n as u8),
                 ],
                 vec![witness_with_records(&[0, 0]), "0x".to_string()],
@@ -5883,7 +5893,7 @@ fn extension_xudt_type() -> Script {
     args.extend_from_slice(&1u32.to_le_bytes());
     args.extend_from_slice(&molecule_table_of(&[extension]));
     Script {
-        code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+        code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
         hash_type: "type".to_string(),
         args: format!("0x{}", hex::encode(args)),
     }
@@ -8452,9 +8462,19 @@ fn one_token_id_from_two_class_cells_chain() -> Vec<BlockResponseWithCycles> {
 /// the parser ahead of the writer included), and every block rolls back byte
 /// for byte (R1, and the shapes of R6).
 async fn assert_written_alike_everywhere(name: &str, chain: &[BlockResponseWithCycles]) {
+    assert_written_alike_everywhere_on(NETWORK, name, chain).await;
+}
+
+/// [`assert_written_alike_everywhere`] on the stores of `network` (re-sync
+/// round E: the testnet chains of rule 1).
+async fn assert_written_alike_everywhere_on(
+    network: &str,
+    name: &str,
+    chain: &[BlockResponseWithCycles],
+) {
     let last = chain.len() - 1;
     for tip in 1..=last {
-        let (bulk, per_block, one_batch) = on_three_ways(chain, tip)
+        let (bulk, per_block, one_batch) = three_ways_on(network, chain, tip)
             .await
             .unwrap_or_else(|stops| panic!("{name}, tip {tip}: {stops}"));
         assert_three_ways_write_one_store_at(
@@ -8464,7 +8484,7 @@ async fn assert_written_alike_everywhere(name: &str, chain: &[BlockResponseWithC
             &one_batch,
         );
         for plan_cut in 2..=last {
-            let live = open_stores();
+            let live = open_stores_on(network);
             sync_prefix(&live, chain, &chunked_plan(chain.len(), plan_cut), 0, tip).await;
             compare_dumps(
                 &rows_both_paths_write(&live.domain),
@@ -8475,7 +8495,14 @@ async fn assert_written_alike_everywhere(name: &str, chain: &[BlockResponseWithC
         }
     }
     let forks: Vec<usize> = (1..last).collect();
-    assert_rollback_properties(chain, &single_block_plan(chain.len()), last, &forks).await;
+    assert_rollback_properties_on(
+        network,
+        chain,
+        &single_block_plan(chain.len()),
+        last,
+        &forks,
+    )
+    .await;
 }
 
 /// R1: an m-NFT token id the contract does not make unique has ONE row; a
@@ -10738,6 +10765,572 @@ async fn an_accounts_row_holds_the_entity_its_cell_commits_to() {
             let fields = dotbit_witness_fields(store, &id);
             if fields != expected {
                 wrong.push(format!("tip {tip}, {path}: {fields:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round E, rule 1: a lock under the other network's Type ID
+// ---------------------------------------------------------------------------
+
+/// How the cells of one lock reference are made on [`network_locks_chain`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LockShape {
+    /// An xUDT-typed output under the lock (the RGB++ lock: a `receive`).
+    TypedOutput,
+    /// An RGB++ cell of block 1 spent into an output of its type under the
+    /// lock (the BTC time lock: `btc_time_locked`).
+    FromRgbpp,
+    /// A plain output whose args name the funding owner as the intent's
+    /// owner (the UTXOSwap intent lock: `add_liquidity_submitted`).
+    Intent,
+    /// A `.cell` name of block 1 handed to an offer cell under the lock
+    /// (the `.cell` sale lock: `list`).
+    Listing,
+    /// A plain output under the lock with `args_len` bytes of args (a
+    /// Stable++ vault: `open_vault`, its intent lock: `interaction`; a Fiber
+    /// funding cell: `channel_open`; a standard lock: no lock call).
+    Plain { args_len: usize },
+}
+
+/// A lock whose reference by `type` one network's deployment lists and the
+/// other's does not, as `docs/metadata/scripts/*.toml` lists it, written out:
+/// `own`, the store's network's reference of the same lock (none where that
+/// network deploys none); `other`, each reference only the other network
+/// lists. On this network no cell holds the other network's Type ID, so a
+/// lock naming it runs no code here: anyone can create a cell under it (a
+/// lock runs only when its cell is spent), and it can never be spent.
+struct NetworkLock {
+    what: &'static str,
+    own: Option<&'static str>,
+    other: &'static [&'static str],
+    shape: LockShape,
+    /// A standard lock (access control only): a transaction does not call
+    /// one, so it is no `lock_calls` entry.
+    standard: bool,
+}
+
+const RGBPP_MAINNET: &str = "0xbc6c568a1a0d0a09f6844dc9d74ddb4343c32143ff25f727c59edf4fb72d6936";
+const RGBPP_SIGNET: &str = "0xd07598deec7ce7b5665310386b4abd06a6d48843e953c5cc2112ad0d5a220364";
+const RGBPP_TESTNET3: &str = "0x61ca7a4796a4eb19ca4f0d065cb9b10ddcf002f10f7cbb810c706cb6bb5c3248";
+const BTC_TIME_MAINNET: &str = "0x70d64497a075bd651e98ac030455ea200637ee325a12ad08aff03f1a117e5a62";
+const BTC_TIME_SIGNET: &str = "0x80a09eca26d77cea1f5a69471c59481be7404febf40ee90f886c36a948385b55";
+const BTC_TIME_TESTNET3: &str =
+    "0x00cdf8fab0f8ac638758ebf5ea5e4052b1d71e8a77b9f43139718621f6849326";
+const UTXOSWAP_INTENT_MAINNET: &str =
+    "0x3547c9aa563804e47ba3ebd37e6012e447c91a238f7aa71b1a75319f11df060e";
+const UTXOSWAP_INTENT_TESTNET: &str =
+    "0x4e9c30c8d6ce275740fbe69eae49c3d8c213578c5bd066f4938fe3c7dec6e101";
+const STABLEPP_INTENT_MAINNET: &str =
+    "0x56fb632a13abdad7308d2e034baae1cb049e8e8ff23cc7c0b69449f617549733";
+const STABLEPP_VAULT_MAINNET: &str =
+    "0x4ed68fcb7eaa4ff78d46a2fad88a32ce9caffd4b96a0a4bba96ff4871f018675";
+const DOTCELL_ACCOUNT_LOCK_TESTNET: &str =
+    "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd";
+const DOTCELL_ACCOUNT_TYPE_TESTNET: &str =
+    "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9";
+const DOTCELL_SALE_LOCK_MAINNET: &str =
+    "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879";
+const DOTCELL_SALE_LOCK_TESTNET: &str =
+    "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4";
+const ACP_MAINNET: &str = "0xd369597ff47f29fbc0d47d2e3775370d1250b85140c670e4718af712983a2354";
+const ACP_TESTNET: &str = "0x3419a1c09eb2567f6552ee7a8ecffd64155cffe0f1796e6e61ec088d740c1356";
+const ACP_TESTNET_DEPRECATED: &str =
+    "0x86a1c6987a4acbe1a887cca4c9dd2ac9fcb07405bbeda51b861b18bbf7492c4b";
+const MULTISIG_MAINNET: &str = "0xd1a9f877aed3f5e07cb9c52b61ab96d06f250ae6883cc7f0a2423db0976fc821";
+const MULTISIG_TESTNET: &str = "0x765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09";
+const OMNILOCK_MAINNET: &str = "0x9b819793a64463aed77c615d6cb226eea5487ccfc0783043a587254cda2b6f26";
+const OMNILOCK_MAINNET_2: &str =
+    "0xa4398768d87bd17aea1361edc3accd6a0117774dc4ebc813bfa173e8ac0d086d";
+const OMNILOCK_TESTNET: &str = "0xf329effd1c475a2978453c8600e1eaf0bc2087ee093c3ee64cc96ec6847752cb";
+const OMNILOCK_TESTNET_2: &str =
+    "0x79f90bb5e892d80dd213439eeab551120eb417678824f282b4ffb5f21bad2e1e";
+const PW_LOCK_MAINNET: &str = "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc";
+const PW_LOCK_TESTNET: &str = "0x58c5f491aba6d61678b7cf7edf4910b1f5e00ec0cde2f42e0abb4fd9aff25a63";
+const JOYID_MAINNET: &str = "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323";
+const JOYID_TESTNET: &str = "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac";
+
+/// Every lock protocol and standard lock whose `type` reference one network
+/// lists and the other does not, read on `network`.
+fn network_locks(network: &str) -> Vec<NetworkLock> {
+    let mainnet = network == "mainnet";
+    let pick = |on_mainnet: &'static [&'static str], on_testnet: &'static [&'static str]| {
+        if mainnet {
+            (on_mainnet, on_testnet)
+        } else {
+            (on_testnet, on_mainnet)
+        }
+    };
+    let lock = |what: &'static str,
+                (own, other): (&'static [&'static str], &'static [&'static str]),
+                shape: LockShape,
+                standard: bool| NetworkLock {
+        what,
+        own: own.first().copied(),
+        other,
+        shape,
+        standard,
+    };
+    vec![
+        lock(
+            "the RGB++ lock",
+            pick(&[RGBPP_MAINNET], &[RGBPP_SIGNET, RGBPP_TESTNET3]),
+            LockShape::TypedOutput,
+            false,
+        ),
+        lock(
+            "the BTC time lock",
+            pick(&[BTC_TIME_MAINNET], &[BTC_TIME_SIGNET, BTC_TIME_TESTNET3]),
+            LockShape::FromRgbpp,
+            false,
+        ),
+        lock(
+            "the UTXOSwap intent lock",
+            pick(&[UTXOSWAP_INTENT_MAINNET], &[UTXOSWAP_INTENT_TESTNET]),
+            LockShape::Intent,
+            false,
+        ),
+        lock(
+            "the Stable++ vault lock",
+            pick(&[STABLEPP_VAULT_MAINNET], &[]),
+            LockShape::Plain { args_len: 20 },
+            false,
+        ),
+        lock(
+            "the Stable++ intent lock",
+            pick(&[STABLEPP_INTENT_MAINNET], &[]),
+            LockShape::Plain { args_len: 20 },
+            false,
+        ),
+        lock(
+            "the .cell account lock",
+            pick(
+                &[DOTCELL_ACCOUNT_LOCK_MAINNET],
+                &[DOTCELL_ACCOUNT_LOCK_TESTNET],
+            ),
+            LockShape::Plain { args_len: 0 },
+            false,
+        ),
+        lock(
+            "the .cell sale lock",
+            pick(&[DOTCELL_SALE_LOCK_MAINNET], &[DOTCELL_SALE_LOCK_TESTNET]),
+            LockShape::Listing,
+            false,
+        ),
+        lock(
+            "the Fiber funding lock",
+            pick(&[FIBER_FUNDING_MAINNET], &[FIBER_FUNDING_TESTNET]),
+            LockShape::Plain { args_len: 20 },
+            false,
+        ),
+        lock(
+            "the Fiber commitment lock",
+            pick(&[FIBER_COMMITMENT_MAINNET], &[FIBER_COMMITMENT_TESTNET]),
+            LockShape::Plain { args_len: 57 },
+            false,
+        ),
+        lock(
+            "anyone-can-pay",
+            pick(&[ACP_MAINNET], &[ACP_TESTNET, ACP_TESTNET_DEPRECATED]),
+            LockShape::Plain { args_len: 20 },
+            true,
+        ),
+        lock(
+            "the second multisig",
+            pick(&[MULTISIG_MAINNET], &[MULTISIG_TESTNET]),
+            LockShape::Plain { args_len: 20 },
+            true,
+        ),
+        lock(
+            "omni-lock",
+            pick(
+                &[OMNILOCK_MAINNET, OMNILOCK_MAINNET_2],
+                &[OMNILOCK_TESTNET, OMNILOCK_TESTNET_2],
+            ),
+            LockShape::Plain { args_len: 22 },
+            true,
+        ),
+        lock(
+            "pw-lock",
+            pick(&[PW_LOCK_MAINNET], &[PW_LOCK_TESTNET]),
+            LockShape::Plain { args_len: 20 },
+            true,
+        ),
+        lock(
+            "JoyID",
+            pick(&[JOYID_MAINNET], &[JOYID_TESTNET]),
+            LockShape::Plain { args_len: 22 },
+            true,
+        ),
+    ]
+    .into_iter()
+    .filter(|lock| !lock.other.is_empty())
+    .collect()
+}
+
+/// A `.cell` name of `network` owned by `owner` and managed by `[0x21; 20]`:
+/// the Cells Account type script and lock of that network, under its
+/// namespace (the layout of [`dotcell_name_under`], which is mainnet's and
+/// sets the manager to the owner).
+fn dotcell_name_on(
+    network: &str,
+    capacity_ckb: u64,
+    label: &str,
+    owner: [u8; 20],
+) -> (CellOutput, String) {
+    let (lock_code, type_code, namespace) = if network == "mainnet" {
+        (
+            DOTCELL_ACCOUNT_LOCK_MAINNET,
+            DOTCELL_ACCOUNT_TYPE_MAINNET,
+            DOTCELL_NAMESPACE_MAINNET,
+        )
+    } else {
+        (
+            DOTCELL_ACCOUNT_LOCK_TESTNET,
+            DOTCELL_ACCOUNT_TYPE_TESTNET,
+            DOTCELL_NAMESPACE,
+        )
+    };
+    let mut bytes = vec![3u8];
+    bytes.extend_from_slice(&DotCellParser::records_hash(&[0, 0]));
+    bytes.extend_from_slice(&[0u8; 20]);
+    bytes.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(&[0x21; 20]);
+    bytes.extend_from_slice(label.as_bytes());
+    (
+        output(
+            capacity_ckb,
+            by_type(lock_code, &[]),
+            Some(Script {
+                code_hash: type_code.to_string(),
+                hash_type: "type".to_string(),
+                args: namespace.to_string(),
+            }),
+        ),
+        data(&bytes),
+    )
+}
+
+/// A script under `code_hash` by `type`.
+fn by_type(code_hash: &str, args: &[u8]) -> Script {
+    Script {
+        code_hash: code_hash.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// An xUDT type script whose args `seed` sets (one type group a cell).
+fn xudt_of(seed: u8) -> Script {
+    Script {
+        args: format!("0x{}", hex::encode([seed; 32])),
+        ..xudt_type()
+    }
+}
+
+/// 36 bytes of RGB++ lock args: output index 1, a BTC txid of `seed`.
+fn rgbpp_args(seed: u8) -> Vec<u8> {
+    let mut args = 1u32.to_le_bytes().to_vec();
+    args.extend([seed; 32]);
+    args
+}
+
+/// UTXOSwap AddLiquidity intent args (a mainnet vector) naming `owner`'s
+/// lock as the intent's owner.
+fn intent_args(owner: u8) -> Vec<u8> {
+    let mut args = hex::decode("0001d85947f67df16556a1caef3b7f939a69fb2329273406698f36e9bdf46db404176859b0ba3a6b00000000000000000000000000000000013a219800000000000000000000000000805e9700000000000000000000000000506c0300000000000000000000000000ee670300000000000000000000000000").unwrap();
+    let owner_hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&lock(owner));
+    args[..20].copy_from_slice(&owner_hash[..20]);
+    args
+}
+
+/// The first 20 bytes of `script`'s hash (a `.cell` owner).
+fn hash20(script: &Script) -> [u8; 20] {
+    ckbadger_indexer::parser::ScriptParser::compute_script_hash(script)[..20]
+        .try_into()
+        .unwrap()
+}
+
+/// Every reference of `lock`, its own first: `(code hash, is the other
+/// network's)`.
+fn lock_references(lock: &NetworkLock) -> Vec<(&'static str, bool)> {
+    lock.own
+        .iter()
+        .map(|&code| (code, false))
+        .chain(lock.other.iter().map(|&code| (code, true)))
+        .collect()
+}
+
+/// The tag of the block-2 transaction of the `n`th lock of
+/// [`network_locks`].
+fn network_lock_tag(n: usize) -> u16 {
+    0x0210 + n as u16
+}
+
+/// Re-sync round E, rule 1, on `network`: block 1 makes RGB++ cells (one per
+/// BTC time lock reference, tx 0x0101) and `.cell` names (one per sale lock
+/// reference, tx 0x0102); block 2 has one transaction per lock of
+/// [`network_locks`] ([`network_lock_tag`]), making a cell under each of its
+/// references by its shape, the network's own beside the other network's
+/// (a sale lock reference's cell is the offer cell of a name handed to it).
+fn network_locks_chain(network: &str) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let locks = network_locks(network);
+    let rgbpp_own = if network == "mainnet" {
+        RGBPP_MAINNET
+    } else {
+        RGBPP_TESTNET3
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..24).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let btc = locks
+        .iter()
+        .find(|lock| lock.shape == LockShape::FromRgbpp)
+        .map(lock_references)
+        .unwrap_or_default();
+    let sales = locks
+        .iter()
+        .find(|lock| lock.shape == LockShape::Listing)
+        .map(lock_references)
+        .unwrap_or_default();
+    // Block 1: the RGB++ cells the BTC time lock cells come from, the names
+    // the offer cells take.
+    let mut seeds: Vec<(CellOutput, String)> = (0..btc.len())
+        .map(|k| {
+            let (cell, bytes) = typed(1_000, 0, xudt_of(0x60 + k as u8), &amount(100));
+            (
+                CellOutput {
+                    lock: by_type(rgbpp_own, &rgbpp_args(0x60 + k as u8)),
+                    ..cell
+                },
+                bytes,
+            )
+        })
+        .collect();
+    seeds.push(plain(FUND - 1_000 * btc.len() as u64 - 1, 0x20));
+    let mut names: Vec<(CellOutput, String)> = (0..sales.len())
+        .map(|k| dotcell_name_on(network, 1_000, &format!("sale{k}"), [0x21; 20]))
+        .collect();
+    let mut name_witnesses = vec![witness_with_records(&[0, 0]); sales.len()];
+    names.push(plain(FUND - 1_000 * sales.len() as u64 - 1, 0x21));
+    name_witnesses.push("0x".to_string());
+    chain.push(
+        t(1),
+        vec![
+            tx(0x0101, vec![funding(0)], seeds, vec![]),
+            tx(0x0102, vec![funding(1)], names, name_witnesses),
+        ],
+    );
+    // Block 2: one transaction a lock.
+    let mut txs = Vec::new();
+    for (n, network_lock) in locks.iter().enumerate() {
+        let funder = 2 + n as u32;
+        let owner = 0x20 + funder as u8;
+        let refs = lock_references(network_lock);
+        let mut inputs = vec![funding(funder)];
+        let mut outputs = Vec::new();
+        let mut witnesses = Vec::new();
+        for (k, &(code, _)) in refs.iter().enumerate() {
+            let seed = 0x40 + k as u8;
+            match network_lock.shape {
+                LockShape::TypedOutput => {
+                    let (cell, bytes) = typed(500, 0, xudt_of(seed), &amount(10));
+                    outputs.push((
+                        CellOutput {
+                            lock: by_type(code, &rgbpp_args(seed)),
+                            ..cell
+                        },
+                        bytes,
+                    ));
+                }
+                LockShape::FromRgbpp => {
+                    inputs.push(input(tx_hash(0x0101), k as u32));
+                    let (cell, bytes) = typed(999, 0, xudt_of(0x60 + k as u8), &amount(100));
+                    let mut args = vec![0x01; 4];
+                    args.extend([seed; 32]);
+                    outputs.push((
+                        CellOutput {
+                            lock: by_type(code, &args),
+                            ..cell
+                        },
+                        bytes,
+                    ));
+                }
+                LockShape::Intent => outputs.push((
+                    output(500, by_type(code, &intent_args(owner)), None),
+                    "0x".to_string(),
+                )),
+                LockShape::Listing => {
+                    inputs.push(input(tx_hash(0x0102), k as u32));
+                    let mut sale_args = [seed; 32].to_vec();
+                    sale_args.extend(1_000_000_000_000u64.to_le_bytes());
+                    let sale_lock = by_type(code, &sale_args);
+                    witnesses.push(witness_with_records(&[0, 0]));
+                    outputs.push(dotcell_name_on(
+                        network,
+                        1_000,
+                        &format!("sale{k}"),
+                        hash20(&sale_lock),
+                    ));
+                    witnesses.push("0x".to_string());
+                    outputs.push((output(100, sale_lock, None), "0x".to_string()));
+                }
+                LockShape::Plain { args_len } => outputs.push((
+                    output(500, by_type(code, &vec![seed; args_len]), None),
+                    "0x".to_string(),
+                )),
+            }
+        }
+        let spent: u64 = outputs
+            .iter()
+            .map(|(cell, _)| {
+                u64::from_str_radix(cell.capacity.trim_start_matches("0x"), 16).unwrap()
+            })
+            .sum::<u64>()
+            / 100_000_000;
+        let brought: u64 = match network_lock.shape {
+            LockShape::FromRgbpp | LockShape::Listing => 1_000 * refs.len() as u64,
+            _ => 0,
+        };
+        outputs.push(plain(FUND + brought - spent - 1, owner));
+        if !witnesses.is_empty() {
+            witnesses.push("0x".to_string());
+            witnesses.resize(inputs.len().max(outputs.len()), "0x".to_string());
+        }
+        txs.push(tx(network_lock_tag(n), inputs, outputs, witnesses));
+    }
+    chain.push(t(2), txs);
+    chain.blocks
+}
+
+/// What a store must hold of the `n`th lock's transaction of
+/// [`network_locks_chain`]: its protocol actions as `(protocol, action)`,
+/// sorted; the code hashes of its called locks, sorted. A cell under the
+/// other network's reference is read as the cell of a lock nothing
+/// registers: it makes no action of its own and is a called lock.
+fn expected_network_lock_tx(
+    network: &str,
+    lock: &NetworkLock,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let refs = lock_references(lock);
+    let own = refs.iter().filter(|(_, other)| !other).count();
+    let other = refs.len() - own;
+    let actions: Vec<(&str, &str)> = match lock.shape {
+        LockShape::TypedOutput => vec![("rgbpp", "receive"); own],
+        // The other network's cell is no BTC time lock: the RGB++ cell left
+        // for a lock RGB++ does not know.
+        LockShape::FromRgbpp => std::iter::repeat_n(("rgbpp", "btc_time_locked"), own)
+            .chain(std::iter::repeat_n(("rgbpp", "leap_to_ckb"), other))
+            .collect(),
+        LockShape::Intent => vec![("utxoswap", "add_liquidity_submitted"); own],
+        // The other network's offer cell is no sale: the name is
+        // transferred to a lock.
+        LockShape::Listing => std::iter::repeat_n(("dotcell", "list"), own)
+            .chain(std::iter::repeat_n(("dotcell", "transfer"), other))
+            .collect(),
+        LockShape::Plain { .. } => match lock.what {
+            "the Stable++ vault lock" => vec![("stablepp", "open_vault"); own],
+            "the Stable++ intent lock" => vec![("stablepp", "interaction"); own],
+            "the Fiber funding lock" => vec![("fiber", "channel_open"); own],
+            _ => vec![],
+        },
+    };
+    let mut actions: Vec<(String, String)> = actions
+        .into_iter()
+        .map(|(protocol, action)| (protocol.to_string(), action.to_string()))
+        .collect();
+    actions.sort();
+    let mut calls: Vec<String> = refs
+        .iter()
+        .filter(|(_, other)| *other || !lock.standard)
+        .map(|(code, _)| code.to_string())
+        .collect();
+    if lock.shape == LockShape::Listing {
+        // The names' own lock, the network's Cells Account lock (a protocol
+        // lock, so a called one).
+        calls.push(
+            if network == "mainnet" {
+                DOTCELL_ACCOUNT_LOCK_MAINNET
+            } else {
+                DOTCELL_ACCOUNT_LOCK_TESTNET
+            }
+            .to_string(),
+        );
+    }
+    calls.sort();
+    calls.dedup();
+    (actions, calls)
+}
+
+/// What a store holds of transaction `tag`: its protocol actions as
+/// `(protocol, action)`, sorted; the code hashes of its called locks,
+/// sorted.
+fn network_lock_tx_of(store: &CkbadgerStore, tag: u16) -> (Vec<(String, String)>, Vec<String>) {
+    let hash = tx_hash(tag);
+    let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+    let actions = store
+        .get_tx_actions(block, tx_index, &hash)
+        .unwrap()
+        .expect("the activity row");
+    let mut protocol_actions: Vec<(String, String)> = actions
+        .protocol_actions
+        .iter()
+        .map(|action| (action.protocol.clone(), action.action.clone()))
+        .collect();
+    protocol_actions.sort();
+    let mut calls: Vec<String> = actions
+        .lock_calls
+        .iter()
+        .map(|call| format!("0x{}", hex::encode(&call.lock_code_hash)))
+        .collect();
+    calls.sort();
+    calls.dedup();
+    (protocol_actions, calls)
+}
+
+/// Re-sync round E, rule 1 (the lead's): every reader of the registry asks
+/// it for the store's network. For each lock protocol and standard lock one
+/// network lists and the other does not, a cell under the other network's
+/// `type` reference, made beside one under the network's own (on testnet,
+/// the Stable++ locks, which only mainnet deploys, alone), is no action, no
+/// protocol count and no standard lock on either network: a called lock like
+/// any lock nothing registers. Both sync paths write one store on every cut
+/// (the live path a block a batch, in one batch, in chunks, the parser
+/// ahead), and every block rolls back byte-equal.
+///
+/// The union of both networks' references read each such cell as its lock's
+/// (an RGB++ `receive`, a `btc_time_locked`, an intent `submitted` for ever,
+/// a Stable++ `open_vault` on testnet, a `.cell` listing) and each standard
+/// lock's as a lock no transaction calls.
+#[tokio::test]
+async fn a_lock_under_the_other_networks_type_id_is_an_ordinary_cell_on_both_sync_paths() {
+    let mut wrong = Vec::new();
+    for network in ["mainnet", "testnet"] {
+        let chain = network_locks_chain(network);
+        assert_written_alike_everywhere_on(network, &format!("{network} locks"), &chain).await;
+        let (bulk, per_block, one_batch) = three_ways_on(network, &chain, 2)
+            .await
+            .unwrap_or_else(|stops| panic!("{network}: {stops}"));
+        for (n, lock) in network_locks(network).iter().enumerate() {
+            let expected = expected_network_lock_tx(network, lock);
+            for (path, store) in [
+                ("bulk", &bulk.domain),
+                ("live, a block a batch", &per_block.domain),
+                ("live, one batch", &one_batch.domain),
+            ] {
+                let held = network_lock_tx_of(store, network_lock_tag(n));
+                if held != expected {
+                    wrong.push(format!(
+                        "{network}, {}, {path}: held {held:?}, not {expected:?}",
+                        lock.what
+                    ));
+                }
             }
         }
     }
