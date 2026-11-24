@@ -1395,9 +1395,13 @@ fn convert_lock_calls(
         .collect()
 }
 
+/// A stored protocol action as the API serves it. `committed`: the action is
+/// a committed transaction's (false for a tx-pool row), which decides what a
+/// Fiber action may say of its channel ([`super::fiber::fiber_action_channel`]).
 fn convert_protocol_action(
     store: &CkbadgerStore,
     action: &ckbadger_store::types::ProtocolAction,
+    committed: bool,
 ) -> anyhow::Result<ProtocolActionResponse> {
     let metadata = action.metadata_value().map_err(|e| {
         anyhow::anyhow!(
@@ -1417,7 +1421,7 @@ fn convert_protocol_action(
     })?;
     let context = format!("{}/{} protocol metadata", action.protocol, action.action);
     let fiber_channel = (action.protocol == "fiber")
-        .then(|| super::fiber::fiber_action_channel(store, &action.action, &metadata))
+        .then(|| super::fiber::fiber_action_channel(store, &action.action, &metadata, committed))
         .transpose()?;
     Ok(ProtocolActionResponse {
         protocol: action.protocol.clone(),
@@ -1482,7 +1486,7 @@ pub(crate) fn build_activity_response(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(|action| convert_protocol_action(store, action))
+            .map(|action| convert_protocol_action(store, action, pool.is_none()))
             .collect::<anyhow::Result<Vec<_>>>()?,
         roles: participant_roles::names(participant.roles),
         tags: participant.tags,
@@ -1585,7 +1589,7 @@ pub(crate) fn build_global_activity_response_with_pool(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(|action| convert_protocol_action(store, action))
+            .map(|action| convert_protocol_action(store, action, pool_record.is_none()))
             .collect::<anyhow::Result<Vec<_>>>()?,
         type_calls: convert_type_calls(script_info_cache, &actions.type_calls)?,
         lock_calls: convert_lock_calls(script_info_cache, &actions.lock_calls)?,

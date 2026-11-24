@@ -472,6 +472,7 @@ export const feedSamples = {
         },
         fiberChannel: {
           channelId: `0x5c2d61a7${'00'.repeat(26)}91f0`,
+          noChannel: false,
           cell: { txHash: `0x0d3870bb${'00'.repeat(26)}6e26`, index: 0 },
         },
       },

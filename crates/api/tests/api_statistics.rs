@@ -3746,6 +3746,7 @@ async fn daily_activity_kinds_are_what_the_activity_filter_lists_and_sum_to_all(
         BatchWriter::accumulate_tx_activity_stats(classified, &mut day).unwrap();
         // A cellbase has its `tx_index` row and no `activities` row.
         index_tx_of_actions(&mut batch, actions);
+        put_fiber_channels_of_actions(&mut batch, actions);
         if !actions.is_cellbase {
             batch.put_tx_actions(classified);
         }

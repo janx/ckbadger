@@ -1553,10 +1553,13 @@ interface ActivityProtocolAction {
  * The channel a Fiber activity action belongs to (`channelId` is a 32-byte channel id), and the
  * action's Fiber cell (`cell`, its out point: the funding cell of an open / close / force close,
  * the spent commitment cell of a settlement / revocation), named whether or not a channel tracked
- * it.
+ * it. `channelId` is set only when the channel's row exists (re-sync round B, round 2: a tx-pool
+ * row's pending open has none yet); `noChannel` is true only for a committed transaction's
+ * commitment-lock cell no channel tracked: it belongs to no channel. A pool row never says so.
  */
 export interface FiberActionChannel {
   channelId: string | null;
+  noChannel: boolean;
   cell: { txHash: string; index: number };
 }
 

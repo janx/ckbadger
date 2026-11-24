@@ -28,7 +28,11 @@ function settlement(channelId: string | null, capacity = '49900000000'): Activit
     protocolName: 'Fiber',
     action: 'settlement',
     metadata: { commitmentOutpoint: outPoint(seed), capacity },
-    fiberChannel: { channelId, cell: { txHash: `0x${seed.repeat(32)}`, index: 0 } },
+    fiberChannel: {
+      channelId,
+      noChannel: channelId === null,
+      cell: { txHash: `0x${seed.repeat(32)}`, index: 0 },
+    },
   };
 }
 
@@ -120,5 +124,55 @@ describe('a Fiber action’s channel (re-sync round B)', () => {
       `/mainnet/fiber/channels/${third}`,
     ]);
     expect(row).not.toHaveTextContent('×2');
+  });
+});
+
+/**
+ * Re-sync round B, round 2 (R5): a tx-pool row claims nothing the store cannot know. The API names
+ * a channel only when its row exists, and says a cell belongs to no channel (`noChannel`) only of
+ * a committed transaction. A pending action whose channel the store does not hold yet names its
+ * cell, by the cell's role, and says nothing of a channel.
+ */
+describe('a pending Fiber action’s cell (round 2, R5)', () => {
+  const pendingTx = `0x${'f7'.repeat(32)}`;
+  const pending = (
+    action: string,
+    key: string,
+    cell: { txHash: string; index: number }
+  ): ActivityProtocolAction => ({
+    protocol: 'fiber',
+    protocolName: 'Fiber',
+    action,
+    metadata: { [key]: `0x${cell.txHash.slice(2)}00000000`, capacity: '50000000000' },
+    fiberChannel: { channelId: null, noChannel: false, cell },
+  });
+
+  it('a pending open names its funding cell, and no channel page', () => {
+    render(
+      <Note pa={pending('channel_open', 'channelOutpoint', { txHash: pendingTx, index: 0 })} />
+    );
+    const cell = `${shortenHash(pendingTx, 'row')}:0`;
+    expect(document.body).toHaveTextContent(`Fiber funding cell ${cell} · 500 CKB`);
+    expect(document.body).not.toHaveTextContent(/channel/);
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', `/mainnet/cell/${pendingTx}-0`);
+  });
+
+  it('a pending spend of a commitment cell the store does not hold says nothing of a channel', () => {
+    const spent = `0x${'f8'.repeat(32)}`;
+    render(<Note pa={pending('settlement', 'commitmentOutpoint', { txHash: spent, index: 0 })} />);
+    expect(document.body).toHaveTextContent(
+      `Fiber commitment-lock cell ${shortenHash(spent, 'row')}:0 · 500 CKB`
+    );
+    expect(document.body).not.toHaveTextContent('not part of any channel');
+  });
+
+  it('refuses a resolution that names a channel and says there is none', () => {
+    const both = pending('channel_close', 'channelOutpoint', { txHash: pendingTx, index: 0 });
+    both.fiberChannel = { ...both.fiberChannel!, channelId: CHANNEL, noChannel: true };
+    expect(() => protocolActionNoteFacts(both, 'row', 'summary')).toThrow(
+      'fiber:channel_close names channel'
+    );
   });
 });

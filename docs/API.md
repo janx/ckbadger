@@ -1217,11 +1217,15 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
   transaction (one per Fiber-role input, then one `channel_open` per funding output), its metadata
   naming the cell's out point (`channelOutpoint`, `commitmentOutpoint`, `oldCommitmentOutpoint` /
   `newCommitmentOutpoint`: `0x` + the 36-byte key, transaction hash then index little-endian).
-  It carries `fiberChannel: { channelId, cell: { txHash, index } }`, resolved when the API reads
-  it: `cell` is the action's cell; `channelId` the channel it belongs to (a funding cell's out
-  point is its channel; a spent commitment cell's channel is the one that tracked it), `null` for
-  a commitment-lock cell no channel tracked, an ordinary cell. Absent on every other protocol's
-  action.
+  It carries `fiberChannel: { channelId, noChannel, cell: { txHash, index } }`, resolved when the
+  API reads it: `cell` is the action's cell; `channelId` the channel it belongs to (a funding
+  cell's out point is its channel; a spent commitment cell's channel is the one that tracked it),
+  named only when that channel's row exists in the request's view; `noChannel` is `true` only for
+  a committed transaction's commitment-lock cell no channel tracked (an ordinary cell, part of no
+  channel). A tx-pool row resolves against the committed store and never says `noChannel`: a
+  pending open's funding cell has no channel row until the block, and a pending spend of a
+  commitment cell the store does not track (its force close pending too) names no channel; both
+  are `channelId: null, noChannel: false`. Absent on every other protocol's action.
 
 ---
 

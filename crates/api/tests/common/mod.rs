@@ -1484,6 +1484,49 @@ pub fn put_tx_actions_indexed_keeping_headers(
     }
 }
 
+/// The channel row of every funding cell a committed Fiber action of
+/// `actions` names (`channelOutpoint`): an open channel of that out point.
+/// Re-sync round B, round 2 (R5): the API names a committed action's channel
+/// from its row, and a committed funding cell without one is the store
+/// contradicting itself, as the indexer never writes it.
+pub fn put_fiber_channels_of_actions(batch: &mut StoreBatch, actions: &TxActions) {
+    for action in &actions.protocol_actions {
+        if action.protocol != "fiber" {
+            continue;
+        }
+        let metadata = action.metadata_value().unwrap();
+        let Some(encoded) = metadata["channelOutpoint"].as_str() else {
+            continue;
+        };
+        let out_point = hex::decode(encoded.trim_start_matches("0x")).unwrap();
+        let (tx_hash, index) = ckbadger_store::keys::decode_fiber_outpoint(&out_point);
+        batch.put_fiber_channel(
+            &ckbadger_store::keys::encode_fiber_channel_id(&tx_hash, index),
+            &ckbadger_store::types::FiberChannel {
+                funding_tx_hash: tx_hash.to_vec(),
+                funding_output_index: index,
+                state: ckbadger_store::types::FiberChannelState::Open,
+                capacity: 500_00000000,
+                udt_type_hash: None,
+                udt_amount: None,
+                open_block: actions.block_number,
+                open_timestamp: actions.timestamp,
+                close_tx_hash: None,
+                close_block: None,
+                close_timestamp: None,
+                commitment_tx_hash: None,
+                commitment_output_index: None,
+                delay_epoch: None,
+                settlement_tx_hash: None,
+                settlement_block: None,
+                settlement_timestamp: None,
+                participants: vec![],
+                funding_lock_args: vec![0x01; 20],
+            },
+        );
+    }
+}
+
 /// The `tx_index` / `tx_hash_map` entry an `activities` row of `actions`
 /// resolves to.
 pub fn index_tx_of_actions(batch: &mut StoreBatch, actions: &TxActions) {

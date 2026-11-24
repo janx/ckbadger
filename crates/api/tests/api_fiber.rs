@@ -1397,6 +1397,20 @@ mod fiber_live_chain {
         (tempfile::TempDir, tempfile::TempDir),
         TestCkbChain,
     ) {
+        let (config, dirs, chain) = live_config(network, blocks).await;
+        (create_router(config).await, dirs, chain)
+    }
+
+    /// [`live_app`]'s configuration, before a router is built over it (a test
+    /// that installs a tx-pool snapshot first builds its own state).
+    pub(super) async fn live_config(
+        network: &str,
+        blocks: &[BlockResponseWithCycles],
+    ) -> (
+        AppConfig,
+        (tempfile::TempDir, tempfile::TempDir),
+        TestCkbChain,
+    ) {
         let domain_dir = tempfile::tempdir().unwrap();
         let append_dir = tempfile::tempdir().unwrap();
         let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
@@ -1426,8 +1440,7 @@ mod fiber_live_chain {
             Some(chain.cleanup.clone()),
         );
         config.ckb_network = network.to_string();
-        let app = create_router(config).await;
-        (app, (domain_dir, append_dir), chain)
+        (config, (domain_dir, append_dir), chain)
     }
 
     /// `blocks` built by the BULK sync (the production facts builder,
@@ -2230,41 +2243,41 @@ async fn every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store() {
             fiber_of(ok_json(&app, &tx_of(shapes.open_b)).await),
             vec![
                 serde_json::json!({"action": "channel_open", "fiberChannel": {
-                    "channelId": id(shapes.open_b, 0), "cell": cell(shapes.open_b, 0)}}),
+                    "noChannel": false, "channelId": id(shapes.open_b, 0), "cell": cell(shapes.open_b, 0)}}),
                 serde_json::json!({"action": "channel_open", "fiberChannel": {
-                    "channelId": id(shapes.open_b, 1), "cell": cell(shapes.open_b, 1)}}),
+                    "noChannel": false, "channelId": id(shapes.open_b, 1), "cell": cell(shapes.open_b, 1)}}),
             ],
             "{path}: two funding outputs"
         );
         assert_eq!(
             fiber_of(ok_json(&app, &tx_of(shapes.spend_nowhere)).await),
             vec![serde_json::json!({"action": "settlement", "fiberChannel": {
-                "channelId": null, "cell": cell(shapes.nowhere, 0)}})],
+                "channelId": null, "noChannel": true, "cell": cell(shapes.nowhere, 0)}})],
             "{path}: a commitment cell from nowhere, spent"
         );
         assert_eq!(
             fiber_of(ok_json(&app, &tx_of(shapes.splice)).await),
             vec![
                 serde_json::json!({"action": "channel_close", "fiberChannel": {
-                    "channelId": id(shapes.open_a, 0), "cell": cell(shapes.open_a, 0)}}),
+                    "noChannel": false, "channelId": id(shapes.open_a, 0), "cell": cell(shapes.open_a, 0)}}),
                 serde_json::json!({"action": "channel_open", "fiberChannel": {
-                    "channelId": id(shapes.splice, 0), "cell": cell(shapes.splice, 0)}}),
+                    "noChannel": false, "channelId": id(shapes.splice, 0), "cell": cell(shapes.splice, 0)}}),
             ],
             "{path}: the splice"
         );
         assert_eq!(
             fiber_of(ok_json(&app, &tx_of(shapes.settle_d)).await),
             vec![serde_json::json!({"action": "settlement", "fiberChannel": {
-                "channelId": id(shapes.open_cd, 1), "cell": cell(shapes.rotate_d, 0)}})],
+                "noChannel": false, "channelId": id(shapes.open_cd, 1), "cell": cell(shapes.rotate_d, 0)}})],
             "{path}: the rotated commitment settles its channel"
         );
         assert_eq!(
             fiber_of(ok_json(&app, &tx_of(shapes.two_into_one)).await),
             vec![
                 serde_json::json!({"action": "force_close", "fiberChannel": {
-                    "channelId": id(shapes.open_b, 0), "cell": cell(shapes.open_b, 0)}}),
+                    "noChannel": false, "channelId": id(shapes.open_b, 0), "cell": cell(shapes.open_b, 0)}}),
                 serde_json::json!({"action": "channel_close", "fiberChannel": {
-                    "channelId": id(shapes.splice, 0), "cell": cell(shapes.splice, 0)}}),
+                    "noChannel": false, "channelId": id(shapes.splice, 0), "cell": cell(shapes.splice, 0)}}),
             ],
             "{path}: two funding inputs into one commitment output"
         );
@@ -2342,9 +2355,9 @@ async fn an_untracked_commitment_spent_ahead_reads_as_each_rule_says() {
             fiber_of(&spend_k_x),
             vec![
                 serde_json::json!({"action": "commitment_revocation", "fiberChannel": {
-                    "channelId": null, "cell": cell(names.open_x, 1)}}),
+                    "channelId": null, "noChannel": true, "cell": cell(names.open_x, 1)}}),
                 serde_json::json!({"action": "channel_close", "fiberChannel": {
-                    "channelId": id(names.open_x, 0), "cell": cell(names.open_x, 0)}}),
+                    "noChannel": false, "channelId": id(names.open_x, 0), "cell": cell(names.open_x, 0)}}),
             ],
             "{path}: K ahead of X's funding cell"
         );
@@ -2363,9 +2376,9 @@ async fn an_untracked_commitment_spent_ahead_reads_as_each_rule_says() {
             fiber_of(&spend_k0_k1),
             vec![
                 serde_json::json!({"action": "commitment_revocation", "fiberChannel": {
-                    "channelId": null, "cell": cell(names.nowhere, 0)}}),
+                    "channelId": null, "noChannel": true, "cell": cell(names.nowhere, 0)}}),
                 serde_json::json!({"action": "settlement", "fiberChannel": {
-                    "channelId": id(names.open_y, 0), "cell": cell(names.fc_y, 0)}}),
+                    "noChannel": false, "channelId": id(names.open_y, 0), "cell": cell(names.fc_y, 0)}}),
             ],
             "{path}: K0 ahead of Y's tracked commitment K1"
         );
@@ -2484,6 +2497,125 @@ async fn a_stage_that_completes_a_dao_withdrawal_states_the_transactions_one_fee
     assert_eq!(
         reads[0], reads[1],
         "the evidence over the live and the bulk store"
+    );
+}
+
+/// Re-sync round B, round 2 (R5; the read's A-2): a tx-pool row claims
+/// nothing the store cannot know. Its Fiber actions are resolved against the
+/// committed store of the request's view: a channel is named only when its
+/// row exists there, and "belongs to no channel" is said only of a committed
+/// transaction. A pending `channel_open` named the channel id its out point
+/// hashes to, which has no row until the block (its page answered 404); a
+/// pending spend of a commitment cell the index does not hold (its force close
+/// still pending) read `channelId: null`, which the page words as "not part
+/// of any channel". Through the pool list and an address's activities (page
+/// one's pool rows); the committed reading beside them is unchanged.
+#[tokio::test]
+async fn a_pool_rows_fiber_actions_name_a_channel_only_when_its_row_exists() {
+    use ckbadger_store::types::ProtocolAction;
+    let (blocks, shapes) = fiber_live_chain::shapes_chain();
+    let (config, _dirs, _chain) = fiber_live_chain::live_config("mainnet", &blocks).await;
+    let store = config.store.clone();
+    let id = |tx: [u8; 32], index: u32| ckbadger_store::keys::encode_fiber_channel_id(&tx, index);
+    let hex_of = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+    let out_point =
+        |tx: [u8; 32], index: u32| hex_of(&ckbadger_store::keys::encode_fiber_outpoint(&tx, index));
+    // C and D are committed, settled: their rows exist. B1's funding cell
+    // was spent into B1's force close at the chain's last block.
+    assert!(store
+        .get_fiber_channel(&id(shapes.open_cd, 0))
+        .unwrap()
+        .is_some());
+    let pending = [0xf7u8; 32];
+    let force_close = [0xf8u8; 32];
+    let lock = [0x41u8; 32];
+    let mut record = make_test_pool_record(
+        &pending,
+        &lock,
+        -500,
+        1_700_000_500_000,
+        ckbadger_api::pool::PoolStatus::Pending,
+    );
+    record.actions.as_mut().unwrap().protocol_actions = vec![
+        // a pending open: its funding cell is this pending transaction's
+        ProtocolAction::new(
+            "fiber",
+            "channel_open",
+            serde_json::json!({
+                "event": "channel_open",
+                "channelOutpoint": out_point(pending, 0),
+                "capacity": "50000000000",
+            }),
+        ),
+        // a pending spend of a commitment cell whose force close is pending:
+        // the committed index holds no row for it
+        ProtocolAction::new(
+            "fiber",
+            "settlement",
+            serde_json::json!({
+                "event": "settlement",
+                "commitmentOutpoint": out_point(force_close, 0),
+                "capacity": "49900000000",
+            }),
+        ),
+        // a pending spend of a cell the committed index holds: D's rotated
+        // commitment (a channel row exists)
+        ProtocolAction::new(
+            "fiber",
+            "settlement",
+            serde_json::json!({
+                "event": "settlement",
+                "commitmentOutpoint": out_point(shapes.rotate_d, 0),
+                "capacity": "49700000000",
+            }),
+        ),
+    ];
+    let state = test_app_state(config);
+    state
+        .pool_mirror
+        .publish(healthy_pool_snapshot(vec![record]));
+    let app = create_router_with_state(state).await;
+
+    let channels = |actions: &serde_json::Value| -> Vec<serde_json::Value> {
+        actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|action| action["fiberChannel"].clone())
+            .collect()
+    };
+    let expected = vec![
+        serde_json::json!({"channelId": null, "noChannel": false,
+            "cell": {"txHash": hex_of(&pending), "index": 0}}),
+        serde_json::json!({"channelId": null, "noChannel": false,
+            "cell": {"txHash": hex_of(&force_close), "index": 0}}),
+        serde_json::json!({"channelId": hex_of(&id(shapes.open_cd, 1)), "noChannel": false,
+            "cell": {"txHash": hex_of(&shapes.rotate_d), "index": 0}}),
+    ];
+    let pool = ok_json(&app, "/transactions/pool").await;
+    assert_eq!(
+        channels(&pool["data"][0]["activity"]["protocolActions"]),
+        expected,
+        "the pool list: {pool}"
+    );
+    let rows = ok_json(&app, &format!("/addresses/{}/activities", hex_of(&lock))).await;
+    assert_eq!(
+        channels(&rows["data"][0]["protocolActions"]),
+        expected,
+        "an address's pool row: {rows}"
+    );
+    // A committed transaction: a commitment cell no channel tracked belongs to
+    // none, said; a funding cell names its channel.
+    let spent = ok_json(
+        &app,
+        &format!("/transactions/{}", hex_of(&shapes.spend_nowhere)),
+    )
+    .await;
+    assert_eq!(
+        channels(&spent["activity"]["protocolActions"]),
+        vec![serde_json::json!({"channelId": null, "noChannel": true,
+            "cell": {"txHash": hex_of(&shapes.nowhere), "index": 0}})],
+        "{spent}"
     );
 }
 

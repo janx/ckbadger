@@ -2787,6 +2787,7 @@ async fn transaction_protocol_kind_lists_exactly_the_protocol_bucket() {
             .collect();
         index_tx_of_actions(&mut batch, &actions);
         batch.put_tx_actions(&actions);
+        put_fiber_channels_of_actions(&mut batch, &actions);
         batch.put_cell(&hash, 0, &cell, 11);
     }
     batch.commit().unwrap();

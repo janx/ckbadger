@@ -6,7 +6,8 @@
         "index": 0,
         "txHash": "0xe5511456d560f5c18faf55bfc404f545a63b03da595dbf10d1071f10fe94b880"
       },
-      "channelId": null
+      "channelId": null,
+      "noChannel": true
     },
     "metadata": {
       "capacity": "30000000000",
@@ -24,7 +25,8 @@
         "index": 0,
         "txHash": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc87"
       },
-      "channelId": "0x0cea737730a39a0575919d5b52fed98bfa3050bc49f25e0076de61cf5e747d08"
+      "channelId": "0x0cea737730a39a0575919d5b52fed98bfa3050bc49f25e0076de61cf5e747d08",
+      "noChannel": false
     },
     "metadata": {
       "capacity": "50000000000",
@@ -45,7 +47,8 @@
         "index": 0,
         "txHash": "0x9fb5f2842c6c29e1c375a3f9c36b9123562b3ddd426706bc6c13f6a00c3ee373"
       },
-      "channelId": "0xb22ee093db05cb9780871cbc036d68fce849d30daa41285b13d760477a5f1916"
+      "channelId": "0xb22ee093db05cb9780871cbc036d68fce849d30daa41285b13d760477a5f1916",
+      "noChannel": false
     },
     "metadata": {
       "capacity": "49900000000",

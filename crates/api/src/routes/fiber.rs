@@ -241,9 +241,18 @@ fn format_hex(bytes: &[u8]) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FiberActionChannelResponse {
-    /// `null`: a cell with a Fiber commitment lock that no channel tracked —
-    /// an ordinary cell that belongs to no channel.
+    /// The channel the action's cell belongs to, named only when that
+    /// channel's row exists in the request's view (re-sync round B, round 2,
+    /// R5). `null`: a commitment-lock cell no channel tracked (`noChannel`),
+    /// or, in a tx-pool row, a cell the committed store holds no channel for
+    /// yet (a pending open's funding cell; a commitment cell whose force close
+    /// is pending too).
     pub channel_id: Option<String>,
+    /// `true` only for a COMMITTED transaction's commitment-lock cell that no
+    /// channel tracked: it belongs to no channel, an ordinary cell. A tx-pool
+    /// row never says so: what its cell belongs to is not known until the
+    /// block.
+    pub no_channel: bool,
     /// The action's Fiber cell: the out point its metadata names, decoded —
     /// the funding cell of an open / close / force close, the spent commitment
     /// cell of a settlement / revocation. Named whether or not a channel
@@ -261,17 +270,24 @@ pub struct FiberActionCell {
 
 /// Resolve a Fiber action's channel from the out point its metadata names:
 /// a funding cell's out point (`channelOutpoint` of `channel_open`,
-/// `channel_close`, `force_close`) IS its channel's identity; a spent
-/// commitment cell's (`commitmentOutpoint` of `settlement`,
+/// `channel_close`, `force_close`) is its channel's identity (the id is its
+/// blake2b); a spent commitment cell's (`commitmentOutpoint` of `settlement`,
 /// `oldCommitmentOutpoint` of `commitment_revocation`) channel is the one the
 /// commitment index says tracked it, or none. A Fiber action without its out
 /// point, or of an unknown kind, is the indexer's row contradicting this
-/// reader: an error, never a guess. A pool row resolves against the committed
-/// store, as a committed row does.
+/// reader: an error, never a guess.
+///
+/// The channel is named only when its row exists in `store` (the request's
+/// view). A `committed` transaction's funding cell always has one, and an
+/// index row always names an existing channel: a missing row is an error. A
+/// tx-pool row (`committed` false) resolves against the committed store: a
+/// pending open's funding cell has no channel row until the block, so it
+/// names none; and it never says a cell belongs to no channel (`no_channel`).
 pub(crate) fn fiber_action_channel(
     store: &ckbadger_store::CkbadgerStore,
     action: &str,
     metadata: &serde_json::Value,
+    committed: bool,
 ) -> anyhow::Result<FiberActionChannelResponse> {
     let (key, tracked_commitment) = match action {
         "channel_open" | "channel_close" | "force_close" => ("channelOutpoint", false),
@@ -291,14 +307,27 @@ pub(crate) fn fiber_action_channel(
             anyhow::anyhow!("fiber {action} {key} is not a 36-byte out point: {encoded}")
         })?;
     let (tx_hash, index) = ckbadger_store::keys::decode_fiber_outpoint(&out_point);
-    let channel_id = if tracked_commitment {
+    let named = if tracked_commitment {
         store.get_fiber_channel_id_by_commitment(&tx_hash, index)?
     } else {
         Some(ckbadger_store::keys::encode_fiber_channel_id(
             &tx_hash, index,
         ))
     };
+    let channel_id = match named {
+        None => None,
+        Some(id) if store.get_fiber_channel(&id)?.is_some() => Some(id),
+        // A pool row's funding cell no committed channel has: its open is
+        // pending.
+        Some(_) if !committed && !tracked_commitment => None,
+        Some(id) => anyhow::bail!(
+            "fiber {action} {key} {encoded} names channel {} with no channel row \
+             (committed transaction: {committed})",
+            format_hex(&id)
+        ),
+    };
     Ok(FiberActionChannelResponse {
+        no_channel: committed && tracked_commitment && channel_id.is_none(),
         channel_id: channel_id.map(|id| format_hex(&id)),
         cell: FiberActionCell {
             tx_hash: format_hex(&tx_hash),
@@ -1060,6 +1089,8 @@ mod tests {
     /// A Fiber action's channel is resolved from the out point it names; an
     /// action without one, or of a kind this reader does not know, is the
     /// indexer's row contradicting the reader: an error, never a guess.
+    /// Re-sync round B, round 2 (R5): the channel is named only when its row
+    /// exists; "no channel" is said only of a committed transaction.
     #[test]
     fn fiber_action_channel_needs_the_actions_out_point() {
         let dir = tempfile::tempdir().unwrap();
@@ -1068,58 +1099,90 @@ mod tests {
             "0x{}",
             hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&[0x52; 32], 3))
         );
-
-        // An untracked commitment cell belongs to no channel; its cell is
-        // named.
-        assert_eq!(
+        let other = format!(
+            "0x{}",
+            hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&[0x53; 32], 0))
+        );
+        let channel_id = ckbadger_store::keys::encode_fiber_channel_id(&[0x52; 32], 3);
+        let mut batch = ckbadger_store::batch::StoreBatch::new(&store);
+        batch.put_fiber_channel(
+            &channel_id,
+            &ckbadger_store::types::FiberChannel {
+                funding_tx_hash: vec![0x52; 32],
+                funding_output_index: 3,
+                state: FiberChannelState::Open,
+                capacity: 500_00000000,
+                udt_type_hash: None,
+                udt_amount: None,
+                open_block: 100,
+                open_timestamp: 1_700_000_000,
+                close_tx_hash: None,
+                close_block: None,
+                close_timestamp: None,
+                commitment_tx_hash: None,
+                commitment_output_index: None,
+                delay_epoch: None,
+                settlement_tx_hash: None,
+                settlement_block: None,
+                settlement_timestamp: None,
+                participants: vec![],
+                funding_lock_args: vec![0xCC; 20],
+            },
+        );
+        batch.commit().unwrap();
+        let resolve = |action: &str, key: &str, out_point: &str, committed: bool| {
             fiber_action_channel(
                 &store,
-                "settlement",
-                &serde_json::json!({ "commitmentOutpoint": out_point }),
+                action,
+                &serde_json::json!({ key: out_point }),
+                committed,
             )
-            .unwrap(),
+        };
+
+        // An untracked commitment cell of a committed transaction belongs to
+        // no channel, said; its cell is named. In a pool row, nothing is said.
+        assert_eq!(
+            resolve("settlement", "commitmentOutpoint", &out_point, true).unwrap(),
             FiberActionChannelResponse {
                 channel_id: None,
+                no_channel: true,
                 cell: FiberActionCell {
                     tx_hash: format_hex(&[0x52; 32]),
                     index: 3
                 }
             }
         );
-        // A funding out point is its channel.
-        assert_eq!(
-            fiber_action_channel(
-                &store,
-                "channel_close",
-                &serde_json::json!({ "channelOutpoint": out_point }),
-            )
-            .unwrap()
-            .channel_id,
-            Some(format_hex(&ckbadger_store::keys::encode_fiber_channel_id(
-                &[0x52; 32],
-                3
-            )))
-        );
+        let pending = resolve("settlement", "commitmentOutpoint", &out_point, false).unwrap();
+        assert_eq!((pending.channel_id, pending.no_channel), (None, false));
+        // A funding out point is its channel, when the channel's row exists.
+        for committed in [true, false] {
+            let close = resolve("channel_close", "channelOutpoint", &out_point, committed).unwrap();
+            assert_eq!(
+                (close.channel_id, close.no_channel),
+                (Some(format_hex(&channel_id)), false)
+            );
+        }
+        // A pool row's pending open: its funding cell has no channel row yet.
+        let open = resolve("channel_open", "channelOutpoint", &other, false).unwrap();
+        assert_eq!((open.channel_id, open.no_channel), (None, false));
+        // A committed funding cell whose channel has no row is the store
+        // contradicting itself.
+        let broken = resolve("channel_open", "channelOutpoint", &other, true)
+            .unwrap_err()
+            .to_string();
+        assert!(broken.contains("with no channel row"), "{broken}");
 
-        let missing = fiber_action_channel(&store, "settlement", &serde_json::json!({}))
+        let missing = fiber_action_channel(&store, "settlement", &serde_json::json!({}), true)
             .unwrap_err()
             .to_string();
         assert!(missing.contains("has no commitmentOutpoint"), "{missing}");
-        let short = fiber_action_channel(
-            &store,
-            "force_close",
-            &serde_json::json!({ "channelOutpoint": "0x1234" }),
-        )
-        .unwrap_err()
-        .to_string();
+        let short = resolve("force_close", "channelOutpoint", "0x1234", true)
+            .unwrap_err()
+            .to_string();
         assert!(short.contains("is not a 36-byte out point"), "{short}");
-        let unknown = fiber_action_channel(
-            &store,
-            "open",
-            &serde_json::json!({ "channelOutpoint": out_point }),
-        )
-        .unwrap_err()
-        .to_string();
+        let unknown = resolve("open", "channelOutpoint", &out_point, true)
+            .unwrap_err()
+            .to_string();
         assert!(unknown.contains("unknown fiber action open"), "{unknown}");
     }
 

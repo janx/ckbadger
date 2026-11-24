@@ -123,6 +123,7 @@ async fn address_activities_response(
         },
     );
     batch.put_tx_actions(actions);
+    put_fiber_channels_of_actions(&mut batch, actions);
     batch.put_addr_tx(lock_hash, 88, 1, &AddrTxValue::new(0, false, true, 0));
     batch.commit().unwrap();
     sync_address_tx_counters(&core_store, lock_hash);

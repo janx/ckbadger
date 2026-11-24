@@ -329,25 +329,45 @@ export function ItemDeltaFact({
   }
 }
 
-/** The words of a Fiber action whose cell belongs to no channel, around the cell's out point. */
+/**
+ * The words of a Fiber action named by its cell, around the cell's out point: the cell's role (a
+ * funding cell for an open, a close or a force close; a commitment-lock cell for a settlement or a
+ * revocation) and, only when the API says so of a committed transaction, that it is part of no
+ * channel.
+ */
 export const FIBER_CELL_IN_NO_CHANNEL = {
   cell: 'Fiber commitment-lock cell',
+  fundingCell: 'Fiber funding cell',
   noChannel: ', not part of any channel',
 } as const;
 
+/** The actions whose cell is a funding cell (the rest name a commitment-lock cell). */
+const FIBER_FUNDING_ACTIONS: ReadonlySet<string> = new Set([
+  'channel_open',
+  'channel_close',
+  'force_close',
+]);
+
 /**
  * A Fiber action's channel, as the API resolved it (`fiberChannel`): "channel 0x5c2d…91f0" opening
- * the channel's page, or, for a commitment-lock cell no channel tracked, that cell by its out point
- * (its link opens the cell's page) and that it is part of no channel. A Fiber action without
- * `fiberChannel` is the API's contract broken, and throws.
+ * the channel's page; otherwise the action's cell by its role and out point (its link opens the
+ * cell's page), and that it is part of no channel only where the API says so (`noChannel`: a
+ * committed transaction's commitment-lock cell no channel tracked). A tx-pool row's cell whose
+ * channel the store does not hold yet is named, and nothing is said of a channel (re-sync round B,
+ * round 2). A Fiber action without `fiberChannel`, or one that names a channel and says there is
+ * none, is the API's contract broken, and throws.
  */
 function fiberChannelNode(pa: ActivityProtocolAction, size: ShortSize): ReactNode {
   if (!pa.fiberChannel) throw new Error(`${pa.protocol}:${pa.action} has no fiberChannel`);
-  const { channelId, cell } = pa.fiberChannel;
+  const { channelId, noChannel, cell } = pa.fiberChannel;
+  if (channelId !== null && noChannel)
+    throw new Error(`${pa.protocol}:${pa.action} names channel ${channelId} and says it has none`);
   if (channelId === null)
     return (
       <>
-        {FIBER_CELL_IN_NO_CHANNEL.cell}{' '}
+        {FIBER_FUNDING_ACTIONS.has(pa.action)
+          ? FIBER_CELL_IN_NO_CHANNEL.fundingCell
+          : FIBER_CELL_IN_NO_CHANNEL.cell}{' '}
         <Link
           href={`/cell/${cell.txHash}-${cell.index}`}
           look="inline"
@@ -357,7 +377,7 @@ function fiberChannelNode(pa: ActivityProtocolAction, size: ShortSize): ReactNod
           <ShortId value={cell.txHash} kind="hash" size={size} />
           <OutpointIndex index={cell.index.toString()} />
         </Link>
-        {FIBER_CELL_IN_NO_CHANNEL.noChannel}
+        {noChannel && FIBER_CELL_IN_NO_CHANNEL.noChannel}
       </>
     );
   return (
