@@ -1205,9 +1205,14 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
   `epochLockMetAtTip` are set), `firstSettlementDelayNotRelativeEpoch` (any other delay),
   `subsequentSettlementNoReappliedDelay`, `legacyFormatRuleUnverified` (the daric 36 / 56-byte
   layouts) or `witnessScriptDelay` (P2WSH); only the first sets `readyEpoch` and
-  `epochLockMetAtTip`. A stage's `fee` is `null` and its `feeSource` `cellbase` when the stage is
-  a block's cellbase (a miner's reward under a funding lock opens a channel): it spends no cell
-  and pays no fee.
+  `epochLockMetAtTip`. A stage's `fee` is its transaction's one fee: the fee the indexer stored
+  for it, which the transaction's own page states (Σ inputs + the exact compensation of any
+  Nervos DAO withdrawal it completes − Σ outputs; so a stage that completes a withdrawal has
+  outputs larger than its inputs and a fee all the same). A cellbase's is `0`, and its
+  `feeSource` is `cellbase` (a miner's reward under a funding lock opens a channel: the stage
+  spends no cell). A stage's `partyFlows` are the capacities of the party's cells, not a fee: a
+  withdrawal's compensation is in no input cell, so a party that completes one in the stage
+  shows it in its `outputCapacity` and `netReceived`.
 - An activity's Fiber action (`protocolActions[]` of protocol `fiber`) is ONE Fiber cell of the
   transaction (one per Fiber-role input, then one `channel_open` per funding output), its metadata
   naming the cell's out point (`channelOutpoint`, `commitmentOutpoint`, `oldCommitmentOutpoint` /

@@ -109,10 +109,14 @@ pub struct FiberStageEvidence {
     pub inputs: usize,
     pub outputs: usize,
     pub witness_count: usize,
-    /// Σ input capacity − Σ output capacity, shannons; `None` for a cellbase
-    /// (a miner can lock the block's reward under a funding lock): it spends
-    /// no cell, and its outputs are the reward, so it pays no fee.
-    pub fee: Option<String>,
+    /// The transaction's fee, shannons: THE fee, the one the indexer stored
+    /// for it (`TxIndexEntry.fee`) and its transaction page states — the
+    /// inputs' capacity plus the compensation of any Nervos DAO withdrawal it
+    /// completes, minus the outputs' (so a stage that completes a withdrawal
+    /// has outputs larger than its inputs and a fee all the same); `0` for a
+    /// cellbase (a miner can lock the block's reward under a funding lock),
+    /// which spends no cell.
+    pub fee: String,
     /// Capacity of the channel cells (cells with a Fiber role: funding or
     /// commitment lock) this stage consumed; `None` when it consumed none (an
     /// ordinary opening). A splice's opening consumes the old channel's
@@ -127,11 +131,15 @@ pub struct FiberStageEvidence {
     pub party_flows: Vec<FiberStagePartyFlow>,
 }
 
+/// What one observed party's cells put into a stage and took out: the
+/// capacities of cells, not a fee. A Nervos DAO withdrawal's compensation is
+/// in no input cell, so a party that completes one in the stage shows it in
+/// `outputCapacity` and `netReceived`, beside what it took from the channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FiberStagePartyFlow {
     pub lock_script_hash: String,
-    /// Inputs locked by the party's lock.
+    /// Inputs locked by the party's lock: the capacities of the cells it spent.
     pub input_capacity: String,
     /// Outputs to the party's lock (payout and change alike).
     pub output_capacity: String,
@@ -315,7 +323,8 @@ fn epoch_label(header: &CachedBlockHeader) -> String {
 }
 
 /// One stage transaction with its exact accounting: every input's capacity
-/// comes from the canonical cell it spends, every output's from the node bytes.
+/// comes from the canonical cell it spends, every output's from the node
+/// bytes, and its fee is the one the indexer stored for the transaction.
 /// The channel a stage belongs to: whose cells and which parties to account.
 struct StageChannel<'a> {
     state: &'a AppState,
@@ -337,15 +346,11 @@ fn stage(
         participants,
     } = *channel;
     use super::super::asset_history::canonical_versions_at;
-    let mut total_in = 0u128;
     let mut channel_in = 0u128;
     let mut channel_inputs = 0usize;
     let mut party_in = vec![0u128; participants.len()];
     for previous in canonical_versions_at(state, id, &input_outpoints(&tx.inputs)?)? {
         let capacity = u128::try_from(previous.cell.capacity)?;
-        total_in = total_in
-            .checked_add(capacity)
-            .ok_or_else(|| anyhow!("Fiber {stage} input capacity overflow"))?;
         if is_channel_cell(fiber_network(state), &previous.cell)? {
             channel_inputs += 1;
             channel_in = channel_in
@@ -361,13 +366,9 @@ fn stage(
             }
         }
     }
-    let mut total_out = 0u128;
     let mut party_out = vec![0u128; participants.len()];
     for output in &tx.outputs {
         let capacity = u128::from(parse_u64(&output.capacity)?);
-        total_out = total_out
-            .checked_add(capacity)
-            .ok_or_else(|| anyhow!("Fiber {stage} output capacity overflow"))?;
         let owner = output_lock_hash(output)?;
         for (party, sum) in participants.iter().zip(party_out.iter_mut()) {
             if &owner == party {
@@ -378,16 +379,28 @@ fn stage(
         }
     }
     let cellbase = is_cellbase_input(&tx.inputs)?;
-    let fee = if cellbase {
-        None
-    } else {
-        Some(total_in.checked_sub(total_out).ok_or_else(|| {
-            anyhow!(
-                "Fiber {stage} 0x{} outputs {total_out} exceed inputs {total_in}",
-                hex::encode(hash)
-            )
-        })?)
-    };
+    // THE fee: the one the indexer stored for the transaction, which the
+    // transaction page states (the write path counts a completed DAO
+    // withdrawal's compensation; a cellbase's is 0). A negative one is the
+    // indexer's broken invariant.
+    let (indexed_block, _, indexed) = state.store.get_tx_by_hash(hash)?.ok_or_else(|| {
+        anyhow!(
+            "Fiber {stage} 0x{} missing canonical index",
+            hex::encode(hash)
+        )
+    })?;
+    ensure!(
+        indexed_block == block,
+        "Fiber {stage} 0x{} indexed at {indexed_block}, expected {block}",
+        hex::encode(hash)
+    );
+    let fee = u128::try_from(indexed.fee).map_err(|_| {
+        anyhow!(
+            "Fiber {stage} 0x{} at block {block}: negative stored fee {}",
+            hex::encode(hash),
+            indexed.fee
+        )
+    })?;
     let party_flows = participants
         .iter()
         .zip(party_in.iter().zip(party_out.iter()))
@@ -409,7 +422,7 @@ fn stage(
         inputs: tx.inputs.len(),
         outputs: tx.outputs.len(),
         witness_count: tx.witnesses.len(),
-        fee: fee.map(|fee| fee.to_string()),
+        fee: fee.to_string(),
         channel_input: (channel_inputs > 0).then(|| channel_in.to_string()),
         fee_source: if cellbase {
             "cellbase"

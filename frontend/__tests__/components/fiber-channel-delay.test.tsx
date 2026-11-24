@@ -11,6 +11,8 @@ import notEpochEvidence from '@/__tests__/fixtures/fiber-first-settlement-not-ep
 import p2wshDetail from '@/__tests__/fixtures/fiber-p2wsh-detail.json';
 import p2wshEvidence from '@/__tests__/fixtures/fiber-p2wsh-evidence.json';
 import epochDetail from '@/__tests__/fixtures/fiber-force-closed.json';
+import cellbaseDetail from '@/__tests__/fixtures/fiber-cellbase-detail.json';
+import cellbaseEvidence from '@/__tests__/fixtures/fiber-cellbase-evidence.json';
 
 // The steps are drawn by FiberChannelStep; here only what each step's box says matters.
 vi.mock('@/components/fiber/fiber-channel-step', () => ({
@@ -243,5 +245,40 @@ describe('Fiber channel timeline: every delay the chain can carry (re-sync round
     expect(none.participants).toEqual([]);
     const { container } = render(<FiberChannelTimeline channel={none} />);
     expect(container.querySelectorAll('[data-point]')).toHaveLength(2);
+  });
+});
+
+/**
+ * Re-sync round B, round 2 (R4): a channel a miner opened in a cellbase, as the API serves it
+ * (exported by `api_fiber::every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store`). Each
+ * stage's fee is its transaction's one fee, the one the indexer stored: a cellbase's is 0, and the
+ * line says why there is none; the close's is the stored fee.
+ */
+describe('Fiber channel board: a stage’s fee is its transaction’s fee (round 2, R4)', () => {
+  beforeEach(() => {
+    server.use(
+      http.get('/api/:network/v1/transactions/:hash/detail', () =>
+        HttpResponse.json({ error: 'not_found' }, { status: 404 })
+      )
+    );
+  });
+
+  it('a cellbase opening: no fee, and why; the close: its stored fee', () => {
+    const evidence = cellbaseEvidence as FiberChannelEvidence;
+    expect(evidence.stages.map((stage) => [stage.stage, stage.fee, stage.feeSource])).toEqual([
+      ['opening', '0', 'cellbase'],
+      ['close', '100000000', 'channel_only'],
+    ]);
+    render(
+      <FiberChannelBoard channel={cellbaseDetail as FiberChannelDetail} evidence={evidence} />
+    );
+    const witnesses = screen
+      .getByRole('heading', { name: 'Witnesses and timing' })
+      .closest('section') as HTMLElement;
+    expect(witnesses).toHaveTextContent(
+      'no fee: a cellbase spends no cell, and its outputs are the block reward'
+    );
+    expect(witnesses).toHaveTextContent('fee 100,000,000 shannons, out of the channel');
+    expect(witnesses).not.toHaveTextContent('fee 0 shannons');
   });
 });

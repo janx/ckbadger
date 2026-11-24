@@ -550,7 +550,7 @@ function StageWitnesses({ stage }: { stage: FiberChannelEvidence['stages'][numbe
       {sizes && sizes.length > 0 && `, ${sizes.join(', ')} B`}
       {stage.feeSource === 'cellbase'
         ? ' · no fee: a cellbase spends no cell, and its outputs are the block reward'
-        : ` · fee ${BigInt(required(stage.fee, 'a fee', stage.txHash)).toLocaleString('en-US')} shannons, ${
+        : ` · fee ${BigInt(stage.fee).toLocaleString('en-US')} shannons, ${
             stage.feeSource === 'channel_only' ? 'out of the channel' : 'from outside inputs'
           }`}
     </span>

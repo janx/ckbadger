@@ -941,6 +941,17 @@ async fn fiber_evidence_for_real_58_byte_v1_mainnet_channel() {
     let tracked_hash = hash32("0x255f83e718cd6ab33be6a7a2581a82632853fc2fe89b75283815042d85f37fe9");
     let settle_hash = hash32("0x37bcfbd70d84f39b5c8f0bfe0744cb91477f5a75317119b9d00e590459def47f");
     let mut batch = StoreBatch::new(&store);
+    // Re-sync round B, round 2 (R4): each stage's evidence states the fee the
+    // indexer stored for its transaction, so the index rows carry the fees
+    // the indexer stores for these four mainnet transactions (inputs minus
+    // outputs; none completes a DAO withdrawal): the fixture said 0.
+    let stored_fee = |hash: &[u8; 32]| match hash {
+        hash if *hash == open_hash => 710,
+        hash if *hash == close_hash => 457,
+        hash if *hash == tracked_hash => 785,
+        hash if *hash == settle_hash => 638,
+        other => panic!("no stage transaction 0x{}", hex::encode(other)),
+    };
     for (tx, block, tx_index, timestamp) in placed {
         let hash: [u8; 32] = tx.hash().unpack();
         batch.put_tx_hash_map(&hash, block, tx_index);
@@ -953,7 +964,7 @@ async fn fiber_evidence_for_real_58_byte_v1_mainnet_channel() {
                 timestamp,
                 inputs_count: tx.inputs().len() as i16,
                 outputs_count: tx.outputs().len() as i16,
-                fee: 0,
+                fee: stored_fee(&hash),
                 tx_size: 0,
                 cycles: None,
                 semantic_tags: 0,
@@ -1785,6 +1796,123 @@ mod fiber_live_chain {
         (blocks, names)
     }
 
+    /// The transactions of [`dao_completion_chain`], by name.
+    pub(super) struct DaoCompletion {
+        pub open: [u8; 32],
+        pub close: [u8; 32],
+    }
+
+    /// A cell of `capacity_shannons` under `lock` and the Nervos DAO type,
+    /// its data `data`.
+    fn dao_cell(capacity_shannons: u64, lock: Script, data: [u8; 8]) -> (CellOutput, String) {
+        (
+            CellOutput {
+                capacity: format!("0x{capacity_shannons:x}"),
+                lock,
+                type_: Some(Script {
+                    code_hash: "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e"
+                        .to_string(),
+                    hash_type: "type".to_string(),
+                    args: "0x".to_string(),
+                }),
+            },
+            format!("0x{}", hex::encode(data)),
+        )
+    }
+
+    /// Re-sync round B, round 2 (R4; the read's chain under its question
+    /// 7): a channel opened, and closed, by transactions that complete a
+    /// Nervos DAO withdrawal, so their outputs exceed their inputs by the
+    /// compensation. One transaction a block: two deposits of 1,000 CKB
+    /// (blocks 1, 2); their withdraw requests (blocks 3, 4: the deposit's
+    /// block number in the data); the first request spent into a funding
+    /// cell of 1,000 CKB + 1,000 shannons (block 5, the opening); that funding
+    /// cell and the second request spent into the owner's cell of 2,000 CKB +
+    /// 2,000 shannons (block 6, the close). The headers' accumulated rate
+    /// grows each block, so each compensation is some 17,900 shannons.
+    pub(super) fn dao_completion_chain() -> (Vec<BlockResponseWithCycles>, DaoCompletion) {
+        let owner = script(SECP_CODE_HASH, &[0x21; 20]);
+        let (genesis, mut parent) = block(
+            0,
+            [0; 32],
+            (0..2).map(|_| output(FUND, owner.clone())).collect(),
+            vec![],
+        );
+        let g = genesis.block.transactions[0].clone();
+        let ckb = 100_000_000u64;
+        let deposit = |index: u32| {
+            tx(
+                vec![input(&g, index)],
+                vec![
+                    dao_cell(1_000 * ckb, owner.clone(), [0; 8]),
+                    output(FUND - 1_001, owner.clone()),
+                ],
+                "0x",
+            )
+        };
+        let deposit_1 = deposit(0);
+        let deposit_2 = deposit(1);
+        let request = |deposit: &TransactionView, deposit_block: u64| {
+            tx(
+                vec![input(deposit, 0)],
+                vec![dao_cell(
+                    1_000 * ckb,
+                    owner.clone(),
+                    deposit_block.to_le_bytes(),
+                )],
+                "0x",
+            )
+        };
+        let request_1 = request(&deposit_1, 1);
+        let request_2 = request(&deposit_2, 2);
+        let open = tx(
+            vec![input(&request_1, 0)],
+            vec![(
+                CellOutput {
+                    capacity: format!("0x{:x}", 1_000 * ckb + 1_000),
+                    lock: script(
+                        ckbadger_indexer::parser::fiber::FUNDING_LOCK_CODE_HASH_MAINNET,
+                        &[0x4e; 20],
+                    ),
+                    type_: None,
+                },
+                "0x".to_string(),
+            )],
+            "0x",
+        );
+        let close = tx(
+            vec![input(&open, 0), input(&request_2, 0)],
+            vec![(
+                CellOutput {
+                    capacity: format!("0x{:x}", 2_000 * ckb + 2_000),
+                    lock: owner.clone(),
+                    type_: None,
+                },
+                "0x".to_string(),
+            )],
+            "0x",
+        );
+        let mut blocks = vec![genesis];
+        for one in [
+            &deposit_1, &deposit_2, &request_1, &request_2, &open, &close,
+        ] {
+            let number = blocks.len() as u64;
+            let (next, hash) = block(
+                number,
+                parent,
+                vec![output(1_000, owner.clone())],
+                vec![one.clone()],
+            );
+            parent = hash;
+            blocks.push(next);
+        }
+        let names = DaoCompletion {
+            open: hash_of(&open),
+            close: hash_of(&close),
+        };
+        (blocks, names)
+    }
+
     /// The API over a crafted chain, and the hashes of its transactions
     /// (genesis excluded), in order.
     pub(super) struct CraftedChain {
@@ -2044,18 +2172,29 @@ async fn every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store() {
             read.push(evidence);
         }
         // The miner's channel opened in a cellbase: its opening stage spends
-        // no cell and pays no fee.
+        // no cell, and its fee is the one the indexer stored for a cellbase,
+        // 0 (re-pinned in round 2, R4: the evidence states the transaction's
+        // one fee; it was null, the route's own branch for a cellbase).
         let miner = ok_json(
             &app,
             &format!("/fiber/channels/{}/evidence", id(shapes.miner, 0)),
         )
         .await;
+        if path == "live" {
+            // The frontend's fixtures of a channel a miner opened in a
+            // cellbase (round 2, R4: its opening stage's fee is the stored 0).
+            export_fiber_fixture("fiber-cellbase-evidence", &miner);
+            export_fiber_fixture(
+                "fiber-cellbase-detail",
+                &ok_json(&app, &format!("/fiber/channels/{}", id(shapes.miner, 0))).await,
+            );
+        }
         let opening = &miner["stages"][0];
         assert_eq!(
             (&opening["stage"], &opening["fee"], &opening["feeSource"]),
             (
                 &serde_json::json!("opening"),
-                &serde_json::Value::Null,
+                &serde_json::json!("0"),
                 &serde_json::json!("cellbase")
             ),
             "{path}: {miner}"
@@ -2249,6 +2388,102 @@ async fn an_untracked_commitment_spent_ahead_reads_as_each_rule_says() {
     assert_eq!(
         reads[0], reads[1],
         "the rows, details and evidence over the live store and the bulk store"
+    );
+}
+
+/// Re-sync round B, round 2 (R4; the read's A-1): a channel whose opening
+/// and whose close each complete a Nervos DAO withdrawal, so each
+/// transaction's outputs exceed its inputs by the compensation. The evidence
+/// answered 500 for it ("Fiber opening 0x… outputs … exceed inputs …": the
+/// route subtracted outputs from inputs itself); it states each stage's fee
+/// as the transaction's one fee, the one the indexer stored and the
+/// transaction page states (inputs plus the compensation, minus outputs),
+/// over a live and a bulk store alike. The per-party flows are the cells'
+/// capacities: the owner put in the withdraw request (1,000 CKB) and took
+/// out 2,000 CKB + 2,000 shannons at the close, the compensation and the
+/// channel's capacity in its `netReceived`, not a fee.
+#[tokio::test]
+async fn a_stage_that_completes_a_dao_withdrawal_states_the_transactions_one_fee() {
+    let (blocks, names) = fiber_live_chain::dao_completion_chain();
+    let hash = |tx: [u8; 32]| format!("0x{}", hex::encode(tx));
+    let channel = format!(
+        "0x{}",
+        hex::encode(ckbadger_store::keys::encode_fiber_channel_id(
+            &names.open,
+            0
+        ))
+    );
+    let mut reads = Vec::new();
+    for path in ["live", "bulk"] {
+        let (app, _dirs, _chain) = if path == "live" {
+            fiber_live_chain::live_app("mainnet", &blocks).await
+        } else {
+            fiber_live_chain::bulk_app("mainnet", &blocks).await
+        };
+        let evidence = ok_json(&app, &format!("/fiber/channels/{channel}/evidence")).await;
+        let stages = evidence["stages"].as_array().unwrap();
+        assert_eq!(
+            stages
+                .iter()
+                .map(|stage| (stage["stage"].clone(), stage["txHash"].clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    serde_json::json!("opening"),
+                    serde_json::json!(hash(names.open))
+                ),
+                (
+                    serde_json::json!("close"),
+                    serde_json::json!(hash(names.close))
+                ),
+            ],
+            "{path}: {evidence}"
+        );
+        for (stage, tx) in stages.iter().zip([names.open, names.close]) {
+            let page = ok_json(&app, &format!("/transactions/{}", hash(tx))).await;
+            let fee: u128 = page["fee"].as_str().unwrap().parse().unwrap();
+            assert!(fee > 0, "{path}: the stored fee of {}: {page}", hash(tx));
+            assert_eq!(stage["fee"], page["fee"], "{path}: {stage}");
+        }
+        assert_eq!(stages[0]["feeSource"], "outside_inputs", "{path}");
+        assert_eq!(stages[1]["feeSource"], "outside_inputs", "{path}");
+        let flows = |stage: &serde_json::Value| {
+            stage["partyFlows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|flow| {
+                    (
+                        flow["inputCapacity"].clone(),
+                        flow["outputCapacity"].clone(),
+                        flow["netReceived"].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            flows(&stages[0]),
+            vec![(
+                serde_json::json!("100000000000"),
+                serde_json::json!("0"),
+                serde_json::json!("-100000000000")
+            )],
+            "{path}: the owner put the withdraw request into the opening"
+        );
+        assert_eq!(
+            flows(&stages[1]),
+            vec![(
+                serde_json::json!("100000000000"),
+                serde_json::json!("200000002000"),
+                serde_json::json!("100000002000")
+            )],
+            "{path}: the owner took the channel and the compensation out at the close"
+        );
+        reads.push(evidence);
+    }
+    assert_eq!(
+        reads[0], reads[1],
+        "the evidence over the live and the bulk store"
     );
 }
 

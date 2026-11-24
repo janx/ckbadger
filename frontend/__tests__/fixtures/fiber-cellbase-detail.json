@@ -1,0 +1,39 @@
+{
+  "capacity": "100000000000",
+  "channelId": "0xf7b0c7c5a438f8b6cb37ae943edc93b9d504f16efae16f8d8136c0a4c0e3f082",
+  "closeBlock": 15,
+  "closeTimestamp": "1790047800000",
+  "closeTxHash": "0xc9c748d6335865d82c5e1ea2a5c5acf0ce4972f06449cc2f779d46206b385a94",
+  "commitmentTxHash": null,
+  "delayEpoch": null,
+  "delayEpochDecoded": null,
+  "delaySince": null,
+  "fundingOutputIndex": 0,
+  "fundingTxHash": "0xd60dcc88c17b10bb36b9cde7218da167fcc2588a609f8d076c9e4a4a57b21637",
+  "lifetimeAnchorBlock": 15,
+  "observedLifetimeMs": "600000",
+  "observedParties": [],
+  "openBlock": 14,
+  "openTimestamp": "1790047200000",
+  "participants": [],
+  "settlementBlock": null,
+  "settlementTimestamp": null,
+  "settlementTxHash": null,
+  "state": "cooperativelyClosed",
+  "timeline": [
+    {
+      "blockNumber": 14,
+      "event": "open",
+      "timestamp": "1790047200000",
+      "txHash": "0xd60dcc88c17b10bb36b9cde7218da167fcc2588a609f8d076c9e4a4a57b21637"
+    },
+    {
+      "blockNumber": 15,
+      "event": "close",
+      "timestamp": "1790047800000",
+      "txHash": "0xc9c748d6335865d82c5e1ea2a5c5acf0ce4972f06449cc2f779d46206b385a94"
+    }
+  ],
+  "udtAmount": null,
+  "udtTypeHash": null
+}

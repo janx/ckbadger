@@ -4197,9 +4197,16 @@ interface FiberChannelEvidence {
     witnessCount: number;
     /** R2b-b: the stage block's epoch, `number+index/length`. */
     epoch: string;
-    /** Σ inputs − Σ outputs, shannons; null for a cellbase stage, which pays no fee. */
-    fee: string | null;
-    /** Capacity of the channel cells this stage consumed; null for the opening. */
+    /**
+     * The transaction's one fee, shannons: the one the indexer stored and the transaction's page
+     * states (Σ inputs + any completed Nervos DAO withdrawal's compensation − Σ outputs); "0" for a
+     * cellbase stage, which spends no cell.
+     */
+    fee: string;
+    /**
+     * Capacity of the channel cells (Fiber-role cells) this stage consumed; null when it consumed
+     * none (an ordinary opening; a splice's opening consumes the old funding cell).
+     */
     channelInput: string | null;
     /**
      * `channel_only`: the fee came out of the channel balance (its split is not on chain);
