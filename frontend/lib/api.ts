@@ -723,11 +723,17 @@ export interface TransactionFeePayer {
   outflow: string;
 }
 
-/** Per-cell semantics read from its payload and the canonical item indexes. */
+/**
+ * Per-cell semantics read from its payload and the canonical item indexes. Whether a cell under an
+ * item protocol's type script is that protocol's item is the indexer's one read of it: a cell the
+ * read does not read as an item has no display (`null`), whatever script guards it (re-sync round
+ * C). A `collection` is a readable Spore cluster or m-NFT class cell (`standard` `spore` /
+ * `m-nft`, the name its own data gives).
+ */
 interface TransactionCellDisplay {
-  kind: 'token' | 'object' | 'identity' | 'file';
+  kind: 'token' | 'object' | 'identity' | 'collection' | 'file';
   standard: string;
-  /** Token/file type-script hash, or the canonical object/identity item id. */
+  /** Token/file type-script hash, or the canonical object/identity/collection id. */
   id: string;
   name: string | null;
   collectionId: string | null;
@@ -1171,8 +1177,9 @@ interface Cell {
   typeCellType?: string;
   /**
    * `/cells/{tx}/{index}` only (always sent there, `null` included): the transaction tile's
-   * display of this cell (a token, object, identity or file), built by the API's one rule; null
-   * when its type has none.
+   * display of this cell (a token, object, identity, collection or file), built by the API's one
+   * rule; null when its type has none, and for a cell the indexer's one read of its protocol does
+   * not read as an item (an ordinary cell).
    */
   display?: TransactionCellDisplay | null;
   virtualCommonKnowledgeSize?: string;

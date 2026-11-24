@@ -1,0 +1,248 @@
+{
+  "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+  "capacity": "50000000000",
+  "cellOutputMolecule": {
+    "bytes": "0x9600000010000000180000006100000000743ba40b000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a350000001000000030000000310000004f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc709180100000000",
+    "fields": [
+      {
+        "end": 4,
+        "label": "total_size",
+        "occupied": false,
+        "start": 0
+      },
+      {
+        "end": 8,
+        "label": "offset_capacity",
+        "occupied": false,
+        "start": 4
+      },
+      {
+        "end": 12,
+        "label": "offset_lock",
+        "occupied": false,
+        "start": 8
+      },
+      {
+        "end": 16,
+        "label": "offset_type",
+        "occupied": false,
+        "start": 12
+      },
+      {
+        "end": 24,
+        "label": "capacity",
+        "occupied": true,
+        "start": 16
+      },
+      {
+        "end": 28,
+        "label": "lock.total_size",
+        "occupied": false,
+        "start": 24
+      },
+      {
+        "end": 32,
+        "label": "lock.offset_code_hash",
+        "occupied": false,
+        "start": 28
+      },
+      {
+        "end": 36,
+        "label": "lock.offset_hash_type",
+        "occupied": false,
+        "start": 32
+      },
+      {
+        "end": 40,
+        "label": "lock.offset_args",
+        "occupied": false,
+        "start": 36
+      },
+      {
+        "end": 72,
+        "label": "lock.code_hash",
+        "occupied": true,
+        "start": 40
+      },
+      {
+        "end": 73,
+        "label": "lock.hash_type",
+        "occupied": true,
+        "start": 72
+      },
+      {
+        "end": 77,
+        "label": "lock.args_length",
+        "occupied": false,
+        "start": 73
+      },
+      {
+        "end": 97,
+        "label": "lock.args",
+        "occupied": true,
+        "start": 77
+      },
+      {
+        "end": 101,
+        "label": "type.total_size",
+        "occupied": false,
+        "start": 97
+      },
+      {
+        "end": 105,
+        "label": "type.offset_code_hash",
+        "occupied": false,
+        "start": 101
+      },
+      {
+        "end": 109,
+        "label": "type.offset_hash_type",
+        "occupied": false,
+        "start": 105
+      },
+      {
+        "end": 113,
+        "label": "type.offset_args",
+        "occupied": false,
+        "start": 109
+      },
+      {
+        "end": 145,
+        "label": "type.code_hash",
+        "occupied": true,
+        "start": 113
+      },
+      {
+        "end": 146,
+        "label": "type.hash_type",
+        "occupied": true,
+        "start": 145
+      },
+      {
+        "end": 150,
+        "label": "type.args_length",
+        "occupied": false,
+        "start": 146
+      }
+    ],
+    "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+    "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451"
+  },
+  "codeCellOf": null,
+  "commonKnowledgeSize": "17400000000",
+  "commonKnowledgeSizeBreakdown": {
+    "capacityFieldBytes": 8,
+    "dataBytes": 80,
+    "lockScriptBytes": 53,
+    "totalBytes": 174,
+    "typeScriptBytes": 33
+  },
+  "consumedAtBlock": null,
+  "consumedByTx": null,
+  "consumingInputIndex": null,
+  "createdAtBlock": 1,
+  "createdEpoch": {
+    "index": 1,
+    "length": 1800,
+    "number": 0
+  },
+  "createdTimestamp": "2026-09-22T01:10:00+00:00",
+  "currentSpendRequirements": [
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "lock",
+      "referenceHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+      "resolution": "not_found",
+      "versionHashes": []
+    },
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "type",
+      "referenceHash": "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",
+      "resolution": "not_found",
+      "versionHashes": []
+    }
+  ],
+  "data": "0x21212121212121212121212121212121212121212121212121212121212121218a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a0000000000000000000000000000000000000000005786f400000000",
+  "dataAnalysis": {
+    "deterministic": {
+      "kind": "dotbit_account",
+      "segments": [
+        {
+          "end": 32,
+          "humanValue": "0x2121212121212121212121212121212121212121212121212121212121212121",
+          "label": "account_hash",
+          "meaning": "DAS account hash prefix",
+          "start": 0
+        },
+        {
+          "end": 52,
+          "humanValue": "0x8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a",
+          "label": "account_id",
+          "meaning": "Unique 20-byte DAS account id",
+          "start": 32
+        },
+        {
+          "end": 72,
+          "humanValue": "none",
+          "label": "next_account_id",
+          "meaning": "Linked-list pointer to next account",
+          "start": 52
+        },
+        {
+          "end": 80,
+          "humanValue": "2100-01-01T00:00:00+00:00",
+          "label": "expired_at",
+          "meaning": "Account expiration timestamp (seconds)",
+          "start": 72
+        }
+      ],
+      "summary": "DAS account cell layout detected from type script"
+    }
+  },
+  "dataHash": "0x9d7da592546a6a71f4046daf2e2a70409caaf79ccce03c59fcb111549f51e5a2",
+  "dataSize": 80,
+  "depGroupItems": null,
+  "display": {
+    "amount": null,
+    "collectionId": null,
+    "collectionName": null,
+    "compositionTier": null,
+    "decimals": null,
+    "id": "0x8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a",
+    "kind": "identity",
+    "name": "named.bit",
+    "noAmountReason": null,
+    "standard": "dotbit",
+    "symbol": null
+  },
+  "isDepGroup": false,
+  "lifetimeMs": null,
+  "liveAgeAtBlock": 2,
+  "liveAgeMs": 600000,
+  "lock": {
+    "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+    "hashType": "type"
+  },
+  "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+  "outputIndex": 12,
+  "protocolScript": {
+    "lock": null,
+    "type": "bit-account"
+  },
+  "spentTimestamp": null,
+  "status": "live",
+  "txHash": "0x53eb1e3fb8a8d82598b1b8bf0752e397223eefc6234bef79d7df057e8fd5544a",
+  "type": {
+    "args": "0x",
+    "codeHash": "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",
+    "hashType": "type"
+  },
+  "typeCellType": "bit-account",
+  "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451"
+}

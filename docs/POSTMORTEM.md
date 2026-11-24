@@ -3048,6 +3048,14 @@ the retry loop had no termination test. Regressions:
 error the classifier has not met yet becomes an infinite loop — one that also defeats the
 watchdog built to catch it.
 
+**Later (re-sync round C, store layout 13)**: no chain shape stops a sync. A `.cell` name the
+protocol's one read (`parser::protocol_cell`) cannot read is an ordinary cell on both sync paths,
+with the unindexed-protocol marker, not a pre-commit invariant; `live_dotcell_name_cells` is gone.
+The two `.cell` regressions above are re-pinned as
+`dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
+`a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its
+tests stand.
+
 **Files**: `crates/indexer/src/sync/{batch,pipeline}.rs`, `crates/indexer/src/parser/dotcell.rs`
 
 ---

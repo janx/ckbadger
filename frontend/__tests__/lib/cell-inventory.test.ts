@@ -1,16 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import type { Cell } from '@/lib/api';
-import { CELL_INVENTORY_KINDS, cellInventoryItem } from '@/lib/cell-inventory';
-import spore from '@/__tests__/fixtures/cell-inventory/spore.json';
+import { cellInventoryItem } from '@/lib/cell-inventory';
 import xudt from '@/__tests__/fixtures/cell-inventory/xudt.json';
 import xudtNoAmount from '@/__tests__/fixtures/cell-inventory/xudt-no-amount.json';
 import dao from '@/__tests__/fixtures/cell-inventory/dao.json';
 import daoWithdraw from '@/__tests__/fixtures/cell-inventory/dao-withdraw.json';
-import dotbit from '@/__tests__/fixtures/cell-inventory/dotbit.json';
-import bitcell from '@/__tests__/fixtures/cell-inventory/bitcell.json';
-import did from '@/__tests__/fixtures/cell-inventory/did.json';
 import dotcell from '@/__tests__/fixtures/cell-inventory/dotcell.json';
-import mnft from '@/__tests__/fixtures/cell-inventory/mnft.json';
+// The API's own cell pages (re-sync round C, D2): exported by
+// `crates/api/tests/api_unreadable_protocol_cells.rs` (`CKBADGER_D4_PRODUCER_DIR`) from a chain
+// the indexer wrote (bulk sync, then the live path), the item fixtures of every item protocol and
+// of the cells beside them that the indexer's one read cannot read.
+import sporeInCluster from '@/__tests__/fixtures/item-display/item-display-cell-spore-in-a-cluster.json';
+import sporeWithoutCluster from '@/__tests__/fixtures/item-display/item-display-cell-spore-without-a-cluster.json';
+import sporeOfRowlessCluster from '@/__tests__/fixtures/item-display/item-display-cell-spore-of-a-cluster-with-no-row.json';
+import cluster from '@/__tests__/fixtures/item-display/item-display-cell-cluster.json';
+import mnftClass from '@/__tests__/fixtures/item-display/item-display-cell-m-nft-class.json';
+import mnftToken from '@/__tests__/fixtures/item-display/item-display-cell-m-nft-token.json';
+import dotbitAccount from '@/__tests__/fixtures/item-display/item-display-cell-bit-account.json';
+import bitCell from '@/__tests__/fixtures/item-display/item-display-cell-bit-cell.json';
+import didCkb from '@/__tests__/fixtures/item-display/item-display-cell-did-ckb.json';
+import dotcellName from '@/__tests__/fixtures/item-display/item-display-cell-dotcell-name.json';
+import unreadableSpore from '@/__tests__/fixtures/item-display/item-display-cell-unreadable-spore.json';
+import unreadableCluster from '@/__tests__/fixtures/item-display/item-display-cell-unreadable-cluster.json';
+import unreadableClass from '@/__tests__/fixtures/item-display/item-display-cell-unreadable-m-nft-class.json';
+import unreadableBitCell from '@/__tests__/fixtures/item-display/item-display-cell-unreadable-bit-cell.json';
+import dasRoot from '@/__tests__/fixtures/item-display/item-display-cell-das-root-accountcell.json';
+import dotcellWithoutWitness from '@/__tests__/fixtures/item-display/item-display-cell-dotcell-name-without-its-records-witness.json';
 import {
   compatibleTokenCell,
   RUSD_DISPLAY,
@@ -24,9 +39,9 @@ import {
   didCkbCellWithoutAnId,
 } from '@/__tests__/utils/did-ckb-cell-without-an-id';
 
-// Real cells from the local mainnet API (2026-11-03): the user's Nervape Mask object, an RGB++
-// token cell, a DAO deposit and a withdraw request, one cell of each identity standard and an
-// m-NFT token. Only the fields the line reads are kept.
+// Real cells from the local mainnet API (2026-11-03): an RGB++ token cell, a DAO deposit and a
+// withdraw request, and a `.cell` name. Only the fields the line reads are kept. The item cells are
+// the API's own answers (above).
 // The two token cells also carry the cell detail's `display` (lane "compatible token pages", round
 // 2). The captures are older than that field, so it is written here by the API's one rule
 // (`transaction_cells.rs`, `display()`) from the capture's own values: the token row's name, symbol
@@ -36,30 +51,30 @@ import {
 const cell = (fixture: unknown, patch: Partial<Cell> = {}) =>
   ({ ...(fixture as Cell), ...patch }) as Cell;
 
-describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from protocolScript.type', () => {
-  // Re-pinned on purpose (lane "compatible token pages", round 2): `xudt` and `simple-udt` left
-  // the list. A token cell is one by the cell's `display`, under any slug (the tests at the end of
-  // this file); the list named two of the registry's token deployments and missed every other.
-  it('lists the protocol kinds it names', () => {
-    expect([...CELL_INVENTORY_KINDS]).toEqual([
-      'spore',
-      'spore-cluster',
-      'm-nft',
-      'm-nft-class',
-      'bit-account',
-      'bit-cell',
-      'did-ckb',
-      'dotcell-account',
-      'nervos-dao',
-    ]);
-  });
-
-  it('a Spore cell is the object its type args name, in the cluster its data names', () => {
-    expect(cellInventoryItem(cell(spore), 'row')).toEqual({
+describe('cellInventoryItem: what inventory item a cell is, from its display alone', () => {
+  // Re-pinned on purpose (re-sync round C, F9a): `CELL_INVENTORY_KINDS`, the list of item protocol
+  // slugs the line named items by, is gone. Which cell is an item is the API's `display` (the
+  // indexer's one read of the cell), whatever slug guards it; the line no longer reads the type
+  // script or the layer-0 decode to name an item.
+  it('a Spore cell is the object its display names, in the cluster its display names', () => {
+    const spore = (id: string) => `0x${id.repeat(32)}`;
+    expect(cellInventoryItem(cell(sporeInCluster), 'row')).toEqual({
       kind: 'spore',
-      id: '0x7e3bc1bce9aa1f5d085911dee7673fe54ece2d205f6a796a773d9e6f15216539',
-      clusterId: '0x95a56c18700cbc3f4e98895fe7063094f592fd89964d49ba5a5c1da1f66b7169',
-      href: '/objects/0x7e3bc1bce9aa1f5d085911dee7673fe54ece2d205f6a796a773d9e6f15216539',
+      id: spore('83'),
+      clusterId: spore('81'),
+      href: `/objects/${spore('83')}`,
+    });
+    expect(cellInventoryItem(cell(sporeWithoutCluster), 'row')).toEqual({
+      kind: 'spore',
+      id: spore('86'),
+      clusterId: null,
+      href: `/objects/${spore('86')}`,
+    });
+    // a readable Spore of a cluster the index holds no row of (its cell was unreadable): the
+    // display names the cluster's id
+    expect(cellInventoryItem(cell(sporeOfRowlessCluster), 'row')).toMatchObject({
+      kind: 'spore',
+      clusterId: spore('82'),
     });
   });
 
@@ -223,79 +238,93 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
     });
   });
 
-  it('identity cells name their identity and its page', () => {
-    expect(cellInventoryItem(cell(dotbit), 'row')).toEqual({
+  it('identity cells name their identity and its page, by their display', () => {
+    expect(cellInventoryItem(cell(dotbitAccount), 'row')).toEqual({
       kind: 'identity',
       standard: 'dotbit',
-      id: '0x000063c0e5d40b236bb9b6b7b5831d87e4429d5c',
-      name: 'conaservices.bit',
-      href: '/identities/dotbit/0x000063c0e5d40b236bb9b6b7b5831d87e4429d5c',
+      id: `0x${'8a'.repeat(20)}`,
+      name: 'named.bit',
+      href: `/identities/dotbit/0x${'8a'.repeat(20)}`,
     });
-    expect(cellInventoryItem(cell(dotcell), 'row')).toEqual({
+    expect(cellInventoryItem(cell(dotcellName), 'row')).toEqual({
       kind: 'identity',
       standard: 'dotcell',
-      id: '0x0b340d49874bf09f050bf079b862d61a3e485ce4',
-      name: 'verification.cell',
-      href: '/identities/dotcell/verification.cell',
+      id: '0x69891a9109bd92da60ba5d884e82ff89ec3fe1c7',
+      name: 'readable.cell',
+      href: '/identities/dotcell/readable.cell',
     });
-    // .bit Cell and did:ckb carry no decoded name: the line reads it as their pages do.
-    expect(cellInventoryItem(cell(bitcell), 'row')).toEqual({
+    // a .bit Cell is named by the account its own data names, as the display carries it
+    expect(cellInventoryItem(cell(bitCell), 'row')).toEqual({
       kind: 'identity',
       standard: 'bit-cell',
       id: '0x006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026',
-      name: null,
+      name: '888899.bit',
       href: '/identities/bit-cell/0x006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026',
     });
-    expect(cellInventoryItem(cell(did), 'row')).toEqual({
+    // did:ckb's display names none: the line reads it as its page does
+    expect(cellInventoryItem(cell(didCkb), 'row')).toEqual({
       kind: 'identity',
       standard: 'did',
-      id: '0x02d945cd1a3ea7fe8448d53d27b5b25d415dfa5fe8b873117133001ec9759a93',
+      id: `0x${'89'.repeat(32)}`,
       name: null,
-      href: '/identities/did/0x02d945cd1a3ea7fe8448d53d27b5b25d415dfa5fe8b873117133001ec9759a93',
+      href: `/identities/did/0x${'89'.repeat(32)}`,
     });
   });
 
-  it('an m-NFT token cell is the object its type args name', () => {
-    expect(cellInventoryItem(cell(mnft), 'row')).toEqual({
+  it('an m-NFT token cell is the object its display names', () => {
+    const id = `0x${'87'.repeat(20)}0000000000000000`;
+    expect(cellInventoryItem(cell(mnftToken), 'row')).toEqual({
       kind: 'm-nft',
-      id: '0x8f67efedd50c61c9dd332defd4051f08a02d79770000001400000000',
-      href: '/objects/mnft/0x8f67efedd50c61c9dd332defd4051f08a02d79770000001400000000',
+      id,
+      href: `/objects/mnft/${id}`,
     });
   });
 
-  it('a cluster or an m-NFT class cell is its collection', () => {
-    const clusterId = `0x${'95'.repeat(32)}`;
-    expect(
-      cellInventoryItem(
-        cell(spore, {
-          protocolScript: { lock: null, type: 'spore-cluster' },
-          type: { ...spore.type, args: clusterId },
-          dataAnalysis: undefined,
-        }),
-        'row'
-      )
-    ).toEqual({ kind: 'spore-cluster', id: clusterId, href: `/clusters/${clusterId}` });
-    const classId = '0x8f67efedd50c61c9dd332defd4051f08a02d797700000014';
-    expect(
-      cellInventoryItem(
-        cell(mnft, {
-          protocolScript: { lock: null, type: 'm-nft-class' },
-          type: { ...mnft.type, args: classId },
-        }),
-        'row'
-      )
-    ).toEqual({ kind: 'm-nft-class', id: classId, href: `/classes/${classId}` });
+  // D1: a readable cluster or m-NFT class cell has a `collection` display.
+  it('a cluster or an m-NFT class cell is the collection its display names', () => {
+    const clusterId = `0x${'81'.repeat(32)}`;
+    expect(cellInventoryItem(cell(cluster), 'row')).toEqual({
+      kind: 'spore-cluster',
+      id: clusterId,
+      href: `/clusters/${clusterId}`,
+    });
+    const classId = `0x${'87'.repeat(20)}00000000`;
+    expect(cellInventoryItem(cell(mnftClass), 'row')).toEqual({
+      kind: 'm-nft-class',
+      id: classId,
+      href: `/classes/${classId}`,
+    });
+  });
+
+  // Re-sync round C (F9a): a cell under an item protocol's type script that the indexer's one read
+  // cannot read is an ordinary cell, and the API gives it no display. The line named an item from
+  // the slug (and threw in place where the data did not decode); a cell is what the display says:
+  // with none it is no item, and the page says it by its scripts.
+  it('names no item for a cell under an item protocol’s script the API gives no display', () => {
+    for (const [what, fixture, slug] of [
+      ['an unreadable Spore', unreadableSpore, 'spore'],
+      ['an unreadable cluster', unreadableCluster, 'spore-cluster'],
+      ['an unreadable m-NFT class', unreadableClass, 'm-nft-class'],
+      ['an unreadable .bit Cell', unreadableBitCell, 'bit-cell'],
+      ['the DAS root AccountCell', dasRoot, 'bit-account'],
+      ['a .cell name without its records witness', dotcellWithoutWitness, 'dotcell-account'],
+    ] as const) {
+      const unreadable = cell(fixture);
+      expect(unreadable.protocolScript?.type, what).toBe(slug);
+      expect(unreadable.display, what).toBe(null);
+      expect(cellInventoryItem(unreadable, 'row'), what).toBe(null);
+    }
   });
 
   it('names no item for a plain cell, an unhandled protocol, or the .cell ring root', () => {
-    expect(
-      cellInventoryItem(cell(spore, { protocolScript: { lock: null, type: null } }), 'row')
-    ).toBe(null);
+    const plainCell = cell(unreadableSpore, { protocolScript: { lock: null, type: null } });
+    expect(cellInventoryItem(plainCell, 'row')).toBe(null);
     for (const type of ['ckbfs', 'stable-asset', 'stable-pool', 'dotcell-price', 'm-nft-issuer'])
-      expect(cellInventoryItem(cell(spore, { protocolScript: { lock: null, type } }), 'row')).toBe(
-        null
-      );
+      expect(
+        cellInventoryItem(cell(unreadableSpore, { protocolScript: { lock: null, type } }), 'row')
+      ).toBe(null);
     const ring = cell(dotcell, {
+      display: null,
       dataAnalysis: {
         heuristicGuesses: [],
         deterministic: { kind: 'dotcell_ring_root', summary: '', segments: [] },
@@ -318,15 +347,12 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
     // args shorter than an id (the contract refuses them; the API's rule gives them no display too)
     // are no item either, not an in-place error on their width
     expect(cellInventoryItem({ ...wide, type: { ...wide.type!, args: '0x' } }, 'row')).toBe(null);
-    // the page does not judge the width itself: the same cell without the API's `display: null`
-    // (as the capture, older than the field) is still read as the item its type args name
-    expect(cellInventoryItem({ ...wide, display: undefined } as unknown as Cell, 'row')).toEqual({
-      kind: 'identity',
-      standard: 'did',
-      id: DID_CKB_ARGS_WITHOUT_AN_ID,
-      name: null,
-      href: `/identities/did/${DID_CKB_ARGS_WITHOUT_AN_ID}`,
-    });
+    // Re-pinned (re-sync round C, F9a): the same cell without the API's `display` field was read as
+    // the item its type args name; the line now reads no type args, and a cell detail that carries
+    // no display is the API contradicting itself.
+    expect(() =>
+      cellInventoryItem({ ...wide, display: undefined } as unknown as Cell, 'row')
+    ).toThrow(/the cell detail carries no display/);
   });
 
   // Lane "rvom harvest", A3. The API gives a `.bit` AccountCell whose data names no account (the
@@ -339,24 +365,42 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
     expect(root.protocolScript?.type).toBe('bit-account');
     expect(root.display).toBe(null);
     expect(cellInventoryItem(root, 'row')).toBe(null);
-    // the same cell with the display of an account is still read as one, and still fails fast
-    // where its data does not name it
+    // Re-pinned (re-sync round C, F9a): the same cell without the API's `display` field was read
+    // from its slug and data (and threw for want of an account name); a cell detail that carries
+    // no display is now the API contradicting itself.
     expect(() =>
       cellInventoryItem({ ...root, display: undefined } as unknown as Cell, 'row')
-    ).toThrow(/\.bit account cell without its account name \(got undefined\)/);
+    ).toThrow(/the cell detail carries no display/);
   });
 
   it('fails fast, with the out point, when a handled kind lacks what names its item', () => {
-    const at = '0x0361eb40512ede959eecf4a0fc2e14cea834b647f5f91e48eacf08539db6518a:0';
-    expect(() => cellInventoryItem(cell(spore, { protocolScript: undefined }), 'row')).toThrow(
-      `Cell ${at}: the cell detail carries no protocolScript`
-    );
+    const at = `${sporeInCluster.txHash}:${sporeInCluster.outputIndex}`;
     expect(() =>
-      cellInventoryItem(cell(spore, { type: { ...spore.type, args: '0x7e3b' } }), 'row')
-    ).toThrow(`Cell ${at}: spore type args are not a 32-byte id: 0x7e3b`);
-    expect(() => cellInventoryItem(cell(spore, { dataAnalysis: undefined }), 'row')).toThrow(
-      `Cell ${at}: spore cell without its decoded data (got none)`
-    );
+      cellInventoryItem(cell(sporeInCluster, { protocolScript: undefined }), 'row')
+    ).toThrow(`Cell ${at}: the cell detail carries no protocolScript`);
+    // Re-pinned (re-sync round C, F9a): the id is the display's, not the type args'; the two
+    // failures of a Spore cell without its decoded data or without a type script are gone with
+    // the line's reading of them.
+    expect(() =>
+      cellInventoryItem(
+        cell(sporeInCluster, {
+          display: { ...sporeInCluster.display, id: '0x7e3b' } as Cell['display'],
+        }),
+        'row'
+      )
+    ).toThrow(`Cell ${at}: object display of standard spore: its id is not a 32-byte id: 0x7e3b`);
+    expect(() =>
+      cellInventoryItem(
+        cell(bitCell, { display: { ...bitCell.display, name: null } as Cell['display'] }),
+        'row'
+      )
+    ).toThrow(/identity display of standard bit_cell: without its \.bit name \(got null\)/);
+    expect(() =>
+      cellInventoryItem(
+        cell(cluster, { display: { ...cluster.display, standard: 'ckbfs' } as Cell['display'] }),
+        'row'
+      )
+    ).toThrow(/collection display of standard ckbfs: no item this page names/);
     // an amount that did not decode, on both of the cell's token objects (see the head of this
     // file): no data reading, and a display whose amount is no whole number of base units
     expect(() =>
@@ -370,9 +414,6 @@ describe('cellInventoryItem (lane U, U6): what inventory item a cell is, from pr
     ).toThrow(/xudt cell without its decoded token amount/);
     expect(() => cellInventoryItem(cell(dao, { dataAnalysis: undefined }), 'row')).toThrow(
       /nervos-dao cell is neither a deposit nor a withdraw request \(got none\)/
-    );
-    expect(() => cellInventoryItem(cell(spore, { type: undefined }), 'row')).toThrow(
-      /protocolScript\.type is spore but the cell has no type script/
     );
   });
 });
@@ -472,7 +513,7 @@ describe('cellInventoryItem: a token cell is one by the cell’s display, under 
       )
     ).toBe(null);
     const object = { ...RUSD_DISPLAY, kind: 'object', standard: 'spore' } as const;
-    expect(cellInventoryItem(cell(spore, { display: object }), 'row')).toMatchObject({
+    expect(cellInventoryItem(cell(sporeInCluster, { display: object }), 'row')).toMatchObject({
       kind: 'spore',
     });
   });

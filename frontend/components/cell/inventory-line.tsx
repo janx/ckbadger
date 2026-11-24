@@ -202,11 +202,12 @@ function MnftClassLine({ item }: { item: Extract<CellInventoryItem, { kind: 'm-n
 const IDENTITY_WORD = { dotbit: '.bit', 'bit-cell': '.bit Cell', did: 'did:ckb', dotcell: '.cell' };
 
 /**
- * `.bit` and `.cell` are named by the cell's own data; `.bit Cell` and did:ckb as their pages
- * name them (`identityTitleParts` over the item's protocol read, the page's own query).
+ * An identity is named by the cell's display: `.bit` by its identity row's name, `.bit Cell` and
+ * `.cell` by the cell's own; did:ckb, which the display names not, as its page names it
+ * (`identityTitleParts` over the item's protocol read, the page's own query).
  */
 function IdentityLine({ item }: { item: Extract<CellInventoryItem, { kind: 'identity' }> }) {
-  const read = item.name === null;
+  const read = item.name === null && (item.standard === 'did' || item.standard === 'bit-cell');
   const protocol = useQuery({
     queryKey: ['item-protocol', item.standard, item.id],
     queryFn: () => api.getItemProtocol(item.standard, item.id),

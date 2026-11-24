@@ -67,5 +67,18 @@
       ]
     },
     "heuristicGuesses": []
+  },
+  "display": {
+    "kind": "identity",
+    "standard": "dotbit",
+    "id": "0x000063c0e5d40b236bb9b6b7b5831d87e4429d5c",
+    "name": "conaservices.bit",
+    "collectionId": null,
+    "collectionName": null,
+    "symbol": null,
+    "decimals": null,
+    "amount": null,
+    "noAmountReason": null,
+    "compositionTier": null
   }
 }

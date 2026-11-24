@@ -49,5 +49,6 @@
     "compensationCkb": "10.98164987",
     "compensationState": "accruing",
     "compensationAtBlock": 21046723
-  }
+  },
+  "display": null
 }

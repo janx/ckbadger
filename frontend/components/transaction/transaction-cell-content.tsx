@@ -16,7 +16,24 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import type { ShortSize } from '@/lib/shorten';
 
+/** A display that names an item a tile shows: every kind but `collection`. */
+export type ItemCellDisplay = TransactionCellDisplay & {
+  kind: Exclude<TransactionCellDisplay['kind'], 'collection'>;
+};
+
+/**
+ * Whether a cell's display is drawn as its item content. A `collection` display (a readable Spore
+ * cluster or m-NFT class cell) is the API's verdict that the cell is one, not a chip: the cell is
+ * drawn as the typed cell it always was.
+ */
+export function isItemDisplay(
+  display: TransactionCellDisplay | null | undefined
+): display is ItemCellDisplay {
+  return display !== null && display !== undefined && display.kind !== 'collection';
+}
+
 interface TransactionCellContentProps {
+  /** An item display (`isItemDisplay`); a collection display is refused. */
   display: TransactionCellDisplay;
   cellHref: string;
   /** The size of the place it stands in (U-09, R9): `row` in a tile and a table, `tight` in a phone row. */
@@ -32,6 +49,10 @@ function noAmountReason(display: TransactionCellDisplay): string {
 
 /** Compact cell identity; all amounts, names and media provenance come from its API descriptor. */
 export function TransactionCellContent({ display, cellHref, size }: TransactionCellContentProps) {
+  if (!isItemDisplay(display))
+    throw new Error(
+      `${cellHref}: a collection display (${display.standard} ${display.id}) is no item content`
+    );
   const standard =
     display.standard === 'xudt'
       ? 'xUDT'

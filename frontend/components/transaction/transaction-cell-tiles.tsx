@@ -1,7 +1,10 @@
 'use client';
 import { withNameBy } from '@/lib/lock-words';
 import Link from '@/components/ui/link';
-import { TransactionCellContent } from '@/components/transaction/transaction-cell-content';
+import {
+  isItemDisplay,
+  TransactionCellContent,
+} from '@/components/transaction/transaction-cell-content';
 import type { CellTileData } from '@/components/ui/cell-tile';
 import type { TransactionDetail, TransactionCellDisplay, ScriptLookupResponse } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
@@ -20,6 +23,14 @@ function required<T>(value: T | null | undefined, hash: string, field: string): 
     throw new Error(`Transaction ${hash} missing required field "${field}"`);
   return value;
 }
+/**
+ * The class a cell is drawn in (its tile, its seal, its group mark): the item class its display
+ * names, else its type's class. Whether a cell is an item is the display, the API's verdict (the
+ * indexer's one read of the cell, re-sync round C): an item protocol's cell with none is a typed
+ * cell, whatever script guards it, and a readable cluster or m-NFT class (a `collection` display)
+ * is the typed cell it always was. DAO and token cells are classed by their type (no display for
+ * DAO; a token cell's is its).
+ */
 export function kindOf(cell: {
   /** `null` is the API's: a cellbase's null-out-point input has no cell, so no type. */
   type?: { codeHash: string } | null;
@@ -31,6 +42,7 @@ export function kindOf(cell: {
       token: 'tokens',
       object: 'objects',
       identity: 'identities',
+      collection: 'other',
       file: 'other',
     } as const;
     return kinds[cell.display.kind];
@@ -42,14 +54,6 @@ export function kindOf(cell: {
     case 'sudt':
     case 'xudt':
       return 'tokens';
-    case 'spore':
-    case 'm-nft':
-      return 'objects';
-    case 'bit-account':
-    case 'bit-cell':
-    case 'did-ckb':
-    case 'dotcell-account':
-      return 'identities';
     default:
       return cell.type ? 'other' : 'ckb';
   }
@@ -188,7 +192,7 @@ export function cellTiles(
               }),
               state: inputSealState(tx.status),
             },
-            content: cell.display ? (
+            content: isItemDisplay(cell.display) ? (
               <TransactionCellContent
                 display={cell.display}
                 cellHref={`/cell/${out.txHash}-${out.index}`}
@@ -228,7 +232,7 @@ export function cellTiles(
           }),
           state: outputSealState(status),
         },
-        content: cell.display ? (
+        content: isItemDisplay(cell.display) ? (
           <TransactionCellContent
             display={cell.display}
             cellHref={`/cell/${tx.hash}-${i}`}
