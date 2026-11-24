@@ -207,8 +207,15 @@ pub fn all_fiber_lock_code_hashes() -> Vec<Vec<u8>> {
     ]
 }
 
-/// Byte width of the UDT amount prefix carried by a UDT-funded funding cell.
-pub const FUNDING_UDT_AMOUNT_LEN: usize = 16;
+/// Byte width of the UDT amount prefix carried by a UDT-funded funding cell:
+/// THE length of a UDT cell's amount, [`UdtParser::AMOUNT_BYTES`], by
+/// definition (re-sync round B, round 2, R3). The role function calls a typed
+/// cell shorter than this ordinary, and the amount parse reads one of this
+/// length or longer, so the two never disagree: a typed funding cell the role
+/// function accepts always holds an amount.
+///
+/// [`UdtParser::AMOUNT_BYTES`]: crate::parser::udt::UdtParser::AMOUNT_BYTES
+pub const FUNDING_UDT_AMOUNT_LEN: usize = crate::parser::udt::UdtParser::AMOUNT_BYTES;
 
 /// Parse the token amount held by a UDT-funded Fiber funding cell.
 ///
@@ -516,6 +523,24 @@ mod tests {
             &args
         );
         assert!(parse_funding_cell(&args[..19], false, 0).is_none());
+    }
+
+    /// R3 of re-sync round B, round 2: the role function's data-size rule and
+    /// the amount parse are one length, so at every data length a typed
+    /// funding cell is a funding cell exactly when its amount parses (the
+    /// shape builders' "accepted by the role function but its data cannot
+    /// hold…" error is unreachable).
+    #[test]
+    fn a_typed_funding_cell_is_a_funding_cell_exactly_when_its_amount_parses() {
+        let args = [0xAA; 20];
+        for len in 0..=FUNDING_UDT_AMOUNT_LEN * 2 {
+            let data = vec![0x01u8; len];
+            assert_eq!(
+                parse_funding_cell(&args, true, len).is_some(),
+                parse_funding_udt_amount(&data).is_some(),
+                "data length {len}"
+            );
+        }
     }
 
     #[test]
