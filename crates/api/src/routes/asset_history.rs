@@ -358,9 +358,11 @@ pub(crate) fn canonical_versions(
     // its registered data-hash pair beside the `type` pair in one
     // transaction; two class cells of one class id each issuing it), each a
     // live version of the token. A Spore's and an identity's id is unique
-    // where its contract runs (`db/writer/mnft.rs` names the routes; the
-    // `.bit Cell`, `.cell` name and `.bit` AccountCell under their binaries'
-    // data-hash pairs are a later round's).
+    // where its contract runs (`db/writer/mnft.rs` names the routes): the
+    // `.bit Cell` and `.bit` AccountCell binaries' data-hash pairs are no
+    // item pairs (re-sync round E, rule 2), and the `.cell` binary's are
+    // validated by its ring where its source is read (the builds whose
+    // source is not public keep their pairs: not established).
     ensure!(
         standard == NftLifecycleStandard::MnftToken
             || versions.iter().filter(|v| v.response.is_live).count() <= 1,

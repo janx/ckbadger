@@ -556,7 +556,12 @@ not live changes nothing of the row or of what its state counts (owner counts, t
 aggregate's live and tier counts). So while a second cell of the id lives, the row says what its
 last event did: live with the last creation's owner, or not live after a spend of either cell. Each
 cell keeps its own out-point row and its own capacity in the class's day and its transaction in the
-class's activity, created and spent. The API lists both cells as live versions of a token.
+class's activity, created and spent. The API lists both cells as live versions of a token. No
+identity standard's id has two live cells by a chain whose contract's source was read: under its
+validated pair each id is a Type ID (did:ckb, `.bit Cell`) or a place in its ring (`.bit` account,
+`.cell` name), and the binary pairs of the `.bit Cell` and `.bit` AccountCell are no item pairs
+(re-sync round E). The `.cell` builds whose source is not public (the mainnet deploy build, the
+testnet builds) keep their binary pairs, and what they admit is not established.
 
 Identity output history rows are the identity's `object_outpoint_by_id` rows, each standard under
 its own kind (`0x06` did:ckb, `0x07` .bit Cell, `0x08` .cell name, `0x04` .bit AccountCell; re-sync
@@ -617,8 +622,9 @@ supply mode, its own type script named in the lock args, data naming the token's
 Unique Cell an xUDT output's extension names in the same transaction. The extension's cell is bound
 by its script, not by its 20 bytes of args (resync fix round S1, `token_helpers::bound_unique_cell`,
 both paths): of the transaction's outputs with those args and token-info data, the LAST whose type
-script is the Unique Cell by its registered pair (`ProtocolRegistry::is_unique_cell`; the mainnet
-binary by data1, data or data2, the testnet reference by type or its binary by a data hash type)
+script is the Unique Cell by its registered pair on the store's network
+(`ProtocolRegistry::is_unique_cell_on`; the mainnet binary by data1, data or data2, the testnet
+reference by type or its binary by a data hash type)
 gives both the token's bound metadata and, where it carries a total supply, the claim; a cell with
 those args under any other type script binds and claims nothing. The issuance co-occurrence binding
 recognises the Unique Cell by the same pair. The rule, the same for live
@@ -775,7 +781,7 @@ namespace includes:
   collection's statistics), which this build reads as an ordinary cell. By the contract's saved
   source no cell can carry 1 to 19 bytes of type args, so no store of a real chain should hold
   one; that rests on the source, not on the deployed binary. Layout 13 is the re-sync set of
-  rounds B, C and D (lane "rvom harvest, re-sync set"). Round B tracks Fiber channels by cell:
+  rounds B, C, D and E (lane "rvom harvest, re-sync set"). Round B tracks Fiber channels by cell:
   every Fiber cell's role is decided by one function from its own bytes and the store's network,
   the commitment index is keyed by the commitment cell's out point (layout 12: by `blake2b(args)`,
   its row deleted by a rotation and left by a settlement), every funding output opens a channel, a
@@ -816,7 +822,16 @@ namespace includes:
   (two standards' items of one id were one key range, and the API answered 500 or took the
   other's cell). Round D changes the `identity_data` key (one byte longer) and those by-id keys'
   kind byte, and no other row's form; the block journal's rows hold the new keys as bytes, and
-  the `bit_cell_by_account` rebuild's cursor is the `identity_data` row key. A store stamped 2,
+  the `bit_cell_by_account` rebuild's cursor is the `identity_data` row key. Round E reads the
+  registry for the store's network alone and registers a binary's data-hash pairs as a protocol's
+  only where its contract validates the cell (stated under "Protocols by their pair" above): a
+  layout-12 store read a lock under the other network's Type ID as its protocol's (an RGB++,
+  UTXOSwap, Stable++ or `.cell` action, a standard lock with no `lock_calls` entry) and a cell
+  under the `.bit Cell`, `.bit` AccountCell, RGB++ or BTC time lock binary by a data hash type as
+  the protocol's, so a forged `.bit Cell` took a real one's row and two of one id spent stopped
+  both sync paths; and it took a `.bit` account's id from 20 non-zero bytes of type args, which no
+  DAS contract reads (the id is `data[32..52]`). Round E changes no row format and no column
+  family. A store stamped 2,
   3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused. The stamp names the whole re-sync set, not a
   round: the set is merged as one change, so no store of an intermediate build of it exists
   outside its development, and a store written by such a build would carry 13 too and not be
