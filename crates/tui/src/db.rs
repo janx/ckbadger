@@ -182,7 +182,9 @@ fn chain_info_from_api_stats(stats: &ApiNetworkStats) -> Result<ChainInfoData> {
 }
 
 const LEGACY_BULK_SYNC_THRESHOLD_BLOCKS: i64 = 1000;
-const SYNC_PROGRESS_STALE_SECS: i64 = 60;
+/// A progress row is written in the runtime heartbeat's tick, so it is stale past the heartbeat's
+/// bound: the store crate's one rule of when a run no longer writes.
+const SYNC_PROGRESS_STALE_SECS: i64 = ckbadger_store::RUNTIME_HEARTBEAT_SILENT_AFTER_SECS;
 
 fn sync_modes_from_progress(
     _progress: &SyncProgressData,

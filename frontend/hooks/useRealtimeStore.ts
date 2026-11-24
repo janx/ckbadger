@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { wsUrlFor } from '@/lib/active-network';
+import type { IndexerStatus } from '@/lib/api';
 import type { SocketStatus } from '@/lib/chain-mode';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { useQueryClient } from '@tanstack/react-query';
@@ -22,6 +23,9 @@ interface SyncStatus {
   startedAt: number | null;
   elapsedTime: string | null;
   totalTime: string | null;
+  /** The push's two facts beside the verdict, as `/statistics/network` states them (lib/api.ts). */
+  blocksBehind?: number;
+  indexer?: IndexerStatus;
 }
 
 export interface Block {

@@ -5,6 +5,7 @@ import { api, type NetworkStats } from '@/lib/api';
 import { VitalsStrip } from '@/components/stats-bar';
 import { useRealtimeStore } from '@/hooks/useRealtimeStore';
 import { inkOf, BRIGHT, QUIET, READING } from '@/__tests__/utils/ink-role';
+import { INDEXER, olderAnswer, syncStatusOf } from '@/__tests__/utils/sync-status';
 
 /**
  * A vital's box, found through its link: its label and its value, the value the link (the shared
@@ -62,6 +63,9 @@ function stats(overrides: Partial<NetworkStats> = {}): NetworkStats {
       startedAt: null,
       elapsedTime: null,
       totalTime: null,
+      // the API's two facts since round 5 of lane "rvom harvest, no re-sync": its indexer writes
+      blocksBehind: 0,
+      indexer: { state: 'running', heartbeatAt: 1_795_476_000 },
     },
     deepForkStatus: {
       detected: false,
@@ -342,6 +346,73 @@ describe('VitalsStrip', () => {
     expect(live).toHaveAttribute('data-live', 'false');
     expect(live).toHaveAttribute('title', 'Not live: realtime updates not connected');
     expect(strip.children).toHaveLength(cells);
+  });
+
+  // Lane "rvom harvest, no re-sync", round 5: the mark said "Live" over an indexer that had stopped
+  // five hours earlier. It follows the API's verdict while the socket is open: "Live" only while
+  // the indexer writes at the tip, "Syncing" while it writes and is behind, "Stalled" while it does
+  // not write; nothing claimed while the verdict is not known. The cell and its place never move.
+  it('says what the API’s indexer does while the socket is open: Live, Syncing, Stalled', async () => {
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'open', isConnected: true });
+    const cases = [
+      {
+        status: syncStatusOf('bulk', INDEXER.running, 2_000, 20_819_143),
+        word: 'Syncing',
+        mark: 'syncing',
+        title: 'Syncing: realtime updates connected while the indexer catches up with the node',
+        ink: 'text-gold',
+        dot: 'bg-gold',
+      },
+      ...[INDEXER.stopped, INDEXER.silent, INDEXER.none].flatMap((indexer) =>
+        [0, 150, 2_000].map((behind) => ({
+          status: syncStatusOf('stalled', indexer, behind, 20_819_143),
+          word: 'Stalled',
+          mark: 'stalled',
+          title: 'Stalled: realtime updates connected, but the indexer is not writing',
+          ink: 'text-text-dim',
+          dot: 'bg-base-border',
+        }))
+      ),
+    ];
+    for (const c of cases) {
+      vi.mocked(api.getNetworkStats).mockResolvedValue(stats({ syncStatus: c.status }));
+      const { unmount } = render(<VitalsStrip />);
+      const strip = await screen.findByRole('region', { name: 'Chain vitals' });
+      await waitFor(() => expect(strip).toHaveTextContent('#20,819,143'));
+      const live = screen.getByTestId('vitals-live');
+      const what = `${c.status.indexer?.state} ${c.status.blocksBehind} behind`;
+      await waitFor(() => expect(live, what).toHaveTextContent(new RegExp(`^${c.word}$`)));
+      expect(strip.lastElementChild).toBe(live);
+      expect(live).toHaveAttribute('data-mark', c.mark);
+      expect(live).toHaveAttribute('data-live', 'false');
+      expect(live).toHaveAttribute('title', c.title);
+      expect(live).toHaveClass(c.ink);
+      expect(live.firstElementChild).toHaveClass(c.dot);
+      expect(strip).not.toHaveTextContent(/Live/);
+      unmount();
+    }
+  });
+
+  it('claims nothing while the socket is open but the verdict is not known', async () => {
+    useRealtimeStore.setState({ socketHeld: true, socketStatus: 'open', isConnected: true });
+    // the vitals of an API older than the page: neither the indexer nor the lag, "bulk" a guess
+    vi.mocked(api.getNetworkStats).mockResolvedValue(
+      stats({ syncStatus: olderAnswer(syncStatusOf('bulk', INDEXER.running, 2_000, 20_819_143)) })
+    );
+    render(<VitalsStrip />);
+    const strip = await screen.findByRole('region', { name: 'Chain vitals' });
+    await waitFor(() => expect(strip).toHaveTextContent('#20,819,143'));
+    const live = screen.getByTestId('vitals-live');
+    expect(live).toHaveAttribute('data-socket', 'open');
+    expect(live).toHaveAttribute('data-mark', 'pending');
+    expect(live).not.toHaveAttribute('title');
+    expect(live).not.toHaveAttribute('data-live');
+    for (const part of Array.from(live.children)) expect(part).toHaveClass('invisible');
+    expect(live.lastElementChild).toHaveAttribute('aria-hidden', 'true');
+    // the down socket is known whatever the API says
+    act(() => useRealtimeStore.getState().setSocketStatus('down'));
+    expect(live).toHaveTextContent('Not live');
+    expect(live).toHaveAttribute('title', 'Not live: realtime updates not connected');
   });
 
   it('writes the block time with a space before its unit and never scrolls sideways (TX-05)', async () => {

@@ -11,6 +11,7 @@ import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { Chart, type ChartMarker, type ChartPoint } from '@/components/ui/chart';
 import { ChartSmallMultiple } from '@/components/charts/chart-small-multiple';
+import { ChartSyncNote } from '@/components/charts/chart-sync-note';
 import { ClassMark } from '@/components/ui/class-mark';
 import { RangeSelect, type RangeOption } from '@/components/ui/range-select';
 import { FilterChips, type FilterValue } from '@/components/ui/filter-chips';
@@ -654,14 +655,7 @@ export function ChartDetail({ slug }: { slug: string }) {
   return (
     <div className="min-h-screen">
       <main className="container mx-auto min-w-0 py-8">
-        {sync.data?.syncStatus?.chartDataMayBeIncomplete && (
-          <p
-            role="status"
-            className="text-warning border-warning/30 bg-warning/10 text-small mb-5 border px-3 py-2"
-          >
-            Chart data may be incomplete while the indexer synchronizes history.
-          </p>
-        )}
+        <ChartSyncNote status={sync.data?.syncStatus} spaced />
         {isAwaited(data) && (
           <div
             className="bg-base-surface h-96 animate-pulse"

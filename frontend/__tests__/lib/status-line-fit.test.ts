@@ -216,6 +216,29 @@ describe('fitStatusLine: the parts the line draws at each width', () => {
     });
   });
 
+  // Lane "rvom harvest, no re-sync", round 5: the fourth mode, STALLED (the API's indexer does not
+  // write), and its release word, `· stalled`, are as long as SYNCING and `· syncing`, so the
+  // budget does not move: at every width of the table, in each form, on each network, the line
+  // draws the same parts at the same width for STALLED as for SYNCING.
+  it('draws STALLED and · stalled as it draws SYNCING and · syncing, at every width', () => {
+    const stalled = (network: string): StatusLineContent => ({
+      ...content('SYNCING', network),
+      mode: 'STALLED',
+      release: 'ckbadger 0.8.2 · stalled',
+    });
+    expect([...'STALLED']).toHaveLength([...'SYNCING'].length);
+    expect([...'STALLED']).toHaveLength([...'OFFLINE'].length);
+    for (const network of WIDEST.networks)
+      for (const [width, form] of TABLE) {
+        const syncing = content('SYNCING', network);
+        const parts = fitStatusLine(form, stalled(network), width);
+        expect(parts, `${network} at ${width}`).toEqual(fitStatusLine(form, syncing, width));
+        expect(statusLinePx(stalled(network), parts)).toBe(statusLinePx(syncing, parts));
+      }
+    // the widest content still holds the whole wide form from 802.2 px
+    expect(statusLinePx(stalled('mainnet'), ALL)).toBe(802.2);
+  });
+
   it('measures the clock in its form, two digits a field', () => {
     for (const at of [new Date(2026, 0, 1, 0, 0, 0), new Date(2026, 10, 18, 23, 59, 59)])
       expect(clockText(at)).toHaveLength(CLOCK_FORM.length);

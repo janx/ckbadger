@@ -19,18 +19,20 @@ import { fontPx, textPx } from '@/lib/type-metrics';
  * `· syncing`) the wide form holds everything from 802.2 px and gives up `g b blocks` at 768
  * (706.4 px); the narrow form holds everything down to 390, gives up the tip's word at 360 while
  * the mode is a long word, and at 320 keeps the tip's number while `LIVE` and gives up the tip
- * while `SYNCING` or `OFFLINE` (__tests__/lib/status-line-fit.test.ts states each width).
+ * while `SYNCING`, `STALLED` or `OFFLINE` (__tests__/lib/status-line-fit.test.ts states each
+ * width). `STALLED` and `· stalled` (lane "rvom harvest, no re-sync", round 5) are as long as
+ * `SYNCING` and `· syncing`, so the budget did not move for them.
  */
 
 /** What each part writes, as the line writes it. */
 export interface StatusLineContent {
-  /** The mode block's word: `LIVE`, `SYNCING`, `OFFLINE`, or `—` before the vitals. */
+  /** The mode block's word: `LIVE`, `SYNCING`, `STALLED`, `OFFLINE`, or `—` while not known. */
   mode: string;
   /** The network's name. */
   network: string;
   /** The tip as written (`#21,045,159`), or `—`. */
   tip: string;
-  /** The release with its sync state (`ckbadger 0.8.2 · synced`). */
+  /** The release with its sync state (`ckbadger 0.8.2 · synced`, `· syncing`, `· stalled`). */
   release: string;
   /** The key hints in the help's order (lib/shortcuts `STATUS_KEY_HINTS`). */
   hints: readonly { keys: string; short: string }[];

@@ -512,6 +512,13 @@ The TUI derives liveness the same way: `stale_age_secs` reads `RuntimeDiagData.h
 — the runtime heartbeat written on every 3-second tick — not the `updated_at` of the memory
 sample, which in live mode lags by up to 30 s and says nothing about whether the writer is alive.
 
+Whether the indexer writes is one decision, in the store crate
+(`ckbadger_store::indexer_activity`): an active run whose heartbeat is at most
+`RUNTIME_HEARTBEAT_SILENT_AFTER_SECS` (60 s) old is running, an older one silent, a recorded
+shutdown stopped, no run at all none. The loop's interval is the same crate's
+`RUNTIME_HEARTBEAT_INTERVAL` (3 s). The TUI's `STALE` and the API's `syncStatus.indexer` read that
+one rule; the API never calls a store "syncing" from its lag alone.
+
 ### Live-Sync Health CSV
 
 `crates/indexer/src/health_monitor.rs` samples once a minute and appends one averaged row per hour

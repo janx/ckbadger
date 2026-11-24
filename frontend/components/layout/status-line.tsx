@@ -13,13 +13,26 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { releaseOf, resolveBuildVersion } from '@/lib/runtime-config';
 import { STATUS_KEY_HINTS } from '@/lib/shortcuts';
 import { STATUS_LINE_INSET_PX, TIP_WORD, fitStatusLine } from '@/lib/status-line-fit';
+import { indexedOf, stalledClause, syncVerdict, type SyncVerdict } from '@/lib/sync-verdict';
 import { cn } from '@/lib/utils';
 
-/** The mode block's ground per mode: celadon live, gold (the warning hue) syncing, cinnabar off. */
+/**
+ * The mode block's ground per mode: celadon live, gold (the warning hue) syncing, cinnabar where
+ * nothing new reaches the page: off, or its indexer not writing.
+ */
 const MODE_CLASS: Record<ChainMode, string> = {
   LIVE: 'bg-jade text-base-bg',
   SYNCING: 'bg-gold text-base-bg',
+  STALLED: 'bg-rouge text-base-bg',
   OFFLINE: 'bg-rouge text-base-bg',
+};
+
+/** The release's sync word per verdict; none while the verdict is not known. */
+const SYNC_WORD: Record<SyncVerdict['kind'], string | null> = {
+  synced: 'synced',
+  syncing: 'syncing',
+  stalled: 'stalled',
+  unknown: null,
 };
 
 /** The mode block's and a segment's insets, drawn from the line's budget (lib/status-line-fit.ts). */
@@ -60,10 +73,12 @@ function Segment({
 /**
  * The status line (rubbing × Song print, phase 2): the page is a terminal session and this is its
  * last row, fixed at the foot of the window, 26 px on the elevated ground under a 1 px line. From
- * the left: the mode — `LIVE` on a celadon block, `SYNCING` gold, `OFFLINE` cinnabar, from the
- * vitals strip's own query and Live mark (lib/chain-mode) — the network, the tip, then `ckbadger
- * <release> · synced`; at the right the key hints (the help's own list, lib/shortcuts) and a local
- * clock. The API reports no node version, so none is shown.
+ * the left: the mode — `LIVE` on a celadon block, `SYNCING` gold, `STALLED` (the API says its
+ * indexer does not write) and `OFFLINE` cinnabar, from the vitals strip's own query and Live mark
+ * (lib/chain-mode) — the network, the tip, then `ckbadger <release> · synced` (`· syncing`,
+ * `· stalled`: the API's verdict; no word while it is not known); at the right the key hints (the
+ * help's own list, lib/shortcuts) and a local clock. The API reports no node version, so none is
+ * shown.
  *
  * The narrow form (below md) is one row: the mode, the network, the tip and the clock. The release
  * and the key hints are the wide form's only: a touch screen has no keys. From md the release is
@@ -89,7 +104,7 @@ export function StatusLine() {
   const fromMd = useFromMd();
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const mode = chainMode({ stats, failed: error !== null, socketHeld, socket });
-  const sync = stats === undefined ? null : stats.syncStatus.isSyncing ? 'syncing' : 'synced';
+  const sync = stats === undefined ? null : SYNC_WORD[syncVerdict(stats.syncStatus).kind];
   const tip = stats === undefined ? '—' : formatBlockNumber(stats.latestBlock);
   const release = `ckbadger ${releaseOf(buildVersion)}${sync === null ? '' : ` · ${sync}`}`;
   const parts = fitStatusLine(
@@ -151,16 +166,24 @@ function modeTitle(
   error: Error | null,
   stats: NetworkStats | undefined
 ): string {
-  if (mode === null) return 'Waiting for the chain vitals';
   if (mode === 'OFFLINE')
     return error
       ? `Offline: chain vitals unavailable: ${error.message}`
       : 'Offline: realtime updates not connected';
+  if (stats === undefined) {
+    if (mode === null) return 'Waiting for the chain vitals';
+    throw new Error(`status line: ${mode} without the vitals it was read from`);
+  }
+  if (mode === null)
+    return 'Not known: the API is older than this page and does not say whether its indexer writes';
   if (mode === 'LIVE') return 'Live: the explorer follows the chain tip';
-  if (stats === undefined)
-    throw new Error('status line: SYNCING without the vitals it was read from');
   const { syncedBlock, tipBlock } = stats.syncStatus;
-  return `Syncing: indexed ${formatBlockNumber(syncedBlock)} of ${formatBlockNumber(tipBlock)}`;
+  const indexed = indexedOf(syncedBlock, tipBlock);
+  if (mode === 'SYNCING') return `Syncing: ${indexed}`;
+  const verdict = syncVerdict(stats.syncStatus);
+  if (verdict.kind !== 'stalled')
+    throw new Error(`status line: STALLED from a ${verdict.kind} verdict`);
+  return `Stalled: ${indexed}; ${stalledClause(verdict.indexer)}`;
 }
 
 /**

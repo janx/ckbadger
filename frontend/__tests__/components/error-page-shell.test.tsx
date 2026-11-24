@@ -27,6 +27,7 @@ import { inkOf } from '@/__tests__/utils/ink-role';
 import { displayAt, textRunPx, wrapsAt } from '@/__tests__/utils/tailwind-box';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
 import { clippingAncestors } from '@/__tests__/utils/copy-answer';
+import { INDEXER, olderAnswer, syncStatusOf } from '@/__tests__/utils/sync-status';
 
 vi.mock('@/src/navigation', async () => await vi.importActual('@/src/navigation'));
 
@@ -270,6 +271,45 @@ describe('ErrorPageShell', () => {
       '/mainnet/blocks/42'
     );
     expect(blockRequests).toEqual([]);
+  });
+
+  // Lane "rvom harvest, no re-sync", round 5: the caption called the vitals' tip "the newest block"
+  // while the indexer had stopped 1,985 blocks short of the node. It says so only while the API's
+  // verdict is that its indexer writes at the tip; otherwise the block is "the newest block
+  // indexed", which is always so: behind the node, not writing, or not known (an older API).
+  it('calls the tip the newest block only while the indexer writes at the tip', async () => {
+    const cases = [
+      ['the newest block', syncStatusOf('synced', INDEXER.running, 0, 1_000_000)],
+      ['the newest block indexed', syncStatusOf('bulk', INDEXER.running, 1_985, 1_000_000)],
+      ['the newest block indexed', syncStatusOf('stalled', INDEXER.stopped, 1_985, 1_000_000)],
+      ['the newest block indexed', syncStatusOf('stalled', INDEXER.silent, 0, 1_000_000)],
+      ['the newest block indexed', syncStatusOf('stalled', INDEXER.none, 150, 1_000_000)],
+      [
+        'the newest block indexed',
+        olderAnswer(syncStatusOf('synced', INDEXER.running, 0, 1_000_000)),
+      ],
+    ] as const;
+    for (const [words, syncStatus] of cases) {
+      server.use(
+        http.get(`${API}/statistics/network`, () =>
+          HttpResponse.json({ ...networkStatsFixture, syncStatus })
+        )
+      );
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/mainnet/nowhere']}>
+          <ErrorPageShell status="Not found · 404" path="/nowhere" verse={VERSE}>
+            <span>facts</span>
+          </ErrorPageShell>
+        </MemoryRouter>
+      );
+      await screen.findByTestId('error-seal');
+      const caption = document.querySelector('[data-seal-caption]') as HTMLElement;
+      expect(
+        caption,
+        `${syncStatus.syncMode} ${syncStatus.indexer?.state ?? 'older API'}`
+      ).toHaveTextContent(new RegExp(`^the seal of ${words}, #1,000,000 · 0xabc123de…34abcd$`));
+      unmount();
+    }
   });
 
   // Re-pinned on purpose (readability R6): the stone took about the area of the old brush seal

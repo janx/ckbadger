@@ -1,8 +1,15 @@
 'use client';
 
-import type { NetworkStats } from '@/lib/api';
+import type { NetworkStats, SyncStatus } from '@/lib/api';
 import { TerminalNumber } from '@/components/ui/terminal-number';
 import { cutFloat } from '@/lib/exact-integer';
+import {
+  indexedOf,
+  lagPhrase,
+  stalledClause,
+  syncVerdict,
+  type IndexerNotWriting,
+} from '@/lib/sync-verdict';
 
 /**
  * A rate the indexer reports, cut: thousands at one place from 1,000, else whole (lane exactness,
@@ -16,10 +23,24 @@ function formatRate(value: number | null | undefined): string | null {
   return cutFloat(value, 0, 'sync rate');
 }
 
+/**
+ * The home page's sync banner, read from the API's verdict (lib/sync-verdict.ts), never from the
+ * lag: while the indexer writes and is far behind (`bulk`), the bulk sync with its speed, its
+ * times and its progress; while it does not write, at any lag, the stalled line in its place
+ * (lane "rvom harvest, no re-sync", round 5: the banner said "BULK SYNCING…" with a speed and an
+ * estimated time for hours while no indexer ran); nothing otherwise, and nothing for the vitals
+ * of an API older than the page, which do not say whether its indexer writes.
+ */
 export function SyncBanner({ stats }: { stats: NetworkStats }) {
   const { syncStatus } = stats;
+  const verdict = syncVerdict(syncStatus);
 
-  if (!syncStatus.isSyncing || syncStatus.syncMode !== 'bulk') {
+  if (verdict.kind === 'stalled') {
+    return (
+      <StalledLine status={syncStatus} indexer={verdict.indexer} behind={verdict.blocksBehind} />
+    );
+  }
+  if (verdict.kind !== 'syncing' || !verdict.bulk) {
     return null;
   }
 
@@ -82,4 +103,34 @@ export function SyncBanner({ stats }: { stats: NetworkStats }) {
       </div>
     </div>
   );
+}
+
+/**
+ * The stalled line, in the banner's place: the indexer does not write. It states how far behind
+ * the node the index is, since when the indexer has not written and what was recorded of its end;
+ * no speed, no estimated time, no live mark and no progress bar, since nothing progresses.
+ */
+function StalledLine({
+  status,
+  indexer,
+  behind,
+}: {
+  status: SyncStatus;
+  indexer: IndexerNotWriting;
+  behind: number;
+}) {
+  const lag = `${indexedOf(status.syncedBlock, status.tipBlock)}, ${lagPhrase(behind)}`;
+  return (
+    <div data-testid="sync-stalled" role="status" className="well p-3">
+      <p className="text-text text-body max-w-measure font-mono">
+        <span className="text-rouge font-medium">STALLED</span>{' '}
+        {`${sentence(stalledClause(indexer))} ${sentence(lag)}`}
+      </p>
+    </div>
+  );
+}
+
+/** A clause as a sentence: its first letter a capital, a full stop at its end. */
+function sentence(clause: string): string {
+  return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
 }
