@@ -360,8 +360,13 @@ deployment's pair) and at each registered version's binary by every data hash ty
 network (`version_hash` by data, data1 and data2). The registry records the networks of each pair;
 every reader but Fiber's role still reads a `type` pair as the protocol's on both networks (the
 other network's Type ID is held by no cell here, so a lock naming it runs no code); those readers
-are a later round's. Nothing else is that protocol: a cell locked by a protocol lock's code hash under another
-hash type (anyone can create one; it runs a binary whose data hash is that code hash, which no
+are a later round's. Among them the item protocols (Spore, Cluster, m-NFT issuer / class / token,
+did:ckb, `.bit` AccountCell, `.bit Cell`, `.cell` name): the pair classifies a cell as the
+protocol's (its semantic tag), and whether it is the protocol's item, and which, is the protocol's
+ONE read of the cell's own bytes (`parser::protocol_cell`, layout 13, re-sync round C; see
+"Protocol history" below), which reads a `.cell` name's namespace by the store's network, the
+same `Network` value Fiber's role reads. Nothing else is that protocol: a cell locked by a
+protocol lock's code hash under another hash type (anyone can create one; it runs a binary whose data hash is that code hash, which no
 deployment holds) writes no channel, action, listing or claim and is a lock the transaction calls
 (`lock_calls`). For a type script the pair is exact by construction (a type runs when its cell is
 created). The upgrade catch: a `type` reference runs whatever its Type ID cell holds now, so the
@@ -717,16 +722,16 @@ namespace includes:
   rounds B, C and D (lane "rvom harvest, re-sync set"). Round B tracks Fiber channels by cell:
   every Fiber cell's role is decided by one function from its own bytes and the store's network,
   the commitment index is keyed by the commitment cell's out point (layout 12: by `blake2b(args)`,
-  its row deleted by a rotation and left by a settlement), every funding output opens a channel, a channel tracks one
-  commitment cell, the live path applies the state machine to the cellbase as the bulk sync does,
+  its row deleted by a rotation and left by a settlement), every funding output opens a channel, a
+  channel tracks one commitment cell, the live path applies the state machine to the cellbase as the bulk sync does,
   the testnet's 20-byte P2WSH commitment is a commitment cell, the other network's Fiber Type ID
   is an ordinary cell, and the activity holds one Fiber action per Fiber cell, naming its out
   point (stated under `fiber_channels`, `fiber_channel_by_commitment` and the note on Fiber
   actions in `TxActions.protocol_actions`, after the `activities` row). A
   layout-12 build stopped both sync paths at a spent Fiber-lock cell it did not track, at two
   channels force-closed into equal commitment args and at a second commitment cell of a settled
-  channel's args, shapes anyone can write. Round C reads a
-  cell of an item protocol by the protocol's one read on both sync paths and makes a cell the
+  channel's args, shapes anyone can write. Round C reads a cell of an item protocol by the
+  protocol's one read on both sync paths and makes a cell the
   read cannot read an ordinary cell with the unindexed-protocol marker (stated under "Protocol
   history" above): a layout-12 build stopped at such a cell (the bulk sync at a Spore, Cluster,
   m-NFT, `.bit Cell` or `.cell` name cell, the live path at a `.bit Cell` or `.cell` name),
@@ -742,8 +747,8 @@ namespace includes:
   cluster that field named (the read now takes the fields as the Spore contracts'
   `from_compatible_slice` does); and the live path decided the consumed side of the item
   collections' days in the parser stage from rows a batch not yet committed writes (now the
-  writer, from the item's row, `stats_spore` below). Round C changes no row format and no column family. A
-  store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused.
+  writer, from the item's row, `stats_spore` below). Round C changes no row format and no column
+  family. A store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
