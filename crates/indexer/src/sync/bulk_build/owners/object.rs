@@ -137,15 +137,19 @@ impl BulkReducer for ObjectOwner {
                 _ => None,
             };
             if let Some((standard, id)) = id {
+                // The consumed item's row, which its cell's facts name: the
+                // live path's error, naming the consumed cell (re-sync round
+                // D, round 2, R1).
                 let previous = self
                     .identities
                     .get(keys::encode_identity_data_key(standard, id).as_slice())
                     .ok_or_else(|| {
-                        anyhow!(
-                            "missing identity input for item action: item=0x{} block={} tx=0x{}",
-                            hex::encode(id),
-                            tx.block_number,
-                            hex::encode(tx.tx_hash)
+                        crate::db::writer::dotbit::missing_identity_at_consume(standard, id)
+                    })
+                    .with_context(|| {
+                        crate::db::writer::dotbit::consumed_cell(
+                            &input.outpoint.tx_hash,
+                            input.outpoint.index,
                         )
                     })?;
                 consumed_for_actions.insert(
@@ -723,16 +727,27 @@ impl ObjectOwner {
             return Ok(());
         };
 
+        let consumed = || {
+            crate::db::writer::dotbit::consumed_cell(&input.outpoint.tx_hash, input.outpoint.index)
+        };
         match protocol {
-            CellProtocolFacts::DidCkb(did) => self.consume_did(did.did_id.as_slice()),
+            CellProtocolFacts::DidCkb(did) => self
+                .consume_did(did.did_id.as_slice())
+                .with_context(consumed),
             CellProtocolFacts::Spore(spore) => self.consume_spore(spore.spore_id.as_slice()),
             CellProtocolFacts::MnftIssuer(issuer) => self.consume_mnft_issuer(&issuer.issuer_id),
             CellProtocolFacts::MnftClass(class) => self.consume_mnft_class(&class.class_id),
             CellProtocolFacts::MnftToken(token) => self.consume_mnft_token(&token.token_id),
             CellProtocolFacts::Cluster(cluster) => self.consume_cluster(&cluster.cluster_id),
-            CellProtocolFacts::Dotbit(dotbit) => self.consume_dotbit(&dotbit.account_id),
-            CellProtocolFacts::BitCell(bit_cell) => self.consume_bit_cell(&bit_cell.identity_id),
-            CellProtocolFacts::DotCell(facts) => self.consume_dotcell(&facts.name.id),
+            CellProtocolFacts::Dotbit(dotbit) => self
+                .consume_dotbit(&dotbit.account_id)
+                .with_context(consumed),
+            CellProtocolFacts::BitCell(bit_cell) => self
+                .consume_bit_cell(&bit_cell.identity_id)
+                .with_context(consumed),
+            CellProtocolFacts::DotCell(facts) => {
+                self.consume_dotcell(&facts.name.id).with_context(consumed)
+            }
             // Token facts; never kept on a live cell (`kept_while_live`).
             CellProtocolFacts::XudtExtensions(_) => Ok(()),
         }
@@ -1191,9 +1206,9 @@ impl ObjectOwner {
             .identities
             .get_mut(keys::encode_identity_data_key(IdentityStandard::DotCell, id).as_slice())
             .ok_or_else(|| {
-                anyhow!(
-                    "missing dotcell identity during consume: id=0x{}",
-                    hex::encode(id)
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::DotCell,
+                    id,
                 )
             })?;
         if !entry.is_live {
@@ -2095,9 +2110,9 @@ impl ObjectOwner {
             .identities
             .get_mut(keys::encode_identity_data_key(IdentityStandard::DidCkb, did_id).as_slice())
             .ok_or_else(|| {
-                anyhow!(
-                    "missing did:ckb identity during consume: did_id=0x{}",
-                    hex::encode(did_id)
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::DidCkb,
+                    did_id,
                 )
             })?;
         if !entry.is_live {
@@ -2380,9 +2395,9 @@ impl ObjectOwner {
                 keys::encode_identity_data_key(IdentityStandard::DotBit, account_id).as_slice(),
             )
             .ok_or_else(|| {
-                anyhow!(
-                    "missing .bit account during consume: account_id=0x{}",
-                    hex::encode(account_id)
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::DotBit,
+                    account_id,
                 )
             })?;
         if !entry.is_live {
@@ -2425,9 +2440,9 @@ impl ObjectOwner {
                 keys::encode_identity_data_key(IdentityStandard::BitCell, identity_id).as_slice(),
             )
             .ok_or_else(|| {
-                anyhow!(
-                    "missing .bit Cell identity during consume: identity_id=0x{}",
-                    hex::encode(identity_id)
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::BitCell,
+                    identity_id,
                 )
             })?;
         if !entry.is_live {
@@ -3390,6 +3405,44 @@ mod tests {
     use crate::sync::bulk_build::unique_temp_test_dir;
     use crate::sync::types::InternId;
     use crate::sync::TEST_CELLBASE_WITNESS;
+
+    /// Re-sync round D, round 2, R1: the bulk sync's consume of an identity
+    /// item its map holds no row of is the live path's error, word for word
+    /// (`missing_identity_at_consume`; `apply_input` names the consumed cell
+    /// as the live path's caller does). RED at bb079dc5: the four messages
+    /// were the bulk sync's own ("missing .bit account during consume:
+    /// account_id=0x…", …).
+    #[test]
+    fn a_consume_of_an_identity_with_no_row_is_the_live_paths_error() {
+        let mut owner = ObjectOwner::default();
+        for (standard, error) in [
+            (
+                IdentityStandard::DidCkb,
+                owner.consume_did(&[0x61; 32]).unwrap_err(),
+            ),
+            (
+                IdentityStandard::DotBit,
+                owner.consume_dotbit(&[0x61; 20]).unwrap_err(),
+            ),
+            (
+                IdentityStandard::BitCell,
+                owner.consume_bit_cell(&[0x61; 32]).unwrap_err(),
+            ),
+            (
+                IdentityStandard::DotCell,
+                owner.consume_dotcell(&[0x61; 20]).unwrap_err(),
+            ),
+        ] {
+            let error = error.to_string();
+            assert!(
+                error.starts_with(&format!(
+                    "missing {} identity during consume: id=0x6161",
+                    standard.as_str()
+                )),
+                "{error}"
+            );
+        }
+    }
 
     /// Identity holder / activity counters that leave their range name the
     /// standard and counter, key, operands and block exactly as below. The

@@ -1305,8 +1305,9 @@ impl BatchWriter {
     /// id bytes.
     ///
     /// For an identity: marks it consumed in the identity store and returns
-    /// `None` (identities have no collection hierarchy); `None` too when the
-    /// standard has no row of the id.
+    /// `None` (identities have no collection hierarchy); a standard with no
+    /// row of the id is [`super::dotbit::missing_identity_at_consume`] (the
+    /// caller names the cell).
     ///
     /// For a Spore: returns the `collection_id` (cluster_id or sentinel)
     /// if consumed, or `None` if entry not found.
@@ -1323,7 +1324,9 @@ impl BatchWriter {
         if let Some(standard) = identity {
             let Some(mut identity) = state.get_identity(self.store.as_ref(), standard, spore_id)?
             else {
-                return Ok(None);
+                return Err(super::dotbit::missing_identity_at_consume(
+                    standard, spore_id,
+                ));
             };
             if !identity.is_live {
                 bail!(
@@ -3583,6 +3586,39 @@ mod tests {
         assert_eq!(agg.live_count, 2);
         assert_eq!(agg.holders_count, 2);
         assert_eq!(agg.standard, IdentityStandard::DidCkb);
+    }
+
+    /// Re-sync round D, round 2, R1: a consumed did:ckb or `.bit Cell` cell
+    /// whose out-point row names an item `identity_data` holds no row of is
+    /// the store contradicting itself: an error naming the out point, the
+    /// standard and the id, as the bulk sync's. RED at bb079dc5: `Ok(None)`.
+    #[test]
+    fn a_consumed_identity_cell_whose_item_has_no_row_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        for (standard, id) in [
+            (IdentityStandard::DidCkb, vec![0x71; 32]),
+            (IdentityStandard::BitCell, vec![0x72; 32]),
+        ] {
+            let mut batch = StoreBatch::new(writer.store());
+            let mut state = writer.new_spore_batch_state(
+                SharedEntityStatsOverlay::standalone(writer.store()).unwrap(),
+            );
+            let error = writer
+                .consume_spore(Some(standard), &id, 7, &[0x73; 32], &mut batch, &mut state)
+                .map(|_| ())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!(
+                    "missing {} identity during consume: id=0x{}",
+                    standard.as_str(),
+                    hex::encode(&id)
+                )),
+                "{error}"
+            );
+        }
     }
 
     #[test]

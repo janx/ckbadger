@@ -192,10 +192,7 @@ impl BatchWriter {
         let mut entry = state
             .get_identity(self.store.as_ref(), IdentityStandard::DotCell, id)?
             .ok_or_else(|| {
-                anyhow!(
-                    "missing dotcell identity during consume: id=0x{}",
-                    hex::encode(id)
-                )
+                super::dotbit::missing_identity_at_consume(IdentityStandard::DotCell, id)
             })?;
         if !entry.is_live {
             bail!(

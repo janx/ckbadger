@@ -243,6 +243,30 @@ pub(crate) fn merge_dotbit_witness_fields(
     }
 }
 
+/// The one error of a consumed identity cell (did:ckb, `.bit` AccountCell,
+/// `.bit Cell`, `.cell` name) whose out-point row names an item
+/// `identity_data` holds no row of, on both sync paths (re-sync round D,
+/// round 2, R1). No chain reaches it on a store one build wrote: the item row
+/// and the out-point rows are written together where the cell is created
+/// (live: in one call, in the creating block's scope; bulk: in one insert,
+/// materialized together), no writer deletes an item row (a consume keeps it,
+/// not live), and a rollback restores both from the same block's journal. The
+/// caller names the consumed cell ([`consumed_cell`]).
+pub(crate) fn missing_identity_at_consume(standard: IdentityStandard, id: &[u8]) -> anyhow::Error {
+    anyhow!(
+        "missing {} identity during consume: id=0x{}: the consumed cell's out-point row names \
+         it and identity_data holds no row of it, though the two are written together where \
+         the cell is created: the store contradicts itself",
+        standard.as_str(),
+        hex::encode(id)
+    )
+}
+
+/// The consumed cell an error of a consume names, on both sync paths.
+pub(crate) fn consumed_cell(tx_hash: &[u8], index: impl std::fmt::Display) -> String {
+    format!("consumed cell 0x{}:{index}", hex::encode(tx_hash))
+}
+
 /// Per-item action, shared by bulk and live. Transaction-wide ActionData
 /// cannot turn an unchanged neighbour into a mint, transfer or recycle;
 /// classify from owner/expiry chain facts only. Collection activity handles
@@ -907,7 +931,9 @@ impl BatchWriter {
         Ok(())
     }
 
-    /// Consume a .bit account. Returns `Some(DOTBIT_SENTINEL_COLLECTION)` if consumed.
+    /// Consume a .bit account. Returns `Some(DOTBIT_SENTINEL_COLLECTION)`.
+    /// An account `identity_data` holds no row of is
+    /// [`missing_identity_at_consume`] (the caller names the cell).
     ///
     /// `input_owner` is the consumed AccountCell's own lock hash: the
     /// previous owner of the account's re-creation in this transaction, if
@@ -1001,7 +1027,10 @@ impl BatchWriter {
 
             return Ok(Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
         }
-        Ok(None)
+        Err(missing_identity_at_consume(
+            IdentityStandard::DotBit,
+            account_id,
+        ))
     }
 
     pub fn get_dotbit_account_id_by_outpoint(
@@ -1253,6 +1282,35 @@ mod tests {
             udt_amount: None,
             data_hash: None,
         }
+    }
+
+    /// Re-sync round D, round 2, R1: a consumed AccountCell whose out-point
+    /// row names an account `identity_data` holds no row of is the store
+    /// contradicting itself (the two rows are written together where the
+    /// cell is created, and only a rollback removes either, both together):
+    /// an error naming the out point, the standard and the id, as the bulk
+    /// sync's. RED at bb079dc5: `Ok(None)`, nothing written.
+    #[test]
+    fn a_consumed_account_cell_whose_account_has_no_row_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let mut batch = StoreBatch::new(writer.store());
+        let error = consume_account(
+            &writer,
+            &[0x6d; 20],
+            &[0x6e; 32],
+            7,
+            &[0x6f; 32],
+            &mut batch,
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("missing dotbit identity during consume: id=0x6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d"),
+            "{error}"
+        );
     }
 
     /// Finding 13: the `.bit` owner-transition underflows are

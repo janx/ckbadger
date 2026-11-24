@@ -3200,12 +3200,18 @@ impl Indexer {
                                                             key.1
                                                         )
                                                     })?;
-                                                if let Some(previous) =
-                                                    self.writer.consume_dotcell_name(
+                                                if let Some(previous) = self
+                                                    .writer
+                                                    .consume_dotcell_name(
                                                         &name_id,
                                                         &mut data_batch,
                                                         &mut spore_state,
-                                                    )?
+                                                    )
+                                                    .with_context(|| {
+                                                        crate::db::writer::dotbit::consumed_cell(
+                                                            &key.0, key.1,
+                                                        )
+                                                    })?
                                                 {
                                                     resolved_dotcell_inputs
                                                         .insert(key.clone(), previous);
@@ -3246,15 +3252,21 @@ impl Indexer {
                                                     identity_standard.map(|standard| {
                                                         standard.sentinel_collection_id().as_slice()
                                                     });
-                                                let object_collection_id =
-                                                    self.writer.consume_spore(
+                                                let object_collection_id = self
+                                                    .writer
+                                                    .consume_spore(
                                                         identity_standard,
                                                         spore_id,
                                                         parsed.number,
                                                         &tx_data.hash,
                                                         &mut data_batch,
                                                         &mut spore_state,
-                                                    )?;
+                                                    )
+                                                    .with_context(|| {
+                                                        crate::db::writer::dotbit::consumed_cell(
+                                                            &key.0, key.1,
+                                                        )
+                                                    })?;
                                                 resolved_item_ids
                                                     .insert(key.clone(), spore_id.clone());
                                                 if let Some(collection_id) = identity_collection_id
@@ -3506,7 +3518,10 @@ impl Indexer {
                                         &tx_data.hash,
                                         &mut data_batch,
                                         &mut dotbit_state,
-                                    )?
+                                    )
+                                    .with_context(|| {
+                                        crate::db::writer::dotbit::consumed_cell(&key.0, key.1)
+                                    })?
                                     .is_some()
                                 {
                                     let tx_key: [u8; 32] = tx_data.hash.as_slice()[..32]
