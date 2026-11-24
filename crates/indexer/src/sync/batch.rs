@@ -2503,6 +2503,9 @@ impl Indexer {
         #[cfg(test)]
         protocol_detectors
             .extend(crate::db::writer::activities::test_detector_override::extra_detectors());
+        // The network whose Fiber deployments decide each cell's role.
+        let fiber_network =
+            crate::parser::registry::Network::from_is_mainnet(self.config.is_mainnet());
         let mut activity_batch = StoreBatch::journaled(self.writer.store(), &block_overlay, 5);
         // Standalone protocol-named participations counted per block and
         // 20-byte prefix, staged block by block after the loop.
@@ -3405,8 +3408,15 @@ impl Indexer {
                     &protocol_detectors,
                 )
                 .map_err(crate::db::writer::lost_stored_udt_amount)?;
+                anyhow::ensure!(
+                    built_list.len() == tx_views.len(),
+                    "activity builder returned {} actions for {} transactions: block={}",
+                    built_list.len(),
+                    tx_views.len(),
+                    parsed.number
+                );
 
-                for built in &built_list {
+                for (built, tx_view) in built_list.iter().zip(&tx_views) {
                     // The transaction's one classification: its bucket row
                     // and its activity kind both take this value.
                     let classified = ckbadger_store::ClassifiedTxActions::classify(&built.actions);
@@ -3507,6 +3517,19 @@ impl Indexer {
                         }
                     }
 
+                    // The Fiber channels this transaction's cells open, close,
+                    // track and settle: the shape of its own cells resolved
+                    // against the store (`fiber_tx`), the state machine the
+                    // bulk reducer runs on every transaction, the cellbase
+                    // included (a miner can take the reward under a funding
+                    // lock). The activity actions only describe the shape.
+                    crate::db::writer::fiber::apply_fiber_tx_view(
+                        &mut activity_batch,
+                        fiber_network,
+                        tx_view,
+                    )
+                    .map_err(|source| PreCommitInvariantError::new("fiber lifecycle", source))?;
+
                     // Skip cellbase from CF_TX_ACTIONS — matches bulk build behavior.
                     // API filters them at read time (activity_ops.rs), and activity stats
                     // accumulation uses the in-memory tx_actions_list above.
@@ -3515,13 +3538,6 @@ impl Indexer {
                     }
 
                     put_tx_actions(&mut activity_batch, tx_actions.block_number, classified);
-
-                    // Process Fiber channel lifecycle events
-                    crate::db::writer::fiber::process_fiber_channel_events(
-                        &mut activity_batch,
-                        tx_actions,
-                    )
-                    .map_err(|source| PreCommitInvariantError::new("fiber lifecycle", source))?;
                 }
 
                 // The block's activity stats, in its scope: each bucket row

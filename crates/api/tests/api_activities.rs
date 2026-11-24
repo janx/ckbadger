@@ -188,8 +188,19 @@ async fn test_address_activities_returns_protocol_metadata() {
 async fn test_activity_protocol_actions_carry_registry_display_names() {
     let lock_hash = vec![0x24; 32];
     let mut actions = make_test_tx_actions(&lock_hash, &[0xaa; 32], &[0xbb; 32], 88, 1, 100, 0);
+    // The Fiber action names its cell's out point, as the indexer writes it
+    // (re-sync round B: the API resolves every Fiber action's channel from
+    // it, and refuses one without it); the names asserted are unchanged.
+    let channel_outpoint = format!(
+        "0x{}",
+        hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&[0xaa; 32], 0))
+    );
     actions.protocol_actions = vec![
-        ProtocolAction::new("fiber", "channel_open", serde_json::json!({})),
+        ProtocolAction::new(
+            "fiber",
+            "channel_open",
+            serde_json::json!({ "channelOutpoint": channel_outpoint }),
+        ),
         ProtocolAction::new("dao", "deposit", serde_json::json!({})),
         ProtocolAction::new("rgbpp", "transfer", serde_json::json!({})),
         ProtocolAction::new("stablepp", "deposit", serde_json::json!({})),

@@ -3098,8 +3098,14 @@ pub struct FiberChannel {
     pub close_tx_hash: Option<Vec<u8>>,
     pub close_block: Option<i64>,
     pub close_timestamp: Option<i64>,
+    /// The channel's ONE tracked commitment cell (a commitment lock checks
+    /// its successor at output 0 only): set by the force close, moved by each
+    /// rotation. `ForceClosed` ⇔ it is set and the cell is live; a `Settled`
+    /// row keeps the cell its settlement spent.
     pub commitment_tx_hash: Option<Vec<u8>>,
     pub commitment_output_index: Option<u32>,
+    /// That cell's delay `since` value; `None` before a force close and for
+    /// the testnet P2WSH layout, whose args carry no delay.
     pub delay_epoch: Option<u64>,
     pub settlement_tx_hash: Option<Vec<u8>>,
     pub settlement_block: Option<i64>,

@@ -186,6 +186,16 @@ pub fn is_commitment_lock(code_hash: &[u8], hash_type: i16) -> bool {
     PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::FiberCommitment)
 }
 
+/// Whether the lock pair runs a Fiber lock (funding or commitment) on
+/// `network`: [`fiber_cell_role`]'s first step alone, for a builder that
+/// scans a transaction before it allocates anything.
+pub fn is_fiber_lock_on(network: Network, code_hash: &[u8], hash_type: i16) -> bool {
+    matches!(
+        PROTOCOL_REGISTRY.protocol_on(network, code_hash, hash_type),
+        Some(ProtocolScript::FiberFunding | ProtocolScript::FiberCommitment)
+    )
+}
+
 /// Returns all Fiber lock code hashes (funding + commitment, mainnet + testnet) as byte vectors.
 /// Used for populating PROTOCOL_ACTION_LOCKS.
 pub fn all_fiber_lock_code_hashes() -> Vec<Vec<u8>> {

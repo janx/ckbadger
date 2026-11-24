@@ -1,25 +1,31 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use ckbadger_store::keys;
-use ckbadger_store::types::{FiberChannel, FiberChannelState};
+use ckbadger_store::types::FiberChannel;
 use ckbadger_store::{CF_ADDR_FIBER_CHANNELS, CF_FIBER_CHANNELS, CF_FIBER_CHANNEL_BY_COMMITMENT};
 
 use super::{BulkReducer, ReducerContext};
-use crate::db::writer::fiber::apply_commitment_enrichment;
-use crate::parser::fiber::{
-    fiber_cell_role, parse_funding_udt_amount, CommitmentLock, FiberCellRole,
+use crate::db::writer::fiber_tx::{
+    apply_fiber_tx, CommitmentOutput, FiberChannelStore, FiberInputCell, FiberOutPoint,
+    FiberTxShape,
 };
+use crate::parser::fiber::{fiber_cell_role, FiberCellRole};
 use crate::parser::registry::Network;
 use crate::sync::bulk_build::facts::{CellFacts, OutPointKey, ResolvedInputFacts, ResolvedTxFacts};
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 
+/// The bulk reducer of Fiber channels: the same shape and the same channel
+/// state machine as the live writer (`db::writer::fiber_tx`), against two
+/// in-memory maps that become the Class B snapshot rows at finalize.
 #[derive(Debug)]
 pub(crate) struct FiberOwner {
     /// The network whose Fiber deployments decide each cell's role (no
     /// default: a silent network would be a fallback).
     network: Network,
     channels: BTreeMap<Vec<u8>, FiberChannel>,
+    /// Commitment out point (36 bytes) → channel id: every commitment cell
+    /// a channel ever tracked (a spend does not remove it).
     channel_by_commitment: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
@@ -44,10 +50,10 @@ impl FiberOwner {
             ))?;
         }
 
-        for (commitment_hash, channel_id) in &self.channel_by_commitment {
+        for (commitment_out_point, channel_id) in &self.channel_by_commitment {
             emit(MaterializedRow::new(
                 CF_FIBER_CHANNEL_BY_COMMITMENT,
-                commitment_hash.clone(),
+                commitment_out_point.clone(),
                 channel_id.clone(),
             ))?;
         }
@@ -86,18 +92,17 @@ impl FiberOwner {
 
 impl BulkReducer for FiberOwner {
     fn apply_tx(&mut self, tx: &ResolvedTxFacts<'_>, ctx: &ReducerContext<'_>) -> Result<()> {
-        let summary = FiberTxSummary::from_tx(self.network, tx, ctx)?;
-        let Some(event) = summary.classify_event() else {
-            return Ok(());
-        };
-
-        match event {
-            FiberEvent::ChannelOpen => self.handle_channel_open(tx, &summary),
-            FiberEvent::ChannelClose => self.handle_channel_close(tx, &summary),
-            FiberEvent::ForceClose => self.handle_force_close(tx, &summary),
-            FiberEvent::Settlement => self.handle_settlement(tx, &summary),
-            FiberEvent::CommitmentRevocation => self.handle_commitment_revocation(tx, &summary),
+        let mut shape = FiberTxShape::new(tx.tx_hash);
+        for input in &tx.resolved_inputs {
+            shape.record_input(self.network, tx, input, ctx)?;
         }
+        for cell in tx.cells.iter() {
+            shape.record_output(self.network, tx, cell, ctx)?;
+        }
+        if !shape.has_fiber_cells() {
+            return Ok(());
+        }
+        apply_fiber_tx(self, tx.block_number, tx.timestamp_ms, &shape)
     }
 
     fn materialize_final(&self, materializer: &mut Materializer<'_>) -> Result<()> {
@@ -108,445 +113,51 @@ impl BulkReducer for FiberOwner {
 }
 
 impl FiberOwner {
+    /// The bytes the reducer retains: both maps, the commitment index
+    /// included (BULK_SYNC rule 9).
     pub(crate) fn estimated_bytes(&self) -> u64 {
         crate::sync::bulk_build::accounting::btree_map_serialized_bytes(&self.channels)
             + crate::sync::bulk_build::accounting::btree_map_serialized_bytes(
                 &self.channel_by_commitment,
             )
     }
+}
 
-    fn handle_channel_open(
-        &mut self,
-        tx: &ResolvedTxFacts<'_>,
-        summary: &FiberTxSummary<'_>,
-    ) -> Result<()> {
-        let funding_lock_args = summary
-            .funding_output_pubkey_hash
-            .clone()
-            .ok_or_else(|| {
-                anyhow!(
-                    "fiber channel_open missing parsed funding lock args in bulk reducer: block={} tx=0x{} tx_index={}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    tx.tx_index
-                )
-            })?;
-        let output_index = summary.funding_output_index.ok_or_else(|| {
-            anyhow!(
-                "fiber channel_open missing funding output index in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let capacity = summary.funding_output_capacity.ok_or_else(|| {
-            anyhow!(
-                "fiber channel_open missing funding output capacity in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        if summary.participants.is_empty() {
-            bail!(
-                "fiber channel_open has no non-fiber participants in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            );
-        }
-
-        let channel_id = keys::encode_fiber_channel_id(&tx.tx_hash, output_index);
-        if self.channels.contains_key(channel_id.as_slice()) {
-            bail!(
-                "duplicate fiber channel open in bulk reducer: block={} tx=0x{} tx_index={} channel_id=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                hex::encode(&channel_id)
-            );
-        }
-        let (udt_type_hash, udt_amount) = match &summary.funding_output_udt {
-            Some((type_hash, amount)) => (Some(type_hash.clone()), Some(*amount)),
-            None => (None, None),
-        };
-        let channel = FiberChannel {
-            funding_tx_hash: tx.tx_hash.to_vec(),
-            funding_output_index: output_index,
-            state: FiberChannelState::Open,
-            capacity,
-            udt_type_hash,
-            udt_amount,
-            open_block: tx.block_number,
-            open_timestamp: tx.timestamp_ms,
-            close_tx_hash: None,
-            close_block: None,
-            close_timestamp: None,
-            commitment_tx_hash: None,
-            commitment_output_index: None,
-            delay_epoch: None,
-            settlement_tx_hash: None,
-            settlement_block: None,
-            settlement_timestamp: None,
-            participants: summary.participants.iter().cloned().collect(),
-            funding_lock_args: funding_lock_args.clone(),
-        };
-
-        self.channels.insert(channel_id, channel);
-        Ok(())
+/// The reducer's maps as the shared applier's channel store.
+impl FiberChannelStore for FiberOwner {
+    fn channel(&mut self, channel_id: &[u8]) -> Result<Option<FiberChannel>> {
+        Ok(self.channels.get(channel_id).cloned())
     }
 
-    fn handle_channel_close(
-        &mut self,
-        tx: &ResolvedTxFacts<'_>,
-        summary: &FiberTxSummary<'_>,
-    ) -> Result<()> {
-        let funding_outpoint = summary.funding_input_outpoint.ok_or_else(|| {
-            anyhow!(
-                "fiber channel_close missing funding input outpoint in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let channel_id =
-            keys::encode_fiber_channel_id(&funding_outpoint.tx_hash, funding_outpoint.index);
-        let channel = self.channels.get_mut(channel_id.as_slice()).ok_or_else(|| {
-            anyhow!(
-                "fiber channel_close missing channel state in bulk reducer: block={} tx=0x{} tx_index={} funding_outpoint=0x{}:{} channel_id=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                hex::encode(funding_outpoint.tx_hash),
-                funding_outpoint.index,
-                hex::encode(&channel_id)
-            )
-        })?;
-        if channel.state != FiberChannelState::Open {
-            bail!(
-                "fiber channel_close expected open channel in bulk reducer: block={} tx=0x{} tx_index={} state={:?} funding_outpoint=0x{}:{} channel_id=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                channel.state,
-                hex::encode(funding_outpoint.tx_hash),
-                funding_outpoint.index,
-                hex::encode(&channel_id)
-            );
-        }
-
-        channel.state = FiberChannelState::CooperativelyClosed;
-        channel.close_tx_hash = Some(tx.tx_hash.to_vec());
-        channel.close_block = Some(tx.block_number);
-        channel.close_timestamp = Some(tx.timestamp_ms);
-        Ok(())
+    fn put_channel(&mut self, channel_id: &[u8], channel: FiberChannel) {
+        self.channels.insert(channel_id.to_vec(), channel);
     }
 
-    fn handle_force_close(
-        &mut self,
-        tx: &ResolvedTxFacts<'_>,
-        summary: &FiberTxSummary<'_>,
-    ) -> Result<()> {
-        let funding_outpoint = summary.funding_input_outpoint.ok_or_else(|| {
-            anyhow!(
-                "fiber force_close missing funding input outpoint in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let commitment_args = summary.commitment_output_args.as_deref().ok_or_else(|| {
-            anyhow!(
-                "fiber force_close missing commitment output args in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let commitment_parsed = summary.commitment_output_parsed_args.ok_or_else(|| {
-            anyhow!(
-                "fiber force_close missing parsed commitment output args in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let commitment_output_index = summary.commitment_output_index.ok_or_else(|| {
-            anyhow!(
-                "fiber force_close missing commitment output index in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let channel_id =
-            keys::encode_fiber_channel_id(&funding_outpoint.tx_hash, funding_outpoint.index);
-        let commitment_hash = blake2b_hash(commitment_args);
-        if let Some(existing) = self.channel_by_commitment.get(commitment_hash.as_slice()) {
-            if existing != &channel_id {
-                bail!(
-                    "fiber force_close duplicate commitment mapping in bulk reducer: block={} tx=0x{} tx_index={} commitment_hash=0x{} existing_channel_id=0x{} new_channel_id=0x{}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    tx.tx_index,
-                    hex::encode(&commitment_hash),
-                    hex::encode(existing),
-                    hex::encode(&channel_id)
-                );
-            }
-        }
-        let channel = self.channels.get_mut(channel_id.as_slice()).ok_or_else(|| {
-            anyhow!(
-                "fiber force_close missing channel state in bulk reducer: block={} tx=0x{} tx_index={} funding_outpoint=0x{}:{} channel_id=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                hex::encode(funding_outpoint.tx_hash),
-                funding_outpoint.index,
-                hex::encode(&channel_id)
-            )
-        })?;
-        if channel.state != FiberChannelState::Open {
-            bail!(
-                "fiber force_close expected open channel in bulk reducer: block={} tx=0x{} tx_index={} state={:?} funding_outpoint=0x{}:{} channel_id=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                channel.state,
-                hex::encode(funding_outpoint.tx_hash),
-                funding_outpoint.index,
-                hex::encode(&channel_id)
-            );
-        }
+    fn commitment_channel(&mut self, commitment: &FiberOutPoint) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .channel_by_commitment
+            .get(commitment.key().as_slice())
+            .cloned())
+    }
 
-        channel.state = FiberChannelState::ForceClosed;
-        channel.close_tx_hash = Some(tx.tx_hash.to_vec());
-        channel.close_block = Some(tx.block_number);
-        channel.close_timestamp = Some(tx.timestamp_ms);
-        apply_commitment_enrichment(
-            channel,
-            tx.tx_hash.as_slice(),
-            &commitment_parsed,
-            commitment_output_index,
-        );
-
+    fn put_commitment_channel(&mut self, commitment: &FiberOutPoint, channel_id: &[u8]) {
         self.channel_by_commitment
-            .insert(commitment_hash, channel_id.clone());
-        Ok(())
+            .insert(commitment.key(), channel_id.to_vec());
     }
 
-    fn handle_settlement(
-        &mut self,
-        tx: &ResolvedTxFacts<'_>,
-        summary: &FiberTxSummary<'_>,
-    ) -> Result<()> {
-        let commitment_args = summary.commitment_input_args.as_deref().ok_or_else(|| {
-            anyhow!(
-                "fiber settlement missing commitment input args in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let commitment_hash = blake2b_hash(commitment_args);
-        let channel_id = self
-            .channel_by_commitment
-            .get(commitment_hash.as_slice())
-            .ok_or_else(|| {
-                anyhow!(
-                    "fiber settlement missing channel by commitment in bulk reducer: block={} tx=0x{} tx_index={} commitment_hash=0x{}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    tx.tx_index,
-                    hex::encode(&commitment_hash)
-                )
-            })?
-            .clone();
-        let channel = self.channels.get_mut(channel_id.as_slice()).ok_or_else(|| {
-            anyhow!(
-                "fiber settlement missing channel state in bulk reducer: block={} tx=0x{} tx_index={} commitment_hash=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                hex::encode(&commitment_hash)
-            )
-        })?;
-        if channel.state != FiberChannelState::ForceClosed {
-            bail!(
-                "fiber settlement expected force-closed channel in bulk reducer: block={} tx=0x{} tx_index={} state={:?} commitment_hash=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                channel.state,
-                hex::encode(&commitment_hash)
-            );
-        }
-
-        channel.state = FiberChannelState::Settled;
-        channel.settlement_tx_hash = Some(tx.tx_hash.to_vec());
-        channel.settlement_block = Some(tx.block_number);
-        channel.settlement_timestamp = Some(tx.timestamp_ms);
-        Ok(())
-    }
-
-    fn handle_commitment_revocation(
-        &mut self,
-        tx: &ResolvedTxFacts<'_>,
-        summary: &FiberTxSummary<'_>,
-    ) -> Result<()> {
-        let old_commitment_args =
-            summary.commitment_input_args.as_deref().ok_or_else(|| {
-                anyhow!(
-                    "fiber commitment_revocation missing commitment input args in bulk reducer: block={} tx=0x{} tx_index={}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    tx.tx_index
-                )
-            })?;
-        let new_commitment_args =
-            summary.commitment_output_args.as_deref().ok_or_else(|| {
-                anyhow!(
-                    "fiber commitment_revocation missing commitment output args in bulk reducer: block={} tx=0x{} tx_index={}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    tx.tx_index
-                )
-            })?;
-
-        let old_hash = blake2b_hash(old_commitment_args);
-        let new_hash = blake2b_hash(new_commitment_args);
-
-        let channel_id = self
-            .channel_by_commitment
-            .get(old_hash.as_slice())
-            .ok_or_else(|| {
-                anyhow!(
-                    "fiber commitment_revocation missing channel by commitment in bulk reducer: block={} tx=0x{} tx_index={} commitment_hash=0x{}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash),
-                    tx.tx_index,
-                    hex::encode(&old_hash)
-                )
-            })?
-            .clone();
-
-        let channel = self.channels.get_mut(channel_id.as_slice()).ok_or_else(|| {
-            anyhow!(
-                "fiber commitment_revocation missing channel state in bulk reducer: block={} tx=0x{} tx_index={} commitment_hash=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                hex::encode(&old_hash)
-            )
-        })?;
-        if channel.state != FiberChannelState::ForceClosed {
-            bail!(
-                "fiber commitment_revocation expected force-closed channel in bulk reducer: block={} tx=0x{} tx_index={} state={:?} commitment_hash=0x{}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                channel.state,
-                hex::encode(&old_hash)
-            );
-        }
-
-        // Rotate commitment: update channel metadata, swap hash mapping
-        let new_commitment_parsed = summary.commitment_output_parsed_args.ok_or_else(|| {
-            anyhow!(
-                "fiber commitment_revocation missing parsed commitment output args in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        let new_commitment_output_index = summary.commitment_output_index.ok_or_else(|| {
-            anyhow!(
-                "fiber commitment_revocation missing commitment output index in bulk reducer: block={} tx=0x{} tx_index={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index
-            )
-        })?;
-        apply_commitment_enrichment(
-            channel,
-            tx.tx_hash.as_slice(),
-            &new_commitment_parsed,
-            new_commitment_output_index,
-        );
-
-        self.channel_by_commitment.remove(old_hash.as_slice());
-        self.channel_by_commitment.insert(new_hash, channel_id);
-        Ok(())
-    }
+    /// The address rows are emitted from each channel's participants when the
+    /// snapshot materializes.
+    fn index_participants(&mut self, _channel_id: &[u8], _participants: &[Vec<u8>]) {}
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FiberEvent {
-    ChannelOpen,
-    ChannelClose,
-    ForceClose,
-    Settlement,
-    CommitmentRevocation,
-}
-
-#[derive(Debug, Default)]
-struct FiberTxSummary<'a> {
-    has_funding_input: bool,
-    has_funding_output: bool,
-    has_commitment_input: bool,
-    has_commitment_output: bool,
-    funding_input_outpoint: Option<OutPointKey>,
-    funding_output_pubkey_hash: Option<Vec<u8>>,
-    funding_output_capacity: Option<u64>,
-    funding_output_index: Option<u32>,
-    commitment_input_args: Option<Vec<u8>>,
-    commitment_output_args: Option<Vec<u8>>,
-    commitment_output_index: Option<u32>,
-    commitment_output_parsed_args: Option<CommitmentLock<'a>>,
-    /// UDT identity of the funding output, when it carries a type script.
-    funding_output_udt: Option<(Vec<u8>, u128)>,
-    participants: BTreeSet<Vec<u8>>,
-}
-
-impl<'a> FiberTxSummary<'a> {
-    fn from_tx(
-        network: Network,
-        tx: &ResolvedTxFacts<'_>,
-        ctx: &ReducerContext<'a>,
-    ) -> Result<Self> {
-        let mut summary = Self::default();
-
-        for input in &tx.resolved_inputs {
-            summary.record_input(network, tx, input, ctx)?;
-        }
-        for cell in tx.cells.iter() {
-            summary.record_output(network, tx, cell, ctx)?;
-        }
-
-        Ok(summary)
-    }
-
-    fn classify_event(&self) -> Option<FiberEvent> {
-        if self.has_funding_output && !self.has_funding_input {
-            Some(FiberEvent::ChannelOpen)
-        } else if self.has_funding_input && !self.has_commitment_output {
-            Some(FiberEvent::ChannelClose)
-        } else if self.has_funding_input && self.has_commitment_output {
-            Some(FiberEvent::ForceClose)
-        } else if self.has_commitment_input && self.has_commitment_output {
-            Some(FiberEvent::CommitmentRevocation)
-        } else if self.has_commitment_input {
-            Some(FiberEvent::Settlement)
-        } else {
-            None
-        }
-    }
-
+/// The bulk builders of a transaction's shape, from the reducer's resolved
+/// facts (the live builder is `FiberTxShape::from_tx_view`).
+impl<'a> FiberTxShape<'a> {
     /// Record one input. Whether it is a channel cell is decided by the
-    /// parser's role function alone; a cell it calls ordinary is an ordinary
-    /// cell and its lock an ordinary participant. A cell whose lock pair is no
-    /// Fiber lock on the network costs the role function's one registry
-    /// lookup and the insert.
+    /// parser's role function alone; a cell it calls ordinary has its lock
+    /// as an ordinary participant. A cell whose lock pair runs no Fiber lock
+    /// on the network costs the role function's one registry lookup and the
+    /// insert.
     fn record_input(
         &mut self,
         network: Network,
@@ -556,35 +167,31 @@ impl<'a> FiberTxSummary<'a> {
     ) -> Result<()> {
         let lock_code_hash = ctx.resolve_identity(input.lock_code_hash_id);
         let lock_args = ctx.resolve_identity(input.lock_args_id);
-        match fiber_role(
+        match cell_role(
             network,
             tx,
-            &input.outpoint,
+            ("input", &input.outpoint),
             lock_code_hash,
             input.lock_hash_type,
             lock_args,
             input.type_code_hash_id.is_some(),
             input.data_size,
         )? {
-            FiberCellRole::Funding(_) => {
-                self.has_funding_input = true;
-                if self.funding_input_outpoint.is_none() {
-                    self.funding_input_outpoint = Some(input.outpoint);
-                }
-                return Ok(());
+            FiberCellRole::Ordinary => {
+                self.participants
+                    .insert(ctx.resolve_identity(input.lock_script_hash_id).to_vec());
             }
-            FiberCellRole::Commitment(_) => {
-                self.has_commitment_input = true;
-                if self.commitment_input_args.is_none() {
-                    self.commitment_input_args = Some(lock_args.to_vec());
-                }
-                return Ok(());
+            role => {
+                self.record_input_role(
+                    role,
+                    FiberInputCell {
+                        out_point: FiberOutPoint::new(input.outpoint.tx_hash, input.outpoint.index),
+                        lock_args,
+                        capacity: input.capacity,
+                    },
+                );
             }
-            FiberCellRole::Ordinary => {}
         }
-
-        self.participants
-            .insert(ctx.resolve_identity(input.lock_script_hash_id).to_vec());
         Ok(())
     }
 
@@ -598,108 +205,67 @@ impl<'a> FiberTxSummary<'a> {
     ) -> Result<()> {
         let lock_code_hash = ctx.resolve_identity(cell.lock_code_hash_id);
         let lock_args = ctx.resolve_identity(cell.lock_args_id);
-        match fiber_role(
+        let located = ("output", &cell.outpoint);
+        match cell_role(
             network,
             tx,
-            &cell.outpoint,
+            located,
             lock_code_hash,
             cell.lock_hash_type,
             lock_args,
             cell.type_code_hash_id.is_some(),
             cell.data_size,
         )? {
-            FiberCellRole::Funding(parsed) => {
-                self.has_funding_output = true;
-                if self.funding_output_pubkey_hash.is_none() {
-                    self.record_funding_output(tx, cell, ctx, parsed.pubkey_hash)?;
-                }
-                return Ok(());
+            FiberCellRole::Ordinary => {
+                self.participants
+                    .insert(ctx.resolve_identity(cell.lock_script_hash_id).to_vec());
             }
-            FiberCellRole::Commitment(lock) => {
-                self.has_commitment_output = true;
-                if self.commitment_output_args.is_none() {
-                    self.commitment_output_args = Some(lock_args.to_vec());
-                    self.commitment_output_index = Some(cell.outpoint.index);
-                    self.commitment_output_parsed_args = Some(lock);
-                }
-                return Ok(());
-            }
-            FiberCellRole::Ordinary => {}
+            FiberCellRole::Funding(args) => self
+                .record_funding_output(
+                    cell.outpoint.index,
+                    cell.capacity,
+                    args,
+                    cell.type_code_hash_id.is_some(),
+                    cell.type_script_hash_id.map(|id| ctx.resolve_identity(id)),
+                    &cell.data,
+                )
+                .map_err(|error| in_bulk(error, tx, located))?,
+            FiberCellRole::Commitment(lock) => self.commitment_outputs.push(CommitmentOutput {
+                index: cell.outpoint.index,
+                lock_args,
+                lock,
+            }),
         }
-
-        self.participants
-            .insert(ctx.resolve_identity(cell.lock_script_hash_id).to_vec());
-        Ok(())
-    }
-
-    /// The first funding output the arbiter accepted: its pubkey hash,
-    /// capacity, index and, when typed, UDT identity. Every error here is the
-    /// indexer's own facts contradicting themselves, never the chain's bytes.
-    fn record_funding_output(
-        &mut self,
-        tx: &ResolvedTxFacts<'_>,
-        cell: &CellFacts,
-        ctx: &ReducerContext<'a>,
-        pubkey_hash: &[u8; 20],
-    ) -> Result<()> {
-        let capacity = u64::try_from(cell.capacity).map_err(|_| {
-            anyhow!(
-                "fiber funding output capacity is negative in bulk reducer: block={} tx=0x{} tx_index={} outpoint=0x{}:{} capacity={}",
-                tx.block_number,
-                hex::encode(tx.tx_hash),
-                tx.tx_index,
-                hex::encode(cell.outpoint.tx_hash),
-                cell.outpoint.index,
-                cell.capacity
-            )
-        })?;
-        // UDT identity of the funding cell: its type script hash plus the
-        // amount held in data, which the arbiter checked fits.
-        self.funding_output_udt = match cell.type_code_hash_id {
-            None => None,
-            Some(_) => {
-                let type_script_hash_id = cell.type_script_hash_id.ok_or_else(|| {
-                    anyhow!(
-                        "fiber funding output carries a type script with no type_script_hash in bulk reducer: block={} tx=0x{} tx_index={} outpoint=0x{}:{}",
-                        tx.block_number,
-                        hex::encode(tx.tx_hash),
-                        tx.tx_index,
-                        hex::encode(cell.outpoint.tx_hash),
-                        cell.outpoint.index
-                    )
-                })?;
-                let amount = parse_funding_udt_amount(&cell.data).ok_or_else(|| {
-                    anyhow!(
-                        "fiber funding output accepted by the arbiter (data_size={}) but its data cannot hold a {}-byte UDT amount in bulk reducer: block={} tx=0x{} tx_index={} outpoint=0x{}:{} data_len={}",
-                        cell.data_size,
-                        crate::parser::fiber::FUNDING_UDT_AMOUNT_LEN,
-                        tx.block_number,
-                        hex::encode(tx.tx_hash),
-                        tx.tx_index,
-                        hex::encode(cell.outpoint.tx_hash),
-                        cell.outpoint.index,
-                        cell.data.len()
-                    )
-                })?;
-                Some((ctx.resolve_identity(type_script_hash_id).to_vec(), amount))
-            }
-        };
-        self.funding_output_pubkey_hash = Some(pubkey_hash.to_vec());
-        self.funding_output_capacity = Some(capacity);
-        self.funding_output_index = Some(cell.outpoint.index);
         Ok(())
     }
 }
 
-/// The parser's role function over a cell of the bulk facts. Its one error
-/// (a negative stored data size on a funding-lock cell) is the indexer's own
-/// facts contradicting themselves; the cell is added to the message.
+/// An error about one cell of `tx` (`(side, out point)`), with the cell named.
+fn in_bulk(
+    error: anyhow::Error,
+    tx: &ResolvedTxFacts<'_>,
+    (side, outpoint): (&str, &OutPointKey),
+) -> anyhow::Error {
+    anyhow!(
+        "{error} in bulk reducer: block={} tx=0x{} tx_index={} {side} outpoint=0x{}:{}",
+        tx.block_number,
+        hex::encode(tx.tx_hash),
+        tx.tx_index,
+        hex::encode(outpoint.tx_hash),
+        outpoint.index
+    )
+}
+
+/// The parser's role function for one cell of `tx`, with the cell named in
+/// its error (the role function fails only on the reducer's own facts
+/// contradicting themselves: a negative stored data size on a funding-lock
+/// cell).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-fn fiber_role<'a>(
+fn cell_role<'a>(
     network: Network,
     tx: &ResolvedTxFacts<'_>,
-    outpoint: &OutPointKey,
+    located: (&str, &OutPointKey),
     lock_code_hash: &[u8],
     lock_hash_type: i16,
     lock_args: &'a [u8],
@@ -714,34 +280,16 @@ fn fiber_role<'a>(
         typed,
         data_size,
     )
-    .map_err(|error| {
-        anyhow!(
-            "{error} in bulk reducer: block={} tx=0x{} tx_index={} outpoint=0x{}:{}",
-            tx.block_number,
-            hex::encode(tx.tx_hash),
-            tx.tx_index,
-            hex::encode(outpoint.tx_hash),
-            outpoint.index
-        )
-    })
-}
-
-fn blake2b_hash(data: &[u8]) -> Vec<u8> {
-    use ckb_hash::new_blake2b;
-
-    let mut hasher = new_blake2b();
-    hasher.update(data);
-    let mut hash = vec![0u8; 32];
-    hasher.finalize(&mut hash);
-    hash
+    .map_err(|error| in_bulk(error, tx, located))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::bulk_build::facts::CellSemanticTag;
+    use crate::sync::bulk_build::facts::{CellSemanticTag, OutPointKey};
     use crate::sync::bulk_build::interner::IdentityInterner;
     use crate::sync::types::InternId;
+    use ckbadger_store::types::FiberChannelState;
 
     // ═══════════════════════════════════════════════════════════════════
     // Real captured chain vectors (fetched from local mainnet/testnet CKB
@@ -904,6 +452,23 @@ mod tests {
             resolved_inputs,
             cells: cells.into(),
         }
+    }
+
+    /// The shape the bulk reducer builds for `tx` (mainnet), exactly as
+    /// `apply_tx` does.
+    fn bulk_shape<'a>(tx: &ResolvedTxFacts<'_>, ctx: &ReducerContext<'a>) -> FiberTxShape<'a> {
+        let mut shape = FiberTxShape::new(tx.tx_hash);
+        for input in &tx.resolved_inputs {
+            shape
+                .record_input(Network::Mainnet, tx, input, ctx)
+                .unwrap();
+        }
+        for cell in tx.cells.iter() {
+            shape
+                .record_output(Network::Mainnet, tx, cell, ctx)
+                .unwrap();
+        }
+        shape
     }
 
     /// Bug 1 red test (audit B2), bulk path: applying the real USDI-funded
@@ -1185,14 +750,13 @@ mod tests {
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(
             crate::db::writer::fiber_detector::FiberDetector::new(false),
         )];
-        let tx_actions_list = build_tx_actions_for_block(&[tx_view], &detectors).unwrap();
+        build_tx_actions_for_block(std::slice::from_ref(&tx_view), &detectors).unwrap();
 
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let mut batch = StoreBatch::new(&store);
-        for tx_actions in &tx_actions_list {
-            crate::db::writer::fiber::process_fiber_channel_events(&mut batch, tx_actions).unwrap();
-        }
+        crate::db::writer::fiber::apply_fiber_tx_view(&mut batch, Network::Testnet, &tx_view)
+            .unwrap();
         batch.commit().unwrap();
         let live_channel = store.get_fiber_channel(&channel_id).unwrap().unwrap();
 
@@ -1515,12 +1079,10 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         for view in [open_view, fc_view] {
-            let tx_actions_list = build_tx_actions_for_block(&[view], &detectors).unwrap();
+            build_tx_actions_for_block(std::slice::from_ref(&view), &detectors).unwrap();
             let mut batch = StoreBatch::new(&store);
-            for tx_actions in &tx_actions_list {
-                crate::db::writer::fiber::process_fiber_channel_events(&mut batch, tx_actions)
-                    .unwrap();
-            }
+            crate::db::writer::fiber::apply_fiber_tx_view(&mut batch, Network::Mainnet, &view)
+                .unwrap();
             batch.commit().unwrap();
         }
         let live_channel = store.get_fiber_channel(&channel_id).unwrap().unwrap();
@@ -1529,11 +1091,12 @@ mod tests {
             live_channel, bulk_channel,
             "live-path force-closed channel row must equal the bulk-path row"
         );
-        // The commitment index must resolve identically too.
-        let commitment_hash = blake2b_hash(&commitment_args);
+        // The commitment index must resolve identically too: keyed by the
+        // commitment cell's out point (plan D1; was `blake2b(args)`).
+        let _ = &commitment_args;
         assert_eq!(
             store
-                .get_fiber_channel_id_by_commitment(&commitment_hash)
+                .get_fiber_channel_id_by_commitment(&fc_tx, 0)
                 .unwrap()
                 .unwrap(),
             channel_id
@@ -1857,11 +1420,9 @@ mod tests {
                     })
                     .collect(),
             };
-            let tx_actions_list = build_tx_actions_for_block(&[view], &detectors)?;
+            build_tx_actions_for_block(std::slice::from_ref(&view), &detectors)?;
             let mut batch = StoreBatch::new(&store);
-            for tx_actions in &tx_actions_list {
-                crate::db::writer::fiber::process_fiber_channel_events(&mut batch, tx_actions)?;
-            }
+            crate::db::writer::fiber::apply_fiber_tx_view(&mut batch, network, &view)?;
             batch.commit()?;
         }
         let rows = |cf: &str| -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
@@ -1968,10 +1529,10 @@ mod tests {
         let frozen = b.interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let facts = tx_facts(tx.hash, tx.block_number, tx.timestamp_ms, 1, inputs, cells);
-        let summary = FiberTxSummary::from_tx(Network::Mainnet, &facts, &ctx).unwrap();
-        assert!(!summary.has_commitment_output);
-        assert!(summary.participants.contains(&not_a_commitment));
-        assert_eq!(summary.classify_event(), None);
+        let shape = bulk_shape(&facts, &ctx);
+        assert!(shape.commitment_outputs.is_empty());
+        assert!(shape.participants.contains(&not_a_commitment));
+        assert!(!shape.has_fiber_cells());
     }
 
     /// Review 45fd N1 (plan D9): a funding-lock cell with 5-byte args opens no
@@ -2009,10 +1570,10 @@ mod tests {
         let frozen = b.interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let facts = tx_facts(tx.hash, tx.block_number, tx.timestamp_ms, 1, inputs, cells);
-        let summary = FiberTxSummary::from_tx(Network::Mainnet, &facts, &ctx).unwrap();
-        assert!(!summary.has_funding_output);
-        assert!(summary.participants.contains(&not_a_funding));
-        assert_eq!(summary.classify_event(), None);
+        let shape = bulk_shape(&facts, &ctx);
+        assert!(shape.funding_outputs.is_empty());
+        assert!(shape.participants.contains(&not_a_funding));
+        assert!(!shape.has_fiber_cells());
     }
 
     /// Review 45fd N1 (plan D9; replaces `bulk_channel_open_udt_funding_short_data_bails`):
@@ -2044,10 +1605,6 @@ mod tests {
                 vec![0x08; 8],
             )],
         );
-        // The cells carry the TESTNET funding Type ID (a real USDI vector),
-        // so the scenario runs on testnet: on mainnet that pair runs no
-        // Fiber lock at all (rule 4), and the data size this test pins would
-        // not be what makes the cell ordinary.
         let rows = identical_rows_on(Network::Testnet, &[create, spend]);
         assert!(rows.channels.is_empty());
     }
@@ -2118,7 +1675,10 @@ mod tests {
         assert_eq!(channel.state, FiberChannelState::ForceClosed);
         assert_eq!(channel.commitment_tx_hash, Some(vec![0x6a; 32]));
         assert_eq!(channel.delay_epoch, Some(0xa000_0100_0000_0001));
-        assert_eq!(rows.by_commitment, vec![(blake2b_hash(&args), id.clone())]);
+        assert_eq!(
+            rows.by_commitment,
+            vec![(keys::encode_fiber_outpoint(&[0x6a; 32], 0), id.clone())]
+        );
     }
 
     /// A tracked commitment spent into payouts plus a commitment-code-hash
@@ -2369,6 +1929,440 @@ mod tests {
     const FUNDING_BINARY: &str =
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47";
 
+    // ── Plan D1: tracking by cell. Every scenario through both paths. ──
+
+    /// 57-byte commitment args (first-settlement flag 0x00); `seed` sets the
+    /// settlement hash, so two cells carry equal or different args.
+    fn args57(seed: u8) -> Vec<u8> {
+        let mut args = commitment_args(36, None);
+        args.extend_from_slice(&[seed; 20]);
+        args.push(0x00);
+        args
+    }
+
+    fn commitment_out(capacity: i64, args: Vec<u8>) -> ScenarioCell {
+        out(
+            capacity,
+            crate::parser::fiber::COMMITMENT_LOCK_CODE_HASH_MAINNET,
+            args,
+        )
+    }
+
+    fn funding_out(capacity: i64, args: Vec<u8>) -> ScenarioCell {
+        out(
+            capacity,
+            crate::parser::fiber::FUNDING_LOCK_CODE_HASH_MAINNET,
+            args,
+        )
+    }
+
+    fn alice_out(capacity: i64) -> ScenarioCell {
+        out(capacity, SECP_CODE_HASH, hexv(ALICE_ARGS))
+    }
+
+    /// Alice opens a channel from her cell at `alice_from`.
+    fn open_from(hash: [u8; 32], block_number: i64, alice_from: [u8; 32]) -> ScenarioTx {
+        ScenarioTx::new(
+            hash,
+            block_number,
+            vec![alice_cell(alice_from, 0, 1000_00000000)],
+            vec![
+                funding_out(500_00000000, vec![0x44; 20]),
+                alice_out(499_00000000),
+            ],
+        )
+    }
+
+    fn channel(rows: &FiberRows, funding_tx: [u8; 32], index: u32) -> &FiberChannel {
+        let id = keys::encode_fiber_channel_id(&funding_tx, index);
+        &rows
+            .channels
+            .iter()
+            .find(|(key, _)| key == &id)
+            .unwrap_or_else(|| panic!("no channel 0x{}:{index}", hex::encode(funding_tx)))
+            .1
+    }
+
+    fn commitment_key(tx_hash: [u8; 32], index: u32) -> Vec<u8> {
+        keys::encode_fiber_outpoint(&tx_hash, index)
+    }
+
+    /// D1: a splice (funding in + funding out) closes the old channel and
+    /// opens the new one; the new funding cell's later spend closes the new
+    /// channel. Replaces `test_splice_classifies_as_close_and_new_funding_spend_fails_fast`
+    /// (old: the new funding cell was untracked and its spend halted both paths).
+    #[test]
+    fn splice_closes_the_old_channel_and_opens_the_new_one() {
+        let open = open_from([0x81; 32], 100, [0x50; 32]);
+        let splice = ScenarioTx::new(
+            [0x82; 32],
+            101,
+            vec![open.output(0), open.output(1)],
+            vec![
+                funding_out(600_00000000, vec![0x45; 20]),
+                alice_out(398_00000000),
+            ],
+        );
+        let spend = ScenarioTx::new(
+            [0x83; 32],
+            102,
+            vec![splice.output(0)],
+            vec![alice_out(599_00000000)],
+        );
+        let rows = identical_rows(&[open, splice, spend]);
+        assert_eq!(rows.channels.len(), 2);
+        let old = channel(&rows, [0x81; 32], 0);
+        assert_eq!(old.state, FiberChannelState::CooperativelyClosed);
+        assert_eq!(old.close_tx_hash, Some(vec![0x82; 32]));
+        let new = channel(&rows, [0x82; 32], 0);
+        assert_eq!(new.state, FiberChannelState::CooperativelyClosed);
+        assert_eq!(new.open_block, 101);
+        assert_eq!(new.capacity, 600_00000000);
+        assert_eq!(new.funding_lock_args, vec![0x45; 20]);
+        assert_eq!(new.close_tx_hash, Some(vec![0x83; 32]));
+        assert_eq!(
+            new.participants,
+            vec![alice_cell([0; 32], 0, 0).lock_script_hash()]
+        );
+    }
+
+    /// D1: every funding output opens a channel (the second was dropped).
+    #[test]
+    fn two_funding_outputs_open_two_channels() {
+        let tx = ScenarioTx::new(
+            [0x84; 32],
+            100,
+            vec![alice_cell([0x50; 32], 0, 1000_00000000)],
+            vec![
+                funding_out(300_00000000, vec![0x44; 20]),
+                funding_out(200_00000000, vec![0x46; 20]),
+                alice_out(499_00000000),
+            ],
+        );
+        let rows = identical_rows(std::slice::from_ref(&tx));
+        assert_eq!(rows.channels.len(), 2);
+        assert_eq!(channel(&rows, [0x84; 32], 0).capacity, 300_00000000);
+        let second = channel(&rows, [0x84; 32], 1);
+        assert_eq!(second.state, FiberChannelState::Open);
+        assert_eq!(second.capacity, 200_00000000);
+        assert_eq!(second.funding_lock_args, vec![0x46; 20]);
+    }
+
+    /// e2: every funding input closes its channel (the second stayed open).
+    #[test]
+    fn two_funding_inputs_close_two_channels() {
+        let open_a = open_from([0x85; 32], 100, [0x50; 32]);
+        let open_b = open_from([0x86; 32], 101, [0x51; 32]);
+        let close = ScenarioTx::new(
+            [0x87; 32],
+            102,
+            vec![open_a.output(0), open_b.output(0)],
+            vec![alice_out(999_00000000)],
+        );
+        let rows = identical_rows(&[open_a, open_b, close]);
+        for funding in [[0x85; 32], [0x86; 32]] {
+            let channel = channel(&rows, funding, 0);
+            assert_eq!(channel.state, FiberChannelState::CooperativelyClosed);
+            assert_eq!(channel.close_tx_hash, Some(vec![0x87; 32]));
+        }
+    }
+
+    /// D1: a commitment cell created with no tracked Fiber input is an
+    /// ordinary cell, and so is its spend (which used to halt both paths:
+    /// "missing channel by commitment" / "no indexed open"). Replaces
+    /// `test_settlement_unknown_channel_fails_fast` /
+    /// `test_commitment_revocation_unknown_channel_fails_fast` (N2 a).
+    #[test]
+    fn a_commitment_cell_out_of_nowhere_and_its_spend_are_ordinary() {
+        let create = ScenarioTx::new(
+            [0x88; 32],
+            100,
+            vec![alice_cell([0x50; 32], 0, 1000_00000000)],
+            vec![
+                commitment_out(500_00000000, args57(1)),
+                alice_out(499_00000000),
+            ],
+        );
+        let revoke = ScenarioTx::new(
+            [0x89; 32],
+            101,
+            vec![create.output(0)],
+            vec![commitment_out(499_00000000, args57(2))],
+        );
+        let settle = ScenarioTx::new(
+            [0x8f; 32],
+            102,
+            vec![revoke.output(0)],
+            vec![alice_out(498_00000000)],
+        );
+        let rows = identical_rows(&[create, revoke, settle]);
+        assert!(rows.channels.is_empty(), "{:?}", rows.channels);
+        assert!(rows.by_commitment.is_empty());
+    }
+
+    /// D1 (N2 c): an untracked commitment input plus a funding output is an
+    /// open (it used to halt bulk with "has no non-fiber participants"). A
+    /// commitment-role cell is never a participant, tracked or not, so the
+    /// channel has none.
+    #[test]
+    fn untracked_commitment_in_and_funding_out_opens_a_channel() {
+        let create = ScenarioTx::new(
+            [0x8a; 32],
+            100,
+            vec![alice_cell([0x50; 32], 0, 1000_00000000)],
+            vec![
+                commitment_out(500_00000000, args57(2)),
+                alice_out(499_00000000),
+            ],
+        );
+        let open = ScenarioTx::new(
+            [0x8b; 32],
+            101,
+            vec![create.output(0)],
+            vec![funding_out(499_00000000, vec![0x44; 20])],
+        );
+        let rows = identical_rows(&[create, open]);
+        assert_eq!(rows.channels.len(), 1);
+        let channel = channel(&rows, [0x8b; 32], 0);
+        assert_eq!(channel.state, FiberChannelState::Open);
+        assert!(
+            channel.participants.is_empty(),
+            "{:?}",
+            channel.participants
+        );
+        assert!(rows.by_commitment.is_empty());
+    }
+
+    /// D1: a tracked commitment spent into a funding output settles its
+    /// channel and opens a new one (the old model saw only the open).
+    #[test]
+    fn tracked_commitment_in_and_funding_out_settles_and_opens() {
+        let open = open_from([0x8c; 32], 100, [0x50; 32]);
+        let force = ScenarioTx::new(
+            [0x8d; 32],
+            101,
+            vec![open.output(0)],
+            vec![commitment_out(499_99999000, args57(3))],
+        );
+        let reopen = ScenarioTx::new(
+            [0x8e; 32],
+            102,
+            vec![force.output(0), open.output(1)],
+            vec![
+                funding_out(700_00000000, vec![0x47; 20]),
+                alice_out(298_00000000),
+            ],
+        );
+        let rows = identical_rows(&[open, force, reopen]);
+        let old = channel(&rows, [0x8c; 32], 0);
+        assert_eq!(old.state, FiberChannelState::Settled);
+        assert_eq!(old.settlement_tx_hash, Some(vec![0x8e; 32]));
+        assert_eq!(old.commitment_tx_hash, Some(vec![0x8d; 32]));
+        let new = channel(&rows, [0x8e; 32], 0);
+        assert_eq!(new.state, FiberChannelState::Open);
+        assert_eq!(
+            new.participants,
+            vec![alice_cell([0; 32], 0, 0).lock_script_hash()]
+        );
+        assert_eq!(
+            rows.by_commitment,
+            vec![(
+                commitment_key([0x8d; 32], 0),
+                keys::encode_fiber_channel_id(&[0x8c; 32], 0)
+            )]
+        );
+    }
+
+    /// e1: two channels force closed into commitment cells with equal args
+    /// are two tracked cells (the args-hash key collided: "duplicate
+    /// commitment mapping" halted both paths).
+    #[test]
+    fn two_channels_force_closed_into_equal_commitment_args() {
+        let open_a = open_from([0x90; 32], 100, [0x50; 32]);
+        let open_b = open_from([0x91; 32], 101, [0x51; 32]);
+        let force_a = ScenarioTx::new(
+            [0x92; 32],
+            102,
+            vec![open_a.output(0)],
+            vec![commitment_out(499_99999000, args57(4))],
+        );
+        let force_b = ScenarioTx::new(
+            [0x93; 32],
+            103,
+            vec![open_b.output(0)],
+            vec![commitment_out(499_99999000, args57(4))],
+        );
+        let rows = identical_rows(&[open_a, open_b, force_a, force_b]);
+        for funding in [[0x90; 32], [0x91; 32]] {
+            assert_eq!(
+                channel(&rows, funding, 0).state,
+                FiberChannelState::ForceClosed
+            );
+        }
+        let mut expected = vec![
+            (
+                commitment_key([0x92; 32], 0),
+                keys::encode_fiber_channel_id(&[0x90; 32], 0),
+            ),
+            (
+                commitment_key([0x93; 32], 0),
+                keys::encode_fiber_channel_id(&[0x91; 32], 0),
+            ),
+        ];
+        expected.sort();
+        assert_eq!(rows.by_commitment, expected);
+    }
+
+    /// e3: after a channel settled, a second commitment cell with the args of
+    /// its last commitment is an untracked, ordinary cell; its spend changes
+    /// nothing (the args-hash index still mapped those args to the settled
+    /// channel: "expected force-closed channel" halted both paths).
+    #[test]
+    fn a_second_commitment_cell_with_settled_args_is_ordinary() {
+        let open = open_from([0x94; 32], 100, [0x50; 32]);
+        let force = ScenarioTx::new(
+            [0x95; 32],
+            101,
+            vec![open.output(0)],
+            vec![commitment_out(499_99999000, args57(5))],
+        );
+        let settle = ScenarioTx::new(
+            [0x96; 32],
+            102,
+            vec![force.output(0)],
+            vec![alice_out(499_99998000)],
+        );
+        let copy = ScenarioTx::new(
+            [0x97; 32],
+            103,
+            vec![alice_cell([0x51; 32], 0, 1000_00000000)],
+            vec![
+                commitment_out(500_00000000, args57(5)),
+                alice_out(499_00000000),
+            ],
+        );
+        let spend_copy = ScenarioTx::new(
+            [0x98; 32],
+            104,
+            vec![copy.output(0)],
+            vec![alice_out(499_99999000)],
+        );
+        let rows = identical_rows(&[open, force, settle, copy, spend_copy]);
+        let channel = channel(&rows, [0x94; 32], 0);
+        assert_eq!(channel.state, FiberChannelState::Settled);
+        assert_eq!(channel.settlement_tx_hash, Some(vec![0x96; 32]));
+        assert_eq!(
+            rows.by_commitment,
+            vec![(
+                commitment_key([0x95; 32], 0),
+                keys::encode_fiber_channel_id(&[0x94; 32], 0)
+            )]
+        );
+    }
+
+    /// The force close of channel 0x99…:0 into TWO commitment-lock outputs: the
+    /// lock checks a successor at output 0 only, so the channel has one
+    /// commitment cell at a time; output 1 is an ordinary cell.
+    fn force_close_into_two_commitment_outputs() -> (ScenarioTx, ScenarioTx) {
+        let open = open_from([0x99; 32], 100, [0x50; 32]);
+        let force = ScenarioTx::new(
+            [0x9a; 32],
+            101,
+            vec![open.output(0)],
+            vec![
+                commitment_out(300_00000000, args57(6)),
+                commitment_out(199_99999000, args57(7)),
+            ],
+        );
+        (open, force)
+    }
+
+    fn spend_into_alice(hash: [u8; 32], block_number: i64, cell: ScenarioCell) -> ScenarioTx {
+        let capacity = cell.capacity - 1000;
+        ScenarioTx::new(hash, block_number, vec![cell], vec![alice_out(capacity)])
+    }
+
+    /// Plan rvom R1 (replaces `a_channel_settles_when_its_last_commitment_cell_is_spent`):
+    /// a force close into two commitment outputs tracks the first only.
+    /// Spending the second (ordinary) changes nothing; spending the first
+    /// settles the channel.
+    #[test]
+    fn a_force_close_tracks_only_its_first_commitment_output() {
+        let (open, force) = force_close_into_two_commitment_outputs();
+        let spend_ordinary = spend_into_alice([0x9b; 32], 102, force.output(1));
+        let rows = identical_rows(&[open, force, spend_ordinary]);
+        let waiting = channel(&rows, [0x99; 32], 0);
+        assert_eq!(waiting.state, FiberChannelState::ForceClosed);
+        assert_eq!(waiting.commitment_tx_hash, Some(vec![0x9a; 32]));
+        assert_eq!(waiting.commitment_output_index, Some(0));
+        let channel_id = keys::encode_fiber_channel_id(&[0x99; 32], 0);
+        assert_eq!(
+            rows.by_commitment,
+            vec![(commitment_key([0x9a; 32], 0), channel_id.clone())]
+        );
+
+        let (open, force) = force_close_into_two_commitment_outputs();
+        let spend_ordinary = spend_into_alice([0x9b; 32], 102, force.output(1));
+        let settle = spend_into_alice([0x9c; 32], 103, force.output(0));
+        let rows = identical_rows(&[open, force, spend_ordinary, settle]);
+        let settled = channel(&rows, [0x99; 32], 0);
+        assert_eq!(settled.state, FiberChannelState::Settled);
+        assert_eq!(settled.settlement_tx_hash, Some(vec![0x9c; 32]));
+        assert_eq!(
+            rows.by_commitment,
+            vec![(commitment_key([0x9a; 32], 0), channel_id)]
+        );
+    }
+
+    /// Plan rvom R1: spending the tracked commitment first settles the
+    /// channel at once; the ordinary second output's later spend changes
+    /// nothing.
+    #[test]
+    fn spending_the_tracked_commitment_first_settles_at_once() {
+        let (open, force) = force_close_into_two_commitment_outputs();
+        let settle = spend_into_alice([0x9c; 32], 102, force.output(0));
+        let spend_ordinary = spend_into_alice([0x9d; 32], 103, force.output(1));
+        let rows = identical_rows(&[open, force, settle, spend_ordinary]);
+        let settled = channel(&rows, [0x99; 32], 0);
+        assert_eq!(settled.state, FiberChannelState::Settled);
+        assert_eq!(settled.settlement_tx_hash, Some(vec![0x9c; 32]));
+        assert_eq!(settled.settlement_block, Some(102));
+        assert_eq!(settled.commitment_tx_hash, Some(vec![0x9a; 32]));
+        assert_eq!(rows.by_commitment.len(), 1);
+    }
+
+    /// Plan rvom R1: two funding cells spent into ONE commitment output: the
+    /// first funding input is the transaction's first tracked Fiber input, so
+    /// its channel is force closed and owns the output; the second channel
+    /// closes cooperatively.
+    #[test]
+    fn two_funding_inputs_into_one_commitment_output_force_close_only_the_first() {
+        let open_a = open_from([0x85; 32], 100, [0x50; 32]);
+        let open_b = open_from([0x86; 32], 101, [0x51; 32]);
+        let close = ScenarioTx::new(
+            [0x87; 32],
+            102,
+            vec![open_a.output(0), open_b.output(0)],
+            vec![commitment_out(999_00000000, args57(8))],
+        );
+        let rows = identical_rows(&[open_a, open_b, close]);
+        let first = channel(&rows, [0x85; 32], 0);
+        assert_eq!(first.state, FiberChannelState::ForceClosed);
+        assert_eq!(first.commitment_tx_hash, Some(vec![0x87; 32]));
+        assert_eq!(first.commitment_output_index, Some(0));
+        let second = channel(&rows, [0x86; 32], 0);
+        assert_eq!(second.state, FiberChannelState::CooperativelyClosed);
+        assert_eq!(second.close_tx_hash, Some(vec![0x87; 32]));
+        assert_eq!(second.commitment_tx_hash, None);
+        assert_eq!(
+            rows.by_commitment,
+            vec![(
+                commitment_key([0x87; 32], 0),
+                keys::encode_fiber_channel_id(&[0x85; 32], 0)
+            )]
+        );
+    }
+
     /// Real mainnet channel 0xe1a939e4… on the 0.7.0 commitment lock (58-byte
     /// v1 args, features byte 0x01), from node `get_transaction` responses
     /// captured 2026-11-10: open 0xc4693771… (block 20967540) → force close
@@ -2510,191 +2504,202 @@ mod tests {
             funding_lock_args: hexv(FUNDING_ARGS),
         };
         assert_eq!(rows.channels, vec![(channel_id.clone(), expected)]);
-        assert_eq!(
-            rows.by_commitment,
-            vec![(blake2b_hash(&hexv(COMMITMENT_255F)), channel_id)]
-        );
+        // Plan D1: every commitment cell the channel tracked keeps its row,
+        // keyed by its out point (was: only the last one, by `blake2b(args)`).
+        let mut tracked = vec![
+            (
+                keys::encode_fiber_outpoint(&close_hash, 0),
+                channel_id.clone(),
+            ),
+            (
+                keys::encode_fiber_outpoint(&ed1f_hash, 0),
+                channel_id.clone(),
+            ),
+            (keys::encode_fiber_outpoint(&c255f_hash, 0), channel_id),
+        ];
+        tracked.sort();
+        assert_eq!(rows.by_commitment, tracked);
+    }
+
+    // ── The one-event classifier's cases, now as `resolve` outcomes ──
+
+    const PUBKEY: [u8; 20] = [0x44; 20];
+
+    fn args57_static() -> &'static [u8] {
+        static ARGS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        ARGS.get_or_init(|| args57(9))
+    }
+
+    /// A shape with one cell of each role flagged: funding in (0xA0:0),
+    /// funding out (index 0), commitment in (0xC0:0), commitment out (1).
+    fn flag_shape(
+        funding_in: bool,
+        funding_out: bool,
+        commitment_in: bool,
+        commitment_out: bool,
+    ) -> FiberTxShape<'static> {
+        use crate::db::writer::fiber_tx::{FiberInput, FundingOutput};
+        use crate::parser::fiber::{parse_commitment_lock_args, CommitmentLock, FundingLockArgs};
+        let lock = CommitmentLock::Args(parse_commitment_lock_args(args57_static()).unwrap());
+        let mut shape = FiberTxShape::new([0x01; 32]);
+        if funding_in {
+            shape.inputs.push(FiberInput::Funding {
+                cell: FiberInputCell {
+                    out_point: FiberOutPoint::new([0xA0; 32], 0),
+                    lock_args: &PUBKEY,
+                    capacity: 100,
+                },
+                args: FundingLockArgs {
+                    pubkey_hash: &PUBKEY,
+                },
+            });
+        }
+        if commitment_in {
+            shape.inputs.push(FiberInput::Commitment {
+                cell: FiberInputCell {
+                    out_point: FiberOutPoint::new([0xC0; 32], 0),
+                    lock_args: args57_static(),
+                    capacity: 100,
+                },
+                lock,
+            });
+        }
+        if funding_out {
+            shape.funding_outputs.push(FundingOutput {
+                index: 0,
+                capacity: 100,
+                args: FundingLockArgs {
+                    pubkey_hash: &PUBKEY,
+                },
+                udt: None,
+            });
+        }
+        if commitment_out {
+            shape.commitment_outputs.push(CommitmentOutput {
+                index: 1,
+                lock_args: args57_static(),
+                lock,
+            });
+        }
+        shape
+    }
+
+    /// The commitment cell 0xC0:0 is tracked by the channel of 0xB0:0.
+    fn resolve_flags<'s>(
+        shape: &'s FiberTxShape<'static>,
+    ) -> crate::db::writer::fiber_tx::FiberTransitions<'s, 'static> {
+        crate::db::writer::fiber_tx::resolve(shape, |commitment| {
+            Ok((commitment == &FiberOutPoint::new([0xC0; 32], 0))
+                .then(|| FiberOutPoint::new([0xB0; 32], 0).channel_id()))
+        })
+        .unwrap()
     }
 
     #[test]
     fn classify_event_channel_open() {
-        let summary = FiberTxSummary {
-            has_funding_output: true,
-            ..Default::default()
-        };
-        assert_eq!(summary.classify_event(), Some(FiberEvent::ChannelOpen));
+        let shape = flag_shape(false, true, false, false);
+        let transitions = resolve_flags(&shape);
+        assert_eq!(transitions.opens.len(), 1);
+        assert!(transitions.closes.is_empty() && transitions.commitment_spends.is_empty());
     }
 
     #[test]
     fn classify_event_channel_close() {
-        let summary = FiberTxSummary {
-            has_funding_input: true,
-            ..Default::default()
-        };
-        assert_eq!(summary.classify_event(), Some(FiberEvent::ChannelClose));
+        let shape = flag_shape(true, false, false, false);
+        let transitions = resolve_flags(&shape);
+        assert_eq!(transitions.closes.len(), 1);
+        assert_eq!(
+            transitions.closes[0].kind,
+            crate::db::writer::fiber_tx::CloseKind::Cooperative
+        );
+        assert!(transitions.opens.is_empty());
     }
 
     #[test]
     fn classify_event_force_close() {
-        let summary = FiberTxSummary {
-            has_funding_input: true,
-            has_commitment_output: true,
-            ..Default::default()
-        };
-        assert_eq!(summary.classify_event(), Some(FiberEvent::ForceClose));
+        let shape = flag_shape(true, false, false, true);
+        let transitions = resolve_flags(&shape);
+        assert_eq!(transitions.closes.len(), 1);
+        assert_eq!(
+            transitions.closes[0].kind,
+            crate::db::writer::fiber_tx::CloseKind::Force
+        );
+        let tracked = transitions.tracked_commitment.as_ref().unwrap();
+        assert_eq!(
+            tracked.channel_id,
+            FiberOutPoint::new([0xA0; 32], 0).channel_id()
+        );
     }
 
     #[test]
     fn classify_event_settlement() {
-        let summary = FiberTxSummary {
-            has_commitment_input: true,
-            ..Default::default()
-        };
-        assert_eq!(summary.classify_event(), Some(FiberEvent::Settlement));
+        let shape = flag_shape(false, false, true, false);
+        let transitions = resolve_flags(&shape);
+        assert_eq!(transitions.commitment_spends.len(), 1);
+        assert_eq!(
+            transitions.commitment_spends[0].outcome,
+            crate::db::writer::fiber_tx::SpendOutcome::Settles
+        );
+        assert!(transitions.tracked_commitment.is_none());
+        assert!(transitions.closes.is_empty() && transitions.opens.is_empty());
     }
 
     #[test]
     fn classify_event_commitment_revocation() {
-        let summary = FiberTxSummary {
-            has_commitment_input: true,
-            has_commitment_output: true,
-            ..Default::default()
-        };
+        let shape = flag_shape(false, false, true, true);
+        let transitions = resolve_flags(&shape);
+        let channel = FiberOutPoint::new([0xB0; 32], 0).channel_id();
+        assert_eq!(transitions.commitment_spends.len(), 1);
+        assert_eq!(transitions.commitment_spends[0].channel_id, channel);
         assert_eq!(
-            summary.classify_event(),
-            Some(FiberEvent::CommitmentRevocation)
+            transitions.commitment_spends[0].outcome,
+            crate::db::writer::fiber_tx::SpendOutcome::Rotates
+        );
+        assert_eq!(
+            transitions.tracked_commitment.as_ref().unwrap().channel_id,
+            channel
         );
     }
 
+    /// Funding input + tracked commitment input + commitment output: the
+    /// funding input is the first tracked Fiber input, so its channel is force
+    /// closed and owns the output, as before; plan D1 now also handles the
+    /// tracked commitment input (the old classifier dropped it): it is not
+    /// the first, so its channel settles (plan rvom R1).
     #[test]
     fn classify_event_force_close_takes_priority_over_revocation() {
-        // If funding_input + commitment_input + commitment_output, it's ForceClose
-        let summary = FiberTxSummary {
-            has_funding_input: true,
-            has_commitment_input: true,
-            has_commitment_output: true,
-            ..Default::default()
-        };
-        assert_eq!(summary.classify_event(), Some(FiberEvent::ForceClose));
+        let shape = flag_shape(true, false, true, true);
+        let transitions = resolve_flags(&shape);
+        assert_eq!(transitions.closes.len(), 1);
+        assert_eq!(
+            transitions.closes[0].kind,
+            crate::db::writer::fiber_tx::CloseKind::Force
+        );
+        assert_eq!(
+            transitions.tracked_commitment.as_ref().unwrap().channel_id,
+            FiberOutPoint::new([0xA0; 32], 0).channel_id()
+        );
+        assert_eq!(transitions.commitment_spends.len(), 1);
+        assert_eq!(
+            transitions.commitment_spends[0].channel_id,
+            FiberOutPoint::new([0xB0; 32], 0).channel_id()
+        );
+        assert_eq!(
+            transitions.commitment_spends[0].outcome,
+            crate::db::writer::fiber_tx::SpendOutcome::Settles
+        );
     }
 
     #[test]
     fn classify_event_none_when_no_fiber_cells() {
-        let summary = FiberTxSummary::default();
-        assert_eq!(summary.classify_event(), None);
+        let shape = flag_shape(false, false, false, false);
+        assert!(!shape.has_fiber_cells());
+        assert!(resolve_flags(&shape).is_empty());
     }
 
-    #[test]
-    fn channel_open_stores_state() {
-        let mut owner = FiberOwner::new(Network::Mainnet);
-        let funding_args = vec![0xbb; 20];
-        let tx_hash = [0xaa; 32];
-        let channel_id = keys::encode_fiber_channel_id(&tx_hash, 0);
-
-        let channel = FiberChannel {
+    fn open_channel_row(tx_hash: [u8; 32]) -> FiberChannel {
+        FiberChannel {
             funding_tx_hash: tx_hash.to_vec(),
-            funding_output_index: 0,
-            state: FiberChannelState::Open,
-            capacity: 100_00000000,
-            udt_type_hash: None,
-            udt_amount: None,
-            open_block: 100,
-            open_timestamp: 1000,
-            close_tx_hash: None,
-            close_block: None,
-            close_timestamp: None,
-            commitment_tx_hash: None,
-            commitment_output_index: None,
-            delay_epoch: None,
-            settlement_tx_hash: None,
-            settlement_block: None,
-            settlement_timestamp: None,
-            participants: vec![vec![0x11; 32]],
-            funding_lock_args: funding_args.clone(),
-        };
-
-        owner.channels.insert(channel_id.clone(), channel);
-
-        assert_eq!(owner.channels.len(), 1);
-        assert_eq!(
-            owner.channels[channel_id.as_slice()].state,
-            FiberChannelState::Open
-        );
-    }
-
-    #[test]
-    fn reused_funding_args_close_by_consumed_outpoint() {
-        fn tx(tx_hash: [u8; 32], block_number: i64) -> ResolvedTxFacts<'static> {
-            ResolvedTxFacts {
-                tx_hash,
-                block_number,
-                block_hash: [0x99; 32],
-                timestamp_ms: block_number * 1_000,
-                chain_time_ms: block_number * 1_000,
-                block_dao_ar: 0,
-                tx_index: 1,
-                dotbit_action: None,
-                resolved_inputs: Vec::new(),
-                cells: std::borrow::Cow::Borrowed(&[]),
-            }
-        }
-
-        fn open_summary(funding_args: Vec<u8>) -> FiberTxSummary<'static> {
-            FiberTxSummary {
-                funding_output_pubkey_hash: Some(funding_args),
-                funding_output_capacity: Some(500_00000000),
-                funding_output_index: Some(0),
-                participants: BTreeSet::from([vec![0xAA; 32]]),
-                ..Default::default()
-            }
-        }
-
-        let mut owner = FiberOwner::new(Network::Mainnet);
-        let first_funding_tx_hash = [0x10; 32];
-        let second_funding_tx_hash = [0x11; 32];
-        let reused_funding_args = vec![0xCC; 20];
-
-        owner
-            .handle_channel_open(
-                &tx(first_funding_tx_hash, 100),
-                &open_summary(reused_funding_args.clone()),
-            )
-            .unwrap();
-        owner
-            .handle_channel_open(
-                &tx(second_funding_tx_hash, 101),
-                &open_summary(reused_funding_args),
-            )
-            .unwrap();
-
-        let close_summary = FiberTxSummary {
-            funding_input_outpoint: Some(OutPointKey::new(first_funding_tx_hash, 0)),
-            ..Default::default()
-        };
-        owner
-            .handle_channel_close(&tx([0x20; 32], 102), &close_summary)
-            .unwrap();
-
-        let first_channel_id = keys::encode_fiber_channel_id(&first_funding_tx_hash, 0);
-        let second_channel_id = keys::encode_fiber_channel_id(&second_funding_tx_hash, 0);
-        assert_eq!(
-            owner.channels[first_channel_id.as_slice()].state,
-            FiberChannelState::CooperativelyClosed
-        );
-        assert_eq!(
-            owner.channels[second_channel_id.as_slice()].state,
-            FiberChannelState::Open
-        );
-    }
-
-    #[test]
-    fn estimated_bytes_increases_with_channels() {
-        let mut owner = FiberOwner::new(Network::Mainnet);
-        let empty_bytes = owner.estimated_bytes();
-
-        let channel_id = vec![0xaa; 36];
-        let channel = FiberChannel {
-            funding_tx_hash: vec![0xaa; 32],
             funding_output_index: 0,
             state: FiberChannelState::Open,
             capacity: 100_00000000,
@@ -2713,160 +2718,174 @@ mod tests {
             settlement_timestamp: None,
             participants: vec![vec![0x11; 32]],
             funding_lock_args: vec![0xbb; 20],
-        };
-        owner.channels.insert(channel_id, channel);
+        }
+    }
+
+    #[test]
+    fn channel_open_stores_state() {
+        let mut owner = FiberOwner::new(Network::Mainnet);
+        let tx_hash = [0xaa; 32];
+        let channel_id = keys::encode_fiber_channel_id(&tx_hash, 0);
+
+        owner
+            .channels
+            .insert(channel_id.clone(), open_channel_row(tx_hash));
+
+        assert_eq!(owner.channels.len(), 1);
+        assert_eq!(
+            owner.channels[channel_id.as_slice()].state,
+            FiberChannelState::Open
+        );
+    }
+
+    /// Two channels opened with the same funding args; spending the first
+    /// funding cell closes the first channel only (identity is the out point).
+    #[test]
+    fn reused_funding_args_close_by_consumed_outpoint() {
+        let first = open_from([0x10; 32], 100, [0x50; 32]);
+        let second = open_from([0x11; 32], 101, [0x51; 32]);
+        let close = ScenarioTx::new(
+            [0x20; 32],
+            102,
+            vec![first.output(0)],
+            vec![alice_out(499_99999000)],
+        );
+        let rows = identical_rows(&[first, second, close]);
+        assert_eq!(
+            channel(&rows, [0x10; 32], 0).state,
+            FiberChannelState::CooperativelyClosed
+        );
+        assert_eq!(channel(&rows, [0x11; 32], 0).state, FiberChannelState::Open);
+    }
+
+    #[test]
+    fn estimated_bytes_increases_with_channels() {
+        let mut owner = FiberOwner::new(Network::Mainnet);
+        let empty_bytes = owner.estimated_bytes();
+
+        owner
+            .channels
+            .insert(vec![0xaa; 36], open_channel_row([0xaa; 32]));
 
         assert!(owner.estimated_bytes() > empty_bytes);
     }
 
+    /// BULK_SYNC rule 9: the commitment index is part of the reducer's
+    /// retained bytes.
+    #[test]
+    fn estimated_bytes_counts_the_commitment_index() {
+        let mut owner = FiberOwner::new(Network::Mainnet);
+        let empty_bytes = owner.estimated_bytes();
+        owner.put_commitment_channel(&FiberOutPoint::new([0xc1; 32], 0), &[0xaa; 32]);
+        assert!(owner.estimated_bytes() > empty_bytes);
+    }
+
+    /// A rotation tracks the new commitment cell. Plan D1: the spent cell
+    /// keeps its row (old: its args-hash row was removed).
     #[test]
     fn commitment_revocation_rotates_hash() {
-        let mut owner = FiberOwner::new(Network::Mainnet);
-        let funding_args = vec![0xbb; 20];
-        let tx_hash = [0xaa; 32];
-        let channel_id = keys::encode_fiber_channel_id(&tx_hash, 0);
+        let open = open_from([0xaa; 32], 100, [0x50; 32]);
+        let force = ScenarioTx::new(
+            [0xdd; 32],
+            101,
+            vec![open.output(0)],
+            vec![commitment_out(499_99999000, args57(0xc1))],
+        );
+        let rotate = ScenarioTx::new(
+            [0xde; 32],
+            102,
+            vec![force.output(0), open.output(1)],
+            vec![
+                commitment_out(499_99999000, args57(0xee)),
+                alice_out(498_00000000),
+            ],
+        );
+        let rows = identical_rows(&[open, force, rotate]);
+        let channel_id = keys::encode_fiber_channel_id(&[0xaa; 32], 0);
 
-        // Set up a force-closed channel with a commitment hash
-        let old_commitment_args = vec![0xcc; 57];
-        let old_hash = blake2b_hash(&old_commitment_args);
+        // Channel state stays ForceClosed, with one commitment in flight.
+        let channel = channel(&rows, [0xaa; 32], 0);
+        assert_eq!(channel.state, FiberChannelState::ForceClosed);
+        assert_eq!(channel.commitment_tx_hash, Some(vec![0xde; 32]));
 
-        let channel = FiberChannel {
-            funding_tx_hash: tx_hash.to_vec(),
-            funding_output_index: 0,
-            state: FiberChannelState::ForceClosed,
-            capacity: 100_00000000,
-            udt_type_hash: None,
-            udt_amount: None,
-            open_block: 100,
-            open_timestamp: 1000,
-            close_tx_hash: Some(vec![0xdd; 32]),
-            close_block: Some(200),
-            close_timestamp: Some(2000),
-            commitment_tx_hash: Some(vec![0xdd; 32]),
-            commitment_output_index: Some(0),
-            delay_epoch: Some(100),
-            settlement_tx_hash: None,
-            settlement_block: None,
-            settlement_timestamp: None,
-            participants: vec![vec![0x11; 32]],
-            funding_lock_args: funding_args.clone(),
-        };
-        owner.channels.insert(channel_id.clone(), channel);
-        owner
-            .channel_by_commitment
-            .insert(old_hash.clone(), channel_id.clone());
-
-        // New commitment args (different settlement_hash field)
-        let mut new_commitment_args = vec![0xcc; 36]; // same pubkey+delay+version
-        new_commitment_args.extend_from_slice(&[0xee; 20]); // different settlement_hash
-        new_commitment_args.push(0x01);
-        let new_hash = blake2b_hash(&new_commitment_args);
-
-        // Verify old hash maps to channel
-        assert!(owner
-            .channel_by_commitment
-            .contains_key(old_hash.as_slice()));
-        assert!(!owner
-            .channel_by_commitment
-            .contains_key(new_hash.as_slice()));
-
-        // Simulate revocation: old_hash removed, new_hash inserted
-        owner.channel_by_commitment.remove(old_hash.as_slice());
-        owner
-            .channel_by_commitment
-            .insert(new_hash.clone(), channel_id.clone());
-
-        // Channel state stays ForceClosed
-        let ch = owner.channels.get(channel_id.as_slice()).unwrap();
-        assert_eq!(ch.state, FiberChannelState::ForceClosed);
-
-        // Old hash gone, new hash present
-        assert!(!owner
-            .channel_by_commitment
-            .contains_key(old_hash.as_slice()));
+        // Both commitment cells map to the channel.
         assert_eq!(
-            owner
-                .channel_by_commitment
-                .get(new_hash.as_slice())
-                .unwrap(),
-            &channel_id
+            rows.by_commitment,
+            vec![
+                (commitment_key([0xdd; 32], 0), channel_id.clone()),
+                (commitment_key([0xde; 32], 0), channel_id),
+            ]
         );
     }
 
+    /// Several rotations, then a settlement: the channel settles when its last
+    /// commitment cell is spent. Plan D1: every rotated-out cell keeps its row
+    /// (old: only v3's args-hash row remained).
     #[test]
     fn commitment_revocation_chain_then_settlement() {
-        // Verifies that multiple revocations followed by a settlement work correctly
-        let mut owner = FiberOwner::new(Network::Mainnet);
-        let funding_args = vec![0xbb; 20];
-        let tx_hash = [0xaa; 32];
-        let channel_id = keys::encode_fiber_channel_id(&tx_hash, 0);
-
-        // Force-closed channel
-        let commitment_args_v1 = vec![0xc1; 57];
-        let hash_v1 = blake2b_hash(&commitment_args_v1);
-
-        let channel = FiberChannel {
-            funding_tx_hash: tx_hash.to_vec(),
-            funding_output_index: 0,
-            state: FiberChannelState::ForceClosed,
-            capacity: 100_00000000,
-            udt_type_hash: None,
-            udt_amount: None,
-            open_block: 100,
-            open_timestamp: 1000,
-            close_tx_hash: Some(vec![0xdd; 32]),
-            close_block: Some(200),
-            close_timestamp: Some(2000),
-            commitment_tx_hash: Some(vec![0xdd; 32]),
-            commitment_output_index: Some(0),
-            delay_epoch: Some(100),
-            settlement_tx_hash: None,
-            settlement_block: None,
-            settlement_timestamp: None,
-            participants: vec![vec![0x11; 32]],
-            funding_lock_args: funding_args.clone(),
-        };
-        owner.channels.insert(channel_id.clone(), channel);
-        owner
-            .channel_by_commitment
-            .insert(hash_v1.clone(), channel_id.clone());
-
-        // Revocation 1: v1 → v2
-        let commitment_args_v2 = vec![0xc2; 57];
-        let hash_v2 = blake2b_hash(&commitment_args_v2);
-        owner.channel_by_commitment.remove(hash_v1.as_slice());
-        owner
-            .channel_by_commitment
-            .insert(hash_v2.clone(), channel_id.clone());
-
-        // Revocation 2: v2 → v3
-        let commitment_args_v3 = vec![0xc3; 57];
-        let hash_v3 = blake2b_hash(&commitment_args_v3);
-        owner.channel_by_commitment.remove(hash_v2.as_slice());
-        owner
-            .channel_by_commitment
-            .insert(hash_v3.clone(), channel_id.clone());
-
+        let open = open_from([0xaa; 32], 100, [0x50; 32]);
+        let force = ScenarioTx::new(
+            [0xd1; 32],
+            101,
+            vec![open.output(0)],
+            vec![commitment_out(499_99999000, args57(0xc1))],
+        );
+        let rotate_v2 = ScenarioTx::new(
+            [0xd2; 32],
+            102,
+            vec![force.output(0)],
+            vec![commitment_out(499_99998000, args57(0xc2))],
+        );
+        let rotate_v3 = ScenarioTx::new(
+            [0xd3; 32],
+            103,
+            vec![rotate_v2.output(0)],
+            vec![commitment_out(499_99997000, args57(0xc3))],
+        );
+        let settle = ScenarioTx::new(
+            [0xd4; 32],
+            104,
+            vec![rotate_v3.output(0)],
+            vec![alice_out(499_99996000)],
+        );
+        let before_settle = identical_rows(&[
+            open_from([0xaa; 32], 100, [0x50; 32]),
+            ScenarioTx::new(
+                [0xd1; 32],
+                101,
+                vec![force.inputs[0].clone()],
+                force.outputs.clone(),
+            ),
+            ScenarioTx::new(
+                [0xd2; 32],
+                102,
+                vec![force.output(0)],
+                rotate_v2.outputs.clone(),
+            ),
+            ScenarioTx::new(
+                [0xd3; 32],
+                103,
+                vec![rotate_v2.output(0)],
+                rotate_v3.outputs.clone(),
+            ),
+        ]);
         // Channel should still be ForceClosed
         assert_eq!(
-            owner.channels[channel_id.as_slice()].state,
+            channel(&before_settle, [0xaa; 32], 0).state,
             FiberChannelState::ForceClosed
         );
 
-        // Only v3 hash should exist
-        assert!(!owner.channel_by_commitment.contains_key(hash_v1.as_slice()));
-        assert!(!owner.channel_by_commitment.contains_key(hash_v2.as_slice()));
+        let rows = identical_rows(&[open, force, rotate_v2, rotate_v3, settle]);
+        let channel_id = keys::encode_fiber_channel_id(&[0xaa; 32], 0);
+        let settled = channel(&rows, [0xaa; 32], 0);
+        assert_eq!(settled.state, FiberChannelState::Settled);
+        assert_eq!(settled.settlement_tx_hash, Some(vec![0xd4; 32]));
         assert_eq!(
-            owner.channel_by_commitment.get(hash_v3.as_slice()).unwrap(),
-            &channel_id
-        );
-
-        // Settlement using v3 hash should find the channel
-        let settled_channel = owner.channels.get_mut(channel_id.as_slice()).unwrap();
-        settled_channel.state = FiberChannelState::Settled;
-        assert_eq!(
-            owner.channels[channel_id.as_slice()].state,
-            FiberChannelState::Settled
+            rows.by_commitment,
+            [[0xd1; 32], [0xd2; 32], [0xd3; 32]]
+                .into_iter()
+                .map(|tx| (commitment_key(tx, 0), channel_id.clone()))
+                .collect::<Vec<_>>()
         );
     }
 }

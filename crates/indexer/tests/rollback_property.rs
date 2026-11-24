@@ -2330,6 +2330,672 @@ async fn a_cell_whose_type_args_begin_with_a_live_items_id_leaves_the_item_untou
 }
 
 // ---------------------------------------------------------------------------
+// Fiber by cell (re-sync round B): every Fiber cell is its own fact, channels
+// are tracked by cell, and no chain shape stops a sync
+// ---------------------------------------------------------------------------
+
+/// The Fiber locks of the two networks, by `type` (their Type IDs).
+const FIBER_FUNDING_MAINNET: &str = FIBER_FUNDING_LOCK;
+const FIBER_COMMITMENT_MAINNET: &str =
+    "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c";
+const FIBER_FUNDING_TESTNET: &str =
+    "0x6c67887fe201ee0c7853f1682c0b77c0e6214044c156c7558269390a8afa6d7c";
+const FIBER_COMMITMENT_TESTNET: &str =
+    "0x740dee83f87c6f309824d8fd3fbdd3c8380ee6fc9acc90b1a748438afcdf81d8";
+
+/// A cell under the lock `code_hash` by `type` with these args, no type, no
+/// data.
+fn locked(capacity_ckb: u64, code_hash: &str, args: &[u8]) -> (CellOutput, String) {
+    (
+        output(
+            capacity_ckb,
+            Script {
+                code_hash: code_hash.to_string(),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", hex::encode(args)),
+            },
+            None,
+        ),
+        "0x".to_string(),
+    )
+}
+
+/// 57-byte commitment-lock args (relative delay 6 epochs, first settlement);
+/// `seed` sets the settlement hash, so two cells carry equal or different
+/// args.
+fn fiber_commitment_args(seed: u8) -> Vec<u8> {
+    let mut args = vec![0x55; 20];
+    args.extend(0xa001_0000_0000_0006u64.to_le_bytes());
+    args.extend(1u64.to_be_bytes());
+    args.extend([seed; 20]);
+    args.push(0x00);
+    args
+}
+
+/// Every Fiber shape the brief of re-sync round B names, on mainnet, one
+/// funding source per shape (genesis outputs 0..=5):
+/// 1: A opens (an ordinary open); one transaction opens B1 and B2 (two
+///    funding outputs).
+/// 2: B2, the second, is spent (a cooperative close); a commitment-lock cell
+///    is made from nowhere (an ordinary cell).
+/// 3: that cell is spent (an ordinary spend); A's funding is spent into a new
+///    funding output S (a splice: A closes, S opens, with no party).
+/// 4: one transaction opens C and D.
+/// 5: C and D are force closed, each into a commitment cell of EQUAL args.
+/// 6: C's commitment is spent (C settles); a second cell of the same args is
+///    made from nowhere.
+/// 7: that cell is spent (ordinary); D's commitment is spent into a new
+///    commitment cell (a rotation).
+/// 8: the cellbase locks the reward under a funding lock (M opens); D's new
+///    commitment is spent (D settles).
+/// 9: M's funding is spent (M closes); a cell under the TESTNET funding Type
+///    ID is made (on mainnet, an ordinary cell).
+/// 10: that cell is spent; B1 and S are spent into ONE commitment output (B1
+///    is the first tracked input: force closed, the output its commitment; S
+///    closes cooperatively).
+fn fiber_shapes_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..6).map(|i| plain(FUND, 0x30 + i as u8)).collect(),
+    );
+    let funding_cell =
+        |capacity: u64, seed: u8| locked(capacity, FIBER_FUNDING_MAINNET, &[seed; 20]);
+    let commitment_cell = |capacity: u64, seed: u8| {
+        locked(
+            capacity,
+            FIBER_COMMITMENT_MAINNET,
+            &fiber_commitment_args(seed),
+        )
+    };
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0b01,
+                vec![funding(0)],
+                vec![funding_cell(500, 0x41), plain(FUND - 501, 0x30)],
+                vec![],
+            ),
+            tx(
+                0x0b02,
+                vec![funding(1)],
+                vec![
+                    funding_cell(500, 0x42),
+                    funding_cell(500, 0x43),
+                    plain(FUND - 1_001, 0x31),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![
+            tx(
+                0x0b03,
+                vec![input(tx_hash(0x0b02), 1)],
+                vec![plain(499, 0x31)],
+                vec![],
+            ),
+            tx(
+                0x0b04,
+                vec![funding(2)],
+                vec![commitment_cell(300, 0x51), plain(FUND - 301, 0x32)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(3),
+        vec![
+            tx(
+                0x0b05,
+                vec![input(tx_hash(0x0b04), 0)],
+                vec![plain(299, 0x32)],
+                vec![],
+            ),
+            tx(
+                0x0b06,
+                vec![input(tx_hash(0x0b01), 0)],
+                vec![funding_cell(499, 0x44)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0b07,
+            vec![funding(3)],
+            vec![
+                funding_cell(500, 0x45),
+                funding_cell(500, 0x46),
+                plain(FUND - 1_001, 0x33),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(5),
+        vec![
+            tx(
+                0x0b08,
+                vec![input(tx_hash(0x0b07), 0)],
+                vec![commitment_cell(499, 0x52)],
+                vec![],
+            ),
+            tx(
+                0x0b09,
+                vec![input(tx_hash(0x0b07), 1)],
+                vec![commitment_cell(499, 0x52)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(6),
+        vec![
+            tx(
+                0x0b0a,
+                vec![input(tx_hash(0x0b08), 0)],
+                vec![plain(498, 0x33)],
+                vec![],
+            ),
+            tx(
+                0x0b0b,
+                vec![funding(4)],
+                vec![commitment_cell(300, 0x52), plain(FUND - 301, 0x34)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(7),
+        vec![
+            tx(
+                0x0b0c,
+                vec![input(tx_hash(0x0b0b), 0)],
+                vec![plain(299, 0x34)],
+                vec![],
+            ),
+            tx(
+                0x0b0d,
+                vec![input(tx_hash(0x0b09), 0)],
+                vec![commitment_cell(498, 0x53)],
+                vec![],
+            ),
+        ],
+    );
+    // 8: the miner's reward under a funding lock.
+    let number = chain.next_number();
+    chain.blocks.push(BlockResponseWithCycles {
+        block: BlockView {
+            header: header(number, t(8)),
+            uncles: vec![],
+            transactions: vec![
+                cellbase(number, vec![funding_cell(1_000, 0x47)]),
+                tx(
+                    0x0b0e,
+                    vec![input(tx_hash(0x0b0d), 0)],
+                    vec![plain(497, 0x33)],
+                    vec![],
+                ),
+            ],
+            proposals: vec![],
+        },
+        cycles: None,
+    });
+    chain.push(
+        t(9),
+        vec![
+            tx(
+                0x0b0f,
+                vec![input(tx_hash(0xc000 + 8), 0)],
+                vec![plain(999, 0x35)],
+                vec![],
+            ),
+            tx(
+                0x0b10,
+                vec![funding(5)],
+                vec![
+                    locked(500, FIBER_FUNDING_TESTNET, &[0x48; 20]),
+                    plain(FUND - 501, 0x35),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(10),
+        vec![
+            tx(
+                0x0b11,
+                vec![input(tx_hash(0x0b10), 0)],
+                vec![plain(499, 0x35)],
+                vec![],
+            ),
+            tx(
+                0x0b12,
+                vec![input(tx_hash(0x0b02), 0), input(tx_hash(0x0b06), 0)],
+                vec![commitment_cell(998, 0x54)],
+                vec![],
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+/// A testnet chain: a channel force closed into the 20-byte P2WSH commitment
+/// of the 2024 testnet deployments, which is then spent (the channel
+/// settles); and a cell under the MAINNET funding Type ID (on testnet, an
+/// ordinary cell), made and spent.
+fn fiber_testnet_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x30 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0c01,
+                vec![funding(0)],
+                vec![
+                    locked(500, FIBER_FUNDING_TESTNET, &[0x41; 20]),
+                    plain(FUND - 501, 0x30),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0c02,
+                vec![funding(1)],
+                vec![
+                    locked(500, FIBER_FUNDING_MAINNET, &[0x42; 20]),
+                    plain(FUND - 501, 0x31),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![
+            tx(
+                0x0c03,
+                vec![input(tx_hash(0x0c01), 0)],
+                vec![locked(499, FIBER_COMMITMENT_TESTNET, &[0x2a; 20])],
+                vec![],
+            ),
+            tx(
+                0x0c04,
+                vec![input(tx_hash(0x0c02), 0)],
+                vec![plain(499, 0x31)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0c05,
+            vec![input(tx_hash(0x0c03), 0)],
+            vec![plain(498, 0x30)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// The stores of a network: an indexer under the journal discipline.
+fn open_stores_on(network: &str) -> Stores {
+    let FixtureStores {
+        domain,
+        _append: append,
+        _dirs,
+    } = open_fixture_stores();
+    domain.enforce_journal_discipline();
+    let indexer = indexer_with_stores(domain.clone(), append.clone(), network, -1, None);
+    Stores {
+        domain,
+        _append: append,
+        indexer,
+        _dirs,
+    }
+}
+
+/// `chain` as the bulk sync builds it and as the live path writes it a block
+/// per batch and in one batch, on `network`; each path's stop, if it stops.
+async fn fiber_chain_on_three_ways(
+    chain: &[BlockResponseWithCycles],
+    network: &str,
+) -> Result<(FixtureStores, Stores, Stores), String> {
+    let mut stops = Vec::new();
+    let bulk = open_fixture_stores();
+    if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &bulk.domain,
+        &bulk._append,
+        chain,
+        network == "mainnet",
+    ) {
+        stops.push(format!("the bulk sync stopped: {error:#}"));
+    }
+    let per_block = open_stores_on(network);
+    for (number, block) in chain.iter().enumerate() {
+        if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
+            stops.push(format!(
+                "the live path (a block per batch) stopped at block {number}: {error:#}"
+            ));
+            break;
+        }
+    }
+    let one_batch = open_stores_on(network);
+    if let Err(error) = write_live_batch(&one_batch.indexer, chain.to_vec()).await {
+        stops.push(format!(
+            "the live path (the chain in one batch) stopped: {error:#}"
+        ));
+    }
+    if stops.is_empty() {
+        Ok((bulk, per_block, one_batch))
+    } else {
+        Err(stops.join("\n"))
+    }
+}
+
+/// The three ways write one store, whole, and the same cell payloads.
+fn assert_three_ways_write_one_store(bulk: &FixtureStores, per_block: &Stores, one_batch: &Stores) {
+    for (shape, live) in [
+        ("a block per batch", per_block),
+        ("the chain in one batch", one_batch),
+    ] {
+        compare_dumps(
+            &rows_both_paths_write(&live.domain),
+            &rows_both_paths_write(&bulk.domain),
+            &format!("live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        assert_eq!(
+            cell_payloads(&live._append),
+            cell_payloads(&bulk._append),
+            "CF_CELLS, live ({shape}) vs the bulk sync"
+        );
+    }
+}
+
+fn fiber_channel_of(
+    store: &CkbadgerStore,
+    funding_tx: u16,
+    index: u32,
+) -> Option<ckbadger_store::types::FiberChannel> {
+    store
+        .get_fiber_channel(&keys::encode_fiber_channel_id(&tx_hash(funding_tx), index))
+        .unwrap()
+}
+
+/// The Fiber actions of a transaction, as `(action, its cell's out point)`.
+fn fiber_actions_of(store: &CkbadgerStore, tag: u16) -> Vec<(String, String)> {
+    let hash = tx_hash(tag);
+    let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+    let actions = store
+        .get_tx_actions(block, tx_index, &hash)
+        .unwrap()
+        .expect("the activity row");
+    actions
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "fiber")
+        .map(|action| {
+            let metadata = action.metadata_value().unwrap();
+            let key = match action.action.as_str() {
+                "settlement" => "commitmentOutpoint",
+                "commitment_revocation" => "oldCommitmentOutpoint",
+                _ => "channelOutpoint",
+            };
+            (
+                action.action.clone(),
+                metadata[key].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn out_point_hex(tag: u16, index: u32) -> String {
+    format!(
+        "0x{}",
+        hex::encode(keys::encode_fiber_outpoint(&tx_hash(tag), index))
+    )
+}
+
+/// Re-sync round B, rules 1 to 3: every shape of [`fiber_shapes_chain`] —
+/// a second funding output spent, a commitment cell from nowhere spent, a
+/// splice, two channels force closed into equal args, a second commitment
+/// cell of equal args, a funding output in a cellbase, the other network's
+/// funding Type ID, two funding inputs into one commitment output, and an
+/// ordinary open, close, force close, rotation and settlement — is indexed
+/// by both sync paths, the live path a block per batch and in one batch,
+/// into ONE store, whole; nothing stops. The channels and the activity's
+/// Fiber actions are what the rules say.
+#[tokio::test]
+async fn every_fiber_shape_is_indexed_alike_by_both_sync_paths() {
+    use ckbadger_store::types::FiberChannelState::{CooperativelyClosed, ForceClosed, Settled};
+    let chain = fiber_shapes_chain();
+    let (bulk, per_block, one_batch) = fiber_chain_on_three_ways(&chain, "mainnet")
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    assert_three_ways_write_one_store(&bulk, &per_block, &one_batch);
+
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block per batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        let state = |funding_tx: u16, index: u32| {
+            fiber_channel_of(store, funding_tx, index)
+                .unwrap_or_else(|| panic!("{path}: no channel 0x{funding_tx:04x}:{index}"))
+                .state
+        };
+        // Every funding output opened its channel: A, B1, B2, S, C, D, M.
+        let channels = store.list_fiber_channels(1_000, None, None).unwrap();
+        assert_eq!(channels.len(), 7, "{path}: {channels:?}");
+        assert_eq!(state(0x0b01, 0), CooperativelyClosed, "{path}: A (spliced)");
+        assert_eq!(state(0x0b02, 0), ForceClosed, "{path}: B1");
+        assert_eq!(state(0x0b02, 1), CooperativelyClosed, "{path}: B2");
+        assert_eq!(state(0x0b06, 0), CooperativelyClosed, "{path}: S");
+        assert_eq!(state(0x0b07, 0), Settled, "{path}: C");
+        assert_eq!(state(0x0b07, 1), Settled, "{path}: D");
+        assert_eq!(state(0xc000 + 8, 0), CooperativelyClosed, "{path}: M");
+        // The splice's new channel has no party: both its cells had a Fiber
+        // role.
+        assert!(
+            fiber_channel_of(store, 0x0b06, 0)
+                .unwrap()
+                .participants
+                .is_empty(),
+            "{path}: S has no party"
+        );
+        // The other network's funding Type ID opened nothing.
+        assert!(fiber_channel_of(store, 0x0b10, 0).is_none(), "{path}");
+        // B1 names the commitment of the transaction that closed it.
+        let b1 = fiber_channel_of(store, 0x0b02, 0).unwrap();
+        assert_eq!(
+            (b1.commitment_tx_hash, b1.commitment_output_index),
+            (Some(tx_hash(0x0b12).to_vec()), Some(0)),
+            "{path}"
+        );
+        // D rotated: its settled row names the cell its settlement spent.
+        let d = fiber_channel_of(store, 0x0b07, 1).unwrap();
+        assert_eq!(
+            (d.commitment_tx_hash, d.settlement_tx_hash),
+            (
+                Some(tx_hash(0x0b0d).to_vec()),
+                Some(tx_hash(0x0b0e).to_vec())
+            ),
+            "{path}"
+        );
+        // The commitment index: each tracked cell by its out point, equal
+        // args or not; the cells from nowhere are tracked by no channel.
+        let tracked = |tag: u16| {
+            store
+                .get_fiber_channel_id_by_commitment(&tx_hash(tag), 0)
+                .unwrap()
+        };
+        let id = |tag: u16, index: u32| Some(keys::encode_fiber_channel_id(&tx_hash(tag), index));
+        assert_eq!(tracked(0x0b08), id(0x0b07, 0), "{path}: C's commitment");
+        assert_eq!(tracked(0x0b09), id(0x0b07, 1), "{path}: D's commitment");
+        assert_eq!(tracked(0x0b0d), id(0x0b07, 1), "{path}: D's rotation");
+        assert_eq!(tracked(0x0b12), id(0x0b02, 0), "{path}: B1's commitment");
+        assert_eq!(tracked(0x0b04), None, "{path}: from nowhere");
+        assert_eq!(tracked(0x0b0b), None, "{path}: equal args, from nowhere");
+
+        // The activity: one action per Fiber cell, each naming its cell.
+        assert_eq!(
+            fiber_actions_of(store, 0x0b02),
+            vec![
+                ("channel_open".to_string(), out_point_hex(0x0b02, 0)),
+                ("channel_open".to_string(), out_point_hex(0x0b02, 1)),
+            ],
+            "{path}: two funding outputs"
+        );
+        assert_eq!(
+            fiber_actions_of(store, 0x0b05),
+            vec![("settlement".to_string(), out_point_hex(0x0b04, 0))],
+            "{path}: a commitment cell from nowhere, spent"
+        );
+        assert_eq!(
+            fiber_actions_of(store, 0x0b06),
+            vec![
+                ("channel_close".to_string(), out_point_hex(0x0b01, 0)),
+                ("channel_open".to_string(), out_point_hex(0x0b06, 0)),
+            ],
+            "{path}: the splice"
+        );
+        assert_eq!(
+            fiber_actions_of(store, 0x0b12),
+            vec![
+                ("force_close".to_string(), out_point_hex(0x0b02, 0)),
+                ("channel_close".to_string(), out_point_hex(0x0b06, 0)),
+            ],
+            "{path}: two funding inputs into one commitment output"
+        );
+        assert!(fiber_actions_of(store, 0x0b10).is_empty(), "{path}");
+        assert!(fiber_actions_of(store, 0x0b11).is_empty(), "{path}");
+    }
+}
+
+/// Re-sync round B on testnet: a force close into the 20-byte P2WSH
+/// commitment tracks it (no delay), its spend settles the channel; the
+/// mainnet funding Type ID is an ordinary cell there. Both sync paths, one
+/// store.
+#[tokio::test]
+async fn the_testnet_p2wsh_commitment_is_tracked_alike_by_both_sync_paths() {
+    use ckbadger_store::types::FiberChannelState::Settled;
+    let chain = fiber_testnet_chain();
+    let (bulk, per_block, one_batch) = fiber_chain_on_three_ways(&chain, "testnet")
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    assert_three_ways_write_one_store(&bulk, &per_block, &one_batch);
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block per batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        let channel = fiber_channel_of(store, 0x0c01, 0).expect("the testnet channel");
+        assert_eq!(channel.state, Settled, "{path}");
+        assert_eq!(
+            channel.commitment_tx_hash,
+            Some(tx_hash(0x0c03).to_vec()),
+            "{path}"
+        );
+        assert_eq!(channel.delay_epoch, None, "{path}: P2WSH carries no delay");
+        assert_eq!(
+            channel.settlement_tx_hash,
+            Some(tx_hash(0x0c05).to_vec()),
+            "{path}"
+        );
+        assert!(fiber_channel_of(store, 0x0c02, 0).is_none(), "{path}");
+        assert_eq!(
+            store.list_fiber_channels(1_000, None, None).unwrap().len(),
+            1,
+            "{path}"
+        );
+    }
+}
+
+/// Re-sync round B, rule 2: a miner can take the block reward under a
+/// funding lock. The bulk sync opened that channel (it applied the Fiber
+/// reducer to every transaction) and the live path did not (it skipped the
+/// cellbase before the Fiber writer), so the two paths differed, and the
+/// live path stopped at the funding cell's spend. Both paths open it and
+/// close it now, into one store.
+#[tokio::test]
+async fn a_funding_output_in_a_cellbase_opens_a_channel_on_both_sync_paths() {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(T_EVENING - 10 * MINUTE, vec![plain(FUND, 0x30)]);
+    let number = chain.next_number();
+    chain.blocks.push(BlockResponseWithCycles {
+        block: BlockView {
+            header: header(number, t(1)),
+            uncles: vec![],
+            transactions: vec![cellbase(
+                number,
+                vec![locked(1_000, FIBER_FUNDING_MAINNET, &[0x47; 20])],
+            )],
+            proposals: vec![],
+        },
+        cycles: None,
+    });
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0e01,
+            vec![input(tx_hash(0xc000 + 1), 0)],
+            vec![plain(999, 0x35)],
+            vec![],
+        )],
+    );
+    let chain = chain.blocks;
+    let (bulk, per_block, one_batch) = fiber_chain_on_three_ways(&chain, "mainnet")
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    assert_three_ways_write_one_store(&bulk, &per_block, &one_batch);
+    for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        let channel = fiber_channel_of(store, 0xc000 + 1, 0).expect("the miner's channel");
+        assert_eq!(
+            channel.state,
+            ckbadger_store::types::FiberChannelState::CooperativelyClosed,
+            "{path}"
+        );
+        assert_eq!(channel.open_block, 1, "{path}");
+        assert_eq!(
+            channel.close_tx_hash,
+            Some(tx_hash(0x0e01).to_vec()),
+            "{path}"
+        );
+    }
+}
+
+/// Re-sync round B: each block of [`fiber_shapes_chain`] rolls back byte for
+/// byte — rolled back, the domain store equals one that synced only to the
+/// fork; replayed, it is the store before the rollback — a block per batch,
+/// and with every fork inside a multi-block batch. The multi-block plan cuts
+/// at the UTC+8 day's turn (block 6): a batch that holds two days writes the
+/// sealed day's DAO snapshot row in the journal, so a replay cut elsewhere
+/// would journal another previous value (`docs/prompts/REORG_HANDLING.md`,
+/// the journal depends on where the batches are cut).
+#[tokio::test]
+async fn every_fiber_shape_rolls_back_byte_equal() {
+    let chain = fiber_shapes_chain();
+    let tip = chain.len() - 1;
+    let forks: Vec<usize> = (0..tip).collect();
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &forks).await;
+    assert_rollback_properties(&chain, &[0..=0, 1..=5, 6..=tip], tip, &forks).await;
+}
+
+// ---------------------------------------------------------------------------
 // The journal oracle (store refactor lane B, B-2 … B-4)
 // ---------------------------------------------------------------------------
 

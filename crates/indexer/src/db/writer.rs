@@ -265,6 +265,7 @@ pub(crate) mod dotcell_detector;
 pub mod entity_stats;
 pub(crate) mod fiber;
 pub(crate) mod fiber_detector;
+pub(crate) mod fiber_tx;
 pub mod hodl_wave;
 mod mnft;
 pub(crate) mod object_activity_acc;

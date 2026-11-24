@@ -22,12 +22,18 @@ impl CkbadgerStore {
         }
     }
 
-    /// Look up a channel_id by commitment lock outpoint hash.
+    /// The channel that tracked the commitment cell at
+    /// `commitment_tx_hash:commitment_index` (`None`: the cell was never
+    /// tracked — an ordinary cell). A spend does not remove the row.
     pub fn get_fiber_channel_id_by_commitment(
         &self,
-        commitment_hash: &[u8],
+        commitment_tx_hash: &[u8],
+        commitment_index: u32,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        self.get_cf(self.cf_fiber_channel_by_commitment(), commitment_hash)
+        self.get_cf(
+            self.cf_fiber_channel_by_commitment(),
+            &keys::encode_fiber_outpoint(commitment_tx_hash, commitment_index),
+        )
     }
 
     /// List Fiber channels with optional state filter, ordered by channel_id.
@@ -268,29 +274,47 @@ mod tests {
         assert!(empty.is_empty());
     }
 
+    /// The commitment index is keyed by the commitment cell's out point
+    /// (36 bytes), not by its args: two cells with equal args are two rows
+    /// (re-pinned in re-sync round B: it was keyed by a 32-byte hash).
     #[test]
     fn test_fiber_channel_by_commitment_lookup() {
         let dir = TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
 
-        let commitment_hash = [0xDD; 32];
+        let commitment_tx = [0xDD; 32];
         let channel_id = [0xEE; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_fiber_channel_by_commitment(&commitment_hash, &channel_id);
+        batch.put_fiber_channel_by_commitment(&commitment_tx, 1, &channel_id);
         batch.commit().unwrap();
 
         let result = store
-            .get_fiber_channel_id_by_commitment(&commitment_hash)
+            .get_fiber_channel_id_by_commitment(&commitment_tx, 1)
             .unwrap()
             .unwrap();
         assert_eq!(result, channel_id.to_vec());
+        let rows: Vec<_> = store
+            .iterator_cf(
+                store.cf_fiber_channel_by_commitment(),
+                rocksdb::IteratorMode::Start,
+            )
+            .map(|row| row.unwrap().0.to_vec())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![crate::keys::encode_fiber_outpoint(&commitment_tx, 1)]
+        );
 
-        // Non-existent commitment
-        let missing = store
-            .get_fiber_channel_id_by_commitment(&[0xFF; 32])
-            .unwrap();
-        assert!(missing.is_none());
+        // Another output of the same transaction, and another transaction.
+        assert!(store
+            .get_fiber_channel_id_by_commitment(&commitment_tx, 0)
+            .unwrap()
+            .is_none());
+        assert!(store
+            .get_fiber_channel_id_by_commitment(&[0xFF; 32], 1)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -324,51 +348,51 @@ mod tests {
         );
     }
 
+    /// A rotation tracks the new commitment cell and leaves the spent one's
+    /// row (re-sync round B: a cell is spent once; the row resolves the
+    /// history of an activity that names it), both read back through the
+    /// batch before and after the commit. Re-pinned: the rotation deleted
+    /// the old row, by a helper that is gone (no writer deletes a row now).
     #[test]
     fn test_store_batch_commitment_view_reads_own_rotation() {
         let dir = TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
 
         let channel_id = [0xEE; 32];
-        let old_hash = [0xD1; 32];
-        let new_hash = [0xD2; 32];
+        let old_tx = [0xD1; 32];
+        let new_tx = [0xD2; 32];
         let mut batch = StoreBatch::new(&store);
 
-        batch.put_fiber_channel_by_commitment(&old_hash, &channel_id);
+        batch.put_fiber_channel_by_commitment(&old_tx, 0, &channel_id);
         assert_eq!(
             batch
-                .get_fiber_channel_id_by_commitment(&old_hash)
+                .get_fiber_channel_id_by_commitment(&old_tx, 0)
                 .unwrap()
                 .unwrap(),
             channel_id
         );
 
-        batch.delete_fiber_channel_by_commitment(&old_hash);
-        batch.put_fiber_channel_by_commitment(&new_hash, &channel_id);
-        assert!(batch
-            .get_fiber_channel_id_by_commitment(&old_hash)
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            batch
-                .get_fiber_channel_id_by_commitment(&new_hash)
-                .unwrap()
-                .unwrap(),
-            channel_id
-        );
+        batch.put_fiber_channel_by_commitment(&new_tx, 0, &channel_id);
+        for tx in [old_tx, new_tx] {
+            assert_eq!(
+                batch
+                    .get_fiber_channel_id_by_commitment(&tx, 0)
+                    .unwrap()
+                    .unwrap(),
+                channel_id
+            );
+        }
 
         batch.commit().unwrap();
-        assert!(store
-            .get_fiber_channel_id_by_commitment(&old_hash)
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            store
-                .get_fiber_channel_id_by_commitment(&new_hash)
-                .unwrap()
-                .unwrap(),
-            channel_id
-        );
+        for tx in [old_tx, new_tx] {
+            assert_eq!(
+                store
+                    .get_fiber_channel_id_by_commitment(&tx, 0)
+                    .unwrap()
+                    .unwrap(),
+                channel_id
+            );
+        }
     }
 
     #[test]

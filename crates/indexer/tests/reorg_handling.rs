@@ -982,6 +982,7 @@ fn test_rollback_resets_fiber_channel_closed_after_fork_point_to_open() {
         // Write commitment index
         batch.put_fiber_channel_by_commitment(
             channel.commitment_tx_hash.as_ref().unwrap(),
+            0,
             &channel_id,
         );
     })
@@ -1028,7 +1029,7 @@ fn test_rollback_resets_fiber_channel_closed_after_fork_point_to_open() {
 
     // Commitment index should be cleaned up
     let commitment_lookup = domain
-        .get_fiber_channel_id_by_commitment(&[0xDD; 32])
+        .get_fiber_channel_id_by_commitment(&[0xDD; 32], 0)
         .unwrap();
     assert!(
         commitment_lookup.is_none(),

@@ -255,6 +255,80 @@ fn format_hex(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
+/// The channel a Fiber activity action belongs to, resolved when the API reads
+/// it: the indexer's activity rows describe a transaction's Fiber cells
+/// without its tracking state (re-sync round B, rule 2), so which channel — if
+/// any — an action's cell belongs to is read here, from the same store the
+/// channel pages read.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FiberActionChannelResponse {
+    /// `null`: a cell with a Fiber commitment lock that no channel tracked —
+    /// an ordinary cell that belongs to no channel.
+    pub channel_id: Option<String>,
+    /// The action's Fiber cell: the out point its metadata names, decoded —
+    /// the funding cell of an open / close / force close, the spent commitment
+    /// cell of a settlement / revocation. Named whether or not a channel
+    /// tracked it, so a cell that belongs to none can still be opened.
+    pub cell: FiberActionCell,
+}
+
+/// A Fiber action's cell, as the API's other responses name an out point.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FiberActionCell {
+    pub tx_hash: String,
+    pub index: u32,
+}
+
+/// Resolve a Fiber action's channel from the out point its metadata names:
+/// a funding cell's out point (`channelOutpoint` of `channel_open`,
+/// `channel_close`, `force_close`) IS its channel's identity; a spent
+/// commitment cell's (`commitmentOutpoint` of `settlement`,
+/// `oldCommitmentOutpoint` of `commitment_revocation`) channel is the one the
+/// commitment index says tracked it, or none. A Fiber action without its out
+/// point, or of an unknown kind, is the indexer's row contradicting this
+/// reader: an error, never a guess. A pool row resolves against the committed
+/// store, as a committed row does.
+pub(crate) fn fiber_action_channel(
+    store: &ckbadger_store::CkbadgerStore,
+    action: &str,
+    metadata: &serde_json::Value,
+) -> anyhow::Result<FiberActionChannelResponse> {
+    let (key, tracked_commitment) = match action {
+        "channel_open" | "channel_close" | "force_close" => ("channelOutpoint", false),
+        "settlement" => ("commitmentOutpoint", true),
+        "commitment_revocation" => ("oldCommitmentOutpoint", true),
+        other => anyhow::bail!("unknown fiber action {other}"),
+    };
+    let encoded = metadata
+        .get(key)
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| anyhow::anyhow!("fiber {action} metadata has no {key}"))?;
+    let out_point = encoded
+        .strip_prefix("0x")
+        .and_then(|digits| hex::decode(digits).ok())
+        .filter(|bytes| bytes.len() == ckbadger_store::keys::FIBER_OUTPOINT_SIZE)
+        .ok_or_else(|| {
+            anyhow::anyhow!("fiber {action} {key} is not a 36-byte out point: {encoded}")
+        })?;
+    let (tx_hash, index) = ckbadger_store::keys::decode_fiber_outpoint(&out_point);
+    let channel_id = if tracked_commitment {
+        store.get_fiber_channel_id_by_commitment(&tx_hash, index)?
+    } else {
+        Some(ckbadger_store::keys::encode_fiber_channel_id(
+            &tx_hash, index,
+        ))
+    };
+    Ok(FiberActionChannelResponse {
+        channel_id: channel_id.map(|id| format_hex(&id)),
+        cell: FiberActionCell {
+            tx_hash: format_hex(&tx_hash),
+            index,
+        },
+    })
+}
+
 fn format_participant(lock_hash: &[u8]) -> String {
     // FiberChannel stores raw lock_hashes (32 bytes), not lock script components.
     // We cannot reconstruct a CKB address from a lock_hash alone (we would need
@@ -1002,6 +1076,72 @@ async fn get_network(State(state): State<Arc<AppState>>) -> ApiResult<FiberNetwo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Fiber action's channel is resolved from the out point it names; an
+    /// action without one, or of a kind this reader does not know, is the
+    /// indexer's row contradicting the reader: an error, never a guess.
+    #[test]
+    fn fiber_action_channel_needs_the_actions_out_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ckbadger_store::CkbadgerStore::open_domain(dir.path()).unwrap();
+        let out_point = format!(
+            "0x{}",
+            hex::encode(ckbadger_store::keys::encode_fiber_outpoint(&[0x52; 32], 3))
+        );
+
+        // An untracked commitment cell belongs to no channel; its cell is
+        // named.
+        assert_eq!(
+            fiber_action_channel(
+                &store,
+                "settlement",
+                &serde_json::json!({ "commitmentOutpoint": out_point }),
+            )
+            .unwrap(),
+            FiberActionChannelResponse {
+                channel_id: None,
+                cell: FiberActionCell {
+                    tx_hash: format_hex(&[0x52; 32]),
+                    index: 3
+                }
+            }
+        );
+        // A funding out point is its channel.
+        assert_eq!(
+            fiber_action_channel(
+                &store,
+                "channel_close",
+                &serde_json::json!({ "channelOutpoint": out_point }),
+            )
+            .unwrap()
+            .channel_id,
+            Some(format_hex(&ckbadger_store::keys::encode_fiber_channel_id(
+                &[0x52; 32],
+                3
+            )))
+        );
+
+        let missing = fiber_action_channel(&store, "settlement", &serde_json::json!({}))
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("has no commitmentOutpoint"), "{missing}");
+        let short = fiber_action_channel(
+            &store,
+            "force_close",
+            &serde_json::json!({ "channelOutpoint": "0x1234" }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(short.contains("is not a 36-byte out point"), "{short}");
+        let unknown = fiber_action_channel(
+            &store,
+            "open",
+            &serde_json::json!({ "channelOutpoint": out_point }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(unknown.contains("unknown fiber action open"), "{unknown}");
+    }
 
     #[test]
     fn test_parse_state_filter_valid() {

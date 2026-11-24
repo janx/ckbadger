@@ -63,8 +63,14 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// Layout 12 (lane "token metadata one rule") changes what a `tokens` row
 /// says of its token's on-chain metadata (one binding, whole, from the
 /// token's first block), not a row format; re-pinned on purpose from 11, the
-/// rows below unchanged (no `tokens` row is among the picks).
-const EXPECTED_STORE_LAYOUT: u32 = 12;
+/// rows below unchanged (no `tokens` row is among the picks). Layout 13
+/// (re-sync round B, Fiber by cell) changes the key of
+/// `fiber_channel_by_commitment` (the commitment out point, 36 bytes, pinned
+/// by the store's `test_fiber_channel_by_commitment_lookup`) and what Fiber
+/// rows and Fiber actions say; re-pinned on purpose from 12, the rows below
+/// unchanged (the protocol chain's Fiber channel tracks no commitment cell,
+/// and no Fiber row or action is among the picks).
+const EXPECTED_STORE_LAYOUT: u32 = 13;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

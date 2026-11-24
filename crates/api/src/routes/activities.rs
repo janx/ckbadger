@@ -465,6 +465,11 @@ pub struct ProtocolActionResponse {
     /// Protocol-specific JSON; every integer in it is an exact decimal
     /// string (`utils::exact_json`).
     pub metadata: serde_json::Value,
+    /// Fiber actions only: the action's cell and the channel it belongs to,
+    /// resolved at read time (`channelId: null` when it belongs to none).
+    /// Absent for every other protocol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fiber_channel: Option<super::fiber::FiberActionChannelResponse>,
 }
 
 /// A transaction's activity across its parties: a feed's and a list's row (the parties it draws,
@@ -1391,6 +1396,7 @@ fn convert_lock_calls(
 }
 
 fn convert_protocol_action(
+    store: &CkbadgerStore,
     action: &ckbadger_store::types::ProtocolAction,
 ) -> anyhow::Result<ProtocolActionResponse> {
     let metadata = action.metadata_value().map_err(|e| {
@@ -1410,11 +1416,15 @@ fn convert_protocol_action(
         )
     })?;
     let context = format!("{}/{} protocol metadata", action.protocol, action.action);
+    let fiber_channel = (action.protocol == "fiber")
+        .then(|| super::fiber::fiber_action_channel(store, &action.action, &metadata))
+        .transpose()?;
     Ok(ProtocolActionResponse {
         protocol: action.protocol.clone(),
         protocol_name: protocol_name.to_string(),
         action: action.action.clone(),
         metadata: integers_as_strings(metadata, &context).map_err(anyhow::Error::msg)?,
+        fiber_channel,
     })
 }
 
@@ -1472,7 +1482,7 @@ pub(crate) fn build_activity_response(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(convert_protocol_action)
+            .map(|action| convert_protocol_action(store, action))
             .collect::<anyhow::Result<Vec<_>>>()?,
         roles: participant_roles::names(participant.roles),
         tags: participant.tags,
@@ -1575,7 +1585,7 @@ pub(crate) fn build_global_activity_response_with_pool(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(convert_protocol_action)
+            .map(|action| convert_protocol_action(store, action))
             .collect::<anyhow::Result<Vec<_>>>()?,
         type_calls: convert_type_calls(script_info_cache, &actions.type_calls)?,
         lock_calls: convert_lock_calls(script_info_cache, &actions.lock_calls)?,
