@@ -24,7 +24,7 @@
 //!
 //! | Cell                              | Result                                                           |
 //! | --------------------------------- | ---------------------------------------------------------------- |
-//! | funding **output** (each)         | opens a channel, `channel_id` = its out point                    |
+//! | funding **output** (each)         | opens a channel, `channel_id` = blake2b of its out point         |
 //! | funding **input** (each)          | closes its channel: force (C becomes its commitment) if it is T and C exists, else cooperative |
 //! | commitment input K, tracked by Y  | K is Y's commitment; Y rotates to C if K is T and C exists, else Y settles |
 //! | commitment input, not tracked     | an ordinary cell                                                 |
@@ -33,6 +33,19 @@
 //!
 //! A funding input is always tracked: every funding output opened a channel.
 //! A commitment-role cell is never a participant, tracked or not.
+//!
+//! The activity's actions (`fiber_detector::fiber_shape_actions`, stateless)
+//! give C to the FIRST Fiber input, tracked or not; this table gives it to T,
+//! the first TRACKED one. Both rules are kept (re-sync round B, round 2, R1),
+//! and the channel row is this table's reading. They differ only when an
+//! untracked commitment-lock cell is spent ahead of T in a transaction with a
+//! commitment output: ahead of a funding cell, the row reads a revocation of
+//! the untracked cell and a close of the funding cell while T's channel is
+//! force closed into C; ahead of a tracked commitment cell, the row reads a
+//! revocation and a settlement of the tracked cell while its channel rotates
+//! to C. Neither is the chain's own reading of that shape (which input's lock
+//! validated C is in the witnesses' unlock paths), and only someone who can
+//! unlock both cells can write it.
 //!
 //! [`apply_fiber_tx`] applies a transaction's transitions to a
 //! [`FiberChannelStore`] — the live writer's store batch or the bulk reducer's

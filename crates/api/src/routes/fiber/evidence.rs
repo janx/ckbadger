@@ -113,8 +113,10 @@ pub struct FiberStageEvidence {
     /// (a miner can lock the block's reward under a funding lock): it spends
     /// no cell, and its outputs are the reward, so it pays no fee.
     pub fee: Option<String>,
-    /// Capacity of the channel cells (funding or commitment lock) this stage
-    /// consumed; `None` for the opening, which consumes none.
+    /// Capacity of the channel cells (cells with a Fiber role: funding or
+    /// commitment lock) this stage consumed; `None` when it consumed none (an
+    /// ordinary opening). A splice's opening consumes the old channel's
+    /// funding cell, so it is set there.
     pub channel_input: Option<String>,
     /// `channel_only`: every input was a channel cell, so the fee came out of
     /// the channel balance (its split between the parties is an off-chain

@@ -183,6 +183,20 @@ action verbatim>, metadata: { accountId: "0x<20-byte id>" } }`. Subjects are the
 or only consumed (registration, recycle) or, when every account is on both sides, all of them (renew,
 edit, transfer, …); ring neighbours whose `next` was rewritten are not subjects.
 
+`TxActions.protocol_actions` carries one `fiber` action per Fiber-role cell of the transaction
+(`db/writer/fiber_detector.rs`, from the transaction's shape alone, layout 13): one per Fiber-role
+input in input order (`force_close` / `channel_close` for a funding cell, `commitment_revocation` /
+`settlement` for a commitment cell; the FIRST Fiber input owns the transaction's first commitment
+output) and one `channel_open` per funding output, each naming its cell's out point (`channelOutpoint`,
+`commitmentOutpoint`, `oldCommitmentOutpoint` / `newCommitmentOutpoint`, `0x` + the 36-byte key).
+The channel rows give the commitment output to the first TRACKED Fiber input instead; the two
+differ only when an untracked commitment-lock cell is spent ahead of a tracked one in a transaction
+with a commitment output, and the channel row is the store's reading (`docs/ACTIVITY_SYSTEM.md`,
+FiberDetector). The activity statistics count each action of a non-cellbase transaction
+(`protocol_action_counts`, one per protocol action), so a transaction with several Fiber cells
+adds one `fiber:<action>` count for each: two funding outputs in one transaction are two
+`fiber:channel_open`.
+
 ### `tx_actions_by_bucket`: the global activity filter index
 
 `ckbadger_store::classify_global_bucket(&TxActions)` is the one classification behind every
@@ -337,11 +351,16 @@ stamp, and later refuse an older store); there is no migration.
 **Protocols by their pair (resync/protocol-pairs).** The indexer recognises a protocol, and a
 standard lock, by the pair its script runs: one registry (`parser::registry::PROTOCOL_REGISTRY`,
 built from `docs/metadata/scripts/*.toml`) keyed by `(code hash, hash type)`, one lookup
-(`ProtocolRegistry::script`) for every detector, lock and type alike, the bulk path's semantic
-tags and the API's cell protocol slug. A registered script runs at each deployment's registered
-reference (`canonical_ref_hash` by `canonical_hash_type`, or a pseudo deployment's pair) and at
-each registered version's binary by every data hash type (`version_hash` by data, data1 and
-data2). Nothing else is that protocol: a cell locked by a protocol lock's code hash under another
+(`ProtocolRegistry::script`, both networks' pairs together) for every detector, lock and type
+alike, the bulk path's semantic tags and the API's cell protocol slug, but for Fiber's: a Fiber
+cell's role reads `ProtocolRegistry::script_on` (`protocol_on`), the pairs of the store's network
+only (layout 13, re-sync round B). A registered script runs at each deployment's registered
+reference on that deployment's network (`canonical_ref_hash` by `canonical_hash_type`, or a pseudo
+deployment's pair) and at each registered version's binary by every data hash type on either
+network (`version_hash` by data, data1 and data2). The registry records the networks of each pair;
+every reader but Fiber's role still reads a `type` pair as the protocol's on both networks (the
+other network's Type ID is held by no cell here, so a lock naming it runs no code); those readers
+are a later round's. Nothing else is that protocol: a cell locked by a protocol lock's code hash under another
 hash type (anyone can create one; it runs a binary whose data hash is that code hash, which no
 deployment holds) writes no channel, action, listing or claim and is a lock the transaction calls
 (`lock_calls`). For a type script the pair is exact by construction (a type runs when its cell is
@@ -666,11 +685,12 @@ namespace includes:
   rounds B, C and D (lane "rvom harvest, re-sync set"). Round B tracks Fiber channels by cell:
   every Fiber cell's role is decided by one function from its own bytes and the store's network,
   the commitment index is keyed by the commitment cell's out point (layout 12: by `blake2b(args)`,
-  its row deleted by a spend), every funding output opens a channel, a channel tracks one
+  its row deleted by a rotation and left by a settlement), every funding output opens a channel, a channel tracks one
   commitment cell, the live path applies the state machine to the cellbase as the bulk sync does,
   the testnet's 20-byte P2WSH commitment is a commitment cell, the other network's Fiber Type ID
   is an ordinary cell, and the activity holds one Fiber action per Fiber cell, naming its out
-  point (stated under `fiber_channels`, `fiber_channel_by_commitment` and `tx_actions`). A
+  point (stated under `fiber_channels`, `fiber_channel_by_commitment` and the note on Fiber
+  actions in `TxActions.protocol_actions`, after the `activities` row). A
   layout-12 build stopped both sync paths at a spent Fiber-lock cell it did not track, at two
   channels force-closed into equal commitment args and at a second commitment cell of a settled
   channel's args, shapes anyone can write. A store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is

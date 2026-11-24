@@ -1710,6 +1710,81 @@ mod fiber_live_chain {
         (blocks, shapes)
     }
 
+    /// The transactions of [`untracked_ahead_chain`], by name.
+    pub(super) struct UntrackedAhead {
+        pub open_x: [u8; 32],
+        pub spend_k_x: [u8; 32],
+        pub open_y: [u8; 32],
+        pub fc_y: [u8; 32],
+        pub nowhere: [u8; 32],
+        pub spend_k0_k1: [u8; 32],
+    }
+
+    /// Re-sync round B, round 2 (R1): an untracked commitment-lock cell
+    /// spent AHEAD of a tracked Fiber input in a transaction with a
+    /// commitment output, one transaction a block. X opens with a commitment
+    /// cell K made beside it (untracked); K and X's funding cell are spent
+    /// into one commitment output. Y opens and is force closed into K1; a
+    /// commitment cell K0 is made from nowhere; K0 and K1 are spent into one
+    /// commitment output.
+    pub(super) fn untracked_ahead_chain() -> (Vec<BlockResponseWithCycles>, UntrackedAhead) {
+        let owner = script(SECP_CODE_HASH, &[0x21; 20]);
+        let (genesis, mut parent) = block(
+            0,
+            [0; 32],
+            (0..3).map(|_| output(FUND, owner.clone())).collect(),
+            vec![],
+        );
+        let g = genesis.block.transactions[0].clone();
+        let change = |capacity: u64| output(capacity, owner.clone());
+        let open_x = tx(
+            vec![input(&g, 0)],
+            vec![
+                funding(500, 0x49),
+                commitment(300, 0x56),
+                change(FUND - 801),
+            ],
+            "0x",
+        );
+        let spend_k_x = tx(
+            vec![input(&open_x, 1), input(&open_x, 0)],
+            vec![commitment(799, 0x57)],
+            "0x",
+        );
+        let open_y = tx(
+            vec![input(&g, 1)],
+            vec![funding(500, 0x4a), change(FUND - 501)],
+            "0x",
+        );
+        let fc_y = tx(vec![input(&open_y, 0)], vec![commitment(499, 0x58)], "0x");
+        let nowhere = tx(
+            vec![input(&g, 2)],
+            vec![commitment(300, 0x59), change(FUND - 301)],
+            "0x",
+        );
+        let spend_k0_k1 = tx(
+            vec![input(&nowhere, 0), input(&fc_y, 0)],
+            vec![commitment(798, 0x5a)],
+            "0x",
+        );
+        let mut blocks = vec![genesis];
+        for one in [&open_x, &spend_k_x, &open_y, &fc_y, &nowhere, &spend_k0_k1] {
+            let number = blocks.len() as u64;
+            let (next, hash) = block(number, parent, vec![change(1_000)], vec![one.clone()]);
+            parent = hash;
+            blocks.push(next);
+        }
+        let names = UntrackedAhead {
+            open_x: hash_of(&open_x),
+            spend_k_x: hash_of(&spend_k_x),
+            open_y: hash_of(&open_y),
+            fc_y: hash_of(&fc_y),
+            nowhere: hash_of(&nowhere),
+            spend_k0_k1: hash_of(&spend_k0_k1),
+        };
+        (blocks, names)
+    }
+
     /// The API over a crafted chain, and the hashes of its transactions
     /// (genesis excluded), in order.
     pub(super) struct CraftedChain {
@@ -2078,6 +2153,102 @@ async fn every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store() {
     assert_eq!(
         pages[0], pages[1],
         "the channel list, details and evidence of the live store and the bulk store"
+    );
+}
+
+/// Re-sync round B, round 2 (R1): an untracked commitment-lock cell spent
+/// AHEAD of a tracked Fiber input, over a store the live path wrote and one
+/// the bulk sync built. Both rules are kept as they are, and the API serves
+/// both readings: the activity row's actions are the detector's (the FIRST
+/// Fiber input owns the commitment output, so the untracked cell reads a
+/// revocation and names no channel) and each action's `fiberChannel` is the
+/// API's resolution of its own cell; the channel's detail is the store's (the
+/// first TRACKED input owns the output). Ahead of a funding cell: "channel
+/// close" of X beside X force closed; ahead of a tracked commitment cell:
+/// "settlement" of Y beside Y rotated.
+#[tokio::test]
+async fn an_untracked_commitment_spent_ahead_reads_as_each_rule_says() {
+    let (blocks, names) = fiber_live_chain::untracked_ahead_chain();
+    let id = |tx: [u8; 32], index: u32| {
+        format!(
+            "0x{}",
+            hex::encode(ckbadger_store::keys::encode_fiber_channel_id(&tx, index))
+        )
+    };
+    let hash = |tx: [u8; 32]| format!("0x{}", hex::encode(tx));
+    let cell = |tx: [u8; 32], index: u32| serde_json::json!({ "txHash": hash(tx), "index": index });
+    let mut reads = Vec::new();
+    for path in ["live", "bulk"] {
+        let (app, _dirs, _chain) = if path == "live" {
+            fiber_live_chain::live_app("mainnet", &blocks).await
+        } else {
+            fiber_live_chain::bulk_app("mainnet", &blocks).await
+        };
+        let fiber_of = |tx: &serde_json::Value| -> Vec<serde_json::Value> {
+            tx["activity"]["protocolActions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|action| action["protocol"] == "fiber")
+                .map(|action| {
+                    serde_json::json!({
+                        "action": action["action"],
+                        "fiberChannel": action["fiberChannel"],
+                    })
+                })
+                .collect()
+        };
+        let spend_k_x = ok_json(&app, &format!("/transactions/{}", hash(names.spend_k_x))).await;
+        assert_eq!(
+            fiber_of(&spend_k_x),
+            vec![
+                serde_json::json!({"action": "commitment_revocation", "fiberChannel": {
+                    "channelId": null, "cell": cell(names.open_x, 1)}}),
+                serde_json::json!({"action": "channel_close", "fiberChannel": {
+                    "channelId": id(names.open_x, 0), "cell": cell(names.open_x, 0)}}),
+            ],
+            "{path}: K ahead of X's funding cell"
+        );
+        let x = ok_json(&app, &format!("/fiber/channels/{}", id(names.open_x, 0))).await;
+        assert_eq!(
+            (&x["state"], &x["commitmentTxHash"]),
+            (
+                &serde_json::json!("forceClosed"),
+                &serde_json::json!(hash(names.spend_k_x))
+            ),
+            "{path}: X is force closed into the output: {x}"
+        );
+        let spend_k0_k1 =
+            ok_json(&app, &format!("/transactions/{}", hash(names.spend_k0_k1))).await;
+        assert_eq!(
+            fiber_of(&spend_k0_k1),
+            vec![
+                serde_json::json!({"action": "commitment_revocation", "fiberChannel": {
+                    "channelId": null, "cell": cell(names.nowhere, 0)}}),
+                serde_json::json!({"action": "settlement", "fiberChannel": {
+                    "channelId": id(names.open_y, 0), "cell": cell(names.fc_y, 0)}}),
+            ],
+            "{path}: K0 ahead of Y's tracked commitment K1"
+        );
+        let y = ok_json(&app, &format!("/fiber/channels/{}", id(names.open_y, 0))).await;
+        assert_eq!(
+            (&y["state"], &y["commitmentTxHash"], &y["settlementTxHash"]),
+            (
+                &serde_json::json!("forceClosed"),
+                &serde_json::json!(hash(names.spend_k0_k1)),
+                &serde_json::Value::Null
+            ),
+            "{path}: Y rotated into the output, not settled: {y}"
+        );
+        let mut read = vec![spend_k_x, x, spend_k0_k1, y];
+        for channel in [id(names.open_x, 0), id(names.open_y, 0)] {
+            read.push(ok_json(&app, &format!("/fiber/channels/{channel}/evidence")).await);
+        }
+        reads.push(read);
+    }
+    assert_eq!(
+        reads[0], reads[1],
+        "the rows, details and evidence over the live store and the bulk store"
     );
 }
 

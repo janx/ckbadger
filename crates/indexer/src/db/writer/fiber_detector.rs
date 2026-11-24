@@ -80,12 +80,33 @@ fn hex(bytes: &[u8]) -> serde_json::Value {
 ///
 /// Stateless: the actions name the cells; which channel each belongs to — a
 /// commitment cell no channel tracked belongs to none — the API resolves when
-/// it reads them. The indexer's state agrees with these names whenever the
-/// first Fiber input is tracked (a funding cell always is); it differs only
-/// when an untracked commitment cell is spent ahead of a funding cell in one
-/// crafted transaction. Every transaction shape on mainnet today has one
-/// Fiber cell of one role, so it gets the one action and the fields it always
-/// had; the out-point fields are new.
+/// it reads them.
+///
+/// Two rules, both kept (re-sync round B, round 2, R1): these actions give C
+/// to the FIRST Fiber input; the channel rows (`fiber_tx::resolve`) give it
+/// to the first TRACKED Fiber input. They agree whenever the first Fiber
+/// input is tracked (a funding cell always is). They differ when an
+/// untracked commitment-lock cell is spent ahead of a tracked Fiber input in
+/// a transaction with a commitment output:
+///
+/// - ahead of a funding cell: the actions read a `commitment_revocation` of
+///   the untracked cell and a `channel_close` of the funding cell; the store
+///   holds that channel `ForceClosed`, C its commitment;
+/// - ahead of a tracked commitment cell: the actions read a
+///   `commitment_revocation` of the untracked cell and a `settlement` of the
+///   tracked one; the store rotates that channel to C.
+///
+/// The channel row is the store's reading, and the channel page states it.
+/// Neither reading is the chain's own for that shape (which input's lock
+/// validated C is in the witnesses' unlock paths, which neither reads), and
+/// only someone who can unlock both cells can write it. Tests hold both
+/// shapes: `the_first_fiber_input_owns_the_commitment_output_whether_tracked_or_not`
+/// here, `rollback_property::every_fiber_shape_is_indexed_alike_by_both_sync_paths`
+/// and the API's `an_untracked_commitment_spent_ahead_reads_as_each_rule_says`.
+///
+/// Every transaction shape on mainnet today has one Fiber cell of one role,
+/// so it gets the one action and the fields it always had; the out-point
+/// fields are new.
 pub(crate) fn fiber_shape_actions(shape: &FiberTxShape<'_>) -> Vec<ProtocolAction> {
     let first_output = shape.commitment_outputs.first();
     let output_point =
@@ -2194,6 +2215,116 @@ mod tests {
         assert_eq!(action, "settlement");
         assert_eq!(meta["commitmentOutpoint"], out_point_hex([0xF2; 32], 0));
         assert_eq!(meta["capacity"], "49800000000");
+    }
+
+    /// Re-sync round B, round 2 (R1): the detector's rule is kept as it is —
+    /// the transaction's first commitment output belongs to its FIRST Fiber
+    /// input, tracked or not (the detector reads no state). An untracked
+    /// commitment cell spent ahead of a funding cell reads a revocation of
+    /// that cell and a close of the funding cell; ahead of another commitment
+    /// cell, a revocation of the first and a settlement of the second. The
+    /// store's rule (the first TRACKED input) reads the same transactions as
+    /// the funding cell's force close and the tracked cell's rotation
+    /// (`rollback_property::every_fiber_shape_is_indexed_alike_by_both_sync_paths`).
+    #[test]
+    fn the_first_fiber_input_owns_the_commitment_output_whether_tracked_or_not() {
+        let funding = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
+        let commitment = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
+        let reading = |actions: Vec<(String, serde_json::Value)>| {
+            actions
+                .into_iter()
+                .map(|(action, meta)| {
+                    let cell = match action.as_str() {
+                        "commitment_revocation" => meta["oldCommitmentOutpoint"].clone(),
+                        "settlement" => meta["commitmentOutpoint"].clone(),
+                        _ => meta["channelOutpoint"].clone(),
+                    };
+                    (action, cell, meta["newCommitmentOutpoint"].clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        let none = serde_json::Value::Null;
+        let output = || {
+            make_output_with_lock(
+                0xE9,
+                commitment.clone(),
+                commitment57(9),
+                799_00000000,
+                None,
+                None,
+            )
+        };
+
+        // Ahead of a funding cell.
+        let ahead_of_funding = detect_fiber(
+            [0x71; 32],
+            &[
+                make_input_with_lock(
+                    0xE1,
+                    commitment.clone(),
+                    commitment57(1),
+                    300_00000000,
+                    None,
+                    None,
+                ),
+                make_input_with_lock(0xE2, funding, vec![0xBB; 20], 500_00000000, None, None),
+            ],
+            &[output()],
+        );
+        assert_eq!(
+            reading(ahead_of_funding),
+            vec![
+                (
+                    "commitment_revocation".to_string(),
+                    serde_json::json!(out_point_hex([0xE1; 32], 0)),
+                    serde_json::json!(out_point_hex([0x71; 32], 0)),
+                ),
+                (
+                    "channel_close".to_string(),
+                    serde_json::json!(out_point_hex([0xE2; 32], 0)),
+                    none.clone(),
+                ),
+            ]
+        );
+
+        // Ahead of another commitment cell.
+        let ahead_of_commitment = detect_fiber(
+            [0x72; 32],
+            &[
+                make_input_with_lock(
+                    0xE3,
+                    commitment.clone(),
+                    commitment57(3),
+                    300_00000000,
+                    None,
+                    None,
+                ),
+                make_input_with_lock(
+                    0xE4,
+                    commitment.clone(),
+                    commitment57(4),
+                    499_00000000,
+                    None,
+                    None,
+                ),
+            ],
+            &[output()],
+        );
+        assert_eq!(
+            reading(ahead_of_commitment),
+            vec![
+                (
+                    "commitment_revocation".to_string(),
+                    serde_json::json!(out_point_hex([0xE3; 32], 0)),
+                    serde_json::json!(out_point_hex([0x72; 32], 0)),
+                ),
+                (
+                    "settlement".to_string(),
+                    serde_json::json!(out_point_hex([0xE4; 32], 0)),
+                    none,
+                ),
+            ]
+        );
     }
 
     /// Shapes the one-event model dropped get one action per Fiber cell:

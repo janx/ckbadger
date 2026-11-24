@@ -251,8 +251,10 @@ use rocksdb::DB;
 ///   tracked by cell, by one state machine on both paths (the live path
 ///   applies it to the cellbase as the bulk sync does). What a layout-12
 ///   store holds otherwise:
-///   - `fiber_channel_by_commitment` was keyed by `blake2b(args)` (32 bytes)
-///     and a spend deleted the row; its key is the commitment cell's out
+///   - `fiber_channel_by_commitment` was keyed by `blake2b(args)` (32 bytes),
+///     a rotation deleted the row and a settlement left it (so a second cell
+///     of a settled channel's args stopped the sync); its key is the
+///     commitment cell's out
 ///     point now (`tx_hash ‖ index LE`, 36 bytes), the row names the channel
 ///     that tracked the cell and is never deleted by a spend (only a
 ///     rollback). A layout-12 row's key reads as no out point: a 32-byte
