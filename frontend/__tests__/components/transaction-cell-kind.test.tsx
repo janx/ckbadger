@@ -7,7 +7,8 @@ import {
   TransactionCellContent,
 } from '@/components/transaction/transaction-cell-content';
 // The API's own transaction details (re-sync round C, D2): exported by
-// `crates/api/tests/api_unreadable_protocol_cells.rs` (`CKBADGER_D4_PRODUCER_DIR`) from a chain the
+// `crates/api/tests/api_unreadable_protocol_cells.rs`, which holds them to its answers (it fails on a
+// difference; `CKBADGER_WRITE_ITEM_DISPLAY_FIXTURES` rewrites them), from a chain the
 // indexer wrote. Block 1's transaction creates a readable cell of every item protocol and, beside
 // each, one the indexer's one read cannot read; block 2's spends a bulk-written unreadable Spore
 // beside a Spore that moves.

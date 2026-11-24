@@ -12,9 +12,11 @@
 //! path that takes the store over (more of them, and a transaction that
 //! spends a bulk-written unreadable Spore beside a readable one). The node
 //! database is seeded with the same blocks and the API runs over the stores.
-//! With `CKBADGER_D4_PRODUCER_DIR` set, the cell pages, the transactions and
-//! the address cells are exported as the frontend's item fixtures (D2:
-//! `frontend/__tests__/fixtures/item-display/`).
+//! The cell pages, the transactions and the address cells it answers ARE the
+//! frontend's item fixtures (D2: `frontend/__tests__/fixtures/item-display/`):
+//! each committed file must equal its answer, or the test fails naming the
+//! file and the first difference; with `CKBADGER_WRITE_ITEM_DISPLAY_FIXTURES`
+//! set, the answers are written over them (re-sync round C, round 2, R5).
 
 use crate::api_layout_pins::{
     hex32, lock_hash, molecule_bytes, molecule_table, node_block, output, plain, typed, Chain,
@@ -504,15 +506,84 @@ async fn synced() -> Synced {
     }
 }
 
-/// `path`'s answer, which must be 200; exported as `fixture` when the
-/// producer directory is set.
+/// `path`'s answer, which must be 200; held to the committed fixture
+/// `fixture` ([`hold_fixture`]).
 async fn ok_json(app: &axum::Router, path: &str, fixture: Option<&str>) -> serde_json::Value {
     let (status, json) = get_json(app, path).await;
     assert_eq!(status, StatusCode::OK, "{path}: {json}");
     if let Some(name) = fixture {
-        capture_producer(name, &json);
+        hold_fixture(name, &json);
     }
     json
+}
+
+/// Set (to anything): [`hold_fixture`] writes the answers over the committed
+/// fixtures instead of comparing them.
+const WRITE_FIXTURES: &str = "CKBADGER_WRITE_ITEM_DISPLAY_FIXTURES";
+
+/// The committed item fixture `name` must be this answer (re-sync round C,
+/// round 2, R5: the frontend's tests read what the API serves, and nothing
+/// else). A difference fails the test with the file and the first JSON path
+/// where the two differ; with [`WRITE_FIXTURES`] set the answer is written
+/// over the file (`serde_json` pretty-printed; `pnpm format` then gives it the
+/// frontend's layout, which the comparison, by JSON value, does not see).
+fn hold_fixture(name: &str, answer: &serde_json::Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../frontend/__tests__/fixtures/item-display")
+        .join(format!("{name}.json"));
+    if std::env::var_os(WRITE_FIXTURES).is_some() {
+        let mut bytes = serde_json::to_vec_pretty(answer).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        return;
+    }
+    let committed: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap_or_else(|e| {
+            panic!(
+                "{}: {e} (the API's answer is the fixture: run with {WRITE_FIXTURES}=1)",
+                path.display()
+            )
+        }))
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    if let Some(difference) = first_difference(&committed, answer, "$") {
+        panic!(
+            "{} is not the API's answer: {difference} (the API's answer is the fixture: \
+             run with {WRITE_FIXTURES}=1, then read the change)",
+            path.display()
+        );
+    }
+}
+
+/// The first JSON path where `committed` and `answer` differ, with both values.
+fn first_difference(
+    committed: &serde_json::Value,
+    answer: &serde_json::Value,
+    at: &str,
+) -> Option<String> {
+    use serde_json::Value;
+    match (committed, answer) {
+        (Value::Object(a), Value::Object(b)) => {
+            let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            keys.into_iter()
+                .find_map(|key| match (a.get(key), b.get(key)) {
+                    (Some(x), Some(y)) => first_difference(x, y, &format!("{at}.{key}")),
+                    (x, y) => Some(format!(
+                        "{at}.{key}: committed {}, answered {}",
+                        x.map_or("nothing".to_string(), Value::to_string),
+                        y.map_or("nothing".to_string(), Value::to_string)
+                    )),
+                })
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => a
+            .iter()
+            .zip(b)
+            .enumerate()
+            .find_map(|(i, (x, y))| first_difference(x, y, &format!("{at}[{i}]"))),
+        _ if committed == answer => None,
+        _ => Some(format!("{at}: committed {committed}, answered {answer}")),
+    }
 }
 
 /// The display every answer gives a cell of the chain: exactly these fields
@@ -711,7 +782,7 @@ async fn every_cell_page_answers_and_an_unreadable_cell_has_no_display_or_decode
             refused.push(format!("{what} ({path}): {status} {cell}"));
             continue;
         }
-        capture_producer(&format!("item-display-cell-{}", fixture_slug(what)), &cell);
+        hold_fixture(&format!("item-display-cell-{}", fixture_slug(what)), &cell);
         match &expected {
             None => assert!(cell["display"].is_null(), "{what}: {}", cell["display"]),
             Some((kind, standard, _)) => {

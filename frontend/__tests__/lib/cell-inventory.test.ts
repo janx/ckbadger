@@ -7,7 +7,8 @@ import dao from '@/__tests__/fixtures/cell-inventory/dao.json';
 import daoWithdraw from '@/__tests__/fixtures/cell-inventory/dao-withdraw.json';
 import dotcell from '@/__tests__/fixtures/cell-inventory/dotcell.json';
 // The API's own cell pages (re-sync round C, D2): exported by
-// `crates/api/tests/api_unreadable_protocol_cells.rs` (`CKBADGER_D4_PRODUCER_DIR`) from a chain
+// `crates/api/tests/api_unreadable_protocol_cells.rs`, which holds them to its answers (it fails on a
+// difference; `CKBADGER_WRITE_ITEM_DISPLAY_FIXTURES` rewrites them), from a chain
 // the indexer wrote (bulk sync, then the live path), the item fixtures of every item protocol and
 // of the cells beside them that the indexer's one read cannot read.
 import sporeInCluster from '@/__tests__/fixtures/item-display/item-display-cell-spore-in-a-cluster.json';

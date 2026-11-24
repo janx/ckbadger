@@ -1640,12 +1640,12 @@
             "id": "0x00f84b0b92879b2289a1dc8975d936dc551cf70099d57b86c518c0d529a63c91",
             "name": null,
             "collectionId": "0xb6353355cbd7ba969c7f4324277794d1d88623b59b6e2f59daabb87b41e568cc",
-            "collectionName": null,
+            "collectionName": ".cell deeds",
             "symbol": null,
             "decimals": null,
             "amount": null,
             "noAmountReason": null,
-            "compositionTier": null
+            "compositionTier": "decode_pending"
           }
         },
         "0x5451be2be217f39ffdcb39b6160844af889bf5031a93e13d39c2472514e7c205:1": {
@@ -1697,12 +1697,12 @@
             "id": "0x4a2237a7d19ea8738a0207adbcc3910c256136ee141554b7b154ecf7c12abf1d",
             "name": null,
             "collectionId": "0xff52ecebc641a51442aea621c1070c4188a4eaadbc935d6183d2d8f76a806961",
-            "collectionName": null,
+            "collectionName": "Nervape Suit",
             "symbol": null,
             "decimals": null,
             "amount": null,
             "noAmountReason": null,
-            "compositionTier": null
+            "compositionTier": "decode_pending"
           }
         },
         "0xe5fc0301a23fc4914da79b250ca6c4cfcd3cbd4b2b6888bf07f89fc31130cb0b:0": {
@@ -1754,12 +1754,12 @@
             "id": "0x1cea19b6de3405f58bc11fbaf4ee94aa70d9d4f12035e7a46494cba4e286e134",
             "name": null,
             "collectionId": "0x071feb0778d667fedac312023abe449f5a60cdfc1d69216499564cdc02ee21bd",
-            "collectionName": null,
+            "collectionName": "Lightning Explorer Badge",
             "symbol": null,
             "decimals": null,
             "amount": null,
             "noAmountReason": null,
-            "compositionTier": null
+            "compositionTier": "centralized_mixture"
           }
         },
         "0x4bec9ecabded9ace10d7525ef5988f48693809c64afb412a82ff7b592ec812ad:0": {
@@ -1811,12 +1811,12 @@
             "id": "0x0a3a5cabbd73c28571911e56304f9d24e3ca7c72e075c654325b9adbfd466129",
             "name": null,
             "collectionId": "0x1a2ca0c10daadb9f9e087283fecdc72c136dfd0d050d8041f2d4a4cf012d5149",
-            "collectionName": null,
+            "collectionName": "Nervape Headwear",
             "symbol": null,
             "decimals": null,
             "amount": null,
             "noAmountReason": null,
-            "compositionTier": null
+            "compositionTier": "decode_pending"
           }
         },
         "0xbe1b9761b6258b002769a0ff356d4b45469d467a08e978604506c2d2df936cd8:1": {
@@ -1868,12 +1868,12 @@
             "id": "0x51c75ad6c509e05ec5933e32093a5b32eeab7fe59dbe9ecc05546306002796f2",
             "name": null,
             "collectionId": "0x26a1fe3f4e84ae2cd1dc3e319ca416e27624c5ebe2f1b0aa731ca18d67784c4c",
-            "collectionName": null,
+            "collectionName": "Nervape 3x",
             "symbol": null,
             "decimals": null,
             "amount": null,
             "noAmountReason": null,
-            "compositionTier": null
+            "compositionTier": "decode_pending"
           }
         }
       }
