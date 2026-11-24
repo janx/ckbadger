@@ -284,13 +284,14 @@ pub(crate) async fn sync_prefix_parsed_ahead(
 /// batch of `plan` parsed before any is written must be the store it writes
 /// batch by batch, whole (every domain row and every `CF_CELLS` payload).
 async fn parsed_ahead_property(
+    network: &str,
     chain: &[BlockResponseWithCycles],
     plan: &[RangeInclusive<usize>],
     tip: usize,
 ) -> Result<(), String> {
-    let in_turn = open_stores();
+    let in_turn = open_stores_on(network);
     sync_prefix(&in_turn, chain, plan, 0, tip).await;
-    let ahead = open_stores();
+    let ahead = open_stores_on(network);
     sync_prefix_parsed_ahead(&ahead, chain, plan, tip).await?;
     compare_dumps(
         &dump_domain(&ahead.domain),
@@ -534,7 +535,7 @@ async fn assert_rollback_properties_on(
     forks: &[usize],
 ) {
     let mut failures = Vec::new();
-    if let Err(report) = parsed_ahead_property(chain, plan, tip).await {
+    if let Err(report) = parsed_ahead_property(network, chain, plan, tip).await {
         failures.push(report);
     }
     for &fork in forks {
@@ -1709,21 +1710,37 @@ fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
 
 /// [`did_args_chain`] to `tip`, as the bulk sync builds it and as the live
 /// path writes it a block per batch and in one batch; each path's stop, if it
-/// stops.
+/// stops ([`three_ways_on`] on mainnet).
 async fn did_args_chain_on_three_ways(
+    chain: &[BlockResponseWithCycles],
+    tip: usize,
+) -> Result<(FixtureStores, Stores, Stores), String> {
+    three_ways_on(NETWORK, chain, tip).await
+}
+
+/// THE three-ways harness of both rounds (the join, J6): `chain` to `tip` as
+/// the bulk sync builds it on `network` and as the live path writes it a
+/// block per batch and in one batch on a store of `network`, and, when none
+/// stops, a block per batch with every batch parsed before any is written
+/// (re-sync round C, R2: the pipeline's parser runs ahead of its writer),
+/// which must write the store the live path writes block by block, whole.
+/// Each path's stop, if it stops.
+async fn three_ways_on(
+    network: &str,
     chain: &[BlockResponseWithCycles],
     tip: usize,
 ) -> Result<(FixtureStores, Stores, Stores), String> {
     let mut stops = Vec::new();
     let bulk = open_fixture_stores();
-    if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_for_test(
+    if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
         &bulk.domain,
         &bulk._append,
         &chain[..=tip],
+        network_named(network),
     ) {
         stops.push(format!("the bulk sync stopped: {error:#}"));
     }
-    let per_block = open_stores();
+    let per_block = open_stores_on(network);
     for (number, block) in chain[..=tip].iter().enumerate() {
         if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
             stops.push(format!(
@@ -1732,17 +1749,14 @@ async fn did_args_chain_on_three_ways(
             break;
         }
     }
-    let one_batch = open_stores();
+    let one_batch = open_stores_on(network);
     if let Err(error) = write_live_batch(&one_batch.indexer, chain[..=tip].to_vec()).await {
         stops.push(format!(
             "the live path (the chain in one batch) stopped: {error:#}"
         ));
     }
-    // Re-sync round C, R2: the pipeline's parser runs ahead of its writer;
-    // a block per batch, every batch parsed before any is written, writes
-    // the store the live path writes block by block.
     if stops.is_empty() {
-        let ahead = open_stores();
+        let ahead = open_stores_on(network);
         let parsed_ahead =
             match sync_prefix_parsed_ahead(&ahead, chain, &single_block_plan(chain.len()), tip)
                 .await
@@ -2912,45 +2926,30 @@ fn open_stores_on(network: &str) -> Stores {
 }
 
 /// `chain` as the bulk sync builds it and as the live path writes it a block
-/// per batch and in one batch, on `network`; each path's stop, if it stops.
+/// per batch and in one batch, on `network`; each path's stop, if it stops
+/// ([`three_ways_on`] to the chain's last block, the parser ahead of the
+/// writer included).
 async fn fiber_chain_on_three_ways(
     chain: &[BlockResponseWithCycles],
     network: &str,
 ) -> Result<(FixtureStores, Stores, Stores), String> {
-    let mut stops = Vec::new();
-    let bulk = open_fixture_stores();
-    if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
-        &bulk.domain,
-        &bulk._append,
-        chain,
-        network_named(network),
-    ) {
-        stops.push(format!("the bulk sync stopped: {error:#}"));
-    }
-    let per_block = open_stores_on(network);
-    for (number, block) in chain.iter().enumerate() {
-        if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
-            stops.push(format!(
-                "the live path (a block per batch) stopped at block {number}: {error:#}"
-            ));
-            break;
-        }
-    }
-    let one_batch = open_stores_on(network);
-    if let Err(error) = write_live_batch(&one_batch.indexer, chain.to_vec()).await {
-        stops.push(format!(
-            "the live path (the chain in one batch) stopped: {error:#}"
-        ));
-    }
-    if stops.is_empty() {
-        Ok((bulk, per_block, one_batch))
-    } else {
-        Err(stops.join("\n"))
-    }
+    three_ways_on(network, chain, chain.len() - 1).await
 }
 
 /// The three ways write one store, whole, and the same cell payloads.
 fn assert_three_ways_write_one_store(bulk: &FixtureStores, per_block: &Stores, one_batch: &Stores) {
+    assert_three_ways_write_one_store_at("", bulk, per_block, one_batch);
+}
+
+/// [`assert_three_ways_write_one_store`], its failures prefixed by `what`
+/// (the case and the tip): the one comparison of the three ways both rounds'
+/// parity tests make (the join, J6).
+fn assert_three_ways_write_one_store_at(
+    what: &str,
+    bulk: &FixtureStores,
+    per_block: &Stores,
+    one_batch: &Stores,
+) {
     for (shape, live) in [
         ("a block per batch", per_block),
         ("the chain in one batch", one_batch),
@@ -2958,13 +2957,13 @@ fn assert_three_ways_write_one_store(bulk: &FixtureStores, per_block: &Stores, o
         compare_dumps(
             &rows_both_paths_write(&live.domain),
             &rows_both_paths_write(&bulk.domain),
-            &format!("live ({shape}) vs the bulk sync"),
+            &format!("{what}live ({shape}) vs the bulk sync"),
         )
         .unwrap_or_else(|report| panic!("{report}"));
         assert_eq!(
             cell_payloads(&live._append),
             cell_payloads(&bulk._append),
-            "CF_CELLS, live ({shape}) vs the bulk sync"
+            "{what}CF_CELLS, live ({shape}) vs the bulk sync"
         );
     }
 }
@@ -7714,22 +7713,12 @@ async fn assert_unreadable_case(case: Unreadable, tip: usize) {
         on_three_ways(&unreadable_beside_chain(case, false), tip)
             .await
             .unwrap_or_else(|stops| panic!("{case:?}, tip {tip}, the item alone: {stops}"));
-    for (shape, live) in [
-        ("a block per batch", &per_block),
-        ("the chain in one batch", &one_batch),
-    ] {
-        compare_dumps(
-            &rows_both_paths_write(&live.domain),
-            &rows_both_paths_write(&bulk.domain),
-            &format!("{case:?}, tip {tip}: live ({shape}) vs the bulk sync"),
-        )
-        .unwrap_or_else(|report| panic!("{report}"));
-        assert_eq!(
-            cell_payloads(&live._append),
-            cell_payloads(&bulk._append),
-            "{case:?}, tip {tip}: CF_CELLS, live ({shape}) vs the bulk sync"
-        );
-    }
+    assert_three_ways_write_one_store_at(
+        &format!("{case:?}, tip {tip}: "),
+        &bulk,
+        &per_block,
+        &one_batch,
+    );
     let txs: &[u16] = if tip >= 3 {
         &[0x0201, 0x0301]
     } else {
@@ -8409,22 +8398,12 @@ async fn assert_written_alike_everywhere(name: &str, chain: &[BlockResponseWithC
         let (bulk, per_block, one_batch) = on_three_ways(chain, tip)
             .await
             .unwrap_or_else(|stops| panic!("{name}, tip {tip}: {stops}"));
-        for (shape, live) in [
-            ("a block per batch", &per_block),
-            ("the chain in one batch", &one_batch),
-        ] {
-            compare_dumps(
-                &rows_both_paths_write(&live.domain),
-                &rows_both_paths_write(&bulk.domain),
-                &format!("{name}, tip {tip}: live ({shape}) vs the bulk sync"),
-            )
-            .unwrap_or_else(|report| panic!("{report}"));
-            assert_eq!(
-                cell_payloads(&live._append),
-                cell_payloads(&bulk._append),
-                "{name}, tip {tip}: CF_CELLS, live ({shape}) vs the bulk sync"
-            );
-        }
+        assert_three_ways_write_one_store_at(
+            &format!("{name}, tip {tip}: "),
+            &bulk,
+            &per_block,
+            &one_batch,
+        );
         for plan_cut in 2..=last {
             let live = open_stores();
             sync_prefix(&live, chain, &chunked_plan(chain.len(), plan_cut), 0, tip).await;
