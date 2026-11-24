@@ -1202,8 +1202,8 @@ enum RootAccountCellRecord {
 /// An address holding the DAS root AccountCell beside one plain cell, as the
 /// indexer leaves them on both sync paths: the root cell (account hash, the
 /// all-zero account id, a next id, `expired_at = u64::MAX`, no name) gets no
-/// account id row, only the marker that it names no account
-/// (`object_outpoints`, `DOTBIT_UNINDEXED`). Block 7, one transaction, its
+/// account id row, only the unindexed-protocol marker
+/// (`object_outpoints`, `UNINDEXED_PROTOCOL_OUTPUT`). Block 7, one transaction, its
 /// canonical rows written so the cell page can place the cells.
 async fn das_root_account_cell_fixture(
     record: RootAccountCellRecord,
