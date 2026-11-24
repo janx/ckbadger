@@ -19,6 +19,7 @@ use ckbadger_indexer::rpc::{
 };
 use ckbadger_indexer::sync::live_test_support::{
     indexer_with_stores, reorg_to, restart, startup_label_import, write_live_batch,
+    write_live_batches_parsed_ahead,
 };
 use ckbadger_indexer::sync::Indexer;
 use ckbadger_store::derive_ops::{DeriveMeta, DeriveState};
@@ -260,6 +261,65 @@ pub(crate) fn open_stores() -> Stores {
     }
 }
 
+/// The batches of `plan` that hold blocks of `from..=upto`, each truncated
+/// to that range (a batch that crosses `upto` ends there, exactly like a store
+/// whose tip stopped at `upto`).
+fn plan_batches(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    from: usize,
+    upto: usize,
+) -> Vec<Vec<BlockResponseWithCycles>> {
+    plan.iter()
+        .filter_map(|range| {
+            let start = (*range.start()).max(from);
+            let end = (*range.end()).min(upto);
+            (start <= end).then(|| chain[start..=end].to_vec())
+        })
+        .collect()
+}
+
+/// Write `chain[..=upto]` as the pipeline does when its parser runs ahead of
+/// its writer: every batch of `plan` parsed before any is written
+/// (`write_live_batches_parsed_ahead`, re-sync round C, R2).
+pub(crate) async fn sync_prefix_parsed_ahead(
+    stores: &Stores,
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    upto: usize,
+) -> Result<(), String> {
+    write_live_batches_parsed_ahead(&stores.indexer, plan_batches(chain, plan, 0, upto))
+        .await
+        .map_err(|e| format!("the live path, every batch parsed before any is written: {e:#}"))
+}
+
+/// Re-sync round C, R2: the parser stage runs ahead of the writer (the
+/// pipeline's channels hold 16 batches), so a batch is parsed before the
+/// batches before it are written. The store the live path writes with every
+/// batch of `plan` parsed before any is written must be the store it writes
+/// batch by batch, whole (every domain row and every `CF_CELLS` payload).
+async fn parsed_ahead_property(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+) -> Result<(), String> {
+    let in_turn = open_stores();
+    sync_prefix(&in_turn, chain, plan, 0, tip).await;
+    let ahead = open_stores();
+    sync_prefix_parsed_ahead(&ahead, chain, plan, tip).await?;
+    compare_dumps(
+        &dump_domain(&ahead.domain),
+        &dump_domain(&in_turn.domain),
+        &format!("to {tip}: every batch parsed before any is written vs batch by batch"),
+    )?;
+    if cell_payloads(&ahead._append) != cell_payloads(&in_turn._append) {
+        return Err(format!(
+            "to {tip}: CF_CELLS, every batch parsed before any is written vs batch by batch"
+        ));
+    }
+    Ok(())
+}
+
 /// Write `chain[..=upto]` as live batches following `plan` (inclusive block
 /// ranges in order, covering the chain from 0); a batch that crosses `upto` is
 /// truncated there, exactly like a store whose tip stopped at `upto`.
@@ -464,6 +524,9 @@ async fn assert_rollback_properties(
     forks: &[usize],
 ) {
     let mut failures = Vec::new();
+    if let Err(report) = parsed_ahead_property(chain, plan, tip).await {
+        failures.push(report);
+    }
     for &fork in forks {
         if let Err(report) = rollback_property(chain, plan, tip, fork).await {
             failures.push(report);
@@ -1664,6 +1727,26 @@ async fn did_args_chain_on_three_ways(
         stops.push(format!(
             "the live path (the chain in one batch) stopped: {error:#}"
         ));
+    }
+    // Re-sync round C, R2: the pipeline's parser runs ahead of its writer;
+    // a block per batch, every batch parsed before any is written, writes
+    // the store the live path writes block by block.
+    if stops.is_empty() {
+        let ahead = open_stores();
+        let parsed_ahead =
+            match sync_prefix_parsed_ahead(&ahead, chain, &single_block_plan(chain.len()), tip)
+                .await
+            {
+                Ok(()) => compare_dumps(
+                    &dump_domain(&ahead.domain),
+                    &dump_domain(&per_block.domain),
+                    "a block per batch, every batch parsed before any is written vs block by block",
+                ),
+                Err(stop) => Err(stop),
+            };
+        if let Err(report) = parsed_ahead {
+            stops.push(report);
+        }
     }
     if stops.is_empty() {
         Ok((bulk, per_block, one_batch))

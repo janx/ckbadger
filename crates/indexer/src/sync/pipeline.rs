@@ -1,6 +1,6 @@
 #![allow(clippy::type_complexity)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Bounded channel capacity for the live sync pipeline (Fetcher → Parser → Writer).
 const PIPELINE_CHANNEL_CAPACITY: usize = 16;
@@ -429,33 +429,6 @@ fn parse_script_reference_hash_type(
     }
 }
 
-/// Collection id for a **consumed** object cell — the input side of the object
-/// daily deltas.
-///
-/// This must agree, protocol for protocol, with the two other classifiers:
-/// `dao_helpers::classify_object_collection_id` (the output/creation side) and
-/// `bulk_build::owners::object::classify_nft_collection_from_protocol` (bulk
-/// build). A protocol classified on creation but not on consumption leaves its
-/// collection's daily row permanently inflated by the consumed cell.
-pub(crate) fn consumed_object_collection_id(
-    type_code_hash: &[u8],
-    type_hash_type: i16,
-    type_args: Option<&[u8]>,
-) -> Option<Vec<u8>> {
-    // ONE classifier for all three sides. The consume side used to carry its
-    // own predicate list that omitted `.bit Cell`, so every consumed `.bit Cell`
-    // left its capacity in the sentinel collection's daily row forever
-    // (mainnet: +45,699,990,586 shannons by 2026-09-23).
-    //
-    // It also resolved the mNFT collection through `mnft_type_index` rather
-    // than the type args. Both yield `type_args[..24]` — the index is written
-    // as `token.class_id`, which `MnftParser` parses from exactly those bytes
-    // (`parser/mnft.rs:201`) — but the lookup answers `None` for a cell the
-    // index never captured while creation still counted it. Pinned by
-    // `consumed_mnft_collection_matches_the_type_index`.
-    classify_object_collection_id(type_code_hash, type_hash_type, type_args.unwrap_or(&[]))
-}
-
 /// Everything the parser stage precomputes for one live batch from the parsed
 /// transactions and their resolved inputs: the batch's own cell infos (Pass 1),
 /// input capacities and fees (Pass 2), the parser cell cache, and every
@@ -487,7 +460,6 @@ pub(crate) struct LiveBatchPrecompute {
 /// protocol read names the `.cell` namespace by.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn precompute_live_batch(
-    store: &ckbadger_store::CkbadgerStore,
     cell_cache: &dashmap::DashMap<([u8; 32], i16), CachedCellInfo>,
     all_tx_data: &mut [TxData],
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
@@ -600,11 +572,10 @@ pub(crate) fn precompute_live_batch(
     let mut object_daily_changes = EntityDailyChanges::<UndatedEntityKey>::new();
     let mut spore_type_index_cache: HashMap<Vec<u8>, Option<SporeTypeIndex>> = HashMap::new();
     let mut object_type_index_cache: HashMap<Vec<u8>, Option<MnftTypeIndex>> = HashMap::new();
-    // The one protocol read of each transaction's outputs, and this batch's
-    // cells it could not read (the writer writes their marker): a spend in
-    // this batch finds the marker here before it asks the store.
+    // The one protocol read of each transaction's outputs: the created side
+    // of the item dailies goes by it, and the writer creates the items it
+    // read and marks the cells it could not.
     let mut protocol_outputs: Vec<LiveProtocolOutputs> = Vec::with_capacity(all_tx_data.len());
-    let mut batch_unindexed_outpoints: HashSet<(Vec<u8>, i16)> = HashSet::new();
 
     // `EntityDailyChanges::add` fails fast on out-of-order blocks
     // and on i128 overflow; the parser closure returns `()`, so it
@@ -679,78 +650,13 @@ pub(crate) fn precompute_live_batch(
         let tx_outputs =
             super::batch::live_protocol_outputs(tx_data, tx_data.block_number, is_mainnet)
                 .map_err(|e| anyhow!("protocol read for range {start_block}-{end_block}: {e:#}"))?;
-        for output_index in &tx_outputs.unindexed_output_indices {
-            batch_unindexed_outpoints.insert((tx_data.hash.to_vec(), *output_index));
-        }
 
-        // A consumed Spore cell's cluster, by the cell's own Spore type index
-        // row (the one its creation wrote): read BEFORE this transaction's
-        // outputs write theirs, so a Spore created again here under another
-        // cluster does not charge its consumed cell to the new one (re-sync
-        // round C, rule 3; the bulk sync subtracts the consumed cell by its
-        // own facts). A consumed cell its creation's read could not read
-        // (the marker) was counted nowhere and is subtracted from nothing.
-        if !tx_data.is_cellbase {
-            for input in &tx_data.inputs {
-                let output_index = parsed_input_outpoint_index_i16(
-                    input.previous_output_index,
-                    "spore consumed side",
-                )
-                .map_err(|e| anyhow!("range {start_block}-{end_block}: {e}"))?;
-                let key = (input.previous_tx_hash.to_vec(), output_index);
-                let info = resolve_parsed_input(
-                    input_cell_info,
-                    &batch_cell_infos,
-                    &key,
-                    &tx_data.hash,
-                    tx_data.block_number,
-                )
-                .map_err(|e| {
-                    anyhow!("unresolved input in pass 3 for range {start_block}-{end_block}: {e}")
-                })?;
-                if classify_live_cell_semantic_tag(info) != CellSemanticTag::Spore
-                    || consumed_cell_is_unindexed(store, &batch_unindexed_outpoints, &key)?
-                {
-                    continue;
-                }
-                let Some(type_script_hash) = info.type_script_hash() else {
-                    continue;
-                };
-                let spore_index = load_optional_index_from_store(
-                    &mut spore_type_index_cache,
-                    &type_script_hash,
-                    "spore_type",
-                    || store.get_spore_type_index(&type_script_hash),
-                )
-                .map_err(|e| {
-                    anyhow!(
-                        "failed to load spore type index for range {}-{}: {}",
-                        start_block,
-                        end_block,
-                        e
-                    )
-                })?;
-                if let Some(index) = spore_index {
-                    accumulate_daily!(
-                        spore_daily_changes,
-                        tx_data.block_number,
-                        index.spore_id.clone(),
-                        -i128::from(info.capacity),
-                        -i128::from(info.occupied_capacity())
-                    );
-                    let effective_cluster_id = index
-                        .cluster_id
-                        .unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec());
-                    accumulate_daily!(
-                        cluster_daily_changes,
-                        tx_data.block_number,
-                        effective_cluster_id,
-                        -i128::from(info.capacity),
-                        -i128::from(info.occupied_capacity())
-                    );
-                }
-            }
-        }
+        // The consumed side of the item dailies (a consumed Spore's and
+        // cluster's day, an object collection's) is the writer's, decided
+        // after the batch before is committed (`batch::consumed_item_dailies`,
+        // re-sync round C, R2): this stage runs ahead of the writer, and the
+        // store it could read here holds none of the batches it parsed
+        // before.
 
         // This tx's TOKEN_DAILY member cells, outputs then inputs;
         // `add_token_daily_tx` turns them into one contribution
@@ -1052,30 +958,6 @@ pub(crate) fn precompute_live_batch(
                             info.occupied_capacity(),
                         ));
                     }
-                    // A consumed item's collection day, by the pair and
-                    // args the item's own creation was read with; a cell its
-                    // creation's read could not read (the marker) was in no
-                    // collection's day and leaves none (re-sync round C).
-                    if let (Some(type_code_hash), Some(type_hash_type)) =
-                        (info.type_code_hash.as_ref(), info.type_hash_type)
-                    {
-                        if let Some(collection_id) = consumed_object_collection_id(
-                            type_code_hash,
-                            type_hash_type,
-                            info.type_args.as_deref(),
-                        ) {
-                            if !consumed_cell_is_unindexed(store, &batch_unindexed_outpoints, &key)?
-                            {
-                                accumulate_daily!(
-                                    object_daily_changes,
-                                    tx_data.block_number,
-                                    collection_id,
-                                    -i128::from(info.capacity),
-                                    -i128::from(info.occupied_capacity())
-                                );
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1143,18 +1025,6 @@ pub(crate) fn precompute_live_batch(
         protocol_outputs,
         phase_metrics: precompute_phase_metrics,
     })
-}
-
-/// Whether a consumed cell was recorded where it was created as under an
-/// item protocol's type script and never an item (the unindexed-protocol
-/// marker): this batch's own creations first, then one store point lookup.
-fn consumed_cell_is_unindexed(
-    store: &ckbadger_store::CkbadgerStore,
-    batch_unindexed_outpoints: &HashSet<(Vec<u8>, i16)>,
-    key: &(Vec<u8>, i16),
-) -> Result<bool> {
-    Ok(batch_unindexed_outpoints.contains(key)
-        || store.is_unindexed_protocol_outpoint(&key.0, key.1)?)
 }
 
 /// What the fetcher sends the parser: the pipeline epoch its cycle loaded,
@@ -1977,7 +1847,6 @@ impl Indexer {
                 // (moved from writer to overlap with pipeline buffering)
                 let t_precompute_parser = Instant::now();
                 let precomputed = match precompute_live_batch(
-                    writer_for_parser.store(),
                     cell_cache_for_parser.as_ref(),
                     &mut all_tx_data,
                     &input_cell_info,
@@ -3426,74 +3295,6 @@ mod tests {
     // -----------------------------------------------------------------------
     // Task 1.3 — `.bit Cell` create → consume classification symmetry
     // -----------------------------------------------------------------------
-
-    /// The live CONSUME call site must delegate to the shared classifier.
-    ///
-    /// It used to carry its own predicate list that omitted `.bit Cell`, so a
-    /// consumed `.bit Cell` was never withdrawn from the sentinel collection's
-    /// daily row. Bulk-vs-live agreement across all four sub-protocols is
-    /// covered by
-    /// `bulk_build::owners::object::tests::bulk_and_live_classify_every_object_protocol_identically`;
-    /// this pins that `pipeline.rs`'s consume path reaches that same answer.
-    #[test]
-    fn live_consume_classifies_bit_cell_like_creation() {
-        use crate::parser::bit_cell::{BIT_CELL_CODE_HASH_MAINNET, BIT_CELL_CODE_HASH_TESTNET};
-        use ckbadger_store::types::BIT_CELL_SENTINEL_COLLECTION;
-
-        for code_hash_hex in [BIT_CELL_CODE_HASH_MAINNET, BIT_CELL_CODE_HASH_TESTNET] {
-            let code_hash = hex::decode(code_hash_hex.trim_start_matches("0x")).unwrap();
-            let created = classify_object_collection_id(&code_hash, 1, &[]);
-            assert_eq!(
-                created,
-                Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
-                "the creation side already classifies `.bit Cell` ({code_hash_hex})"
-            );
-            let consumed = consumed_object_collection_id(&code_hash, 1, Some(&[]));
-            assert_eq!(
-                consumed, created,
-                "consume must classify `.bit Cell` exactly as creation does ({code_hash_hex})"
-            );
-        }
-    }
-
-    /// Create in block A, consume the same cell in block B on the same UTC+8
-    /// day: the object daily row for the `.bit Cell` sentinel must net to zero.
-    /// With the consume side blind to `.bit Cell`, the `+capacity/+occupied` of
-    /// the creation is never withdrawn.
-    #[test]
-    fn live_bit_cell_create_then_consume_nets_zero_object_daily() {
-        use crate::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
-        use ckbadger_store::types::BIT_CELL_SENTINEL_COLLECTION;
-
-        const DATE: u32 = 20_260_922;
-        const CAPACITY: i128 = 20_600_000_000;
-        const OCCUPIED: i128 = 14_100_000_000;
-
-        let code_hash = hex::decode(BIT_CELL_CODE_HASH_TESTNET.trim_start_matches("0x")).unwrap();
-
-        let mut object_daily: HashMap<(Vec<u8>, u32), (i128, i128)> = HashMap::new();
-
-        // Block A output — the live creation branch.
-        if let Some(collection_id) = classify_object_collection_id(&code_hash, 1, &[]) {
-            let entry = object_daily.entry((collection_id, DATE)).or_insert((0, 0));
-            entry.0 += CAPACITY;
-            entry.1 += OCCUPIED;
-        }
-        // Block B input — the live consume branch.
-        let consumed = consumed_object_collection_id(&code_hash, 1, Some(&[]));
-        if let Some(collection_id) = consumed {
-            let entry = object_daily.entry((collection_id, DATE)).or_insert((0, 0));
-            entry.0 -= CAPACITY;
-            entry.1 -= OCCUPIED;
-        }
-
-        assert_eq!(
-            object_daily.get(&(BIT_CELL_SENTINEL_COLLECTION.to_vec(), DATE)),
-            Some(&(0i128, 0i128)),
-            "a `.bit Cell` created and consumed on the same day must leave a net-zero \
-             object daily delta; a non-zero value is capacity that never comes back"
-        );
-    }
 
     #[test]
     fn bulk_semantic_tag_classifies_real_did_ckb_cells() {

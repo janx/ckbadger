@@ -295,6 +295,225 @@ pub(crate) fn live_protocol_outputs(
     Ok(outputs)
 }
 
+/// The consumed side of the item dailies a live batch writes: each Spore's
+/// and each cluster's day (`stats_spore`), each object collection's day
+/// (`stats_mnft`: an m-NFT class, the `.bit`, `.bit Cell`, did:ckb and
+/// `.cell` collections).
+pub(crate) struct ConsumedItemDailies {
+    pub(crate) spore: EntityDailyChanges<super::types::UndatedEntityKey>,
+    pub(crate) cluster: EntityDailyChanges<super::types::UndatedEntityKey>,
+    pub(crate) object: EntityDailyChanges<super::types::UndatedEntityKey>,
+}
+
+/// The consumed side of the item dailies, decided where the consumption is
+/// applied: in the writer, after the batch before this one is committed
+/// (re-sync round C, R2). The parser stage runs ahead of the writer, so a
+/// store read there does not see the batches it parsed before; it took a
+/// cell created by such a batch for one the index never held (no marker in
+/// the store: a debit from a day that never counted the cell) and a Spore
+/// created by one for no Spore (no type index row: no debit).
+///
+/// A consumed cell is an item exactly when its creation's one read read it
+/// as one: this batch's own output verdicts (`protocol_outputs`) for a cell
+/// created here, else the store, which holds the item's out-point row for a
+/// cell read as an item and the unindexed-protocol marker for one that was
+/// not. The day it leaves is its item's own row's collection: a Spore's
+/// cluster is its `spore_data` row's (the cluster its creation named, or the
+/// Sole Spores sentinel), not the Spore type index row's by type script
+/// hash; an m-NFT token's class its `mnft_data` row's; an identity's
+/// collection its standard's sentinel. A cell under an item protocol's type
+/// script with neither its out-point row nor the marker is the store
+/// contradicting itself: an error naming the out point. Cluster, m-NFT
+/// issuer and class cells are in no day.
+pub(crate) fn consumed_item_dailies(
+    store: &CkbadgerStore,
+    all_tx_data: &[TxData],
+    protocol_outputs: &[LiveProtocolOutputs],
+    input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+    batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+) -> Result<ConsumedItemDailies> {
+    use crate::parser::protocol_cell::CellProtocolFacts;
+    use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
+    use crate::sync::CellSemanticTag;
+    use ckbadger_store::types::{
+        BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+    };
+
+    if protocol_outputs.len() != all_tx_data.len() {
+        bail!(
+            "the parser's protocol read covers {} transactions of a batch of {} (consumed dailies)",
+            protocol_outputs.len(),
+            all_tx_data.len()
+        );
+    }
+    // This batch's verdicts: an item's facts, or `None` for a cell its read
+    // could not read.
+    let mut created: HashMap<(Vec<u8>, i16), Option<&CellProtocolFacts>> = HashMap::new();
+    for (tx_data, outputs) in all_tx_data.iter().zip(protocol_outputs) {
+        for (index, item) in outputs.items.iter().enumerate() {
+            if let Some(item) = item {
+                created.insert(
+                    (
+                        tx_data.hash.to_vec(),
+                        checked_usize_to_i16(index, "consumed dailies output index")?,
+                    ),
+                    Some(item),
+                );
+            }
+        }
+        for index in &outputs.unindexed_output_indices {
+            created.insert((tx_data.hash.to_vec(), *index), None);
+        }
+    }
+
+    let mut dailies = ConsumedItemDailies {
+        spore: EntityDailyChanges::new(),
+        cluster: EntityDailyChanges::new(),
+        object: EntityDailyChanges::new(),
+    };
+    for tx_data in all_tx_data.iter().filter(|tx| !tx.is_cellbase) {
+        let block = tx_data.block_number;
+        for input in &tx_data.inputs {
+            let index = parsed_input_outpoint_index_i16(
+                input.previous_output_index,
+                "consumed dailies input index",
+            )?;
+            let key = (input.previous_tx_hash.to_vec(), index);
+            let info = input_cell_info
+                .get(&key)
+                .or_else(|| batch_cell_infos.get(&key))
+                .ok_or_else(|| {
+                    anyhow!(
+                        "consumed cell unresolved for the item dailies: block={block}, tx=0x{}, prev_outpoint=0x{}:{index}",
+                        hex::encode(tx_data.hash),
+                        hex::encode(&key.0)
+                    )
+                })?;
+            let tag = super::pipeline::classify_live_cell_semantic_tag(info);
+            let is_token = tag == CellSemanticTag::Mnft
+                && info
+                    .type_code_hash
+                    .as_ref()
+                    .zip(info.type_hash_type)
+                    .is_some_and(|(code_hash, hash_type)| {
+                        PROTOCOL_REGISTRY.protocol(code_hash.as_slice(), hash_type)
+                            == Some(ProtocolScript::MnftToken)
+                    });
+            let in_a_day = matches!(
+                tag,
+                CellSemanticTag::Spore
+                    | CellSemanticTag::Dotbit
+                    | CellSemanticTag::BitCell
+                    | CellSemanticTag::DidCkb
+                    | CellSemanticTag::DotCell
+            ) || is_token;
+            if !in_a_day {
+                continue;
+            }
+            let neither = |protocol: &str| {
+                anyhow!(
+                    "consumed {protocol} cell has neither its item row nor the unindexed-protocol marker: block={block}, tx=0x{}, prev_outpoint=0x{}:{index}; its creation wrote neither — fix the writer, then purge and re-sync from genesis",
+                    hex::encode(tx_data.hash),
+                    hex::encode(&key.0)
+                )
+            };
+            // (spore id, cluster) for a Spore, the collection for the rest.
+            let (spore, collection): (Option<Vec<u8>>, Vec<u8>) = match created.get(&key) {
+                Some(None) => continue,
+                Some(Some(CellProtocolFacts::Spore(spore))) => (
+                    Some(spore.spore_id.to_vec()),
+                    spore
+                        .cluster_id
+                        .map(|id| id.to_vec())
+                        .unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec()),
+                ),
+                Some(Some(item)) => {
+                    match super::bulk_build::owners::object::nft_collection_of_item(item) {
+                        Some(collection) => (None, collection),
+                        None => continue,
+                    }
+                }
+                None => {
+                    let recorded = match tag {
+                        CellSemanticTag::Spore => store.get_spore_id_by_outpoint(&key.0, index)?,
+                        CellSemanticTag::Mnft => {
+                            store.get_mnft_token_id_by_outpoint(&key.0, index)?
+                        }
+                        CellSemanticTag::Dotbit => {
+                            store.get_dotbit_account_id_by_outpoint(&key.0, index)?
+                        }
+                        _ => store.get_spore_id_by_outpoint(&key.0, index)?,
+                    };
+                    let protocol = match tag {
+                        CellSemanticTag::Spore => "Spore",
+                        CellSemanticTag::Mnft => "m-NFT token",
+                        CellSemanticTag::Dotbit => ".bit AccountCell",
+                        CellSemanticTag::BitCell => ".bit Cell",
+                        CellSemanticTag::DidCkb => "did:ckb",
+                        _ => ".cell name",
+                    };
+                    let Some(id) = recorded else {
+                        if store.is_unindexed_protocol_outpoint(&key.0, index)? {
+                            continue;
+                        }
+                        return Err(neither(protocol));
+                    };
+                    match tag {
+                        CellSemanticTag::Spore => {
+                            let row = store.get_spore(&id)?.ok_or_else(|| {
+                                anyhow!(
+                                    "consumed Spore cell's out-point row names 0x{} and spore_data holds no row of it: block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            let cluster = row.collection_id.ok_or_else(|| {
+                                anyhow!(
+                                    "Spore 0x{} has no collection (not even Sole Spores): block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            (Some(id), cluster)
+                        }
+                        CellSemanticTag::Mnft => {
+                            let row = store.get_mnft(&id)?.ok_or_else(|| {
+                                anyhow!(
+                                    "consumed m-NFT token cell's out-point row names 0x{} and mnft_data holds no row of it: block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            let class = row.collection_id.ok_or_else(|| {
+                                anyhow!(
+                                    "m-NFT token 0x{} has no class: block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            (None, class)
+                        }
+                        CellSemanticTag::Dotbit => (None, DOTBIT_SENTINEL_COLLECTION.to_vec()),
+                        CellSemanticTag::BitCell => (None, BIT_CELL_SENTINEL_COLLECTION.to_vec()),
+                        CellSemanticTag::DidCkb => (None, DID_CKB_SENTINEL_COLLECTION.to_vec()),
+                        _ => (None, DOTCELL_SENTINEL_COLLECTION.to_vec()),
+                    }
+                }
+            };
+            let capacity = -i128::from(info.capacity);
+            let occupied = -i128::from(info.occupied_capacity());
+            match spore {
+                Some(spore_id) => {
+                    dailies.spore.add(block, spore_id, capacity, occupied)?;
+                    dailies.cluster.add(block, collection, capacity, occupied)?;
+                }
+                None => dailies.object.add(block, collection, capacity, occupied)?,
+            }
+        }
+    }
+    Ok(dailies)
+}
+
 pub(super) fn collect_missing_input_outpoints<T>(
     all_input_outpoints: &[(Vec<u8>, i16)],
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
@@ -1498,31 +1717,6 @@ pub fn stage_entity_stats_undo_retention(
     Ok(pruned)
 }
 
-pub(super) fn load_optional_index_from_store<T, F>(
-    cache: &mut HashMap<Vec<u8>, Option<T>>,
-    type_script_hash: &[u8],
-    index_name: &str,
-    load: F,
-) -> Result<Option<T>>
-where
-    T: Clone,
-    F: FnOnce() -> Result<Option<T>>,
-{
-    if let Some(cached) = cache.get(type_script_hash) {
-        return Ok(cached.clone());
-    }
-
-    let loaded = load().with_context(|| {
-        format!(
-            "failed to load {} index: type_script_hash=0x{}",
-            index_name,
-            hex::encode(type_script_hash)
-        )
-    })?;
-    cache.insert(type_script_hash.to_vec(), loaded.clone());
-    Ok(loaded)
-}
-
 pub(super) fn load_latest_dao_daily_snapshot(
     store: &CkbadgerStore,
 ) -> Result<Option<DaoDailySnapshot>> {
@@ -2260,12 +2454,24 @@ impl Indexer {
         // records the writer persists.
         let mut token_daily_changes =
             token_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
-        let spore_daily_changes =
-            spore_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
-        let cluster_daily_changes =
-            cluster_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
-        let object_daily_changes =
-            object_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
+        // The consumed side of the item dailies is the writer's (re-sync
+        // round C, R2): the parser's precompute writes only the created side.
+        let consumed = consumed_item_dailies(
+            self.writer.store(),
+            &all_tx_data,
+            &protocol_outputs,
+            &input_cell_info,
+            &batch_cell_infos,
+        )?;
+        let spore_daily_changes = spore_daily_changes
+            .merged(consumed.spore)?
+            .remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
+        let cluster_daily_changes = cluster_daily_changes
+            .merged(consumed.cluster)?
+            .remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
+        let object_daily_changes = object_daily_changes
+            .merged(consumed.object)?
+            .remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
         entity_stats.with(|overlay| {
             self.writer
                 .update_script_daily_deltas_batch(&script_daily_changes, overlay)
@@ -6851,40 +7057,6 @@ mod tests {
     }
 
     #[test]
-    fn test_load_optional_index_from_store_propagates_error() {
-        let mut cache: HashMap<Vec<u8>, Option<i32>> = HashMap::new();
-        let err = load_optional_index_from_store(&mut cache, &[0xAA; 32], "test_index", || {
-            Err(anyhow!("synthetic index read failure"))
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("failed to load test_index index"));
-        assert!(err
-            .chain()
-            .any(|cause| cause.to_string().contains("synthetic index read failure")));
-    }
-
-    #[test]
-    fn test_load_optional_index_from_store_caches_loaded_value() {
-        let mut cache: HashMap<Vec<u8>, Option<i32>> = HashMap::new();
-        let mut load_calls = 0usize;
-
-        let first = load_optional_index_from_store(&mut cache, &[0xAB; 32], "test_index", || {
-            load_calls += 1;
-            Ok(Some(7))
-        })
-        .unwrap();
-        let second = load_optional_index_from_store(&mut cache, &[0xAB; 32], "test_index", || {
-            load_calls += 1;
-            Ok(Some(9))
-        })
-        .unwrap();
-
-        assert_eq!(first, Some(7));
-        assert_eq!(second, Some(7));
-        assert_eq!(load_calls, 1);
-    }
-
-    #[test]
     fn test_grouped_mnft_consume_skips_intermediate_transfer_but_keeps_final_burn() {
         // Same-tx or later-tx re-creations are already reflected by batched output inserts.
         assert!(!should_consume_grouped_mnft_token(Some(5), 4));
@@ -7559,87 +7731,47 @@ mod tests {
             Ok(changes)
         }
 
-        /// Mirror the parser's object collection membership for a fixture
-        /// that contains actual `.cell` outputs and spends.
+        /// Mirror the parser's created side of the object dailies for a
+        /// fixture that contains actual `.cell` outputs and spends: each
+        /// output its one read reads as an item of a collection (the consumed
+        /// side is the writer's, `consumed_item_dailies`).
         fn object_daily_from_cells(
             all_tx_data: &[TxData],
-            input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
-            batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+            protocol_outputs: &[LiveProtocolOutputs],
         ) -> Result<(
             crate::sync::types::BlockIndexChanges<MnftTypeIndex>,
             EntityDailyChanges<UndatedEntityKey>,
         )> {
             let mut indexes = crate::sync::types::BlockIndexChanges::new();
             let mut changes = EntityDailyChanges::new();
-            for tx in all_tx_data {
-                for cell in &tx.cells {
-                    if let (Some(type_hash), Some(code_hash), Some(args)) = (
-                        cell.type_script_hash.as_ref(),
-                        cell.type_code_hash.as_ref(),
-                        cell.type_args.as_ref(),
-                    ) {
-                        if let Some(collection_id) =
-                            crate::sync::dao_helpers::classify_object_collection_id(
-                                code_hash, 1, args,
-                            )
-                        {
-                            indexes.entry(tx.block_number).or_default().insert(
-                                type_hash.clone(),
-                                MnftTypeIndex {
-                                    collection_id: collection_id.clone(),
-                                },
-                            );
-                            let occupied = occupied_capacity_shannons_i64(
-                                cell.lock_args.len(),
-                                cell.type_args.as_ref().map(|args| args.len()),
-                                cell.data_size,
-                            );
-                            changes.add(
-                                tx.block_number,
-                                collection_id,
-                                i128::from(cell.capacity),
-                                i128::from(occupied),
-                            )?;
-                        }
-                    }
-                }
-                if tx.is_cellbase {
-                    continue;
-                }
-                for input in &tx.inputs {
-                    let key = (
-                        input.previous_tx_hash.to_vec(),
-                        parsed_input_outpoint_index_i16(
-                            input.previous_output_index,
-                            "fixture object daily",
-                        )?,
+            for (tx, outputs) in all_tx_data.iter().zip(protocol_outputs) {
+                for (cell, item) in tx.cells.iter().zip(&outputs.items) {
+                    let (Some(type_hash), Some(item)) = (cell.type_script_hash.as_ref(), item)
+                    else {
+                        continue;
+                    };
+                    let Some(collection_id) =
+                        crate::sync::bulk_build::owners::object::nft_collection_of_item(item)
+                    else {
+                        continue;
+                    };
+                    indexes.entry(tx.block_number).or_default().insert(
+                        type_hash.clone(),
+                        MnftTypeIndex {
+                            collection_id: collection_id.clone(),
+                        },
                     );
-                    let info = input_cell_info
-                        .get(&key)
-                        .or_else(|| batch_cell_infos.get(&key))
-                        .ok_or_else(|| {
-                            anyhow!(
-                                "fixture object input cell missing: outpoint=0x{}:{}",
-                                hex::encode(&key.0),
-                                key.1
-                            )
-                        })?;
-                    if let Some(code_hash) = info.type_code_hash.as_ref() {
-                        if let Some(collection_id) =
-                            crate::sync::dao_helpers::classify_object_collection_id(
-                                code_hash,
-                                1,
-                                info.type_args.as_deref().unwrap_or(&[]),
-                            )
-                        {
-                            changes.add(
-                                tx.block_number,
-                                collection_id,
-                                -i128::from(info.capacity),
-                                -i128::from(info.occupied_capacity()),
-                            )?;
-                        }
-                    }
+                    let occupied = occupied_capacity_shannons_i64(
+                        cell.lock_args.len(),
+                        cell.type_args.as_ref().map(|args| args.len()),
+                        cell.data_size,
+                    );
+                    changes.add(
+                        tx.block_number,
+                        collection_id,
+                        i128::from(cell.capacity),
+                        i128::from(occupied),
+                    )?;
                 }
             }
             Ok((indexes, changes))
@@ -7804,8 +7936,6 @@ mod tests {
                     &input_cell_info,
                     &batch_cell_infos,
                 )?;
-            let (object_type_index_changes, object_daily_changes) =
-                object_daily_from_cells(&all_tx_data, &input_cell_info, &batch_cell_infos)?;
 
             let chain_tip = u64::try_from(all_parsed_blocks.last().unwrap().number)?;
             // What the parser's pass 3 ships with a live batch.
@@ -7820,6 +7950,8 @@ mod tests {
                 .iter()
                 .map(|tx| live_protocol_outputs(tx, tx.block_number, indexer.config.is_mainnet()))
                 .collect::<Result<Vec<_>>>()?;
+            let (object_type_index_changes, object_daily_changes) =
+                object_daily_from_cells(&all_tx_data, &protocol_outputs)?;
             let metrics = indexer
                 .write_parsed_batch(
                     &blocks,

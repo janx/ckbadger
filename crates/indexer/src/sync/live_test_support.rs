@@ -154,6 +154,54 @@ pub async fn write_live_batch(
     indexer: &Indexer,
     blocks: Vec<BlockResponseWithCycles>,
 ) -> Result<()> {
+    let parsed = parse_live_batch(indexer, blocks, &DashMap::new())?;
+    write_parsed_live_batch(indexer, parsed).await
+}
+
+/// Write `batches` as the pipeline does when its parser runs ahead of its
+/// writer (re-sync round C, R2): EVERY batch is parsed (the parser's
+/// precompute) before ANY is written, an input created by an earlier batch
+/// resolving from the parser's cell cache as in production
+/// (`spawn_parser`), then the batches are written in order. Whatever the
+/// parser stage reads from the store sees none of the earlier batches'
+/// writes: a parse that depends on them shows here as a store that differs
+/// from the one [`write_live_batch`] writes batch by batch.
+pub async fn write_live_batches_parsed_ahead(
+    indexer: &Indexer,
+    batches: Vec<Vec<BlockResponseWithCycles>>,
+) -> Result<()> {
+    let cell_cache = DashMap::new();
+    let mut parsed = Vec::with_capacity(batches.len());
+    for blocks in batches {
+        parsed.push(parse_live_batch(indexer, blocks, &cell_cache)?);
+    }
+    for batch in parsed {
+        write_parsed_live_batch(indexer, batch).await?;
+    }
+    Ok(())
+}
+
+/// A live batch the parser stage has precomputed and the writer has not
+/// written.
+pub struct ParsedLiveBatch {
+    blocks: Vec<BlockResponseWithCycles>,
+    parsed_blocks: Vec<crate::parser::block::ParsedBlock>,
+    all_tx_data: Vec<super::types::TxData>,
+    input_cell_info: std::collections::HashMap<(Vec<u8>, i16), CachedCellInfo>,
+    precompute: LiveBatchPrecompute,
+    end_block: u64,
+}
+
+/// The parser stage of one live batch: `parse_blocks_parallel`, input
+/// resolution (this batch's outputs, then `cell_cache` — the outputs of the
+/// batches parsed before it, as the pipeline's parser cache holds them —
+/// then the store), and `precompute_live_batch`, which adds this batch's
+/// outputs to `cell_cache`.
+pub fn parse_live_batch(
+    indexer: &Indexer,
+    blocks: Vec<BlockResponseWithCycles>,
+    cell_cache: &DashMap<([u8; 32], i16), CachedCellInfo>,
+) -> Result<ParsedLiveBatch> {
     let (parsed_blocks, mut all_tx_data, all_input_outpoints) = parse_blocks_parallel(&blocks)?;
     let (Some(first), Some(last)) = (parsed_blocks.first(), parsed_blocks.last()) else {
         bail!("live test batch has no blocks");
@@ -170,18 +218,30 @@ pub async fn write_live_batch(
             ));
         }
     }
-    let from_store: Vec<(&[u8], i16)> = all_input_outpoints
+    let mut input_cell_info = std::collections::HashMap::new();
+    let mut from_store: Vec<(&[u8], i16)> = Vec::new();
+    for outpoint in all_input_outpoints
         .iter()
         .filter(|outpoint| !batch_outputs.contains(*outpoint))
-        .map(|(hash, index)| (hash.as_slice(), *index))
-        .collect();
-    let input_cell_info = indexer
+    {
+        let cached = <[u8; 32]>::try_from(outpoint.0.as_slice())
+            .ok()
+            .and_then(|hash| cell_cache.get(&(hash, outpoint.1)));
+        match cached {
+            Some(info) => {
+                input_cell_info.insert(outpoint.clone(), info.clone());
+            }
+            None => from_store.push((outpoint.0.as_slice(), outpoint.1)),
+        }
+    }
+    let stored = indexer
         .writer
         .get_full_cells_info_batch_chunk(&from_store)?;
     for (hash, index) in &from_store {
-        if !input_cell_info.contains_key(&(hash.to_vec(), *index)) {
+        if !stored.contains_key(&(hash.to_vec(), *index)) {
             bail!(
-                "live test batch {}-{}: input 0x{}:{} resolves neither in the batch nor in the store",
+                "live test batch {}-{}: input 0x{}:{} resolves neither in the batch, nor in an \
+                 earlier parsed batch, nor in the store",
                 start_block,
                 end_block,
                 hex::encode(hash),
@@ -189,7 +249,36 @@ pub async fn write_live_batch(
             );
         }
     }
+    input_cell_info.extend(stored);
 
+    let precompute = precompute_live_batch(
+        cell_cache,
+        &mut all_tx_data,
+        &input_cell_info,
+        start_block,
+        end_block,
+        indexer.config.is_mainnet(),
+    )?;
+    Ok(ParsedLiveBatch {
+        blocks,
+        parsed_blocks,
+        all_tx_data,
+        input_cell_info,
+        precompute,
+        end_block,
+    })
+}
+
+/// The writer stage of one parsed live batch: `Indexer::write_parsed_batch`.
+pub async fn write_parsed_live_batch(indexer: &Indexer, batch: ParsedLiveBatch) -> Result<()> {
+    let ParsedLiveBatch {
+        blocks,
+        parsed_blocks,
+        all_tx_data,
+        input_cell_info,
+        precompute,
+        end_block,
+    } = batch;
     let LiveBatchPrecompute {
         input_script_hashes,
         batch_cell_infos,
@@ -204,15 +293,7 @@ pub async fn write_live_batch(
         object_daily_changes,
         protocol_outputs,
         ..
-    } = precompute_live_batch(
-        indexer.writer.store(),
-        &DashMap::new(),
-        &mut all_tx_data,
-        &input_cell_info,
-        start_block,
-        end_block,
-        indexer.config.is_mainnet(),
-    )?;
+    } = precompute;
 
     indexer
         .write_parsed_batch(
