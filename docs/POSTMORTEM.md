@@ -3048,9 +3048,21 @@ the retry loop had no termination test. Regressions:
 error the classifier has not met yet becomes an infinite loop — one that also defeats the
 watchdog built to catch it.
 
-**Later (re-sync round C, store layout 13)**: no chain shape stops a sync. A `.cell` name the
-protocol's one read (`parser::protocol_cell`) cannot read is an ordinary cell on both sync paths,
-with the unindexed-protocol marker, not a pre-commit invariant; `live_dotcell_name_cells` is gone.
+**Later (re-sync round C, store layout 13)**: a `.cell` name the protocol's one read
+(`parser::protocol_cell`) cannot read is an ordinary cell on both sync paths, with the
+unindexed-protocol marker, not a pre-commit invariant; `live_dotcell_name_cells` is gone. The
+round removed the stops at every cell an item protocol's read cannot read (Spore, Cluster, m-NFT
+issuer / class / token, `.bit Cell`, `.bit` AccountCell, `.cell` name), at the second burn of an
+m-NFT class id two cells hold, and (its second round) at the second spend of an m-NFT token id
+two live cells hold ("m-NFT token already consumed" / "mnft token already consumed"). Shapes that
+still stop a sync, open for a later round: a `.bit Cell` under the did-cell-type binary's
+registered data-hash pairs, which no script checks by the saved source, so two with the same type
+args both spent stop both paths ("`.bit Cell` identity already consumed", "consume_spore:
+identity already consumed") and one whose type args are another identity standard's id stops them
+("collides with another identity standard"); the `.cell` name and the `.bit` AccountCell under
+their binaries' data-hash pairs, the same class, not established; a `.cell` name and a `.bit`
+account that share an id (both paths stop when the name comes second; the bulk sync when the
+account does, the live path at the name's next spend).
 The two `.cell` regressions above are re-pinned as
 `dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
 `a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its

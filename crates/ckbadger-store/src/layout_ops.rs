@@ -275,7 +275,23 @@ use rocksdb::DB;
 ///   - both paths took the first 20-byte args they saw under the Cells
 ///     Account type script for the `.cell` namespace and stopped at any
 ///     other; the namespace is now a fact of the network, and a cell under
-///     other args is an ordinary cell.
+///     other args is an ordinary cell;
+///   - (round 2) both paths stopped at the second spend of an m-NFT token id
+///     two live cells held (the token's `type` reference and its binary by a
+///     data hash type in one transaction, or two class cells of one id each
+///     issuing it, both of which the contracts admit); the id now keeps one
+///     row and a spend of a row already not live changes nothing;
+///   - (round 2) both paths read a Spore's cluster id as whatever lay at the
+///     cluster id field's offset up to the table's total size, so a Spore
+///     whose `SporeData` has a fourth field (which every Spore contract
+///     version reads with `from_compatible_slice` and ignores) was put in
+///     the cluster that field named; the read now takes the fields as the
+///     contracts do, and the cluster id is field 2 alone;
+///   - (round 2) its live path decided the consumed side of the item
+///     collections' days in the parser stage, ahead of the writer, from
+///     store rows a batch not yet committed writes (the marker, and the
+///     Spore type index row for a consumed Spore's cluster); the writer now
+///     decides it from the item's own row.
 ///
 ///   No row format and no column family changes: the marker's key and value
 ///   are the `.bit` one's, the rows differ in which cells have them.
@@ -306,7 +322,9 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      that its one read cannot read an ordinary cell with the unindexed-protocol marker on both \
      sync paths, a consumed Cluster, m-NFT issuer or m-NFT class not live on the live path as \
      on the bulk sync, the daily rows of an item's collection by the cell's own read on the \
-     live path as on the bulk sync, the .cell namespace a fact of the network";
+     live path as on the bulk sync, an m-NFT token id that two live cells hold one row on both \
+     sync paths, a Spore's cluster read from its data as the Spore contracts read it, the .cell \
+     namespace a fact of the network";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

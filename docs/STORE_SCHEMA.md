@@ -452,11 +452,17 @@ outpoint, type-index, daily or collection row, and one log line naming it (WARN;
 AccountCell, the protocol's own infrastructure, at DEBUG). Its creation writes an empty marker
 row instead (`object_outpoints`, kind `0x05` + outpoint, `UNINDEXED_PROTOCOL_OUTPUT`; the `.bit`
 AccountCell's alone until layout 13, and `stats_mnft` `0x25` before C-4b), so a consumed cell of
-an item protocol has exactly one of its item's outpoint row and the marker (the writers emit one
-or the other per output), written by live sync in its block's scope (journaled) and by bulk build
-from the cell's missing protocol facts. Consuming such a cell that has neither row is a lost index
-row and stops the live batch, naming the out point; consuming one with the marker moves no item on
-either sync path, exactly as its creation moved none. A did:ckb-typed cell whose type args are no
+an item protocol has either its item's row or the marker, never both and never neither (the
+writers emit one or the other per output), written by live sync in its block's scope (journaled)
+and by bulk build from the cell's missing protocol facts. A Spore, an m-NFT token, a `.bit Cell`,
+a `.bit` AccountCell and a `.cell` name find their item by their out-point row; a Cluster, an
+m-NFT issuer and an m-NFT class have no out-point row, and their spend reads the marker at the out
+point first, then the row of the id the cell's own script gives (a cluster's 32 bytes of type args,
+an issuer's first 20 bytes of its type script hash, a class's first 24 bytes of its type args).
+Consuming such a cell that has neither is a lost index row and stops the live batch, naming the
+out point; consuming one with the marker moves no item on either sync path, exactly as its
+creation moved none. A spend never removes a marker: it stays with the out point, as the cell's
+payload in `CF_CELLS` does, and only the rollback of the block that created the cell deletes it. A did:ckb-typed cell whose type args are no
 id takes no marker: its verdict is in the type script a spend sees (below). An account whose name
 the DAS witness does not carry is still an account (indexed under its id), because the activity
 builder counts identities from the data alone.
@@ -698,8 +704,14 @@ namespace includes:
   counted the DAS root AccountCell in the `.bit` collection's day and charged a consumed Spore
   cell to the cluster its transaction's new cell named (`stats_spore` `0x11`, below); its live
   path kept a burned Cluster, m-NFT issuer or class live with its owner; and both paths took the
-  first `.cell` namespace they saw for the network's and stopped at another. No row format and
-  no column family changes. A store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused.
+  first `.cell` namespace they saw for the network's and stopped at another. Its second round:
+  both paths stopped at the second spend of an m-NFT token id two live cells held (stated under
+  "Protocol history" above); both read a Spore's cluster id as whatever lay at that field's offset
+  up to the table's total size, so a Spore whose `SporeData` has a fourth field was put in the
+  cluster that field named (the read now takes the fields as the Spore contracts'
+  `from_compatible_slice` does); and the live path decided the consumed side of the item
+  collections' days in the parser stage from rows a batch not yet committed writes (now the
+  writer, from the item's row, `stats_spore` below). No row format and no column family changes. A store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
@@ -916,13 +928,18 @@ inline as Class C sealed aggregates:
   reverse), and a `transfer_tx_count` above `tx_count` or zero beside mint / burn records. A rollback restores the whole row from the block journal. The script,
   cluster, spore and object daily rows keep the 32-byte pair codec (`apply_daily_pair`); each codec
   rejects the other's width. A cluster's daily row (`stats_spore` `0x11`) takes a consumed Spore
-  cell from the cluster the consumed cell's own data names, on both sync paths: the bulk sync in
-  `record_spore_daily_delta`, the live path (`precompute_live_batch`) by reading a transaction's
-  consumed Spore cells before its outputs write the Spore type index (layout 12's live path read
-  the index after them, and so charged a Spore whose data changes inside one transaction to the
-  cluster of the cell the transaction creates again; the Spore contract's source refuses that
-  shape, which both paths must still write alike). A cell the Spore read cannot read is in no
-  daily row; the `.bit` collection's daily rows (`stats_mnft` `0x15`) count only AccountCells the
+  cell from its item's own row (the cluster its `spore_data` row names, which the Spore read wrote
+  from the cell's data at its creation), on both sync paths: the bulk sync in
+  `record_spore_daily_delta` from the facts of the cell's creation, the live path in its writer
+  (`batch::consumed_item_dailies`, which reads the row after the batch before it is committed; the
+  parser stage, which runs ahead of the writer, reads no store row for it). The consumed side of
+  the object collections' days (`stats_mnft` `0x15`) is decided there too: an m-NFT token's class
+  from its row, an identity's collection sentinel. Layout 12's live path read the Spore type index
+  row by type script hash in the parser stage, after the transaction's outputs wrote it, and so
+  charged a Spore whose data changes inside one transaction to the cluster of the cell the
+  transaction creates again (the Spore contract's source refuses that shape, which both paths must
+  still write alike) and did not charge a Spore created by a batch the writer had not committed.
+  A cell the Spore read cannot read is in no daily row; the `.bit` collection's daily rows (`stats_mnft` `0x15`) count only AccountCells the
   read reads as accounts (layout 12's live path counted the DAS root AccountCell by its pair).
 - `stats_spore` and `stats_mnft` hold the hourly transfer buckets of a Spore cluster (`0x0D`, by
   the cluster id or the sole-Spores sentinel) and of an m-NFT class or the `.bit` collection

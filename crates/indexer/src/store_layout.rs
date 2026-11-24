@@ -397,7 +397,10 @@ pub(crate) mod tests {
     /// `.bit` collection's day, charged a consumed Spore cell to the cluster
     /// its transaction's new cell named, kept a burned Cluster, m-NFT issuer
     /// or class live with its owner, and took the first `.cell` namespace it
-    /// saw for the network's; nothing in a row tells which build wrote it.
+    /// saw for the network's; it also stopped at the second spend of an m-NFT
+    /// token id two live cells held, and put a Spore whose `SporeData` has a
+    /// fourth field in the cluster that field named (re-sync round C, round
+    /// 2); nothing in a row tells which build wrote it.
     /// Refused before anything is written, both layouts named.
     #[test]
     fn a_store_stamped_before_the_unreadable_protocol_cell_rule_is_refused_before_anything_is_written(
@@ -425,6 +428,12 @@ pub(crate) mod tests {
                 && words.contains(
                     "the daily rows of an item's collection by the cell's own read on the live \
                      path as on the bulk sync"
+                )
+                && words.contains(
+                    "an m-NFT token id that two live cells hold one row on both sync paths"
+                )
+                && words.contains(
+                    "a Spore's cluster read from its data as the Spore contracts read it"
                 )
                 && words.contains("the .cell namespace a fact of the network")
                 && words.contains("delete RocksDB and re-sync from genesis"),

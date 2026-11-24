@@ -17,12 +17,19 @@
 //!
 //! A cell the read cannot read is an ORDINARY cell: indexed as any cell is
 //! (payload, live / consumed markers, its activity), with no item,
-//! collection, identity, daily or type-index row and nothing that claims it
-//! is an item. Each sync path names it once in its log
+//! collection, identity, daily or type-index row. What goes by the type
+//! script's pair alone still names its protocol: the transaction's semantic
+//! tags (`tx_index`) and the recognised type codes that ran
+//! (`recognized_type_codes` on the activity), which say that the
+//! transaction ran the protocol's script, not that the cell is an item. Each
+//! sync path names it once in its log
 //! ([`log_protocol_cell_read`], the same line from both) and records its out
 //! point with the unindexed-protocol marker
 //! (`keys::object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT`), so that a later
-//! spend can tell "never an item" from a row the index lost. It is never an
+//! spend can tell "never an item" from a row the index lost. A spend never
+//! removes the marker (it stays with the out point, as the cell's payload
+//! does); only the rollback of the block that created the cell deletes it.
+//! It is never an
 //! error: a type script validates its cells, but our parser accepting
 //! everything the script accepts is a claim, and whoever finds one cell the
 //! script admits and the read refuses could otherwise stop every instance.

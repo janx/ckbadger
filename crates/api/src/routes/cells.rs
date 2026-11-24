@@ -2039,7 +2039,8 @@ pub struct CellDetailResponse {
     /// `cellType` there is the burn marker served here as `cell_type`.
     /// Always present.
     pub type_cell_type: String,
-    /// The token / object / identity / file display of this cell, built by
+    /// The token / object / identity / collection / file display of this
+    /// cell, built by
     /// [`super::transaction_cells::from_parts`] as the transaction detail
     /// builds it for this cell; `null` when its type script has none.
     pub display: Option<super::transaction_cells::CellDisplay>,
