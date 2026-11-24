@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HeadId } from '@/components/ui/head-id';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import { LONG_ARGS_JOYID } from '@/__tests__/utils/ckb-address';
 import {
   boxPx,
   contentPx,
@@ -184,6 +185,22 @@ describe('HeadId, a full id in a page head', () => {
     render(<HeadId value={LONG_ADDRESS} kind="address" />);
     expect(texts().map((t) => t!.length)).toEqual([...Array(13).fill(45), 35]);
     expectDesigned(LONG_ADDRESS);
+  });
+
+  // Lane "address without a length limit": RFC 0021 sets no length limit, so a lock with 600 bytes
+  // of args has a 1,025-character address, and the address page's head sets it as it sets any
+  // other, in equal designed lines inside its line, never wider than the line (a guard: HeadId
+  // limits no length).
+  it('sets a 1,025-character address in equal lines inside its line (328 px beside its copy)', () => {
+    const { address } = LONG_ARGS_JOYID;
+    expect(address).toHaveLength(1025);
+    stubLine(328);
+    render(<HeadId value={address} kind="address" copy="copy address" />);
+    // 328 px less the copy's 0 px box and the row's 8 px gap: 320 px, 44 characters at 7.2 px; 24
+    // lines, 23 of 43 and the last 36
+    expect(texts().map((t) => t!.length)).toEqual([...Array(23).fill(43), 36]);
+    for (const line of texts()) expect(line!.length * 7.2).toBeLessThanOrEqual(320);
+    expectDesigned(address);
   });
 
   it('is one line until it is measured', () => {

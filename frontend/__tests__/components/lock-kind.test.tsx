@@ -9,11 +9,14 @@ import {
   lockWords,
   LockWordsView,
   namedLockWords,
+  partyLockFacts,
   rowLock,
+  rowLockFacts,
 } from '@/components/ui/lock-kind';
 import {
   lockCallFacts,
   lockPhrase,
+  namedPartyLockFacts,
   partyLockSentence,
   partyLockWordsText,
   withNameBy,
@@ -29,21 +32,31 @@ import { join } from 'node:path';
 const CODE = `0x${'9b'.repeat(32)}`;
 /** JoyID's lock, a real other lock (B4 fix round: fixtures say what they are). */
 const JOYID = JOYID_CODE_HASH;
+/**
+ * The address of a fixture row's lock: its code hash by `type` (the hash type every one of these
+ * rows' locks has: the API sends none, the address spells it), args 0x11 × 20, by the project's
+ * encoder (`ckbAddress`). Lane "address without a length limit", round 2, the lead's ruling: a row
+ * that names its lock sends its address, so a fixture that named a lock beside `address={null}`
+ * was a shape the API cannot send.
+ */
+const addressOf = (codeHash: string) => ckbAddress({ codeHash, args: `0x${'11'.repeat(20)}` });
 
 describe('LockKind (R-2)', () => {
   it('shows the registry name with the code hash in the title', () => {
-    render(<LockKind address={null} size="row" lockKind="JoyID" lockCodeHash={JOYID} />);
+    render(
+      <LockKind address={addressOf(JOYID)} size="row" lockKind="JoyID" lockCodeHash={JOYID} />
+    );
     expect(screen.getByText('JoyID')).toHaveAttribute('title', JOYID);
   });
 
   // U-09 (re-pinned): the code hash at the size the caller names, the one ellipsis
   it('shows the code hash when the registry names none', () => {
-    render(<LockKind address={null} size="row" lockKind={null} lockCodeHash={CODE} />);
+    render(<LockKind address={addressOf(CODE)} size="row" lockKind={null} lockCodeHash={CODE} />);
     expect(screen.getByText('0x9b9b9b9b…9b9b9b')).toBeInTheDocument();
   });
 
   it('shows the code hash at the tight size where the caller names it', () => {
-    render(<LockKind address={null} size="tight" lockKind={null} lockCodeHash={CODE} />);
+    render(<LockKind address={addressOf(CODE)} size="tight" lockKind={null} lockCodeHash={CODE} />);
     expect(screen.getByText('0x9b9b…9b9b')).toBeInTheDocument();
   });
 
@@ -52,16 +65,18 @@ describe('LockKind (R-2)', () => {
   // shortened, linking to the script page of that code hash; one unit that never breaks inside.
   it('names an unregistered lock "lock <code hash>", the hash a link to its script page', () => {
     const { container } = render(
-      <LockKind address={null} size="row" lockKind={null} lockCodeHash={CODE} />
+      <LockKind address={addressOf(CODE)} size="row" lockKind={null} lockCodeHash={CODE} />
     );
     const kind = container.querySelector('[data-lock-kind]') as HTMLElement;
     expect(kind).toHaveTextContent(/^lock 0x9b9b9b9b…9b9b9b$/);
     const link = screen.getByRole('link', { name: '0x9b9b9b9b…9b9b9b' });
-    // B4 second fix round (re-pinned on purpose): a lock's script page, as a lock; a bare code hash
-    // gives no hash type to carry
+    // B4 second fix round (re-pinned on purpose): a lock's script page, as a lock. RE-PINNED (lane
+    // "address without a length limit", round 2: it was "a bare code hash gives no hash type to
+    // carry", `?kind=lock`): a row that names its lock sends its address, which spells the hash type,
+    // so the link carries it
     expect(link).toHaveAttribute(
       'href',
-      expect.stringMatching(new RegExp(`/script/${CODE}\\?kind=lock$`))
+      expect.stringMatching(new RegExp(`/script/${CODE}\\?hashType=type&kind=lock$`))
     );
     expect(link).toHaveAttribute('title', CODE);
     expect(kind).toHaveClass('whitespace-nowrap');
@@ -73,7 +88,7 @@ describe('LockKind (R-2)', () => {
   it('holds an unregistered lock’s code-hash link at 13 px in the reading ink, whatever its caller passes', () => {
     render(
       <LockKind
-        address={null}
+        address={addressOf(CODE)}
         size="row"
         lockKind={null}
         lockCodeHash={CODE}
@@ -90,19 +105,24 @@ describe('LockKind (R-2)', () => {
   // id) is. A row chip is a box whose own class keeps its words on one line (rowTagClass).
   it('lets a registered name break between its words (A4 Chrome sweep)', () => {
     render(
-      <LockKind address={null} size="row" lockKind="Nervape Shadow Lock" lockCodeHash={JOYID} />
+      <LockKind
+        address={addressOf(JOYID)}
+        size="row"
+        lockKind="Nervape Shadow Lock"
+        lockCodeHash={JOYID}
+      />
     );
     expect(screen.getByText('Nervape Shadow Lock')).not.toHaveClass('whitespace-nowrap');
   });
 
   it('keeps its dim form by default and takes a row chip’s classes (table-rows L2-4)', () => {
     const { rerender } = render(
-      <LockKind address={null} size="row" lockKind="JoyID" lockCodeHash={JOYID} />
+      <LockKind address={addressOf(JOYID)} size="row" lockKind="JoyID" lockCodeHash={JOYID} />
     );
     expect(screen.getByText('JoyID')).toHaveClass('text-text-dim');
     rerender(
       <LockKind
-        address={null}
+        address={addressOf(JOYID)}
         size="row"
         lockKind="JoyID"
         lockCodeHash={JOYID}
@@ -147,15 +167,23 @@ describe('LockKind (R-2)', () => {
         size="row"
         lockKind="JoyID"
         lockCodeHash={JOYID}
-        address={null}
+        address={addressOf(JOYID)}
         className={tag}
         place="column"
       />
     );
     expect(screen.getByText('JoyID')).toHaveClass('border');
-    // the code hash alone (no address): it cannot be told from a lock on it by data, so it is named
-    rerender(<LockKind size="row" {...lock} address={null} className={tag} />);
-    expect(screen.getByText('Default Lock')).toHaveClass('border');
+    // RE-PINNED (lane "address without a length limit", round 2, the lead's ruling; it was "the code
+    // hash alone (no address): it cannot be told from a lock on it by data, so it is named", the
+    // default lock's code hash and name beside a null address drawn as a named lock): a row that
+    // names its lock sends its address, so that row is a shape the API cannot send, refused
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      rerender(<LockKind size="row" {...lock} address={null} className={tag} />)
+    ).toThrow(
+      `lock code ${DEFAULT_LOCK_CODE_HASH}: a null address beside its lock's lockCodeHash ${DEFAULT_LOCK_CODE_HASH}, lockKind Default Lock; a lock the API names has its address`
+    );
+    log.mockRestore();
   });
 
   it('refuses a row whose address spells another code hash than the row says', () => {
@@ -228,9 +256,8 @@ describe('cellLockFacts: an address that spells another lock is refused, clause 
 });
 
 // Lane B4 third round (review-rules-fixes2 NOTE 5, the coordinator's item 7): a row that sends its
-// lock's hash type (a DAO depositor's lockHashType) hands it to the decision. Where the row has no
-// address the decision reads the hash type the row sends; where it has one, the address and the
-// row must agree.
+// lock's hash type (a DAO depositor's lockHashType) hands it to the decision, and the address and
+// the row must agree. (A row with no address sends no hash type: see the refusal below.)
 describe('rowLock: a row’s own hash type', () => {
   // the row as a depositor sends it; typed here so the test stands before the decision takes it
   const decide = rowLock as unknown as (
@@ -244,12 +271,18 @@ describe('rowLock: a row’s own hash type', () => {
   ) => ReturnType<typeof rowLock>;
   const args = `0x${'ab'.repeat(20)}`;
 
-  it('reads the hash type the row sends where it has no address', () => {
-    expect(
+  // RE-PINNED (lane "address without a length limit", round 2, the lead's ruling; it was 'reads
+  // the hash type the row sends where it has no address', which decided a row by the hash type it
+  // sent beside a null address): every lock has an address, and no route sends a lock's hash type
+  // without it (the rows that send one, assets.rs `holder_row` / `owner_lock`, spore.rs cluster
+  // holders, tokens.rs issuer and holders, token_history.rs supply events, send it, with the code
+  // hash, only for a known lock, whose address they send; dao_evidence.rs and the gallery always
+  // send an address). Such a row is a shape the API cannot send: refused, the row and the fields
+  // named, never decided.
+  it('refuses a row that sends its lock’s hash type beside a null address', () => {
+    expect(() =>
       decide(
         {
-          // re-keyed (lane rd/api-lock-names, fix round ruling 2): the API names the code a pair
-          // runs, and the default lock's code hash by data runs none, so it sends no name
           lockKind: null,
           lockCodeHash: DEFAULT_LOCK_CODE_HASH,
           lockHashType: 'data',
@@ -257,13 +290,9 @@ describe('rowLock: a row’s own hash type', () => {
         },
         'column'
       )
-    ).toEqual({
-      form: 'lock',
-      name: null,
-      codeHash: DEFAULT_LOCK_CODE_HASH,
-      hashType: 'data',
-      byHashType: 'data',
-    });
+    ).toThrow(
+      `lock code ${DEFAULT_LOCK_CODE_HASH}: a null address beside its lock's lockCodeHash ${DEFAULT_LOCK_CODE_HASH}, lockHashType data; a lock the API names has its address`
+    );
   });
 
   it('refuses a row whose address spells another hash type than it sends', () => {
@@ -536,7 +565,12 @@ describe('a name by another reference carries its hash type wherever it is writt
         lockKind="Default Lock"
         lockKindBy="data1"
         lockCodeHash={`0x${'70'.repeat(32)}`}
-        address={null}
+        // the lock by data1, the hash type the name is by (the address spells it)
+        address={ckbAddress({
+          codeHash: `0x${'70'.repeat(32)}`,
+          hashType: 'data1',
+          args: `0x${'11'.repeat(20)}`,
+        })}
         size="row"
         place="column"
       />
@@ -598,10 +632,92 @@ describe('a name by another reference carries its hash type wherever it is writt
   it('refuses a hash type beside a name that the chain does not have', () => {
     expect(() =>
       partyLockWordsText(
-        { lockScriptName: 'JoyID', lockScriptNameBy: 'data3', address: null },
+        { lockScriptName: 'JoyID', lockScriptNameBy: 'data3', address: addressOf(JOYID) },
         'row'
       )
     ).toThrow(/not a CKB hash type/);
+  });
+});
+
+// Lane "address without a length limit", round 2 (the lead's ruling): every lock has an address
+// (RFC 0021 sets no length limit), so the API sends a null address only for a lock it does not know
+// (not indexed, a prefix that resolves to no lock, a lock known to neither the store nor the pool,
+// the cellbase's input), and then nothing else of that lock. A known lock (its code hash, hash type
+// or name) beside a null address is a shape the API cannot send: each of the three decisions
+// refuses it by the one rule, naming the row and the fields, and never draws it as a guess.
+describe('a known lock with a null address is refused, by one rule in the three decisions', () => {
+  const lockHash = `0x${'88'.repeat(32)}`;
+  const prefix = `0x${'88'.repeat(20)}`;
+
+  it('in an API row (a holder, an issuer, a supply event): its code hash, hash type or name', () => {
+    expect(() =>
+      rowLockFacts({
+        lockScriptHash: lockHash,
+        lockKind: 'JoyID',
+        lockCodeHash: JOYID,
+        lockHashType: 'type',
+        address: null,
+      })
+    ).toThrow(
+      `lock ${lockHash}: a null address beside its lock's lockCodeHash ${JOYID}, lockHashType type, lockKind JoyID; a lock the API names has its address`
+    );
+    expect(() =>
+      rowLockFacts({ lockHash, lockKind: null, lockCodeHash: JOYID, address: null })
+    ).toThrow(`lock ${lockHash}: a null address beside its lock's lockCodeHash ${JOYID};`);
+  });
+
+  it('beside a transaction party: its lock’s name', () => {
+    expect(() =>
+      partyLockFacts({
+        address: null,
+        lockHash,
+        lockHashPrefix: null,
+        lockKind: 'JoyID',
+        lockKindBy: null,
+        roles: [],
+        sent: true,
+      })
+    ).toThrow(
+      `party ${lockHash}: a null address beside its lock's lockKind JoyID; a lock the API names has its address`
+    );
+  });
+
+  it('beside a named party (a .cell owner, a sale’s seller): its lock’s name', () => {
+    expect(() =>
+      namedPartyLockFacts({
+        hashPrefix: prefix,
+        lockHash,
+        lockScriptName: 'JoyID',
+        lockScriptNameBy: null,
+        address: null,
+      })
+    ).toThrow(
+      `party ${lockHash}: a null address beside its lock's lockScriptName JoyID; a lock the API names has its address`
+    );
+  });
+
+  it('and a lock that is not known still stands for itself in each', () => {
+    // a holder whose lock is not indexed: nothing of its lock, "not indexed" in a column
+    expect(
+      rowLockFacts({ lockScriptHash: lockHash, lockKind: null, lockCodeHash: null, address: null })
+    ).toEqual({ name: null, codeHash: null, hashType: null, nameBy: null });
+    // a party a protocol named by a prefix that resolves to no lock, and one whose lock is not known
+    for (const party of [
+      { lockHash: null, lockHashPrefix: prefix },
+      { lockHash, lockHashPrefix: null },
+    ])
+      expect(
+        partyLockFacts({ ...party, address: null, lockKind: null, roles: [], sent: false })
+      ).toEqual({ name: null, codeHash: null, hashType: null, nameBy: null });
+    // a .cell party whose prefix resolves to no lock
+    expect(
+      namedPartyLockFacts({
+        hashPrefix: prefix,
+        lockHash: null,
+        lockScriptName: null,
+        address: null,
+      })
+    ).toEqual({ name: null, codeHash: null, hashType: null, nameBy: null });
   });
 });
 

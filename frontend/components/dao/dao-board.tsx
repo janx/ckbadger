@@ -990,8 +990,8 @@ function ownerLink(owner: Owner, size: ShortSize) {
 
 /**
  * A depositor's lock by the one decision (B4 second fix round), read off its address and the hash
- * type it sends (`lockHashType`, B4 third round: the decision's where it has no address, and the
- * address must spell it): in the Lock column every row is named (the default lock by its name, or
+ * type it sends (`lockHashType`, B4 third round: the address, which every depositor has, must
+ * spell it): in the Lock column every row is named (the default lock by its name, or
  * "lock 0x…" where the API names none); beside the party on a phone row the default lock is not,
  * and the part is left out. A lock the decision refuses fails its cell in place (D7), said with
  * the depositor.

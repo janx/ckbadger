@@ -1228,7 +1228,7 @@ mod tests {
             used_capacity: Some("74".into()),
             lock: Some(script.clone()),
             r#type: Some(script.clone()),
-            address: None,
+            address: Some(address_of(&script)),
             cell_type: Some("typed".into()),
         };
         let output = TransactionOutputResponse {
@@ -1238,8 +1238,8 @@ mod tests {
             virtual_used_capacity: None,
             cell_type: Some("typed".into()),
             lock: Some(script.clone()),
+            address: address_of(&script),
             r#type: Some(script),
-            address: None,
             status: None,
             consumed_by_tx: None,
             is_change: false,
@@ -1384,6 +1384,17 @@ mod tests {
         );
     }
 
+    /// The address of a fixture's lock, by the one encoder: every lock has
+    /// one, and a fixture cell carries it as the API's builders do.
+    fn address_of(lock: &ScriptResponse) -> String {
+        crate::utils::script_to_address(
+            &hex::decode(&lock.code_hash[2..]).unwrap(),
+            i16::from(ckbadger_common::hash_type_from_label(&lock.hash_type).unwrap()),
+            &hex::decode(&lock.args[2..]).unwrap(),
+            "mainnet",
+        )
+        .unwrap()
+    }
     fn script(code_hash: &str, hash_type: &str, args: &str) -> ScriptResponse {
         ScriptResponse {
             code_hash: code_hash.into(),
@@ -1402,7 +1413,7 @@ mod tests {
             used_capacity: Some("74".into()),
             lock: Some(lock.clone()),
             r#type: r#type.cloned(),
-            address: None,
+            address: Some(address_of(lock)),
             cell_type: None,
         }
     }
@@ -1415,7 +1426,7 @@ mod tests {
             cell_type: None,
             lock: Some(lock.clone()),
             r#type: r#type.cloned(),
-            address: None,
+            address: address_of(lock),
             status: None,
             consumed_by_tx: None,
             is_change: false,

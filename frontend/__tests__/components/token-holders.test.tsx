@@ -1,4 +1,4 @@
-import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
+import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
 import { TokenDistributionView, TokenHolders } from '@/components/asset/token-holders';
 import { api } from '@/lib/api';
@@ -746,23 +746,26 @@ describe('Token holders’ shares at the extremes', () => {
   });
 });
 
-// A4b review: a holder whose lock has no address form (args longer than an address can carry;
-// lock args are unbounded on chain) comes with a null address and its lock's code hash and kind.
-// The row names it by its lock hash, linked to the address page that takes a lock hash, and by its
-// lock kind — never "lock not indexed", which is said only when there is no code hash.
-describe('Token holders name a holder whose lock has no address form by its lock (A4b review)', () => {
+// RE-PINNED (lane "address without a length limit"; it was the A4b review's case of a lock with
+// "no address form", a null address beside a known lock, named by its lock hash; RFC 0021 sets no
+// length limit, 1,023 characters is the `bech32` crate's): a lock with 600 bytes of args comes with
+// its 1,025-character address, and the row names it by it at
+// the row size (the whole address in the link and the title) and by its lock kind — never "lock not
+// indexed", which is said only when there is no code hash.
+describe('Token holders name a holder whose lock has 600 bytes of args by its address', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-  const lockHash = `0x${'88'.repeat(32)}`;
+  const { address, lockHash } = LONG_ARGS_JOYID;
+  const short = `ckb1…${address.slice(-8)}`;
   const mount = () => {
     vi.spyOn(api, 'getTokenHolders').mockResolvedValue(
       pagedRead({
         data: [
           {
             lockScriptHash: lockHash,
-            address: null,
+            address,
             balance: '100',
             lockCodeHash: JOYID_CODE_HASH,
             lockKind: 'JoyID',
@@ -780,7 +783,7 @@ describe('Token holders name a holder whose lock has no address form by its lock
     vi.spyOn(api, 'getTokenDistribution').mockRejectedValue(new Error('not needed'));
     render(<TokenHolders typeHash="0xabc" symbol="T" decimals={0} />);
   };
-  const addressPage = expect.stringMatching(new RegExp(`/address/${lockHash}$`));
+  const addressPage = expect.stringMatching(new RegExp(`/address/${address}$`));
 
   it('in the table', async () => {
     atContainerWidth(1248);
@@ -788,8 +791,9 @@ describe('Token holders name a holder whose lock has no address form by its lock
     const table = await screen.findByRole('table', { name: 'Top 10 holders' });
     const [, row] = within(table).getAllByRole('row');
     expect(within(row).getAllByRole('link')[0]).toHaveAttribute('href', addressPage);
+    expect(within(row).getAllByRole('link')[0]).toHaveTextContent(new RegExp(`^${short}$`));
     expect(row.querySelector('[data-lock-kind]')).toHaveTextContent('JoyID');
-    expect(row).toHaveAttribute('title', expect.stringContaining(`${lockHash} · JoyID`));
+    expect(row).toHaveAttribute('title', expect.stringContaining(`${address} · JoyID`));
     expect(row.getAttribute('title')).not.toMatch(/not indexed/);
   });
 
@@ -798,6 +802,7 @@ describe('Token holders name a holder whose lock has no address form by its lock
     mount();
     const [row] = await screen.findAllByTestId('holder-row-mobile');
     expect(within(row).getAllByRole('link')[0]).toHaveAttribute('href', addressPage);
+    expect(row).toHaveTextContent(short);
     // re-pinned on purpose (lane D4, PB-09): the lock at the bar line's right edge (it was after
     // the holder on line 1)
     expect(phoneLines(row).at(-1)!.right).toBe('JoyID');
@@ -817,7 +822,9 @@ describe('Token holders where the table does not fit (L5)', () => {
         data: [
           {
             lockScriptHash: `0x${'11'.repeat(32)}`,
-            address: null,
+            // its lock's address (round 2 of lane "address without a length limit": a holder
+            // whose lock the API names comes with its address; it was null)
+            address: seededAddress('11', JOYID_CODE_HASH),
             balance: '100',
             lockCodeHash: JOYID_CODE_HASH,
             lockKind: 'JoyID',
@@ -843,8 +850,16 @@ describe('Token holders where the table does not fit (L5)', () => {
     // size, 10…6 for a lock hash (it was the tight 6…4)
     // Re-pinned on purpose (lane D4, PB-09): the lock at the bar line's right edge and the balance
     // named by its symbol (it was "… JoyID" on line 1 beside a bare "100")
+    // RE-PINNED (round 2 of lane "address without a length limit"; it was '10x11111111…111111', the
+    // holder of a known lock written by its lock hash beside a null address, a shape the API cannot
+    // send): the holder is its address at the row size, ckb1… and its last 8
     expect(phoneLines(row)).toEqual([
-      { key: 'holder', tone: 'head', left: '10x11111111…111111', right: '100 T' },
+      {
+        key: 'holder',
+        tone: 'head',
+        left: `1ckb1…${seededAddress('11', JOYID_CODE_HASH).slice(-8)}`,
+        right: '100 T',
+      },
       { key: 'axis', tone: 'quiet', left: '010%', right: null },
       { key: 'share', tone: 'quiet', left: '10.00%', right: 'JoyID' },
     ]);

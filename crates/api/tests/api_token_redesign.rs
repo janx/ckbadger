@@ -348,15 +348,19 @@ async fn by_pair_token_supply_events_name_each_party_lock_by_its_pair() {
     assert_eq!(mint["lockKindBy"], "data1", "{body}");
 }
 
-/// A4b review: a supply event's party whose lock has no address form (args
-/// longer than an RFC-0021 full address can carry; unbounded on chain) is
-/// named by its lock hash, code hash and kind, with a null address — not a
-/// 500 for the whole list.
+/// A supply event's party whose lock has 600 bytes of args (unbounded on
+/// chain; RFC 0021 removes the address's length limit) is named by its lock
+/// hash, code hash and kind and by its address — not a 500 for the whole list.
+///
+/// RE-PINNED (A1): this was "... whose lock has no address form ..." and
+/// expected a null address; 1,023 characters is the `bech32` crate's limit,
+/// not the RFC's.
 #[tokio::test]
-async fn token_supply_event_party_whose_lock_has_no_address_form_is_named_by_its_lock() {
+async fn token_supply_event_party_whose_lock_has_600_bytes_of_args_is_named_by_its_lock_and_address(
+) {
     let store = fixture();
     // The mint went to 0x32.
-    seed_unaddressable_lock(&store, &[0x32; 32]);
+    seed_long_args_lock(&store, &[0x32; 32]);
     let app = create_router(test_config(store)).await;
     let (status, body) = response_json(
         &app,
@@ -367,7 +371,7 @@ async fn token_supply_event_party_whose_lock_has_no_address_form_is_named_by_its
     let mint = &body["data"][1];
     assert_eq!(mint["kind"], "mint", "{body}");
     assert_eq!(mint["lockHash"], format!("0x{}", "32".repeat(32)));
-    assert!(mint["address"].is_null(), "{body}");
+    assert_eq!(mint["address"], LONG_ARGS_LOCK_ADDRESS, "{body}");
     assert_eq!(mint["lockCodeHash"], TEST_SECP_LOCK_CODE_HASH, "{body}");
     assert_eq!(mint["lockKind"], "SECP256K1/blake160", "{body}");
 }

@@ -37,8 +37,9 @@ use ckbadger_indexer::parser::registry::protocol_display_name;
 /// so far only as the output of another pending transaction; both scripts are
 /// on the mirror's record (its outputs and its spent inputs' locks) and are
 /// encoded from there — a store miss for a brand-new lock is not "unknown".
-/// Either way the address comes from `encode_lock_address`, the one encoder; a
-/// lock known to neither is unresolved (`None`), never a fabricated address.
+/// Either way the address comes from `encode_lock_address`, the one encoder,
+/// and every lock has one; a lock known to neither is unresolved (`None`),
+/// never a fabricated address.
 fn resolve_party_address(
     store: &CkbadgerStore,
     network: &str,
@@ -53,13 +54,13 @@ fn resolve_party_address(
             lock.hash_type,
             &lock.args,
             network,
-        );
+        )
+        .map(Some);
     }
     if let Some(cached) = cache.get(lock_hash.as_slice()) {
         return Ok(cached.clone());
     }
-    let address =
-        resolve_lock_address(store, lock_hash, network)?.and_then(|resolved| resolved.address);
+    let address = resolve_lock_address(store, lock_hash, network)?.map(|resolved| resolved.address);
     cache.insert(lock_hash.to_vec(), address.clone());
     Ok(address)
 }
@@ -73,6 +74,10 @@ fn resolve_party_address(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParticipantRef {
+    /// The party's address. `None` only when its lock script is known to
+    /// neither the chain view nor the pool record ([`resolve_party_address`]),
+    /// or the prefix it is named by resolves to no single known lock; every
+    /// known lock has an address.
     pub address: Option<String>,
     pub lock_hash: Option<String>,
     pub lock_hash_prefix: Option<String>,
@@ -142,13 +147,13 @@ fn participant_ref(
             Some((hash, entry)) => {
                 let lock_name = names.name_stored(&entry.code_hash, entry.hash_type)?;
                 Ok(ParticipantRef {
-                    address: encode_lock_address(
+                    address: Some(encode_lock_address(
                         &hash,
                         &entry.code_hash,
                         entry.hash_type,
                         &entry.args,
                         network,
-                    )?,
+                    )?),
                     lock_hash: Some(format!("0x{}", hex::encode(hash))),
                     lock_hash_prefix: Some(format!("0x{}", hex::encode(prefix))),
                     lock_kind_by: lock_name.as_ref().and_then(|name| name.by()),
@@ -496,6 +501,8 @@ pub struct GlobalActivityResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParticipantResponse {
+    /// [`ParticipantRef::address`]: `None` only for a party whose lock is not
+    /// known, never for a known lock.
     pub address: Option<String>,
     pub lock_hash: Option<String>,
     pub lock_hash_prefix: Option<String>,

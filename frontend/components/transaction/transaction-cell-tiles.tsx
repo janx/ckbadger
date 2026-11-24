@@ -104,10 +104,9 @@ export function cellTiles(
   // address and lock the API serves as null and which gets no tile), and its owner and its lock
   // are that one cell's (lane B4 second fix round). One path: the lock is the cell's script, and
   // its words are the one decision's (`lockWords`: the default lock is not named; the registry's
-  // name, else "lock <code hash>"); the address, where the lock has one, is that lock spelled, so
-  // a cell with no lock, or an address that spells another lock, is refused with the transaction
-  // and the cell named. A lock with no address form (args over 599 bytes: the API sends no
-  // address) is owned by its lock hash, as a row writes a party with no address.
+  // name, else "lock <code hash>"); the address is that lock spelled, and every lock has one (RFC
+  // 0021 sets no length limit), so a cell with no lock, a cell with no address, or an address that
+  // spells another lock, is refused with the transaction and the cell named.
   const ownerOf = (
     cell: {
       lock?: { codeHash: string; hashType: string; args: string } | null;
@@ -118,7 +117,7 @@ export function cellTiles(
   ) => {
     const context = `${side} ${i}`;
     const lock = required(cell.lock ?? undefined, tx.hash, `${context}.lock`);
-    const address = cell.address ?? null;
+    const address = required(cell.address ?? undefined, tx.hash, `${context}.address`);
     const words = lockWords(
       cellLockFacts(
         {
@@ -131,21 +130,14 @@ export function cellTiles(
       ),
       'inline'
     );
-    const lockHash =
-      address === null
-        ? required(scripts[side].get(i)?.lock, tx.hash, `${context}'s lock script group`)
-        : null;
     return {
       owner: (
         // the row size, as the summary, the balances and What moved write the same party (R9): a
         // tile's text column is 215 px at its narrowest (1024; 343 at 1280, 246 at 360), where
-        // the address, 13 characters at 12 px (93.6 px), stands whole, its lock wrapping under it
-        <Link look="inline" href={`/address/${address ?? lockHash}`} title={lockHash ?? undefined}>
-          {address !== null ? (
-            <ShortId value={address} kind="address" size="row" />
-          ) : (
-            <ShortId value={lockHash!} kind="hash" size="row" />
-          )}
+        // the address, 13 characters at 12 px (93.6 px), stands whole, its lock wrapping under it;
+        // an address of any length is these 13 characters, the whole address in the link
+        <Link look="inline" href={`/address/${address}`}>
+          <ShortId value={address} kind="address" size="row" />
         </Link>
       ),
       lockKind: words && lockWordsText(words, 'row'),

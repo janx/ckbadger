@@ -430,6 +430,8 @@ pub struct BitCellRef {
     pub id: String,
     pub name: Option<String>,
     pub owner_lock_hash: Option<String>,
+    /// The owner lock's address (every lock has one); `None` only when there
+    /// is no `owner_lock_hash` or the owner lock's script is not indexed.
     pub owner_address: Option<String>,
     pub expired_at: u64,
 }
@@ -865,6 +867,9 @@ async fn list_bit_cell_item_activities(
 pub struct PartyRef {
     pub hash_prefix: String,
     pub lock_hash: Option<String>,
+    /// The party lock's address (every lock has one); `None` only when the
+    /// prefix resolves to no known lock, or a full lock hash names a lock
+    /// whose script is not indexed.
     pub address: Option<String>,
     /// The name of the code the party's lock pair runs (`utils::ScriptNamer`,
     /// the one rule; lane rd/api-lock-names): `lockScriptName`, the one name
@@ -1106,7 +1111,7 @@ impl DotCellPartyResolver<'_> {
             PartyRef {
                 hash_prefix,
                 lock_hash: Some(format!("0x{}", hex::encode(lock_hash))),
-                address,
+                address: Some(address),
                 lock_script_name_by: lock_name.as_ref().and_then(|name| name.by()),
                 lock_script_name: lock_name.map(|name| name.name),
             },
@@ -1123,7 +1128,7 @@ impl DotCellPartyResolver<'_> {
             .map_err(|e| ApiError::internal(format!("{e:#}")))?;
         let (address, lock_name) = match resolved {
             Some(resolved) => (
-                resolved.address,
+                Some(resolved.address),
                 self.names
                     .borrow_mut()
                     .name_stored(&resolved.entry.code_hash, resolved.entry.hash_type)

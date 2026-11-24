@@ -14,6 +14,7 @@ import {
 } from '@/__tests__/msw/fixtures/item-producer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
+import { namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
 
 const obj = (n: number, delta: 1 | -1) => ({
   kind: 'object' as const,
@@ -25,7 +26,10 @@ const obj = (n: number, delta: 1 | -1) => ({
 });
 const party = (lock: string, kind: string, delta: string, items: ReturnType<typeof obj>[]) => ({
   lockHash: '0x' + lock.repeat(32),
-  address: null,
+  // its lock's address (round 2 of lane "address without a length limit": a party whose lock the
+  // API names comes with its address; it was null): the project's encoder over a lock of the
+  // kind's code hash (`namedLockCodeHash`)
+  address: seededAddress(lock, namedLockCodeHash(kind)),
   roles: [],
   lockHashPrefix: null,
   lockKind: kind,

@@ -2071,25 +2071,29 @@ async fn token_holders_carry_each_lock_code_hash() {
     assert!(not_indexed_row["address"].is_null(), "{json}");
 }
 
-// ── A4b review: a party whose lock has no address form ──────────────────────
+// ── A party whose lock has 600 bytes of args ────────────────────────────────
 //
-// Lock args are unbounded on chain; an RFC-0021 full address is not (bech32m
-// stops at 1023 characters, about 599 bytes of args). Such a lock is a valid
-// owner the API names by its lock hash, code hash and kind, with a null
-// address — never a 500 that leaves a token's holder list unreadable past it.
+// Lock args are unbounded on chain, and so is an RFC-0021 full address ("we
+// simply remove the length limit"). Such a lock is a valid owner the API names
+// by its lock hash, code hash and kind AND by its address, 1,025 characters —
+// never a 500 that leaves a token's holder list unreadable past it.
+//
+// RE-PINNED (A1): these three tests were "... whose lock has no address form"
+// and expected a null address, on the sentence "an address stops at bech32m's
+// 1023 characters". 1,023 is the `bech32` crate's limit, not the RFC's.
 
 #[tokio::test]
-async fn token_holders_page_through_a_holder_whose_lock_has_no_address_form() {
+async fn token_holders_page_through_a_holder_whose_lock_has_600_bytes_of_args() {
     let store = test_store();
     let type_hash = vec![0x7D; 32];
     put_token_as_indexed(&store, &type_hash, &placeholder_token_without_metadata()).unwrap();
     let named = [0x44u8; 32];
-    let unaddressable = [0x88u8; 32];
+    let long_args = [0x88u8; 32];
     let unnamed = [0x55u8; 32];
     seed_named_and_unnamed_locks(&store, &named, &unnamed);
-    seed_unaddressable_lock(&store, &unaddressable);
+    seed_long_args_lock(&store, &long_args);
     let mut batch = StoreBatch::new(&store);
-    for (lock_hash, balance) in [(named, 900u128), (unaddressable, 500), (unnamed, 100)] {
+    for (lock_hash, balance) in [(named, 900u128), (long_args, 500), (unnamed, 100)] {
         batch.put_token_holder(&type_hash, &lock_hash, balance);
         batch.put_token_holder_by_balance(&type_hash, &lock_hash, balance);
         batch.put_addr_token_by_balance(&lock_hash, &type_hash, balance);
@@ -2106,9 +2110,9 @@ async fn token_holders_page_through_a_holder_whose_lock_has_no_address_form() {
     let holder = &second["data"][0];
     assert_eq!(
         holder["lockScriptHash"],
-        format!("0x{}", hex::encode(unaddressable))
+        format!("0x{}", hex::encode(long_args))
     );
-    assert!(holder["address"].is_null(), "{second}");
+    assert_eq!(holder["address"], LONG_ARGS_LOCK_ADDRESS, "{second}");
     assert_eq!(holder["lockCodeHash"], TEST_SECP_LOCK_CODE_HASH, "{second}");
     assert_eq!(holder["lockKind"], "SECP256K1/blake160", "{second}");
     // The holder after it is reachable.
@@ -2122,10 +2126,10 @@ async fn token_holders_page_through_a_holder_whose_lock_has_no_address_form() {
 }
 
 #[tokio::test]
-async fn token_issuer_whose_lock_has_no_address_form_is_named_by_its_lock() {
+async fn token_issuer_whose_lock_has_600_bytes_of_args_is_named_by_its_lock_and_address() {
     let store = test_store();
     let owner = [0x88u8; 32];
-    seed_unaddressable_lock(&store, &owner);
+    seed_long_args_lock(&store, &owner);
     let mut token = placeholder_token_without_metadata();
     token.type_args = owner.to_vec();
     put_token_as_indexed(&store, &[0x89; 32], &token).unwrap();
@@ -2134,25 +2138,24 @@ async fn token_issuer_whose_lock_has_no_address_form_is_named_by_its_lock() {
     assert_eq!(status, StatusCode::OK, "{json}");
     let issuer = &json["issuer"];
     assert_eq!(issuer["lockHash"], format!("0x{}", hex::encode(owner)));
-    assert!(issuer["address"].is_null(), "{json}");
+    assert_eq!(issuer["address"], LONG_ARGS_LOCK_ADDRESS, "{json}");
     assert_eq!(issuer["lockCodeHash"], TEST_SECP_LOCK_CODE_HASH, "{json}");
     assert_eq!(issuer["lockKind"], "SECP256K1/blake160", "{json}");
 }
 
 /// The token transfers and activities resolve their parties through the same
-/// resolver: a lock with no address form is a null address (as before, when
-/// every encoder failure was dropped), and a stored script that is not a CKB
-/// script (hash_type 9) is no longer dropped as if it had no address — it is
-/// an error naming the lock.
+/// resolver: a lock with 600 bytes of args has its address like any other
+/// lock, and a stored script that is not a CKB script (hash_type 9) is not
+/// dropped as if it had no address — it is an error naming the lock.
 #[tokio::test]
-async fn token_transfers_tell_a_lock_with_no_address_form_from_a_corrupt_one() {
+async fn token_transfers_tell_a_lock_with_600_bytes_of_args_from_a_corrupt_one() {
     let transfer_from = |from: [u8; 32]| {
         let store = test_store();
         let type_hash = [0x7B; 32];
         let mut token = placeholder_token_without_metadata();
         token.transfers_count = 1;
         put_token_as_indexed(&store, &type_hash, &token).unwrap();
-        seed_unaddressable_lock(&store, &[0x88; 32]);
+        seed_long_args_lock(&store, &[0x88; 32]);
         let mut batch = StoreBatch::new(&store);
         batch.put_lock_script(
             &[0x99; 32],
@@ -2197,7 +2200,7 @@ async fn token_transfers_tell_a_lock_with_no_address_form_from_a_corrupt_one() {
             format!("0x{}", "88".repeat(32)),
             "{path}: {json}"
         );
-        assert!(row["fromAddress"].is_null(), "{path}: {json}");
+        assert_eq!(row["fromAddress"], LONG_ARGS_LOCK_ADDRESS, "{path}: {json}");
     }
 
     let (store, token) = transfer_from([0x99; 32]);

@@ -851,6 +851,8 @@ pub struct TransactionInputResponse {
     pub used_capacity: Option<String>,
     pub lock: Option<ScriptResponse>,
     pub r#type: Option<ScriptResponse>,
+    /// The spent cell's owner address (every lock has one); `null` only for
+    /// the cellbase's null input, which spends no cell.
     pub address: Option<String>,
     pub cell_type: Option<String>,
     pub display: Option<super::transaction_cells::CellDisplay>,
@@ -886,7 +888,8 @@ pub struct TransactionOutputResponse {
     pub cell_type: Option<String>,
     pub lock: Option<ScriptResponse>,
     pub r#type: Option<ScriptResponse>,
-    pub address: Option<String>,
+    /// The output's owner address: every lock has one.
+    pub address: String,
     pub status: Option<String>,
     pub consumed_by_tx: Option<String>,
     /// Change (TX-22): this output's lock is a lock of the transaction's own
@@ -1055,7 +1058,8 @@ pub struct TransactionDetailResponse {
 #[serde(rename_all = "camelCase")]
 pub struct FeePayerResponse {
     pub lock_hash: String,
-    pub address: Option<String>,
+    /// The paying lock's address: every lock has one.
+    pub address: String,
     /// Its inputs' capacity minus its outputs' capacity in this transaction,
     /// shannons (> 0).
     pub outflow: String,
@@ -1078,23 +1082,23 @@ fn settle_fee_payers_and_change(
             .map_err(|_| error(format!("{what} capacity {raw:?} is not a shannon amount")))
     };
     // lock hash -> (inputs, outputs, address)
-    let mut flows: std::collections::BTreeMap<String, (u128, u128, Option<String>)> =
+    let mut flows: std::collections::BTreeMap<String, (u128, u128, String)> =
         std::collections::BTreeMap::new();
     for (index, input) in inputs.iter().enumerate() {
-        match (&input.lock, &input.capacity) {
-            (Some(lock), Some(raw)) => {
+        match (&input.lock, &input.capacity, &input.address) {
+            (Some(lock), Some(raw), Some(address)) => {
                 let hash = super::transaction_structure::script_hash(lock)
                     .map_err(|e| error(format!("input {index} lock hash: {e}")))?;
-                let flow = flows.entry(hash).or_insert((0, 0, input.address.clone()));
+                let flow = flows.entry(hash).or_insert((0, 0, address.clone()));
                 flow.0 = flow
                     .0
                     .checked_add(capacity(raw, &format!("input {index}"))?)
                     .ok_or_else(|| error("input capacity overflow".into()))?;
             }
-            (None, None) => {}
+            (None, None, None) => {}
             _ => {
                 return Err(error(format!(
-                    "input {index} is resolved without both its lock and its capacity"
+                    "input {index} is resolved without all of its lock, capacity and address"
                 )))
             }
         }
@@ -1116,7 +1120,7 @@ fn settle_fee_payers_and_change(
             output.is_change = output.r#type.is_none();
         }
     }
-    let mut payers: Vec<(u128, String, Option<String>)> = flows
+    let mut payers: Vec<(u128, String, String)> = flows
         .into_iter()
         .filter(|(_, (spent, returned, _))| spent > returned)
         .map(|(hash, (spent, returned, address))| (spent - returned, hash, address))
@@ -1292,8 +1296,7 @@ fn hash_type_byte_to_i16(byte: u8) -> i16 {
 }
 
 /// The owner address of a cell a transaction shows, through the API's one
-/// lock -> address encoding, [`encode_lock_address`]: the address, or `None`
-/// for a lock that has no address form (that encoder's one `Ok(None)`). A
+/// lock -> address encoding, [`encode_lock_address`]: every lock has one. A
 /// lock that is no CKB script at all (a code hash that is not 32 bytes, an
 /// unknown hash type) is a broken state of the store or the pool mirror: an
 /// error naming the cell (`cell`) and its lock hash, never `address: null`.
@@ -1304,7 +1307,7 @@ fn cell_owner_address(
     hash_type: i16,
     args: &[u8],
     network: &str,
-) -> Result<Option<String>, ApiRouteError> {
+) -> Result<String, ApiRouteError> {
     encode_lock_address(lock_hash, code_hash, hash_type, args, network)
         .map_err(|e| ApiError::internal(format!("{cell}: {e:#}")))
 }
@@ -2105,7 +2108,7 @@ fn build_inputs_outputs_from_pool_tx(
                     type_script.as_ref(),
                 )?),
                 r#type: type_script,
-                address: cell_owner_address(
+                address: Some(cell_owner_address(
                     &format!(
                         "input 0x{}:{} of tx 0x{}",
                         hex::encode(input.previous_tx_hash),
@@ -2117,7 +2120,7 @@ fn build_inputs_outputs_from_pool_tx(
                     cell.lock_hash_type,
                     &cell.lock_args,
                     network,
-                )?,
+                )?),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -2428,7 +2431,7 @@ fn build_inputs_outputs_from_ckb(
                     Some(occ.to_string()),
                     Some(lock_resp),
                     type_resp,
-                    addr,
+                    Some(addr),
                 )
             };
 
@@ -3257,13 +3260,11 @@ mod tests {
 
     /// A2 (the 2026-11-12 review's finding 8, harvested): the transaction
     /// detail's cell builders turned EVERY failure to encode a cell's lock as
-    /// an address into `address: null` with `.ok()`. `null` is the answer for
-    /// one case only, a lock that has no address form (`encode_lock_address`:
-    /// the encoder's typed length error); a lock that is no CKB script at all
-    /// (here a mirrored pool cell whose lock code hash is 31 bytes) is a
-    /// broken state of the mirror or the store, and was served as a cell with
-    /// a lock and no address. It is an error naming the cell and its lock
-    /// hash.
+    /// an address into `address: null` with `.ok()`. A lock that is no CKB
+    /// script at all (here a mirrored pool cell whose lock code hash is 31
+    /// bytes) is a broken state of the mirror or the store, and was served as
+    /// a cell with a lock and no address. It is an error naming the cell and
+    /// its lock hash. (Every lock that IS a CKB script has an address.)
     #[test]
     fn a_tx_cell_whose_lock_is_no_ckb_script_is_an_error_naming_the_cell_not_a_null_address() {
         let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
@@ -3271,7 +3272,7 @@ mod tests {
         let ordinary = pool_io_of_one_output((secp.clone(), 1, vec![0x11; 20])).unwrap();
         assert_eq!(
             ordinary.outputs[0].address,
-            Some(crate::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap()),
+            crate::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap(),
         );
 
         let broken_lock = (vec![0x41; 31], 1, vec![0x11; 20]);
@@ -3331,23 +3332,80 @@ mod tests {
         }
     }
 
-    /// A2's one `null`, at both pool sites (round 3, item 5): a lock with no
-    /// address form (600 bytes of args, main's ruling of 71725c86) is served
-    /// with `address: null` as an input and as an output, beside the address
-    /// of an ordinary lock.
+    /// secp256k1-blake160, hash_type `type`, args 0x11 × 600, mainnet: 1,025
+    /// characters. From an independent BIP-350 encoder with no length cap
+    /// (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A), not
+    /// from the encoder under test.
+    const SECP_ARGS_600_OF_11_MAINNET: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg9zd4mt";
+
+    /// RE-PINNED (A1; it was
+    /// `a_pool_cell_whose_lock_has_no_address_form_is_served_with_a_null_address`,
+    /// which served a lock with 600 bytes of args as `address: null` on main's
+    /// ruling of 71725c86, "no address form"; RFC 0021 sets no length limit,
+    /// 1,023 characters is the `bech32` crate's): at both pool sites, input
+    /// and output, a lock with 600 bytes of args is served with its reference
+    /// address, beside the address of an ordinary lock.
     #[test]
-    fn a_pool_cell_whose_lock_has_no_address_form_is_served_with_a_null_address() {
+    fn a_pool_cell_whose_lock_has_600_bytes_of_args_is_served_with_its_address() {
         let secp = hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
             .unwrap();
         let long = (secp.clone(), 1, vec![0x11; 600]);
         let ordinary = (secp.clone(), 1, vec![0x11; 20]);
         let address = crate::utils::script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap();
         let io = pool_io(long.clone(), ordinary.clone()).unwrap();
-        assert_eq!(io.inputs[0].address, None);
-        assert_eq!(io.outputs[0].address, Some(address.clone()));
+        assert_eq!(
+            io.inputs[0].address.as_deref(),
+            Some(SECP_ARGS_600_OF_11_MAINNET)
+        );
+        assert_eq!(io.outputs[0].address, address);
         let io = pool_io(ordinary, long).unwrap();
         assert_eq!(io.inputs[0].address, Some(address));
-        assert_eq!(io.outputs[0].address, None);
+        assert_eq!(io.outputs[0].address, SECP_ARGS_600_OF_11_MAINNET);
+    }
+
+    /// Lane "address without a length limit": every lock has an address, so
+    /// a resolved input carries its address with its lock and its capacity,
+    /// and a fee payer always has one. An input sent with a lock and a
+    /// capacity and no address is a broken state of the builders: refused
+    /// naming the input, never a payer with a null address.
+    #[test]
+    fn a_resolved_input_without_its_address_is_refused_not_a_payer_without_one() {
+        let lock = ScriptResponse {
+            code_hash: format!("0x{}", "9b".repeat(32)),
+            hash_type: "type".into(),
+            args: format!("0x{}", "11".repeat(20)),
+        };
+        let input = |address: Option<String>| TransactionInputResponse {
+            lock_args_decoded: None,
+            lock_args_decode_error: None,
+            display: None,
+            previous_output: None,
+            since: "0x0".into(),
+            capacity: Some("100".into()),
+            used_capacity: Some("61".into()),
+            lock: Some(lock.clone()),
+            r#type: None,
+            address,
+            cell_type: Some("plain".into()),
+        };
+        let address =
+            crate::utils::script_to_address(&[0x9b; 32], 1, &[0x11; 20], "mainnet").unwrap();
+        let payers =
+            settle_fee_payers_and_change(&[input(Some(address.clone()))], &mut [], "0xab").unwrap();
+        assert_eq!(payers.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&payers[0]).unwrap()["address"],
+            address
+        );
+        let (_, body) = settle_fee_payers_and_change(&[input(None)], &mut [], "0xab")
+            .expect_err("an input with a lock and no address is refused");
+        assert!(
+            body.0.message.contains(
+                "transaction 0xab: input 0 is resolved without all of its lock, capacity and address"
+            ),
+            "{}",
+            body.0.message
+        );
     }
 
     /// Regression: the `txSize` a response serves and the `feeRate` it serves

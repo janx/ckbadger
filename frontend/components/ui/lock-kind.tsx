@@ -17,6 +17,7 @@ import {
   namedLockWords,
   namedPartyLockFacts,
   partyLockWordsText,
+  refuseKnownLockWithoutAddress,
   type LockFacts,
   type LockPlace,
   type LockWords,
@@ -45,8 +46,12 @@ const COLUMN_WORDS = cn(LOCK_WORDS, 'text-meta min-w-0 truncate leading-4');
  * The lock of an API row (a holder, an owner, a token's issuer, a supply event): the registry's name
  * and the lock's code hash as the API sends them (a name comes with its code hash, Round 3 R-2),
  * and where the row has an address, the lock read off it, which carries the hash type and decides.
- * A row that sends its lock's hash type (a DAO depositor's `lockHashType`; lane B4 third round) is
- * decided by it where it has no address; where it has one, the address must spell that hash type.
+ * A row that sends its lock's hash type (a DAO depositor's `lockHashType`; lane B4 third round):
+ * the address must spell that hash type. A row has no address only where its lock is not known (not
+ * indexed, a prefix resolved to no lock), and the API then sends no code hash, hash type or name
+ * either: every known lock has an address (RFC 0021 sets no length limit), so a row that sends any
+ * of its lock beside a null address is refused (`refuseKnownLockWithoutAddress`), the row named by
+ * its lock hash where it sends one.
  */
 export function rowLockFacts({
   lockKind,
@@ -54,6 +59,8 @@ export function rowLockFacts({
   lockCodeHash,
   lockHashType,
   address,
+  lockScriptHash,
+  lockHash,
 }: {
   lockKind: string | null;
   /** The hash type the API writes beside the name (`LockFacts.nameBy`), where the row sends it. */
@@ -62,6 +69,9 @@ export function rowLockFacts({
   /** The lock's hash type, where the row sends one. */
   lockHashType?: string | null;
   address: string | null;
+  /** The row's lock hash (a holder's `lockScriptHash`, an issuer's or a supply event's `lockHash`), where it sends one: only to name the row in a refusal. */
+  lockScriptHash?: string | null;
+  lockHash?: string | null;
 }): LockFacts {
   if (lockCodeHash === null && lockKind !== null)
     throw new Error(`lock kind ${lockKind} without its lock code hash`);
@@ -70,6 +80,12 @@ export function rowLockFacts({
       ? null
       : hashTypeOf(lockHashType, `lock ${lockCodeHash}`);
   const nameBy = nameByOf(lockKindBy, `lock ${lockCodeHash}`);
+  const row = lockScriptHash ?? lockHash;
+  refuseKnownLockWithoutAddress(
+    row !== undefined && row !== null ? `lock ${row}` : `lock code ${lockCodeHash}`,
+    address,
+    { lockCodeHash, lockHashType, lockKind, lockKindBy }
+  );
   if (address === null) return { name: lockKind, codeHash: lockCodeHash, hashType, nameBy };
   const script = addressScript(address);
   if (lockCodeHash !== null && lockCodeHash.toLowerCase() !== script.codeHash)
@@ -93,9 +109,10 @@ function hashTypeOf(value: string, where: string): ScriptRefHashType {
 
 /**
  * A cell's lock (a transaction's input or output, a version of an item's cell): its script and the
- * registry's name for its code hash. Its owner's address, where it has one, is that script spelled
- * (lane B4 second fix round): an address that spells another lock (code hash, hash type or args)
- * is refused with `where` named, as is a hash type the chain does not have.
+ * registry's name for its code hash. Its owner's address, where the caller passes one (a cell
+ * always has one; a lock group, which is no cell, passes none), is that script spelled (lane B4
+ * second fix round): an address that spells another lock (code hash, hash type or args) is refused
+ * with `where` named, as is a hash type the chain does not have.
  */
 export function cellLockFacts(
   cell: {
@@ -127,10 +144,16 @@ export function cellLockFacts(
 /**
  * A transaction party's lock: the registry's name the API sends and, where the party has an
  * address, the lock read off it (a feed's party carries no code hash). A party with no address (its
- * lock too long for one, or a protocol's prefix not resolved) is written by its lock hash and keeps
- * the name alone.
+ * lock not known, or a protocol's prefix not resolved) is written by its lock hash or its prefix and
+ * has no name: a name beside a null address is refused (`refuseKnownLockWithoutAddress`).
  */
 export function partyLockFacts(party: ParticipantRef): LockFacts {
+  // the one rule, by the party's own names on the wire (`lockKind`, `lockKindBy`)
+  refuseKnownLockWithoutAddress(
+    `party ${party.lockHash ?? party.lockHashPrefix ?? '(no lock hash or prefix)'}`,
+    party.address,
+    { lockKind: party.lockKind, lockKindBy: party.lockKindBy }
+  );
   return namedPartyLockFacts({
     lockScriptName: party.lockKind ?? null,
     lockScriptNameBy: party.lockKindBy,

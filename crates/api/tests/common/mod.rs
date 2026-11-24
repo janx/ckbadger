@@ -955,16 +955,37 @@ pub fn unregistered_lock_code_hash_hex() -> String {
     format!("0x{}", hex::encode(UNREGISTERED_LOCK_CODE_HASH))
 }
 
-/// Lock args one byte longer than an RFC-0021 full address can carry: bech32m
-/// caps a string at 1023 characters, which 599 bytes of args reach exactly
-/// (`ckb` + `1` + 1013 data characters + 6 checksum characters). Lock args are
-/// unbounded on chain, so such a lock is a valid owner with no address form.
-pub const UNADDRESSABLE_LOCK_ARGS_LEN: usize = 600;
+/// 600 bytes of lock args: one byte past what the `bech32` crate's
+/// 1,023-character code length lets a full address carry (599 bytes fill it
+/// exactly: `ckb` + `1` + 1013 data characters + 6 checksum characters). Lock
+/// args are unbounded on chain and RFC 0021 removes Bech32m's length limit, so
+/// such a lock has an address like any other: [`LONG_ARGS_LOCK_ADDRESS`].
+/// RE-PINNED (A1): this was `UNADDRESSABLE_LOCK_ARGS_LEN`, "a valid owner with
+/// no address form".
+pub const LONG_LOCK_ARGS_LEN: usize = 600;
+
+/// The mainnet address of the lock [`seed_long_args_lock`] seeds
+/// (secp256k1-blake160, `type`, args 0x77 × 600): 1,025 characters, from an
+/// independent BIP-350 encoder with no length cap
+/// (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A).
+pub const LONG_ARGS_LOCK_ADDRESS: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqthwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwacz8m2n7";
+
+/// The mainnet address of secp256k1-blake160, `type`, args 0x11 × 600: 1,025
+/// characters, from the same independent BIP-350 encoder with no length cap
+/// (`lane-A-bip350-reference.py`), not from the encoder under test.
+pub const SECP_ARGS_600_OF_11_ADDRESS: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg9zd4mt";
+
+/// A full address (format 0x00) of 1,025 characters under the LEGACY Bech32
+/// checksum (BIP-173), which RFC 0021 does not admit for the full format:
+/// secp256k1-blake160, `type`, args byte `i` = `(7 i + 3) mod 256` for 600
+/// bytes, from an independent encoder with no length cap
+/// (`lane-H-bech32-legacy-vector.py` of the 2026-11-12 review).
+pub const LONG_ARGS_LEGACY_BECH32: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgrpgg3s8ex956rksjf2pt4uetvwdagrzy0j6w6f2ajh8qv0nk4mn374u0clurq69qmyg5nqde7g4x9xknpdphhvlvy3wffng98466mes7268vdlehd7nasyzgszu0z2tpn8fq5sn6kt4jxkuneszrca9vu5w4trw9lcmxafklza8c00ls9psf35gfg9umr63zt2fvkqemww47g8z53nz06dtd5h0pvn5xhmmj7eul6qyyq79says4nyw2qga892hrrdfchslux3k2fhg4fkzmma3wv60dwr6807m7sgzcjryszwt3483p5552ctanx6arms2yep9u75kkt8wkper8adh0ya0e0jqq8pc23cge2xyur73jd23dky6tswalgtrynn2s63takhhzvh5keurn7aa0uqv9pzxqlyckngw6zf9g9whn9d3eh4qvg37tfmf9tk2uup37w6hww86h3lrlsvrg5rv3zjvph8ez5c566v95x7anasj9e9xdq57htt0xretga3hlxah60kqsfzqt3uffvxvayzjz02ewkg6mj0xqg0r54nj364vdchlrvm4xmut5lpal7q5xpxx3p9qhnv02yfdf9jcr8de6hequ2jxvflf4dkjau9jws6l0wtm8nlgqssrckr5jzkv3egpr5u42uvd48z7rls6xefxaz4xct00k9enfa4c0galm06pqtzgvjqfewx57yxjj3tp0kvmt50wpgnyyhn6j6eva6c8yvl4kaun4l97gqqu8p28pr9gcns06xf429kcnfwpmhapvvjwd2r290k67ufj7jm8sw0mh4lsps5ygcrunz6dpmgfy4q467v4k8x75p3z8ed8dy4wetnsx8em2aecl278u07psdzsdjy2fsxuly2nzntfsksmmk0kzghy5e5zn6adduc09drkxlumklf7czpygpw8399sen5s2gfat96eqa8gyfe";
 
 /// Seed `lock_hash` as a secp256k1-blake160 lock, which the scripts registry
-/// names "SECP256K1/blake160", whose args are [`UNADDRESSABLE_LOCK_ARGS_LEN`]
-/// bytes: a lock the chain accepts and no address can write.
-pub fn seed_unaddressable_lock(store: &CkbadgerStore, lock_hash: &[u8]) {
+/// names "SECP256K1/blake160", whose args are [`LONG_LOCK_ARGS_LEN`] bytes: a
+/// lock the chain accepts, whose address is [`LONG_ARGS_LOCK_ADDRESS`].
+pub fn seed_long_args_lock(store: &CkbadgerStore, lock_hash: &[u8]) {
     let secp = hex::decode(&TEST_SECP_LOCK_CODE_HASH[2..]).unwrap();
     seed_script_label(store, &secp, 1, "SECP256K1/blake160");
     let mut batch = StoreBatch::new(store);
@@ -973,7 +994,7 @@ pub fn seed_unaddressable_lock(store: &CkbadgerStore, lock_hash: &[u8]) {
         &ckbadger_store::types::LockScriptEntry {
             code_hash: secp,
             hash_type: 1,
-            args: vec![0x77; UNADDRESSABLE_LOCK_ARGS_LEN],
+            args: vec![0x77; LONG_LOCK_ARGS_LEN],
         },
     );
     batch.commit().unwrap();

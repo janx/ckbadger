@@ -2224,28 +2224,38 @@ async fn test_cell_missing_its_type_hash_type_is_never_stored() {
     assert!(batch.is_empty(), "nothing staged");
 }
 
+/// The [`test_get_cell_has_the_address_of_a_lock_past_the_bech32_code_length`]
+/// lock (`cell_with`'s code hash 0x22 * 32, `type`, args 0x33 * 700) on
+/// mainnet: 1,185 characters. From an independent BIP-350 encoder with no
+/// length cap (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A).
+const ARGS_700_ADDRESS: &str = "ckb1qq3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyqfnxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvcedn99f";
+
+/// RE-PINNED (A1): this was `test_get_cell_fails_fast_when_address_cannot_be_encoded`
+/// and expected 500 "lock script cannot be encoded as an address" for a lock
+/// its own comment called valid, because the encoder kept the `bech32` crate's
+/// 1,023-character code length, which caps a full address at 599 bytes of
+/// args. RFC 0021 on that limit: "Similar with BOLT, we simply remove the
+/// length limit." Lock args are unbounded on chain, so every lock has an
+/// address, however long: the cell page answers 200 with it. A lock that truly
+/// cannot be encoded (a hash_type no CKB script has) still fails fast:
+/// `test_get_cell_fails_fast_on_invalid_stored_lock_hash_type`.
 #[tokio::test]
-async fn test_get_cell_fails_fast_when_address_cannot_be_encoded() {
-    // `script_to_address(...).ok()` turned an unencodable lock into `address:
-    // null`, indistinguishable from a cell that legitimately has no address.
+async fn test_get_cell_has_the_address_of_a_lock_past_the_bech32_code_length() {
     let tx_hash = vec![0xc4; 32];
     let mut cell = cell_with(1, Some(1));
-    // A valid lock RFC-0021 cannot encode: bech32m's 1023-character code
-    // length caps a full address at about 600 bytes of args, and lock args
-    // are unbounded on chain. Capacity and occupied follow the longer args.
-    // `canonical_version_at` encodes the owner address once; `get_cell` shows
-    // that address, so its encoding failure is this one.
+    // Capacity and occupied follow the longer args.
     cell.lock_args = vec![0x33; 700];
     cell.capacity = 100_000_000_000;
 
     let (status, json) = get_cell_json(&tx_hash, cell).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "got {json}");
-    let message = json["message"].as_str().unwrap_or_default();
-    assert!(
-        message.contains(&hex::encode(&tx_hash))
-            && message.contains("lock script cannot be encoded as an address"),
-        "error must name the outpoint and the encoding failure, got {message}"
-    );
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert_eq!(json["address"], ARGS_700_ADDRESS);
+
+    // The API's own decoder takes the same address back to the same lock.
+    let decoded = ckbadger_api::utils::address::parse_address_to_script(ARGS_700_ADDRESS).unwrap();
+    assert_eq!(decoded.code_hash, vec![0x22; 32]);
+    assert_eq!(decoded.hash_type, 1);
+    assert_eq!(decoded.args, vec![0x33; 700]);
 }
 
 #[tokio::test]
@@ -2547,6 +2557,55 @@ async fn test_get_address_returns_canonical_network_encoding_not_input_echo() {
     assert_eq!(
         json["address"], BURN_BECH32M,
         "`address` is the canonical lock-script encoding on the serving network, not an input echo"
+    );
+}
+
+/// Lane "address without a length limit": RFC 0021 removes Bech32m's length
+/// limit, so the address routes take an address past the `bech32` crate's
+/// 1,023-character code length and answer with it, canonical (an uppercase
+/// input too), as they do a short one; a full address of that length under
+/// the legacy checksum is refused with the checksum named, as a short one is.
+#[tokio::test]
+async fn test_address_routes_take_an_address_past_the_bech32_code_length() {
+    let store = test_store();
+    let lock_hash = compute_script_hash(&default_lock_code_hash(), 1, &[0x77; LONG_LOCK_ARGS_LEN]);
+    seed_long_args_lock(&store, &lock_hash);
+    let app = create_router(test_config(store)).await;
+    assert_eq!(LONG_ARGS_LOCK_ADDRESS.len(), 1_025);
+
+    let (status, json) = get_json(&app, &format!("/addresses/{LONG_ARGS_LOCK_ADDRESS}")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["address"], LONG_ARGS_LOCK_ADDRESS, "{json}");
+    assert_eq!(
+        json["lockScriptHash"],
+        format!("0x{}", hex::encode(&lock_hash)),
+        "{json}"
+    );
+    assert_eq!(
+        json["lockScript"]["args"],
+        format!("0x{}", "77".repeat(LONG_LOCK_ARGS_LEN)),
+        "{json}"
+    );
+    let (status, upper) = get_json(
+        &app,
+        &format!("/addresses/{}", LONG_ARGS_LOCK_ADDRESS.to_uppercase()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{upper}");
+    assert_eq!(upper, json);
+
+    for list in ["transactions", "tokens", "activities"] {
+        let (status, body) =
+            get_json(&app, &format!("/addresses/{LONG_ARGS_LOCK_ADDRESS}/{list}")).await;
+        assert_eq!(status, StatusCode::OK, "{list}: {body}");
+    }
+
+    let (status, json) = get_json(&app, &format!("/addresses/{LONG_ARGS_LEGACY_BECH32}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("require the bech32m checksum, found legacy bech32"),
+        "got: {message}"
     );
 }
 

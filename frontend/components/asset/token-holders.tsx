@@ -396,8 +396,8 @@ export function TokenHolders({ typeHash, symbol, decimals }: TokenHoldersProps) 
       {
         key: 'address',
         label: 'Address',
-        // The key at 14 px: an address at the row size (13 characters) or a lock no address
-        // encodes by its hash at the row size (17, 142.8, the wider), and the gap. It was 170.
+        // The key at 14 px: an address at the row size (13 characters) or a lock not indexed by
+        // its hash at the row size (17, 142.8, the wider), and the gap. It was 170.
         minWidth: columnPx(
           textPx(
             Math.max(shortChars(SHORT_FORMS.row.address), shortChars(SHORT_FORMS.row.hash)),

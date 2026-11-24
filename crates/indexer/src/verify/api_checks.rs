@@ -5499,29 +5499,42 @@ fn compare_block_vs_rpc(
                 .and_then(|w| w.first())
                 .and_then(|w| w.as_str());
             if let Some(witness_hex) = rpc_witness {
-                if let Some(expected) = miner_address_from_witness(witness_hex, ctx.network) {
-                    if ours_miner != expected {
-                        details.push(format!(
-                            "miner_address: ours={}, rpc_witness={}",
-                            ours_miner, expected,
-                        ));
+                match miner_address_from_witness(witness_hex, ctx.network) {
+                    Ok(expected) => {
+                        if ours_miner != expected {
+                            details.push(format!(
+                                "miner_address: ours={}, rpc_witness={}",
+                                ours_miner, expected,
+                            ));
+                        }
                     }
+                    Err(error) => details.push(format!(
+                        "miner_address: rpc_witness cannot be rendered: {error} (ours={ours_miner})"
+                    )),
                 }
             }
         }
     }
 }
 
-/// Render the miner address from a cellbase first-witness hex string.
-fn miner_address_from_witness(witness_hex: &str, network: &str) -> Option<String> {
+/// Render the miner address from a cellbase first-witness hex string, by the
+/// one encoding (`ckbadger_common::script_to_address`; every lock has an
+/// address, RFC 0021 sets no length limit). Consensus admits a cellbase only
+/// with a `CellbaseWitness` whose lock hash type is a CKB one, so a witness
+/// that is not hex, not a `CellbaseWitness` or whose lock does not encode is
+/// an error naming why, never a skipped comparison.
+fn miner_address_from_witness(witness_hex: &str, network: &str) -> Result<String, String> {
     use ckb_types::prelude::*;
-    let bytes = hex::decode(witness_hex.trim_start_matches("0x")).ok()?;
-    let reader = ckb_types::packed::CellbaseWitnessReader::from_slice(&bytes).ok()?;
+    let bytes = hex::decode(witness_hex.trim_start_matches("0x"))
+        .map_err(|error| format!("not hex: {error}"))?;
+    let reader = ckb_types::packed::CellbaseWitnessReader::from_slice(&bytes)
+        .map_err(|error| format!("not a CellbaseWitness: {error}"))?;
     let lock = reader.to_entity().lock();
     let code_hash = lock.code_hash().raw_data().to_vec();
     let hash_type = i16::from(lock.hash_type().as_bytes()[0]);
     let args = lock.args().raw_data().to_vec();
-    ckbadger_common::script_to_address(&code_hash, hash_type, &args, network).ok()
+    ckbadger_common::script_to_address(&code_hash, hash_type, &args, network)
+        .map_err(|error| format!("lock: {error}"))
 }
 
 // ============================================
@@ -9797,6 +9810,95 @@ mod tests {
             addr,
             "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvzz8cmjw9pqlx48d3s9nr49fhu89jk8rgycece5"
         );
+    }
+
+    /// A cellbase witness (`CellbaseWitness`: lock, message) as the RPC writes
+    /// it, `0x`-hex, with the lock's hash type as a raw byte.
+    fn cellbase_witness_hex(code_hash: [u8; 32], hash_type: u8, args: &[u8]) -> String {
+        use ckb_types::{packed, prelude::*};
+        let lock = packed::Script::new_builder()
+            .code_hash(code_hash.pack())
+            .hash_type(packed::Byte::new(hash_type))
+            .args(ckb_types::bytes::Bytes::copy_from_slice(args).pack())
+            .build();
+        let witness = packed::CellbaseWitness::new_builder()
+            .lock(lock)
+            .message(ckb_types::bytes::Bytes::from_static(b"pool").pack())
+            .build();
+        format!("0x{}", hex::encode(witness.as_slice()))
+    }
+
+    const SECP_CODE_HASH: [u8; 32] = [
+        0x9b, 0xd7, 0xe0, 0x6f, 0x3e, 0xcf, 0x4b, 0xe0, 0xf2, 0xfc, 0xd2, 0x18, 0x8b, 0x23, 0xf1,
+        0xb9, 0xfc, 0xc8, 0x8e, 0x5d, 0x4b, 0x65, 0xa8, 0x63, 0x7b, 0x17, 0x72, 0x3b, 0xbd, 0xa3,
+        0xcc, 0xe8,
+    ];
+
+    /// secp256k1-blake160, hash_type `type`, args 0x11 × 600, mainnet: 1,025
+    /// characters. From an independent BIP-350 encoder with no length cap
+    /// (`lane-A-bip350-reference.py` of the 2026-11-12 review's lane A), not
+    /// from the encoder under test.
+    const SECP_ARGS_600_OF_11_MAINNET: &str = "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg9zd4mt";
+
+    /// A miner lock has an address however long its args (RFC 0021 sets no
+    /// length limit): the verify suite renders the witness's miner as the API
+    /// does, past the `bech32` crate's 1,023 characters too.
+    #[test]
+    fn test_miner_address_from_witness_with_600_bytes_of_args() {
+        let witness = cellbase_witness_hex(SECP_CODE_HASH, 1, &[0x11; 600]);
+        assert_eq!(
+            miner_address_from_witness(&witness, "mainnet").unwrap(),
+            SECP_ARGS_600_OF_11_MAINNET
+        );
+    }
+
+    /// A1 (lane "address without a length limit"): the miner check read the
+    /// RPC witness's address with `.ok()`, so a witness it could not render
+    /// skipped the comparison and the check passed. Consensus admits no such
+    /// witness (a cellbase's witness is a `CellbaseWitness` whose lock hash
+    /// type is a CKB one), so it is a finding naming why, never a skip.
+    #[test]
+    fn test_compare_block_vs_rpc_reports_a_miner_witness_it_cannot_render() {
+        let ctx = test_ctx();
+        let ours = BlockResponse {
+            number: 42,
+            hash: "0xaa".to_string(),
+            parent_hash: "0x".to_string(),
+            transactions_count: 1,
+            proposals_count: 0,
+            uncles_count: 0,
+            compact_target: "0x190df964".to_string(),
+            difficulty: "1320058941807520729".to_string(),
+            miner_address: Some(
+                "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvzz8cmjw9pqlx48d3s9nr49fhu89jk8rgycece5"
+                    .to_string(),
+            ),
+        };
+        let block = |witness: &str| {
+            serde_json::json!({
+                "header": {"hash": "0xaa", "compact_target": "0x190df964"},
+                "transactions": [{"witnesses": [witness]}],
+                "proposals": [],
+                "uncles": [],
+            })
+        };
+        for (witness, why) in [
+            (
+                cellbase_witness_hex(SECP_CODE_HASH, 3, &[0x11; 20]),
+                "Unknown hash_type: 3",
+            ),
+            ("0x0102".to_string(), "not a CellbaseWitness"),
+            ("0xzz".to_string(), "not hex"),
+        ] {
+            let mut details = vec![];
+            compare_block_vs_rpc(&ctx, &ours, &block(&witness), 42, &mut details);
+            assert!(
+                details.len() == 1
+                    && details[0].starts_with("miner_address: rpc_witness cannot be rendered")
+                    && details[0].contains(why),
+                "witness {witness}: {details:?}"
+            );
+        }
     }
 
     #[test]

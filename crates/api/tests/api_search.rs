@@ -604,6 +604,41 @@ async fn test_search_address_result_url_is_the_canonical_encoding() {
     );
 }
 
+/// Lane "address without a length limit": RFC 0021 removes Bech32m's length
+/// limit, so the search takes an address past the `bech32` crate's
+/// 1,023-character code length and finds its page, canonical; a full address
+/// of that length under the legacy checksum is refused with the checksum
+/// named, as a short one is.
+#[tokio::test]
+async fn test_search_takes_an_address_past_the_bech32_code_length() {
+    let store = test_store();
+    let app = create_router(test_config(store)).await;
+
+    for query in [
+        LONG_ARGS_LOCK_ADDRESS.to_string(),
+        LONG_ARGS_LOCK_ADDRESS.to_uppercase(),
+    ] {
+        let (status, json) = get_json(&app, &format!("/search?q={query}")).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        let results = json["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{json}");
+        assert_eq!(results[0]["resultType"], "address");
+        assert_eq!(results[0]["id"], LONG_ARGS_LOCK_ADDRESS);
+        assert_eq!(
+            results[0]["url"],
+            format!("/address/{LONG_ARGS_LOCK_ADDRESS}")
+        );
+    }
+
+    let (status, json) = get_json(&app, &format!("/search?q={LONG_ARGS_LEGACY_BECH32}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("require the bech32m checksum, found legacy bech32"),
+        "got: {message}"
+    );
+}
+
 /// A `.cell` name hashes straight to its id, so an existing name is an exact
 /// hit and a name that was never registered is simply not a result.
 #[tokio::test]

@@ -1,5 +1,5 @@
 import { lineRuns } from '@/__tests__/utils/line-runs';
-import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
+import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, fireEvent, within, cleanup } from '@/__tests__/utils/test-utils';
 import { AssetHistory } from '@/components/asset/asset-history';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
@@ -364,7 +364,10 @@ describe('Asset history', () => {
                 amount: '100000000',
                 supplyAfter: '1200000000',
                 lockHash: `0x${'bb'.repeat(32)}`,
-                address: null,
+                // its lock's address (round 2 of lane "address without a length limit": a party
+                // whose lock the API names comes with its address; it was null): the project's
+                // encoder
+                address: seededAddress('burner', JOYID_CODE_HASH),
                 lockCodeHash: JOYID_CODE_HASH,
                 lockKind: 'JoyID',
               },
@@ -380,8 +383,15 @@ describe('Asset history', () => {
         // decimals)
         ['change', 'Burn −1', '2024-01-02'],
         ['after', 'supply after 12', null],
-        // U-09 (re-pinned): the phone row's lock hash at the tight size
-        ['evidence', '#10 · tx 0 · sequence 2', 'from 0xbbbb…bbbb JoyID'],
+        // U-09 (re-pinned): the phone row's party at the tight size. RE-PINNED (round 2 of lane
+        // "address without a length limit"; it was 'from 0xbbbb…bbbb JoyID', the party of a known
+        // lock written by its lock hash beside a null address, a shape the API cannot send): its
+        // address, ckb1… and its last 6
+        [
+          'evidence',
+          '#10 · tx 0 · sequence 2',
+          `from ckb1…${seededAddress('burner', JOYID_CODE_HASH).slice(-6)} JoyID`,
+        ],
       ]);
     } finally {
       vi.restoreAllMocks();
@@ -607,12 +617,15 @@ describe('Asset history', () => {
       }
     });
   });
-  // A4b review: a party whose lock has no address form (args longer than an address can carry)
-  // comes with a null address and its lock's code hash and kind: it is named by its lock hash,
-  // linked to the address page that takes a lock hash, and by its lock kind.
-  it('names a supply-event party whose lock has no address form by its lock hash and kind (A4b review)', () => {
-    const lockHash = `0x${'88'.repeat(32)}`;
-    const addressPage = expect.stringMatching(new RegExp(`/address/${lockHash}$`));
+  // RE-PINNED (lane "address without a length limit"; it was the A4b review's case of a lock with
+  // "no address form", a null address beside a known lock, named by its lock hash; RFC 0021 sets no
+  // length limit, 1,023 characters is the `bech32` crate's): a lock with 600 bytes of args comes
+  // with its 1,025-character address, named by it (the whole address in the link)
+  // and by its lock kind.
+  it('names a supply-event party whose lock has 600 bytes of args by its address and kind', () => {
+    const { address, lockHash } = LONG_ARGS_JOYID;
+    const tail = address.slice(-8);
+    const addressPage = expect.stringMatching(new RegExp(`/address/${address}$`));
     const mount = () => {
       render(
         <AssetHistory
@@ -635,7 +648,7 @@ describe('Asset history', () => {
                 amount: '1',
                 supplyAfter: '13',
                 lockHash,
-                address: null,
+                address,
                 lockCodeHash: JOYID_CODE_HASH,
                 lockKind: 'JoyID',
               },
@@ -649,18 +662,21 @@ describe('Asset history', () => {
     const [, row] = within(screen.getByRole('table', { name: 'Mints and burns' })).getAllByRole(
       'row'
     );
-    expect(within(row).getByRole('link', { name: /^0x8888/ })).toHaveAttribute('href', addressPage);
+    expect(within(row).getByRole('link', { name: new RegExp(`^ckb1…${tail}$`) })).toHaveAttribute(
+      'href',
+      addressPage
+    );
     expect(row.querySelector('[data-lock-kind]')).toHaveTextContent('JoyID');
     cleanup();
     atContainerWidth(358);
     try {
       mount();
       const [phone] = screen.getAllByTestId('supply-event-row-mobile');
-      expect(within(phone).getByRole('link', { name: /^0x8888/ })).toHaveAttribute(
+      expect(within(phone).getByRole('link', { name: /^ckb1…/ })).toHaveAttribute(
         'href',
         addressPage
       );
-      expect(phoneLines(phone)[2].right).toMatch(/^to 0x8888.* JoyID$/);
+      expect(phoneLines(phone)[2].right).toMatch(/^to ckb1….* JoyID$/);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

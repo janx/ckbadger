@@ -133,21 +133,57 @@ export function lockCallFacts(call: {
 }
 
 /**
+ * The one rule of the three lock decisions (`rowLockFacts`, `partyLockFacts`,
+ * `namedPartyLockFacts`; lane "address without a length limit", round 2, the lead's ruling): every
+ * lock has an address (RFC 0021 sets no length limit), so the API sends a null address only for a
+ * lock it does not know (not indexed, a prefix that resolves to no lock, a lock known to neither
+ * the store nor the pool, the cellbase's input), and then it sends nothing else of that lock. A row
+ * that sends any of its lock (`sent`: the fields it sent, by their names on the wire) beside a null
+ * address is a shape the API cannot send: refused, the row (`where`) and the fields named, never
+ * drawn as a guess.
+ */
+export function refuseKnownLockWithoutAddress(
+  where: string,
+  address: string | null,
+  sent: Readonly<Record<string, string | null | undefined>>
+): void {
+  if (address !== null) return;
+  const known = Object.entries(sent).filter(([, value]) => value !== null && value !== undefined);
+  if (known.length > 0)
+    throw new Error(
+      `${where}: a null address beside its lock's ${known
+        .map(([field, value]) => `${field} ${value}`)
+        .join(', ')}; a lock the API names has its address`
+    );
+}
+
+/**
  * A named party's lock (a .cell name's owner, manager, a sale's seller; lane P2's third round,
  * item 12): the name the API sends for the code its lock's pair runs (`lockScriptName`), with the
  * hash type beside it (`lockScriptNameBy`), and, where the party has an address, the lock read off
- * it, which decides the default lock. A party with no address keeps the name alone. A party from an
- * API older than this page sends no `lockScriptName` (it sent `scriptName`) and is refused by name
- * (lane P2's fifth round, item 3: it read "an undefined lock").
+ * it, which decides the default lock. A party with no address is one whose lock is not known, and
+ * has no name either: a name beside a null address is refused (`refuseKnownLockWithoutAddress`),
+ * the party named by its lock hash or prefix where it sends one. A party from an API older than
+ * this page sends no `lockScriptName` (it sent `scriptName`) and is refused by name (lane P2's
+ * fifth round, item 3: it read "an undefined lock").
  */
 export function namedPartyLockFacts(party: {
   lockScriptName: string | null;
   /** The hash type the API writes beside the name (`LockFacts.nameBy`), where it sends one. */
   lockScriptNameBy?: string | null;
   address: string | null;
+  /** The party's lock hash or prefix, where it sends one: only to name it in a refusal. */
+  lockHash?: string | null;
+  lockScriptHash?: string | null;
+  hashPrefix?: string | null;
 }): LockFacts {
   const name = sentField(party.lockScriptName, 'a .cell party', 'lockScriptName');
   const nameBy = nameByOf(party.lockScriptNameBy, `party ${party.address ?? '(no address)'}`);
+  refuseKnownLockWithoutAddress(
+    `party ${party.lockHash ?? party.lockScriptHash ?? party.hashPrefix ?? '(no lock hash or prefix)'}`,
+    party.address,
+    { lockScriptName: name, lockScriptNameBy: party.lockScriptNameBy }
+  );
   if (party.address === null) return { name, codeHash: null, hashType: null, nameBy };
   const { codeHash, hashType } = addressScript(party.address);
   return { name, codeHash, hashType, nameBy };

@@ -1,4 +1,9 @@
-import { JOYID_CODE_HASH, namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
+import {
+  JOYID_CODE_HASH,
+  LONG_ARGS_JOYID,
+  namedLockCodeHash,
+  seededAddress,
+} from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
@@ -116,10 +121,18 @@ describe('Collection holders', () => {
     const load = vi.fn().mockResolvedValue(
       page(
         [
-          { ...resolved, lockCodeHash: JOYID_CODE_HASH, lockKind: 'JoyID' },
+          // each lock with its address (round 2 of lane "address without a length limit": a row
+          // that names its lock sends its address; `seededAddress`, the project's encoder)
+          {
+            ...resolved,
+            address: seededAddress('joyid', JOYID_CODE_HASH),
+            lockCodeHash: JOYID_CODE_HASH,
+            lockKind: 'JoyID',
+          },
           {
             ...resolved,
             lockScriptHash: `0x${'56'.repeat(32)}`,
+            address: seededAddress('lock43', `0x${'43'.repeat(32)}`),
             lockCodeHash: `0x${'43'.repeat(32)}`,
             lockKind: null,
           },
@@ -138,35 +151,40 @@ describe('Collection holders', () => {
     expect(rows[3]).not.toHaveTextContent(/JoyID|0x4343/);
   });
 
-  // A4b review: a holder whose lock has no address form (args longer than an address can carry)
-  // comes with a null address and its lock's code hash and kind: it is named by its lock hash,
-  // linked to the address page that takes a lock hash, and by its kind — never "lock not indexed".
-  it('names a holder whose lock has no address form by its lock hash and kind (A4b review)', async () => {
-    const unaddressable = {
-      lockScriptHash: `0x${'88'.repeat(32)}`,
-      address: null,
+  // RE-PINNED (lane "address without a length limit"; it was the A4b review's case of a lock with
+  // "no address form", a null address beside a known lock, named by its lock hash; RFC 0021 sets no
+  // length limit, 1,023 characters is the `bech32` crate's): a lock with 600 bytes of args comes
+  // with its 1,025-character address, named by it at the row size (the whole
+  // address in the link and the title) and by its kind — never "lock not indexed".
+  it('names a holder whose lock has 600 bytes of args by its address and kind', async () => {
+    const { address, lockHash } = LONG_ARGS_JOYID;
+    const longArgs = {
+      lockScriptHash: lockHash,
+      address,
       itemCount: 2,
-      // B4 fix round: a real other lock (the made-up 0x9b… is no SECP256K1/blake160)
       lockCodeHash: JOYID_CODE_HASH,
       lockKind: 'JoyID',
     };
-    const addressPage = `/mainnet/address/0x${'88'.repeat(32)}`;
-    const load = vi.fn().mockResolvedValue(page([unaddressable], { total: 1 }));
+    const addressPage = `/mainnet/address/${address}`;
+    const short = `ckb1…${address.slice(-8)}`;
+    const load = vi.fn().mockResolvedValue(page([longArgs], { total: 1 }));
     try {
       atContainerWidth(1248);
       const { unmount } = render(
-        <CollectionHolders assetClass="objects" load={load} queryKey="no-address" />
+        <CollectionHolders assetClass="objects" load={load} queryKey="long-args" />
       );
       const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
       const [, row] = within(table).getAllByRole('row');
       expect(within(row).getByRole('link')).toHaveAttribute('href', addressPage);
+      expect(within(row).getByRole('link')).toHaveTextContent(new RegExp(`^${short}$`));
       expect(row.querySelector('[data-lock-kind]')).toHaveTextContent('JoyID');
-      expect(row).toHaveAttribute('title', `#1 · 0x${'88'.repeat(32)} · JoyID · 2 items`);
+      expect(row).toHaveAttribute('title', `#1 · ${address} · JoyID · 2 items`);
       unmount();
       atContainerWidth(358);
-      render(<CollectionHolders assetClass="objects" load={load} queryKey="no-address-phone" />);
+      render(<CollectionHolders assetClass="objects" load={load} queryKey="long-args-phone" />);
       const [phone] = await screen.findAllByTestId('holder-row-mobile');
       expect(within(phone).getByRole('link')).toHaveAttribute('href', addressPage);
+      expect(phone).toHaveTextContent(short);
       expect(phone).toHaveTextContent('JoyID');
       expect(phone).not.toHaveTextContent(/not indexed/);
     } finally {
@@ -432,6 +450,9 @@ describe('Collection holders say a lock the same on every row once', () => {
 describe('Collection holders on the row rules (table-rows L2-4)', () => {
   const joyid = {
     ...resolved,
+    // the lock's address (round 2 of lane "address without a length limit": a row that names its
+    // lock sends its address; `seededAddress`, the project's encoder)
+    address: seededAddress('joyid', JOYID_CODE_HASH),
     itemCount: 6,
     lockKind: 'JoyID',
     lockCodeHash: JOYID_CODE_HASH,
@@ -475,7 +496,10 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
     expect(
       within(table).getByRole('columnheader', { name: 'Items' }).querySelector('[data-scale-ticks]')
     ).not.toBeNull();
-    expect(first).toHaveAttribute('title', `#1 · ${lock} · JoyID · 6 items`);
+    // RE-PINNED (round 2 of lane "address without a length limit"; it was `#1 · ${lock} · …`, the
+    // known lock's row titled by its lock hash beside a null address, a shape the API cannot send):
+    // the row is titled by its address, as every row whose lock is known
+    expect(first).toHaveAttribute('title', `#1 · ${joyid.address} · JoyID · 6 items`);
     // B4 second fix round (re-pinned on purpose): the row's title says what its Lock cell says, from the one decision: 'not indexed' (it was 'lock not indexed')
     expect(second).toHaveAttribute('title', `#2 · ${prefix} (unresolved) · not indexed · 6 items`);
     const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
@@ -647,11 +671,19 @@ describe('Collection holders phone rows (board L5)', () => {
 
   it('gives each holder two lines at 358 px: rank inline, holder, lock, count · the bar', async () => {
     atContainerWidth(358);
-    const load = vi
-      .fn()
-      .mockResolvedValue(
-        page([named, { ...resolved, lockKind: 'JoyID', lockCodeHash: JOYID_CODE_HASH }])
-      );
+    const load = vi.fn().mockResolvedValue(
+      page([
+        named,
+        // the lock's address (round 2 of lane "address without a length limit"; the project's
+        // encoder)
+        {
+          ...resolved,
+          address: seededAddress('joyid', JOYID_CODE_HASH),
+          lockKind: 'JoyID',
+          lockCodeHash: JOYID_CODE_HASH,
+        },
+      ])
+    );
     render(
       <CollectionHolders
         load={load}

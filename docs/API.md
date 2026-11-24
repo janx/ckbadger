@@ -251,7 +251,12 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 - `NftCollectionDetailResponse` — counts, composition, class/issuer summary
 - `CursorPaginatedResponse<CollectionItemResponse>` — items
 - `RankedPage<CollectionHolderResponse>` — holders with item counts, a cursor page with `firstRank`;
-  each holder with its lock's
+  each holder with its `address`, `null` only when the lock is not known (its script is not
+  indexed, or a `.cell` prefix resolves to no known lock): every known lock has an address,
+  whatever the length of its args (RFC 0021 sets no length limit). The same for token and cluster
+  holders, an item's owner, a token's supply events, issuer and transfers, DAO depositors, `.cell`
+  parties and activity participants (and `null` where the row names no lock: an item with no
+  owner lock hash, a transfer with no `fromLockHash`). Each holder with its lock's
   `lockKind`, `lockKindBy` and `lockHashType`: the lock is named by the code its pair (code hash,
   hash type) runs, never by its code hash alone (lane rd/api-lock-names; the same on identity,
   token and cluster holders, an item's owner lock, a token's supply events and issuer). The one
@@ -412,7 +417,13 @@ or not a `.cell` identity is a `500` naming the parent and the child.
 **Responses**
 
 - `CursorPaginatedResponse<TransactionResponse>` / `TransactionResponse` — hash, block_number, fee, cycles
-- `TransactionDetailResponse` — full detail with `inputs`, `outputs`, witnesses, fee rate, confirmations
+- `TransactionDetailResponse` — full detail with `inputs`, `outputs`, witnesses, fee rate, confirmations.
+  Every lock has an address: RFC 0021 sets no length limit, so a lock with any length of args
+  encodes (an address of 1,000 characters and more is an address like any other). `outputs[].address`
+  and `feePaidBy[].address` are always a string; `inputs[].address` is `null` only for the
+  cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
+  lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
+  naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
 - `Vec<CellDepResponse>` — out_point + dep_type. Fail-fast: `500` when the CKB RocksDB reader is
   unavailable (the endpoint's only data source), `400` for a pending/proposed mempool tx, `404`
   when the tx exists nowhere — never a silent `200 []` for those states
@@ -531,6 +542,8 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 
 - `CursorPaginatedResponse<CellResponse>` — cell summary
 - `CellDetailResponse` — full cell detail with `lock`/`type_script` (`ScriptResponse`), `data`, `data_analysis`, `dep_group_items`, `code_cell_of: Vec<CodeCellScript>`, `dao_info: Option<DaoInfo>`, `used_capacity_breakdown: OccupiedCapacityBreakdown`, and the cell's class as the transaction detail serves it:
+  - `address: string` — always the owner's address: every lock has one, whatever the length of
+    its args (RFC 0021 sets no length limit).
   - `typeCellType: string` — always present: the cell's class by its type script
     (`transaction_structure::cell_type`),
     `plain | sudt | xudt | xudt_compatible | <registry slug> | typed` — the
@@ -556,7 +569,10 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     `deploymentDataHash`.
 - `AddressResponse` — lock_script_hash, balance, used_capacity, lock_script (`ScriptResponse`) + `lock_script_info: LockScriptInfo`, the name of the code the lock's pair (code hash, hash type) runs, with its `nameBy`: a lock whose pair runs no code the registry names has none, whatever another hash type of its code hash is named (`deprecated` reflects the pair's label, e.g. an address on a superseded ACP deployment reports `true`).
   `address` is always the canonical lowercase RFC-0021 encoding of the lock script on the serving
-  network — never the raw input echoed back. `pendingSummary` is described below
+  network — never the raw input echoed back. Every address route and the search take an address
+  of any length (RFC 0021 sets no length limit; the checksum is BIP-350's without the `bech32`
+  crate's 1,023-character code length); a full address under the legacy Bech32 checksum is a `400`
+  naming the checksum, whatever its length. `pendingSummary` is described below
 - `CursorPaginatedResponse<PrefixTransactionResponse>` — `txHash`, `blockNumber`, `txIndex`,
   `capacityChange`, `txType` (`named`), `tags` (participant tag bitmask)
 

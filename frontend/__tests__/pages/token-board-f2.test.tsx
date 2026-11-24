@@ -2,7 +2,12 @@
 // rows with a lock-kind column and the token mark (IV-14), metadata provenance from the API (IV-26),
 // the paged supply events and history line (IV-27, IV-17), holders in the token colour (IV-18), the
 // rail with D8's "Not established" sentences (IV-19, D8), header (IV-16) and tier 2 (IV-20).
-import { ckbAddress, JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
+import {
+  ckbAddress,
+  JOYID_CODE_HASH,
+  namedLockCodeHash,
+  seededAddress,
+} from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { tokenProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -181,6 +186,10 @@ describe('Token board (F2 objects)', () => {
           participants: activity.participants.map((p) => ({
             ...p,
             lockKind: 'UTXOSwap Intent Lock',
+            // a party whose lock the API names comes with its address (round 2 of lane "address
+            // without a length limit"; it kept the base party's null): the project's encoder over a
+            // lock of that kind's code hash
+            address: seededAddress('utxoswap', namedLockCodeHash('UTXOSwap Intent Lock')),
           })),
         }),
       ],

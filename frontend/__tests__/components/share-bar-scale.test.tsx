@@ -7,6 +7,7 @@ import { CollectionHolders } from '@/components/asset/collection-holders';
 import DaoDepositorsPage from '@/app/dao/depositors/page';
 import { api, type CollectionHolder } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { seededAddress } from '@/__tests__/utils/ckb-address';
 
 vi.mock('@/components/layout/header', () => ({ Header: () => <div data-testid="header" /> }));
 
@@ -33,7 +34,9 @@ function phoneBars() {
 
 const holder = (n: number, balance: string) => ({
   lockScriptHash: `0x${String(n).repeat(64)}`,
-  address: null,
+  // its lock's address (round 2 of lane "address without a length limit": a holder whose lock the
+  // API names comes with its address; it was null): the project's encoder over its lock
+  address: seededAddress(String(n), `0x${'9b'.repeat(32)}`),
   balance,
   lockCodeHash: `0x${'9b'.repeat(32)}`,
   lockKind: 'Godwoken Custodian Lock',

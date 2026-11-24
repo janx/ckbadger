@@ -3,7 +3,7 @@
 // (OB-C6), a gel caption clipped at 16 lanes, tier-2 headings in tier-1 style, "bytes 32–32",
 // an m-NFT lock footnote saying "at minting", occupied changes wrapping in the lock-column grid,
 // and Newest rows five lines tall at 390.
-import { ckbAddress } from '@/__tests__/utils/ckb-address';
+import { ckbAddress, namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { AssetHistory } from '@/components/asset/asset-history';
 import { AlleleGel } from '@/components/ui/allele-gel';
@@ -119,7 +119,10 @@ it('keeps an occupied change on one line in the lock-column grid', () => {
           {
             lockHash: '0x' + '01'.repeat(32),
             lockHashPrefix: null,
-            address: null,
+            // its lock's address (round 2 of lane "address without a length limit": a party whose
+            // lock the API names comes with its address; it was null): the project's encoder over
+            // a lock of that kind's code hash
+            address: seededAddress('unipass', namedLockCodeHash('UniPass')),
             roles: [],
             tags: 0,
             lockKind: 'UniPass',

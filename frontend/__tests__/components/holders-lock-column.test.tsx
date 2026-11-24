@@ -103,7 +103,9 @@ describe('a "Lock" column never shows an empty cell (B4, the lead’s ruling)', 
     atContainerWidth(1248);
     const holder = (n: string, lockCodeHash: string, lockKind: string): CollectionHolder => ({
       lockScriptHash: `0x${n.repeat(32)}`,
-      address: null,
+      // its lock's address (round 2 of lane "address without a length limit": a holder whose lock
+      // the API names comes with its address; it was null): the project's encoder over its lock
+      address: seededAddress(n, lockCodeHash),
       itemCount: 2,
       lockCodeHash,
       lockKind,
