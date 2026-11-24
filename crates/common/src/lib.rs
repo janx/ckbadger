@@ -3,6 +3,7 @@ pub mod burn_policy;
 pub mod cycles;
 pub mod cycles_task;
 pub mod dao;
+pub mod epoch;
 pub mod error;
 pub mod hardfork;
 pub mod hash_type;

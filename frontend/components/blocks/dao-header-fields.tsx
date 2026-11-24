@@ -8,7 +8,18 @@ import { formatAccumulatedRate, type DaoHeader } from '@/lib/dao-header';
  * the reading ink at the body step (it was the quiet ink at the raw data's small step, 148
  * characters a line across the header's column).
  */
-export function DaoHeaderFields({ dao }: { dao: DaoHeader }) {
+export function DaoHeaderFields({
+  dao,
+  arIsRate = true,
+}: {
+  dao: DaoHeader;
+  /**
+   * Whether the AR word is an accumulated rate, as the API says of an uncle's header (consensus
+   * does not check an uncle's DAO field: an AR of 0 is held and is no rate). A canonical header's
+   * always is.
+   */
+  arIsRate?: boolean;
+}) {
   return (
     <div className="mt-2 space-y-2" aria-label="Decoded DAO header">
       <p className="max-w-measure">
@@ -16,8 +27,21 @@ export function DaoHeaderFields({ dao }: { dao: DaoHeader }) {
         <CkbAmount form="column" shannons={dao.C} signed={false} tone="plain" />
       </p>
       <p className="max-w-measure">
-        <span className="text-text-dim">AR · accumulated rate </span>
-        {formatAccumulatedRate(dao.AR)}
+        {arIsRate ? (
+          <>
+            <span className="text-text-dim">AR · accumulated rate </span>
+            {formatAccumulatedRate(dao.AR)}
+          </>
+        ) : (
+          <>
+            <span className="text-text-dim">AR · </span>
+            {dao.AR.toString()}
+            <span className="text-text-dim">
+              {' '}
+              · no accumulated rate: consensus does not check an uncle’s DAO field
+            </span>
+          </>
+        )}
       </p>
       <p className="max-w-measure">
         <span className="text-text-dim">S · compensation still owed + the burnt share </span>

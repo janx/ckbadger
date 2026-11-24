@@ -541,11 +541,20 @@ fn classify(
             | ProtocolScript::DotCellAccount),
         ) => {
             let id = if p == ProtocolScript::DotbitAccount {
-                store.get_dotbit_account_id_by_outpoint(hash, index)?
+                // The indexer's record of whether the AccountCell is an
+                // account (`transaction_cells::recorded_dotbit_account`, the
+                // one decision the cell's display reads too): one that names
+                // none (the DAS root AccountCell) is no item, a cell under a
+                // script like the `.cell` ring root below.
+                match transaction_cells::recorded_dotbit_account(store, hash, index)? {
+                    Some(id) => id,
+                    None => return Ok(result),
+                }
             } else {
-                store.get_spore_id_by_outpoint(hash, index)?
-            }
-            .context("missing indexed identity outpoint")?;
+                store
+                    .get_spore_id_by_outpoint(hash, index)?
+                    .context("missing indexed identity outpoint")?
+            };
             if p == ProtocolScript::DotCellAccount && id == derive_dotcell_id("") {
                 let ring = store
                     .get_dotcell_ring(args.try_into().context("invalid .cell namespace args")?)?
@@ -1164,6 +1173,20 @@ fn cell_response(
     } else {
         None
     };
+    // What the cell is, read twice on this row, is one decision: the index's
+    // record (`classify`) and the cell's data (the display) agree. A cell the
+    // index holds no item for (the DAS root AccountCell, the `.cell` ring
+    // root) is shown as no item.
+    if evidence.item.is_none() {
+        ensure!(
+            display
+                .as_ref()
+                .is_none_or(|d| d.kind != "identity" && d.kind != "object"),
+            "decoded display names {} {} that the index holds no item for",
+            display.as_ref().map_or("", |d| d.kind),
+            display.as_ref().map_or("", |d| d.id.as_str())
+        );
+    }
     let mut expires_at = None;
     let mut held_since_block = None;
     if let Some((id, item)) = &evidence.item {

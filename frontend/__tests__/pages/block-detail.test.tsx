@@ -452,6 +452,7 @@ describe('BlockDetailPage', () => {
     hash: `0x${'ee'.repeat(32)}`,
     parentHash: `0x${'dd'.repeat(32)}`,
     timestamp: '2026-02-21T23:59:40Z',
+    timestampMs: String(Date.parse('2026-02-21T23:59:40Z')),
     proposalIds: ['0xaabbccddeeff00112233'],
   };
 

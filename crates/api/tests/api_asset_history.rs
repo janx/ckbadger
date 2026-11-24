@@ -1,17 +1,5 @@
 use crate::common::*;
 
-fn capture_producer(name: &str, value: &serde_json::Value) {
-    if let Some(dir) = std::env::var_os("CKBADGER_D4_PRODUCER_DIR") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join(format!("{name}.json")),
-            serde_json::to_vec_pretty(value).unwrap(),
-        )
-        .unwrap();
-    }
-}
-
 fn seed_tx(batch: &mut StoreBatch<'_>, hash: &[u8], block: i64, index: i32) {
     seed_tx_at_time(batch, hash, block, index, 1_700_000_000_000 + block);
 }
@@ -386,6 +374,26 @@ async fn spore_genetics_fixture_seeded(
     extra_steps: bool,
     seed: impl FnOnce(&Arc<CkbadgerStore>),
 ) -> axum::Router {
+    spore_genetics_fixture_described(
+        serde_json::json!({"dob":{"ver":0,"decoder":{"type":"code_hash","hash":"13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c"},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]]}}),
+        pending,
+        ordinary_count,
+        duplicate_traits,
+        extra_steps,
+        seed,
+    )
+    .await
+}
+/// The genetics fixture with the cluster's description `description` (the
+/// cluster cell's data carries the same text).
+async fn spore_genetics_fixture_described(
+    description: serde_json::Value,
+    pending: bool,
+    ordinary_count: u8,
+    duplicate_traits: bool,
+    extra_steps: bool,
+    seed: impl FnOnce(&Arc<CkbadgerStore>),
+) -> axum::Router {
     use ckb_types::{
         bytes::Bytes,
         core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
@@ -398,7 +406,21 @@ async fn spore_genetics_fixture_seeded(
     let mut owned = 0i128;
     let mut occupied = 0i128;
     let mut batch = StoreBatch::new(&store);
-    batch.put_spore(&cluster,&ObjectEntry{standard:ObjectStandard::SporeCluster,collection_id:None,token_id:None,owner_lock_hash:None,name:Some("Genes".into()),description:Some(serde_json::json!({"dob":{"ver":0,"decoder":{"type":"code_hash","hash":"13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c"},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]]}}).to_string()),is_live:false,created_at_block:99,created_at_tx:vec![0x78;32],extra:ObjectExtra::SporeCluster});
+    batch.put_spore(
+        &cluster,
+        &ObjectEntry {
+            standard: ObjectStandard::SporeCluster,
+            collection_id: None,
+            token_id: None,
+            owner_lock_hash: None,
+            name: Some("Genes".into()),
+            description: Some(description.to_string()),
+            is_live: false,
+            created_at_block: 99,
+            created_at_tx: vec![0x78; 32],
+            extra: ObjectExtra::SporeCluster,
+        },
+    );
     for i in 0..8u8 {
         let ordinary = i < ordinary_count;
         let id = vec![i + 1; 32];
@@ -637,6 +659,153 @@ async fn spore_genetics_fixture_seeded(
         Some(chain.cleanup),
     ))
     .await
+}
+
+/// A legacy (molecule) DOB/0 pattern: one trait `name` whose one value is
+/// `width` raw bytes (`describe_molecule`'s layout).
+fn legacy_dob_pattern(name: &str, width: u8) -> String {
+    let mut name_bytes = (name.len() as u32).to_le_bytes().to_vec();
+    name_bytes.extend(name.as_bytes());
+    let schema = mol_table(&[vec![width], vec![]]);
+    let group = mol_table(&[name_bytes, mol_table(&[schema])]);
+    hex::encode(mol_table(&[group]))
+}
+
+const JSON_DOB0: &str = "0x13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c";
+const LEGACY_DOB0: &str = "0xb82abd59ade361a014f0abb692f71b0feb880693c3ccb95b9137b73551d872ce";
+
+/// The cluster's insights and its spore 0x01…'s genetics (one byte of DNA)
+/// with the cluster's description `description`: both must answer 200; their
+/// `currentPattern`s.
+async fn current_patterns(
+    description: serde_json::Value,
+) -> (serde_json::Value, serde_json::Value) {
+    let app = spore_genetics_fixture_described(description, false, 0, false, false, |_| {}).await;
+    let path = format!("/spore/clusters/0x{}/insights", hex::encode([0x77; 32]));
+    let (status, insights) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {insights}");
+    let path = format!("/spore/objects/0x{}/genetics", hex::encode([1; 32]));
+    let (status, genetics) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {genetics}");
+    (
+        insights["currentPattern"].clone(),
+        genetics["currentPattern"].clone(),
+    )
+}
+
+/// R4 (lane J, J3): a cluster's description is its creator's bytes. A `dob`
+/// the decoder's own parsers refuse — a version the protocol does not define
+/// (`parse_dob_version_from_cluster`), a decoder entry `parse_decoder_steps`
+/// refuses — made the cluster's insights and every one of its spores'
+/// genetics 500. It is now a status of its own beside `notDob` and `dob`,
+/// with the parsers' reason and no steps.
+#[tokio::test]
+async fn a_dob_description_the_decoder_refuses_is_its_own_status() {
+    for (description, needle) in [
+        (
+            serde_json::json!({"dob":{"ver":9,"decoder":{"type":"code_hash","hash":JSON_DOB0},"pattern":[]}}),
+            "dob.ver=9",
+        ),
+        (
+            serde_json::json!({"dob":{"ver":1,"decoders":[{"decoder":{"type":"spell","hash":JSON_DOB0},"pattern":[]}]}}),
+            "unknown decoder type: spell",
+        ),
+    ] {
+        let (insights, genetics) = current_patterns(description).await;
+        for pattern in [&insights, &genetics] {
+            assert_eq!(pattern["status"], "dobUnreadable", "{pattern}");
+            assert!(
+                pattern["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains(needle)),
+                "{needle}: {pattern}"
+            );
+            assert_eq!(pattern["steps"], serde_json::json!([]), "{pattern}");
+        }
+    }
+}
+
+/// R4 (lane J, J3): a step whose pattern does not parse in its decoder's
+/// dialect, or whose decoder hash is not 32 bytes, says so on that step; the
+/// other steps stand. Both were a 500 for the cluster's insights and its
+/// spores' genetics. J6: such a step's description is `unreadable` with the
+/// reason — a status of its own, kept apart from `unsupported`, which still
+/// means only that the explorer describes no byte mapping for that decoder
+/// binary (the fourth step here).
+#[tokio::test]
+async fn a_dob_step_the_decoder_cannot_describe_says_so_on_that_step() {
+    let unreviewed = format!("0x{}", "11".repeat(32));
+    let (insights, genetics) = current_patterns(serde_json::json!({"dob":{"ver":1,"decoders":[
+        {"decoder":{"type":"code_hash","hash":JSON_DOB0},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]]},
+        {"decoder":{"type":"code_hash","hash":JSON_DOB0},"pattern":[["Face","String",0,1,"spell"]]},
+        {"decoder":{"type":"code_hash","hash":"0x00"},"pattern":[]},
+        {"decoder":{"type":"code_hash","hash":unreviewed},"pattern":[["Face","String",0,1,"options",["Red"]]]}
+    ]}}))
+    .await;
+    for pattern in [&insights, &genetics] {
+        assert_eq!(pattern["status"], "dob", "{pattern}");
+        let steps = pattern["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 4, "{pattern}");
+        assert_eq!(steps[0]["description"]["status"], "supported", "{pattern}");
+        assert_eq!(steps[1]["description"]["status"], "unreadable", "{pattern}");
+        assert!(
+            steps[1]["description"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("unknown decoder rule spell")),
+            "{pattern}"
+        );
+        assert_eq!(steps[1]["bytes"], serde_json::json!([]), "{pattern}");
+        assert_eq!(steps[2]["decoderReference"]["hash"], "0x00", "{pattern}");
+        assert!(steps[2]["decoderBinaryHash"].is_null(), "{pattern}");
+        assert_eq!(steps[2]["description"]["status"], "unreadable", "{pattern}");
+        assert!(
+            steps[2]["description"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("1 bytes")),
+            "{pattern}"
+        );
+        assert_eq!(steps[2]["bytes"], serde_json::json!([]), "{pattern}");
+        assert_eq!(
+            steps[3]["description"]["status"], "unsupported",
+            "{pattern}"
+        );
+        assert!(
+            steps[3]["description"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("byte mapping is not defined")),
+            "{pattern}"
+        );
+    }
+    assert_eq!(
+        genetics["steps"][0]["bytes"][0]["rawHex"], "00",
+        "the readable step maps this DNA: {genetics}"
+    );
+}
+
+/// R4 (lane J, J3): a minter writes DNA of any length. A spore whose one byte
+/// of DNA is shorter than its cluster's legacy (exact-range) pattern needs
+/// made its genetics 500; the step now says why it maps no byte
+/// (`dnaUnmapped`), its pattern description stands.
+#[tokio::test]
+async fn dna_shorter_than_an_exact_pattern_needs_says_so_on_the_step() {
+    let (insights, genetics) = current_patterns(serde_json::json!({"dob":{"ver":0,
+        "decoder":{"type":"code_hash","hash":LEGACY_DOB0},
+        "pattern":legacy_dob_pattern("Size", 2)}}))
+    .await;
+    assert_eq!(
+        insights["steps"][0]["description"]["status"], "supported",
+        "{insights}"
+    );
+    assert!(insights["steps"][0]["dnaUnmapped"].is_null(), "{insights}");
+    let step = &genetics["steps"][0];
+    assert_eq!(step["description"]["status"], "supported", "{genetics}");
+    assert_eq!(step["bytes"], serde_json::json!([]), "{genetics}");
+    assert!(
+        step["dnaUnmapped"]
+            .as_str()
+            .is_some_and(|r| r.contains("needs DNA bytes 0..2, only 1 bytes available")),
+        "{genetics}"
+    );
 }
 
 #[tokio::test]
@@ -1406,6 +1575,18 @@ fn seed_item_versions(
     type_code: [u8; 32],
     versions: &[ItemVersion],
 ) -> (TestCkbChain, Vec<Vec<u8>>) {
+    let (chain, mut hashes) = seed_items_versions(store, &[(id, type_code, versions)]);
+    (chain, hashes.remove(0))
+}
+
+/// [`seed_item_versions`] for several items in one node chain: the items'
+/// versions take consecutive blocks from 100, item after item, each version
+/// consumed by the next version of the same item. Returns the chain and, per
+/// item, its version transaction hashes.
+fn seed_items_versions(
+    store: &Arc<CkbadgerStore>,
+    items: &[(&[u8], [u8; 32], &[ItemVersion])],
+) -> (TestCkbChain, Vec<Vec<Vec<u8>>>) {
     use ckb_types::{
         bytes::Bytes,
         core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
@@ -1419,87 +1600,96 @@ fn seed_item_versions(
             .args(Bytes::copy_from_slice(args).pack())
             .build()
     };
-    let headers: Vec<(i64, i64)> = (0..100 + versions.len() as i64)
+    let total: usize = items.iter().map(|(_, _, versions)| versions.len()).sum();
+    let headers: Vec<(i64, i64)> = (0..100 + total as i64)
         .map(|n| (n, 1_700_000_000_000 + n))
         .collect();
     seed_block_headers_at(store, &headers);
     let mut blocks = Vec::new();
-    let mut payloads = Vec::new();
-    let mut hashes = Vec::new();
-    for (k, version) in versions.iter().enumerate() {
-        let mut payload = cell(id, 1000_00000000, 1);
-        payload.type_code_hash = Some(type_code);
-        payload.type_hash_type = Some(i16::from(registered_type(
-            payload.type_code_hash.as_ref().unwrap(),
-        )));
-        payload.data_size = version.data.len() as i32;
-        payload.data_hash = Some(
-            ckb_hash::blake2b_256(&version.data)
-                .to_vec()
-                .try_into()
-                .unwrap(),
-        );
-        let tx = TransactionBuilder::default()
-            .output(
-                packed::CellOutput::new_builder()
-                    .capacity((payload.capacity as u64).pack())
-                    .lock(script(&payload.lock_code_hash, &payload.lock_args))
-                    .type_(Some(script(&type_code, id)).pack())
-                    .build(),
-            )
-            .output_data(Bytes::from(version.data.clone()).pack())
-            .witnesses(
-                version
-                    .witness
-                    .iter()
-                    .map(|w| Bytes::from(w.clone()).pack())
-                    .collect::<Vec<_>>(),
-            )
-            .build();
-        hashes.push(tx.hash().as_slice().to_vec());
-        blocks.push(
-            BlockBuilder::default()
-                .number((100 + k as u64).pack())
-                .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
-                .transaction(tx)
-                .build(),
-        );
-        payloads.push(payload);
-    }
+    let mut all_hashes = Vec::new();
     let mut batch = StoreBatch::new(store);
-    for (k, version) in versions.iter().enumerate() {
-        let (hash, block) = (&hashes[k], 100 + k as i64);
-        seed_tx(&mut batch, hash, block, 0);
-        let header = store.get_block_header(block).unwrap().unwrap();
-        let mut actions = make_test_tx_actions(
-            &payloads[k].lock_script_hash(),
-            hash,
-            &header.hash,
-            block,
-            0,
-            0,
-            0,
-        );
-        actions.protocol_actions = version.protocol_actions.clone();
-        batch.put_tx_actions(&actions);
-        batch.put_spore_outpoint(hash, 0, id);
-        if let Some(action) = version.item_action {
-            batch
-                .put_raw_cf_by_name(
-                    ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                    &ckbadger_store::keys::encode_spore_outpoint_by_id_key(id, hash, 0),
-                    &[action.compact()],
+    let mut next_block = 100i64;
+    for (id, type_code, versions) in items {
+        let (id, type_code) = (*id, *type_code);
+        let first_block = next_block;
+        let mut payloads = Vec::new();
+        let mut hashes = Vec::new();
+        for version in versions.iter() {
+            let mut payload = cell(id, 1000_00000000, 1);
+            payload.type_code_hash = Some(type_code);
+            payload.type_hash_type = Some(i16::from(registered_type(
+                payload.type_code_hash.as_ref().unwrap(),
+            )));
+            payload.data_size = version.data.len() as i32;
+            payload.data_hash = Some(
+                ckb_hash::blake2b_256(&version.data)
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
+            );
+            let tx = TransactionBuilder::default()
+                .output(
+                    packed::CellOutput::new_builder()
+                        .capacity((payload.capacity as u64).pack())
+                        .lock(script(&payload.lock_code_hash, &payload.lock_args))
+                        .type_(Some(script(&type_code, id)).pack())
+                        .build(),
                 )
-                .unwrap();
+                .output_data(Bytes::from(version.data.clone()).pack())
+                .witnesses(
+                    version
+                        .witness
+                        .iter()
+                        .map(|w| Bytes::from(w.clone()).pack())
+                        .collect::<Vec<_>>(),
+                )
+                .build();
+            hashes.push(tx.hash().as_slice().to_vec());
+            blocks.push(
+                BlockBuilder::default()
+                    .number((next_block as u64).pack())
+                    .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
+                    .transaction(tx)
+                    .build(),
+            );
+            payloads.push(payload);
+            next_block += 1;
         }
-        match hashes.get(k + 1) {
-            // The next version's transaction, indexed at (block + 1, 0).
-            Some(_) => batch.put_consumed_cell(hash, 0, &payloads[k], block, block + 1, 0),
-            None => batch.put_cell(hash, 0, &payloads[k], block),
+        for (k, version) in versions.iter().enumerate() {
+            let (hash, block) = (&hashes[k], first_block + k as i64);
+            seed_tx(&mut batch, hash, block, 0);
+            let header = store.get_block_header(block).unwrap().unwrap();
+            let mut actions = make_test_tx_actions(
+                &payloads[k].lock_script_hash(),
+                hash,
+                &header.hash,
+                block,
+                0,
+                0,
+                0,
+            );
+            actions.protocol_actions = version.protocol_actions.clone();
+            batch.put_tx_actions(&actions);
+            batch.put_spore_outpoint(hash, 0, id);
+            if let Some(action) = version.item_action {
+                batch
+                    .put_raw_cf_by_name(
+                        ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+                        &ckbadger_store::keys::encode_spore_outpoint_by_id_key(id, hash, 0),
+                        &[action.compact()],
+                    )
+                    .unwrap();
+            }
+            match hashes.get(k + 1) {
+                // The next version's transaction, indexed at (block + 1, 0).
+                Some(_) => batch.put_consumed_cell(hash, 0, &payloads[k], block, block + 1, 0),
+                None => batch.put_cell(hash, 0, &payloads[k], block),
+            }
         }
+        all_hashes.push(hashes);
     }
     batch.commit().unwrap();
-    (seed_ckb_chain(&blocks), hashes)
+    (seed_ckb_chain(&blocks), all_hashes)
 }
 
 /// A `.cell` records payload holding one `profile.email` record.
@@ -1893,6 +2083,353 @@ fn dotbit_witness(version: u32, id: &[u8], index: u32) -> (Vec<u8>, Vec<u8>) {
     witness.extend(mol_table(&[vec![], vec![], new]));
     (entity, witness)
 }
+/// One version of a `.bit` account's AccountCell for
+/// [`seed_dotbit_account_versions`]: its cell data, its transaction's
+/// witnesses and its lock args.
+struct DotbitVersion {
+    data: Vec<u8>,
+    witnesses: Vec<Vec<u8>>,
+    lock_args: Vec<u8>,
+    action: AssetAction,
+}
+
+/// A `.bit` AccountCell's data: the hash it commits its account data to, the
+/// account id, the next account's id, `expired_at`, then the account name.
+fn dotbit_account_data(committed: [u8; 32], id: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut raw = committed.to_vec();
+    raw.extend(id);
+    raw.extend([0x55; 20]);
+    raw.extend(1_900_000_000u64.to_le_bytes());
+    raw.extend(name);
+    raw
+}
+
+/// das-lock args naming one key (`algorithm` and its 20 bytes) as owner and
+/// as manager.
+fn das_lock_args(algorithm: u8, key: u8) -> Vec<u8> {
+    let part = [vec![algorithm], vec![key; 20]].concat();
+    [part.clone(), part].concat()
+}
+
+/// Seed a `.bit` account's versions the way a synced store and its node hold
+/// them (as [`seed_items_versions`] does for the other standards): version k
+/// is output 0 of its own transaction in block 100 + k, consumed by version
+/// k + 1's transaction; the last is live. Returns the API over them and the
+/// version transaction hashes.
+async fn seed_dotbit_account_versions(
+    id: &[u8],
+    versions: &[DotbitVersion],
+) -> (axum::Router, Vec<Vec<u8>>) {
+    use ckb_types::{
+        bytes::Bytes,
+        core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
+        packed,
+        prelude::*,
+    };
+    let type_code: [u8; 32] = hex::decode(
+        ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID.trim_start_matches("0x"),
+    )
+    .unwrap()
+    .try_into()
+    .unwrap();
+    let script = |code: &[u8], args: &[u8]| {
+        packed::Script::new_builder()
+            .code_hash(packed::Byte32::from_slice(code).unwrap())
+            .hash_type(registered_type(code).into())
+            .args(Bytes::copy_from_slice(args).pack())
+            .build()
+    };
+    let store = test_store();
+    let headers: Vec<(i64, i64)> = (0..100 + versions.len() as i64)
+        .map(|n| (n, 1_700_000_000_000 + n))
+        .collect();
+    seed_block_headers_at(&store, &headers);
+    let mut blocks = Vec::new();
+    let mut payloads = Vec::new();
+    let mut hashes = Vec::new();
+    for (k, version) in versions.iter().enumerate() {
+        let mut payload = cell(&[], 1000_00000000, 1);
+        payload.lock_args = version.lock_args.clone();
+        payload.type_code_hash = Some(type_code);
+        payload.type_hash_type = Some(i16::from(registered_type(&type_code)));
+        payload.data_size = version.data.len() as i32;
+        payload.data_hash = Some(ckb_hash::blake2b_256(&version.data));
+        let tx = TransactionBuilder::default()
+            .output(
+                packed::CellOutput::new_builder()
+                    .capacity((payload.capacity as u64).pack())
+                    .lock(script(&payload.lock_code_hash, &payload.lock_args))
+                    .type_(Some(script(&type_code, &[])).pack())
+                    .build(),
+            )
+            .output_data(Bytes::from(version.data.clone()).pack())
+            .witnesses(
+                version
+                    .witnesses
+                    .iter()
+                    .map(|w| Bytes::from(w.clone()).pack())
+                    .collect::<Vec<_>>(),
+            )
+            .build();
+        hashes.push(tx.hash().as_slice().to_vec());
+        blocks.push(
+            BlockBuilder::default()
+                .number((100 + k as u64).pack())
+                .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
+                .transaction(tx)
+                .build(),
+        );
+        payloads.push(payload);
+    }
+    let mut batch = StoreBatch::new(&store);
+    batch.put_identity_by_collection(
+        ckbadger_store::types::identity_sentinel_for(IdentityStandard::DotBit),
+        id,
+    );
+    batch.put_identity(
+        id,
+        &IdentityEntry {
+            standard: IdentityStandard::DotBit,
+            owner_lock_hash: Some(payloads.last().unwrap().lock_script_hash().to_vec()),
+            name: Some("alice.bit".into()),
+            is_live: true,
+            created_at_block: 100,
+            created_at_tx: hashes[0].clone(),
+            extra: IdentityExtra::DotBit {
+                expired_at: Some(1_900_000_000),
+                registered_at: Some(1_600_000_000),
+                status: Some(0),
+            },
+        },
+    );
+    for (k, version) in versions.iter().enumerate() {
+        let (hash, block) = (&hashes[k], 100 + k as i64);
+        seed_tx(&mut batch, hash, block, 0);
+        let header = store.get_block_header(block).unwrap().unwrap();
+        batch.put_tx_actions(&make_test_tx_actions(
+            &payloads[k].lock_script_hash(),
+            hash,
+            &header.hash,
+            block,
+            0,
+            0,
+            0,
+        ));
+        batch.put_dotbit_account_outpoint(hash, 0, id);
+        batch
+            .put_raw_cf_by_name(
+                ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+                &ckbadger_store::keys::encode_dotbit_outpoint_by_account_id_key(id, hash, 0),
+                &[version.action.compact()],
+            )
+            .unwrap();
+        match hashes.get(k + 1) {
+            Some(_) => batch.put_consumed_cell(hash, 0, &payloads[k], block, block + 1, 0),
+            None => batch.put_cell(hash, 0, &payloads[k], block),
+        }
+    }
+    batch.commit().unwrap();
+    let chain = seed_ckb_chain(&blocks);
+    (
+        create_router(test_config_with_ckb_db_path(
+            store.clone(),
+            store,
+            chain.path,
+            Some(chain.cleanup),
+        ))
+        .await,
+        hashes,
+    )
+}
+
+/// `alice.bit` registered with its AccountCellData witness (block 100), then
+/// its AccountCell re-created under `recreated_lock_args` by a transaction
+/// that carries no DAS witness (block 101). Main's indexer keeps such a cell
+/// as the account (`indexing DotBit account without a name`).
+async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8>) -> axum::Router {
+    let (entity, witness) = dotbit_witness(3, id, 0);
+    let (app, _) = seed_dotbit_account_versions(
+        id,
+        &[
+            DotbitVersion {
+                data: dotbit_account_data(ckb_hash::blake2b_256(&entity), id, b"alice.bit"),
+                witnesses: vec![witness],
+                lock_args: das_lock_args(3, 0x66),
+                action: AssetAction::Mint,
+            },
+            DotbitVersion {
+                data: dotbit_account_data([0x99; 32], id, b""),
+                witnesses: vec![vec![]],
+                lock_args: recreated_lock_args,
+                action: AssetAction::Update,
+            },
+        ],
+    )
+    .await;
+    app
+}
+
+/// R3 (lane J, J2): a `.bit` AccountCell version whose transaction carries no
+/// AccountCellData witness for it made the whole item's `/protocol` answer
+/// 500 (".bit output 0 missing its committed AccountCellData new witness").
+/// That version now states what its cell says (its data's fields, account
+/// id, next account, expiry, and the owner and manager its lock args name)
+/// and why the witness's fields are not there; the other version keeps its
+/// decoded witness.
+#[tokio::test]
+async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() {
+    let id = vec![0x33; 20];
+    let app = dotbit_recreated_without_witness(&id, das_lock_args(3, 0x66)).await;
+    let alice = format!("0x{}", hex::encode(&id));
+    let path = format!("/assets/identities/dotbit/items/{alice}/protocol");
+    let (status, protocol) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {protocol}");
+    let versions = protocol["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2, "{protocol}");
+    let (first, second) = (&versions[0]["decoded"], &versions[1]["decoded"]);
+    assert!(first["witnessUnreadable"].is_null(), "{protocol}");
+    assert_eq!(first["account"], "alice.bit", "{protocol}");
+    assert_eq!(first["witnessVersion"], 3, "{protocol}");
+    let reason = second["witnessUnreadable"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the version without a witness says why: {protocol}"));
+    assert!(
+        reason.contains("no AccountCellData witness for output 0"),
+        "{reason}"
+    );
+    assert_eq!(second["accountId"], alice, "{protocol}");
+    assert_eq!(
+        second["nextAccountId"],
+        format!("0x{}", hex::encode([0x55; 20])),
+        "{protocol}"
+    );
+    assert_eq!(second["expiredAt"], "1900000000", "{protocol}");
+    let owner =
+        serde_json::json!({"algorithm": 3, "argsHex": format!("0x{}", hex::encode([0x66; 20]))});
+    assert_eq!(second["owner"], owner, "{protocol}");
+    assert_eq!(second["manager"], owner, "{protocol}");
+    assert!(second["lockUnreadable"].is_null(), "{protocol}");
+    for witness_field in [
+        "account",
+        "witnessVersion",
+        "registeredAt",
+        "status",
+        "records",
+    ] {
+        assert!(
+            second.get(witness_field).is_none(),
+            "{witness_field} is the witness's, not stated: {protocol}"
+        );
+    }
+    let names: Vec<_> = versions[1]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["accountDataHash", "accountId", "nextAccountId", "expiredAt"],
+        "{protocol}"
+    );
+}
+
+/// R3 (lane J, J2): the AccountCell's lock args are bytes the indexer does not
+/// check. A version whose args name no das-lock owner the reader knows
+/// (algorithm 9) states why (`lockUnreadable`) instead of a 500, and the feed
+/// row between the two versions does not say whether the owner changed
+/// (`ownerChanged` null): the item feed answered 500 before.
+#[tokio::test]
+async fn a_dotbit_version_whose_lock_args_name_no_owner_states_why() {
+    let id = vec![0x33; 20];
+    let app = dotbit_recreated_without_witness(&id, das_lock_args(9, 0x66)).await;
+    let alice = format!("0x{}", hex::encode(&id));
+    let path = format!("/assets/identities/dotbit/items/{alice}/protocol");
+    let (status, protocol) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {protocol}");
+    let (first, second) = (
+        &protocol["versions"][0]["decoded"],
+        &protocol["versions"][1]["decoded"],
+    );
+    assert!(first["lockUnreadable"].is_null(), "{protocol}");
+    assert_eq!(first["owner"]["algorithm"], 3, "{protocol}");
+    assert!(
+        second["owner"].is_null() && second["manager"].is_null(),
+        "{protocol}"
+    );
+    assert!(
+        second["lockUnreadable"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("unsupported .bit lock algorithm 9")),
+        "{protocol}"
+    );
+    let path = format!("/assets/identities/dotbit/items/{alice}/activity-feed");
+    let (status, feed) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {feed}");
+    let row = feed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| !row["itemContext"]["versionDiff"].is_null())
+        .unwrap_or_else(|| panic!("the re-creation row joins two versions: {feed}"));
+    assert!(
+        row["itemContext"]["versionDiff"]["ownerChanged"].is_null(),
+        "{feed}"
+    );
+    assert_eq!(
+        row["itemContext"]["versionDiff"]["dataChanged"], true,
+        "{feed}"
+    );
+}
+
+#[tokio::test]
+async fn dotbit_protocol_states_lock_args_that_name_no_das_lock_owner() {
+    // R3 (lane J, J2): the AccountCell's lock args are chain bytes the indexer
+    // does not check; args that name an algorithm the reader does not know
+    // made the item's /protocol 500. The version now states the account data
+    // and says why its owner and manager are not read.
+    let id = vec![0x33; 20];
+    let (entity, witness) = dotbit_witness(3, &id, 0);
+    let mut raw = ckb_hash::blake2b_256(&entity).to_vec();
+    raw.extend(&id);
+    raw.extend([0x55; 20]);
+    raw.extend(1_900_000_000u64.to_le_bytes());
+    let mut lock = vec![9];
+    lock.extend([0x66; 20]);
+    let (app, _) = protocol_fixture(
+        id.clone(),
+        ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID,
+        raw,
+        vec![witness],
+        Some(IdentityExtra::DotBit {
+            expired_at: Some(1_900_000_000),
+            registered_at: Some(1_600_000_000),
+            status: Some(0),
+        }),
+        Some(lock),
+    )
+    .await;
+    let (status, json) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/dotbit/items/0x{}/protocol",
+            hex::encode(id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let d = &json["versions"][0]["decoded"];
+    assert_eq!(d["account"], "alice.bit", "{json}");
+    assert!(d["witnessUnreadable"].is_null(), "{json}");
+    assert!(d["owner"].is_null() && d["manager"].is_null(), "{json}");
+    assert!(
+        d["lockUnreadable"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("unsupported .bit lock algorithm 9")),
+        "{json}"
+    );
+}
+
 #[tokio::test]
 async fn dotbit_protocol_reads_committed_records_and_parties_for_each_witness_version() {
     for version in 1..=4 {
@@ -2101,6 +2638,261 @@ async fn did_pds_groups_count_each_live_identity_once_per_endpoint() {
         serde_json::json!({"$integer":u64::MAX.to_string()})
     );
     assert_eq!(protocol["versions"][0]["decoded"]["localId"], "local-1");
+}
+
+/// A did:ckb cell's data as written: union `id` + a table of `fields`.
+fn did_raw(union: u32, fields: &[Vec<u8>]) -> Vec<u8> {
+    let mut raw = union.to_le_bytes().to_vec();
+    raw.extend(mol_table(fields));
+    raw
+}
+
+fn did_cbor(document: &serde_json::Value) -> Vec<u8> {
+    let mut cbor = Vec::new();
+    ciborium::into_writer(document, &mut cbor).unwrap();
+    cbor
+}
+
+/// R1 (lane J, J1): the did:ckb type script validates ONE CBOR value of the
+/// document and ignores what follows it, reads the table's first two fields,
+/// and lets anyone mint without a local id — so cells the API's decoder used
+/// to refuse are on chain, and one of them made `/did/pds` 500 for everyone.
+/// Beside two ordinary identities: a document followed by two more bytes and
+/// a table with a third field are read as the contract reads them; a document
+/// whose CBOR the decoder does not express and a cell of union id 1 are stated
+/// unreadable, with the reason, where they appear. Every endpoint answers 200.
+#[tokio::test]
+async fn did_documents_the_api_cannot_fully_read_are_stated_not_500s() {
+    let pds = |handle: &str| {
+        serde_json::json!({
+            "alsoKnownAs": [handle],
+            "services": {"atproto_pds": {"type": "AtprotoPersonalDataServer", "endpoint": "https://pds.example"}}
+        })
+    };
+    let local = mol_bytes(b"local-1");
+    let mut trailing = did_cbor(&pds("at://c2.test"));
+    trailing.extend([0xff, 0x00]);
+    // {"alsoKnownAs": simple(16)}: a CBOR simple value the decoder does not express.
+    let mut simple = vec![0xa1, 0x6b];
+    simple.extend(b"alsoKnownAs");
+    simple.push(0xf0);
+    let version = |data: Vec<u8>, action| ItemVersion {
+        data,
+        witness: None,
+        protocol_actions: vec![],
+        item_action: Some(action),
+    };
+    let ordinary_a = [version(did_data(&pds("at://a.test")), AssetAction::Mint)];
+    let ordinary_b = [version(
+        did_data(&serde_json::json!({"alsoKnownAs": ["at://b.test"]})),
+        AssetAction::Mint,
+    )];
+    let with_trailing = [
+        version(did_data(&pds("at://c.test")), AssetAction::Mint),
+        version(
+            did_raw(0, &[mol_bytes(&trailing), local.clone()]),
+            AssetAction::Update,
+        ),
+    ];
+    let third_field = [version(
+        did_raw(
+            0,
+            &[
+                mol_bytes(&did_cbor(
+                    &serde_json::json!({"alsoKnownAs": ["at://d.test"]}),
+                )),
+                local.clone(),
+                vec![0x01, 0x02, 0x03],
+            ],
+        ),
+        AssetAction::Mint,
+    )];
+    let unexpressed = [
+        version(
+            did_data(&serde_json::json!({"alsoKnownAs": ["at://e.test"]})),
+            AssetAction::Mint,
+        ),
+        version(
+            did_raw(0, &[mol_bytes(&simple), local.clone()]),
+            AssetAction::Update,
+        ),
+    ];
+    let union_one = [version(
+        did_raw(1, &[mol_bytes(&did_cbor(&pds("at://f.test"))), local]),
+        AssetAction::Mint,
+    )];
+    let ids: Vec<Vec<u8>> = (0x71..=0x76u8).map(|b| vec![b; 20]).collect();
+    let items: [&[ItemVersion]; 6] = [
+        &ordinary_a,
+        &ordinary_b,
+        &with_trailing,
+        &third_field,
+        &unexpressed,
+        &union_one,
+    ];
+    let store = test_store();
+    let (chain, hashes) = seed_items_versions(
+        &store,
+        &ids.iter()
+            .zip(items)
+            .map(|(id, versions)| (id.as_slice(), [0x42; 32], versions))
+            .collect::<Vec<_>>(),
+    );
+    let collection = ckbadger_store::types::identity_sentinel_for(IdentityStandard::DidCkb);
+    let mut batch = StoreBatch::new(&store);
+    let mut block = 100;
+    for ((id, versions), hashes) in ids.iter().zip(items).zip(&hashes) {
+        batch.put_identity_by_collection(collection, id);
+        batch.put_identity(
+            id,
+            &IdentityEntry {
+                standard: IdentityStandard::DidCkb,
+                owner_lock_hash: Some(cell(id, 1000_00000000, 1).lock_script_hash().to_vec()),
+                name: None,
+                is_live: true,
+                created_at_block: block,
+                created_at_tx: hashes[0].clone(),
+                extra: IdentityExtra::DidCkb,
+            },
+        );
+        for (version, hash) in versions.iter().zip(hashes) {
+            let header = store.get_block_header(block).unwrap().unwrap();
+            batch.put_identity_collection_activity(
+                collection,
+                block,
+                0,
+                &ObjectCollectionActivityEntry {
+                    tx_hash: hash.clone(),
+                    block_hash: header.hash.clone(),
+                    timestamp_ms: header.timestamp,
+                    actions: vec![version.item_action.unwrap()],
+                },
+            );
+            block += 1;
+        }
+    }
+    batch.put_identity_collection_aggregate(
+        collection,
+        &IdentityCollectionAggregate {
+            standard: IdentityStandard::DidCkb,
+            total_count: 6,
+            live_count: 6,
+            holders_count: 1,
+            activities_count: 8,
+            ..Default::default()
+        },
+    );
+    batch.commit().unwrap();
+    let app = create_router(test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        chain.path,
+        Some(chain.cleanup),
+    ))
+    .await;
+
+    let (status, json) = get_json(&app, "/assets/identities/did/pds").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["totalLiveIdentities"], 6, "{json}");
+    assert_eq!(
+        json["groups"],
+        serde_json::json!([{"endpoint": "https://pds.example", "count": 2}]),
+        "the ordinary one and the one with trailing bytes: {json}"
+    );
+    assert_eq!(
+        json["withoutPds"], 2,
+        "the ordinary one and the three-field table: {json}"
+    );
+    assert_eq!(json["unreadableDocuments"], 2, "{json}");
+
+    let protocol = |id: &[u8]| {
+        let app = app.clone();
+        let path = format!(
+            "/assets/identities/did/items/0x{}/protocol",
+            hex::encode(id)
+        );
+        async move {
+            let (status, json) = get_json(&app, &path).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {json}");
+            json
+        }
+    };
+    for id in &ids[..2] {
+        let json = protocol(id).await;
+        let decoded = &json["versions"][0]["decoded"];
+        assert!(decoded["documentUnreadable"].is_null(), "{json}");
+        assert_eq!(decoded["documentTrailingBytes"], 0, "{json}");
+    }
+    let json = protocol(&ids[2]).await;
+    let (first, second) = (&json["versions"][0], &json["versions"][1]);
+    assert_eq!(
+        first["decoded"]["document"]["alsoKnownAs"][0],
+        "at://c.test"
+    );
+    assert_eq!(
+        second["decoded"]["document"]["alsoKnownAs"][0], "at://c2.test",
+        "{json}"
+    );
+    assert_eq!(second["decoded"]["documentTrailingBytes"], 2, "{json}");
+    assert_eq!(
+        second["decoded"]["documentCborHex"],
+        format!("0x{}", hex::encode(&trailing[..trailing.len() - 2])),
+        "the document is its first CBOR value: {json}"
+    );
+    assert_eq!(
+        second["decoded"]["pdsEndpoints"],
+        serde_json::json!(["https://pds.example"])
+    );
+    let json = protocol(&ids[3]).await;
+    assert_eq!(
+        json["versions"][0]["decoded"]["document"]["alsoKnownAs"][0], "at://d.test",
+        "{json}"
+    );
+    assert_eq!(json["versions"][0]["decoded"]["localId"], "local-1");
+    for (id, needle) in [(&ids[4], "CBOR"), (&ids[5], "union")] {
+        let json = protocol(id).await;
+        let versions = json["versions"].as_array().unwrap();
+        let last = versions.last().unwrap();
+        let reason = last["decoded"]["documentUnreadable"]
+            .as_str()
+            .unwrap_or_else(|| panic!("an unreadable document states why: {json}"));
+        assert!(reason.contains(needle), "{reason}");
+        assert!(last["decoded"].get("document").is_none(), "{json}");
+        assert!(
+            last["dataHex"].as_str().unwrap().starts_with("0x"),
+            "{json}"
+        );
+        assert_eq!(
+            last["decoded"]["did"],
+            format!(
+                "did:ckb:{}",
+                data_encoding::BASE32_NOPAD.encode(id).to_ascii_lowercase()
+            ),
+            "{json}"
+        );
+        if versions.len() == 2 {
+            assert!(versions[0]["decoded"]["documentUnreadable"].is_null());
+        }
+    }
+
+    for (id, handle_changed) in [
+        (&ids[2], serde_json::json!(true)),
+        (&ids[4], serde_json::Value::Null),
+    ] {
+        let path = format!(
+            "/assets/identities/did/items/0x{}/activity-feed",
+            hex::encode(id)
+        );
+        let (status, feed) = get_json(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {feed}");
+        assert_eq!(
+            feed["data"][0]["itemContext"]["versionDiff"]["handleChanged"], handle_changed,
+            "{feed}"
+        );
+    }
+    let (status, feed) = get_json(&app, "/assets/identities/did:ckb/activity-feed?limit=50").await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    assert_eq!(feed["total"], 8, "{feed}");
 }
 
 #[tokio::test]

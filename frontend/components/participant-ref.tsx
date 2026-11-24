@@ -149,12 +149,7 @@ export function ParticipantRefView({
       >
         <ShortId value={prefix} kind="hash" size={size} />
       </span>
-      <span
-        className={cn(
-          'eyebrow text-text-dim text-meta font-mono',
-          !compact && 'border-border border px-1'
-        )}
-      >
+      <span className={cn('eyebrow text-text-dim text-meta font-mono', !compact && 'border px-1')}>
         unresolved
       </span>
       {roles && <span className="text-text-dim text-meta font-mono">{roles}</span>}

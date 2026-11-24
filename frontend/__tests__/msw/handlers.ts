@@ -30,6 +30,54 @@ const API_BASE = '/api/:network/v1';
 // accepts it without claiming a live chain feed; lifecycle tests supply their own socket mock.
 const realtimeSocket = ws.link('ws://localhost:3000/ws/:network');
 
+/**
+ * What `/statistics/network` answers: the tip #1,000,000 with the hash and the transaction count
+ * the `/blocks/:id` handler below serves for it (the API reads all three from one tip header).
+ */
+export const networkStatsFixture = {
+  latestBlock: 1000000,
+  latestBlockHash: '0xabc123def456789012345678901234567890123456789012345678901234abcd',
+  latestBlockTransactionsCount: 5,
+  // The API's own form: exact ratio, two decimals, then "s" (statistics.rs).
+  avgBlockTime: '8.50s',
+  hashRate: '1.5 PH/s',
+  difficulty: '0x1000000000',
+  epoch: '100(50/1000)',
+  tps: '2.5',
+  estimatedEpochTime: '4h 30m',
+  transactionsPerMinute: '150',
+  transactionsPerDay: '216000',
+  // At the node's tip, its indexer writing: the API's two facts and its verdict (lane "rvom
+  // harvest, no re-sync", round 5; without `indexer` and `blocksBehind` it is an older API's).
+  syncStatus: {
+    isSyncing: false,
+    syncedBlock: 1000000,
+    tipBlock: 1000000,
+    blocksBehind: 0,
+    progress: 100,
+    estimatedTime: null,
+    chartDataMayBeIncomplete: false,
+    blocksPerSecond: null,
+    emaBlocksPerSecond: null,
+    syncMode: 'synced',
+    startedAt: null,
+    elapsedTime: null,
+    totalTime: null,
+    indexer: { state: 'running', heartbeatAt: 1_795_476_000 },
+  },
+  deepForkStatus: {
+    detected: false,
+    detectedAt: null,
+    depth: null,
+    dbTip: null,
+    chainTip: null,
+    forkPoint: null,
+  },
+  knowledgeSize: null,
+  circulatingSupply: null,
+  daoLocked: null,
+};
+
 export const handlers = [
   realtimeSocket.addEventListener('connection', () => {}),
   // Error-page artwork reads this bounded, Rust-producer-backed sample in page tests.
@@ -182,41 +230,7 @@ export const handlers = [
     );
   }),
 
-  http.get(`${API_BASE}/statistics/network`, () => {
-    return HttpResponse.json({
-      latestBlock: 1000000,
-      // The API's own form: exact ratio, two decimals, then "s" (statistics.rs).
-      avgBlockTime: '8.50s',
-      hashRate: '1.5 PH/s',
-      difficulty: '0x1000000000',
-      epoch: '100(50/1000)',
-      tps: '2.5',
-      estimatedEpochTime: '4h 30m',
-      transactionsPerMinute: '150',
-      transactionsPerDay: '216000',
-      syncStatus: {
-        isSyncing: false,
-        syncedBlock: 1000000,
-        tipBlock: 1000000,
-        progress: 100,
-        estimatedTime: null,
-        chartDataMayBeIncomplete: false,
-        blocksPerSecond: null,
-        emaBlocksPerSecond: null,
-      },
-      deepForkStatus: {
-        detected: false,
-        detectedAt: null,
-        depth: null,
-        dbTip: null,
-        chainTip: null,
-        forkPoint: null,
-      },
-      knowledgeSize: null,
-      circulatingSupply: null,
-      daoLocked: null,
-    });
-  }),
+  http.get(`${API_BASE}/statistics/network`, () => HttpResponse.json(networkStatsFixture)),
 
   // The homepage's charts and panels (fixtures/home.ts).
   http.get(`${API_BASE}/charts/average-block-time`, () => HttpResponse.json(averageBlockTimeChart)),

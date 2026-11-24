@@ -257,24 +257,85 @@ pub type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
 /// Common error type used by route handlers.
 pub type ApiRouteError = (StatusCode, Json<ApiError>);
 
-/// Sync status for WebSocket broadcasts and the statistics endpoint.
+/// Sync status for WebSocket broadcasts and the statistics endpoint, built in one place
+/// (`crate::sync_status`). It states two facts, never mixed: how far behind the node the store is
+/// (`blocks_behind`, from `synced_block` and `tip_block`) and whether its indexer writes
+/// (`indexer`); `sync_mode` is the verdict of the two, and every speed, estimate and "syncing"
+/// claim follows it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusResponse {
+    /// The indexer writes and the store is more than 100 blocks behind the node.
     pub is_syncing: bool,
     pub synced_block: i64,
     pub tip_block: i64,
+    /// `tip_block - synced_block`: how far behind the node the store is (below 0 while the node
+    /// is behind the store).
+    pub blocks_behind: i64,
     pub progress: f64,
+    /// Null unless `is_syncing`.
     pub estimated_time: Option<String>,
+    /// The store is more than 1,000 blocks behind the node, whether or not its indexer writes.
     pub chart_data_may_be_incomplete: bool,
+    /// The speeds: null unless `is_syncing`.
     pub blocks_per_second: Option<f64>,
     pub ema_blocks_per_second: Option<f64>,
     pub txs_per_second: Option<f64>,
     pub ema_txs_per_second: Option<f64>,
+    /// `bulk` / `normal` while the indexer writes and is behind, `synced` while it writes at the
+    /// tip, `stalled` while it does not write, at any lag.
     pub sync_mode: String,
     pub started_at: Option<i64>,
+    /// To the bulk sync's completion, or to now while the indexer writes; null for a sync that
+    /// neither completed nor runs.
     pub elapsed_time: Option<String>,
     pub total_time: Option<String>,
+    /// Whether the store's indexer writes, from the runtime status it keeps.
+    pub indexer: IndexerStatusResponse,
+}
+
+/// Whether the store's indexer writes (`ckbadger_store::IndexerActivity`, the one decision), with
+/// what the runtime status records of it. Times are Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum IndexerStatusResponse {
+    /// A run is active and its last heartbeat is at most 60 s old.
+    #[serde(rename_all = "camelCase")]
+    Running { heartbeat_at: i64 },
+    /// A run is marked active but its last heartbeat is older than 60 s and no shutdown is
+    /// recorded: nothing has been written since `heartbeat_at`.
+    #[serde(rename_all = "camelCase")]
+    Silent { heartbeat_at: i64 },
+    /// The last run recorded its shutdown.
+    #[serde(rename_all = "camelCase")]
+    Stopped {
+        stopped_at: i64,
+        reason: String,
+        exit_code: i32,
+    },
+    /// No run was ever recorded on this store.
+    #[serde(rename = "none")]
+    NoRun,
+}
+
+impl From<ckbadger_store::IndexerActivity> for IndexerStatusResponse {
+    fn from(activity: ckbadger_store::IndexerActivity) -> Self {
+        use ckbadger_store::IndexerActivity;
+        match activity {
+            IndexerActivity::NoRun => Self::NoRun,
+            IndexerActivity::Running { heartbeat_at } => Self::Running { heartbeat_at },
+            IndexerActivity::Silent { heartbeat_at } => Self::Silent { heartbeat_at },
+            IndexerActivity::Stopped {
+                stopped_at,
+                reason,
+                exit_code,
+            } => Self::Stopped {
+                stopped_at,
+                reason,
+                exit_code,
+            },
+        }
+    }
 }
 
 pub fn ok<T: Serialize>(data: T) -> ApiResult<T> {

@@ -33,12 +33,14 @@ pub struct StoreBatch<'a> {
     batch: WriteBatch,
     append_ops: Vec<AppendBatchOp>,
     pending_dao_deposits: HashMap<Vec<u8>, DaoDepositCacheEntry>,
-    /// Transaction-local Fiber channel view. `None` represents a staged delete.
-    /// Reads must consult this view before committed RocksDB so lifecycle
-    /// transitions in one atomic batch observe earlier writes.
-    pending_fiber_channels: HashMap<Vec<u8>, Option<FiberChannel>>,
-    /// Transaction-local commitment-hash index with the same shadowing rules as
-    /// `pending_fiber_channels`.
+    /// Transaction-local Fiber channel view. Reads must consult this view
+    /// before committed RocksDB so lifecycle transitions in one atomic batch
+    /// observe earlier writes. A batch only ever writes a channel row; only a
+    /// rollback (the block journal) removes one.
+    pending_fiber_channels: HashMap<Vec<u8>, FiberChannel>,
+    /// Transaction-local commitment-hash index, read before committed RocksDB
+    /// like `pending_fiber_channels`. `None` represents a staged delete (a
+    /// rotation drops the spent commitment's row).
     pending_fiber_channel_by_commitment: HashMap<Vec<u8>, Option<Vec<u8>>>,
     /// A journaled batch routes every write to a `Journal`-class domain CF into
     /// the live batch's block overlay instead of its own `WriteBatch`.
@@ -1929,13 +1931,13 @@ impl<'a> StoreBatch<'a> {
 
     /// Read a Fiber channel through this batch's transactional view.
     ///
-    /// Staged writes and deletes shadow committed RocksDB state, giving every
+    /// Staged writes shadow committed RocksDB state, giving every
     /// lifecycle handler one read-your-writes path for the lifetime of the
     /// batch. Committed reads are not cached because only staged mutations may
     /// participate in `StoreBatch::merge_from` last-write-wins ordering.
     pub fn get_fiber_channel(&mut self, channel_id: &[u8]) -> anyhow::Result<Option<FiberChannel>> {
         if let Some(channel) = self.pending_fiber_channels.get(channel_id) {
-            return Ok(channel.clone());
+            return Ok(Some(channel.clone()));
         }
 
         self.store.get_fiber_channel(channel_id)
@@ -1945,7 +1947,7 @@ impl<'a> StoreBatch<'a> {
         let value = bincode::serialize(channel).expect("serialize FiberChannel");
         self.put_cf(self.store.cf_fiber_channels(), channel_id, &value);
         self.pending_fiber_channels
-            .insert(channel_id.to_vec(), Some(channel.clone()));
+            .insert(channel_id.to_vec(), channel.clone());
     }
 
     /// Read the commitment index through this batch's transactional view.
@@ -1979,21 +1981,10 @@ impl<'a> StoreBatch<'a> {
         self.put_cf(self.store.cf_addr_fiber_channels(), key, []);
     }
 
-    pub fn delete_fiber_channel(&mut self, channel_id: &[u8]) {
-        self.delete_cf(self.store.cf_fiber_channels(), channel_id);
-        self.pending_fiber_channels
-            .insert(channel_id.to_vec(), None);
-    }
-
     pub fn delete_fiber_channel_by_commitment(&mut self, commitment_hash: &[u8]) {
         self.delete_cf(self.store.cf_fiber_channel_by_commitment(), commitment_hash);
         self.pending_fiber_channel_by_commitment
             .insert(commitment_hash.to_vec(), None);
-    }
-
-    pub fn delete_addr_fiber_channel(&mut self, lock_hash: &[u8], channel_id: &[u8]) {
-        let key = keys::encode_addr_fiber_channel_key(lock_hash, channel_id);
-        self.delete_cf(self.store.cf_addr_fiber_channels(), &key);
     }
 
     // ---- Tracker batch methods ----

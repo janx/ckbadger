@@ -31,6 +31,7 @@ const block = {
       hash: uncle,
       parentHash: parent,
       timestamp: '2026-10-26T08:55:26Z',
+      timestampMs: String(Date.parse('2026-10-26T08:55:26Z')),
       proposalIds: [],
     },
   ],
@@ -294,6 +295,7 @@ describe('BlockPosition: every word inside its tile (readability F3)', () => {
         hash: `0x${'b'.repeat(64)}`,
         parentHash: hex(at - 2),
         timestamp: '2026-11-18T08:55:30Z',
+        timestampMs: String(Date.parse('2026-11-18T08:55:30Z')),
         proposalIds: [],
       },
       {
@@ -301,6 +303,7 @@ describe('BlockPosition: every word inside its tile (readability F3)', () => {
         hash: `0x${'f'.repeat(64)}`,
         parentHash: `0x${'1'.repeat(64)}`,
         timestamp: '2026-11-18T08:55:31Z',
+        timestampMs: String(Date.parse('2026-11-18T08:55:31Z')),
         proposalIds: [],
       },
     ],

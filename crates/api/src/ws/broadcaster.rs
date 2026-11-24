@@ -1,4 +1,3 @@
-use ckbadger_common::sync::{format_duration_smart, SyncProgressData};
 use ckbadger_store::read_view::{self, ReadViewGuard};
 use ckbadger_store::CkbadgerStore;
 use std::collections::HashMap;
@@ -295,128 +294,15 @@ fn broadcast_latest_activities(
     }
 }
 
+/// The push's `syncStatus`: the one builder `/statistics/network` reads too
+/// (crate::sync_status), on this view's sync row and the clock now.
 fn build_sync_status(store: &CkbadgerStore, tip_block: i64) -> anyhow::Result<SyncStatus> {
-    let store_sync = store.get_sync_status()?;
-    let synced_block = store_sync.tip_block_number;
-    let db_ema_rate = store_sync.sync_ema_rate;
-    let sync_started_at = store_sync.sync_started_at;
-    let bulk_sync_completed_at = store_sync.bulk_sync_completed_at;
-
-    let blocks_behind = tip_block - synced_block;
-    let is_syncing = blocks_behind > 100;
-    let is_bulk_syncing = blocks_behind > 1000;
-
-    let sync_mode = if bulk_sync_completed_at.is_some() && !is_syncing {
-        "synced".to_string()
-    } else if is_bulk_syncing {
-        "bulk".to_string()
-    } else if is_syncing {
-        "normal".to_string()
-    } else {
-        "synced".to_string()
-    };
-
-    let now = chrono::Utc::now().timestamp();
-    let elapsed_time = sync_started_at.map(|started| {
-        let end = bulk_sync_completed_at.unwrap_or(now);
-        format_duration_smart((end - started) as f64)
-    });
-
-    let total_time =
-        if let (Some(started), Some(completed)) = (sync_started_at, bulk_sync_completed_at) {
-            Some(format_duration_smart((completed - started) as f64))
-        } else {
-            None
-        };
-
-    let sync_progress_from_store: Option<SyncProgressData> = store
-        .get_sync_progress()?
-        .map(|bytes| serde_json::from_slice(&bytes))
-        .transpose()?;
-
-    let (
-        progress,
-        estimated_time,
-        blocks_per_second,
-        ema_blocks_per_second,
-        txs_per_second,
-        ema_txs_per_second,
-    ) = if let Some(ref sp) = sync_progress_from_store {
-        let stale = chrono::Utc::now().timestamp() - sp.updated_at > 60;
-        if !stale && is_syncing {
-            (
-                sp.progress_percentage,
-                Some(sp.eta_formatted.clone()),
-                Some(sp.blocks_per_second),
-                Some(sp.ema_blocks_per_second),
-                sp.txs_per_second,
-                sp.ema_txs_per_second,
-            )
-        } else {
-            let p = if tip_block > 0 {
-                (synced_block as f64 / tip_block as f64 * 100.0).min(100.0)
-            } else {
-                0.0
-            };
-            let (ema, eta) = if is_syncing {
-                if let Some(rate) = db_ema_rate {
-                    if rate > 0.0 {
-                        let remaining = blocks_behind as f64;
-                        let eta_secs = remaining / rate;
-                        let eta_str = format_duration_smart(eta_secs);
-                        (Some(rate), Some(eta_str))
-                    } else {
-                        (Some(rate), None)
-                    }
-                } else {
-                    (None, None)
-                }
-            } else {
-                (None, None)
-            };
-            (p, eta, ema, ema, None, None)
-        }
-    } else {
-        let p = if tip_block > 0 {
-            (synced_block as f64 / tip_block as f64 * 100.0).min(100.0)
-        } else {
-            0.0
-        };
-        let (ema, eta) = if is_syncing {
-            if let Some(rate) = db_ema_rate {
-                if rate > 0.0 {
-                    let remaining = blocks_behind as f64;
-                    let eta_secs = remaining / rate;
-                    let eta_str = format_duration_smart(eta_secs);
-                    (Some(rate), Some(eta_str))
-                } else {
-                    (Some(rate), None)
-                }
-            } else {
-                (None, None)
-            }
-        } else {
-            (None, None)
-        };
-        (p, eta, ema, ema, None, None)
-    };
-
-    Ok(SyncStatus {
-        is_syncing,
-        synced_block,
+    crate::sync_status::build_sync_status(
+        store,
+        &store.get_sync_status()?,
         tip_block,
-        progress,
-        estimated_time,
-        chart_data_may_be_incomplete: blocks_behind > 1000,
-        blocks_per_second,
-        ema_blocks_per_second,
-        txs_per_second,
-        ema_txs_per_second,
-        sync_mode,
-        started_at: sync_started_at,
-        elapsed_time,
-        total_time,
-    })
+        chrono::Utc::now().timestamp(),
+    )
 }
 
 async fn fetch_tip_block(client: &reqwest::Client, ckb_rpc_url: &str) -> Result<u64, String> {
@@ -614,6 +500,35 @@ mod tests {
         assert!(build_sync_status(&store, 7).is_err());
     }
 
+    /// Lane "rvom harvest, no re-sync", round 5: the push's `syncStatus` is the vitals' one
+    /// verdict. Its own copy of the lag-only rule called a store whose indexer had stopped, 2,000
+    /// blocks behind, a bulk sync with a speed and an estimated time.
+    #[test]
+    fn ws_sync_status_is_the_one_verdict_of_a_stopped_indexer() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store
+            .update_sync_status(|s| {
+                s.tip_block_number = 1_000;
+                s.sync_ema_rate = Some(39.17);
+            })
+            .unwrap();
+        store.mark_runtime_run_start("run-1", 1_000).unwrap();
+        store
+            .mark_runtime_shutdown("run-1", "run_completed", 0)
+            .unwrap();
+        let status = build_sync_status(&store, 3_000).unwrap();
+        assert_eq!(status.sync_mode, "stalled");
+        assert!(!status.is_syncing);
+        assert_eq!(status.blocks_behind, 2_000);
+        assert_eq!(status.ema_blocks_per_second, None);
+        assert_eq!(status.estimated_time, None);
+        assert!(matches!(
+            status.indexer,
+            crate::response::IndexerStatusResponse::Stopped { exit_code: 0, .. }
+        ));
+    }
+
     /// A `new_block` push must never carry rolling network statistics. Pushing
     /// them meant a second computation path: the broadcaster derived the
     /// "average" block time from the newest block pair alone, so the client
@@ -634,6 +549,7 @@ mod tests {
                 is_syncing: false,
                 synced_block: 20_022_562,
                 tip_block: 20_022_562,
+                blocks_behind: 0,
                 progress: 100.0,
                 estimated_time: None,
                 chart_data_may_be_incomplete: false,
@@ -645,6 +561,9 @@ mod tests {
                 started_at: None,
                 elapsed_time: None,
                 total_time: None,
+                indexer: crate::response::IndexerStatusResponse::Running {
+                    heartbeat_at: 1_785_513_621,
+                },
             }),
         };
 

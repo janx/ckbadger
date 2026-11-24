@@ -131,6 +131,32 @@ fn exact_bounds(value: &mut Value) {
     }
 }
 
+/// A decoder step's description as `currentPattern` serves it: the decoder
+/// crate's reading (`supported`, or `unsupported` — the explorer describes no
+/// byte mapping for that decoder binary), or `unreadable` (R4, lane J, J6) —
+/// the creator wrote a decoder hash of another width than 32 bytes, or a
+/// pattern the binary's reviewed dialect does not parse. Kept apart so
+/// `unsupported` keeps its one meaning.
+enum StepDescription {
+    Pattern(ckbadger_dob_decoder::pattern::PatternDescription),
+    Unreadable { reason: String },
+}
+
+impl StepDescription {
+    fn to_json(&self) -> Result<Value> {
+        Ok(match self {
+            StepDescription::Pattern(description) => {
+                let mut value = serde_json::to_value(description)?;
+                exact_bounds(&mut value);
+                value
+            }
+            StepDescription::Unreadable { reason } => {
+                json!({"status":"unreadable","reason":reason})
+            }
+        })
+    }
+}
+
 fn current_pattern(
     state: &AppState,
     cluster: Option<&ObjectEntry>,
@@ -146,12 +172,34 @@ fn current_pattern(
     let Some(dob) = metadata.get("dob") else {
         return Ok(json!({"status":"notDob","steps":[]}));
     };
+    use ckbadger_dob_decoder::pattern::PatternDescription;
     use ckbadger_dob_decoder::types::DecoderRef;
     use ckbadger_indexer::sync::dob_decode_worker::{
         parse_decoder_steps, parse_dob_version_from_cluster,
     };
-    let version = parse_dob_version_from_cluster(dob)?;
-    let mut parsed_steps = parse_decoder_steps(dob)?;
+    // R4 (lane J): the description is the cluster creator's bytes. A `dob`
+    // the decoder's own parsers refuse is a status of its own, with their
+    // reason and no steps — the indexer's DOB decode worker refuses the same
+    // `dob` with the same two parsers and records each DOB spore of the
+    // cluster as failed (`ClusterMetadataInvalid`).
+    //
+    // The description read here is the cluster's stored row, which holds the
+    // cell's bytes as the chain has them (the indexer writes it from the
+    // cluster cell). So the API cannot tell a row damaged in the store from a
+    // description its creator wrote that the parsers refuse: both read as
+    // `dobUnreadable` (a non-JSON description as `notDob`), not as a 500
+    // (round 3 of lane "rvom harvest, no re-sync", item 6; the reader's
+    // finding 6, no change).
+    let unreadable =
+        |e: anyhow::Error| json!({"status":"dobUnreadable","reason":format!("{e:#}"),"steps":[]});
+    let version = match parse_dob_version_from_cluster(dob) {
+        Ok(version) => version,
+        Err(e) => return Ok(unreadable(e)),
+    };
+    let mut parsed_steps = match parse_decoder_steps(dob) {
+        Ok(steps) => steps,
+        Err(e) => return Ok(unreadable(e)),
+    };
     if version == ckbadger_indexer::sync::dob_decode_worker::DobVersion::V0 {
         parsed_steps.truncate(1);
     }
@@ -161,49 +209,81 @@ fn current_pattern(
             DecoderRef::CodeHash(hash) => ("code_hash", hash),
             DecoderRef::TypeId(hash) => ("type_id", hash),
         };
-        let hash: [u8; 32] = hash
-            .as_slice()
-            .try_into()
-            .context("DOB decoder hash width")?;
         let reference = format!("0x{}", hex::encode(hash));
         let decoder = json!({"type":kind,"hash":reference});
-        let binary = match step.decoder_ref {
-            DecoderRef::CodeHash(_) => Some(hash.to_vec()),
-            DecoderRef::TypeId(_) => asset_protocol::current_type_id_binary(state, &hash)
-                .with_context(|| format!("DOB decoder type_id args={reference}"))?,
-        };
-        let (description, mapped) = if let Some(binary) = &binary {
-            let hash: [u8; 32] = binary
-                .as_slice()
-                .try_into()
-                .context("DOB binary hash width")?;
-            let desc = ckbadger_dob_decoder::pattern::describe_serialized_pattern(
-                &hash,
-                &step.pattern_json,
-            )?;
-            let mapped = if matches!(
-                desc,
-                ckbadger_dob_decoder::pattern::PatternDescription::Supported { .. }
-            ) {
-                dna.map(|d| ckbadger_dob_decoder::pattern::map_dna(&desc, d))
-                    .transpose()?
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            (desc, mapped)
-        } else {
-            (
-                ckbadger_dob_decoder::pattern::PatternDescription::Unsupported {
+        // `dnaUnmapped` (R4, lane J): why this DNA's bytes are not mapped by
+        // a step whose pattern is described — a minter writes DNA of any
+        // length, and an exact-range (legacy) pattern needs every byte.
+        let (binary, description, mapped, dna_unmapped) = match <[u8; 32]>::try_from(
+            hash.as_slice(),
+        ) {
+            // A decoder hash the creator wrote at another width names no
+            // binary: said on this step.
+            Err(_) => (
+                None,
+                StepDescription::Unreadable {
                     reason: format!(
-                        "decoder reference has no current executable cell: {kind} {reference}"
+                        "the decoder hash is {} bytes, not 32: {kind} {reference}",
+                        hash.len()
                     ),
                 },
                 Vec::new(),
-            )
+                None,
+            ),
+            Ok(hash) => {
+                let binary = match step.decoder_ref {
+                    DecoderRef::CodeHash(_) => Some(hash.to_vec()),
+                    DecoderRef::TypeId(_) => {
+                        asset_protocol::current_type_id_binary(state, &hash)
+                            .with_context(|| format!("DOB decoder type_id args={reference}"))?
+                    }
+                };
+                match &binary {
+                    None => (
+                        None,
+                        StepDescription::Pattern(PatternDescription::Unsupported {
+                            reason: format!(
+                                "decoder reference has no current executable cell: {kind} {reference}"
+                            ),
+                        }),
+                        Vec::new(),
+                        None,
+                    ),
+                    Some(binary) => {
+                        let binary_hash: [u8; 32] = binary
+                            .as_slice()
+                            .try_into()
+                            .context("DOB binary hash width")?;
+                        // The pattern is the creator's: one the binary's
+                        // reviewed dialect does not parse is said on this step.
+                        let description =
+                            match ckbadger_dob_decoder::pattern::describe_serialized_pattern(
+                                &binary_hash,
+                                &step.pattern_json,
+                            ) {
+                                Ok(description) => StepDescription::Pattern(description),
+                                Err(e) => StepDescription::Unreadable {
+                                    reason: format!("{e:#}"),
+                                },
+                            };
+                        let (mapped, dna_unmapped) = match (&description, dna) {
+                            (
+                                StepDescription::Pattern(
+                                    described @ PatternDescription::Supported { .. },
+                                ),
+                                Some(dna),
+                            ) => match ckbadger_dob_decoder::pattern::map_dna(described, dna) {
+                                Ok(mapped) => (mapped, None),
+                                Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+                            },
+                            _ => (Vec::new(), None),
+                        };
+                        (Some(binary.clone()), description, mapped, dna_unmapped)
+                    }
+                }
+            }
         };
-        let mut desc = serde_json::to_value(description)?;
-        exact_bounds(&mut desc);
+        let desc = description.to_json()?;
         let mut bytes = serde_json::to_value(mapped)?;
         for gene in bytes.as_array_mut().expect("mapped array") {
             for key in ["declaredByteOffset", "declaredByteLength"] {
@@ -212,7 +292,7 @@ fn current_pattern(
                 }
             }
         }
-        steps.push(json!({"step":index,"decoderReference":decoder,"decoderBinaryHash":binary.map(|h|format!("0x{}",hex::encode(h))),"description":desc,"bytes":bytes}));
+        steps.push(json!({"step":index,"decoderReference":decoder,"decoderBinaryHash":binary.map(|h|format!("0x{}",hex::encode(h))),"description":desc,"bytes":bytes,"dnaUnmapped":dna_unmapped}));
     }
     Ok(
         json!({"status":"dob","version":version.number(),"source":"currentCanonicalDecoder","steps":steps}),

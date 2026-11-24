@@ -1621,6 +1621,8 @@ describe('renderMarkdownPage', () => {
     expect(result.body).toContain('# Uncle 8775637');
     expect(result.body).toContain('included by block 8775638 as its uncle 0');
     expect(result.body).toContain(`| canonicalAtHeight | ${blockUncle.canonicalAtHeight.hash} |`);
+    // R6 (lane J): the header's exact time beside its date.
+    expect(result.body).toContain(`| timestampMs | ${blockUncle.timestampMs} |`);
     const bad = await renderMarkdownPage({
       page: parseMarkdownSourcePath('/blocks/8775638/uncles/x'),
       searchParams: new URLSearchParams(),

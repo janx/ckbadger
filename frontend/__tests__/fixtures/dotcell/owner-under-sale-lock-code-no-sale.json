@@ -1,0 +1,40 @@
+{
+  "children": [],
+  "childrenHasMore": false,
+  "childrenNextCursor": null,
+  "createdAtBlock": 20518306,
+  "createdAtTx": "0xd1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+  "expiredAt": 1821507678,
+  "graceEndsAt": 1824099678,
+  "identityId": "0x62d71147ac82b83c8531126cacb0d2f072bfd94a",
+  "isLive": true,
+  "label": "support",
+  "layoutVersion": 3,
+  "liveOutPoint": {
+    "index": 1,
+    "txHash": "0xd1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+  },
+  "manager": {
+    "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq0pu8s7rc0pu8s7rc0pu8s7rc0pu8s7rcgzj9g2u",
+    "hashPrefix": "0xc932221874dbb9ea3c9c558aa3fb6fce86d5b042",
+    "lockHash": "0xc932221874dbb9ea3c9c558aa3fb6fce86d5b042032b7a92dcfb988da221a6a9",
+    "lockScriptName": "Default Lock",
+    "lockScriptNameBy": null
+  },
+  "name": "support.cell",
+  "namespaceArgs": "0xb4f4302965b7d6421481a520ee7eb5971a5e808c",
+  "nextId": "0x6565656565656565656565656565656565656565",
+  "owner": {
+    "address": "ckb1qqyxer6wn4p89c7lht9rn9uj7ucwvcz9j858jv0wd4nsg73ujqy8jqg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zeqlgpt",
+    "hashPrefix": "0x8fb85cbb7fe08bf8536119eefec163146bc159c5",
+    "lockHash": "0x8fb85cbb7fe08bf8536119eefec163146bc159c57f03857d3bba3a7cc4e0ea91",
+    "lockScriptName": "Cells Sale Lock",
+    "lockScriptNameBy": null
+  },
+  "ownerNameCount": 1,
+  "parent": null,
+  "records": [],
+  "recordsHash": "0x7272727272727272727272727272727272727272727272727272727272727272",
+  "sale": null,
+  "state": "active"
+}

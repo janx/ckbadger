@@ -907,7 +907,9 @@ export async function renderMarkdownPage(
             ['number', uncle.number],
             ['hash', uncle.hash],
             ['parentHash', uncle.parentHash],
+            // R6 (lane J): null when the header's time is not a date; the exact value is next.
             ['timestamp', uncle.timestamp],
+            ['timestampMs', uncle.timestampMs],
             ['epochNumber', uncle.epochNumber],
             ['epochIndex', uncle.epochIndex],
             ['epochLength', uncle.epochLength],

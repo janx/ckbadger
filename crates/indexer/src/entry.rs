@@ -445,7 +445,9 @@ pub async fn run_indexer_sync(mut config: Config) -> Result<()> {
         let mut suppressed_stall_warns: u64 = 0;
         let mut last_bulk_disk_state: Option<String> = None;
         loop {
-            tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
+            // the heartbeat's interval, which the store crate's bound of a silent run is read
+            // against (ckbadger_store::indexer_activity)
+            tokio::time::sleep(ckbadger_store::RUNTIME_HEARTBEAT_INTERVAL).await;
 
             let progress = indexer_for_progress.progress();
             let ema_rate = progress.ema_blocks_per_second();

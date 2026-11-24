@@ -101,11 +101,12 @@ memtable under a write lock. See POSTMORTEM `IDX-007`.
 - Loads the pipeline epoch once per fetch cycle and tags the batch with it; when the remembered next
   block belongs to an older epoch (a pipeline reset since), re-reads db_tip and starts after it
   (`plan_fetch_start`, `crates/indexer/src/sync/diagnostics.rs`)
-- On fetch error, waits 5s and forgets its next block for recovery
+- On fetch error, waits 5s and retries from the same block: nothing was sent, so its position
+  still holds (`cursor_after_fetch_cycle`, `crates/indexer/src/sync/diagnostics.rs`)
 
 ```rust
-type FetchedBatch = (u64, u64, Vec<BlockResponseWithCycles>);
-//                  start  end   raw blocks with cycles data
+type FetchedBatch = (u64, u64, u64, u64, Arc<Vec<BlockResponseWithCycles>>);
+//                  epoch start end  chain_tip  raw blocks with cycles data
 ```
 
 ### Stage 2: Parser (CPU + DB Prefetch)
@@ -510,6 +511,13 @@ stall warnings in a single catch-up. The warning line carries `writer_phase_idle
 The TUI derives liveness the same way: `stale_age_secs` reads `RuntimeDiagData.heartbeat_age_secs`
 — the runtime heartbeat written on every 3-second tick — not the `updated_at` of the memory
 sample, which in live mode lags by up to 30 s and says nothing about whether the writer is alive.
+
+Whether the indexer writes is one decision, in the store crate
+(`ckbadger_store::indexer_activity`): an active run whose heartbeat is at most
+`RUNTIME_HEARTBEAT_SILENT_AFTER_SECS` (60 s) old is running, an older one silent, a recorded
+shutdown stopped, no run at all none. The loop's interval is the same crate's
+`RUNTIME_HEARTBEAT_INTERVAL` (3 s). The TUI's `STALE` and the API's `syncStatus.indexer` read that
+one rule; the API never calls a store "syncing" from its lag alone.
 
 ### Live-Sync Health CSV
 

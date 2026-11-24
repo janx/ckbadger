@@ -38,16 +38,44 @@ export function DidDocumentReadout({ protocol }: { protocol: DidProtocol }) {
   const versions = protocol.versions;
   const n = versions.length;
   if (!n) throw new Error(`${protocol.itemId}: did:ckb has no versions`);
-  const docs = versions.map((v) => readDidDocument(v.decoded.document));
+  // R1 (lane J): a version whose document the API cannot read has no reading (null).
+  const docs = versions.map((v) =>
+    v.decoded.documentUnreadable === null ? readDidDocument(v.decoded.document) : null
+  );
   const current = docs[n - 1];
-  // The handle's last change: walk back while earlier versions name the same handles.
+  const last = versions[n - 1].decoded;
+  if (current === null || last.documentUnreadable !== null)
+    return (
+      <section aria-label="DID document" className="min-w-0 space-y-3">
+        <PromptHeading
+          command="DID document"
+          args={`version ${n} of ${n}`}
+          note="read from the cell"
+        />
+        <p className="text-text max-w-measure [overflow-wrap:anywhere]">
+          The document in its cell cannot be read: {last.documentUnreadable}. The cell’s bytes are
+          in the raw evidence below.
+        </p>
+      </section>
+    );
+  // The handle's last change: walk back while earlier versions name the same handles. A version
+  // whose document cannot be read ends the walk: whether it named them is unknown.
   const same = (a: string[], b: string[]) => a.join('\n') === b.join('\n');
   let handleFrom = n - 1;
-  while (handleFrom > 0 && same(docs[handleFrom - 1].handles, current.handles)) handleFrom--;
+  while (handleFrom > 0) {
+    const before = docs[handleFrom - 1];
+    if (before === null || !same(before.handles, current.handles)) break;
+    handleFrom--;
+  }
+  const previous = handleFrom > 0 ? docs[handleFrom - 1] : undefined;
   const keyChanged = (name: string, key: string) => {
     let from = n - 1;
-    while (from > 0 && docs[from - 1].signingKeys.some((k) => k.name === name && k.key === key))
+    while (from > 0) {
+      const before = docs[from - 1];
+      if (before === null || !before.signingKeys.some((k) => k.name === name && k.key === key))
+        break;
       from--;
+    }
     return from;
   };
   return (
@@ -68,13 +96,15 @@ export function DidDocumentReadout({ protocol }: { protocol: DidProtocol }) {
           ) : (
             <span className="text-text">none</span>
           )}
-          {handleFrom > 0 && (
+          {previous !== undefined && (
             <span className="text-text text-small">
               was{' '}
               <span className="text-text">
-                {docs[handleFrom - 1].handles.length
-                  ? docs[handleFrom - 1].handles.map((h) => `at://${h}`).join(', ')
-                  : 'no handle'}
+                {previous === null
+                  ? 'not readable'
+                  : previous.handles.length
+                    ? previous.handles.map((h) => `at://${h}`).join(', ')
+                    : 'no handle'}
               </span>{' '}
               until <Utc8Date timestamp={versions[handleFrom].cell.timestamp} />
             </span>
@@ -143,8 +173,11 @@ export function AmongDidCkb({
   collectionHref,
 }: {
   distribution: DidPdsDistribution;
-  /** This identity's own PDS endpoints (the API's `pdsEndpoints`). */
-  endpoints: readonly string[];
+  /**
+   * This identity's own PDS endpoints (the API's `pdsEndpoints`); null when its document cannot
+   * be read (R1, lane J).
+   */
+  endpoints: readonly string[] | null;
   collectionHref: string;
 }) {
   const total = distribution.totalLiveIdentities;
@@ -156,7 +189,7 @@ export function AmongDidCkb({
       count: g.count,
       color: CLASS_COLORS.identities,
       opacity: RANK_OPACITY[Math.min(i, RANK_OPACITY.length - 1)],
-      mine: endpoints.includes(g.endpoint),
+      mine: endpoints !== null && endpoints.includes(g.endpoint),
     })),
     ...(distribution.withoutPds > 0
       ? [
@@ -166,7 +199,20 @@ export function AmongDidCkb({
             count: distribution.withoutPds,
             color: CLASS_COLORS.ckb,
             opacity: 1,
-            mine: endpoints.length === 0,
+            mine: endpoints !== null && endpoints.length === 0,
+          },
+        ]
+      : []),
+    // R1 (lane J): documents that cannot be read name no server anyone can count.
+    ...(distribution.unreadableDocuments > 0
+      ? [
+          {
+            key: '(unreadable)',
+            label: 'document not readable',
+            count: distribution.unreadableDocuments,
+            color: CLASS_COLORS.ckb,
+            opacity: RANK_OPACITY[RANK_OPACITY.length - 1],
+            mine: endpoints === null,
           },
         ]
       : []),

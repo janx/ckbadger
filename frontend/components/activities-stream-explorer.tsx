@@ -544,11 +544,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
       >
         <div
           data-testid="activities-stream-sticky-stack"
-          className={cn(
-            'sticky z-30',
-            BELOW_STICKY_HEADER,
-            hasPending && 'shadow-[var(--m-raised-shadow)]'
-          )}
+          className={cn('sticky z-30', BELOW_STICKY_HEADER)}
         >
           {hasPending && (
             <button

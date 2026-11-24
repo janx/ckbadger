@@ -82,6 +82,43 @@ it('moves the expiry’s day count and its state with the one clock (E4)', async
     vi.useRealTimers();
   }
 });
+// Round 2 of the harvest lane (the lead's ruling on J2): the account's registration is the API's
+// item's, what the stored row has, never worked out by the page from its versions. The item of an
+// account whose latest cell's transaction carries no account data states none: the page says so,
+// draws no term (a term has nothing to begin at), and keeps the expiry its cell records.
+it('says a registration its item does not state, and draws no term for it', async () => {
+  const { registeredAt: _stated, ...item } = identityItem('dotbit');
+  expect(_stated).toBe(1600000000);
+  vi.mocked(api.getDotbitItemDetail).mockResolvedValue({ ...item, bitCells: [] });
+  const protocol = structuredClone(evidence);
+  const latest = protocol.versions.at(-1)!;
+  (protocol.versions as unknown[])[protocol.versions.length - 1] = {
+    ...latest,
+    decoded: {
+      accountId: latest.decoded.accountId,
+      nextAccountId: null,
+      nextAccountName: null,
+      expiredAt: latest.decoded.expiredAt,
+      owner: latest.decoded.owner,
+      manager: latest.decoded.manager,
+      lockUnreadable: null,
+      witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+    },
+  };
+  vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
+  render(<Page identityId={evidence.itemId} />);
+  expect(
+    await screen.findByText('Its term is not drawn: its registration date is not stated.')
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: /^Term/ })).toBeNull();
+  const fact = (label: string) =>
+    Array.from(document.querySelectorAll('[data-role="metrics"] dl > div')).find(
+      (f) => f.querySelector('dt')?.textContent === label
+    );
+  expect(fact('Registered')).toHaveTextContent(/^Registerednot stated$/);
+  expect(fact('Expires')).toHaveTextContent('2030-03-18');
+  expect(screen.queryAllByRole('alert')).toEqual([]);
+});
 it('keeps recycled identity history while showing no live capacity', async () => {
   vi.mocked(api.getDotbitItemDetail).mockResolvedValue({
     ...identityItem('dotbit'),
@@ -291,7 +328,7 @@ it('reads like the .bit board: badge, summary, held-until bar, domain facts, int
   const tier1 = document.querySelector('[data-tier="1"]')!;
   expect(tier1).not.toHaveTextContent(/witness version|account status|algorithm \d/);
   expect(
-    screen.getByRole('region', { name: 'Account data, from the witness' }).closest('[data-tier]')
+    screen.getByRole('region', { name: 'Account data · cell and witness' }).closest('[data-tier]')
   ).toHaveAttribute('data-tier', '2');
   // No second heading repeating the name (ID-B4); no raw Unix seconds in tier 1 (ID-C7) — the
   // decoded JSON in tier 2 keeps them as the evidence they are.

@@ -7,7 +7,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use ckb_types::utilities::compact_to_difficulty as ckb_compact_to_difficulty;
-use ckbadger_common::sync::{format_duration_smart, BackgroundTaskEntry, SyncProgressData};
+use ckbadger_common::epoch::{header_epoch, HeaderEpoch};
+use ckbadger_common::sync::BackgroundTaskEntry;
 use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::types::{CachedBlockHeader, DailyAddressCohort, DailyCellDistribution};
 use serde::{Deserialize, Serialize};
@@ -126,6 +127,12 @@ pub struct DeepForkStatus {
 #[serde(rename_all = "camelCase")]
 pub struct NetworkStats {
     pub latest_block: i64,
+    /// The hash of block `latest_block`, from the same tip header (`0x` + 64
+    /// lowercase hex, as `/blocks/{n}` serves it).
+    pub latest_block_hash: String,
+    /// That block's transaction count (cellbase included), as `/blocks/{n}`
+    /// serves it.
+    pub latest_block_transactions_count: i32,
     pub avg_block_time: Option<String>,
     /// Human-readable H/s, absent until a measurable block span exists.
     pub hash_rate: Option<String>,
@@ -2858,11 +2865,8 @@ fn require_node_tip(result: Result<u64, String>) -> Result<u64, ApiRouteError> {
 }
 
 /// Blocks left in block `block`'s epoch, counting itself, by the one rule for the epoch a header
-/// states (the frontend's `checkHeaderEpoch`). Every header after genesis passes CKB's header
-/// verifier, whose `EpochNumberWithFraction::is_well_formed` asks index < length; the genesis
-/// header carries the zero epoch (`build_genesis`: `new_unchecked(0, 0, 0)`, CKB's `is_genesis`),
-/// the one header with no length. So the zero epoch is block 0's alone and leaves no count: `None`.
-/// The zero epoch on a later block, or any other index at or past its length, is an error naming
+/// states, [`ckbadger_common::epoch::header_epoch`]. The genesis zero epoch states no length and
+/// leaves no count: `None`. A header epoch no CKB header can state is that rule's error, naming
 /// the block.
 fn epoch_blocks_left(
     block: i64,
@@ -2870,22 +2874,12 @@ fn epoch_blocks_left(
     index: i32,
     length: i32,
 ) -> Result<Option<u128>, ApiRouteError> {
-    let written = format!("{number}({index}/{length})");
-    if number == 0 && index == 0 && length == 0 {
-        if block != 0 {
-            return Err(ApiError::internal(format!(
-                "block {block}: epoch {written} is the genesis header's alone; every later \
-                 header states its epoch's length"
-            )));
-        }
-        return Ok(None);
+    match header_epoch(block, number, index, length)
+        .map_err(|error| ApiError::internal(error.to_string()))?
+    {
+        HeaderEpoch::Genesis => Ok(None),
+        HeaderEpoch::InEpoch { index, length, .. } => Ok(Some((length - index) as u128)),
     }
-    if number < 0 || index < 0 || length <= 0 || index >= length {
-        return Err(ApiError::internal(format!(
-            "invalid epoch progress on block {block}: epoch {written}"
-        )));
-    }
-    Ok(Some((length - index) as u128))
 }
 
 async fn fetch_network_stats_from_db(
@@ -2906,6 +2900,8 @@ async fn fetch_network_stats_from_db(
 
     let (
         latest_block,
+        latest_block_hash,
+        latest_block_transactions_count,
         epoch_number,
         epoch_index,
         epoch_length,
@@ -2922,6 +2918,8 @@ async fn fetch_network_stats_from_db(
             })?;
             (
                 block_num,
+                format!("0x{}", hex::encode(&header.hash)),
+                header.transactions_count,
                 header.epoch_number,
                 header.epoch_index,
                 header.epoch_length,
@@ -3037,10 +3035,6 @@ async fn fetch_network_stats_from_db(
     let store_sync = store
         .get_sync_status()
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let synced_block = store_sync.tip_block_number;
-    let db_ema_rate = store_sync.sync_ema_rate;
-    let sync_started_at = store_sync.sync_started_at;
-    let bulk_sync_completed_at = store_sync.bulk_sync_completed_at;
 
     let (
         deep_fork_detected,
@@ -3066,132 +3060,15 @@ async fn fetch_network_stats_from_db(
         (false, None, None, None, None, None)
     };
 
-    let blocks_behind = tip_block - synced_block;
-    let is_syncing = blocks_behind > 100;
-    let is_bulk_syncing = blocks_behind > 1000;
-
-    let sync_mode = if bulk_sync_completed_at.is_some() && !is_syncing {
-        "synced".to_string()
-    } else if is_bulk_syncing {
-        "bulk".to_string()
-    } else if is_syncing {
-        "normal".to_string()
-    } else {
-        "synced".to_string()
-    };
-
-    let now = Utc::now().timestamp();
-    let elapsed_time = sync_started_at.map(|started| {
-        let end = bulk_sync_completed_at.unwrap_or(now);
-        format_duration_smart((end - started) as f64)
-    });
-
-    let total_time =
-        if let (Some(started), Some(completed)) = (sync_started_at, bulk_sync_completed_at) {
-            Some(format_duration_smart((completed - started) as f64))
-        } else {
-            None
-        };
-
-    let sync_progress_from_store: Option<SyncProgressData> = store
-        .get_sync_progress()
-        .map_err(|e| {
-            ApiError::internal(format!(
-                "failed to read sync progress at block {latest_block}: {e}"
-            ))
-        })?
-        .map(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|e| {
-                ApiError::internal(format!(
-                    "invalid sync progress at block {latest_block}: {e}"
-                ))
-            })
-        })
-        .transpose()?;
-
-    let (
-        progress,
-        estimated_time,
-        blocks_per_second,
-        ema_blocks_per_second,
-        txs_per_second,
-        ema_txs_per_second,
-    ) = if let Some(ref sp) = sync_progress_from_store {
-        let stale = Utc::now().timestamp() - sp.updated_at > 60;
-        if !stale && is_syncing {
-            (
-                sp.progress_percentage,
-                Some(sp.eta_formatted.clone()),
-                Some(sp.blocks_per_second),
-                Some(sp.ema_blocks_per_second),
-                sp.txs_per_second,
-                sp.ema_txs_per_second,
-            )
-        } else {
-            let p = if tip_block > 0 {
-                (synced_block as f64 / tip_block as f64 * 100.0).min(100.0)
-            } else {
-                0.0
-            };
-            let (ema, eta) = if is_syncing {
-                if let Some(rate) = db_ema_rate {
-                    if rate > 0.0 {
-                        let remaining = blocks_behind as f64;
-                        let eta_secs = remaining / rate;
-                        let eta_str = format_duration_smart(eta_secs);
-                        (Some(rate), Some(eta_str))
-                    } else {
-                        (Some(rate), None)
-                    }
-                } else {
-                    (None, None)
-                }
-            } else {
-                (None, None)
-            };
-            (p, eta, ema, ema, None, None)
-        }
-    } else {
-        let p = if tip_block > 0 {
-            (synced_block as f64 / tip_block as f64 * 100.0).min(100.0)
-        } else {
-            0.0
-        };
-        let (ema, eta) = if is_syncing {
-            if let Some(rate) = db_ema_rate {
-                if rate > 0.0 {
-                    let remaining = blocks_behind as f64;
-                    let eta_secs = remaining / rate;
-                    let eta_str = format_duration_smart(eta_secs);
-                    (Some(rate), Some(eta_str))
-                } else {
-                    (Some(rate), None)
-                }
-            } else {
-                (None, None)
-            }
-        } else {
-            (None, None)
-        };
-        (p, eta, ema, ema, None, None)
-    };
-
-    let sync_status = SyncStatus {
-        is_syncing,
-        synced_block,
+    // How far behind the node the store is and whether its indexer writes: the one builder the
+    // realtime push of a new block reads too (crate::sync_status).
+    let sync_status = crate::sync_status::build_sync_status(
+        store,
+        &store_sync,
         tip_block,
-        progress,
-        estimated_time,
-        chart_data_may_be_incomplete: blocks_behind > 1000,
-        blocks_per_second,
-        ema_blocks_per_second,
-        txs_per_second,
-        ema_txs_per_second,
-        sync_mode,
-        started_at: sync_started_at,
-        elapsed_time,
-        total_time,
-    };
+        Utc::now().timestamp(),
+    )
+    .map_err(|e| ApiError::internal(format!("sync status at block {latest_block}: {e:#}")))?;
 
     let deep_fork_status = DeepForkStatus {
         detected: deep_fork_detected,
@@ -3233,6 +3110,8 @@ async fn fetch_network_stats_from_db(
 
     Ok(NetworkStats {
         latest_block,
+        latest_block_hash,
+        latest_block_transactions_count,
         avg_block_time,
         hash_rate: hash_rate.map(format_hash_rate),
         difficulty: format_difficulty(difficulty),

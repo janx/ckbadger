@@ -18,18 +18,27 @@ export interface PatternGene {
 
 /**
  * Every gene of a DOB pattern, step by step (`<step>:<gene index>`): a mapped step's genes from the
- * API, an unmapped step's from the pattern its cluster's description declares (`stepGenes`).
+ * API, an unmapped step's from the pattern its cluster's description declares (`stepGenes`); and,
+ * per step whose declared pattern is not read, why (R4, lane J, J6: what the description's author
+ * wrote, said on that step; the other steps stand).
  */
-export function patternGenes(
+export function patternReading(
   pattern: CurrentPattern,
   description: string | null | undefined,
   context: string
-): PatternGene[] {
-  if (pattern.status !== 'dob') return [];
-  return pattern.steps.flatMap((step) => {
-    const { source, genes } = stepGenes(step, description, context);
-    return genes.map((gene) => ({ key: `${step.step}:${gene.index}`, gene, source }));
+): { genes: PatternGene[]; notRead: Map<number, string> } {
+  const notRead = new Map<number, string>();
+  if (pattern.status !== 'dob') return { genes: [], notRead };
+  const genes = pattern.steps.flatMap((step) => {
+    const read = stepGenes(step, description, context);
+    if (read.notRead !== undefined) notRead.set(step.step, read.notRead);
+    return read.genes.map((gene) => ({
+      key: `${step.step}:${gene.index}`,
+      gene,
+      source: read.source,
+    }));
   });
+  return { genes, notRead };
 }
 
 /** A gene's declared range as exact integers (decimal strings in the API). */

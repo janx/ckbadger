@@ -104,6 +104,9 @@ function ScopedIdentity({ config, identityId }: Props) {
       createdAtBlock={item.createdAtBlock}
       error={detail.error}
       bitCells={config.standard === 'dotbit' ? dotbitBitCells(item) : undefined}
+      // a `.bit` account's registration is its item's, what the stored row has; none where the
+      // item carries no `registeredAt`
+      registeredAt={config.standard === 'dotbit' ? (item.registeredAt ?? null) : undefined}
     />
   );
 }

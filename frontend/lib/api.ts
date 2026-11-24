@@ -212,7 +212,13 @@ interface Block {
     number: number;
     hash: string;
     parentHash: string;
-    timestamp: string;
+    /**
+     * R6 (lane J): RFC 3339 of the uncle header's timestamp; null when that value is not a date
+     * (consensus does not check an uncle's timestamp — any u64). `timestampMs` is always exact.
+     */
+    timestamp: string | null;
+    /** The uncle header's timestamp exactly: milliseconds, a decimal string. */
+    timestampMs: string;
     proposalIds: string[];
   }>;
   number: number;
@@ -252,9 +258,16 @@ interface BlockUncle {
   number: number;
   hash: string;
   parentHash: string;
-  timestamp: string;
-  /** `index/length` within the epoch, as on `Block`. */
-  epoch: string;
+  /** R6 (lane J): null when the header's timestamp is not a date; `timestampMs` is exact. */
+  timestamp: string | null;
+  /** The header's timestamp exactly: milliseconds, a decimal string. */
+  timestampMs: string;
+  /**
+   * `index/length` within the epoch, as on `Block`; null when the header's fraction is no position
+   * (index not below length, or length 0): consensus checks an uncle's epoch number only, and
+   * `epochIndex` / `epochLength` are as held (round 3 of lane "rvom harvest, no re-sync", item 3).
+   */
+  epoch: string | null;
   epochNumber: number;
   epochIndex: number;
   epochLength: number;
@@ -265,14 +278,21 @@ interface BlockUncle {
   transactionsRoot: string;
   proposalsHash: string;
   extraHash: string;
-  dao: { raw: string; c: string; ar: string; s: string; u: string };
+  /**
+   * The DAO field as the header holds it; `arIsRate` false when its AR is 0, which no accumulated
+   * rate is (consensus does not check an uncle's DAO field; round 3, item 3).
+   */
+  dao: { raw: string; c: string; ar: string; s: string; u: string; arIsRate: boolean };
   proposalIds: string[];
   includedBy: { number: number; hash: string; index: number };
   canonicalAtHeight: { number: number; hash: string };
   // F2 blocks (R10, BA-43): the uncle's sibling facts, computed by the API.
   /** `canonicalAtHeight.number` when that block shares the uncle's parent; otherwise null. */
   sameParentAs: number | null;
-  /** Uncle timestamp minus its sibling's, in ms (negative if older); null exactly when `sameParentAs` is. */
+  /**
+   * Uncle timestamp minus its sibling's, in ms (negative if older); null when `sameParentAs` is
+   * null or the uncle's timestamp is not a date (`timestamp` null).
+   */
   msAfterSibling: number | null;
   // F2 blocks (R2b-a 6, BA-41): the header's packed epoch as hex, as `Block.rawHeader.epoch`.
   rawEpoch: string;
@@ -342,25 +362,61 @@ interface Transaction {
 
 type TransactionStatus = 'committed' | 'pending' | 'proposed';
 
+/**
+ * Whether the store's indexer writes (`syncStatus.indexer`), read by the API from the runtime
+ * status the indexer keeps: an active run whose heartbeat is at most 60 s old (`running`), one
+ * whose heartbeat is older with no shutdown recorded (`silent`: nothing written since
+ * `heartbeatAt`), the recorded shutdown (`stopped`), no run recorded (`none`). Unix seconds.
+ */
+type IndexerStatus =
+  | { state: 'running'; heartbeatAt: number }
+  | { state: 'silent'; heartbeatAt: number }
+  | { state: 'stopped'; stoppedAt: number; reason: string; exitCode: number }
+  | { state: 'none' };
+
+/**
+ * The store's sync (`/statistics/network`'s `syncStatus`, and every `new_block` push's): two facts,
+ * how far behind the node the store is (`blocksBehind`) and whether its indexer writes (`indexer`),
+ * and the API's verdict of the two (`syncMode`). Pages read the verdict through lib/sync-verdict.ts
+ * and never derive it again from the lag. An API older than the page sends neither `blocksBehind`
+ * nor `indexer`: the page's state for "not known".
+ */
 interface SyncStatus {
+  /** `syncMode` is `bulk` or `normal`: the indexer writes and is more than 100 blocks behind. */
   isSyncing: boolean;
   syncedBlock: number;
   tipBlock: number;
+  /** `tipBlock - syncedBlock` (below 0 while the node is behind the store). */
+  blocksBehind?: number;
   progress: number;
+  /** Null unless `isSyncing`. */
   estimatedTime: string | null;
+  /** The lag alone: more than 1,000 blocks behind, whether or not the indexer writes. */
   chartDataMayBeIncomplete: boolean;
+  /** The speeds: null unless `isSyncing`. */
   blocksPerSecond: number | null;
   emaBlocksPerSecond: number | null;
   txsPerSecond?: number | null;
   emaTxsPerSecond?: number | null;
+  /**
+   * `bulk` / `normal`: the indexer writes and is behind (more than 1,000 / 100 blocks); `synced`:
+   * it writes at the tip; `stalled`: it does not write, at any lag. Read through
+   * lib/sync-verdict.ts, which refuses any other word.
+   */
   syncMode: string;
   startedAt: number | null;
+  /** To the bulk sync's completion, or to now while the indexer writes. */
   elapsedTime: string | null;
   totalTime: string | null;
+  indexer?: IndexerStatus;
 }
 
 interface NetworkStats {
   latestBlock: number;
+  /** The hash of block `latestBlock`, from the same tip header (0x + 64 lowercase hex). */
+  latestBlockHash: string;
+  /** Block `latestBlock`'s transaction count, from the same tip header. */
+  latestBlockTransactionsCount: number;
   avgBlockTime: string | null;
   hashRate: string | null;
   difficulty: string;
@@ -1852,7 +1908,13 @@ export type PatternDescription =
       rangePolicy: 'strict' | 'clipToDna';
       genes: GeneDefinition[];
     }
-  | { status: 'unsupported'; reason: string };
+  /** The explorer describes no byte mapping for this decoder binary. */
+  | { status: 'unsupported'; reason: string }
+  /**
+   * R4 (lane J, J6): the creator wrote a decoder hash of another width than 32 bytes, or a
+   * pattern the decoder binary's reviewed dialect does not parse; `reason` is the decoder's.
+   */
+  | { status: 'unreadable'; reason: string };
 export interface GeneBytes {
   geneIndex: number;
   declaredByteOffset: string;
@@ -1864,6 +1926,11 @@ export interface GeneBytes {
 }
 export type CurrentPattern =
   | { status: 'notDob'; steps: [] }
+  /**
+   * R4 (lane J): the cluster's description has a `dob` the decoder's parsers refuse (an undefined
+   * version, a decoder entry they cannot read); `reason` is theirs.
+   */
+  | { status: 'dobUnreadable'; reason: string; steps: [] }
   | {
       status: 'dob';
       version: number | null;
@@ -1874,6 +1941,13 @@ export type CurrentPattern =
         decoderBinaryHash: string | null;
         description: PatternDescription;
         bytes: GeneBytes[];
+        /**
+         * R4 (lane J): why this object's DNA maps no byte through a described pattern (an
+         * exact-range pattern needs more bytes than the DNA has); null otherwise, and always null
+         * in a cluster's insights (no DNA). The API always sends it (optional: older captured
+         * fixtures predate it).
+         */
+        dnaUnmapped?: string | null;
       }[];
     };
 export interface ObjectGenetics {
@@ -1949,7 +2023,8 @@ export interface ItemFeedContext {
   actedOn: 'self' | 'neighbour';
   /**
    * F2 identities (round 2) — R2b-b-19: what changed between the consumed and created version;
-   * null without both. `ownerChanged` is null for `.cell` (its owner lives in the data).
+   * null without both. `ownerChanged` is null for `.cell` (its owner lives in the data), and for
+   * a `.bit` row where either version's lock args name no das-lock key (`lockUnreadable`).
    */
   versionDiff?: {
     ownerChanged: boolean | null;
@@ -1982,22 +2057,61 @@ export interface CollectionFeedContext {
 }
 export type CollectionFeedActivity = GlobalActivity & { collectionContext: CollectionFeedContext };
 export type CollectionFeedTransaction = Transaction & { collectionContext: CollectionFeedContext };
-export interface DidProtocol {
+/**
+ * A did:ckb version as `/protocol` reads it. R1 (lane J): `documentUnreadable` is null when the
+ * cell's data was read as the did:ckb type script reads it; otherwise it is the decoder's reason,
+ * and only the DID and item id (both from the type args) are given.
+ */
+export type DidProtocol = DidDocumentRead | DidDocumentUnreadable;
+export interface DidDocumentRead {
   did: string;
   itemId: string;
+  documentUnreadable: null;
   documentVersion: number;
   documentEncoding: 'cborLosslessJson';
+  /** The document's CBOR: the first CBOR value of the cell's `document` field. */
   documentCborHex: string;
+  /** Bytes of the `document` field after its first CBOR value; the contract ignores them. */
+  documentTrailingBytes: number;
   document: unknown;
   localId: string | null;
   pdsEndpoints: string[];
 }
-export interface DotbitProtocol {
+export interface DidDocumentUnreadable {
+  did: string;
+  itemId: string;
+  /** Why the cell's data cannot be read as a did:ckb document (the decoder's words). */
+  documentUnreadable: string;
+}
+/** A `.bit` das-lock key: its algorithm and args. */
+export interface DotbitKey {
+  algorithm: number;
+  argsHex: string;
+}
+/**
+ * A `.bit` AccountCell version as `/protocol` reads it. What the cell itself says is always there:
+ * its account id, next account and expiry (data), and the owner and manager its lock args name.
+ * R3 (lane J): the account data comes from the transaction's AccountCellData witness; when that
+ * cannot be read, `witnessUnreadable` says why and the witness's fields are absent.
+ */
+export type DotbitProtocol = DotbitWitnessRead | DotbitWitnessUnreadable;
+interface DotbitCellFacts {
   accountId: string;
-  account: string;
   nextAccountId: string | null;
   nextAccountName: string | null;
   expiredAt: string | null;
+  /** null when the lock args name no das-lock key the API reads; `lockUnreadable` says why. */
+  owner: DotbitKey | null;
+  manager: DotbitKey | null;
+  lockUnreadable: string | null;
+}
+export interface DotbitWitnessUnreadable extends DotbitCellFacts {
+  /** Why the account data cannot be read from the transaction's witnesses. */
+  witnessUnreadable: string;
+}
+export interface DotbitWitnessRead extends DotbitCellFacts {
+  witnessUnreadable: null;
+  account: string;
   witnessVersion: number;
   registeredAt: string;
   status: number;
@@ -2009,8 +2123,6 @@ export interface DotbitProtocol {
   lastEditRecordsAt?: string | null;
   enableSubAccount?: number | null;
   renewSubAccountPrice?: string | null;
-  owner: { algorithm: number; argsHex: string };
-  manager: { algorithm: number; argsHex: string };
   records: {
     type: string;
     key: string;
@@ -2103,6 +2215,11 @@ export interface DidPdsDistribution {
   source: 'currentCanonicalDocuments';
   totalLiveIdentities: number;
   withoutPds: number;
+  /**
+   * R1 (lane J): live identities whose document cannot be read — in `totalLiveIdentities`, in no
+   * group and not in `withoutPds`.
+   */
+  unreadableDocuments: number;
   groups: { endpoint: string; count: number }[];
 }
 
@@ -2702,6 +2819,12 @@ interface CollectionItem {
   isLive: boolean;
   createdAtBlock: number;
   expiredAt?: number | null;
+  /**
+   * `.bit` accounts only: the account's registration as its stored row has it (Unix seconds),
+   * absent when the row states none (the indexer writes it from the latest cell's witness). The
+   * one source of an account's registration on its page.
+   */
+  registeredAt?: number;
   txHash?: string | null;
   outputIndex?: number | null;
 }
@@ -4072,6 +4195,7 @@ export type {
   BlockProposalFees,
   NetworkStats,
   SyncStatus,
+  IndexerStatus,
   Address,
   LockScriptInfo,
   TopAddress,

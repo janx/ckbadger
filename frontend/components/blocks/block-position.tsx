@@ -547,7 +547,15 @@ export function BlockPosition({
                       fill="var(--c-text-dim)"
                       fontSize={SVG_TEXT.label}
                     >
-                      {formatUtc8Time(uncle.timestamp)}
+                      {/* R6 (lane J): an uncle's time is any u64; the exact value is its hover. */}
+                      {uncle.timestamp === null ? (
+                        <>
+                          <title>{`header time ${uncle.timestampMs} ms`}</title>
+                          time is not a date
+                        </>
+                      ) : (
+                        formatUtc8Time(uncle.timestamp)
+                      )}
                     </text>
                   </Link>
                 </g>

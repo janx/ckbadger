@@ -317,7 +317,10 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 - `DotCellRingResponse` — `namespaceArgs`, `rootOutPoint`, `firstId`, `liveCount`; `404` on a
   network with no `.cell` ring root indexed
 - `DotCellItemResponse` — the name, its owner/manager/sale/records, `parent`, and the **first
-  page** of its live sub-names: `children` (at most 50), `childrenHasMore`, `childrenNextCursor`
+  page** of its live sub-names: `children` (at most 50), `childrenHasMore`, `childrenNextCursor`.
+  `sale` is set when the owner prefix is a Sale Lock instance's (the indexer's rule: a lock with
+  the Sale Lock's code whose args are `seller32 ‖ price`), null otherwise; a lock with that code
+  and args that are no sale is not a listing, and `owner` is that lock as it is
 - `PartyRef` (a `.cell` name's owner, manager and sale seller) — `hashPrefix`, `lockHash`,
   `address`, and `lockScriptName`, the registry's name for the party's lock code hash, the one
   name every route gives a lock's registry name (it was `scriptName`, the word a type call and a
@@ -357,12 +360,22 @@ or not a `.cell` identity is a `500` naming the parent and the child.
 - `BlockResponse` — single block
 - `BlockFeeStatsResponse` — total_size, total_cycles, fee-rate stats, `cycles_pending`
 - `UncleDetailResponse` — the uncle's header as the including block embeds it (`number`, `hash`,
-  `parentHash`, `timestamp`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`, `compactTarget`,
-  `difficulty`, `nonce`, `version`, `transactionsRoot`, `proposalsHash`, `extraHash`,
-  `dao: {raw, c, ar, s, u}`, `proposalIds`) plus `includedBy: {number, hash, index}` and
-  `canonicalAtHeight: {number, hash}` (the canonical block that won the uncle's height). Uncles are
-  not canonical blocks, so `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical
-  including block is 404
+  `parentHash`, `timestamp`, `timestampMs`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`,
+  `compactTarget`, `difficulty`, `nonce`, `version`, `transactionsRoot`, `proposalsHash`,
+  `extraHash`, `dao: {raw, c, ar, s, u, arIsRate}`, `proposalIds`) plus
+  `includedBy: {number, hash, index}` and `canonicalAtHeight: {number, hash}` (the canonical
+  block that won the uncle's height).
+  Consensus checks neither an uncle's version, nor its timestamp, nor its DAO field, nor its
+  epoch's index and length (only its epoch number), so each is stated as the header has them:
+  `dao`'s four words as held, `arIsRate` false for an AR of 0 (no accumulated rate); `epoch`
+  (`index/length`) `null` when the fraction is no position (index not below length, or length 0),
+  with `epochIndex` and `epochLength` as held; `version` is its u32; `timestampMs` is the exact
+  value (milliseconds, a decimal string) and `timestamp` is its RFC 3339 date, with a four-digit
+  year (0000 to 9999), `null`
+  when the value is no such date (one millisecond past 9999-12-31T23:59:59.999Z is none); a block
+  detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
+  `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so
+  `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical including block is 404
 - `Vec<BlockProposal>` — `proposalIndex`, `proposalId`, `committedTxHash`, `committedBlockNumber`.
   Commitments are resolved through the shared NC-Max commit-window scan (`+2..=+10`, first matching
   tx in chain order wins — the same `resolve_committed_txs` path `/graph/proposals` uses). A
@@ -527,7 +540,8 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     on every other cell.
   - `display: TransactionCellDisplay | null` — the token / object / identity / file display the
     transaction detail serves for this cell (`transaction_cells::from_parts`), `null` when its
-    type script has none.
+    type script has none, and for a `.bit` AccountCell whose data names no account (the DAS root
+    AccountCell): the indexer gives such a cell no identity, so it has no display.
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,
@@ -580,6 +594,11 @@ index in one pinned read view. It returns:
   each contains `cellCount`, `capacity`, `occupiedCapacity`.
 - `holdings`: `dao` counts live DAO cells (both phases), `token` counts distinct
   types with a positive balance, `object` and `identity` count current items.
+  A cell under a protocol's type script that the indexer records as no item (the
+  `.cell` ring root; a `.bit` AccountCell whose data names no account, the DAS
+  root AccountCell, by the indexer's marker) is a `script` cell with no display; a
+  `.bit` AccountCell with neither its account id nor that marker fails the request,
+  named (the index lost a row).
   A zero-amount token cell contributes capacity and a token cell count, but no
   positive-balance token holding; this agrees with `/addresses/{addr}/tokens`.
   So does a cell under a token's type script whose data is too short to hold an
@@ -713,11 +732,32 @@ status.
 | GET    | `/api/v1/stats/activity-summary-24h`          | `get_activity_summary_24h`               | The same counts over the exact rolling 24h chain-time window                                                  |
 | GET    | `/api/v1/statistics/asset-ecosystem`          | `get_asset_ecosystem`                    | Top tokens + capacity-category breakdown (tokens/objects/DAO/other, shares of total live capacity `C - S`)    |
 
+`/statistics/network` names its tip block whole: beside `latestBlock` it serves `latestBlockHash`
+(`0x` + 64 lowercase hex) and `latestBlockTransactionsCount` (a number, the cellbase included), the
+values `/blocks/{latestBlock}` serves as `hash` and `transactionsCount`, from the one tip header the
+handler reads. Both are always present (the route answers 503 until the store has a tip).
+
 `/statistics/network` also states `storeLayout: number | null`: the layout the domain store was built
 with (`sync_meta` `store_layout`, stamped by the indexer; `null` on a store not stamped yet). The
 API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 11 at this
 writing), so a running API answers its own layout; the verify check `store_layout_matches_build`
 holds the field to the verifier's build, so a skipped re-sync or a mismatched API build is seen.
+
+`/statistics/network`'s `syncStatus` (and the `syncStatus` of every WebSocket `new_block` push,
+built by the same `crate::sync_status::build_sync_status`) states two facts, never mixed: how far
+behind the node the store is, `blocksBehind` (`tipBlock - syncedBlock`, below 0 while the node is
+behind the store), and whether its indexer writes, `indexer`, read from the runtime status the
+indexer keeps (`ckbadger_store::IndexerActivity`, the bound 60 s): `{"state": "running",
+"heartbeatAt": s}` (an active run, its last heartbeat at most 60 s old), `{"state": "silent",
+"heartbeatAt": s}` (an active run whose heartbeat is older and no shutdown recorded: nothing written
+since `heartbeatAt`), `{"state": "stopped", "stoppedAt": s, "reason": "run_completed", "exitCode":
+0}` (the recorded shutdown), `{"state": "none"}` (no run recorded); times in Unix seconds.
+`syncMode` is the verdict: `bulk` (writing, more than 1,000 behind), `normal` (writing, more than
+100), `synced` (writing, at most 100), `stalled` (not writing, at any lag). `isSyncing` is `bulk` or
+`normal`; `estimatedTime` and the four speeds are null unless `isSyncing`; `elapsedTime` runs to now
+only while the indexer writes (a completed bulk sync keeps its span); `chartDataMayBeIncomplete` is
+the lag alone (more than 1,000 behind). A fresh store (no header, no run) still answers 503
+`initializing`.
 
 **Params**
 

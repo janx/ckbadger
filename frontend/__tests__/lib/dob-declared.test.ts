@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CurrentPattern } from '@/lib/api';
+import type { CurrentPattern, GeneDefinition } from '@/lib/api';
 import { declaredStepGenes, stepGenes } from '@/lib/dob-declared';
 import {
   headwearDescription,
@@ -84,28 +84,42 @@ describe('declared DOB patterns', () => {
       step: n,
       decoderReference: { type: 'code_hash', hash },
     });
-    expect(declaredStepGenes(description, step(0, '0xAA'), 'x')!.map((g) => g.name)).toEqual([
-      'name',
-    ]);
+    expect(
+      (declaredStepGenes(description, step(0, '0xAA'), 'x') as GeneDefinition[]).map((g) => g.name)
+    ).toEqual(['name']);
     // the renderer's pattern composes an image; it declares no bytes
     expect(declaredStepGenes(description, step(1, '0xbb'), 'x')).toBeNull();
   });
 
-  it('throws with context when the description cannot give an unmapped step its pattern', () => {
+  // The cluster has no description, or one that is not JSON, while the API read a DOB pattern from
+  // it: two API answers contradict each other — an error.
+  it('throws with context when the description contradicts the API’s reading of it', () => {
     const step = headwearStep();
     expect(() => stepGenes(step, null, 'Nervape Headwear')).toThrow(
       'Nervape Headwear: decoder step 1 (code_hash 0x1c84212ebd817e9de09d2a79f85cc421b684eda63409cfa75688f98716e77b5f) has no byte mapping and the cluster has no description to declare its pattern'
     );
-    expect(() => stepGenes(step, '{"description":"plain"}', 'Nervape Headwear')).toThrow(
-      'Nervape Headwear: decoder step 1 has no byte mapping and the cluster’s description declares no DOB pattern'
-    );
     expect(() => stepGenes(step, 'not json', 'Nervape Headwear')).toThrow(
       'Nervape Headwear: the cluster’s description is not JSON'
     );
+  });
+
+  // R4 (lane J, J6): what the description's author wrote never throws. A description that
+  // declares no pattern for the step, names another decoder, or mixes byte ranges with other rows
+  // is stated on that step (`notRead`), its genes not read.
+  it('states, never throws, a declared pattern its author wrote that cannot be read', () => {
+    const step = headwearStep();
+    expect(stepGenes(step, '{"description":"plain"}', 'Nervape Headwear')).toEqual({
+      source: 'none',
+      genes: [],
+      notRead: 'the cluster’s description declares no DOB pattern for decoder step 1',
+    });
     const other = headwearDescription.replace('0x1c84212e', '0x00000000');
-    expect(() => stepGenes(step, other, 'Nervape Headwear')).toThrow(
-      'names decoder code_hash 0x00000000bd817e9de09d2a79f85cc421b684eda63409cfa75688f98716e77b5f, not the step’s'
-    );
+    expect(stepGenes(step, other, 'Nervape Headwear')).toEqual({
+      source: 'none',
+      genes: [],
+      notRead:
+        'the cluster’s description for decoder step 1 names decoder code_hash 0x00000000bd817e9de09d2a79f85cc421b684eda63409cfa75688f98716e77b5f, not the step’s code_hash 0x1c84212ebd817e9de09d2a79f85cc421b684eda63409cfa75688f98716e77b5f',
+    });
     const mixed = JSON.stringify({
       dob: {
         ver: 0,
@@ -116,8 +130,52 @@ describe('declared DOB patterns', () => {
         ],
       },
     });
-    expect(() => stepGenes(step, mixed, 'Nervape Headwear')).toThrow(
-      'Nervape Headwear: decoder step 1’s declared pattern mixes byte ranges with other rows (row 2)'
-    );
+    expect(stepGenes(step, mixed, 'Nervape Headwear')).toEqual({
+      source: 'none',
+      genes: [],
+      notRead: 'decoder step 1’s declared pattern mixes byte ranges with other rows (row 2)',
+    });
+  });
+
+  // R4 (lane J, J6): the decoder is compared as the API's parser reads it
+  // (`parse_decoder_steps`: a decoders entry is `{decoder, pattern}` or the decoder itself with its
+  // pattern; an empty `decoders` list falls back to `decoder`; the hash is hex with or without a
+  // lowercase `0x`, either case) — a description the API reads is not called a mismatch.
+  it('finds the step’s declaration as the API’s parser reads the description', () => {
+    const step = headwearStep();
+    const bare = step.decoderReference.hash.slice(2).toUpperCase();
+    const flat = JSON.stringify({
+      dob: {
+        ver: 1,
+        decoders: [{ type: 'code_hash', hash: bare, pattern: [['Size', 'number', 0, 1, 'raw']] }],
+      },
+    });
+    expect(stepGenes(step, flat, 'x')).toMatchObject({
+      source: 'description',
+      genes: [{ name: 'Size' }],
+    });
+    const fallback = JSON.stringify({
+      dob: {
+        ver: 0,
+        decoders: [],
+        decoder: { type: 'code_hash', hash: bare },
+        pattern: [['Size', 'number', 0, 1, 'raw']],
+      },
+    });
+    expect(stepGenes(step, fallback, 'x')).toMatchObject({
+      source: 'description',
+      genes: [{ name: 'Size' }],
+    });
+  });
+
+  // R4 (lane J, J6): an `unreadable` step's pattern is the one the API could not read; the page
+  // does not read it from the description either.
+  it('reads no genes for a step whose pattern the API could not read', () => {
+    const step: DobStep = {
+      ...headwearStep(),
+      description: { status: 'unreadable', reason: 'DOB JSON gene 0: unknown decoder rule spell' },
+    };
+    expect(stepGenes(step, null, 'x')).toEqual({ source: 'none', genes: [] });
+    expect(stepGenes(step, headwearDescription, 'x')).toEqual({ source: 'none', genes: [] });
   });
 });

@@ -1,12 +1,17 @@
 /**
  * The theme: which of the two palettes (lib/palette.ts) the page is drawn in.
  *
- * The reader's choice is a preference — `dark`, `light` or `system` (follow the OS) — kept in
- * localStorage under `THEME_STORAGE_KEY` and resolved to the theme the page shows, which is the
+ * The reader's choice is a preference — `dark`, `light` or `system` (follow the OS) — remembered
+ * in localStorage under `THEME_STORAGE_KEY` and resolved to the theme the page shows, which is the
  * `data-theme` attribute on <html> that every CSS variable keys on. The dark theme (midnight, the
  * one the site was designed in) is the default until the reader chooses. index.html carries a
  * tiny inline copy of the resolution so the first paint is already in the chosen theme; this
  * module is the one that runs afterwards: `useTheme` (hooks/useTheme.ts) subscribes to it.
+ *
+ * The preference in force is the in-memory snapshot, and only it (review ruling D12): storage is
+ * read into it for the first reading and when another tab stores a choice (its `storage` event); a
+ * choice made here changes the snapshot and is then stored where storage allows; an OS scheme
+ * change recomputes only what `system` resolves to.
  */
 
 import type { ThemeName } from '@/lib/palette';
@@ -82,19 +87,17 @@ let snapshot: ThemeSnapshot | null = null;
 const listeners = new Set<() => void>();
 let unwatch: (() => void) | null = null;
 
-function compute(): ThemeSnapshot {
-  const preference = readThemePreference();
+function snapshotOf(preference: ThemePreference): ThemeSnapshot {
   const system = systemTheme();
   return { preference, system, resolved: resolveTheme(preference, system) };
 }
 
 /**
- * Recomputes from storage and the OS; applies the result; tells the listeners when it changed
- * (the first reading is a start, not a change).
+ * Makes `next` the snapshot when it differs; applies the result; tells the listeners when it
+ * changed (the first reading is a start, not a change).
  */
-function refresh(): ThemeSnapshot {
+function settle(next: ThemeSnapshot): ThemeSnapshot {
   const previous = snapshot;
-  const next = compute();
   const changed =
     !previous ||
     previous.preference !== next.preference ||
@@ -106,36 +109,45 @@ function refresh(): ThemeSnapshot {
   return snapshot!;
 }
 
+/** The preference storage holds, into the snapshot: the first reading and another tab's choice. */
+function readStored(): ThemeSnapshot {
+  return settle(snapshotOf(readThemePreference()));
+}
+
 /** The current theme, as a stable object until something changes (for useSyncExternalStore). */
 export function getThemeSnapshot(): ThemeSnapshot {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT;
-  return snapshot ?? refresh();
+  return snapshot ?? readStored();
 }
 
 export function getServerThemeSnapshot(): ThemeSnapshot {
   return SERVER_SNAPSHOT;
 }
 
-/** Stores the reader's choice, draws the page in it and tells the listeners. */
+/**
+ * Makes the reader's choice the preference in force — draws the page in it and tells the
+ * listeners — then stores it where storage allows.
+ */
 export function setThemePreference(preference: ThemePreference): void {
   if (!isThemePreference(preference))
     throw new Error(`theme: ${String(preference)} is not a theme preference`);
+  settle(snapshotOf(preference));
   try {
     storage()?.setItem(THEME_STORAGE_KEY, preference);
   } catch {
     // the choice still applies for this page; it is only not remembered
   }
-  refresh();
 }
 
 function watch(): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === THEME_STORAGE_KEY) refresh();
+    if (event.key === null || event.key === THEME_STORAGE_KEY) readStored();
   };
   window.addEventListener('storage', onStorage);
   const mql =
     typeof window.matchMedia === 'function' ? window.matchMedia(LIGHT_SCHEME_QUERY) : null;
-  const onScheme = () => refresh();
+  // the OS answers what `system` is; the preference stays the snapshot's
+  const onScheme = () => settle(snapshotOf(getThemeSnapshot().preference));
   mql?.addEventListener('change', onScheme);
   return () => {
     window.removeEventListener('storage', onStorage);
@@ -151,7 +163,7 @@ export function subscribeTheme(listener: () => void): () => void {
   listeners.add(listener);
   if (typeof window !== 'undefined') {
     // the baseline the listener will be told about changes from
-    if (!snapshot) refresh();
+    if (!snapshot) readStored();
     if (!unwatch) unwatch = watch();
   }
   return () => {

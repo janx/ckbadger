@@ -323,9 +323,7 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
           data-testid="search-results-dropdown"
           className={cn(
             'absolute z-50 mt-1 w-full border',
-            isCompact
-              ? 'border-jade/12 shadow-[var(--m-drop-shadow)]'
-              : 'border-base-border bg-base-surface shadow-lg'
+            !isCompact && 'border-base-border bg-base-surface shadow-lg'
           )}
           style={isCompact ? { backgroundColor: SEARCH_RESULT_COLORS.panel } : undefined}
         >

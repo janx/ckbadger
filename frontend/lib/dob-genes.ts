@@ -160,6 +160,10 @@ export interface SequencingLayout {
   owners: (string | null)[];
   unmapped: { name: string; declared: { offset: string; length: string } }[];
   unsupported: { step: number; reason: string }[];
+  /** R4 (lane J, J6): steps whose pattern the API could not read (`unreadable`), with why. */
+  unreadable: { step: number; reason: string }[];
+  /** R4 (lane J, J6): unmapped steps whose declared pattern is not read, with why. */
+  declaredNotRead: { step: number; reason: string }[];
 }
 
 /** One object's DNA mapped gene by gene, coloured for the sequencing gel (OB-7). */
@@ -179,14 +183,23 @@ export function sequencingGenes(
   const genes: SequencingGene[] = [];
   const unmapped: SequencingLayout['unmapped'] = [];
   const unsupported: SequencingLayout['unsupported'] = [];
+  const unreadable: SequencingLayout['unreadable'] = [];
+  const declaredNotRead: SequencingLayout['declaredNotRead'] = [];
   if (pattern.status === 'dob')
     for (const step of pattern.steps) {
+      if (step.description.status === 'unreadable') {
+        unreadable.push({ step: step.step, reason: step.description.reason });
+        continue;
+      }
       if (step.description.status !== 'supported') {
         unsupported.push({ step: step.step, reason: step.description.reason });
         // The declared rows are JSON DOB/0's [name, type, offset, length, rule, args]; a JSON
         // DOB/0 decoder reads each range clipped to the DNA (crates/dob-decoder fixtures README),
         // so the bytes shown are the declared range within this DNA, the clip flagged.
-        for (const definition of stepGenes(step, description, subject).genes) {
+        const read = stepGenes(step, description, subject);
+        if (read.notRead !== undefined)
+          declaredNotRead.push({ step: step.step, reason: read.notRead });
+        for (const definition of read.genes) {
           const offset = Number(definition.byteOffset);
           const end = Math.min(offset + Number(definition.byteLength), bytes.length);
           const start = Math.min(offset, bytes.length);
@@ -267,7 +280,7 @@ export function sequencingGenes(
       ? GENE_COLORS.bitcoin
       : GENE_COLORS.cycle[next++ % GENE_COLORS.cycle.length];
   }
-  return { bytes, genes, owners, unmapped, unsupported };
+  return { bytes, genes, owners, unmapped, unsupported, unreadable, declaredNotRead };
 }
 
 export interface AlleleBand {

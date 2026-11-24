@@ -53,6 +53,8 @@ vi.mock('@/components/ui/chart', () => ({
 
 const mockNetworkStatsComplete = {
   latestBlock: 1000000,
+  latestBlockHash: '0xabc123def456789012345678901234567890123456789012345678901234abcd',
+  latestBlockTransactionsCount: 5,
   avgBlockTime: '8.5',
   hashRate: '1.5 PH/s',
   difficulty: '0x1000000000',
@@ -74,6 +76,9 @@ const mockNetworkStatsComplete = {
     startedAt: null,
     elapsedTime: null,
     totalTime: null,
+    // the API's two facts since round 5 of lane "rvom harvest, no re-sync": its indexer writes
+    blocksBehind: 0,
+    indexer: { state: 'running' as const, heartbeatAt: 1_795_476_000 },
   },
   deepForkStatus: {
     detected: false,
@@ -103,6 +108,8 @@ const mockNetworkStatsSyncing = {
     startedAt: 1700000000,
     elapsedTime: '1h 15m',
     totalTime: null,
+    blocksBehind: 500000,
+    indexer: { state: 'running' as const, heartbeatAt: 1_795_476_000 },
   },
 };
 

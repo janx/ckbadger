@@ -977,7 +977,12 @@ function UncleRow({
   detail: BlockUncle | undefined;
   error: Error | null;
 }) {
-  if (detail && (detail.sameParentAs === null) !== (detail.msAfterSibling === null))
+  // R6 (lane J): the time after the sibling is stated exactly when there is a sibling and the
+  // uncle's timestamp is a date.
+  if (
+    detail &&
+    (detail.msAfterSibling !== null) !== (detail.sameParentAs !== null && detail.timestamp !== null)
+  )
     throw new Error(
       `Uncle ${index} of block ${formatBlockNumber(blockNumber)}: sibling facts disagree`
     );
@@ -1031,7 +1036,15 @@ function UncleRow({
           </span>
         )}
         <span className="text-text">
-          {unitNode(formatUtc8Time(uncle.timestamp))}
+          {/* R6 (lane J): consensus does not check an uncle's time; one that is no date is stated
+              as the exact value it is */}
+          {uncle.timestamp === null ? (
+            <span className="[overflow-wrap:anywhere]">
+              header time {uncle.timestampMs} ms, not a date
+            </span>
+          ) : (
+            unitNode(formatUtc8Time(uncle.timestamp))
+          )}
           {detail?.msAfterSibling != null &&
             `, ${detail.msAfterSibling >= 0 ? `${detail.msAfterSibling.toLocaleString('en-US')} ms after` : `${(-detail.msAfterSibling).toLocaleString('en-US')} ms before`} its sibling`}{' '}
           · {unitNode(formatCount(uncle.proposalIds.length, 'proposal'))}
