@@ -1,0 +1,59 @@
+[
+  {
+    "action": "settlement",
+    "fiberChannel": {
+      "cell": {
+        "index": 0,
+        "txHash": "0xe5511456d560f5c18faf55bfc404f545a63b03da595dbf10d1071f10fe94b880"
+      },
+      "channelId": null
+    },
+    "metadata": {
+      "capacity": "30000000000",
+      "commitmentLockArgs": "0x555555555555555555555555555555555555555506000000000001a00000000000000001515151515151515151515151515151515151515100",
+      "commitmentOutpoint": "0xe5511456d560f5c18faf55bfc404f545a63b03da595dbf10d1071f10fe94b88000000000",
+      "event": "settlement"
+    },
+    "protocol": "fiber",
+    "protocolName": "Fiber"
+  },
+  {
+    "action": "force_close",
+    "fiberChannel": {
+      "cell": {
+        "index": 0,
+        "txHash": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc87"
+      },
+      "channelId": "0x0cea737730a39a0575919d5b52fed98bfa3050bc49f25e0076de61cf5e747d08"
+    },
+    "metadata": {
+      "capacity": "50000000000",
+      "channelOutpoint": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc8700000000",
+      "commitmentLockArgs": "0x555555555555555555555555555555555555555506000000000001a00000000000000001545454545454545454545454545454545454545400",
+      "commitmentOutpoint": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b00000000",
+      "commitmentOutputIndex": "0",
+      "event": "force_close",
+      "fundingLockArgs": "0x4242424242424242424242424242424242424242"
+    },
+    "protocol": "fiber",
+    "protocolName": "Fiber"
+  },
+  {
+    "action": "channel_close",
+    "fiberChannel": {
+      "cell": {
+        "index": 0,
+        "txHash": "0x9fb5f2842c6c29e1c375a3f9c36b9123562b3ddd426706bc6c13f6a00c3ee373"
+      },
+      "channelId": "0xb22ee093db05cb9780871cbc036d68fce849d30daa41285b13d760477a5f1916"
+    },
+    "metadata": {
+      "capacity": "49900000000",
+      "channelOutpoint": "0x9fb5f2842c6c29e1c375a3f9c36b9123562b3ddd426706bc6c13f6a00c3ee37300000000",
+      "event": "channel_close",
+      "fundingLockArgs": "0x4444444444444444444444444444444444444444"
+    },
+    "protocol": "fiber",
+    "protocolName": "Fiber"
+  }
+]

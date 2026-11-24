@@ -67,6 +67,7 @@ describe('renderMarkdownPage', () => {
       commitmentTxHash: null,
       delayEpoch: null,
       delayEpochDecoded: null,
+      delaySince: null,
       settlementBlock: null,
       settlementTimestamp: null,
       settlementTxHash: null,

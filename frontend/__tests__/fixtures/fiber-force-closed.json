@@ -9,9 +9,9 @@
   "delayEpochDecoded": {
     "epochs": 1,
     "index": 0,
-    "length": 1,
-    "relative": true
+    "length": 1
   },
+  "delaySince": null,
   "fundingOutputIndex": 0,
   "fundingTxHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
   "lifetimeAnchorBlock": 20,

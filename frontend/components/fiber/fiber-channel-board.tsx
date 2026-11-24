@@ -17,7 +17,15 @@ import {
   type FiberChannelEvidence,
   type FiberEpochDelay,
 } from '@/lib/api';
-import { FIBER_STATE_WORDS, epochDelayWords, fiberDuration, stageEpoch } from '@/lib/fiber-format';
+import {
+  FIBER_STATE_WORDS,
+  NO_OBSERVED_PARTY,
+  commitmentDelay,
+  commitmentWait,
+  fiberDuration,
+  stageEpoch,
+  type FiberWait,
+} from '@/lib/fiber-format';
 import { parseShannons } from '@/lib/ckb-decimal';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { u64Hex } from '@/lib/hex-bytes';
@@ -38,18 +46,30 @@ interface Props {
 }
 
 /**
- * A decoded `since` epoch delay, e.g. "relative · 1 + 0/1 epochs". The decode comes from our API;
- * a fraction outside its epoch is a broken invariant there, reported with the raw u64.
+ * A decoded relative epoch delay, e.g. "relative · 1 + 0/1 epochs" (relative by its shape: any
+ * other `since` is a `delaySince`). The decode comes from our API; a fraction outside its epoch
+ * is a broken invariant there, reported with the raw u64.
  */
 export function formatEpochDelay(delay: FiberEpochDelay, raw: string): string {
-  const { relative, epochs, index, length } = delay;
+  const { epochs, index, length } = delay;
   if (
     ![epochs, index, length].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     length === 0 ||
     index >= length
   )
     throw new Error(`Fiber delay ${raw}: invalid decoded epoch ${JSON.stringify(delay)}`);
-  return `${relative ? 'relative' : 'absolute'} · ${epochs.toLocaleString('en-US')} + ${index}/${length} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
+  return `relative · ${epochs.toLocaleString('en-US')} + ${index}/${length} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
+}
+
+/**
+ * A force-closed channel's wait, from its delay's shape (re-sync round B, rule 5): the words of a
+ * relative epoch delay, or why no wait is computed. Null for a channel no force close has
+ * touched.
+ */
+function forcedWait(channel: FiberChannel): FiberWait | null {
+  return channel.state === 'forceClosed' || channel.state === 'settled'
+    ? commitmentWait(commitmentDelay(channel, `Fiber channel ${channel.channelId}`))
+    : null;
 }
 
 /**
@@ -165,15 +185,19 @@ function Summary({
   const putIn = stageAmounts(channel, stageOf(evidence, STAGE_KEYS.open), -1).map(
     ({ party, amount }) => ({ party, net: amount })
   );
-  const delay = channel.delayEpochDecoded ? epochDelayWords(channel.delayEpochDecoded) : null;
+  const wait = forcedWait(channel)?.words ?? null;
   const story =
     channel.state === 'open'
       ? `It has been open for ${lifetime}; the payments inside it never touch the chain.`
       : channel.state === 'cooperativelyClosed'
         ? `${lifetime} later the two closed it together in one transaction, which paid out the final split.`
         : channel.state === 'forceClosed'
-          ? `${lifetime} later one side closed it without a joint signature: the commitment carries the last agreed split, and it can be paid out after a wait of ${delay}.`
-          : `${lifetime} later the channel was closed without a joint signature: the commitment carried the last agreed split, and after a wait of ${delay} the settlement paid it out.`;
+          ? `${lifetime} later one side closed it without a joint signature: the commitment carries the last agreed split${
+              wait ? `, and it can be paid out after a wait of ${wait}` : ''
+            }.`
+          : `${lifetime} later the channel was closed without a joint signature: the commitment carried the last agreed split, and ${
+              wait ? `after a wait of ${wait} ` : ''
+            }the settlement paid it out.`;
   return (
     <p data-testid="channel-summary">
       {/* readability R5: a sentence's figures take the summary form, their exact values in their
@@ -206,16 +230,28 @@ function ledeSentence(channel: FiberChannelDetail): string {
     required(channel.observedLifetimeMs, 'a lifetime', id),
     `${id} lifetime`
   );
-  const delay = () => epochDelayWords(required(channel.delayEpochDecoded, 'a decoded delay', id));
+  const delay = () => commitmentDelay(channel, `Fiber channel ${id}`);
   switch (channel.state) {
     case 'open':
       return `Open for ${lifetime}; its payments never touch the chain.`;
     case 'cooperativelyClosed':
       return `Closed together ${lifetime} after it opened, in one transaction.`;
-    case 'forceClosed':
-      return `Force-closed ${lifetime} after it opened; the payout waits ${delay()}.`;
-    case 'settled':
-      return `Force-closed ${lifetime} after it opened; settled after ${delay()}.`;
+    case 'forceClosed': {
+      const shape = delay();
+      return `Force-closed ${lifetime} after it opened; ${
+        shape.kind === 'relativeEpoch'
+          ? `the payout waits ${shape.words}`
+          : shape.kind === 'witnessScript'
+            ? 'delay hidden until spent'
+            : 'payout wait not computed'
+      }.`;
+    }
+    case 'settled': {
+      const shape = delay();
+      return shape.kind === 'relativeEpoch'
+        ? `Force-closed ${lifetime} after it opened; settled after ${shape.words}.`
+        : `Force-closed ${lifetime} after it opened, then settled.`;
+    }
   }
 }
 
@@ -314,7 +350,7 @@ function LiveCommitment({
   channel: FiberChannelDetail;
   commitment: NonNullable<FiberChannelEvidence['currentCommitment']>;
 }) {
-  const delay = required(channel.delayEpochDecoded, 'a decoded delay', channel.channelId);
+  const wait = required(forcedWait(channel), 'a wait', channel.channelId);
   return (
     <p data-testid="live-commitment" className="text-text text-body max-w-measure">
       The live commitment{' '}
@@ -332,7 +368,9 @@ function LiveCommitment({
         : 'the settlement that spends this cell shows the amounts.'}{' '}
       {commitment.readyEpoch
         ? `The payout can be spent from epoch ${stageEpoch(commitment.readyEpoch, commitment.blockNumber)}.`
-        : `The payout waits ${epochDelayWords(delay)}${delay.relative ? ' after the commitment' : ''}.`}
+        : wait.reason === null
+          ? `The payout waits ${wait.words} after the commitment.`
+          : `The wait is not computed: its delay ${wait.reason.sentence}.`}
     </p>
   );
 }
@@ -351,6 +389,14 @@ interface StepSpec {
   box: FiberStepBox;
 }
 
+/** What a force-closed channel's waiting step says of its payout. */
+function waitingLine(wait: FiberWait, readyEpoch: string | null): string {
+  if (readyEpoch) return `the payout can be spent from epoch ${readyEpoch}`;
+  return wait.reason === null
+    ? `the payout waits ${wait.words} after the commitment`
+    : `the wait is not computed: its delay ${wait.reason.short}`;
+}
+
 function required<T>(value: T | null, what: string, channelId: string): T {
   if (value === null) throw new Error(`Fiber channel ${channelId} lacks ${what}`);
   return value;
@@ -367,9 +413,7 @@ function channelSteps(
     `${id} lifetime`
   );
   const forced = channel.state === 'forceClosed' || channel.state === 'settled';
-  const delay = forced
-    ? epochDelayWords(required(channel.delayEpochDecoded, 'a decoded delay', id))
-    : null;
+  const wait = forcedWait(channel);
   const tracked = evidence?.currentCommitment ?? null;
   const updated = evidence?.stages.find((stage) => stage.stage === 'currentCommitment');
   if (updated && (!tracked || updated.txHash !== tracked.txHash))
@@ -433,19 +477,17 @@ function channelSteps(
           }
         : channel.state === 'settled'
           ? {
-              head: `→ step ${updated ? 4 : 3}, after ${delay}`,
+              head: `→ step ${updated ? 4 : 3}${wait?.words ? `, after ${wait.words}` : ''}`,
               lines: [
                 'the commitment lock lets the latest state',
-                `be challenged for ${delay} before payout`,
+                wait?.words
+                  ? `be challenged for ${wait.words} before payout`
+                  : 'be challenged before payout',
               ],
             }
           : {
               head: '→ settlement, not yet',
-              lines: [
-                tracked?.readyEpoch
-                  ? `the payout can be spent from epoch ${tracked.readyEpoch}`
-                  : `the payout waits ${delay} after the commitment`,
-              ],
+              lines: [waitingLine(required(wait, 'a wait', id), tracked?.readyEpoch ?? null)],
             },
     });
   }
@@ -506,11 +548,93 @@ function StageWitnesses({ stage }: { stage: FiberChannelEvidence['stages'][numbe
     <span>
       {unitNode(formatCount(stage.witnessCount, 'witness', 'witnesses'))}
       {sizes && sizes.length > 0 && `, ${sizes.join(', ')} B`}
-      {` · fee ${BigInt(stage.fee).toLocaleString('en-US')} shannons, ${
-        stage.feeSource === 'channel_only' ? 'out of the channel' : 'from outside inputs'
-      }`}
+      {stage.feeSource === 'cellbase'
+        ? ' · no fee: a cellbase spends no cell, and its outputs are the block reward'
+        : ` · fee ${BigInt(required(stage.fee, 'a fee', stage.txHash)).toLocaleString('en-US')} shannons, ${
+            stage.feeSource === 'channel_only' ? 'out of the channel' : 'from outside inputs'
+          }`}
     </span>
   );
+}
+
+type TrackedCommitment = NonNullable<FiberChannelEvidence['currentCommitment']>;
+
+const argsBytes = (hex: string) => (hex.length - 2) / 2;
+
+/**
+ * The tracked commitment's args, by layout (re-sync round B, rule 5): a pubkey hash, the delay's
+ * eight bytes with what they say, and the version — or, for the 2024 testnet P2WSH layout, the
+ * hash of the witness script that holds the delay and the keys.
+ */
+function CommitmentArgsRows({ tracked }: { tracked: TrackedCommitment }) {
+  const what = `Fiber commitment ${tracked.txHash}`;
+  const delay = commitmentDelay(tracked, what);
+  if ((tracked.lockFormat === 'p2wsh20') !== (delay.kind === 'witnessScript'))
+    throw new Error(`${what}: a ${tracked.lockFormat} layout with a ${delay.kind} delay`);
+  if (delay.kind === 'witnessScript')
+    return (
+      <>
+        <span className="text-text-dim">Witness script hash · 20</span>
+        <span className="text-text-bright break-all">
+          {requiredField(tracked.witnessScriptHash, 'a witness script hash', what)}
+        </span>
+        <span className="text-text-dim">Delay</span>
+        <span className="text-text">
+          in the witness script, which the chain shows only when the cell is spent
+        </span>
+      </>
+    );
+  const raw = requiredField(tracked.delayEpoch, 'a delay', what);
+  const bytes = u64Hex(raw, `${what} delay`);
+  return (
+    <>
+      <span className="text-text-dim">Pubkey hash · 20</span>
+      <span className="text-text-bright break-all">
+        {requiredField(tracked.pubkeyHash, 'a pubkey hash', what)}
+      </span>
+      <span className="text-text-dim">Delay · 8 bytes, LE</span>
+      <span className="text-text-bright min-w-0">
+        <span className="break-all">
+          {bytes.littleEndian} = {bytes.value}
+        </span>{' '}
+        ·{' '}
+        {delay.kind === 'relativeEpoch'
+          ? formatEpochDelay(requiredField(tracked.delayEpochDecoded, 'a decoded delay', what), raw)
+          : delay.words}
+      </span>
+      <span className="text-text-dim">Version · exact u64</span>
+      <span className="text-text-bright break-all">
+        {requiredField(tracked.version, 'a version', what)}
+      </span>
+    </>
+  );
+}
+
+/** The delay rule the tracked commitment answers to, in words; each rule has its own. */
+function delayRuleWords(tracked: TrackedCommitment): string {
+  const rule = tracked.epochLock;
+  switch (rule) {
+    case 'firstSettlementDelay':
+      return `first settlement delay ${tracked.epochLockMetAtTip ? 'met' : 'waiting'}: ready at epoch ${tracked.readyEpoch}; indexed tip at ${tracked.tipEpoch}`;
+    case 'firstSettlementDelayNotRelativeEpoch':
+      return 'First settlement delay: not a relative epoch, so whether it is met is not computed.';
+    case 'subsequentSettlementNoReappliedDelay':
+      return 'Subsequent settlement cell: original delay is not reapplied; other transaction conditions remain.';
+    case 'legacyFormatRuleUnverified':
+      return `Legacy ${argsBytes(tracked.lockArgs)}-byte form: the deployed delay rule is not asserted here.`;
+    case 'witnessScriptDelay':
+      return 'P2WSH commitment: the delay is in the witness script, so whether it is met is not computed.';
+    default: {
+      const unknown: never = rule;
+      throw new Error(`Fiber commitment ${tracked.txHash}: unknown delay rule ${String(unknown)}`);
+    }
+  }
+}
+
+/** A field the commitment's layout always carries; null is the API's contract broken. */
+function requiredField<T>(value: T | null, what: string, where: string): T {
+  if (value === null) throw new Error(`${where} lacks ${what}`);
+  return value;
 }
 
 function Grid({ children }: { children: ReactNode }) {
@@ -523,9 +647,7 @@ function Grid({ children }: { children: ReactNode }) {
 
 export function FiberChannelBoard({ channel, evidence, evidenceError, token }: Props) {
   const tracked = evidence?.currentCommitment ?? null;
-  const delayBytes = tracked
-    ? u64Hex(tracked.delayEpoch, `Fiber commitment ${tracked.txHash} delay`)
-    : null;
+  const wait = forcedWait(channel);
   const atOpen = split(channel, stageAmounts(channel, stageOf(evidence, STAGE_KEYS.open), -1));
   const closing = finalStage(channel, evidence);
   const atClose = split(channel, stageAmounts(channel, closing, 1));
@@ -550,7 +672,6 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
   ].filter((part): part is string => Boolean(part));
   const steps = channelSteps(channel, evidence);
   const [first, second] = channel.observedParties;
-  const argsBytes = (hex: string) => (hex.length - 2) / 2;
   const partyOf = (lockHash: string) =>
     channel.observedParties.find((party) => party.lockScriptHash === lockHash);
   const titleId = useId();
@@ -560,13 +681,11 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
     <DetailSection title="The channel, in words">
       <Prose>
         <Summary channel={channel} evidence={evidence} />
-        {(channel.state === 'forceClosed' || channel.state === 'settled') && (
+        {wait && (
           <p>
-            A force close moves the funding cell to a commitment lock with a wait of{' '}
-            {epochDelayWords(
-              required(channel.delayEpochDecoded, 'a decoded delay', channel.channelId)
-            )}
-            , so the other side can answer with a newer state.
+            {wait.reason === null
+              ? `A force close moves the funding cell to a commitment lock with a wait of ${wait.words}, so the other side can answer with a newer state.`
+              : `A force close moves the funding cell to a commitment lock, so the other side can answer with a newer state. Its delay ${wait.reason.sentence}, so the wait is not computed here.`}
           </p>
         )}
         {opened && (
@@ -617,7 +736,11 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
             <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
               <CapacityFigure channel={channel} />
               <p data-testid="channel-pair" className="text-body max-w-measure min-w-0">
-                {first && <PartyLink party={first} />}
+                {first ? (
+                  <PartyLink party={first} />
+                ) : (
+                  <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
+                )}
                 {second && (
                   <>
                     {' '}
@@ -814,17 +937,7 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                               {tracked.txHash}
                               <OutpointIndex index={tracked.outputIndex} />
                             </Link>
-                            <span className="text-text-dim">Pubkey hash · 20</span>
-                            <span className="text-text-bright break-all">{tracked.pubkeyHash}</span>
-                            <span className="text-text-dim">Delay · 8 bytes, LE</span>
-                            <span className="text-text-bright min-w-0">
-                              <span className="break-all">
-                                {delayBytes!.littleEndian} = {delayBytes!.value}
-                              </span>{' '}
-                              · {formatEpochDelay(tracked.delayEpochDecoded, tracked.delayEpoch)}
-                            </span>
-                            <span className="text-text-dim">Version · exact u64</span>
-                            <span className="text-text-bright break-all">{tracked.version}</span>
+                            <CommitmentArgsRows tracked={tracked} />
                             {tracked.settlementHash !== null && (
                               <>
                                 <span className="text-text-dim">Settlement hash / flag</span>
@@ -874,13 +987,7 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       {tracked && (
                         <>
                           <span className="text-text-dim">delay rule</span>
-                          <span className="text-text">
-                            {tracked.epochLock === 'firstSettlementDelay'
-                              ? `first settlement delay ${tracked.epochLockMetAtTip ? 'met' : 'waiting'}: ready at epoch ${tracked.readyEpoch}; indexed tip at ${tracked.tipEpoch}`
-                              : tracked.epochLock === 'subsequentSettlementNoReappliedDelay'
-                                ? 'Subsequent settlement cell: original delay is not reapplied; other transaction conditions remain.'
-                                : `Legacy ${argsBytes(tracked.lockArgs)}-byte form: the deployed delay rule is not asserted here.`}
-                          </span>
+                          <span className="text-text">{delayRuleWords(tracked)}</span>
                         </>
                       )}
                     </Grid>

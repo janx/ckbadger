@@ -463,9 +463,16 @@ export const feedSamples = {
         protocol: 'fiber',
         protocolName: 'Fiber',
         action: 'channel_close',
+        // the funding cell's out point as the indexer writes it (`0x` + the 36-byte key, the
+        // index little-endian), and the channel the API resolved for it (re-sync round B; it was
+        // an invented `0x…:0` form the API never sends, and no `fiberChannel`)
         metadata: {
-          channelOutpoint: `0x0d3870bb${'00'.repeat(26)}6e26:0`,
+          channelOutpoint: `0x0d3870bb${'00'.repeat(26)}6e2600000000`,
           capacity: '75000000000',
+        },
+        fiberChannel: {
+          channelId: `0x5c2d61a7${'00'.repeat(26)}91f0`,
+          cell: { txHash: `0x0d3870bb${'00'.repeat(26)}6e26`, index: 0 },
         },
       },
     ],

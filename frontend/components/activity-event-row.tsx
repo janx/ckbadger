@@ -329,6 +329,51 @@ export function ItemDeltaFact({
   }
 }
 
+/** The words of a Fiber action whose cell belongs to no channel, around the cell's out point. */
+export const FIBER_CELL_IN_NO_CHANNEL = {
+  cell: 'Fiber commitment-lock cell',
+  noChannel: ', not part of any channel',
+} as const;
+
+/**
+ * A Fiber action's channel, as the API resolved it (`fiberChannel`): "channel 0x5c2d…91f0" opening
+ * the channel's page, or, for a commitment-lock cell no channel tracked, that cell by its out point
+ * (its link opens the cell's page) and that it is part of no channel. A Fiber action without
+ * `fiberChannel` is the API's contract broken, and throws.
+ */
+function fiberChannelNode(pa: ActivityProtocolAction, size: ShortSize): ReactNode {
+  if (!pa.fiberChannel) throw new Error(`${pa.protocol}:${pa.action} has no fiberChannel`);
+  const { channelId, cell } = pa.fiberChannel;
+  if (channelId === null)
+    return (
+      <>
+        {FIBER_CELL_IN_NO_CHANNEL.cell}{' '}
+        <Link
+          href={`/cell/${cell.txHash}-${cell.index}`}
+          look="inline"
+          title={`${cell.txHash}:${cell.index}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <ShortId value={cell.txHash} kind="hash" size={size} />
+          <OutpointIndex index={cell.index.toString()} />
+        </Link>
+        {FIBER_CELL_IN_NO_CHANNEL.noChannel}
+      </>
+    );
+  return (
+    <>
+      channel{' '}
+      <Link
+        href={`/fiber/channels/${channelId}`}
+        look="inline"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <ShortId value={channelId} kind="hash" size={size} />
+      </Link>
+    </>
+  );
+}
+
 /**
  * One fact of a protocol action's note, with what a list lays out (lane F follow-up 2): the
  * capacity as shannons (its column is decimal-aligned) and the deposit block as a height (a link
@@ -357,32 +402,10 @@ export function protocolActionNoteFacts(
 ): ProtocolNoteFact[] {
   const meta = protocolActionMeta(pa);
   const facts: ProtocolNoteFact[] = [];
-  if (meta.channelOutpoint) {
-    // `0x<funding tx hash>:<index>`: shorten the hash, keep the index whole. The out point names
-    // the channel's funding cell, so it opens that cell's page.
-    const [hash, index] = meta.channelOutpoint.split(':');
-    facts.push({
-      kind: 'other',
-      node:
-        index === undefined ? (
-          <>
-            channel <ShortId value={hash} kind="hash" size={size} />
-          </>
-        ) : (
-          <>
-            channel{' '}
-            <Link
-              href={`/cell/${hash}-${index}`}
-              look="inline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ShortId value={hash} kind="hash" size={size} />
-              <OutpointIndex index={index} />
-            </Link>
-          </>
-        ),
-    });
-  }
+  // A Fiber action is one Fiber cell; the API resolved the channel it belongs to (re-sync round
+  // B, rule 5): a channel opens the channel's page; a cell no channel tracked is named and opens
+  // its cell page.
+  if (pa.protocol === 'fiber') facts.push({ kind: 'other', node: fiberChannelNode(pa, size) });
   if (meta.capacity !== null) {
     const suffix = pa.protocol === 'dao' && pa.action === 'deposit' ? ' locked' : '';
     facts.push({

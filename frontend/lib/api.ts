@@ -1541,6 +1541,23 @@ interface ActivityProtocolAction {
    * `daoStepOwners`, which refuses an owner missing or no participant of the transaction.
    */
   metadata: Record<string, ExactJson>;
+  /**
+   * Fiber actions only: the channel the action's Fiber cell belongs to, resolved by the API when it
+   * reads the action, and that cell. `channelId: null` — a Fiber commitment-lock cell no channel
+   * tracked, an ordinary cell that belongs to no channel. Absent for every other protocol.
+   */
+  fiberChannel?: FiberActionChannel;
+}
+
+/**
+ * The channel a Fiber activity action belongs to (`channelId` is a 32-byte channel id), and the
+ * action's Fiber cell (`cell`, its out point: the funding cell of an open / close / force close,
+ * the spent commitment cell of a settlement / revocation), named whether or not a channel tracked
+ * it.
+ */
+export interface FiberActionChannel {
+  channelId: string | null;
+  cell: { txHash: string; index: number };
 }
 
 /**
@@ -3965,17 +3982,26 @@ interface FiberChannel {
   closeTxHash: string | null;
   commitmentTxHash: string | null;
   /**
-   * Revocation delay from the commitment lock args, `since`-encoded, as an exact u64 decimal
-   * string (its relative-epoch flag bits put it above 2^53); null unless force-closed. Read it
-   * with BigInt, never Number.
+   * The tracked commitment's delay from its lock args, `since`-encoded, as an exact u64 decimal
+   * string (its relative-epoch flag bits put it above 2^53); null before a force close and for
+   * the testnet P2WSH commitment, whose delay is in its witness script. Read it with BigInt, never
+   * Number.
    */
   delayEpoch: string | null;
-  /** `delayEpoch` decoded; null exactly when `delayEpoch` is null. */
+  /** `delayEpoch` when it is a valid relative epoch `since`; null for any other value. */
   delayEpochDecoded: FiberEpochDelay | null;
+  /**
+   * `delayEpoch` when it is anything but a valid relative epoch `since`; exactly one of the two is
+   * set whenever `delayEpoch` is.
+   */
+  delaySince: FiberDelaySince | null;
   settlementBlock: number | null;
   settlementTimestamp: string | null;
   settlementTxHash: string | null;
-  /** Non-fiber owners of the funding tx; the fiber locks are never participants. */
+  /**
+   * The opening transaction's cells with no Fiber role; the fiber locks are never participants,
+   * and a channel can have none.
+   */
   participants: string[];
   observedParties: {
     lockScriptHash: string;
@@ -4086,29 +4112,66 @@ interface FiberCellEvidence {
   consumedByTx: string | null;
 }
 
-/** A `since` epoch delay: relative or absolute, `epochs + index/length` epochs. */
+/**
+ * A valid RELATIVE epoch `since` delay: `epochs + index/length` epochs after the commitment cell's
+ * block. Relative by its shape; any other `since` (absolute included) is a `FiberDelaySince`.
+ */
 interface FiberEpochDelay {
-  relative: boolean;
   epochs: number;
   index: number;
   length: number;
 }
 
+/**
+ * A commitment delay that is not a valid relative epoch `since`, described by CKB's own since
+ * rules (RFC 0017): absolute, another metric, or a value CKB rejects.
+ */
+interface FiberDelaySince {
+  /** The eight bytes as an exact u64 decimal string. */
+  raw: string;
+  /** Bit 63. */
+  relative: boolean;
+  /** Bits 61–62; null for `11`, which names no metric. */
+  metric: 'blockNumber' | 'epoch' | 'timestamp' | null;
+  /**
+   * Bits 0–55 read under the metric: a block count or number, or seconds, as an exact decimal
+   * string; an epoch as `number+index/length`. Null when the metric is null.
+   */
+  value: string | null;
+  /** Whether CKB's since rules accept the value. */
+  valid: boolean;
+}
+
 interface FiberCommitmentEvidence extends FiberCellEvidence {
-  pubkeyHash: string;
-  /** The commitment lock's `since`-encoded delay as an exact u64 decimal string. */
-  delayEpoch: string;
-  /** `delayEpoch` decoded by the channel's one since-epoch decoder. */
-  delayEpochDecoded: FiberEpochDelay;
-  version: string;
+  /** `args[0..20]`; null for the P2WSH layout, whose keys are in its witness script. */
+  pubkeyHash: string | null;
+  /** The P2WSH layout's args, the hash of its witness script; null for every other layout. */
+  witnessScriptHash: string | null;
+  /** The commitment lock's `since`-encoded delay as an exact u64 decimal string; null for P2WSH. */
+  delayEpoch: string | null;
+  /** `delayEpoch` when it is a valid relative epoch `since` (the channel's one decoder). */
+  delayEpochDecoded: FiberEpochDelay | null;
+  /** `delayEpoch` when it is any other value. */
+  delaySince: FiberDelaySince | null;
+  /** Null for the P2WSH layout. */
+  version: string | null;
   settlementHash: string | null;
   settlementFlag: number | null;
-  /** The commitment-lock args layout: daric 36 / 56 bytes, v0.6.0 57, 0.7.0 58 (features byte). */
-  lockFormat: 'legacy36' | 'legacy56' | 'full57' | 'full58';
+  /**
+   * The commitment-lock args layout: daric 36 / 56 bytes, v0.6.0 57, 0.7.0 58 (features byte), or
+   * the 2024 testnet P2WSH lock's 20 (the witness-script hash).
+   */
+  lockFormat: 'legacy36' | 'legacy56' | 'full57' | 'full58' | 'p2wsh20';
+  /**
+   * The delay rule: `readyEpoch` and `epochLockMetAtTip` are set for `firstSettlementDelay` only;
+   * every other rule claims no readiness.
+   */
   epochLock:
     | 'firstSettlementDelay'
+    | 'firstSettlementDelayNotRelativeEpoch'
     | 'subsequentSettlementNoReappliedDelay'
-    | 'legacyFormatRuleUnverified';
+    | 'legacyFormatRuleUnverified'
+    | 'witnessScriptDelay';
   readyEpoch: string | null;
   epochLockMetAtTip: boolean | null;
   tipEpoch: string;
@@ -4134,12 +4197,15 @@ interface FiberChannelEvidence {
     witnessCount: number;
     /** R2b-b: the stage block's epoch, `number+index/length`. */
     epoch: string;
-    /** Σ inputs − Σ outputs, shannons. */
-    fee: string;
+    /** Σ inputs − Σ outputs, shannons; null for a cellbase stage, which pays no fee. */
+    fee: string | null;
     /** Capacity of the channel cells this stage consumed; null for the opening. */
     channelInput: string | null;
-    /** `channel_only`: the fee came out of the channel balance (its split is not on chain). */
-    feeSource: 'channel_only' | 'outside_inputs';
+    /**
+     * `channel_only`: the fee came out of the channel balance (its split is not on chain);
+     * `cellbase`: the stage is a block's cellbase (a miner's reward opened the channel).
+     */
+    feeSource: 'channel_only' | 'outside_inputs' | 'cellbase';
     partyFlows: {
       lockScriptHash: string;
       inputCapacity: string;
@@ -4345,6 +4411,7 @@ export type {
   FiberPair,
   FiberParty,
   FiberChannelEvidence,
+  FiberDelaySince,
   FiberEpochDelay,
   FiberChannelState,
   FiberChannelQueryParams,
