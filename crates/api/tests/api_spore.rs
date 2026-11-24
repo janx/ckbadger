@@ -1666,7 +1666,7 @@ fn seed_spore_cell(
         );
     };
     index_tx(batch, tx, block);
-    batch.put_spore_outpoint(&tx, index, spore_id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &tx, index, spore_id);
     match consumer {
         None => batch.put_cell(&tx, index, &cell, block),
         Some((consumer, consumed_at)) => {

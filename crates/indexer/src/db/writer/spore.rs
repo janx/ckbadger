@@ -402,13 +402,14 @@ impl BatchWriter {
     /// block.
     pub(super) fn put_object_outpoint_rows(
         &self,
+        item: keys::ItemById,
         id: &[u8],
         tx_hash: &[u8],
         output_index: i16,
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        batch.put_spore_outpoint(tx_hash, output_index, id);
+        batch.put_item_outpoint(item, tx_hash, output_index, id);
         state.put_spore_outpoint(tx_hash, output_index, id);
         Ok(())
     }
@@ -854,8 +855,21 @@ impl BatchWriter {
         };
         batch.put_identity(&did.did_id, &identity);
         state.put_identity(&did.did_id, identity);
-        self.put_object_outpoint_rows(&did.did_id, tx_hash, output_index, batch, state)?;
-        batch.put_spore_item_action(&did.did_id, tx_hash, output_index, item_action);
+        self.put_object_outpoint_rows(
+            keys::ItemById::DidCkb,
+            &did.did_id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
+        batch.put_item_action(
+            keys::ItemById::DidCkb,
+            &did.did_id,
+            tx_hash,
+            output_index,
+            item_action,
+        );
 
         // Update identity collection aggregate
         let cid = &DID_CKB_SENTINEL_COLLECTION;
@@ -1009,7 +1023,14 @@ impl BatchWriter {
         };
         batch.put_spore(&spore.spore_id, &entry);
         state.put_spore(&spore.spore_id, entry);
-        self.put_object_outpoint_rows(&spore.spore_id, tx_hash, output_index, batch, state)?;
+        self.put_object_outpoint_rows(
+            keys::ItemById::Spore,
+            &spore.spore_id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
 
         if old_cluster != effective_cluster {
             if let Some(ref old_cluster_id) = old_cluster {
@@ -1260,8 +1281,21 @@ impl BatchWriter {
             new: identity.clone(),
         });
         state.put_identity(identity_id, identity);
-        self.put_object_outpoint_rows(identity_id, tx_hash, output_index, batch, state)?;
-        batch.put_spore_item_action(identity_id, tx_hash, output_index, item_action);
+        self.put_object_outpoint_rows(
+            keys::ItemById::BitCell,
+            identity_id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
+        batch.put_item_action(
+            keys::ItemById::BitCell,
+            identity_id,
+            tx_hash,
+            output_index,
+            item_action,
+        );
 
         let collection_id = &BIT_CELL_SENTINEL_COLLECTION;
         let mut aggregate = state.get_identity_agg(self.store.as_ref(), collection_id)?;
@@ -1792,12 +1826,13 @@ mod tests {
         fn assert_no_outpoint_rows(
             store: &Arc<CkbadgerStore>,
             writer: &BatchWriter,
+            item: keys::ItemById,
             id: &[u8],
             tx_hash: &[u8],
             what: &str,
         ) {
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(id).unwrap(),
+                store.list_item_outpoints_by_id(item, id).unwrap(),
                 Vec::new(),
                 "{what}: a rolled-back item must leave no by_id reverse-index row"
             );
@@ -1828,7 +1863,9 @@ mod tests {
                 Ok(())
             });
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(&did_id).unwrap(),
+                store
+                    .list_item_outpoints_by_id(keys::ItemById::DidCkb, &did_id)
+                    .unwrap(),
                 vec![(tx_hash.clone(), 0i16)]
             );
 
@@ -1837,7 +1874,14 @@ mod tests {
                 .get_identity(IdentityStandard::DidCkb, &did_id)
                 .unwrap()
                 .is_none());
-            assert_no_outpoint_rows(&store, &writer, &did_id, &tx_hash, "did:ckb");
+            assert_no_outpoint_rows(
+                &store,
+                &writer,
+                keys::ItemById::DidCkb,
+                &did_id,
+                &tx_hash,
+                "did:ckb",
+            );
         }
 
         #[test]
@@ -1862,7 +1906,7 @@ mod tests {
             });
             assert_eq!(
                 store
-                    .list_spore_outpoints_by_spore_id(&identity_id)
+                    .list_item_outpoints_by_id(keys::ItemById::BitCell, &identity_id)
                     .unwrap(),
                 vec![(tx_hash.clone(), 0i16)]
             );
@@ -1872,7 +1916,14 @@ mod tests {
                 .get_identity(IdentityStandard::BitCell, &identity_id)
                 .unwrap()
                 .is_none());
-            assert_no_outpoint_rows(&store, &writer, &identity_id, &tx_hash, ".bit Cell");
+            assert_no_outpoint_rows(
+                &store,
+                &writer,
+                keys::ItemById::BitCell,
+                &identity_id,
+                &tx_hash,
+                ".bit Cell",
+            );
         }
 
         fn bit_cell_index_rows(store: &CkbadgerStore) -> Vec<Vec<u8>> {
@@ -2030,13 +2081,22 @@ mod tests {
                 Ok(())
             });
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(&spore_id).unwrap(),
+                store
+                    .list_item_outpoints_by_id(keys::ItemById::Spore, &spore_id)
+                    .unwrap(),
                 vec![(tx_hash.clone(), 0i16)]
             );
 
             rollback_to(&store, 199);
             assert!(store.get_spore(&spore_id).unwrap().is_none());
-            assert_no_outpoint_rows(&store, &writer, &spore_id, &tx_hash, "spore mint");
+            assert_no_outpoint_rows(
+                &store,
+                &writer,
+                keys::ItemById::Spore,
+                &spore_id,
+                &tx_hash,
+                "spore mint",
+            );
         }
 
         /// The item SURVIVES the rollback, yet the transfer wrote a second
@@ -2084,7 +2144,9 @@ mod tests {
                 Ok(())
             });
 
-            let mut before = store.list_spore_outpoints_by_spore_id(&spore_id).unwrap();
+            let mut before = store
+                .list_item_outpoints_by_id(keys::ItemById::Spore, &spore_id)
+                .unwrap();
             before.sort();
             assert_eq!(
                 before,
@@ -2100,7 +2162,9 @@ mod tests {
             assert!(entry.is_live);
             assert_eq!(entry.owner_lock_hash.as_deref(), Some(owner_a.as_slice()));
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(&spore_id).unwrap(),
+                store
+                    .list_item_outpoints_by_id(keys::ItemById::Spore, &spore_id)
+                    .unwrap(),
                 vec![(mint_tx.clone(), 0i16)],
                 "the rolled-back transfer's outpoint row must be gone, the mint's must stay"
             );
@@ -3148,7 +3212,12 @@ mod tests {
             .insert_did_ckb_cell(&did, &[0x44; 32], 0, 2, &mut batch, &mut state)
             .unwrap();
         batch.commit().unwrap();
-        let key = keys::encode_spore_outpoint_by_id_key(&did.did_id, &[0x44; 32], 0);
+        let key = keys::encode_item_outpoint_by_id_key(
+            keys::ItemById::DidCkb,
+            &did.did_id,
+            &[0x44; 32],
+            0,
+        );
         assert_eq!(
             store
                 .get_cf(store.cf_object_outpoint_by_id(), &key)
@@ -3159,13 +3228,13 @@ mod tests {
         );
         assert_eq!(
             store
-                .get_identity_item_action(&did.did_id, &[0x44; 32], 0)
+                .get_identity_item_action(keys::ItemById::DidCkb, &did.did_id, &[0x44; 32], 0)
                 .unwrap(),
             ckbadger_store::AssetAction::Update
         );
         assert_eq!(
             store
-                .get_identity_item_action(&did.did_id, &[0x33; 32], 0)
+                .get_identity_item_action(keys::ItemById::DidCkb, &did.did_id, &[0x33; 32], 0)
                 .unwrap(),
             ckbadger_store::AssetAction::Mint
         );
@@ -3317,7 +3386,9 @@ mod tests {
         );
         // Reverse index backs `/assets/identities/did/items/{id}/activities`.
         assert_eq!(
-            store.list_spore_outpoints_by_spore_id(&item_id).unwrap(),
+            store
+                .list_item_outpoints_by_id(keys::ItemById::DidCkb, &item_id)
+                .unwrap(),
             vec![(tx_hash.clone(), 0)]
         );
     }
@@ -3976,7 +4047,7 @@ mod tests {
         let tx_hash = [0xBB; 32];
 
         let mut seed = StoreBatch::new(writer.store());
-        seed.put_spore_outpoint(&tx_hash, 0, &item_id);
+        seed.put_item_outpoint(keys::ItemById::DidCkb, &tx_hash, 0, &item_id);
         seed.commit().unwrap();
         store.flush_all_memtables().unwrap();
         assert!(
@@ -3989,7 +4060,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         writer
-            .put_object_outpoint_rows(&item_id, &tx_hash, 0, &mut batch.at(100), &mut state)
+            .put_object_outpoint_rows(
+                keys::ItemById::DidCkb,
+                &item_id,
+                &tx_hash,
+                0,
+                &mut batch.at(100),
+                &mut state,
+            )
             .unwrap();
         let mut counters = std::collections::HashMap::new();
         let err = batch
@@ -4009,7 +4087,12 @@ mod tests {
                 &keys::encode_spore_outpoint_key(&tx_hash, 0)
             ) || named(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &keys::encode_spore_outpoint_by_id_key(&item_id, &tx_hash, 0)
+                &keys::encode_item_outpoint_by_id_key(
+                    keys::ItemById::DidCkb,
+                    &item_id,
+                    &tx_hash,
+                    0
+                )
             ),
             "{message}"
         );

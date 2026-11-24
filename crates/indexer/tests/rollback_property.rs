@@ -10138,3 +10138,97 @@ fn two_outputs_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
 async fn two_outputs_of_one_identity_id_in_one_transaction_are_written_alike() {
     assert_written_alike_everywhere("two outputs of one id", &two_outputs_of_one_id_chain()).await;
 }
+
+/// Re-sync round D, round 2, R5: a did:ckb item and a `.bit Cell` of ONE
+/// 32-byte id (the `.bit Cell` under its binary's `data1` pair, args the
+/// did:ckb item's id): 1 the did:ckb item (owner 0x01); 2 the `.bit Cell`
+/// (owner 0x02) in its own transaction; 3 ONE transaction moves the did:ckb
+/// item (owner 0x03) and spends the `.bit Cell` into a new one (owner 0x04);
+/// 4 both spent to plain cells (the did:ckb item burnt, the `.bit Cell`
+/// recycled).
+fn did_and_bit_cell_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let id = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
+    let bit_cell_data = hex::decode(REAL_BIT_CELL_DATA).unwrap();
+    let bit_cell = |owner: u8, capacity: u64| {
+        typed(
+            capacity,
+            owner,
+            binary_pair(BIT_CELL_BINARY_MAINNET, &id),
+            &bit_cell_data,
+        )
+    };
+    let did = |owner: u8, capacity: u64| typed(capacity, owner, did_type_of(&id), b"did");
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![did(0x01, 1_000), plain(FUND - 1_001, 0x20)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![bit_cell(0x02, 1_000), plain(FUND - 1_001, 0x21)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0101), 0), input(tx_hash(0x0201), 0)],
+            vec![did(0x03, 999), bit_cell(0x04, 999)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0301), 0), input(tx_hash(0x0301), 1)],
+            vec![plain(1_997, 0x05)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// R5: both sync paths write the two items' by-id rows under their own kinds
+/// (did:ckb `0x06`, `.bit Cell` `0x07`) alike, on every cut, with the parser
+/// ahead and every block rolled back; and each list by id holds its own
+/// item's cells only.
+#[tokio::test]
+async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_written_alike() {
+    let chain = did_and_bit_cell_of_one_id_chain();
+    assert_written_alike_everywhere("did:ckb and .bit Cell of one id", &chain).await;
+    let id = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
+    let (bulk, per_block, _) = on_three_ways(&chain, 3).await.unwrap();
+    for store in [&bulk.domain, &per_block.domain] {
+        let mut did = store
+            .list_item_outpoints_by_id(ckbadger_store::ItemById::DidCkb, &id)
+            .unwrap();
+        did.sort();
+        assert_eq!(
+            did,
+            vec![(tx_hash(0x0101).to_vec(), 0), (tx_hash(0x0301).to_vec(), 0)]
+        );
+        let mut bit_cell = store
+            .list_item_outpoints_by_id(ckbadger_store::ItemById::BitCell, &id)
+            .unwrap();
+        bit_cell.sort();
+        assert_eq!(
+            bit_cell,
+            vec![(tx_hash(0x0201).to_vec(), 0), (tx_hash(0x0301).to_vec(), 1)]
+        );
+    }
+}

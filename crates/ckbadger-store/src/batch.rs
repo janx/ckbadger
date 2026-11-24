@@ -1469,26 +1469,34 @@ impl<'a> StoreBatch<'a> {
         self.put_cf(self.store.cf_stats_spore(), key, &value);
     }
 
-    /// A spore item's outpoint (`object_outpoints`) and its reverse-index row
-    /// (`object_outpoint_by_id`, value empty; an identity's action is
-    /// [`Self::put_spore_item_action`]).
-    pub fn put_spore_outpoint(&mut self, tx_hash: &[u8], output_index: i16, spore_id: &[u8]) {
+    /// An item's out point (`object_outpoints`, kind `SPORE_ITEM`: a reader by
+    /// out point knows the standard from the cell's type script) and its
+    /// reverse-index row (`object_outpoint_by_id`, under the item's own kind,
+    /// value empty; an identity's action is [`Self::put_item_action`]).
+    pub fn put_item_outpoint(
+        &mut self,
+        item: keys::ItemById,
+        tx_hash: &[u8],
+        output_index: i16,
+        id: &[u8],
+    ) {
         let key = keys::encode_spore_outpoint_key(tx_hash, output_index);
-        self.put_cf(self.store.cf_object_outpoints(), key, spore_id);
-        let rev_key = keys::encode_spore_outpoint_by_id_key(spore_id, tx_hash, output_index);
+        self.put_cf(self.store.cf_object_outpoints(), key, id);
+        let rev_key = keys::encode_item_outpoint_by_id_key(item, id, tx_hash, output_index);
         self.put_cf(self.store.cf_object_outpoint_by_id(), rev_key, &[] as &[u8]);
     }
 
     /// An identity item's (did:ckb, `.bit Cell`) output action on its
-    /// reverse-index row (`object_outpoint_by_id`).
-    pub fn put_spore_item_action(
+    /// reverse-index row (`object_outpoint_by_id`, under the item's kind).
+    pub fn put_item_action(
         &mut self,
+        item: keys::ItemById,
         id: &[u8],
         tx_hash: &[u8],
         output_index: i16,
         action: AssetAction,
     ) {
-        let key = keys::encode_spore_outpoint_by_id_key(id, tx_hash, output_index);
+        let key = keys::encode_item_outpoint_by_id_key(item, id, tx_hash, output_index);
         self.put_cf(
             self.store.cf_object_outpoint_by_id(),
             key,

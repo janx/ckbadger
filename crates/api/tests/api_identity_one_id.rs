@@ -952,3 +952,220 @@ async fn the_two_items_of_one_id_are_two_identity_rows_keyed_by_their_standard()
         "the .bit accounts under 0x01, the .cell name under 0x04"
     );
 }
+
+/// A did:ckb item's id (its 32-byte type args), which a `.bit Cell` under
+/// the `.bit Cell` binary's data-hash pair also takes as its args.
+const SHARED_32: [u8; 32] = [0x5e; 32];
+const DID_TX: u16 = 0x0d01;
+const BIT_CELL_TX: u16 = 0x0e01;
+const DID_MOVED: u16 = 0x0f01;
+/// The mainnet `.bit Cell` binary (`docs/metadata/scripts/bit-cell.toml`
+/// `version_hash`), registered by every data hash type.
+const BIT_CELL_BINARY: &str = "0x45721f0b3b48458087f4316410c4118d4d58b20b9de408073f8f59c745e1d6cd";
+/// A current mainnet `.bit Cell`'s data (`888899.bit`).
+const REAL_BIT_CELL_DATA: &str = "6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
+
+/// Where each item's current cell is, by fixture.
+struct DidAndBitCell {
+    did_current: (u16, i16),
+    bit_cell_current: (u16, i16),
+}
+
+/// 1: a did:ckb item of id [`SHARED_32`] (owner 0x0a). Then a `.bit Cell`
+/// whose args are that id, under the binary's `data1` pair (owner 0x0b: the
+/// chain reaches this pair today; whether its binary checks such a cell is a
+/// later round of the set), and the did:ckb item moved to owner 0x0c:
+/// - `together`: block 2, ONE transaction does both (output 0 the `.bit Cell`,
+///   output 1 the did:ckb item);
+/// - else: block 2 creates the `.bit Cell`, block 3 moves the did:ckb item.
+fn did_and_bit_cell_fixture(
+    together: bool,
+) -> ((Chain, Vec<BlockResponseWithCycles>), DidAndBitCell) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let did_type = Script {
+        code_hash: crate::api_layout_pins::DID_CKB_CODE_HASH.to_string(),
+        hash_type: "type".to_string(),
+        args: hex(&SHARED_32),
+    };
+    let bit_cell = crate::api_layout_pins::typed(
+        1_000,
+        0x0b,
+        Script {
+            code_hash: BIT_CELL_BINARY.to_string(),
+            hash_type: "data1".to_string(),
+            args: hex(&SHARED_32),
+        },
+        &hex::decode(REAL_BIT_CELL_DATA).unwrap(),
+    );
+    let did = tx(
+        &mut c,
+        DID_TX,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![
+            crate::api_layout_pins::typed(1_000, 0x0a, did_type.clone(), b"did"),
+            plain(FUND - 1_001, 0x20),
+        ],
+        vec![],
+    );
+    let b1 = c.block(1, 0, vec![did]);
+    let moved_did = crate::api_layout_pins::typed(999, 0x0c, did_type, b"did");
+    if together {
+        let both = tx(
+            &mut c,
+            DID_MOVED,
+            &[(DID_TX, 0), (GENESIS_CELLBASE, 1)],
+            vec![bit_cell, moved_did, plain(FUND - 1_000, 0x21)],
+            vec![],
+        );
+        let b2 = c.block(2, 0, vec![both]);
+        return (
+            (c, vec![genesis, b1, b2]),
+            DidAndBitCell {
+                did_current: (DID_MOVED, 1),
+                bit_cell_current: (DID_MOVED, 0),
+            },
+        );
+    }
+    let created = tx(
+        &mut c,
+        BIT_CELL_TX,
+        &[(GENESIS_CELLBASE, 1)],
+        vec![bit_cell, plain(FUND - 1_001, 0x21)],
+        vec![],
+    );
+    let b2 = c.block(2, 0, vec![created]);
+    let moved = tx(&mut c, DID_MOVED, &[(DID_TX, 0)], vec![moved_did], vec![]);
+    let b3 = c.block(3, 0, vec![moved]);
+    (
+        (c, vec![genesis, b1, b2, b3]),
+        DidAndBitCell {
+            did_current: (DID_MOVED, 0),
+            bit_cell_current: (BIT_CELL_TX, 0),
+        },
+    )
+}
+
+/// Re-sync round D, round 2, R5 (and R6: both items of the shared id in one
+/// transaction): the by-id out-point index keeps each identity standard's
+/// rows apart, as `identity_data` does. A did:ckb item and a `.bit Cell` of
+/// one id are each served by their standard's readers by id (the item, its
+/// versions and evidence, its activities, the `.bit Cell` list's live out
+/// points, the holders' identity cells, each collection's feed and its
+/// `collectionContext`), over a store each sync path wrote, created in two
+/// blocks and in one transaction. RED at bb4d957c: kind `0x01` held both
+/// standards' rows under the one id, so the readers by id took the other
+/// standard's cell for their own (500s; activities of the other item).
+#[tokio::test]
+async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_each_served_by_their_standard() {
+    let id = hex(&SHARED_32);
+    let mut wrong = Vec::new();
+    for together in [false, true] {
+        for written in [Written::Live, Written::Bulk] {
+            let (fixture, at) = did_and_bit_cell_fixture(together);
+            let tip = fixture.1.len() - 1;
+            let app = app_over(written, fixture, tip).await;
+            let mut here = Vec::new();
+            let did_tx = hex32(app.chain.tx_hash(at.did_current.0));
+            let bit_cell_tx = hex32(app.chain.tx_hash(at.bit_cell_current.0));
+            for (path, (tx, output)) in [
+                (
+                    format!("/assets/identities/did/items/{id}"),
+                    (&did_tx, at.did_current.1),
+                ),
+                (
+                    format!("/assets/identities/bit-cell/items/{id}"),
+                    (&bit_cell_tx, at.bit_cell_current.1),
+                ),
+            ] {
+                if let Some(item) = answer(&app, &path, &mut here).await {
+                    if item["txHash"] != **tx || item["outputIndex"] != output {
+                        here.push(format!("{path}: {item}"));
+                    }
+                }
+            }
+            for (standard, collection, txs, change) in [
+                (
+                    "did",
+                    "did_ckb",
+                    vec![hex32(app.chain.tx_hash(DID_TX)), did_tx.clone()],
+                    ("transfer", "transferred"),
+                ),
+                (
+                    "bit-cell",
+                    "bit_cell",
+                    vec![bit_cell_tx.clone()],
+                    ("mint", "minted"),
+                ),
+            ] {
+                let path = format!("/assets/identities/{standard}/items/{id}/cell-versions");
+                if let Some(body) = answer(&app, &path, &mut here).await {
+                    let listed: Vec<String> = body["data"]
+                        .as_array()
+                        .map(|rows| rows.iter().map(|r| r["txHash"].to_string()).collect())
+                        .unwrap_or_default();
+                    if body["total"] != txs.len()
+                        || !txs.iter().all(|tx| listed.contains(&format!("\"{tx}\"")))
+                    {
+                        here.push(format!("{path}: {body}"));
+                    }
+                }
+                let path = format!("/assets/identities/{standard}/items/{id}/protocol");
+                answer(&app, &path, &mut here).await;
+                let path = format!("/assets/identities/{standard}/items/{id}/activities");
+                if let Some(body) = answer(&app, &path, &mut here).await {
+                    let rows = body["data"].as_array().map(Vec::len).unwrap_or(0);
+                    if rows != txs.len() {
+                        here.push(format!("{path}: {rows} rows, not {}: {body}", txs.len()));
+                    }
+                }
+                // The collection's feed: the row of the item's current
+                // transaction says what it did to THIS collection's item.
+                let path = format!("/assets/identities/{collection}/activity-feed");
+                if let Some(page) = answer(&app, &path, &mut here).await {
+                    let current = txs.last().unwrap();
+                    let row = page["data"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|row| row["txHash"] == **current));
+                    let expected = serde_json::json!({
+                        "action": change.0,
+                        "minted": u32::from(change.0 == "mint"),
+                        "burned": 0,
+                        "transferred": u32::from(change.0 == "transfer"),
+                        "updated": 0,
+                        "items": [{"id": id, "change": change.1}],
+                    });
+                    if row.map(|row| &row["collectionContext"]) != Some(&expected) {
+                        here.push(format!("{path}: the row of {current}: {page}"));
+                    }
+                }
+            }
+            let path = "/assets/identities/bit_cell/items?limit=50".to_string();
+            if let Some(list) = answer(&app, &path, &mut here).await {
+                let rows = rows_of(&list, &SHARED_32);
+                if rows.len() != 1 || rows[0]["txHash"] != bit_cell_tx {
+                    here.push(format!("{path}: the .bit Cell: {rows:?}"));
+                }
+            }
+            for (owner, tx) in [(0x0bu8, &bit_cell_tx), (0x0c, &did_tx)] {
+                let path = format!("/addresses/{}/cells?class=identity", lock_hash(owner));
+                if let Some(cells) = answer(&app, &path, &mut here).await {
+                    let held = cells["data"].as_array().map_or(&[][..], Vec::as_slice);
+                    if held.len() != 1 || held[0]["txHash"] != **tx {
+                        here.push(format!("{path}: {cells}"));
+                    }
+                }
+            }
+            let shape = if together {
+                "one transaction"
+            } else {
+                "two blocks"
+            };
+            wrong.extend(
+                here.into_iter()
+                    .map(|line| format!("{shape}, {written:?}: {line}")),
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

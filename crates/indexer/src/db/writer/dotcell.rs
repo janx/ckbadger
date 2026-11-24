@@ -81,7 +81,14 @@ impl BatchWriter {
             batch.put_dotcell_ring(namespace_args, &root);
             state.put_dotcell_ring(namespace_args, root);
             let root_id = dotcell_root_id();
-            self.put_object_outpoint_rows(&root_id, tx_hash, output_index, batch, state)?;
+            self.put_object_outpoint_rows(
+                keys::ItemById::DotCell,
+                &root_id,
+                tx_hash,
+                output_index,
+                batch,
+                state,
+            )?;
             return Ok(());
         }
 
@@ -129,7 +136,14 @@ impl BatchWriter {
         };
         batch.put_identity(&name.id, &entry);
         state.put_identity(&name.id, entry);
-        self.put_object_outpoint_rows(&name.id, tx_hash, output_index, batch, state)?;
+        self.put_object_outpoint_rows(
+            keys::ItemById::DotCell,
+            &name.id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
 
         // Owner index (an empty value: the key is the fact).
         if let Some(old) = old_owner20 {

@@ -1407,7 +1407,7 @@ fn seed_did_live_cell(batch: &mut StoreBatch<'_>, id: &[u8], hash: &[u8], block:
             semantic_tags: 0,
         },
     );
-    batch.put_spore_outpoint(hash, 0, id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, hash, 0, id);
     batch.put_cell(
         hash,
         0,
@@ -1502,19 +1502,29 @@ async fn test_assets_did_ckb_20_byte_item_activities_resolve() {
     }
 
     let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_spore_outpoint(&mint_tx, 0, &did_id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &mint_tx, 0, &did_id);
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&did_id, &mint_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::DidCkb,
+                &did_id,
+                &mint_tx,
+                0,
+            ),
             &[0],
         )
         .unwrap();
-    batch.put_spore_outpoint(&transfer_tx, 0, &did_id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &transfer_tx, 0, &did_id);
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&did_id, &transfer_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::DidCkb,
+                &did_id,
+                &transfer_tx,
+                0,
+            ),
             &[1],
         )
         .unwrap();
@@ -1622,19 +1632,29 @@ async fn test_assets_did_ckb_item_detail_and_activities() {
     }
 
     let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_spore_outpoint(&mint_tx, 0, &did_id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &mint_tx, 0, &did_id);
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&did_id, &mint_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::DidCkb,
+                &did_id,
+                &mint_tx,
+                0,
+            ),
             &[0],
         )
         .unwrap();
-    batch.put_spore_outpoint(&transfer_tx, 0, &did_id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &transfer_tx, 0, &did_id);
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&did_id, &transfer_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::DidCkb,
+                &did_id,
+                &transfer_tx,
+                0,
+            ),
             &[1],
         )
         .unwrap();
@@ -1694,7 +1714,12 @@ async fn test_assets_did_ckb_item_detail_and_activities() {
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&did_id, &transfer_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::DidCkb,
+                &did_id,
+                &transfer_tx,
+                0,
+            ),
             &[AssetAction::Transfer.compact()],
         )
         .unwrap();
@@ -2100,19 +2125,34 @@ async fn test_assets_bit_cell_item_activities() {
     }
 
     let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_spore_outpoint(&mint_tx, 0, &identity_id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::BitCell, &mint_tx, 0, &identity_id);
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&identity_id, &mint_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::BitCell,
+                &identity_id,
+                &mint_tx,
+                0,
+            ),
             &[0],
         )
         .unwrap();
-    batch.put_spore_outpoint(&transfer_tx, 0, &identity_id);
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::BitCell,
+        &transfer_tx,
+        0,
+        &identity_id,
+    );
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&identity_id, &transfer_tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::BitCell,
+                &identity_id,
+                &transfer_tx,
+                0,
+            ),
             &[1],
         )
         .unwrap();
@@ -2289,7 +2329,12 @@ async fn test_assets_bit_cell_collection_and_detail_keep_independent_identity() 
         },
         13_184_726,
     );
-    batch.put_spore_outpoint(&tx_hash, output_index, &identity_id);
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::BitCell,
+        &tx_hash,
+        output_index,
+        &identity_id,
+    );
     batch.commit().unwrap();
 
     let config = test_config(store);
@@ -4335,7 +4380,7 @@ fn seed_dotcell_name(
             &owner20,
             1,
         );
-        batch.put_spore_outpoint(&create_tx, 1, &id);
+        batch.put_item_outpoint(ckbadger_store::ItemById::DotCell, &create_tx, 1, &id);
         let name_cell = LiveCellInfo {
             capacity: 240_00000000,
             lock_code_hash: hex::decode(
@@ -5711,11 +5756,16 @@ async fn redesign_identity_item_uses_persisted_update_action() {
             extra: IdentityExtra::DidCkb,
         },
     );
-    batch.put_spore_outpoint(&tx, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &tx, 0, &id);
     batch
         .put_raw_cf_by_name(
             ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-            &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &tx, 0),
+            &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                ckbadger_store::ItemById::DidCkb,
+                &id,
+                &tx,
+                0,
+            ),
             &[5],
         )
         .unwrap();
@@ -5825,7 +5875,7 @@ async fn regression_spore_collection_activity_count_fails_on_non_canonical_rows(
         gainer.item_deltas = receiver;
         actions.participants.push(gainer);
         batch.put_tx_actions(&actions);
-        batch.put_spore_outpoint(&tx, 0, &spore_a);
+        batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &tx, 0, &spore_a);
     }
     for (block, tx, block_hash, actions) in [
         (

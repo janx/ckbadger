@@ -1027,7 +1027,7 @@ impl ObjectOwner {
             Some(owner_lock.as_slice()),
             agg,
         )?;
-        self.insert_spore_outpoint_rows(&did_id, cell, Some(item_action))?;
+        self.insert_spore_outpoint_rows(keys::ItemById::DidCkb, &did_id, cell, Some(item_action))?;
         Ok(())
     }
 
@@ -1070,7 +1070,7 @@ impl ObjectOwner {
                 },
             );
             let root_id = crate::db::writer::dotcell::dotcell_root_id();
-            self.insert_spore_outpoint_rows(&root_id, cell, None)?;
+            self.insert_spore_outpoint_rows(keys::ItemById::DotCell, &root_id, cell, None)?;
             return Ok(());
         }
 
@@ -1192,7 +1192,7 @@ impl ObjectOwner {
             Some(&name.owner_hash20[..]),
             agg,
         )?;
-        self.insert_spore_outpoint_rows(&name.id, cell, None)?;
+        self.insert_spore_outpoint_rows(keys::ItemById::DotCell, &name.id, cell, None)?;
         Ok(())
     }
 
@@ -1475,7 +1475,7 @@ impl ObjectOwner {
             )?;
         }
 
-        self.insert_spore_outpoint_rows(&spore_id, cell, None)?;
+        self.insert_spore_outpoint_rows(keys::ItemById::Spore, &spore_id, cell, None)?;
         let type_script_hash = cell
             .type_script_hash_id
             .map(|id| ctx.resolve_identity(id).to_vec())
@@ -2101,7 +2101,12 @@ impl ObjectOwner {
             agg,
             ".bit Cell",
         )?;
-        self.insert_spore_outpoint_rows(&identity_id, cell, Some(item_action))?;
+        self.insert_spore_outpoint_rows(
+            keys::ItemById::BitCell,
+            &identity_id,
+            cell,
+            Some(item_action),
+        )?;
         Ok(())
     }
 
@@ -2823,8 +2828,12 @@ impl ObjectOwner {
         })
     }
 
+    /// An item's out-point rows: by out point under the shared kind, by id
+    /// under the item's own kind ([`keys::ItemById`]), as the live path's
+    /// `put_object_outpoint_rows`.
     fn insert_spore_outpoint_rows(
         &mut self,
+        item: keys::ItemById,
         spore_id: &[u8],
         cell: &CellFacts,
         action: Option<ckbadger_store::AssetAction>,
@@ -2841,7 +2850,12 @@ impl ObjectOwner {
             spore_id.to_vec(),
         );
         self.object_outpoint_by_id.insert(
-            keys::encode_spore_outpoint_by_id_key(spore_id, &cell.outpoint.tx_hash, output_index),
+            keys::encode_item_outpoint_by_id_key(
+                item,
+                spore_id,
+                &cell.outpoint.tx_hash,
+                output_index,
+            ),
             action.map(ckbadger_store::AssetAction::compact),
         );
         Ok(())
@@ -3235,7 +3249,8 @@ pub(crate) fn materialize_object_state_for_test(
             if entry.standard != ObjectStandard::Spore {
                 continue;
             }
-            let mut outpoints = domain_store.list_spore_outpoints_by_spore_id(spore_id)?;
+            let mut outpoints =
+                domain_store.list_item_outpoints_by_id(keys::ItemById::Spore, spore_id)?;
             outpoints.sort();
             spore_outpoints.insert(spore_id.clone(), outpoints);
         }
@@ -3907,10 +3922,16 @@ mod tests {
             owner.did_agg.as_ref().expect("did aggregate").total_count,
             1
         );
-        // Outpoint rows are keyed by the same verbatim id.
+        // Outpoint rows are keyed by the same verbatim id, under did:ckb's
+        // by-id kind (R5).
         assert!(owner
             .object_outpoint_by_id
-            .contains_key(&keys::encode_spore_outpoint_by_id_key(&did_id, &tx_hash, 0)));
+            .contains_key(&keys::encode_item_outpoint_by_id_key(
+                keys::ItemById::DidCkb,
+                &did_id,
+                &tx_hash,
+                0
+            )));
     }
 
     /// Finding 23: the by-id map keeps the action byte (`Option<u8>`), not a
@@ -3926,10 +3947,11 @@ mod tests {
         let cell = &tx.cells[0];
         let mut owner = ObjectOwner::default();
         owner
-            .insert_spore_outpoint_rows(&[0x01; 32], cell, None)
+            .insert_spore_outpoint_rows(keys::ItemById::Spore, &[0x01; 32], cell, None)
             .unwrap();
         owner
             .insert_spore_outpoint_rows(
+                keys::ItemById::DidCkb,
                 &[0x02; 20],
                 cell,
                 Some(ckbadger_store::AssetAction::Transfer),
@@ -3939,8 +3961,18 @@ mod tests {
             .insert_dotbit_outpoint_rows(&[0x03; 20], cell, ckbadger_store::AssetAction::Renew)
             .unwrap();
 
-        let spore_key = keys::encode_spore_outpoint_by_id_key(&[0x01; 32], &[0x7B; 32], 0);
-        let identity_key = keys::encode_spore_outpoint_by_id_key(&[0x02; 20], &[0x7B; 32], 0);
+        let spore_key = keys::encode_item_outpoint_by_id_key(
+            keys::ItemById::Spore,
+            &[0x01; 32],
+            &[0x7B; 32],
+            0,
+        );
+        let identity_key = keys::encode_item_outpoint_by_id_key(
+            keys::ItemById::DidCkb,
+            &[0x02; 20],
+            &[0x7B; 32],
+            0,
+        );
         let dotbit_key =
             keys::encode_dotbit_outpoint_by_account_id_key(&[0x03; 20], &[0x7B; 32], 0).to_vec();
         let transfer = ckbadger_store::AssetAction::Transfer.compact();

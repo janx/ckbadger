@@ -84,8 +84,8 @@ fn history_fixture_with_corrupt_script(corrupt: Option<&str>) -> (Arc<CkbadgerSt
             extra: IdentityExtra::DidCkb,
         },
     );
-    batch.put_spore_outpoint(&mint, 0, &id);
-    batch.put_spore_outpoint(&transfer, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &mint, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &transfer, 0, &id);
     // Consumed by `transfer`, indexed at (100, 2) below.
     batch.put_consumed_cell(&mint, 0, &cell(&id, 307_00000000, 1), 100, 100, 2);
     let mut current = cell(&id, 320_00000000, 2);
@@ -204,7 +204,7 @@ async fn did_detail_has_current_canonical_outpoint() {
 async fn cell_versions_reject_dangling_reverse_index() {
     let (store, id) = history_fixture();
     let mut batch = StoreBatch::new(&store);
-    batch.put_spore_outpoint(&[0x61; 32], 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &[0x61; 32], 0, &id);
     batch.commit().unwrap();
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
@@ -285,7 +285,7 @@ async fn did_protocol_reads_original_local_cbor_and_rejects_missing_node() {
             extra: IdentityExtra::DidCkb,
         },
     );
-    batch.put_spore_outpoint(&hash, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &hash, 0, &id);
     batch.put_cell(&hash, 0, &payload, 100);
     seed_tx(&mut batch, &hash, 100, 0);
     batch.commit().unwrap();
@@ -485,7 +485,7 @@ async fn spore_genetics_fixture_described(
             },
         );
         batch.put_spore_by_cluster(&cluster, &id);
-        batch.put_spore_outpoint(&hash, 0, &id);
+        batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &hash, 0, &id);
         batch.put_cell(&hash, 0, &payload, 100);
         store
             .put_spore_daily_delta(
@@ -942,7 +942,12 @@ async fn item_full_feeds_share_canonical_cursor_and_exact_item_capacity_context(
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &id,
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -1256,7 +1261,7 @@ async fn dotcell_item_feed_rows_carry_protocol_action_or_ring_relink() {
         );
         tx_actions.protocol_actions = actions.clone();
         batch.put_tx_actions(&tx_actions);
-        batch.put_spore_outpoint(hash, 0, &id);
+        batch.put_item_outpoint(ckbadger_store::ItemById::DotCell, hash, 0, &id);
         match txs.get(position + 1) {
             // The next transaction, indexed at (100, index + 1).
             Some(_) => batch.put_consumed_cell(hash, 0, &version, 100, 100, index + 1),
@@ -1395,7 +1400,12 @@ async fn non_dotcell_item_feed_rows_have_null_protocol_action_and_ring_relink() 
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &id,
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -1515,7 +1525,9 @@ async fn protocol_fixture(
                 )
                 .unwrap()
         } else {
-            batch.put_spore_outpoint(&hash, 0, &id)
+            let item = ckbadger_store::ItemById::of_identity(standard)
+                .expect("every identity standard but .bit is an item by id");
+            batch.put_item_outpoint(item, &hash, 0, &id)
         }
     } else {
         batch.put_mnft(
@@ -1571,11 +1583,12 @@ struct ItemVersion {
 /// node chain and the version transaction hashes.
 fn seed_item_versions(
     store: &Arc<CkbadgerStore>,
+    item: ckbadger_store::ItemById,
     id: &[u8],
     type_code: [u8; 32],
     versions: &[ItemVersion],
 ) -> (TestCkbChain, Vec<Vec<u8>>) {
-    let (chain, mut hashes) = seed_items_versions(store, &[(id, type_code, versions)]);
+    let (chain, mut hashes) = seed_items_versions(store, item, &[(id, type_code, versions)]);
     (chain, hashes.remove(0))
 }
 
@@ -1585,6 +1598,7 @@ fn seed_item_versions(
 /// item, its version transaction hashes.
 fn seed_items_versions(
     store: &Arc<CkbadgerStore>,
+    item: ckbadger_store::ItemById,
     items: &[(&[u8], [u8; 32], &[ItemVersion])],
 ) -> (TestCkbChain, Vec<Vec<Vec<u8>>>) {
     use ckb_types::{
@@ -1670,12 +1684,12 @@ fn seed_items_versions(
             );
             actions.protocol_actions = version.protocol_actions.clone();
             batch.put_tx_actions(&actions);
-            batch.put_spore_outpoint(hash, 0, id);
+            batch.put_item_outpoint(item, hash, 0, id);
             if let Some(action) = version.item_action {
                 batch
                     .put_raw_cf_by_name(
                         ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                        &ckbadger_store::keys::encode_spore_outpoint_by_id_key(id, hash, 0),
+                        &ckbadger_store::keys::encode_item_outpoint_by_id_key(item, id, hash, 0),
                         &[action.compact()],
                     )
                     .unwrap();
@@ -1749,7 +1763,13 @@ async fn dotcell_protocol_names_who_made_the_last_record_edits() {
         version("d@x", second_manager, "edit_records", &["records"]),
     ];
     let store = test_store();
-    let (chain, hashes) = seed_item_versions(&store, &id, [0x41; 32], &versions);
+    let (chain, hashes) = seed_item_versions(
+        &store,
+        ckbadger_store::ItemById::DotCell,
+        &id,
+        [0x41; 32],
+        &versions,
+    );
     let last = versions.last().unwrap();
     let mut batch = StoreBatch::new(&store);
     batch.put_identity(
@@ -1840,7 +1860,13 @@ async fn did_two_version_app(
         },
     ];
     let store = test_store();
-    let (chain, hashes) = seed_item_versions(&store, &id, [0x42; 32], &versions);
+    let (chain, hashes) = seed_item_versions(
+        &store,
+        ckbadger_store::ItemById::DidCkb,
+        &id,
+        [0x42; 32],
+        &versions,
+    );
     let mut batch = StoreBatch::new(&store);
     batch.put_identity(
         &id,
@@ -1930,7 +1956,12 @@ async fn did_feed_row_with_unchanged_data_has_an_unchanged_handle() {
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &id,
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -2733,6 +2764,7 @@ async fn did_documents_the_api_cannot_fully_read_are_stated_not_500s() {
     let store = test_store();
     let (chain, hashes) = seed_items_versions(
         &store,
+        ckbadger_store::ItemById::DidCkb,
         &ids.iter()
             .zip(items)
             .map(|(id, versions)| (id.as_slice(), [0x42; 32], versions))
@@ -2931,7 +2963,12 @@ async fn collection_full_feeds_fail_on_an_orphan_activity_row_and_share_paginati
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&[0x44; 20], &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &[0x44; 20],
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -3029,7 +3066,12 @@ async fn ordinary_spores_are_not_pending_dob_decodes_or_trait_filter_members() {
 async fn item_history_rejects_reverse_forward_identity_mismatch() {
     let (store, id) = history_fixture();
     let mut batch = StoreBatch::new(&store);
-    batch.put_spore_outpoint(&[0x52; 32], 0, &[0x99; 20]);
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::DidCkb,
+        &[0x52; 32],
+        0,
+        &[0x99; 20],
+    );
     batch.commit().unwrap();
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(

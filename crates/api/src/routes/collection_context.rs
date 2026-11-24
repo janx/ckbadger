@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ckbadger_store::{
     types::{identity_sentinel_standard, ItemKind},
-    AssetAction, CkbadgerStore, IdentityStandard, TxActions,
+    AssetAction, CkbadgerStore, IdentityStandard, ItemById, TxActions,
 };
 use serde::Serialize;
 
@@ -79,6 +79,12 @@ impl CollectionMembers {
 
     /// The item id held by each output of `tx_hash` that carries one of this
     /// collection's item standard, by output index.
+    ///
+    /// Spore, did:ckb, `.bit Cell` and `.cell` share one out-point kind, so an
+    /// output's id there says nothing of its standard: the output is this
+    /// standard's when the standard's own reverse index by id holds it
+    /// (re-sync round D, round 2, R5; a `.bit Cell` and a did:ckb item of one
+    /// id created in one transaction are two items of two collections).
     fn created_items(
         &self,
         store: &CkbadgerStore,
@@ -86,19 +92,36 @@ impl CollectionMembers {
         outputs_count: i16,
     ) -> anyhow::Result<Vec<(i16, Vec<u8>)>> {
         let outpoints: Vec<(&[u8], i16)> = (0..outputs_count).map(|i| (tx_hash, i)).collect();
-        let found = match self {
-            Self::MnftClass(_) => store.get_mnft_token_ids_by_outpoints_batch(&outpoints)?,
+        let item = match self {
+            Self::MnftClass(_) => {
+                return Ok(Self::by_output(
+                    store.get_mnft_token_ids_by_outpoints_batch(&outpoints)?,
+                ))
+            }
             Self::Identity(IdentityStandard::DotBit) => {
-                store.get_dotbit_account_ids_by_outpoints_batch(&outpoints)?
+                return Ok(Self::by_output(
+                    store.get_dotbit_account_ids_by_outpoints_batch(&outpoints)?,
+                ))
             }
-            Self::SporeCluster(_) | Self::Identity(_) => {
-                store.get_spore_ids_by_outpoints_batch(&outpoints)?
-            }
+            Self::SporeCluster(_) => ItemById::Spore,
+            Self::Identity(IdentityStandard::DidCkb) => ItemById::DidCkb,
+            Self::Identity(IdentityStandard::BitCell) => ItemById::BitCell,
+            Self::Identity(IdentityStandard::DotCell) => ItemById::DotCell,
         };
-        Ok(found
+        let mut created = Vec::new();
+        for (output, id) in Self::by_output(store.get_spore_ids_by_outpoints_batch(&outpoints)?) {
+            if store.has_item_outpoint(item, &id, tx_hash, output)? {
+                created.push((output, id));
+            }
+        }
+        Ok(created)
+    }
+
+    fn by_output(found: Vec<(Vec<u8>, i16, Vec<u8>)>) -> Vec<(i16, Vec<u8>)> {
+        found
             .into_iter()
             .map(|(_, output, id)| (output, id))
-            .collect())
+            .collect()
     }
 
     /// The subset of `candidates` that are items of this collection.
@@ -106,7 +129,6 @@ impl CollectionMembers {
         &self,
         store: &CkbadgerStore,
         candidates: Vec<Vec<u8>>,
-        known_identities: &[Vec<u8>],
     ) -> anyhow::Result<Vec<Vec<u8>>> {
         match self {
             Self::SporeCluster(cluster) => Ok(store
@@ -125,24 +147,10 @@ impl CollectionMembers {
                     id.len() == class.len() + MNFT_TOKEN_INDEX_LEN && id.starts_with(class)
                 })
                 .collect()),
-            // The `.bit` outpoint index holds only `.bit` accounts.
-            Self::Identity(IdentityStandard::DotBit) => Ok(candidates),
-            // The spore outpoint index is shared by spores and the other
-            // identity standards: an id is this collection's when this
-            // standard has an identity row of it (`identity_data` is keyed by
-            // the standard and the id; ids already typed by an item delta skip
-            // the read).
-            Self::Identity(standard) => {
-                let mut out = Vec::new();
-                for id in candidates {
-                    if known_identities.contains(&id)
-                        || store.get_identity(*standard, &id)?.is_some()
-                    {
-                        out.push(id);
-                    }
-                }
-                Ok(out)
-            }
+            // Every candidate is this standard's item: an item delta typed by
+            // it, or an output its own reverse index by id holds
+            // (`created_items`).
+            Self::Identity(_) => Ok(candidates),
         }
     }
 }
@@ -202,14 +210,10 @@ pub(super) fn collection_context(
     let internal =
         |message: String| ApiError::internal(format!("collection context tx={tx}: {message}"));
     let mut facts: BTreeMap<Vec<u8>, ItemFacts> = BTreeMap::new();
-    let mut typed_identities = Vec::new();
     for participant in &actions.participants {
         for delta in &participant.item_deltas {
             if !members.delta_kind_matches(delta.kind) {
                 continue;
-            }
-            if matches!(delta.kind, ItemKind::Identity(_)) {
-                typed_identities.push(delta.item_id.clone());
             }
             let item = facts.entry(delta.item_id.clone()).or_default();
             if delta.negative {
@@ -232,7 +236,7 @@ pub(super) fn collection_context(
         }
     }
     let member_ids: HashMap<Vec<u8>, ()> = members
-        .members(store, facts.keys().cloned().collect(), &typed_identities)
+        .members(store, facts.keys().cloned().collect())
         .map_err(|e| internal(format!("{e:#}")))?
         .into_iter()
         .map(|id| (id, ()))

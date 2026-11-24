@@ -7051,7 +7051,8 @@ fn collect_core_owner_state_snapshot(
         if entry.standard != ObjectStandard::Spore {
             continue;
         }
-        let mut outpoints = domain_store.list_spore_outpoints_by_spore_id(spore_id)?;
+        let mut outpoints =
+            domain_store.list_item_outpoints_by_id(ckbadger_store::ItemById::Spore, spore_id)?;
         outpoints.sort();
         spore_outpoints.insert(spore_id.clone(), outpoints);
     }

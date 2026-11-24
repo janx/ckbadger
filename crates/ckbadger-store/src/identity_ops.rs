@@ -10,26 +10,30 @@ use crate::types::{
 use crate::bytes_to_hex;
 
 impl CkbadgerStore {
-    /// Exact item action stored on the existing reverse-outpoint row by the indexer.
+    /// Exact item action stored on the existing reverse-outpoint row by the
+    /// indexer, under the item's own kind (did:ckb, `.bit Cell`).
     pub fn get_identity_item_action(
         &self,
+        item: keys::ItemById,
         id: &[u8],
         tx_hash: &[u8],
         output_index: i16,
     ) -> anyhow::Result<AssetAction> {
-        let key = keys::encode_spore_outpoint_by_id_key(id, tx_hash, output_index);
+        let key = keys::encode_item_outpoint_by_id_key(item, id, tx_hash, output_index);
         let value = self
             .get_cf(self.cf_object_outpoint_by_id(), &key)?
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "missing identity action: item=0x{} tx=0x{} output={output_index}",
+                    "missing identity action: {} item=0x{} tx=0x{} output={output_index}",
+                    item.as_str(),
                     hex::encode(id),
                     hex::encode(tx_hash)
                 )
             })?;
         AssetAction::from_compact(&value).map_err(|error| {
             anyhow::anyhow!(
-                "identity action item=0x{} tx=0x{} output={output_index}: {error}",
+                "identity action {} item=0x{} tx=0x{} output={output_index}: {error}",
+                item.as_str(),
                 hex::encode(id),
                 hex::encode(tx_hash)
             )

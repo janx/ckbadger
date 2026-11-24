@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use super::assets::{
     build_nft_item_activities_response, decode_activity_cursor, decode_item_id,
-    decode_object_item_cursor, get_live_bit_cell_outpoints_by_identity_ids,
-    list_identity_items_inner, normalize_identity_activity_action_filter,
-    normalize_nft_items_search, normalize_nft_items_status, CollectionActivitiesParams,
-    CollectionActivityResponse, CollectionHolderResponse, CollectionItemResponse,
-    MnftItemActivitiesParams, MnftItemActivityResponse, NftLifecycleStandard, ObjectItemsParams,
+    decode_object_item_cursor, get_live_item_outpoints_by_ids, list_identity_items_inner,
+    normalize_identity_activity_action_filter, normalize_nft_items_search,
+    normalize_nft_items_status, CollectionActivitiesParams, CollectionActivityResponse,
+    CollectionHolderResponse, CollectionItemResponse, MnftItemActivitiesParams,
+    MnftItemActivityResponse, NftLifecycleStandard, ObjectItemsParams,
 };
 use crate::cache::InMemoryCache;
 use crate::response::{
@@ -695,9 +695,10 @@ async fn get_bit_cell_item_detail(
         }
     };
     let (tx_hash, output_index) = if entry.is_live {
-        let outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let outpoints = get_live_item_outpoints_by_ids(
             state.store.as_ref(),
             state.append_only_store.as_ref(),
+            ckbadger_store::ItemById::BitCell,
             std::slice::from_ref(&identity_id_bytes),
         )?;
         let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
@@ -1342,9 +1343,10 @@ async fn get_dotcell_item_detail(
         dotcell_children_page(store, &identity_id, None, DOTCELL_CHILDREN_DEFAULT_LIMIT)?;
 
     let live_out_point = if entry.is_live {
-        let outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let outpoints = get_live_item_outpoints_by_ids(
             store,
             state.append_only_store.as_ref(),
+            ckbadger_store::ItemById::DotCell,
             std::slice::from_ref(&identity_id.to_vec()),
         )?;
         outpoints

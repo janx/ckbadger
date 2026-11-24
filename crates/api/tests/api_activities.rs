@@ -1682,7 +1682,7 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
         .unwrap();
     cells.commit().unwrap();
     let mut batch = StoreBatch::new(core_store.as_ref());
-    batch.put_spore_outpoint(&tx_hash, 0, &[0xEE; 20]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DotCell, &tx_hash, 0, &[0xEE; 20]);
     batch.put_addr_tx_by_prefix(
         &prefix,
         10,
@@ -2649,8 +2649,12 @@ async fn identity_item_deltas_name_their_standard() {
         0,
         ckbadger_store::types::AssetAction::Mint,
     );
-    for (index, byte) in [(1i16, 0x02u8), (2, 0x03), (3, 0x04)] {
-        batch.put_spore_outpoint(&created, index, &[byte; 20]);
+    for (index, byte, item) in [
+        (1i16, 0x02u8, ckbadger_store::ItemById::BitCell),
+        (2, 0x03, ckbadger_store::ItemById::DidCkb),
+        (3, 0x04, ckbadger_store::ItemById::DotCell),
+    ] {
+        batch.put_item_outpoint(item, &created, index, &[byte; 20]);
     }
     batch.put_addr_tx(
         &lock_hash,

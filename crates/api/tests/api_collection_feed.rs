@@ -378,12 +378,17 @@ fn seed_two_cluster_transaction(store: &Arc<CkbadgerStore>) {
         // Spores 0..12 move to the receiver; spore 12 is burned.
         if n < 12 {
             receiver.push(object_delta(&id, 1));
-            batch.put_spore_outpoint(&MIXED_TX, i16::from(n), &id);
+            batch.put_item_outpoint(
+                ckbadger_store::ItemById::Spore,
+                &MIXED_TX,
+                i16::from(n),
+                &id,
+            );
         }
     }
     batch.put_spore(&OTHER_SPORE, &spore_entry(&OTHER_CLUSTER));
     batch.put_spore_by_cluster(&OTHER_CLUSTER, &OTHER_SPORE);
-    batch.put_spore_outpoint(&MIXED_TX, 12, &OTHER_SPORE);
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &MIXED_TX, 12, &OTHER_SPORE);
     let tx = FeedTx {
         block: 5,
         tx_idx: 3,

@@ -6,7 +6,7 @@ use axum::{
     routing::get,
     Router,
 };
-use ckbadger_store::{IdentityStandard, LiveCellInfo, ObjectStandard};
+use ckbadger_store::{IdentityStandard, ItemById, LiveCellInfo, ObjectStandard};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -80,7 +80,14 @@ pub(crate) fn item_outpoints(
     match standard {
         NftLifecycleStandard::MnftToken => state.store.list_mnft_token_outpoints_by_token_id(id),
         NftLifecycleStandard::DotBit => state.store.list_dotbit_account_outpoints_by_account_id(id),
-        _ => state.store.list_spore_outpoints_by_spore_id(id),
+        NftLifecycleStandard::BitCell => {
+            state.store.list_item_outpoints_by_id(ItemById::BitCell, id)
+        }
+        NftLifecycleStandard::DidCkb => state.store.list_item_outpoints_by_id(ItemById::DidCkb, id),
+        NftLifecycleStandard::DotCell => {
+            state.store.list_item_outpoints_by_id(ItemById::DotCell, id)
+        }
+        NftLifecycleStandard::Spore => state.store.list_item_outpoints_by_id(ItemById::Spore, id),
     }
 }
 

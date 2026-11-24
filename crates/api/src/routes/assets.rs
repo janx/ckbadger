@@ -10,7 +10,7 @@ use ckbadger_store::{
         identity_alias, identity_sentinel_for, identity_sentinel_standard, IdentityStandard,
         MnftCollectionAggregate, ObjectCollectionActivityEntry,
     },
-    CkbadgerStore,
+    CkbadgerStore, ItemById,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -236,7 +236,7 @@ fn collection_capacity_deltas(
 const NFT_HOLDER_LIST_CACHE_TTL: Duration = Duration::from_secs(30);
 
 type CellOutpoint = (Vec<u8>, i16);
-pub(super) type LiveBitCellOutpoints = HashMap<Vec<u8>, CellOutpoint>;
+pub(super) type LiveItemOutpoints = HashMap<Vec<u8>, CellOutpoint>;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -2554,9 +2554,14 @@ pub(super) fn nft_item_tx_meaning(
                 .get_dotbit_item_action(item_id, tx_hash, output)
                 .map_err(|e| ApiError::internal(e.to_string()))?,
         ),
-        (NftLifecycleStandard::DidCkb | NftLifecycleStandard::BitCell, Some(output)) => Some(
+        (NftLifecycleStandard::DidCkb, Some(output)) => Some(
             store
-                .get_identity_item_action(item_id, tx_hash, output)
+                .get_identity_item_action(ItemById::DidCkb, item_id, tx_hash, output)
+                .map_err(|e| ApiError::internal(e.to_string()))?,
+        ),
+        (NftLifecycleStandard::BitCell, Some(output)) => Some(
+            store
+                .get_identity_item_action(ItemById::BitCell, item_id, tx_hash, output)
                 .map_err(|e| ApiError::internal(e.to_string()))?,
         ),
         _ => None,
@@ -2719,12 +2724,21 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             .store
             .list_dotbit_account_outpoints_by_account_id(nft_id_bytes)
             .map_err(|e| ApiError::internal(e.to_string()))?,
-        NftLifecycleStandard::BitCell
-        | NftLifecycleStandard::DidCkb
-        | NftLifecycleStandard::DotCell
-        | NftLifecycleStandard::Spore => state
+        NftLifecycleStandard::BitCell => state
             .store
-            .list_spore_outpoints_by_spore_id(nft_id_bytes)
+            .list_item_outpoints_by_id(ItemById::BitCell, nft_id_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+        NftLifecycleStandard::DidCkb => state
+            .store
+            .list_item_outpoints_by_id(ItemById::DidCkb, nft_id_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+        NftLifecycleStandard::DotCell => state
+            .store
+            .list_item_outpoints_by_id(ItemById::DotCell, nft_id_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+        NftLifecycleStandard::Spore => state
+            .store
+            .list_item_outpoints_by_id(ItemById::Spore, nft_id_bytes)
             .map_err(|e| ApiError::internal(e.to_string()))?,
     };
 
@@ -3146,15 +3160,18 @@ fn fetch_identity_collection_entries_by_ids(
     Ok(out)
 }
 
-pub(super) fn get_live_bit_cell_outpoints_by_identity_ids(
+/// The live cell of each of `identity_ids`, items of ONE standard (`item`:
+/// `.bit Cell` or `.cell`), from that item's reverse index.
+pub(super) fn get_live_item_outpoints_by_ids(
     store: &CkbadgerStore,
     append_only_store: &CkbadgerStore,
+    item: ItemById,
     identity_ids: &[Vec<u8>],
-) -> Result<LiveBitCellOutpoints, ApiRouteError> {
+) -> Result<LiveItemOutpoints, ApiRouteError> {
     let mut identity_by_outpoint: HashMap<CellOutpoint, Vec<u8>> = HashMap::new();
     for identity_id in identity_ids {
         let outpoints = store
-            .list_spore_outpoints_by_spore_id(identity_id)
+            .list_item_outpoints_by_id(item, identity_id)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         for outpoint in outpoints {
             if identity_by_outpoint
@@ -3162,7 +3179,8 @@ pub(super) fn get_live_bit_cell_outpoints_by_identity_ids(
                 .is_some()
             {
                 return Err(ApiError::internal(format!(
-                    ".bit Cell outpoint belongs to multiple identities: outpoint=0x{}:{}",
+                    "{} outpoint belongs to multiple items: outpoint=0x{}:{}",
+                    item.as_str(),
                     hex::encode(&outpoint.0),
                     outpoint.1
                 )));
@@ -3183,14 +3201,16 @@ pub(super) fn get_live_bit_cell_outpoints_by_identity_ids(
             .get(&(tx_hash.clone(), output_index))
             .ok_or_else(|| {
                 ApiError::internal(format!(
-                    "live .bit Cell outpoint missing reverse lookup: outpoint=0x{}:{}",
+                    "live {} outpoint missing reverse lookup: outpoint=0x{}:{}",
+                    item.as_str(),
                     hex::encode(&tx_hash),
                     output_index
                 ))
             })?;
         if let Some(previous) = result.insert(identity_id.clone(), (tx_hash, output_index)) {
             return Err(ApiError::internal(format!(
-                ".bit Cell identity has multiple live outpoints: identity_id=0x{}, first=0x{}:{}, second_output_index={}",
+                "{} item has multiple live outpoints: id=0x{}, first=0x{}:{}, second_output_index={}",
+                item.as_str(),
                 hex::encode(identity_id),
                 hex::encode(previous.0),
                 previous.1,
@@ -3413,9 +3433,10 @@ pub(crate) fn list_identity_items_inner(
             .filter(|(_, entry)| entry.is_live)
             .map(|(identity_id, _)| identity_id.clone())
             .collect();
-        let live_outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let live_outpoints = get_live_item_outpoints_by_ids(
             store,
             append_only_store,
+            ItemById::BitCell,
             &live_identity_ids,
         )?;
 
@@ -3473,9 +3494,10 @@ pub(crate) fn list_identity_items_inner(
             .filter(|(_, entry)| entry.is_live)
             .map(|(identity_id, _)| identity_id.clone())
             .collect();
-        let live_outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let live_outpoints = get_live_item_outpoints_by_ids(
             store,
             append_only_store,
+            ItemById::DotCell,
             &live_identity_ids,
         )?;
 

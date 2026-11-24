@@ -720,7 +720,7 @@ async fn extract_dna_from_spore(
     rpc_client: &CkbRpcClient,
 ) -> Result<String, DobDecodeError> {
     let outpoints = store
-        .list_spore_outpoints_by_spore_id(spore_id)
+        .list_item_outpoints_by_id(ckbadger_store::ItemById::Spore, spore_id)
         .map_err(DobDecodeError::Internal)?;
 
     let (tx_hash, output_index) = outpoints.first().ok_or_else(|| {
@@ -1886,7 +1886,7 @@ mod tests {
                 .unwrap();
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&tx_hash, 0, &spore_id);
+        batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &tx_hash, 0, &spore_id);
         batch.commit().unwrap();
 
         let server = MockServer::start().await;

@@ -92,6 +92,7 @@ pub use indexer_activity::{
     runtime_heartbeat_is_silent, IndexerActivity, RUNTIME_HEARTBEAT_INTERVAL,
     RUNTIME_HEARTBEAT_SILENT_AFTER_SECS,
 };
+pub use keys::ItemById;
 #[cfg(any(test, feature = "test-store"))]
 pub use layout_ops::earlier_layout_for_test;
 pub use layout_ops::{

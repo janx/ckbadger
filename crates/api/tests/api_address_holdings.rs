@@ -205,10 +205,10 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
             chain_metadata: None,
         },
     );
-    batch.put_spore_outpoint(&hash, 6, &[0x41; 32]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &hash, 6, &[0x41; 32]);
     batch.put_mnft_token_outpoint(&hash, 7, &mnft_id);
-    batch.put_spore_outpoint(&hash, 8, &[0x61; 20]);
-    batch.put_spore_outpoint(&hash, 9, &[0x62; 32]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &hash, 8, &[0x61; 20]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::BitCell, &hash, 9, &[0x62; 32]);
     batch.put_dotbit_account_outpoint(&hash, 10, &[0x63; 20]);
     batch.put_dotbit_outpoint_by_account_id(&[0x63; 20], &hash, 10, AssetAction::Mint);
     batch.put_addr_token_by_balance(&owner, token.calc_script_hash().as_slice(), 14);
@@ -556,7 +556,12 @@ async fn address_identity_held_since_follows_self_updates_but_not_transfer_or_re
             seed_tx_at(&mut b, &[0xa2; 32], 4, 0);
         }
         b.put_consumed_cell(&[0xa1; 32], 0, &previous, 2, if linked { 7 } else { 4 }, 0);
-        b.put_spore_outpoint(&[0xa1; 32], 0, &[0x61; 20]);
+        b.put_item_outpoint(
+            ckbadger_store::ItemById::DidCkb,
+            &[0xa1; 32],
+            0,
+            &[0x61; 20],
+        );
         b.commit().unwrap();
         let (s, j) = get(
             &f.app,
@@ -577,9 +582,19 @@ async fn address_identity_histories_resolve_consumers_once_per_page() {
     // The fixture's transaction at (7, 0) consumed an earlier incarnation of
     // the did:ckb (output 8) and of the .bit Cell (output 9).
     seed_tx_at(&mut b, &f.hash, 7, 0);
-    for (previous, output, id) in [
-        ([0xa1u8; 32], 8i16, vec![0x61u8; 20]),
-        ([0xa3; 32], 9, vec![0x62; 32]),
+    for (previous, output, id, item) in [
+        (
+            [0xa1u8; 32],
+            8i16,
+            vec![0x61u8; 20],
+            ckbadger_store::ItemById::DidCkb,
+        ),
+        (
+            [0xa3; 32],
+            9,
+            vec![0x62; 32],
+            ckbadger_store::ItemById::BitCell,
+        ),
     ] {
         let current = f
             .store
@@ -587,7 +602,7 @@ async fn address_identity_histories_resolve_consumers_once_per_page() {
             .unwrap()
             .unwrap();
         b.put_consumed_cell(&previous, 0, &current.cell, 2, 7, 0);
-        b.put_spore_outpoint(&previous, 0, &id);
+        b.put_item_outpoint(item, &previous, 0, &id);
     }
     b.commit().unwrap();
     f.store.reset_read_call_counters();
@@ -797,7 +812,7 @@ async fn address_identity_history_rejects_multiple_predecessors() {
     seed_tx_at(&mut b, &f.hash, 7, 0);
     for hash in [[0xb1; 32], [0xb2; 32]] {
         b.put_consumed_cell(&hash, 0, &cell, 2, 7, 0);
-        b.put_spore_outpoint(&hash, 0, &[0x61; 20]);
+        b.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &hash, 0, &[0x61; 20]);
     }
     b.commit().unwrap();
     let (s, j) = get(
@@ -1172,7 +1187,8 @@ async fn address_dotcell_ring_root_is_script_infrastructure_not_an_identity() {
     let mut b = StoreBatch::new(&f.store);
     b.put_cell(&[0xf4; 32], 0, &root, 7);
     b.put_cell_by_lock(&owner, 7, &[0xf4; 32], 0);
-    b.put_spore_outpoint(
+    b.put_item_outpoint(
+        ckbadger_store::ItemById::DotCell,
         &[0xf4; 32],
         0,
         &ckbadger_store::types::derive_dotcell_id(""),
