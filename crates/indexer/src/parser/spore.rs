@@ -815,6 +815,16 @@ mod tests {
     /// `k` to offset `k + 1`; `content_type` and `content` a `Bytes` filling
     /// its field; the cluster id field 2 alone, a `BytesOpt` (an empty field
     /// is no cluster). Its bytes are what `parse_spore_data` reads.
+    ///
+    /// Re-pinned: it replaces `spore_data_layout_is_the_reads_bytes` (round
+    /// C, rule 7), whose "with the None marker" case held a zero length word
+    /// in the cluster id field as no cluster (the contract reads a cluster id
+    /// of no bytes, and refuses it) and whose "overlong content" case held a
+    /// `Bytes` that runs past its field as read (the contract refuses the
+    /// table): both are now the contract's answers (the zero-length cluster
+    /// id below; "overrun"). `test_read_bytes_field_invalid_range` went with
+    /// `read_bytes_field`, which nothing calls: the bounds it held are the
+    /// layout's (a field past the data, "short").
     #[test]
     fn spore_data_layout_is_the_contracts_compatible_read() {
         let with_cluster = create_spore_data("image/png", b"test", Some(&[0xab; 32]));
