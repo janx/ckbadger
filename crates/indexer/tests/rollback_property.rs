@@ -10011,3 +10011,130 @@ async fn the_identity_paths_append_cell_payloads_once_and_a_rollback_leaves_cf_c
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Re-sync round D, round 2, R3: two outputs of one identity id in one
+// transaction
+// ---------------------------------------------------------------------------
+
+/// The `.bit` account id DAS defines: the first 20 bytes of the blake2b
+/// (CKB personalization) of the account name.
+fn dotbit_account_id_of(account: &str) -> [u8; 20] {
+    ckb_hash::blake2b_256(account.as_bytes())[..20]
+        .try_into()
+        .unwrap()
+}
+
+/// A script under a registered binary's data-hash pair (`data1`).
+fn binary_pair(version_hash: &str, args: &[u8]) -> Script {
+    Script {
+        code_hash: version_hash.to_string(),
+        hash_type: "data1".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// The mainnet `.bit Cell` binary (`docs/metadata/scripts/bit-cell.toml`
+/// `version_hash`) and AccountCell binary (`bit-account.toml`): registered
+/// by every data hash type, so a cell under either is the protocol's item
+/// whatever its args (whether the binary checks such a cell is a later round
+/// of the set).
+const BIT_CELL_BINARY_MAINNET: &str =
+    "0x45721f0b3b48458087f4316410c4118d4d58b20b9de408073f8f59c745e1d6cd";
+const ACCOUNT_CELL_BINARY_MAINNET: &str =
+    "0xef8f439fbb5838e9f935774b640781969929c47f6cc9fcc51be0a5f9e1b43166";
+/// A current mainnet `.bit Cell` (`888899.bit`): its type args (the
+/// identity id) and data.
+const REAL_BIT_CELL_ARGS: &str = "006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026";
+const REAL_BIT_CELL_DATA: &str = "6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
+const TWICE_LABEL: &str = "twice.bit";
+
+/// 1: a `.bit Cell` (tx 0x0101, owner 0x01) and the `.bit` account
+///    `twice.bit` (tx 0x0102, owner 0x02, its witness), each under its
+///    binary's data-hash pair;
+/// 2: ONE transaction spends the `.bit Cell` and creates two `.bit Cell`
+///    cells of its id (0x0201: owner 0x03, then the spent cell's own owner
+///    0x01), another spends the account and creates two AccountCells of its
+///    id (0x0202: owner 0x05, then 0x02, the spent cell's; the witness).
+fn two_outputs_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let bit_cell_args = hex::decode(REAL_BIT_CELL_ARGS).unwrap();
+    let bit_cell_data = hex::decode(REAL_BIT_CELL_DATA).unwrap();
+    let bit_cell = |owner: u8, capacity: u64| {
+        typed(
+            capacity,
+            owner,
+            binary_pair(BIT_CELL_BINARY_MAINNET, &bit_cell_args),
+            &bit_cell_data,
+        )
+    };
+    let account_id = dotbit_account_id_of(TWICE_LABEL);
+    let account = |owner: u8, capacity: u64| {
+        typed(
+            capacity,
+            owner,
+            binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[]),
+            &dotbit_data(account_id),
+        )
+    };
+    let witness = encode_dotbit_account_cell_witness(&account_id, TWICE_LABEL);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0101,
+                vec![funding(0)],
+                vec![bit_cell(0x01, 1_000), plain(FUND - 1_001, 0x20)],
+                vec![],
+            ),
+            tx(
+                0x0102,
+                vec![funding(1)],
+                vec![account(0x02, 1_000), plain(FUND - 1_001, 0x21)],
+                vec![witness.clone()],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![
+            tx(
+                0x0201,
+                vec![input(tx_hash(0x0101), 0)],
+                vec![bit_cell(0x03, 499), bit_cell(0x01, 499)],
+                vec![],
+            ),
+            tx(
+                0x0202,
+                vec![input(tx_hash(0x0102), 0)],
+                vec![account(0x05, 499), account(0x02, 499)],
+                vec![witness],
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+/// R3 (the read's finding 3): two outputs of one identity id in one
+/// transaction that spends a cell of it are written alike by both sync
+/// paths. The rule: each output's action is decided against the item as the
+/// transaction found it (the state its consumed cell had), as the bulk sync
+/// decided: here the first output is a transfer and the second, under the
+/// spent cell's own owner, is not. The live path took that state at the
+/// first output only (`remove`) and decided the second against the first
+/// output's row (a transfer back). `.bit` and `.bit Cell` are the
+/// standards under whose registered pairs a chain can write two cells of one
+/// id in one transaction (a binary's data-hash pair); did:ckb's script checks
+/// its Type ID under every pair, and two `.cell` names of one id in one
+/// transaction stop the `.cell` detector ("created twice", not this round's).
+/// RED at 70551318: the second output's `object_outpoint_by_id` value (its
+/// action byte) differed between the live path and the bulk sync.
+#[tokio::test]
+async fn two_outputs_of_one_identity_id_in_one_transaction_are_written_alike() {
+    assert_written_alike_everywhere("two outputs of one id", &two_outputs_of_one_id_chain()).await;
+}

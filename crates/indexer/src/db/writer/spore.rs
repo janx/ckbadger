@@ -49,8 +49,10 @@ pub(crate) struct SporeBatchState {
     /// standards' items of one id are two entries here (re-sync round D).
     identities: HashMap<(IdentityStandard, Vec<u8>), Option<IdentityEntry>>,
     /// The did:ckb and `.bit Cell` items a transaction consumed, by
-    /// (standard, id, tx hash), read by the item's re-creation in that
-    /// transaction.
+    /// (standard, id, tx hash), read by EVERY re-creation of the item in that
+    /// transaction: each output's action is decided against the item as the
+    /// transaction found it, as the bulk sync decides it (re-sync round D,
+    /// round 2, R3).
     consumed_for_actions: HashMap<(IdentityStandard, Vec<u8>, Vec<u8>), IdentityActionState>,
     cluster_aggs: HashMap<Vec<u8>, ClusterAggregate>,
     cluster_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
@@ -808,11 +810,14 @@ impl BatchWriter {
 
         let existing =
             state.get_identity(self.store.as_ref(), IdentityStandard::DidCkb, &did.did_id)?;
-        let consumed = state.consumed_for_actions.remove(&(
-            IdentityStandard::DidCkb,
-            did.did_id.to_vec(),
-            tx_hash.to_vec(),
-        ));
+        let consumed = state
+            .consumed_for_actions
+            .get(&(
+                IdentityStandard::DidCkb,
+                did.did_id.to_vec(),
+                tx_hash.to_vec(),
+            ))
+            .copied();
         let previous =
             IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
                 format!(
@@ -1200,11 +1205,14 @@ impl BatchWriter {
         let existing =
             state.get_identity(self.store.as_ref(), IdentityStandard::BitCell, identity_id)?;
 
-        let consumed = state.consumed_for_actions.remove(&(
-            IdentityStandard::BitCell,
-            identity_id.to_vec(),
-            tx_hash.to_vec(),
-        ));
+        let consumed = state
+            .consumed_for_actions
+            .get(&(
+                IdentityStandard::BitCell,
+                identity_id.to_vec(),
+                tx_hash.to_vec(),
+            ))
+            .copied();
         let previous =
             IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
                 format!(

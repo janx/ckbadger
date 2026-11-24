@@ -479,7 +479,9 @@ pub(crate) struct DotbitBatchState {
     /// by account id: this cache holds no other standard's row.
     accounts: HashMap<Vec<u8>, Option<IdentityEntry>>,
     /// The accounts consumed by a transaction, by (account id, tx hash),
-    /// taken by the account's re-creation in that transaction.
+    /// read by EVERY re-creation of the account in that transaction: each
+    /// output's action is decided against the item as the transaction found
+    /// it, as the bulk sync decides it (re-sync round D, round 2, R3).
     consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), ConsumedDotbitAccount>,
     stats: SharedEntityStatsOverlay,
     identity_aggs: HashMap<Vec<u8>, IdentityCollectionAggregate>,
@@ -736,7 +738,8 @@ impl BatchWriter {
         let existing = state.get_account(self.store.as_ref(), &account.account_id)?;
         let consumed = state
             .consumed_for_actions
-            .remove(&(account.account_id.clone(), tx_hash.to_vec()));
+            .get(&(account.account_id.clone(), tx_hash.to_vec()))
+            .copied();
         let consumed_in_same_tx_owner = consumed.map(|consumed| consumed.input_owner);
         let previous = IdentityActionState::for_output(
             consumed.map(|consumed| consumed.action),
