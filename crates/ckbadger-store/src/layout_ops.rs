@@ -289,11 +289,13 @@ use rocksdb::DB;
 ///   lock does not run when its cell is created).
 ///
 ///   Round C, "a protocol cell the protocol's one read cannot read is an
-///   ordinary cell": ONE read per item protocol (Spore, Cluster,
-///   m-NFT issuer / class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
+///   ordinary cell": ONE read per item protocol (Spore, Cluster, m-NFT
+///   issuer / class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
 ///   `.cell` name; `parser::protocol_cell`) says from the cell's own bytes
-///   whether it is the protocol's item and which; the bulk sync, the live
-///   path, the activity builder and the API take its verdict. A cell the
+///   and the store's network (a `.cell` name's namespace; the same
+///   `Network` round B's Fiber role reads) whether it is the protocol's item
+///   and which; the bulk sync, the live path, the activity builder and the
+///   API take its verdict. A cell the
 ///   read refuses is an ordinary cell on both sync paths, with no item,
 ///   type-index, daily or collection row and the unindexed-protocol marker
 ///   (`object_outpoints` kind 0x05, until now the `.bit` AccountCell's
@@ -338,8 +340,9 @@ use rocksdb::DB;
 ///     Spore type index row for a consumed Spore's cluster); the writer now
 ///     decides it from the item's own row.
 ///
-///   No row format and no column family changes: the marker's key and value
-///   are the `.bit` one's, the rows differ in which cells have them.
+///   Round C changes no row format and no column family (round B changes
+///   the commitment index's key): the marker's key and value are the `.bit`
+///   one's, the rows differ in which cells have them.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
