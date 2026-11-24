@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use anyhow::{bail, Result};
 use ckbadger_store::StoreRuntimeConfig;
 use serde::Deserialize;
@@ -84,9 +85,11 @@ fn default_force_startup_cleanup() -> bool {
 }
 
 impl Config {
-    /// Whether this indexer is configured for CKB mainnet.
-    pub fn is_mainnet(&self) -> bool {
-        self.network == "mainnet"
+    /// The network this indexer serves (its configured `network`, "mainnet"
+    /// or "testnet"): the one value every decision by network reads, from the
+    /// configuration down (the join of re-sync rounds B and C, J1).
+    pub fn network(&self) -> Network {
+        Network::from_is_mainnet(self.network == "mainnet")
     }
 
     pub fn validate(&self) -> Result<()> {

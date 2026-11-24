@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -472,12 +473,12 @@ impl FactsArenaSnapshot {
 /// transaction, or `None` when the transaction has no witness there. `.cell`
 /// name cells keep their records payload in it (spec §1.3); every other
 /// protocol ignores it. `witness_bundle` is the separate, tx-level `.bit`
-/// (DAS) witness parse. `is_mainnet` names the network's `.cell` namespace.
+/// (DAS) witness parse. `network` names the network's `.cell` namespace.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_protocol_facts(
     cell: &ParsedCell,
     semantic_tag: CellSemanticTag,
-    is_mainnet: bool,
+    network: Network,
     witness_bundle: &DotbitWitnessBundle,
     witness: Option<&[u8]>,
     tx_hash: &[u8; 32],
@@ -491,8 +492,8 @@ pub(crate) fn parse_protocol_facts(
         return None;
     }
     let bytes = ProtocolCellBytes::of_parsed(cell)?;
-    let read = read_protocol_cell(bytes, semantic_tag, is_mainnet, witness_bundle, witness);
-    log_protocol_cell_read(is_mainnet, block_number, tx_hash, output_index, &read);
+    let read = read_protocol_cell(bytes, semantic_tag, network, witness_bundle, witness);
+    log_protocol_cell_read(network, block_number, tx_hash, output_index, &read);
     read.into_item()
 }
 
@@ -661,7 +662,7 @@ mod tests {
         let facts = parse_protocol_facts(
             &nameless,
             CellSemanticTag::Dotbit,
-            true,
+            Network::Mainnet,
             &DotbitWitnessBundle::default(),
             None,
             &[0x7b; 32],
@@ -690,7 +691,7 @@ mod tests {
         assert!(parse_protocol_facts(
             &root,
             CellSemanticTag::Dotbit,
-            true,
+            Network::Mainnet,
             &DotbitWitnessBundle::default(),
             None,
             &[0x7c; 32],
@@ -730,7 +731,7 @@ mod tests {
             parse_protocol_facts(
                 &cell,
                 CellSemanticTag::BitCell,
-                true,
+                Network::Mainnet,
                 &DotbitWitnessBundle::default(),
                 None,
                 &tx_hash,

@@ -47,10 +47,8 @@ pub(crate) struct FiberDetector {
 }
 
 impl FiberDetector {
-    pub fn new(is_mainnet: bool) -> Self {
-        Self {
-            network: Network::from_is_mainnet(is_mainnet),
-        }
+    pub fn new(network: Network) -> Self {
+        Self { network }
     }
 }
 
@@ -460,7 +458,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -550,7 +549,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -641,7 +641,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -686,7 +687,8 @@ mod tests {
     /// stays a called lock.
     #[test]
     fn fiber_locks_act_only_by_their_registered_pairs() {
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let funding_code_hash = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
         let input = make_input_with_lock(
             0xAA,
@@ -820,7 +822,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -948,7 +951,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list =
             build_tx_actions_for_block(std::slice::from_ref(&tx), &detectors).unwrap();
         assert_eq!(actions_list.len(), 1);
@@ -1006,8 +1010,7 @@ mod tests {
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         for view in [&open, &tx, &spend] {
             let mut batch = StoreBatch::new(&store);
-            apply_fiber_tx_view(&mut batch, crate::parser::registry::Network::Mainnet, view)
-                .unwrap();
+            apply_fiber_tx_view(&mut batch, Network::Mainnet, view).unwrap();
             batch.commit().unwrap();
         }
 
@@ -1066,7 +1069,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -1128,7 +1132,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         let actions = &actions_list[0];
@@ -1278,7 +1283,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -1389,7 +1395,8 @@ mod tests {
     }
 
     fn fiber_detect_mainnet(tx: TxView<'_>) -> ckbadger_store::types::TxActions {
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Mainnet))];
         let mut list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
         assert_eq!(list.len(), 1);
         list.remove(0)
@@ -1524,7 +1531,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(false))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Testnet))];
         let mut list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
         let actions = list.remove(0);
         let open = find_fiber_action(&actions, "channel_open");
@@ -1715,7 +1723,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(FiberDetector::new(false))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(FiberDetector::new(Network::Testnet))];
         let actions = build_tx_actions_for_block(&[tx], &detectors)
             .expect("a typed funding-lock cell with short data must not fail the build");
         assert_eq!(actions.len(), 1);

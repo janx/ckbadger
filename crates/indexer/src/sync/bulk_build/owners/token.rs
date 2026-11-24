@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use std::collections::HashMap;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -1312,7 +1313,7 @@ pub(crate) fn materialize_token_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<TokenStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
+    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, Network::Mainnet)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
     let ctx = ReducerContext::new(&frozen);

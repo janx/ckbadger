@@ -2519,7 +2519,7 @@ async fn pending_tx_paying_a_never_seen_lock_shows_its_real_address() {
         args.clone(),
         None,
         vec![],
-        true,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
         None,
     )
     .unwrap();

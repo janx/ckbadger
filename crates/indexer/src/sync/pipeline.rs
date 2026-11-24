@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity)]
 
+use crate::parser::registry::Network;
 use std::collections::HashMap;
 
 /// Bounded channel capacity for the live sync pipeline (Fetcher → Parser → Writer).
@@ -456,7 +457,7 @@ pub(crate) struct LiveBatchPrecompute {
     phase_metrics: ParserPrecomputePhaseMetrics,
 }
 
-/// `is_mainnet` is the indexer's network (`Config::is_mainnet`), which the one
+/// `network` is the indexer's network (`Config::network`), which the one
 /// protocol read names the `.cell` namespace by.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn precompute_live_batch(
@@ -465,7 +466,7 @@ pub(crate) fn precompute_live_batch(
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     start_block: u64,
     end_block: u64,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<LiveBatchPrecompute> {
     let mut precompute_phase_metrics = ParserPrecomputePhaseMetrics::default();
 
@@ -648,7 +649,7 @@ pub(crate) fn precompute_live_batch(
         // rule 1): the creation side below goes by its verdicts, and the
         // writer takes them as they are.
         let tx_outputs =
-            super::batch::live_protocol_outputs(tx_data, tx_data.block_number, is_mainnet)
+            super::batch::live_protocol_outputs(tx_data, tx_data.block_number, network)
                 .map_err(|e| anyhow!("protocol read for range {start_block}-{end_block}: {e:#}"))?;
 
         // The consumed side of the item dailies (a consumed Spore's and
@@ -1318,7 +1319,7 @@ impl Indexer {
         let repo_for_parser = self.repo.clone();
         let reorg_check_request_for_parser = Arc::clone(&self.reorg_check_request);
         let run_id_for_parser = self.run_id.clone();
-        let is_mainnet_for_parser = self.config.is_mainnet();
+        let network_for_parser = self.config.network();
         // Throttles the warnings of frozen-budget waits for the task's life.
         let frozen_budget_waits = RepeatedWarningTracker::default();
         let cell_lookup_stats_for_parser = Arc::clone(&self.parser_cell_lookup_stats);
@@ -1852,7 +1853,7 @@ impl Indexer {
                     &input_cell_info,
                     start_block,
                     end_block,
-                    is_mainnet_for_parser,
+                    network_for_parser,
                 ) {
                     Ok(precomputed) => precomputed,
                     Err(e) => {
@@ -3322,7 +3323,7 @@ mod tests {
             let facts = parse_protocol_facts(
                 &cell,
                 tag,
-                false,
+                Network::Testnet,
                 &DotbitWitnessBundle::default(),
                 None,
                 &[0u8; 32],
@@ -3692,7 +3693,8 @@ mod tests {
         let blocks = vec![create_facts_fixture_block_with_two_txs()];
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true).expect("facts");
+            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, Network::Mainnet)
+                .expect("facts");
         let frozen = interner.snapshot_for_reads();
         let sudt_cell = arena
             .cells
@@ -3831,7 +3833,8 @@ mod tests {
 
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true).expect("facts");
+            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, Network::Mainnet)
+                .expect("facts");
         let cluster_cell = arena
             .cells
             .iter()
@@ -3960,8 +3963,9 @@ mod tests {
         };
 
         let interner = IdentityInterner::default();
-        let (arena, _breakdown) = build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-            .expect("should not crash");
+        let (arena, _breakdown) =
+            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, Network::Mainnet)
+                .expect("should not crash");
 
         let dotbit_cell = arena
             .cells

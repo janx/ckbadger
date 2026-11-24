@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustc_hash::FxHashMap;
@@ -3059,7 +3060,8 @@ pub(crate) fn materialize_object_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<ObjectStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (mut arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
+    let (mut arena, _) =
+        build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, Network::Mainnet)?;
     let mut previous_chain_time_ms = None;
     super::super::assign_chain_times_to_facts(&mut arena, &mut previous_chain_time_ms)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
@@ -4293,8 +4295,9 @@ mod tests {
 
         let blocks = bulk_build_mnft_object_fixture();
         let interner = IdentityInterner::default();
-        let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true)
-            .expect("build facts arena");
+        let (arena, _) =
+            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, Network::Mainnet)
+                .expect("build facts arena");
         let resolved = BulkSequencer::default()
             .resolve(&arena)
             .expect("resolve facts arena");

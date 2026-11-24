@@ -257,7 +257,7 @@ pub fn parse_live_batch(
         &input_cell_info,
         start_block,
         end_block,
-        indexer.config.is_mainnet(),
+        indexer.config.network(),
     )?;
     Ok(ParsedLiveBatch {
         blocks,

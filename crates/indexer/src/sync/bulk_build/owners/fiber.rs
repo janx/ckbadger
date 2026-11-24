@@ -751,7 +751,7 @@ mod tests {
             outputs: live_outputs,
         };
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(
-            crate::db::writer::fiber_detector::FiberDetector::new(false),
+            crate::db::writer::fiber_detector::FiberDetector::new(Network::Testnet),
         )];
         build_tx_actions_for_block(std::slice::from_ref(&tx_view), &detectors).unwrap();
 
@@ -1080,7 +1080,7 @@ mod tests {
         };
 
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(
-            crate::db::writer::fiber_detector::FiberDetector::new(true),
+            crate::db::writer::fiber_detector::FiberDetector::new(Network::Mainnet),
         )];
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
@@ -1365,7 +1365,7 @@ mod tests {
         };
 
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(
-            crate::db::writer::fiber_detector::FiberDetector::new(network == Network::Mainnet),
+            crate::db::writer::fiber_detector::FiberDetector::new(network),
         )];
         let dir = tempfile::TempDir::new()?;
         let store = CkbadgerStore::open_domain(dir.path())?;

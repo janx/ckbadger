@@ -1,6 +1,7 @@
 //! UTXOSwap protocol detector: identifies intent lifecycle events
 //! (submitted / settled) by analyzing Intent Lock cell transitions.
 
+use crate::parser::registry::Network;
 use ckbadger_store::types::{ItemDelta, LockCallEntry, ProtocolAction, TypeCallEntry};
 
 use crate::parser::utxoswap::{is_intent_lock, parse_intent_args};
@@ -10,7 +11,7 @@ use super::activities::{OwnerAccum, ProtocolDetector, TxView};
 pub(crate) struct UtxoSwapDetector;
 
 impl UtxoSwapDetector {
-    pub fn new(_is_mainnet: bool) -> Self {
+    pub fn new(_network: Network) -> Self {
         Self
     }
 }
@@ -273,7 +274,8 @@ mod tests {
             inputs: vec![input.view()],
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         crate::db::writer::activities::assert_protocol_runs_only_its_pair(
             &tx,
             &detectors,
@@ -309,7 +311,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -354,7 +357,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -425,7 +429,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
         let actions = &actions_list[0];
 
@@ -493,7 +498,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
         let settled = actions_list[0]
             .protocol_actions
@@ -549,7 +555,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -603,7 +610,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -667,7 +675,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
@@ -774,7 +783,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
         let utxoswap: Vec<_> = actions_list[0]
             .protocol_actions
@@ -865,7 +875,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
         let utxoswap: Vec<_> = actions_list[0]
             .protocol_actions
@@ -950,7 +961,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);

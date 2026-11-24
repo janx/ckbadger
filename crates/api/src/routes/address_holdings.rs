@@ -1219,7 +1219,7 @@ fn cell_response(
         };
         transaction_cells::from_parts(
             &state.store,
-            state.is_mainnet(),
+            state.network(),
             typed.as_ref(),
             &data,
             transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),

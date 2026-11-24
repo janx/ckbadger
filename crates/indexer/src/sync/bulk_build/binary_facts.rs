@@ -14,6 +14,7 @@
 //! fixture block may be therefore belongs in the converter, the one point
 //! every such block passes.
 
+use crate::parser::registry::Network;
 use anyhow::{anyhow, Result};
 use ckb_types::prelude::*;
 
@@ -76,12 +77,12 @@ pub(crate) struct RawCkbBlock {
 ///
 /// Output ranges start at 0 and are remapped by the caller.
 ///
-/// `is_mainnet` is the network the indexer serves (`Config::is_mainnet`): the
+/// `network` is the network the indexer serves (`Config::network`): the
 /// one read of a protocol cell names the network's `.cell` namespace by it.
 pub(crate) fn parse_block_to_facts(
     raw: &RawCkbBlock,
     interner: &IdentityInterner,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<(BlockFacts, Vec<TxFacts>, Vec<CellFacts>)> {
     let header = raw.block.header();
 
@@ -470,7 +471,7 @@ pub(crate) fn parse_block_to_facts(
                     parse_protocol_facts(
                         &parsed_cell,
                         semantic_tag,
-                        is_mainnet,
+                        network,
                         &witness_bundle,
                         own_witness.as_deref(),
                         &tx_hash,
@@ -931,13 +932,13 @@ fn compute_cell_weighted_chunks(blocks: &[RawCkbBlock]) -> Vec<(usize, usize)> {
 fn build_facts_arena_serial(
     blocks: &[RawCkbBlock],
     interner: &IdentityInterner,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<(super::facts::FactsArena, u64)> {
     let mut arena = super::facts::FactsArena::default();
     let mut total_cells: u64 = 0;
 
     for raw in blocks {
-        let (block_facts, txs, cells) = parse_block_to_facts(raw, interner, is_mainnet)?;
+        let (block_facts, txs, cells) = parse_block_to_facts(raw, interner, network)?;
         let tx_start = arena.txs.len();
         let cell_start = arena.cells.len();
         total_cells += cells.len() as u64;
@@ -966,7 +967,7 @@ fn build_facts_arena_serial(
 pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
     blocks: &[RawCkbBlock],
     interner: &IdentityInterner,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<(super::facts::FactsArena, FactsTimingBreakdown)> {
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -990,7 +991,7 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
     // cells averaged 0.30x speedup (3.3x slowdown) with par_iter.
     if total_cells_estimate < 50_000 {
         let start = Instant::now();
-        let (arena, cell_count) = build_facts_arena_serial(blocks, interner, is_mainnet)?;
+        let (arena, cell_count) = build_facts_arena_serial(blocks, interner, network)?;
         let elapsed = start.elapsed();
         let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
         let (intern_total, intern_slow) = interner.drain_counters();
@@ -1027,7 +1028,7 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
             let mut chunk_cells: u64 = 0;
 
             for raw in chunk {
-                let (block_facts, txs, cells) = parse_block_to_facts(raw, interner, is_mainnet)?;
+                let (block_facts, txs, cells) = parse_block_to_facts(raw, interner, network)?;
                 let tx_start = sub_arena.txs.len();
                 let cell_start = sub_arena.cells.len();
                 chunk_cells += cells.len() as u64;
@@ -1359,13 +1360,13 @@ fn ensure_cellbase_first_and_only(
 pub(crate) fn build_bulk_facts_arena_from_rpc_blocks(
     blocks: &[crate::rpc::BlockResponseWithCycles],
     interner: &IdentityInterner,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<(super::facts::FactsArena, FactsTimingBreakdown)> {
     let raw_blocks = blocks
         .iter()
         .map(raw_block_from_rpc)
         .collect::<Result<Vec<_>>>()?;
-    build_bulk_facts_arena_from_raw_blocks(&raw_blocks, interner, is_mainnet)
+    build_bulk_facts_arena_from_raw_blocks(&raw_blocks, interner, network)
 }
 
 fn rpc_digits<'a>(value: &'a str, field: &str) -> Result<&'a str> {
@@ -1475,7 +1476,7 @@ mod tests {
                 Some(script(sudt, 1, &[0x22; 32])),
             );
             let interner = IdentityInterner::default();
-            let (_, _, cells) = parse_block_to_facts(&raw, &interner, true).unwrap();
+            let (_, _, cells) = parse_block_to_facts(&raw, &interner, Network::Mainnet).unwrap();
             assert_eq!(cells.len(), 1);
             let view = interner.snapshot_for_reads();
             let info = super::super::super::cell_facts_to_live_cell_info(&cells[0], &view).unwrap();
@@ -1509,7 +1510,7 @@ mod tests {
             assert!(lock.args().raw_data().is_empty());
 
             let raw = block_with_output(lock, None);
-            let err = parse_block_to_facts(&raw, &IdentityInterner::default(), true)
+            let err = parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet)
                 .expect_err("non-canonical script must fail")
                 .to_string();
             assert!(
@@ -1524,7 +1525,7 @@ mod tests {
                 script([0x9b; 32], 1, &[0x11; 20]),
                 Some(packed::Script::new_unchecked(raw_extra_field_type_script())),
             );
-            let err = parse_block_to_facts(&raw, &IdentityInterner::default(), true)
+            let err = parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet)
                 .expect_err("non-canonical type script must fail")
                 .to_string();
             assert!(
@@ -1814,14 +1815,14 @@ mod tests {
         let seams = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
-            true,
+            Network::Mainnet,
         )
         .expect("the seams' way into the facts builder")
         .0;
         let bulk = build_bulk_facts_arena_from_raw_blocks(
             &[raw_block_from_rpc(&block).expect("a block a node serves")],
             &IdentityInterner::default(),
-            true,
+            Network::Mainnet,
         )
         .expect("the bulk sync's facts builder")
         .0;
@@ -1990,7 +1991,7 @@ mod tests {
         let arena = build_bulk_facts_arena_from_raw_blocks(
             &[raw_block_from_rpc(&block).expect("a block a node serves")],
             &IdentityInterner::default(),
-            true,
+            Network::Mainnet,
         )
         .expect("the bulk sync's facts builder")
         .0;
@@ -2329,7 +2330,7 @@ mod tests {
         let error = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
-            true,
+            Network::Mainnet,
         )
         .expect_err("the seams refuse the block")
         .to_string();
@@ -2379,7 +2380,8 @@ mod tests {
             block: block.into_view(),
             cycles: vec![],
         };
-        let (_, txs, _) = parse_block_to_facts(&raw, &IdentityInterner::default(), true).unwrap();
+        let (_, txs, _) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet).unwrap();
         assert_eq!(
             txs.iter()
                 .map(|tx| (tx.is_cellbase, tx.inputs_count, tx.input_outpoints.len()))
@@ -2432,7 +2434,7 @@ mod tests {
         let arena = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
-            true,
+            Network::Mainnet,
         )
         .expect("dao state")
         .0;
@@ -2454,7 +2456,7 @@ mod tests {
         let err = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
-            true,
+            Network::Mainnet,
         )
         .unwrap_err();
 
@@ -2490,10 +2492,13 @@ mod tests {
         assert_eq!(result, Some(500));
 
         // And the built transactions carry them.
-        let arena =
-            build_bulk_facts_arena_from_raw_blocks(&[raw], &IdentityInterner::default(), true)
-                .expect("facts")
-                .0;
+        let arena = build_bulk_facts_arena_from_raw_blocks(
+            &[raw],
+            &IdentityInterner::default(),
+            Network::Mainnet,
+        )
+        .expect("facts")
+        .0;
         assert_eq!(
             arena.txs.iter().map(|tx| tx.cycles).collect::<Vec<_>>(),
             vec![None, Some(500)]
@@ -2673,8 +2678,9 @@ mod tests {
             cycles: Vec::new(),
         };
 
-        let (_, _, cells) = parse_block_to_facts(&raw, &IdentityInterner::default(), true)
-            .expect("production binary facts path must parse the legacy testnet .bit Cell");
+        let (_, _, cells) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet)
+                .expect("production binary facts path must parse the legacy testnet .bit Cell");
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::BitCell);
         let crate::sync::bulk_build::facts::CellProtocolFacts::BitCell(bit_cell) = cells[0]
@@ -2807,8 +2813,9 @@ mod tests {
         };
 
         // A testnet registration: read under the testnet namespace.
-        let (_, _, cells) = parse_block_to_facts(&raw, &IdentityInterner::default(), false)
-            .expect("binary facts must parse the real testnet .cell registration");
+        let (_, _, cells) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Testnet)
+                .expect("binary facts must parse the real testnet .cell registration");
         assert_eq!(cells.len(), fixture::T2_REGISTER_JOAOM.outputs.len());
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::DotCell);
         assert_eq!(cells[1].semantic_tag, CellSemanticTag::DotCell);
@@ -2869,7 +2876,7 @@ mod tests {
         };
 
         let (facts, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
-            parse_block_to_facts(&raw, &IdentityInterner::default(), false)
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Testnet)
         });
         let (_, _, cells) = facts.expect("an unreadable name cell is no error");
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::DotCell);
@@ -2948,8 +2955,9 @@ mod tests {
             cycles: Vec::new(),
         };
 
-        let (_, _, cells) = parse_block_to_facts(&raw, &IdentityInterner::default(), true)
-            .expect("production binary facts path must parse the real testnet did:ckb cell");
+        let (_, _, cells) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet)
+                .expect("production binary facts path must parse the real testnet did:ckb cell");
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::DidCkb);
         let crate::sync::bulk_build::facts::CellProtocolFacts::DidCkb(did) = cells[0]

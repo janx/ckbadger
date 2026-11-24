@@ -2881,6 +2881,16 @@ fn fiber_testnet_chain() -> Vec<BlockResponseWithCycles> {
     chain.blocks
 }
 
+/// The [`Network`](ckbadger_indexer::parser::registry::Network) a store
+/// configured for `network` serves: the one value the sync paths take.
+fn network_named(network: &str) -> ckbadger_indexer::parser::registry::Network {
+    match network {
+        "mainnet" => ckbadger_indexer::parser::registry::Network::Mainnet,
+        "testnet" => ckbadger_indexer::parser::registry::Network::Testnet,
+        other => panic!("no CKB network is named {other}"),
+    }
+}
+
 /// The stores of a network: an indexer under the journal discipline.
 fn open_stores_on(network: &str) -> Stores {
     let FixtureStores {
@@ -2913,7 +2923,7 @@ async fn fiber_chain_on_three_ways(
         &bulk.domain,
         &bulk._append,
         chain,
-        network == "mainnet",
+        network_named(network),
     ) {
         stops.push(format!("the bulk sync stopped: {error:#}"));
     }
@@ -3285,6 +3295,69 @@ async fn the_testnet_p2wsh_commitment_is_tracked_alike_by_both_sync_paths() {
     }
 }
 
+/// The join of rounds B and C (J1): on round B's testnet seam a `.cell` name
+/// under the TESTNET namespace ([`DOTCELL_NAMESPACE`]) is an item and one
+/// under MAINNET's an ordinary cell with the marker, on both sync paths: the
+/// network the one read asks is the store's, carried down from the seam.
+/// 1: `alice` under the testnet namespace; 2: `bob` under mainnet's.
+fn dotcell_names_on_testnet_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    for (n, tag, namespace, label) in [
+        (1u64, 0x0d01u16, DOTCELL_NAMESPACE, "alice"),
+        (2, 0x0d02, DOTCELL_NAMESPACE_MAINNET, "bob"),
+    ] {
+        chain.push(
+            t(n),
+            vec![tx(
+                tag,
+                vec![funding(n as u32 - 1)],
+                vec![
+                    dotcell_name_under(namespace, 300, label, [0x0a; 20]),
+                    plain(FUND - 301, 0x20 + n as u8),
+                ],
+                vec![witness_with_records(&[0, 0]), "0x".to_string()],
+            )],
+        );
+    }
+    chain.blocks
+}
+
+#[tokio::test]
+async fn on_the_testnet_seam_a_dotcell_name_is_read_under_the_testnet_namespace() {
+    let chain = dotcell_names_on_testnet_chain();
+    let (bulk, per_block, one_batch) = fiber_chain_on_three_ways(&chain, "testnet")
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block per batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        assert_eq!(
+            unindexed_markers(store),
+            vec![unindexed_marker_key(tx_hash(0x0d02), 0)],
+            "{path}: the name under mainnet's namespace is an ordinary cell with the marker, \
+             the one under testnet's is not"
+        );
+        let names: Vec<Vec<u8>> = dump_domain(store)
+            .into_keys()
+            .filter(|(cf, _)| *cf == ckbadger_store::CF_IDENTITY_DATA)
+            .map(|(_, key)| key)
+            .collect();
+        assert_eq!(
+            names.len(),
+            1,
+            "{path}: one `.cell` name, the one under the testnet namespace: {names:?}"
+        );
+    }
+    assert_three_ways_write_one_store(&bulk, &per_block, &one_batch);
+}
+
 /// Re-sync round B, rule 2: a miner can take the block reward under a
 /// funding lock. The bulk sync opened that channel (it applied the Fiber
 /// reducer to every transaction) and the live path did not (it skipped the
@@ -3412,7 +3485,7 @@ async fn a_bulk_sync_taken_over_by_the_live_path_at_any_block_writes_the_store_o
         &all_bulk.domain,
         &all_bulk._append,
         &chain,
-        true,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
     )
     .unwrap_or_else(|e| panic!("bulk build of the whole chain: {e:#}"));
     compare_dumps(
@@ -3434,7 +3507,7 @@ async fn a_bulk_sync_taken_over_by_the_live_path_at_any_block_writes_the_store_o
             &domain,
             &append,
             &chain[..=cut],
-            true,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
         )
         .unwrap_or_else(|e| panic!("bulk build to {cut}: {e:#}"));
         let indexer = restart(domain.clone(), append.clone(), "mainnet")

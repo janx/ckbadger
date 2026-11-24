@@ -4036,7 +4036,7 @@ async fn get_cell(
         (Some(script), Some(data)) => super::transaction_cells::read_cell(
             script,
             data,
-            state.is_mainnet(),
+            state.network(),
             own_witness.as_deref(),
         )
         .map_err(|e| ApiError::internal(format!("cell {outpoint} protocol read: {e:#}")))?,
@@ -4280,7 +4280,7 @@ async fn get_cell(
         })?;
     let display = super::transaction_cells::from_parts(
         &state.store,
-        state.is_mainnet(),
+        state.network(),
         type_script.as_ref(),
         cell_data.as_deref().expect("cell data is read above"),
         super::transaction_cells::ProtocolRead::Item(match &protocol_read {
@@ -4958,7 +4958,7 @@ mod tests {
                     ),
                 },
                 data,
-                true,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 own_witness,
             )?,
             _ => ProtocolCellRead::NoItemProtocol,

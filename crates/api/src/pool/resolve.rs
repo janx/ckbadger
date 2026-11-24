@@ -123,7 +123,7 @@ pub struct ResolvedCell {
 }
 
 impl ResolvedCell {
-    /// `is_mainnet` is the API's network (`ckb_network`), by which the one read
+    /// `network` is the API's network (`ckb_network`), by which the one read
     /// names the `.cell` namespace; `own_witness` is the raw witness at the
     /// cell's own output index in its creating transaction (a `.cell` name's
     /// records), `None` when there is none.
@@ -135,7 +135,7 @@ impl ResolvedCell {
         lock_args: Vec<u8>,
         type_script: Option<(Vec<u8>, i16, Vec<u8>)>,
         data: Vec<u8>,
-        is_mainnet: bool,
+        network: ckbadger_indexer::parser::registry::Network,
         own_witness: Option<&[u8]>,
     ) -> Result<Self, String> {
         let lock_script_hash =
@@ -170,7 +170,7 @@ impl ResolvedCell {
                         type_script_hash: &script_hash,
                         data: &data,
                     },
-                    is_mainnet,
+                    network,
                     own_witness,
                 )
                 .into_item();
@@ -430,7 +430,7 @@ pub async fn resolve_previous_outputs(
     source: &dyn PoolSource,
     tx: &RpcTransactionView,
     pool_parents: &dyn PoolParentCells,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<HashMap<OutPointKey, ResolvedCell>, String> {
     let outpoints = input_outpoints(tx)?;
     let mut resolved: HashMap<OutPointKey, ResolvedCell> = HashMap::with_capacity(outpoints.len());
@@ -475,7 +475,7 @@ pub async fn resolve_previous_outputs(
             }
         };
         for index in &from_node[&parent_hash] {
-            let cell = output_cell(parent_tx, *index, is_mainnet)
+            let cell = output_cell(parent_tx, *index, network)
                 .map_err(|e| format!("{}, output {index}: {e}", context()))?;
             if cell.is_dao_withdraw_request() {
                 match (lookup.status, lookup.block_hash) {
@@ -603,7 +603,7 @@ fn accumulated_rate(
 fn output_cell(
     tx: &RpcTransactionView,
     index: u32,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<ResolvedCell, String> {
     let position = index as usize;
     let (Some(output), Some(data_hex)) = (tx.outputs.get(position), tx.outputs_data.get(position))
@@ -640,7 +640,7 @@ fn output_cell(
         parse_hex_bytes(&output.lock.args, &context("lock.args"))?,
         type_script,
         parse_hex_bytes(data_hex, &context("data"))?,
-        is_mainnet,
+        network,
         own_witness.as_deref(),
     )
 }
@@ -650,7 +650,7 @@ fn output_cell(
 pub fn resolve_pool_tx(
     tx: &RpcTransactionView,
     previous_outputs: &HashMap<OutPointKey, ResolvedCell>,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<ResolvedPoolTx, String> {
     if tx.outputs.len() != tx.outputs_data.len() {
         return Err(format!(
@@ -689,7 +689,7 @@ pub fn resolve_pool_tx(
         .map(|position| {
             let index = u32::try_from(position)
                 .map_err(|_| format!("transaction {} has more than u32::MAX outputs", tx.hash))?;
-            output_cell(tx, index, is_mainnet)
+            output_cell(tx, index, network)
         })
         .collect::<Result<Vec<_>, String>>()?;
 

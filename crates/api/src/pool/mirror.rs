@@ -137,7 +137,7 @@ pub struct RefreshOutcome {
 
 pub struct PoolRefresherConfig {
     pub max_tracked_txs: std::num::NonZeroUsize,
-    pub is_mainnet: bool,
+    pub network: ckbadger_indexer::parser::registry::Network,
 }
 
 /// Drives one mirror. Holds the working set between rounds; publishes an
@@ -655,7 +655,7 @@ impl PoolRefresher {
                     tracked: next,
                     fresh: &fresh_outputs,
                 };
-                resolve_previous_outputs(self.source.as_ref(), tx, &parents, self.config.is_mainnet)
+                resolve_previous_outputs(self.source.as_ref(), tx, &parents, self.config.network)
                     .await
             };
             let previous_outputs = match resolution {
@@ -666,7 +666,7 @@ impl PoolRefresher {
                 }
             };
 
-            let resolved = match resolve_pool_tx(tx, &previous_outputs, self.config.is_mainnet) {
+            let resolved = match resolve_pool_tx(tx, &previous_outputs, self.config.network) {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     self.permanent_failure(hash, error, entry_errors);
@@ -681,13 +681,7 @@ impl PoolRefresher {
                 None => now_ms,
             };
 
-            match build_record(
-                &resolved,
-                status,
-                entry,
-                first_seen_ms,
-                self.config.is_mainnet,
-            ) {
+            match build_record(&resolved, status, entry, first_seen_ms, self.config.network) {
                 Ok(record) => {
                     self.retry.remove(&hash);
                     fresh_outputs.insert(hash, record.outputs.clone());
@@ -835,7 +829,7 @@ fn build_record(
     status: PoolStatus,
     entry: PoolEntryMeta,
     first_seen_ms: i64,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<PoolTxRecord, String> {
     let interpretation = interpretation_of(resolved);
 
@@ -849,7 +843,7 @@ fn build_record(
 
     let built = match resolved.tx_view(&zero_block_hash, time_added_ms) {
         Some(view) => {
-            let mut built = build_tx_actions_with_production_detectors_with_io(&[view], is_mainnet)
+            let mut built = build_tx_actions_with_production_detectors_with_io(&[view], network)
                 .map_err(|e| format!("activity interpretation failed: {e}"))?;
             Some(built.pop().ok_or_else(|| {
                 "activity interpretation returned no actions for one transaction".to_string()

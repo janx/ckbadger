@@ -8,6 +8,7 @@
 //! a borrow, an adjust and a repay at the same time, and let a participant's
 //! private RUSD balance change masquerade as a protocol event.
 
+use crate::parser::registry::Network;
 use std::cmp::Ordering;
 
 use ckbadger_common::TokenBalance;
@@ -215,7 +216,7 @@ fn consumed_asset_amount(
 }
 
 impl StableppDetector {
-    pub fn new(_is_mainnet: bool) -> Self {
+    pub fn new(_network: Network) -> Self {
         Self
     }
 }
@@ -552,7 +553,8 @@ mod tests {
     /// The Stable++ actions the activity builder gives one transaction, or the
     /// error it stops the block with.
     fn try_stablepp_actions_of(tx: TxView<'_>) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(StableppDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(StableppDetector::new(Network::Mainnet))];
         let actions_list = build_tx_actions_for_block(&[tx], &detectors)?;
         assert_eq!(actions_list.len(), 1);
         Ok(actions_list[0]
@@ -1313,7 +1315,7 @@ mod tests {
                 0,
             );
             let detectors: Vec<Box<dyn ProtocolDetector>> =
-                vec![Box::new(StableppDetector::new(true))];
+                vec![Box::new(StableppDetector::new(Network::Mainnet))];
             let built =
                 build_tx_actions_for_block(std::slice::from_ref(&by_data), &detectors).unwrap();
             let actions = stablepp_actions_of(by_data);

@@ -1409,7 +1409,7 @@ pub async fn refresh_pool_mirror_once(
         state.pool_mirror.clone(),
         ckbadger_api::pool::PoolRefresherConfig {
             max_tracked_txs: std::num::NonZeroUsize::new(100).unwrap(),
-            is_mainnet: state.ckb_network == "mainnet",
+            network: state.network(),
         },
     );
     refresher.refresh_once().await

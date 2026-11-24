@@ -1477,7 +1477,11 @@ mod fiber_live_chain {
             &domain,
             &append,
             blocks,
-            network == "mainnet",
+            if network == "mainnet" {
+                ckbadger_indexer::parser::registry::Network::Mainnet
+            } else {
+                ckbadger_indexer::parser::registry::Network::Testnet
+            },
         )
         .unwrap();
         let chain = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());

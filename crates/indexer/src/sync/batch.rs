@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity)]
 
+use crate::parser::registry::Network;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -112,11 +113,11 @@ pub(crate) struct LiveProtocolOutputs {
 /// protocol, once, by the one read, and log each read the way the bulk sync
 /// does (`facts::parse_protocol_facts`). A cell the read cannot read is an
 /// ordinary cell, never an error: it lands in `unindexed_output_indices`.
-/// `is_mainnet` is the indexer's network (`Config::is_mainnet`).
+/// `network` is the indexer's network (`Config::network`).
 pub(crate) fn live_protocol_outputs(
     tx_data: &TxData,
     block_number: i64,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<LiveProtocolOutputs> {
     use crate::parser::protocol_cell::{
         log_protocol_cell_read, read_protocol_cell, CellProtocolFacts, ProtocolCellBytes,
@@ -157,8 +158,8 @@ pub(crate) fn live_protocol_outputs(
         } else {
             &no_witness_bundle
         };
-        let read = read_protocol_cell(bytes, tag, is_mainnet, bundle, own_witness.as_deref());
-        log_protocol_cell_read(is_mainnet, block_number, &tx_data.hash, output_index, &read);
+        let read = read_protocol_cell(bytes, tag, network, bundle, own_witness.as_deref());
+        log_protocol_cell_read(network, block_number, &tx_data.hash, output_index, &read);
         let facts = match read {
             ProtocolCellRead::Item(facts) => facts,
             ProtocolCellRead::Unreadable(_) => {
@@ -2903,7 +2904,7 @@ impl Indexer {
         #[allow(unused_mut)]
         let mut protocol_detectors: Vec<
             Box<dyn crate::db::writer::activities::ProtocolDetector>,
-        > = crate::db::writer::activities::production_detectors(self.config.is_mainnet())
+        > = crate::db::writer::activities::production_detectors(self.config.network())
             .into_iter()
             .filter(|d| d.might_apply_batch(&batch_lock_code_hashes, &batch_type_code_hashes))
             .collect();
@@ -2911,8 +2912,7 @@ impl Indexer {
         protocol_detectors
             .extend(crate::db::writer::activities::test_detector_override::extra_detectors());
         // The network whose Fiber deployments decide each cell's role.
-        let fiber_network =
-            crate::parser::registry::Network::from_is_mainnet(self.config.is_mainnet());
+        let fiber_network = self.config.network();
         let mut activity_batch = StoreBatch::journaled(self.writer.store(), &block_overlay, 5);
         // Standalone protocol-named participations counted per block and
         // 20-byte prefix, staged block by block after the loop.
@@ -6008,7 +6008,7 @@ mod tests {
         let empty_dotcell = HashMap::new();
         let script_hashes =
             crate::sync::types::derive_input_script_hashes([&tx], &cell_info, &empty_cell_info);
-        let output_items = live_protocol_outputs(&tx, 5_867_661, true)?.items;
+        let output_items = live_protocol_outputs(&tx, 5_867_661, Network::Mainnet)?.items;
         let view = build_live_activity_tx_view(
             &tx,
             &output_items,
@@ -6300,14 +6300,14 @@ mod tests {
                     vec![],
                 ),
                 1,
-                true,
+                Network::Mainnet,
             )
             .unwrap();
             assert_eq!(live.unindexed_output_indices, vec![0]);
             let bulk = parse_protocol_facts(
                 &parsed_with(data),
                 CellSemanticTag::Dotbit,
-                true,
+                Network::Mainnet,
                 &crate::parser::dotbit::DotbitWitnessBundle::default(),
                 None,
                 &DOTBIT_PARITY_TX,
@@ -6403,7 +6403,7 @@ mod tests {
                 vec![],
             ),
             1,
-            true,
+            Network::Mainnet,
         )
         .unwrap();
         assert!(live.unindexed_output_indices.is_empty(), "{live:?}");
@@ -6418,7 +6418,7 @@ mod tests {
         let bulk_id = match parse_protocol_facts(
             &parsed,
             CellSemanticTag::Dotbit,
-            true,
+            Network::Mainnet,
             &crate::parser::dotbit::DotbitWitnessBundle::default(),
             None,
             &DOTBIT_PARITY_TX,
@@ -7177,7 +7177,7 @@ mod tests {
         let mut tx = crate::parser::test_helpers::real_dotcell::T2_REGISTER_JOAOM.transaction();
         tx.witnesses.truncate(1);
         let (read, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
-            live_protocol_outputs(&tx_data_of_rpc(&tx), 22_365_400, false).unwrap()
+            live_protocol_outputs(&tx_data_of_rpc(&tx), 22_365_400, Network::Testnet).unwrap()
         });
         assert_eq!(read.unindexed_output_indices, vec![1]);
         assert_eq!(read.dotcells.len(), 1);
@@ -7192,7 +7192,7 @@ mod tests {
         }
 
         let clean = crate::parser::test_helpers::real_dotcell::T2_REGISTER_JOAOM.transaction();
-        let read = live_protocol_outputs(&tx_data_of_rpc(&clean), 1, false).unwrap();
+        let read = live_protocol_outputs(&tx_data_of_rpc(&clean), 1, Network::Testnet).unwrap();
         assert_eq!(read.dotcells.len(), 2);
         assert!(read.unindexed_output_indices.is_empty());
     }
@@ -7964,7 +7964,7 @@ mod tests {
             // precompute ships it.
             let protocol_outputs = all_tx_data
                 .iter()
-                .map(|tx| live_protocol_outputs(tx, tx.block_number, indexer.config.is_mainnet()))
+                .map(|tx| live_protocol_outputs(tx, tx.block_number, indexer.config.network()))
                 .collect::<Result<Vec<_>>>()?;
             let (object_type_index_changes, object_daily_changes) =
                 object_daily_from_cells(&all_tx_data, &protocol_outputs)?;

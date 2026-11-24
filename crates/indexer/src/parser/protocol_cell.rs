@@ -40,6 +40,7 @@
 //! put the cell under its protocol, and reads only the args, the data and
 //! (for `.cell`) the own-index witness.
 
+use crate::parser::registry::Network;
 use serde::Serialize;
 use tracing::{debug, warn};
 
@@ -258,19 +259,18 @@ impl<'a> ProtocolCellBytes<'a> {
     }
 }
 
-/// The canonical name of the network an indexer of `is_mainnet` serves, for
+/// The canonical name of the network an indexer of `network` serves, for
 /// the log line.
-fn network_name(is_mainnet: bool) -> &'static str {
-    if is_mainnet {
-        ckbadger_common::NETWORK_MAINNET
-    } else {
-        ckbadger_common::NETWORK_TESTNET
+fn network_name(network: Network) -> &'static str {
+    match network {
+        Network::Mainnet => ckbadger_common::NETWORK_MAINNET,
+        Network::Testnet => ckbadger_common::NETWORK_TESTNET,
     }
 }
 
 /// Read one cell already classified as `tag` (its semantic tag).
 ///
-/// `is_mainnet` is the network the indexer serves (`Config::is_mainnet`, the
+/// `network` is the network the indexer serves (`Config::network`, the
 /// configured `network`; the bulk sync is handed the same fact): it names the
 /// `.cell` namespace a name must be under. `witness_bundle` is the
 /// transaction's `.bit` (DAS) witness parse, read for AccountCell names only;
@@ -280,7 +280,7 @@ fn network_name(is_mainnet: bool) -> &'static str {
 pub(crate) fn read_protocol_cell(
     cell: ProtocolCellBytes<'_>,
     tag: CellSemanticTag,
-    is_mainnet: bool,
+    network: Network,
     witness_bundle: &DotbitWitnessBundle,
     own_witness: Option<&[u8]>,
 ) -> ProtocolCellRead {
@@ -300,7 +300,7 @@ pub(crate) fn read_protocol_cell(
             read_dotbit_account(args, data, witness_bundle).map(CellProtocolFacts::Dotbit)
         }
         CellSemanticTag::DotCell => read_dotcell(
-            crate::parser::dotcell::dotcell_namespace(is_mainnet),
+            crate::parser::dotcell::dotcell_namespace(network),
             args,
             data,
             own_witness,
@@ -340,7 +340,7 @@ pub(crate) fn read_protocol_cell(
 /// alone, as on both sync paths.
 pub fn read_classified_cell(
     cell: ProtocolCellBytes<'_>,
-    is_mainnet: bool,
+    network: Network,
     own_witness: Option<&[u8]>,
 ) -> ProtocolCellRead {
     let tag = crate::sync::classify_type_script_semantic_tag(
@@ -351,7 +351,7 @@ pub fn read_classified_cell(
     read_protocol_cell(
         cell,
         tag,
-        is_mainnet,
+        network,
         &DotbitWitnessBundle::default(),
         own_witness,
     )
@@ -690,7 +690,7 @@ pub fn read_dotcell(
 /// protocol infrastructure), and the `.bit` account indexed without a name.
 /// Readable cells of other protocols log nothing.
 pub(crate) fn log_protocol_cell_read(
-    is_mainnet: bool,
+    network: Network,
     block_number: i64,
     tx_hash: &[u8; 32],
     output_index: usize,
@@ -698,13 +698,13 @@ pub(crate) fn log_protocol_cell_read(
 ) {
     match read {
         ProtocolCellRead::Unreadable(cell) => {
-            log_unreadable_protocol_cell(is_mainnet, block_number, tx_hash, output_index, cell)
+            log_unreadable_protocol_cell(network, block_number, tx_hash, output_index, cell)
         }
         ProtocolCellRead::Item(CellProtocolFacts::Dotbit(account)) if account.account.is_none() => {
             // The data names the account, so it is a `.bit` identity like any
             // other, indexed under its id with the name unknown.
             warn!(
-                network = network_name(is_mainnet),
+                network = network_name(network),
                 block = block_number,
                 tx = %format_args!("0x{}", hex::encode(tx_hash)),
                 output_index,
@@ -718,7 +718,7 @@ pub(crate) fn log_protocol_cell_read(
 
 /// The one line for a protocol cell indexed as an ordinary cell.
 pub(crate) fn log_unreadable_protocol_cell(
-    is_mainnet: bool,
+    network: Network,
     block_number: i64,
     tx_hash: &[u8; 32],
     output_index: usize,
@@ -726,7 +726,7 @@ pub(crate) fn log_unreadable_protocol_cell(
 ) {
     if cell.infrastructure {
         debug!(
-            network = network_name(is_mainnet),
+            network = network_name(network),
             block = block_number,
             tx = %format_args!("0x{}", hex::encode(tx_hash)),
             output_index,
@@ -736,7 +736,7 @@ pub(crate) fn log_unreadable_protocol_cell(
         );
     } else {
         warn!(
-            network = network_name(is_mainnet),
+            network = network_name(network),
             block = block_number,
             tx = %format_args!("0x{}", hex::encode(tx_hash)),
             output_index,
@@ -751,6 +751,7 @@ pub(crate) fn log_unreadable_protocol_cell(
 mod tests {
     use super::*;
     use crate::label_import::test_log_capture::{capture_logs, capture_warnings};
+    use Network;
 
     #[test]
     fn every_item_protocol_tag_and_no_other_is_read() {
@@ -762,7 +763,13 @@ mod tests {
                 type_script_hash: &[0; 32],
                 data: &[],
             };
-            let read = read_protocol_cell(cell, tag, true, &DotbitWitnessBundle::default(), None);
+            let read = read_protocol_cell(
+                cell,
+                tag,
+                Network::Mainnet,
+                &DotbitWitnessBundle::default(),
+                None,
+            );
             assert_eq!(
                 read == ProtocolCellRead::NoItemProtocol,
                 !tag.is_item_protocol(),
@@ -830,7 +837,7 @@ mod tests {
             crate::parser::test_helpers::real_dotcell::NAMESPACE_ARGS_TESTNET,
         );
         let witness = crate::rpc::parse_hex_to_bytes(fixture.witnesses[0]);
-        let network = crate::parser::dotcell::dotcell_namespace(false);
+        let network = crate::parser::dotcell::dotcell_namespace(Network::Testnet);
         let facts = read_dotcell(network, &namespace, &data, Some(&witness)).unwrap();
         assert_eq!(facts.namespace_args.to_vec(), namespace);
         assert_eq!(
@@ -867,11 +874,10 @@ mod tests {
         let witness = parse_hex_to_bytes(tx.witnesses[0]);
         let mainnet = parse_hex_to_bytes(fixture::NAMESPACE_ARGS_MAINNET);
         let testnet = parse_hex_to_bytes(fixture::NAMESPACE_ARGS_TESTNET);
-        let read = |is_mainnet: bool, args: &[u8]| {
-            let code_hash = parse_hex_to_bytes(if is_mainnet {
-                fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET
-            } else {
-                fixture::ACCOUNT_TYPE_CODE_HASH_TESTNET
+        let read = |network: Network, args: &[u8]| {
+            let code_hash = parse_hex_to_bytes(match network {
+                Network::Mainnet => fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET,
+                Network::Testnet => fixture::ACCOUNT_TYPE_CODE_HASH_TESTNET,
             });
             read_classified_cell(
                 ProtocolCellBytes {
@@ -881,28 +887,28 @@ mod tests {
                     type_script_hash: &[0x5c; 32],
                     data: &data,
                 },
-                is_mainnet,
+                network,
                 Some(&witness),
             )
         };
-        for (is_mainnet, own) in [(true, &mainnet), (false, &testnet)] {
+        for (network, own) in [(Network::Mainnet, &mainnet), (Network::Testnet, &testnet)] {
             assert!(
                 matches!(
-                    read(is_mainnet, own),
+                    read(network, own),
                     ProtocolCellRead::Item(CellProtocolFacts::DotCell(ref facts))
                         if facts.namespace_args.as_slice() == own.as_slice()
                 ),
-                "mainnet={is_mainnet} reads a name under its own namespace"
+                "{network:?} reads a name under its own namespace"
             );
         }
-        for (is_mainnet, own, args) in [
-            (true, &mainnet, testnet.as_slice()),
-            (false, &testnet, mainnet.as_slice()),
-            (true, &mainnet, [0x86u8; 20].as_slice()),
+        for (network, own, args) in [
+            (Network::Mainnet, &mainnet, testnet.as_slice()),
+            (Network::Testnet, &testnet, mainnet.as_slice()),
+            (Network::Mainnet, &mainnet, [0x86u8; 20].as_slice()),
         ] {
-            let ProtocolCellRead::Unreadable(cell) = read(is_mainnet, args) else {
+            let ProtocolCellRead::Unreadable(cell) = read(network, args) else {
                 panic!(
-                    "mainnet={is_mainnet} read a .cell name under 0x{}",
+                    "{network:?} read a .cell name under 0x{}",
                     hex::encode(args)
                 );
             };
@@ -929,11 +935,11 @@ mod tests {
         use crate::parser::test_helpers::real_dotcell as fixture;
         use crate::rpc::parse_hex_to_bytes;
         assert_eq!(
-            dotcell_namespace(true).to_vec(),
+            dotcell_namespace(Network::Mainnet).to_vec(),
             parse_hex_to_bytes(fixture::NAMESPACE_ARGS_MAINNET)
         );
         assert_eq!(
-            dotcell_namespace(false).to_vec(),
+            dotcell_namespace(Network::Testnet).to_vec(),
             parse_hex_to_bytes(fixture::NAMESPACE_ARGS_TESTNET)
         );
         let mut checked = 0;
@@ -962,11 +968,15 @@ mod tests {
                 if !DotCellParser::is_account_type_script(&code_hash, 1) {
                     continue;
                 }
-                let is_mainnet =
-                    code_hash == parse_hex_to_bytes(fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET);
+                let network =
+                    if code_hash == parse_hex_to_bytes(fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET) {
+                        Network::Mainnet
+                    } else {
+                        Network::Testnet
+                    };
                 assert_eq!(
                     parse_hex_to_bytes(args),
-                    dotcell_namespace(is_mainnet).to_vec(),
+                    dotcell_namespace(network).to_vec(),
                     "tx {}",
                     tx.tx_hash
                 );
@@ -985,8 +995,9 @@ mod tests {
             reason: "data (3 bytes) is not a SporeData table".to_string(),
             infrastructure: false,
         };
-        let ((), logs) =
-            capture_warnings(|| log_unreadable_protocol_cell(false, 42, &[0xab; 32], 3, &cell));
+        let ((), logs) = capture_warnings(|| {
+            log_unreadable_protocol_cell(Network::Testnet, 42, &[0xab; 32], 3, &cell)
+        });
         for expected in [
             "WARN",
             "protocol cell indexed as an ordinary cell",
@@ -1009,11 +1020,12 @@ mod tests {
         )
         .unwrap_err();
         assert!(root.infrastructure);
-        let ((), warnings) =
-            capture_warnings(|| log_unreadable_protocol_cell(true, 1, &[0; 32], 0, &root));
+        let ((), warnings) = capture_warnings(|| {
+            log_unreadable_protocol_cell(Network::Mainnet, 1, &[0; 32], 0, &root)
+        });
         assert!(warnings.is_empty(), "{warnings}");
         let ((), debug) = capture_logs(tracing::Level::DEBUG, || {
-            log_unreadable_protocol_cell(true, 1, &[0; 32], 0, &root)
+            log_unreadable_protocol_cell(Network::Mainnet, 1, &[0; 32], 0, &root)
         });
         assert!(
             debug.contains("protocol infrastructure cell, not an item"),

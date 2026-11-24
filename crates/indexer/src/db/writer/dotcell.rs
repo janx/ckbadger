@@ -589,7 +589,7 @@ mod tests {
                     type_script_hash: &[0x5c; 32],
                     data: &data,
                 },
-                true,
+                crate::parser::registry::Network::Mainnet,
                 Some(&witness),
             )
         };

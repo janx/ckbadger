@@ -200,12 +200,12 @@ pub enum ProtocolRead<'a> {
 
 /// The one read of a typed cell from its API script and data, for a caller
 /// that shows the cell (the cell page reads it once for the display and the
-/// data decode). `is_mainnet` is the API's network (`AppState::is_mainnet`),
+/// data decode). `network` is the API's network (`AppState::network`),
 /// by which the read names the `.cell` namespace.
 pub fn read_cell(
     type_script: &ScriptResponse,
     data: &[u8],
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
     own_witness: Option<&[u8]>,
 ) -> Result<ProtocolCellRead> {
     let code_hash = hex::decode(type_script.code_hash.trim_start_matches("0x"))
@@ -223,7 +223,7 @@ pub fn read_cell(
             type_script_hash: &type_script_hash,
             data,
         },
-        is_mainnet,
+        network,
         own_witness,
     ))
 }
@@ -235,7 +235,7 @@ pub fn read_cell(
 /// the index contradicting itself; a pending cell needs none.
 pub fn from_parts(
     store: &CkbadgerStore,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
     type_script: Option<&ScriptResponse>,
     data: &[u8],
     read: ProtocolRead<'_>,
@@ -297,7 +297,7 @@ pub fn from_parts(
     let item = match read {
         ProtocolRead::Item(item) => item,
         ProtocolRead::OwnWitness(own_witness) => {
-            read_here = read_cell(type_script, data, is_mainnet, own_witness)?.into_item();
+            read_here = read_cell(type_script, data, network, own_witness)?.into_item();
             read_here.as_ref()
         }
     };
@@ -935,7 +935,7 @@ mod tests {
         };
         assert!(from_parts(
             &store,
-            true,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &table(&fields()),
             ProtocolRead::OwnWitness(None),
@@ -981,7 +981,7 @@ mod tests {
             // a pending cell (no row is asked for)
             let pending = from_parts(
                 &store,
-                true,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 Some(&script),
                 b"did",
                 ProtocolRead::OwnWitness(None),
@@ -999,7 +999,7 @@ mod tests {
             // item has none to find
             let indexed = from_parts(
                 &store,
-                true,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 Some(&script),
                 b"did",
                 ProtocolRead::OwnWitness(None),
@@ -1036,7 +1036,7 @@ mod tests {
         let data = table(&[bytes(b"text/plain"), bytes(b"test"), bytes(&[0x44; 32])]);
         let item = from_parts(
             &store,
-            true,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &data,
             ProtocolRead::OwnWitness(None),
@@ -1271,7 +1271,7 @@ mod tests {
         };
         let item = from_parts(
             &store,
-            true,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &[0; 11],
             ProtocolRead::OwnWitness(None),
@@ -1326,7 +1326,7 @@ mod tests {
         let data = table(&[bytes(b"text/plain"), bytes(b"test"), vec![]]);
         let error = from_parts(
             &store,
-            true,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &data,
             ProtocolRead::OwnWitness(None),
@@ -1429,7 +1429,7 @@ mod tests {
             for indexed in [true, false] {
                 let shown = from_parts(
                     &store,
-                    true,
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
                     Some(script),
                     data,
                     ProtocolRead::OwnWitness(None),
@@ -1456,7 +1456,14 @@ mod tests {
                 );
             }
             for read in [ProtocolRead::OwnWitness(None), ProtocolRead::Item(None)] {
-                let unreadable = from_parts(&store, true, Some(script), b"junk", read, true);
+                let unreadable = from_parts(
+                    &store,
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
+                    Some(script),
+                    b"junk",
+                    read,
+                    true,
+                );
                 assert!(
                     matches!(unreadable, Ok(None)),
                     "{standard} {read:?}: {unreadable:?}"
@@ -1478,7 +1485,7 @@ mod tests {
         let shown = |indexed| {
             from_parts(
                 &store,
-                true,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 Some(&script),
                 &data,
                 ProtocolRead::OwnWitness(None),
@@ -1508,7 +1515,7 @@ mod tests {
         let shown = |data: &[u8]| {
             from_parts(
                 &store,
-                true,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 Some(&script),
                 data,
                 ProtocolRead::OwnWitness(None),
@@ -1556,7 +1563,7 @@ mod tests {
             assert!(
                 from_parts(
                     &store,
-                    true,
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
                     Some(&script),
                     &root,
                     ProtocolRead::OwnWitness(None),
@@ -1572,7 +1579,7 @@ mod tests {
         named[32..52].copy_from_slice(&[0x5a; 20]);
         let error = from_parts(
             &store,
-            true,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &named,
             ProtocolRead::OwnWitness(None),

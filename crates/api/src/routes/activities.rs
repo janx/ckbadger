@@ -1956,7 +1956,7 @@ const BLOCK_ACTIONS_CHUNK: usize = 128;
 fn block_transaction_actions(
     store: &CkbadgerStore,
     node: Option<&ckb_store_reader::CkbChainReader>,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
     block: i64,
     txs: &[(i32, ckbadger_store::TxIndexEntry)],
     filter: Option<&str>,
@@ -1983,14 +1983,9 @@ fn block_transaction_actions(
         for ((index, entry), actions) in chunk.iter().zip(store.tx_actions_of(&page)?) {
             let actions = match actions {
                 Some(actions) => actions,
-                None => cellbase_transaction_actions(
-                    node,
-                    is_mainnet,
-                    block,
-                    *index,
-                    entry,
-                    &block_hash,
-                )?,
+                None => {
+                    cellbase_transaction_actions(node, network, block, *index, entry, &block_hash)?
+                }
             };
             if matches_global_activity_filter(&actions, filter) {
                 rows.push(actions);
@@ -2008,7 +2003,7 @@ fn block_transaction_actions(
 fn canonical_transaction_actions(
     store: &CkbadgerStore,
     node: Option<&ckb_store_reader::CkbChainReader>,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
     block: i64,
     index: i32,
     entry: &ckbadger_store::TxIndexEntry,
@@ -2028,18 +2023,18 @@ fn canonical_transaction_actions(
         .expect("one transaction, one row");
     match actions {
         Some(actions) => Ok(actions),
-        None => cellbase_transaction_actions(node, is_mainnet, block, index, entry, &block_hash),
+        None => cellbase_transaction_actions(node, network, block, index, entry, &block_hash),
     }
 }
 
 /// Cellbase actions are intentionally not materialized. Reuse the indexer's
 /// interpreter over the node's exact outputs when a block/detail requests one.
 ///
-/// `is_mainnet` is the API's network: each output is read by the indexer's
+/// `network` is the API's network: each output is read by the indexer's
 /// one protocol read (`ResolvedCell::new`), as the sync paths read it.
 fn cellbase_transaction_actions(
     node: Option<&ckb_store_reader::CkbChainReader>,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
     block: i64,
     index: i32,
     entry: &ckbadger_store::TxIndexEntry,
@@ -2099,7 +2094,7 @@ fn cellbase_transaction_actions(
                 lock.args().raw_data().to_vec(),
                 type_script,
                 data.to_vec(),
-                is_mainnet,
+                network,
                 own_witness.as_deref(),
             )
             .map_err(anyhow::Error::msg)?;
@@ -2155,7 +2150,7 @@ async fn get_transaction_activity(
     let actions = canonical_transaction_actions(
         &state.store,
         state.ckb_store.as_deref(),
-        state.is_mainnet(),
+        state.network(),
         block,
         index,
         &tx,
@@ -2209,6 +2204,7 @@ async fn get_global_activities(
     }
     let store = state.store.clone();
     let network = state.ckb_network.clone();
+    let read_network = state.network();
     let node = state.ckb_store.clone();
     let filter = params.filter.clone();
     let (next_cursor, activities) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
@@ -2231,7 +2227,7 @@ async fn get_global_activities(
             block_transaction_actions(
                 &store,
                 node.as_deref(),
-                network == "mainnet",
+                read_network,
                 block,
                 &txs,
                 filter.as_deref(),

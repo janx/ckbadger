@@ -277,7 +277,7 @@ fn canonical_raw_tx(state: &AppState, hash: &[u8], expected_block: i64) -> Resul
 /// The network whose Fiber deployments decide a cell's role, as the indexer
 /// of this API's store decided it.
 fn fiber_network(state: &AppState) -> Network {
-    Network::from_is_mainnet(state.ckb_network == "mainnet")
+    state.network()
 }
 
 /// The parser's one role function over a canonical cell, exactly as the

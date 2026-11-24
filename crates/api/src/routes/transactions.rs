@@ -1266,7 +1266,7 @@ pub(crate) fn indexer_tx_view(tx: &RpcTransactionView) -> ckbadger_indexer::rpc:
 /// not listed, never an error (re-sync round C, rule 7).
 fn dotcell_names_for_tx(
     tx: &RpcTransactionView,
-    is_mainnet: bool,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<Vec<DotCellNameWitnessResponse>, ApiRouteError> {
     use ckbadger_indexer::parser::protocol_cell::{CellProtocolFacts, ProtocolCellRead};
     let context = |index: usize, what: &str| format!("tx {} output {index} {what}", tx.hash);
@@ -1300,7 +1300,7 @@ fn dotcell_names_for_tx(
             args: type_script.args.clone(),
         };
         let read =
-            super::transaction_cells::read_cell(&script, &data, is_mainnet, own_witness.as_deref())
+            super::transaction_cells::read_cell(&script, &data, network, own_witness.as_deref())
                 .map_err(|e| ApiError::internal(format!("{}: {e:#}", context(index, "read"))))?;
         let ProtocolCellRead::Item(CellProtocolFacts::DotCell(facts)) = read else {
             continue;
@@ -1550,12 +1550,12 @@ async fn get_transaction_detail(
         // resolve here exactly as they do in the mirror.
         let pool_source = crate::pool::HttpPoolSource::new(state.ckb_rpc_url.clone());
         let pool_snapshot = state.pool_mirror.load();
-        let is_mainnet = state.is_mainnet();
+        let network = state.network();
         let previous_outputs = crate::pool::resolve_previous_outputs(
             &pool_source,
             rpc_tx,
             pool_snapshot.as_ref(),
-            is_mainnet,
+            network,
         )
         .await
         .map_err(|e| {
@@ -1563,8 +1563,8 @@ async fn get_transaction_detail(
                 "failed to resolve inputs of uncommitted transaction {hash}: {e}"
             ))
         })?;
-        let resolved = crate::pool::resolve_pool_tx(rpc_tx, &previous_outputs, is_mainnet)
-            .map_err(|e| {
+        let resolved =
+            crate::pool::resolve_pool_tx(rpc_tx, &previous_outputs, network).map_err(|e| {
                 ApiError::internal(format!(
                     "failed to read uncommitted transaction {hash}: {e}"
                 ))
@@ -1607,6 +1607,7 @@ async fn get_transaction_detail(
             rpc_tx,
             &resolved,
             &state.ckb_network,
+            state.network(),
             tx_lookup.block_number,
             virtual_occupied,
         )?;
@@ -1618,7 +1619,7 @@ async fn get_transaction_detail(
                 // The mirror made the one read with the cell's own witness.
                 input.display = super::transaction_cells::from_parts(
                     &state.store,
-                    state.is_mainnet(),
+                    state.network(),
                     input.r#type.as_ref(),
                     &cell.data,
                     super::transaction_cells::ProtocolRead::Item(cell.protocol_item.as_ref()),
@@ -1634,7 +1635,7 @@ async fn get_transaction_detail(
         for (index, (output, cell)) in io.outputs.iter_mut().zip(&resolved.outputs).enumerate() {
             output.display = super::transaction_cells::from_parts(
                 &state.store,
-                state.is_mainnet(),
+                state.network(),
                 output.r#type.as_ref(),
                 &cell.data,
                 super::transaction_cells::ProtocolRead::Item(cell.protocol_item.as_ref()),
@@ -1841,6 +1842,7 @@ async fn get_transaction_detail(
             &state.store,
             &state.append_only_store,
             &state.ckb_network,
+            state.network(),
             block_number,
             state.genesis_baseline()?.virtual_occupied,
         )?;
@@ -2023,6 +2025,7 @@ fn build_inputs_outputs_from_pool_tx(
     rpc_tx: &RpcTransactionView,
     resolved: &crate::pool::ResolvedPoolTx,
     network: &str,
+    read_network: ckbadger_indexer::parser::registry::Network,
     block_number: Option<i64>,
     virtual_occupied: i128,
 ) -> Result<PendingTxIoBundle, ApiRouteError> {
@@ -2288,7 +2291,7 @@ fn build_inputs_outputs_from_pool_tx(
         fee,
         witnesses: resolved.witnesses.clone(),
         witnesses_available: true,
-        dotcell_names: dotcell_names_for_tx(rpc_tx, network == ckbadger_common::NETWORK_MAINNET)?,
+        dotcell_names: dotcell_names_for_tx(rpc_tx, read_network)?,
     })
 }
 
@@ -2346,12 +2349,13 @@ fn build_inputs_outputs_from_ckb(
     core_store: &ckbadger_store::CkbadgerStore,
     cells_store: &ckbadger_store::CkbadgerStore,
     network: &str,
+    read_network: ckbadger_indexer::parser::registry::Network,
     block_number: i64,
     virtual_occupied: i128,
 ) -> Result<TxIoBundle, ApiRouteError> {
     let rpc_tx = ckb_store_reader::convert_transaction_view(tx_view);
     let witnesses = rpc_tx.witnesses.clone();
-    let dotcell_names = dotcell_names_for_tx(&rpc_tx, network == ckbadger_common::NETWORK_MAINNET)?;
+    let dotcell_names = dotcell_names_for_tx(&rpc_tx, read_network)?;
 
     let mut inputs_capacity: u128 = 0;
     let mut inputs_occupied_capacity: u128 = 0;
@@ -2511,7 +2515,7 @@ fn build_inputs_outputs_from_ckb(
                     .map(|witness| witness.raw_data());
                 super::transaction_cells::from_parts(
                     core_store,
-                    network == ckbadger_common::NETWORK_MAINNET,
+                    read_network,
                     type_script.as_ref(),
                     &data,
                     super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
@@ -2656,7 +2660,7 @@ fn build_inputs_outputs_from_ckb(
                     .transpose()?;
                 let display = super::transaction_cells::from_parts(
                     core_store,
-                    network == ckbadger_common::NETWORK_MAINNET,
+                    read_network,
                     type_resp.as_ref(),
                     &decode_hex_bytes_with_context(
                         &rpc_tx.outputs_data[output_idx],
@@ -3293,7 +3297,7 @@ mod tests {
                 args,
                 None,
                 vec![],
-                true,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 None,
             )
             .expect("a resolved pool cell")
@@ -3321,7 +3325,14 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        build_inputs_outputs_from_pool_tx(&rpc_tx, &resolved, "mainnet", None, 0)
+        build_inputs_outputs_from_pool_tx(
+            &rpc_tx,
+            &resolved,
+            "mainnet",
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            None,
+            0,
+        )
     }
 
     /// A2 (the 2026-11-12 review's finding 8, harvested): the transaction
@@ -3949,7 +3960,8 @@ mod tests {
         );
 
         // A testnet capture, read on testnet.
-        let names = dotcell_names_for_tx(&tx, false).expect("maria's records decode");
+        let names = dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Testnet)
+            .expect("maria's records decode");
         assert_eq!(names.len(), 1);
         let maria = &names[0];
         assert_eq!(maria.output_index, 0);
@@ -3995,7 +4007,11 @@ mod tests {
             )],
             &[&tampered],
         );
-        assert!(dotcell_names_for_tx(&tx, false).unwrap().is_empty());
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Testnet)
+                .unwrap()
+                .is_empty()
+        );
         // Read on the other network, maria's true cell is under a foreign
         // namespace: an ordinary cell too.
         let tx = rpc_tx(
@@ -4005,8 +4021,17 @@ mod tests {
             )],
             &[T2_WITNESS_0],
         );
-        assert!(dotcell_names_for_tx(&tx, true).unwrap().is_empty());
-        assert_eq!(dotcell_names_for_tx(&tx, false).unwrap().len(), 1);
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Testnet)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -4023,7 +4048,11 @@ mod tests {
         };
         let tx = rpc_tx(vec![(plain, "0x")], &[]);
 
-        assert!(dotcell_names_for_tx(&tx, true).unwrap().is_empty());
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// The ring root is protocol infrastructure, not a name: it is not listed
@@ -4041,10 +4070,18 @@ mod tests {
             "0xb4f4302965b7d6421481a520ee7eb5971a5e808c",
         );
         let tx = rpc_tx(vec![(root.clone(), M1_RING_ROOT_DATA)], &[M1_WITNESS_0]);
-        assert!(dotcell_names_for_tx(&tx, true).unwrap().is_empty());
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
 
         // A root with no witness at its index is an ordinary cell.
         let tx = rpc_tx(vec![(root, M1_RING_ROOT_DATA)], &[]);
-        assert!(dotcell_names_for_tx(&tx, true).unwrap().is_empty());
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -138,7 +139,7 @@ impl BulkBuildEngine {
         let ckb_store = indexer
             .ckb_store()
             .ok_or_else(|| anyhow!("bulk build requires direct CKB RocksDB reader"))?;
-        let mut runtime = BulkBuildRuntimeState::new(indexer.config.is_mainnet());
+        let mut runtime = BulkBuildRuntimeState::new(indexer.config.network());
         runtime
             .owners
             .dao
@@ -349,7 +350,7 @@ impl BulkBuildEngine {
 
             let build_started = Instant::now();
             let (batch_stats, build_timings, pending_flush) =
-                runtime.apply_blocks(&raw_blocks, indexer.config.is_mainnet())?;
+                runtime.apply_blocks(&raw_blocks, indexer.config.network())?;
             let build_elapsed = build_started.elapsed();
             if indexer.is_shutdown_requested() {
                 break 'bulk_loop Some("after_batch_build");
@@ -1633,15 +1634,13 @@ struct CoreOwners {
 impl CoreOwners {
     /// The owners of one network's bulk build: the Fiber owner decides each
     /// cell's role by that network's registered pairs.
-    fn new(is_mainnet: bool) -> Self {
+    fn new(network: Network) -> Self {
         Self {
             address: Default::default(),
             script: Default::default(),
             token: Default::default(),
             dao: Default::default(),
-            fiber: owners::fiber::FiberOwner::new(
-                crate::parser::registry::Network::from_is_mainnet(is_mainnet),
-            ),
+            fiber: owners::fiber::FiberOwner::new(network),
             object: Default::default(),
         }
     }
@@ -2861,15 +2860,15 @@ struct BulkBuildRuntimeState {
 }
 
 impl BulkBuildRuntimeState {
-    /// The runtime of one network's bulk build (`is_mainnet`: the network
+    /// The runtime of one network's bulk build (`network`: the network
     /// the store is of).
-    fn new(is_mainnet: bool) -> Self {
+    fn new(network: Network) -> Self {
         Self {
             previous_chain_time_ms: None,
             interner: interner::IdentityInterner::with_capacity(8192),
             interner_liveness: interner::IdentityLiveness::default(),
             sequencer: sequencer::BulkSequencer::default(),
-            owners: CoreOwners::new(is_mainnet),
+            owners: CoreOwners::new(network),
             activity_stats: ActivityStatsAccumulator::default(),
             chain_stats: ChainStatsAccumulator::default(),
             hodl_tracker: crate::db::writer::hodl_wave::HodlWaveTracker::new(),
@@ -2944,7 +2943,7 @@ impl BulkBuildRuntimeState {
     fn apply_blocks(
         &mut self,
         blocks: &[binary_facts::RawCkbBlock],
-        is_mainnet: bool,
+        network: Network,
     ) -> Result<(BatchExecutionStats, BatchBuildTimings, PendingFlush)> {
         if blocks.is_empty() {
             return Ok((
@@ -2958,11 +2957,8 @@ impl BulkBuildRuntimeState {
         }
 
         let facts_started = Instant::now();
-        let (mut arena, facts_breakdown) = binary_facts::build_bulk_facts_arena_from_raw_blocks(
-            blocks,
-            &self.interner,
-            is_mainnet,
-        )?;
+        let (mut arena, facts_breakdown) =
+            binary_facts::build_bulk_facts_arena_from_raw_blocks(blocks, &self.interner, network)?;
         self.assign_chain_times(&mut arena)?;
         let facts_elapsed = facts_started.elapsed();
 
@@ -3049,7 +3045,7 @@ impl BulkBuildRuntimeState {
                     &resolved,
                     &frozen,
                     interner,
-                    is_mainnet,
+                    network,
                 )?;
                 let history_elapsed = history_started.elapsed();
 
@@ -3313,13 +3309,13 @@ impl BulkBuildRuntimeState {
     fn apply_seam_blocks(
         &mut self,
         blocks: &[BlockResponseWithCycles],
-        is_mainnet: bool,
+        network: Network,
     ) -> Result<(BatchExecutionStats, BatchBuildTimings, PendingFlush)> {
         let raw_blocks = blocks
             .iter()
             .map(binary_facts::raw_block_from_rpc)
             .collect::<Result<Vec<_>>>()?;
-        self.apply_blocks(&raw_blocks, is_mainnet)
+        self.apply_blocks(&raw_blocks, network)
     }
 
     /// Finalize all in-memory state to RocksDB. Used by test helpers.
@@ -4002,7 +3998,7 @@ pub(crate) type CellPayloadWrite = (i64, Vec<u8>, Vec<u8>);
 pub(crate) fn cell_payload_writes_from_node_blocks_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<Vec<CellPayloadWrite>> {
-    let mut runtime = BulkBuildRuntimeState::new(true);
+    let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
     runtime
         .owners
         .dao
@@ -4015,7 +4011,7 @@ pub(crate) fn cell_payload_writes_from_node_blocks_for_test(
     let mut writes = Vec::new();
     for block in blocks {
         let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), true)?;
+            runtime.apply_seam_blocks(std::slice::from_ref(block), Network::Mainnet)?;
         let block_number = batch_stats
             .last_block_number
             .ok_or_else(|| anyhow!("cell payload test batch has no block"))?;
@@ -4146,7 +4142,7 @@ fn run_bulk_stage_test_session<T, F>(
 where
     F: FnOnce(&CkbadgerStore, &CkbadgerStore, BulkStageTestState) -> Result<T>,
 {
-    let mut runtime = BulkBuildRuntimeState::new(true);
+    let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
     runtime
         .owners
         .dao
@@ -4180,7 +4176,7 @@ where
             blocks,
             chain_tip,
             bulk_sync_threshold,
-            true,
+            Network::Mainnet,
         )?;
         finish(domain_store.as_ref(), append_store.as_ref(), state)?
     };
@@ -4198,22 +4194,22 @@ pub(crate) fn bulk_build_into_stores_for_test(
     append_store: &Arc<CkbadgerStore>,
     blocks: &[BlockResponseWithCycles],
 ) -> Result<()> {
-    bulk_build_into_stores_on_network_for_test(domain_store, append_store, blocks, true)
+    bulk_build_into_stores_on_network_for_test(domain_store, append_store, blocks, Network::Mainnet)
 }
 
 /// [`bulk_build_into_stores_for_test`] for a store of the network
-/// `is_mainnet` names (a testnet chain's protocol cells are testnet's).
+/// `network` names (a testnet chain's protocol cells are testnet's).
 pub(crate) fn bulk_build_into_stores_on_network_for_test(
     domain_store: &Arc<CkbadgerStore>,
     append_store: &Arc<CkbadgerStore>,
     blocks: &[BlockResponseWithCycles],
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<()> {
     let last = blocks
         .last()
         .ok_or_else(|| anyhow!("bulk build test seam needs at least one block"))?;
     let tip = u64::from_str_radix(last.block.header.number.trim_start_matches("0x"), 16)?;
-    let mut runtime = BulkBuildRuntimeState::new(is_mainnet);
+    let mut runtime = BulkBuildRuntimeState::new(network);
     runtime
         .owners
         .dao
@@ -4226,7 +4222,7 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
         blocks,
         tip + 1,
         0,
-        is_mainnet,
+        network,
     )?;
     anyhow::ensure!(
         state.processed_blocks == blocks.len(),
@@ -4247,7 +4243,7 @@ fn run_bulk_stage_on_stores(
     blocks: &[BlockResponseWithCycles],
     chain_tip: u64,
     bulk_sync_threshold: u64,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<BulkStageTestState> {
     let mut sync_totals = BulkBuildSyncTotals::default();
     domain_store.update_sync_status(|status| status.init_sync_start(0, true))?;
@@ -4262,7 +4258,7 @@ fn run_bulk_stage_on_stores(
         }
 
         let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), is_mainnet)?;
+            runtime.apply_seam_blocks(std::slice::from_ref(block), network)?;
         let history_count = pending.history_row_count();
         let sealed_count = pending.sealed_rows.len();
         let prepared = materialize::prepare_flush(
@@ -4382,7 +4378,7 @@ fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
     let fixture_genesis_time = first_time.checked_sub(DAY_MS).ok_or_else(|| {
         anyhow!("bulk artifact fixture first time has no preceding day: {first_time}")
     })?;
-    let mut runtime = BulkBuildRuntimeState::new(true);
+    let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
     runtime
         .owners
         .dao
@@ -4463,7 +4459,8 @@ fn materialize_bulk_artifacts_from_block_batches_for_test_impl(
         let mut materializer =
             materialize::Materializer::new(domain_store.as_ref(), append_store.as_ref());
         for batch in block_batches {
-            let (batch_stats, _timings, pending) = runtime.apply_seam_blocks(batch, true)?;
+            let (batch_stats, _timings, pending) =
+                runtime.apply_seam_blocks(batch, Network::Mainnet)?;
             let history_count = pending.history_row_count();
             let sealed_count = pending.sealed_rows.len();
             let prepared = materialize::prepare_flush(
@@ -4803,7 +4800,7 @@ fn build_history_batches(
     resolved: &[facts::ResolvedTxFacts<'_>],
     interner: &interner::FrozenIdentityView,
     identity_interner: &interner::IdentityInterner,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<HistoryBuildResult> {
     if arena.txs.len() != resolved.len() {
         bail!(
@@ -4813,7 +4810,7 @@ fn build_history_batches(
         );
     }
 
-    let detectors = build_activity_protocol_detectors(resolved, interner, is_mainnet)?;
+    let detectors = build_activity_protocol_detectors(resolved, interner, network)?;
 
     // par_iter: one rayon task per block — maximum parallelism, no WriteBatch overhead.
     let block_results: Vec<Result<BlockHistoryRows>> = arena
@@ -5990,7 +5987,7 @@ fn build_sealed_aggregate_rows(
 fn build_activity_protocol_detectors(
     resolved: &[facts::ResolvedTxFacts<'_>],
     interner: &interner::FrozenIdentityView,
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<Vec<Box<dyn crate::db::writer::activities::ProtocolDetector>>> {
     let mut lock_code_hashes = HashSet::new();
     let mut type_code_hashes = HashSet::new();
@@ -6033,7 +6030,7 @@ fn build_activity_protocol_detectors(
 
     #[allow(unused_mut)]
     let mut detectors: Vec<Box<dyn crate::db::writer::activities::ProtocolDetector>> =
-        crate::db::writer::activities::production_detectors(is_mainnet)
+        crate::db::writer::activities::production_detectors(network)
             .into_iter()
             .filter(|detector| detector.might_apply_batch(&lock_code_hashes, &type_code_hashes))
             .collect();
@@ -7175,7 +7172,7 @@ mod tests {
 
     #[test]
     fn assigns_monotonic_chain_time_across_bulk_arenas() {
-        let mut runtime = BulkBuildRuntimeState::new(true);
+        let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
         let mut first = facts::FactsArena {
             blocks: vec![facts::BlockFacts {
                 number: 10,
@@ -7802,9 +7799,12 @@ mod tests {
             "02".repeat(20)
         )));
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &[block],
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -7819,8 +7819,9 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain");
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
-        let history = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("history batches");
+        let history =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("history batches");
 
         // Convert rows to WriteBatch and commit to stores, then scan for CF_ADDR_TXS keys.
         let prepared =
@@ -7870,9 +7871,12 @@ mod tests {
             hex::decode(&block.block.transactions[1].hash[2..]).expect("split tx hash");
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &[block],
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -7887,8 +7891,9 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain");
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
-        let history = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("history batches");
+        let history =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("history batches");
         let prepared =
             materialize::prepare_flush(&domain_store, &append_store, history.rows, Vec::new())
                 .expect("prepare flush");
@@ -7938,9 +7943,12 @@ mod tests {
     fn finalize_stores_inline_flushes_domain_and_append_memtables() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &[block],
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -7956,8 +7964,9 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain store");
         let append_store =
             CkbadgerStore::open_append_only(&append_path).expect("open append-only store");
-        let history = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("history batches");
+        let history =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("history batches");
         // Convert rows to WriteBatch and write to stores (no-WAL) to populate memtables.
         let prepared =
             materialize::prepare_flush(&domain_store, &append_store, history.rows, Vec::new())
@@ -8661,9 +8670,12 @@ mod tests {
         )));
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &[block],
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8678,7 +8690,7 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain");
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
-        let result = build_history_batches(&arena, &resolved, &frozen, &interner, true)
+        let result = build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
             .expect("history batches");
         let prepared =
             materialize::prepare_flush(&domain_store, &append_store, result.rows, Vec::new())
@@ -8733,9 +8745,12 @@ mod tests {
     fn build_history_rows_excludes_cellbase_from_tx_actions_cf() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &[block],
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let mut seq = sequencer::BulkSequencer::default();
         let resolved = seq.resolve(&arena).expect("resolved txs");
         let frozen = interner.snapshot_for_reads();
@@ -8749,7 +8764,7 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain");
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
-        let result = build_history_batches(&arena, &resolved, &frozen, &interner, true)
+        let result = build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
             .expect("history batches");
         let prepared =
             materialize::prepare_flush(&domain_store, &append_store, result.rows, Vec::new())
@@ -8791,7 +8806,7 @@ mod tests {
 
     #[test]
     fn bulk_build_memory_breakdown_includes_hodl_live_cells_by_lock() {
-        let mut runtime = BulkBuildRuntimeState::new(true);
+        let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
         runtime.hodl_live_cells_by_lock.insert(InternId::new(7), 2);
         runtime.hodl_live_cells_by_lock.insert(InternId::new(8), 1);
 
@@ -8823,13 +8838,16 @@ mod tests {
         let expected_channel_id = keys::encode_fiber_channel_id(&open_tx_hash, 0);
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &[block],
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let frozen = interner.snapshot_for_reads();
         let mut sequencer = sequencer::BulkSequencer::default();
         let resolved = sequencer.resolve(&arena).expect("resolved txs");
-        let mut owners = CoreOwners::new(true);
+        let mut owners = CoreOwners::new(Network::Mainnet);
         let ctx = owners::ReducerContext::new(&frozen);
 
         let root = unique_temp_test_dir("bulk-build-fiber-activity");
@@ -8842,8 +8860,9 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain store");
         let append_store =
             CkbadgerStore::open_append_only(&append_path).expect("open append-only store");
-        let history = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("history batches");
+        let history =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("history batches");
         let sealed_rows =
             build_sealed_aggregate_rows(&history.tx_actions_list).expect("sealed rows");
         let final_snapshot_rows =
@@ -8910,9 +8929,12 @@ mod tests {
         let transfer_tx_hash = vec![0xb1; 32];
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &blocks,
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8927,8 +8949,9 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain");
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
-        let history = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("history batches");
+        let history =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("history batches");
         let prepared =
             materialize::prepare_flush(&domain_store, &append_store, history.rows, Vec::new())
                 .expect("prepare flush");
@@ -9542,7 +9565,7 @@ mod tests {
         let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
             &[genesis_block, block_1],
             &interner,
-            true,
+            Network::Mainnet,
         )
         .expect("facts arena");
 
@@ -10136,7 +10159,7 @@ mod tests {
 
     #[test]
     fn prepare_finalize_artifacts_matches_direct_finalize_components() {
-        let mut runtime = BulkBuildRuntimeState::new(true);
+        let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
         runtime
             .owners
             .dao
@@ -10154,7 +10177,7 @@ mod tests {
             .seed_prev_dao_cu(3_360_000_000_000_000_000, 100_000_000_000_000);
         let block = bulk_build_addr_tx_fixture();
         runtime
-            .apply_seam_blocks(std::slice::from_ref(&block), true)
+            .apply_seam_blocks(std::slice::from_ref(&block), Network::Mainnet)
             .unwrap();
 
         // Mainnet genesis virtual-occupied; both paths must use the same value.
@@ -11131,7 +11154,7 @@ mod tests {
         let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &interner,
-            true,
+            Network::Mainnet,
         )
         .expect("facts arena");
         let mut seq = sequencer::BulkSequencer::default();
@@ -11148,8 +11171,9 @@ mod tests {
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
         // First call — should emit lock script rows.
-        let result1 = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("first build");
+        let result1 =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("first build");
 
         // Convert rows, commit, and count lock script entries in the store.
         let prepared1 =
@@ -11175,8 +11199,9 @@ mod tests {
         // Second call with the same arena/resolved/frozen and interner markers —
         // should emit zero NEW lock script rows since all lock_hash_ids are
         // already marked written.
-        let result2 = build_history_batches(&arena, &resolved, &frozen, &interner, true)
-            .expect("second build");
+        let result2 =
+            build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
+                .expect("second build");
 
         // Convert rows and commit second batch.
         let prepared2 =
@@ -11210,7 +11235,7 @@ mod tests {
         use super::materialize::Materializer;
         use super::owners::BulkReducer;
 
-        let mut runtime = BulkBuildRuntimeState::new(true);
+        let mut runtime = BulkBuildRuntimeState::new(Network::Mainnet);
         runtime
             .owners
             .dao
@@ -11246,7 +11271,7 @@ mod tests {
         let mut block = bulk_build_addr_tx_fixture();
         block.block.header.dao = format!("0x{}", hex::encode(genesis_dao));
         runtime
-            .apply_seam_blocks(std::slice::from_ref(&block), true)
+            .apply_seam_blocks(std::slice::from_ref(&block), Network::Mainnet)
             .unwrap();
 
         let root = super::unique_temp_test_dir("bulk-build-final-rows");
@@ -11990,15 +12015,18 @@ mod tests {
         ];
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) =
-            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true)
-                .expect("facts arena");
+        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+            &blocks,
+            &interner,
+            Network::Mainnet,
+        )
+        .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
         let frozen = interner.snapshot_for_reads();
-        let detectors =
-            build_activity_protocol_detectors(&resolved, &frozen, true).expect("detectors");
+        let detectors = build_activity_protocol_detectors(&resolved, &frozen, Network::Mainnet)
+            .expect("detectors");
         let key = (
             cluster_id,
             keys::stats_day_yyyymmdd(1_700_000_000_000).unwrap(),

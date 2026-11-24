@@ -64,8 +64,11 @@ pub fn build_facts_arena_snapshot_for_test(
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<FactsArenaSnapshot> {
     let interner = bulk_build::interner::IdentityInterner::default();
-    let (arena, _) =
-        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
+    let (arena, _) = bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+        blocks,
+        &interner,
+        crate::parser::registry::Network::Mainnet,
+    )?;
     Ok(FactsArenaSnapshot::from_facts_arena(&arena))
 }
 
@@ -74,8 +77,11 @@ pub fn resolve_live_cell_snapshot_for_test(
     blocks: &[crate::rpc::BlockResponseWithCycles],
 ) -> anyhow::Result<LiveCellResolutionSnapshot> {
     let interner = bulk_build::interner::IdentityInterner::default();
-    let (arena, _) =
-        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
+    let (arena, _) = bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(
+        blocks,
+        &interner,
+        crate::parser::registry::Network::Mainnet,
+    )?;
     bulk_build::live_cells::resolve_live_cell_snapshot_for_test(&arena)
 }
 
@@ -188,15 +194,15 @@ pub fn bulk_build_into_stores_for_test(
 }
 
 /// [`bulk_build_into_stores_for_test`] for a store of the network
-/// `is_mainnet` names.
+/// `network` names.
 #[doc(hidden)]
 pub fn bulk_build_into_stores_on_network_for_test(
     domain: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     append: &std::sync::Arc<ckbadger_store::CkbadgerStore>,
     blocks: &[crate::rpc::BlockResponseWithCycles],
-    is_mainnet: bool,
+    network: crate::parser::registry::Network,
 ) -> anyhow::Result<()> {
-    bulk_build::bulk_build_into_stores_on_network_for_test(domain, append, blocks, is_mainnet)
+    bulk_build::bulk_build_into_stores_on_network_for_test(domain, append, blocks, network)
 }
 
 /// [`bulk_build_into_stores_for_test`] under the name lane "compatible

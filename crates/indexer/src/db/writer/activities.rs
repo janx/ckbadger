@@ -3,6 +3,7 @@
 //! Produces `TxActions` — one per transaction — containing protocol actions,
 //! type/lock calls, and per-participant deltas (CKB, items, tags).
 
+use crate::parser::registry::Network;
 use anyhow::{anyhow, bail, Result};
 use ckbadger_common::TokenBalance;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -546,27 +547,27 @@ pub fn build_tx_actions_for_block_with_io(
 /// already know a batch's code hashes may narrow the returned list with
 /// [`ProtocolDetector::might_apply_batch`]; that is a pre-filter over this
 /// list, never a second definition of it.
-pub fn production_detectors(is_mainnet: bool) -> Vec<Box<dyn ProtocolDetector>> {
+pub fn production_detectors(network: Network) -> Vec<Box<dyn ProtocolDetector>> {
     vec![
         Box::new(super::rgbpp_detector::RgbppDetector::new()) as Box<dyn ProtocolDetector>,
-        Box::new(super::fiber_detector::FiberDetector::new(is_mainnet)),
-        Box::new(super::stablepp_detector::StableppDetector::new(is_mainnet)),
-        Box::new(super::utxoswap_detector::UtxoSwapDetector::new(is_mainnet)),
+        Box::new(super::fiber_detector::FiberDetector::new(network)),
+        Box::new(super::stablepp_detector::StableppDetector::new(network)),
+        Box::new(super::utxoswap_detector::UtxoSwapDetector::new(network)),
         Box::new(super::dotcell_detector::DotCellDetector::new()),
         Box::new(super::dotbit_detector::DotbitDetector::new()),
     ]
 }
 
-/// Build `TxActions` with the production detector list for `is_mainnet`.
+/// Build `TxActions` with the production detector list for `network`.
 ///
 /// The entry point for callers that hold transactions but no batch-wide code
 /// hash sets — notably the API's tx-pool mirror, which interprets one pool
 /// transaction at a time.
 pub fn build_tx_actions_with_production_detectors(
     txs: &[TxView<'_>],
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<Vec<TxActions>> {
-    build_tx_actions_for_block(txs, &production_detectors(is_mainnet))
+    build_tx_actions_for_block(txs, &production_detectors(network))
 }
 
 /// Same as [`build_tx_actions_with_production_detectors`], keeping each
@@ -575,9 +576,9 @@ pub fn build_tx_actions_with_production_detectors(
 /// indexer's own write paths use.
 pub fn build_tx_actions_with_production_detectors_with_io(
     txs: &[TxView<'_>],
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<Vec<BuiltTxActions>> {
-    build_tx_actions_for_block_with_io(txs, &production_detectors(is_mainnet))
+    build_tx_actions_for_block_with_io(txs, &production_detectors(network))
 }
 
 /// A party's tokens in one transaction: for each token (by type script
@@ -1822,9 +1823,12 @@ pub(crate) mod test_fixtures {
             type_script_hash: type_script_hash.unwrap_or(&[0; 32]),
             data,
         };
-        [true, false]
-            .into_iter()
-            .find_map(|is_mainnet| read_classified_cell(bytes, is_mainnet, None).into_item())
+        [
+            crate::parser::registry::Network::Mainnet,
+            crate::parser::registry::Network::Testnet,
+        ]
+        .into_iter()
+        .find_map(|network| read_classified_cell(bytes, network, None).into_item())
     }
 
     /// The id a sync path hands over for a fixture input that models an
@@ -3050,11 +3054,11 @@ mod tests {
     /// meets an emitted id it cannot name.
     #[test]
     fn test_every_emitted_protocol_has_a_registry_display_name() {
-        for is_mainnet in [true, false] {
-            for detector in production_detectors(is_mainnet) {
+        for network in [Network::Mainnet, Network::Testnet] {
+            for detector in production_detectors(network) {
                 assert!(
                     crate::parser::registry::protocol_display_name(detector.protocol()).is_some(),
-                    "protocol `{}` (mainnet={is_mainnet}) has no entry in docs/metadata/protocols.toml",
+                    "protocol `{}` ({network:?}) has no entry in docs/metadata/protocols.toml",
                     detector.protocol()
                 );
             }
@@ -3474,7 +3478,7 @@ mod tests {
             outputs: vec![output.view()],
         };
         let mut built = if detectors {
-            build_tx_actions_with_production_detectors(&[tx], true)?
+            build_tx_actions_with_production_detectors(&[tx], Network::Mainnet)?
         } else {
             build_tx_actions_for_block_no_detectors(&[tx])?
         };
@@ -4744,9 +4748,9 @@ mod tests {
         };
 
         let rgbpp = RgbppDetector::new();
-        let fiber = FiberDetector::new(true);
-        let stablepp = StableppDetector::new(true);
-        let utxoswap = UtxoSwapDetector::new(true);
+        let fiber = FiberDetector::new(Network::Mainnet);
+        let stablepp = StableppDetector::new(Network::Mainnet);
+        let utxoswap = UtxoSwapDetector::new(Network::Mainnet);
 
         assert!(
             !rgbpp.might_apply(&tx),
@@ -4778,9 +4782,9 @@ mod tests {
         let empty_types: HashSet<[u8; 32]> = HashSet::new();
 
         let rgbpp = RgbppDetector::new();
-        let fiber = FiberDetector::new(true);
-        let stablepp = StableppDetector::new(true);
-        let utxoswap = UtxoSwapDetector::new(true);
+        let fiber = FiberDetector::new(Network::Mainnet);
+        let stablepp = StableppDetector::new(Network::Mainnet);
+        let utxoswap = UtxoSwapDetector::new(Network::Mainnet);
 
         assert!(!rgbpp.might_apply_batch(&empty_locks, &empty_types));
         assert!(!fiber.might_apply_batch(&empty_locks, &empty_types));
@@ -4817,7 +4821,7 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&fiber_hash);
         locks.insert(h);
-        let fiber = FiberDetector::new(true);
+        let fiber = FiberDetector::new(Network::Mainnet);
         assert!(fiber.might_apply_batch(&locks, &empty_types));
 
         // StableppDetector should match when the corrected vault lock code_hash is in the set
@@ -4828,7 +4832,7 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&stablepp_hash);
         locks.insert(h);
-        let stablepp = StableppDetector::new(true);
+        let stablepp = StableppDetector::new(Network::Mainnet);
         assert!(stablepp.might_apply_batch(&locks, &empty_types));
 
         // UtxoSwapDetector should match when intent lock code_hash is in the set
@@ -4837,7 +4841,7 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&utxoswap_hash);
         locks.insert(h);
-        let utxoswap = UtxoSwapDetector::new(true);
+        let utxoswap = UtxoSwapDetector::new(Network::Mainnet);
         assert!(utxoswap.might_apply_batch(&locks, &empty_types));
     }
 
@@ -4857,9 +4861,9 @@ mod tests {
         types.insert(unrelated);
 
         assert!(!RgbppDetector::new().might_apply_batch(&locks, &types));
-        assert!(!FiberDetector::new(true).might_apply_batch(&locks, &types));
-        assert!(!StableppDetector::new(true).might_apply_batch(&locks, &types));
-        assert!(!UtxoSwapDetector::new(true).might_apply_batch(&locks, &types));
+        assert!(!FiberDetector::new(Network::Mainnet).might_apply_batch(&locks, &types));
+        assert!(!StableppDetector::new(Network::Mainnet).might_apply_batch(&locks, &types));
+        assert!(!UtxoSwapDetector::new(Network::Mainnet).might_apply_batch(&locks, &types));
     }
 
     /// The production detector list is defined once and every production caller
@@ -4876,8 +4880,8 @@ mod tests {
         use crate::rpc::parse_hex_to_bytes;
         use std::collections::HashSet;
 
-        for is_mainnet in [true, false] {
-            let detectors = production_detectors(is_mainnet);
+        for network in [Network::Mainnet, Network::Testnet] {
+            let detectors = production_detectors(network);
             let empty_types: HashSet<[u8; 32]> = HashSet::new();
 
             for (label, code_hash_hex) in [
@@ -4895,7 +4899,7 @@ mod tests {
                     detectors
                         .iter()
                         .any(|d| d.might_apply_batch(&locks, &empty_types)),
-                    "production detector list (is_mainnet={is_mainnet}) is missing the {label} detector"
+                    "production detector list ({network:?}) is missing the {label} detector"
                 );
             }
 
@@ -4920,7 +4924,7 @@ mod tests {
                     detectors
                         .iter()
                         .any(|d| d.might_apply_batch(&empty_locks, &types)),
-                    "production detector list (is_mainnet={is_mainnet}) is missing the {label} detector"
+                    "production detector list ({network:?}) is missing the {label} detector"
                 );
             }
         }
@@ -4992,7 +4996,8 @@ mod tests {
             }],
         };
 
-        let actions_list = build_tx_actions_with_production_detectors(&[tx], true).unwrap();
+        let actions_list =
+            build_tx_actions_with_production_detectors(&[tx], Network::Mainnet).unwrap();
         assert!(
             actions_list[0]
                 .protocol_actions
@@ -5434,8 +5439,8 @@ mod tests {
         let input = make_input(0x11, 1000, 61);
         let output = make_output(0x22, 990, None, None, None, vec![]);
         let tx = one_transfer_tx(&input, &output);
-        for is_mainnet in [true, false] {
-            for d in production_detectors(is_mainnet) {
+        for network in [Network::Mainnet, Network::Testnet] {
+            for d in production_detectors(network) {
                 assert!(
                     d.name_participants(&tx).unwrap().is_empty(),
                     "a plain transfer names nobody"

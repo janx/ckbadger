@@ -5,6 +5,7 @@
 //! so the identity entry, the parser and the API read path share one
 //! vocabulary; this module owns the decoding.
 
+use crate::parser::registry::Network;
 use anyhow::{anyhow, bail, Result};
 use ckb_hash::new_blake2b;
 use ckbadger_store::types::derive_dotcell_id;
@@ -66,13 +67,12 @@ pub const DOTCELL_NAMESPACE_TESTNET: [u8; 20] = [
 
 /// The network's `.cell` namespace, a fact of the network (re-sync round C,
 /// rule 4): the one read (`protocol_cell::read_dotcell_name`) reads a name
-/// only under it. `is_mainnet` is the indexer's configured network
-/// (`Config::is_mainnet`), the API's `ckb_network`.
-pub fn dotcell_namespace(is_mainnet: bool) -> &'static [u8; 20] {
-    if is_mainnet {
-        &DOTCELL_NAMESPACE_MAINNET
-    } else {
-        &DOTCELL_NAMESPACE_TESTNET
+/// only under it. `network` is the indexer's configured network
+/// (`Config::network`), the API's `ckb_network`.
+pub fn dotcell_namespace(network: Network) -> &'static [u8; 20] {
+    match network {
+        Network::Mainnet => &DOTCELL_NAMESPACE_MAINNET,
+        Network::Testnet => &DOTCELL_NAMESPACE_TESTNET,
     }
 }
 
