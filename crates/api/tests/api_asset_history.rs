@@ -2075,6 +2075,14 @@ async fn bit_cell_protocol_decodes_both_chain_layouts_without_merging_account_id
     }
 }
 
+/// `alice.bit`'s DAS id (`blake2b("alice.bit")[..20]`), the account
+/// [`dotbit_witness`] names: an AccountCellData entity whose name does not
+/// hash to its id names no account (re-sync round D, round 2, R2 (a); these
+/// fixtures named `alice.bit` the id `0x3333…`).
+fn alice_dotbit_id() -> Vec<u8> {
+    ckb_hash::blake2b_256(b"alice.bit")[..20].to_vec()
+}
+
 fn dotbit_witness(version: u32, id: &[u8], index: u32) -> (Vec<u8>, Vec<u8>) {
     let record = mol_table(&[
         mol_bytes(b"address"),
@@ -2309,7 +2317,7 @@ async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8
 /// decoded witness.
 #[tokio::test]
 async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() {
-    let id = vec![0x33; 20];
+    let id = alice_dotbit_id();
     let app = dotbit_recreated_without_witness(&id, das_lock_args(3, 0x66)).await;
     let alice = format!("0x{}", hex::encode(&id));
     let path = format!("/assets/identities/dotbit/items/{alice}/protocol");
@@ -2324,8 +2332,10 @@ async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() 
     let reason = second["witnessUnreadable"]
         .as_str()
         .unwrap_or_else(|| panic!("the version without a witness says why: {protocol}"));
+    // Re-pinned (re-sync round D, round 2, R2): the evidence is the index's
+    // one read, which reads the account's entity whatever output it names.
     assert!(
-        reason.contains("no AccountCellData witness for output 0"),
+        reason.contains("state no readable AccountCellData of account 0x"),
         "{reason}"
     );
     assert_eq!(second["accountId"], alice, "{protocol}");
@@ -2372,7 +2382,7 @@ async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() 
 /// (`ownerChanged` null): the item feed answered 500 before.
 #[tokio::test]
 async fn a_dotbit_version_whose_lock_args_name_no_owner_states_why() {
-    let id = vec![0x33; 20];
+    let id = alice_dotbit_id();
     let app = dotbit_recreated_without_witness(&id, das_lock_args(9, 0x66)).await;
     let alice = format!("0x{}", hex::encode(&id));
     let path = format!("/assets/identities/dotbit/items/{alice}/protocol");
@@ -2419,7 +2429,7 @@ async fn dotbit_protocol_states_lock_args_that_name_no_das_lock_owner() {
     // does not check; args that name an algorithm the reader does not know
     // made the item's /protocol 500. The version now states the account data
     // and says why its owner and manager are not read.
-    let id = vec![0x33; 20];
+    let id = alice_dotbit_id();
     let (entity, witness) = dotbit_witness(3, &id, 0);
     let mut raw = ckb_hash::blake2b_256(&entity).to_vec();
     raw.extend(&id);
@@ -2464,7 +2474,7 @@ async fn dotbit_protocol_states_lock_args_that_name_no_das_lock_owner() {
 #[tokio::test]
 async fn dotbit_protocol_reads_committed_records_and_parties_for_each_witness_version() {
     for version in 1..=4 {
-        let id = vec![0x33; 20];
+        let id = alice_dotbit_id();
         let (entity, witness) = dotbit_witness(version, &id, 0);
         let mut raw = ckb_hash::blake2b_256(&entity).to_vec();
         raw.extend(&id);

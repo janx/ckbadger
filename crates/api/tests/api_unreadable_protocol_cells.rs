@@ -43,7 +43,14 @@ const SPORE_OF_A_ROWLESS_CLUSTER: [u8; 32] = [0x85; 32];
 const SPORE_WITHOUT_CLUSTER: [u8; 32] = [0x86; 32];
 const ISSUER: [u8; 20] = [0x87; 20];
 const DID: [u8; 32] = [0x89; 32];
-const ACCOUNT: [u8; 20] = [0x8a; 20];
+/// `named.bit`'s DAS id (`blake2b("named.bit")[..20]`), the account the
+/// DAS witness names: an AccountCellData entity whose name does not hash to
+/// its id names no account (re-sync round D, round 2, R2 (a); it was
+/// `[0x8a; 20]`).
+const ACCOUNT: [u8; 20] = [
+    0x91, 0x11, 0x62, 0x67, 0x87, 0x69, 0xea, 0x1d, 0x4e, 0x7d, 0x4b, 0xf6, 0x69, 0xa7, 0x9c, 0x76,
+    0xc8, 0xd2, 0x35, 0xb4,
+];
 const LIVE_CLUSTER: [u8; 32] = [0x91; 32];
 const LIVE_UNREADABLE_CLUSTER: [u8; 32] = [0x92; 32];
 const LIVE_SPORE: [u8; 32] = [0x93; 32];

@@ -243,9 +243,10 @@ describe('cellInventoryItem: what inventory item a cell is, from its display alo
     expect(cellInventoryItem(cell(dotbitAccount), 'row')).toEqual({
       kind: 'identity',
       standard: 'dotbit',
-      id: `0x${'8a'.repeat(20)}`,
+      // named.bit's DAS id, blake2b("named.bit")[..20] (the API's fixture names it so)
+      id: '0x911162678769ea1d4e7d4bf669a79c76c8d235b4',
       name: 'named.bit',
-      href: `/identities/dotbit/0x${'8a'.repeat(20)}`,
+      href: '/identities/dotbit/0x911162678769ea1d4e7d4bf669a79c76c8d235b4',
     });
     expect(cellInventoryItem(cell(dotcellName), 'row')).toEqual({
       kind: 'identity',

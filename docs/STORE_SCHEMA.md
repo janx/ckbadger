@@ -491,6 +491,22 @@ id takes no marker: its verdict is in the type script a spend sees (below). An a
 the DAS witness does not carry is still an account (indexed under its id), because the activity
 builder counts identities from the data alone.
 
+A `.bit` account's name, `registered_at` and `status` come from ONE read of its transaction's DAS
+witnesses (`parser/dotbit.rs` `parse_dotbit_witness_bundle`), which the bulk sync, the live path
+and the API's protocol evidence (`read_dotbit_account_cell_data`) all take (re-sync round D, round
+2): every AccountCellData entity (`dep`, `old` or `new`, whatever output it names) that states an
+account, the last one for an id winning, with no check against the cell's commitment (sampled on
+mainnet, 6,259 AccountCells: the reading by output index and data hash refused only the 8 cells of
+`force_recover_account_status` transactions, which carry their entity twice, byte for byte). An
+entity whose name does not hash to its id (`blake2b(name)[..20]`, the DAS definition) is no
+account's and is passed over. `status` is a Uint8 at field 4 in AccountCellData v1 and field 6
+from v2; `registered_at` 0 is stored as none. The fields merge as the row above says: this
+witness's value, else the row's, else none. Measured on mainnet to block 21,099,256 (a store
+synced by 4535d291): 250,043 `.bit` accounts, 5,859 live; none named by its id in hex, none whose
+name does not end in `.bit`, none without `registered_at` or `status` (status values seen: 0, 1,
+3, 153). So at that tip the merge's "else the row's" and "else none" shapes have no instance; the
+tests hold them.
+
 An m-NFT class id and an m-NFT token id can each have two live cells: from v0.2.0 the class
 contract and the token contract count a creation's outputs by their own code hash and hash type,
 so the `type` reference and the binary by a data hash type (both registered here) can each create

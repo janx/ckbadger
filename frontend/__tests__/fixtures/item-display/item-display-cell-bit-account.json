@@ -167,7 +167,7 @@
       "versionHashes": []
     }
   ],
-  "data": "0x21212121212121212121212121212121212121212121212121212121212121218a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a0000000000000000000000000000000000000000005786f400000000",
+  "data": "0x2121212121212121212121212121212121212121212121212121212121212121911162678769ea1d4e7d4bf669a79c76c8d235b40000000000000000000000000000000000000000005786f400000000",
   "dataAnalysis": {
     "deterministic": {
       "kind": "dotbit_account",
@@ -181,7 +181,7 @@
         },
         {
           "end": 52,
-          "humanValue": "0x8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a",
+          "humanValue": "0x911162678769ea1d4e7d4bf669a79c76c8d235b4",
           "label": "account_id",
           "meaning": "Unique 20-byte DAS account id",
           "start": 32
@@ -204,7 +204,7 @@
       "summary": "DAS account cell layout detected from type script"
     }
   },
-  "dataHash": "0x9d7da592546a6a71f4046daf2e2a70409caaf79ccce03c59fcb111549f51e5a2",
+  "dataHash": "0x11b03fa5dbeef0591024f0582be4125374bd91d41e628c4eeff07e6b7ecc1fa6",
   "dataSize": 80,
   "depGroupItems": null,
   "display": {
@@ -213,7 +213,7 @@
     "collectionName": null,
     "compositionTier": null,
     "decimals": null,
-    "id": "0x8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a",
+    "id": "0x911162678769ea1d4e7d4bf669a79c76c8d235b4",
     "kind": "identity",
     "name": "named.bit",
     "noAmountReason": null,
@@ -237,7 +237,7 @@
   },
   "spentTimestamp": null,
   "status": "live",
-  "txHash": "0x53eb1e3fb8a8d82598b1b8bf0752e397223eefc6234bef79d7df057e8fd5544a",
+  "txHash": "0x926a6d7d0b257b70c8002da0e92f0978238667789a43bf545e1b7f891d47bd60",
   "type": {
     "args": "0x",
     "codeHash": "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",

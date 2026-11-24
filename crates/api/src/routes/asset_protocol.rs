@@ -34,11 +34,6 @@ fn u32le(bytes: &[u8]) -> Result<u32> {
         anyhow::anyhow!("expected 4-byte integer, got {}", bytes.len())
     })?))
 }
-fn u64le(bytes: &[u8]) -> Result<u64> {
-    Ok(u64::from_le_bytes(bytes.try_into().map_err(|_| {
-        anyhow::anyhow!("expected 8-byte integer, got {}", bytes.len())
-    })?))
-}
 fn molecule_bytes(bytes: &[u8]) -> Result<&[u8]> {
     anyhow::ensure!(bytes.len() >= 4, "Molecule Bytes header truncated");
     anyhow::ensure!(
@@ -731,173 +726,67 @@ pub(crate) fn version_diff(
 #[derive(Debug)]
 struct DotbitWitnessUnreadable(String);
 
-/// A transaction's witnesses as bytes. The hex is the API's own rendering of
-/// the node's transaction, so a failure here is internal, not the chain's.
-fn witness_bytes(tx: &ckbadger_indexer::rpc::TransactionView) -> Result<Vec<Vec<u8>>> {
-    tx.witnesses
-        .iter()
-        .map(|witness| {
-            hex::decode(witness.strip_prefix("0x").unwrap_or(witness))
-                .with_context(|| format!("witness hex of tx {}", tx.hash))
-        })
-        .collect()
-}
-
-/// The AccountCellData the `.bit` AccountCell at output `index` (cell data
-/// `data`, account `id`) commits to, read from its OWN witness: the DAS
-/// AccountCellData witness whose `new` DataEntity names the output. Every
-/// failure here is the witnesses' bytes — no witness names the output, or the
-/// one that does is not the hash the cell commits to, names another account
-/// or does not decode — so each is a [`DotbitWitnessUnreadable`] carrying the
-/// decoder's reason. A witness elsewhere in the transaction that cannot be
-/// read far enough to say which output it names is not this output's, and
-/// its fault is not this version's: it is passed over, as the indexer passes
-/// over a witness it cannot read (`parse_dotbit_witness_bundle`), and named
-/// in the reason only when no witness names the output (round 3 of lane
-/// "rvom harvest, no re-sync", item 4).
+/// The AccountCellData of the `.bit` account `id` that its version's
+/// transaction states, read by the index's one read
+/// (`ckbadger_indexer::parser::dotbit::read_dotbit_account_cell_data`): the
+/// entity the index took the account's name, `registered_at` and `status`
+/// from, decoded whole, so the item's page and its evidence read one witness
+/// one way (re-sync round D, round 2, R2; the API's own reading, by the
+/// output's index and the cell's commitment, is gone: the chain decided which
+/// reading, R2 (c)). What the witnesses cannot give is a
+/// [`DotbitWitnessUnreadable`] carrying why.
 fn dotbit_account_witness(
-    witnesses: &[Vec<u8>],
-    index: usize,
+    witnesses: &[String],
     id: &[u8],
-    data: &[u8],
 ) -> std::result::Result<Value, DotbitWitnessUnreadable> {
-    read_dotbit_account_witness(witnesses, index, id, data)
-        .map_err(|e| DotbitWitnessUnreadable(format!("{e:#}")))
+    let unreadable = |e: anyhow::Error| DotbitWitnessUnreadable(format!("{e:#}"));
+    let data = ckbadger_indexer::parser::dotbit::read_dotbit_account_cell_data(witnesses, id)
+        .map_err(unreadable)?
+        .ok_or_else(|| {
+            DotbitWitnessUnreadable(format!(
+                "the transaction's DAS witnesses state no readable AccountCellData of account 0x{} \
+                 (an entity whose name does not hash to the id is not this account's)",
+                hex::encode(id)
+            ))
+        })?;
+    dotbit_account_value(&data).map_err(unreadable)
 }
 
-/// The `new` DataEntity of a DAS AccountCellData witness (its Data table
-/// after the 7-byte header): the output it names and its fields
-/// (index/version/entity), `None` for a witness with no `new` entity.
-type NewDataEntity<'a> = Option<(usize, Vec<&'a [u8]>)>;
-
-fn dotbit_new_entity(data: &[u8]) -> Result<NewDataEntity<'_>> {
-    let data_fields = molecule_fields(data)?;
-    anyhow::ensure!(
-        data_fields.len() == 3,
-        ".bit witness Data needs dep/old/new"
-    );
-    if data_fields[2].is_empty() {
-        return Ok(None);
-    }
-    let entity = molecule_fields(data_fields[2])?;
-    anyhow::ensure!(
-        entity.len() == 3,
-        ".bit DataEntity needs index/version/entity"
-    );
-    Ok(Some((u32le(entity[0])? as usize, entity)))
-}
-
-fn read_dotbit_account_witness(
-    witnesses: &[Vec<u8>],
-    index: usize,
-    id: &[u8],
-    data: &[u8],
+/// The evidence's fields of an AccountCellData. Uint64 fields as exact
+/// decimal strings (seconds, or shannons; "0" = never).
+fn dotbit_account_value(
+    data: &ckbadger_indexer::parser::dotbit::DotbitAccountCellData,
 ) -> Result<Value> {
-    let mut found = None;
-    // The AccountCellData witnesses that cannot be read as far as the output
-    // their `new` DataEntity names: (position, why).
-    let mut unread: Vec<(usize, String)> = Vec::new();
-    for (position, bytes) in witnesses.iter().enumerate() {
-        if bytes.get(..7) != Some(&[b'd', b'a', b's', 1, 0, 0, 0]) {
-            continue;
-        }
-        let named = dotbit_new_entity(&bytes[7..]);
-        let entity = match named {
-            Ok(Some((named, entity))) if named == index => entity,
-            Ok(_) => continue,
-            Err(e) => {
-                unread.push((position, format!("{e:#}")));
-                continue;
-            }
-        };
-        anyhow::ensure!(
-            found.is_none(),
-            "duplicate .bit new witness for output {index}"
-        );
-        let version = u32le(entity[1])?;
-        let raw = molecule_bytes(entity[2])?;
-        anyhow::ensure!(
-            data.len() >= 32 && ckb_hash::blake2b_256(raw).as_slice() == &data[..32],
-            ".bit witness entity hash differs from cell commitment"
-        );
-        let fields = molecule_fields(raw)?;
-        let expected = match version {
-            1 => 6,
-            2 => 8,
-            3 => 10,
-            4 => 11,
-            _ => anyhow::bail!("unsupported .bit AccountCellData version {version}"),
-        };
-        anyhow::ensure!(
-            fields.len() == expected,
-            ".bit AccountCellData v{version} field count {} != {expected}",
-            fields.len()
-        );
-        anyhow::ensure!(
-            fields[0] == id,
-            ".bit witness account ID differs from indexed item"
-        );
-        let mut account = String::new();
-        for character in molecule_fields(fields[1])? {
-            let ch = molecule_fields(character)?;
-            anyhow::ensure!(ch.len() == 2, "invalid .bit AccountChar");
-            u32le(ch[0])?;
-            account.push_str(std::str::from_utf8(molecule_bytes(ch[1])?)?);
-        }
-        if !account.ends_with(".bit") {
-            account.push_str(".bit")
-        }
-        let status_index = if version == 1 { 4 } else { 6 };
-        let records_index = if version == 1 { 5 } else { 7 };
-        anyhow::ensure!(fields[status_index].len() == 1, ".bit status width invalid");
-        let mut records = Vec::new();
-        for record in molecule_fields(fields[records_index])? {
-            let f = molecule_fields(record)?;
-            anyhow::ensure!(f.len() == 5, ".bit Record field count invalid");
-            records.push(serde_json::json!({"type":std::str::from_utf8(molecule_bytes(f[0])?)?,"key":std::str::from_utf8(molecule_bytes(f[1])?)?,"label":std::str::from_utf8(molecule_bytes(f[2])?)?,"value":std::str::from_utf8(molecule_bytes(f[3])?).ok(),"valueHex":format!("0x{}",hex::encode(molecule_bytes(f[3])?)),"ttl":u32le(f[4])?}));
-        }
-        // AccountCellData v1: id, account, registered_at, updated_at, status,
-        // records. v2 replaces updated_at by last_transfer_account_at,
-        // last_edit_manager_at, last_edit_records_at; v3 appends
-        // enable_sub_account (Uint8) and renew_sub_account_price (Uint64); v4
-        // appends approval.
-        // Uint64 fields as exact decimal strings (seconds, or shannons).
-        let u64_text = |index: usize| -> Result<Value> {
-            Ok(Value::String(u64le(fields[index])?.to_string()))
-        };
-        let (updated_at, last_transfer, last_edit_manager, last_edit_records) = if version == 1 {
-            (u64_text(3)?, Value::Null, Value::Null, Value::Null)
-        } else {
-            (Value::Null, u64_text(3)?, u64_text(4)?, u64_text(5)?)
-        };
-        let (enable_sub_account, renew_sub_account_price) = if version >= 3 {
-            anyhow::ensure!(
-                fields[8].len() == 1,
-                ".bit enable_sub_account width invalid"
-            );
-            (Value::from(fields[8][0]), u64_text(9)?)
-        } else {
-            (Value::Null, Value::Null)
-        };
-        found = Some(
-            serde_json::json!({"account":account,"witnessVersion":version,"registeredAt":u64le(fields[2])?.to_string(),"updatedAt":updated_at,"lastTransferAccountAt":last_transfer,"lastEditManagerAt":last_edit_manager,"lastEditRecordsAt":last_edit_records,"enableSubAccount":enable_sub_account,"renewSubAccountPrice":renew_sub_account_price,"status":fields[status_index][0],"records":records}),
-        );
+    let account = data.account.as_deref().ok_or_else(|| {
+        anyhow::anyhow!(
+            "the AccountCellData entity names no account (its account characters are empty)"
+        )
+    })?;
+    let text = |value: Option<u64>| value.map_or(Value::Null, |v| Value::String(v.to_string()));
+    let mut records = Vec::new();
+    for record in &data.records {
+        records.push(serde_json::json!({
+            "type": std::str::from_utf8(&record.record_type)?,
+            "key": std::str::from_utf8(&record.key)?,
+            "label": std::str::from_utf8(&record.label)?,
+            "value": std::str::from_utf8(&record.value).ok(),
+            "valueHex": format!("0x{}", hex::encode(&record.value)),
+            "ttl": record.ttl,
+        }));
     }
-    found.ok_or_else(|| {
-        let mut reason =
-            format!("the transaction carries no AccountCellData witness for output {index}");
-        if let Some((position, why)) = unread.first() {
-            reason.push_str(&format!(
-                "; {} of the transaction could not be read far enough to say which output it names \
-                 (witness {position}: {why})",
-                match unread.len() {
-                    1 => "1 AccountCellData witness".to_string(),
-                    n => format!("{n} AccountCellData witnesses"),
-                }
-            ));
-        }
-        anyhow::anyhow!(reason)
-    })
+    Ok(serde_json::json!({
+        "account": account,
+        "witnessVersion": data.version,
+        "registeredAt": data.registered_at.to_string(),
+        "updatedAt": text(data.updated_at),
+        "lastTransferAccountAt": text(data.last_transfer_account_at),
+        "lastEditManagerAt": text(data.last_edit_manager_at),
+        "lastEditRecordsAt": text(data.last_edit_records_at),
+        "enableSubAccount": data.enable_sub_account,
+        "renewSubAccountPrice": text(data.renew_sub_account_price),
+        "status": data.status,
+        "records": records,
+    }))
 }
 
 pub(crate) fn protocol(
@@ -966,7 +855,7 @@ pub(crate) fn protocol(
                     // this version (`witnessUnreadable`), and what the lock
                     // args cannot give likewise (`lockUnreadable`); what the
                     // cell itself says stands either way.
-                    let mut value=match dotbit_account_witness(&witness_bytes(&tx)?,index,&id,&data) {
+                    let mut value=match dotbit_account_witness(&tx.witnesses,&id) {
                         Ok(mut witness)=>{witness["witnessUnreadable"]=Value::Null;witness}
                         Err(DotbitWitnessUnreadable(reason))=>serde_json::json!({"witnessUnreadable":reason}),
                     };
@@ -1225,86 +1114,80 @@ mod tests {
             serde_json::json!({"$map":[["a",true],["a",false]]})
         );
     }
-    #[test]
-    fn dotbit_witness_uses_only_matching_committed_new_entity() {
-        let id = [0x33; 20];
+    /// The id of the `.bit` account `alice.bit` (the DAS definition:
+    /// `blake2b(name)[..20]`).
+    fn alice() -> [u8; 20] {
+        ckb_hash::blake2b_256(b"alice.bit")[..20]
+            .try_into()
+            .unwrap()
+    }
+    /// An AccountCellData v1 entity of `alice.bit` (id, account,
+    /// registered_at 1, updated_at 2, status 0, `records`), its DataEntity
+    /// (index 0, version 1) and a DAS witness holding it as `old` or `new`.
+    fn alice_v1(records: Vec<Vec<u8>>) -> Vec<u8> {
         let raw = table(&[
-            id.to_vec(),
+            alice().to_vec(),
             table(&[table(&[0u32.to_le_bytes().to_vec(), bytes(b"alice")])]),
             1u64.to_le_bytes().to_vec(),
             2u64.to_le_bytes().to_vec(),
             vec![0],
-            table(&[]),
+            table(&records),
         ]);
-        let entity = table(&[
+        table(&[
             0u32.to_le_bytes().to_vec(),
             1u32.to_le_bytes().to_vec(),
             bytes(&raw),
-        ]);
-        let witness = |old: Vec<u8>, new: Vec<u8>| {
-            let mut w = b"das\x01\0\0\0".to_vec();
-            w.extend(table(&[vec![], old, new]));
-            format!("0x{}", hex::encode(w))
-        };
-        let mut tx = ckbadger_indexer::rpc::TransactionView {
-            hash: "0x00".into(),
-            version: "0x0".into(),
-            cell_deps: vec![],
-            header_deps: vec![],
-            inputs: vec![],
-            outputs: vec![],
-            outputs_data: vec![],
-            witnesses: vec![witness(entity.clone(), entity.clone())],
-        };
-        let hash = ckb_hash::blake2b_256(&raw);
-        let witnesses = witness_bytes(&tx).unwrap();
-        let decoded = dotbit_account_witness(&witnesses, 0, &id, &hash).unwrap();
-        assert_eq!(decoded["account"], "alice.bit");
-        assert!(dotbit_account_witness(&witnesses, 1, &id, &hash).is_err());
-        assert!(dotbit_account_witness(&witnesses, 0, &id, &[0; 32])
+        ])
+    }
+    fn das(body: Vec<u8>) -> String {
+        let mut w = b"das\x01\0\0\0".to_vec();
+        w.extend(body);
+        format!("0x{}", hex::encode(w))
+    }
+    /// Re-sync round D, round 2, R2: a version's evidence is the index's one
+    /// read of its transaction's witnesses (it was the route's own reading:
+    /// the `new` DataEntity naming the output, checked against the cell's
+    /// commitment, a duplicate refused). Re-pinned with the ruling: the entity
+    /// the index reads is read whatever output it names, the cell's
+    /// commitment is not asked (R2 (c): the chain's `force_recover_account_status`
+    /// transactions carry the entity twice), an `old`-only entity is read as
+    /// the index reads it, a v1 entity's status is its field 4, and a
+    /// transaction with no AccountCellData of the account says so.
+    #[test]
+    fn a_dotbit_version_reads_the_entity_the_index_reads() {
+        let entity = alice_v1(vec![]);
+        for witnesses in [
+            vec![das(table(&[vec![], entity.clone(), entity.clone()]))],
+            vec![das(table(&[vec![], vec![], entity.clone()]))],
+            vec![das(table(&[vec![], entity.clone(), vec![]]))],
+            vec![
+                das(table(&[vec![], vec![], entity.clone()])),
+                das(table(&[vec![], vec![], entity.clone()])),
+            ],
+        ] {
+            let decoded =
+                dotbit_account_witness(&witnesses, &alice()).unwrap_or_else(|e| panic!("{}", e.0));
+            assert_eq!(decoded["account"], "alice.bit");
+            assert_eq!(decoded["registeredAt"], "1");
+            assert_eq!(decoded["updatedAt"], "2");
+            assert_eq!(decoded["status"], 0);
+        }
+        assert!(dotbit_account_witness(&[], &alice())
             .unwrap_err()
             .0
-            .contains("commitment"));
-        tx.witnesses = vec![witness(entity, vec![])];
-        // R3 (lane J): the reason a version states when its transaction
-        // carries no AccountCellData witness for it.
+            .contains("state no readable AccountCellData of account 0x"));
         assert!(
-            dotbit_account_witness(&witness_bytes(&tx).unwrap(), 0, &id, &hash)
-                .unwrap_err()
-                .0
-                .contains("no AccountCellData witness for output 0")
+            dotbit_account_witness(&[das(table(&[vec![], vec![], entity]))], &[0x33; 20]).is_err()
         );
     }
-    /// A version reads its own witness (round 3 of lane "rvom harvest, no
-    /// re-sync", item 4; the reader's finding 5): a DAS AccountCellData
-    /// witness elsewhere in the transaction that cannot be read far enough to
-    /// say which output it names is not this version's, so its fault is not
-    /// this version's either. The reader stopped at the first such witness
-    /// and the version was served `witnessUnreadable` with another witness's
-    /// reason although its own was sound. Where no witness names the output,
-    /// the reason says so and names the witnesses that could not be read.
+    /// A version reads its account's entity beside a malformed witness (round
+    /// 3 of lane "rvom harvest, no re-sync", item 4): the one read passes over
+    /// a witness it cannot read, before or after the sound one. Where no
+    /// witness states the account, the reason says so. Re-pinned (re-sync
+    /// round D, round 2, R2): the reason no longer counts the witnesses that
+    /// could not be read, the one read passing over them as the index does.
     #[test]
     fn a_dotbit_version_reads_its_own_witness_beside_a_malformed_one() {
-        let id = [0x33; 20];
-        let raw = table(&[
-            id.to_vec(),
-            table(&[table(&[0u32.to_le_bytes().to_vec(), bytes(b"alice")])]),
-            1u64.to_le_bytes().to_vec(),
-            2u64.to_le_bytes().to_vec(),
-            vec![0],
-            table(&[]),
-        ]);
-        let own = table(&[
-            0u32.to_le_bytes().to_vec(),
-            1u32.to_le_bytes().to_vec(),
-            bytes(&raw),
-        ]);
-        let das = |body: Vec<u8>| {
-            let mut w = b"das\x01\0\0\0".to_vec();
-            w.extend(body);
-            w
-        };
-        let hash = ckb_hash::blake2b_256(&raw);
         // its Data table cannot be read at all
         let garbage = das(vec![0xff; 5]);
         // a Data table whose new DataEntity has two fields, not index/version/entity
@@ -1313,10 +1196,10 @@ mod tests {
             vec![],
             table(&[1u32.to_le_bytes().to_vec(), vec![0; 4]]),
         ]));
-        let sound = das(table(&[vec![], vec![], own]));
+        let sound = das(table(&[vec![], vec![], alice_v1(vec![])]));
         for others in [vec![garbage.clone()], vec![short_entity.clone()]] {
             for before in [true, false] {
-                let witnesses: Vec<Vec<u8>> = if before {
+                let witnesses: Vec<String> = if before {
                     others.iter().cloned().chain([sound.clone()]).collect()
                 } else {
                     [sound.clone()]
@@ -1324,24 +1207,43 @@ mod tests {
                         .chain(others.iter().cloned())
                         .collect()
                 };
-                let decoded = dotbit_account_witness(&witnesses, 0, &id, &hash)
+                let decoded = dotbit_account_witness(&witnesses, &alice())
                     .unwrap_or_else(|e| panic!("before={before}: {}", e.0));
                 assert_eq!(decoded["account"], "alice.bit", "before={before}");
             }
         }
-        let reason = dotbit_account_witness(&[garbage, short_entity], 0, &id, &hash)
+        let reason = dotbit_account_witness(&[garbage, short_entity], &alice())
             .unwrap_err()
             .0;
         assert!(
-            reason.contains("no AccountCellData witness for output 0")
-                && reason
-                    .contains("2 AccountCellData witnesses of the transaction could not be read"),
+            reason.contains("state no readable AccountCellData of account 0x"),
             "{reason}"
         );
     }
+    /// R2 (a): an entity whose name does not hash to the id is not this
+    /// account's: the evidence reads no account from it.
+    #[test]
+    fn a_dotbit_entity_named_for_another_account_is_not_read() {
+        let raw = table(&[
+            alice().to_vec(),
+            table(&[table(&[0u32.to_le_bytes().to_vec(), bytes(b"bob")])]),
+            1u64.to_le_bytes().to_vec(),
+            2u64.to_le_bytes().to_vec(),
+            vec![0],
+            table(&[]),
+        ]);
+        let entity = table(&[
+            0u32.to_le_bytes().to_vec(),
+            1u32.to_le_bytes().to_vec(),
+            bytes(&raw),
+        ]);
+        let reason = dotbit_account_witness(&[das(table(&[vec![], vec![], entity]))], &alice())
+            .unwrap_err()
+            .0;
+        assert!(reason.contains("does not hash to the id"), "{reason}");
+    }
     #[test]
     fn dotbit_binary_record_value_is_lossless() {
-        let id = [0x33; 20];
         let record = table(&[
             bytes(b"custom"),
             bytes(b"binary"),
@@ -1349,40 +1251,11 @@ mod tests {
             bytes(&[0xff, 0, 0x80]),
             300u32.to_le_bytes().to_vec(),
         ]);
-        let raw = table(&[
-            id.to_vec(),
-            table(&[table(&[0u32.to_le_bytes().to_vec(), bytes(b"alice")])]),
-            1u64.to_le_bytes().to_vec(),
-            2u64.to_le_bytes().to_vec(),
-            vec![0],
-            table(&[record]),
-        ]);
-        let entity = table(&[
-            0u32.to_le_bytes().to_vec(),
-            1u32.to_le_bytes().to_vec(),
-            bytes(&raw),
-        ]);
-        let mut witness = b"das\x01\0\0\0".to_vec();
-        witness.extend(table(&[vec![], vec![], entity]));
-        let tx = ckbadger_indexer::rpc::TransactionView {
-            hash: "0x00".into(),
-            version: "0x0".into(),
-            cell_deps: vec![],
-            header_deps: vec![],
-            inputs: vec![],
-            outputs: vec![],
-            outputs_data: vec![],
-            witnesses: vec![format!("0x{}", hex::encode(witness))],
-        };
-        let decoded = dotbit_account_witness(
-            &witness_bytes(&tx).unwrap(),
-            0,
-            &id,
-            &ckb_hash::blake2b_256(&raw),
-        )
-        .unwrap();
+        let witness = das(table(&[vec![], vec![], alice_v1(vec![record])]));
+        let decoded = dotbit_account_witness(&[witness], &alice()).unwrap();
         assert!(decoded["records"][0]["value"].is_null());
         assert_eq!(decoded["records"][0]["valueHex"], "0xff0080");
+        assert_eq!(decoded["records"][0]["ttl"], 300);
     }
     #[test]
     fn mnft_configure_uses_all_eight_inverse_permission_bits() {

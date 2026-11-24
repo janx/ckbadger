@@ -38,8 +38,13 @@ const DOTCELL_OWNER: u8 = 0x05;
 /// A `.bit` account no witness ever names.
 const NAMELESS: [u8; 20] = [0x6b; 20];
 /// A `.bit` account a witness names, states `registeredAt` and `status` of,
-/// and a later transaction re-creates without that witness.
-const KEPT: [u8; 20] = [0x6c; 20];
+/// and a later transaction re-creates without that witness: `kept.bit`'s DAS
+/// id (`blake2b("kept.bit")[..20]`; re-sync round D, round 2, R2 (a): it was
+/// `[0x6c; 20]`, which `kept.bit` does not hash to).
+const KEPT: [u8; 20] = [
+    0xe7, 0x59, 0x0e, 0xf8, 0x59, 0xbb, 0xe0, 0x31, 0x34, 0x99, 0x8f, 0x7c, 0x08, 0x6a, 0x97, 0x38,
+    0xd8, 0xb0, 0xcd, 0xfd,
+];
 const KEPT_LABEL: &str = "kept.bit";
 const KEPT_REGISTERED_AT: u64 = 1_700_000_000;
 const KEPT_STATUS: u8 = 1;
@@ -736,7 +741,8 @@ async fn an_id_two_identity_standards_hold_is_served_by_each_over_either_sync_pa
 /// AccountCellData witness keeps the name, `registeredAt` and `status` its
 /// first witness stated (they were the id in hex and absent). RED at
 /// 4535d291 (both sync paths alike): `"name": "0x6b6b…6b"`,
-/// `"name": "0x6c6c…6c"`, `registeredAt` and `status` absent.
+/// `"name": "0x6c6c…6c"` (the account's id then), `registeredAt` and `status`
+/// absent.
 #[tokio::test]
 async fn a_dotbit_account_is_named_only_by_a_witness_over_either_sync_path() {
     let mut wrong = Vec::new();
@@ -1166,6 +1172,110 @@ async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_each_served_by_their_standa
                     .map(|line| format!("{shape}, {written:?}: {line}")),
             );
         }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The `.bit` account id of `account`: the first 20 bytes of the blake2b
+/// (CKB personalization) of the name (the DAS definition).
+fn dotbit_account_id_of(account: &str) -> [u8; 20] {
+    ckb_hash::blake2b_256(account.as_bytes())[..20]
+        .try_into()
+        .unwrap()
+}
+
+const MISNAMED: u16 = 0x1101;
+const DUPLICATED: u16 = 0x1102;
+
+/// 1: `right.bit`'s id created by a transaction whose AccountCellData
+/// witness names it `wrong.bit` (tx [`MISNAMED`]); `twin.bit` created by one
+/// that carries its AccountCellData witness twice, byte for byte (tx
+/// [`DUPLICATED`]: the shape of mainnet's `force_recover_account_status`,
+/// e.g. tx 0x611c002c…c075).
+fn witness_reading_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let right = dotbit_account_id_of("right.bit");
+    let misnamed_witness = das_account_witness(&right, "wrong.bit", 1_700_000_000, 1);
+    let misnamed = tx(
+        &mut c,
+        MISNAMED,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![
+            account_cell(&right, Some(&misnamed_witness), 1_000),
+            plain(FUND - 1_001, 0x20),
+        ],
+        vec![misnamed_witness.clone()],
+    );
+    let twin = dotbit_account_id_of("twin.bit");
+    let twin_witness = das_account_witness(&twin, "twin.bit", 1_700_000_000, 153);
+    let duplicated = tx(
+        &mut c,
+        DUPLICATED,
+        &[(GENESIS_CELLBASE, 1)],
+        vec![
+            account_cell(&twin, Some(&twin_witness), 1_000),
+            plain(FUND - 1_001, 0x21),
+        ],
+        vec![twin_witness.clone(), twin_witness],
+    );
+    let b1 = c.block(1, 0, vec![misnamed, duplicated]);
+    (c, vec![genesis, b1])
+}
+
+/// Re-sync round D, round 2, R2: the API's protocol evidence reads a `.bit`
+/// account's AccountCellData by the index's one read, so the item page's
+/// title and its evidence come from one reading.
+/// (a) A witness whose name does not hash to the id is not this account's
+///     name: not the item's name, not its evidence's.
+/// (b) The protocol route reads the entity the index reads; a transaction
+///     that carries the entity twice (byte for byte) is read, as the index
+///     reads it.
+/// RED at 8f719f77: the index named `right.bit`'s id `wrong.bit` and its
+/// evidence said `wrong.bit`; the evidence of `twin.bit` was
+/// `witnessUnreadable` ("duplicate .bit new witness for output 0") while its
+/// row was named and stated status 153.
+#[tokio::test]
+async fn a_dotbit_accounts_evidence_is_the_one_reading_of_its_witness() {
+    let right = hex(&dotbit_account_id_of("right.bit"));
+    let twin = hex(&dotbit_account_id_of("twin.bit"));
+    let mut wrong = Vec::new();
+    for written in [Written::Live, Written::Bulk] {
+        let app = app_over(written, witness_reading_fixture(), 1).await;
+        let mut here = Vec::new();
+        let path = format!("/assets/identities/dotbit/items/{right}");
+        if let Some(item) = answer(&app, &path, &mut here).await {
+            for field in ["name", "registeredAt", "status"] {
+                if !item[field].is_null() {
+                    here.push(format!("{path}: {field} {}, not null", item[field]));
+                }
+            }
+        }
+        let path = format!("/assets/identities/dotbit/items/{right}/protocol");
+        if let Some(body) = answer(&app, &path, &mut here).await {
+            let decoded = &body["versions"][0]["decoded"];
+            if decoded["witnessUnreadable"].is_null() || !decoded["account"].is_null() {
+                here.push(format!("{path}: {decoded}"));
+            }
+        }
+        let path = format!("/assets/identities/dotbit/items/{twin}");
+        if let Some(item) = answer(&app, &path, &mut here).await {
+            if item["name"] != "twin.bit" || item["status"] != 153 {
+                here.push(format!("{path}: {item}"));
+            }
+        }
+        let path = format!("/assets/identities/dotbit/items/{twin}/protocol");
+        if let Some(body) = answer(&app, &path, &mut here).await {
+            let decoded = &body["versions"][0]["decoded"];
+            if !decoded["witnessUnreadable"].is_null()
+                || decoded["account"] != "twin.bit"
+                || decoded["status"] != 153
+                || decoded["registeredAt"] != "1700000000"
+            {
+                here.push(format!("{path}: {decoded}"));
+            }
+        }
+        wrong.extend(here.into_iter().map(|line| format!("{written:?}: {line}")));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

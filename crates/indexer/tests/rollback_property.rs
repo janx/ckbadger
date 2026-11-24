@@ -914,7 +914,13 @@ const HOUR: u64 = 60 * MINUTE;
 const MOVES_CLUSTER_A: [u8; 32] = [0x41; 32];
 const MOVES_SPORE_ID: [u8; 32] = [0x43; 32];
 const MOVES_ISSUER_ID: [u8; 20] = [0x45; 20];
-const MOVES_ACCOUNT_ID: [u8; 20] = [0x46; 20];
+/// `moves.bit`'s DAS id (`blake2b("moves.bit")[..20]`): an AccountCellData
+/// entity whose name does not hash to its id names no account (re-sync round
+/// D, round 2, R2 (a)).
+const MOVES_ACCOUNT_ID: [u8; 20] = [
+    0x7e, 0xf0, 0x5e, 0x7b, 0x26, 0xb2, 0xe8, 0x5b, 0x25, 0xa2, 0xe1, 0x86, 0xbc, 0x85, 0xbb, 0x5e,
+    0x9c, 0x41, 0xd6, 0x32,
+];
 
 /// The class of [`moves_chain`]'s m-NFT token: its issuer id and class index
 /// 0, the first 24 bytes of the token's type args.
@@ -4372,7 +4378,8 @@ pub(crate) fn protocol_chain(plain_blocks: u64) -> Vec<BlockResponseWithCycles> 
     let t = |n: u64| T_EVENING + n * 10 * MINUTE;
     let cluster_id = [0x11u8; 32];
     let spore_id = [0x12u8; 32];
-    let account_id = [0x13u8; 20];
+    // `rollback.bit`'s DAS id (R2 (a)).
+    let account_id = dotbit_account_id_of("rollback.bit");
     let issuer_type = create_mnft_issuer_type_script(&format!("0x{}", hex::encode([0x14u8; 32])));
     let issuer_id = [0x15u8; 20];
     let class_type = create_mnft_class_type_script(&issuer_id, 0);
@@ -7454,7 +7461,11 @@ struct UnreadableCase {
     witnesses: Vec<String>,
 }
 
-const ITEM_ACCOUNT_ID: [u8; 20] = [0x5a; 20];
+/// `item.bit`'s DAS id (R2 (a)).
+const ITEM_ACCOUNT_ID: [u8; 20] = [
+    0x05, 0xaf, 0x71, 0x66, 0x44, 0x69, 0xb0, 0xc7, 0x6b, 0xcc, 0xba, 0x0d, 0x56, 0xd9, 0xa0, 0xf9,
+    0x5d, 0xee, 0xed, 0x91,
+];
 
 fn unreadable_case(case: Unreadable) -> UnreadableCase {
     let no_setup = Vec::new;
@@ -9754,7 +9765,12 @@ async fn a_burnt_dotcell_name_and_a_dotbit_account_of_its_id_are_two_items_on_bo
 
 /// The `.bit` account a witness names (`named.bit`), and one no witness ever
 /// names.
-const NAMED_ACCOUNT: [u8; 20] = [0x6a; 20];
+/// `named.bit`'s DAS id (`blake2b("named.bit")[..20]`; re-sync round D,
+/// round 2, R2 (a): it was `[0x6a; 20]`, which `named.bit` does not hash to).
+const NAMED_ACCOUNT: [u8; 20] = [
+    0x91, 0x11, 0x62, 0x67, 0x87, 0x69, 0xea, 0x1d, 0x4e, 0x7d, 0x4b, 0xf6, 0x69, 0xa7, 0x9c, 0x76,
+    0xc8, 0xd2, 0x35, 0xb4,
+];
 const NAMELESS_ACCOUNT: [u8; 20] = [0x6b; 20];
 const NAMED_LABEL: &str = "named.bit";
 /// What the first and the third block's witnesses state of `named.bit`.
@@ -9884,7 +9900,8 @@ fn dotbit_witness_fields(
 /// merges from the row the rollback restored to the same store.
 ///
 /// RED at 4535d291 (both paths alike): at tip 1 the nameless account's name
-/// was `Some("0x6b6b…6b")`; at tip 2 `named.bit`'s row was `(Some("0x6a6a…6a"),
+/// was `Some("0x6b6b…6b")`; at tip 2 `named.bit`'s row (then of the id
+/// `0x6a6a…6a`) was `(Some("0x6a6a…6a"),
 /// None, None)`: the re-creation without a witness erased all three.
 #[tokio::test]
 async fn a_dotbit_account_keeps_the_fields_a_witness_stated_on_both_sync_paths() {
@@ -10231,4 +10248,87 @@ async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_written_alike() {
             vec![(tx_hash(0x0201).to_vec(), 0), (tx_hash(0x0301).to_vec(), 1)]
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round D, round 2, R2 (a): a name that does not hash to the id
+// ---------------------------------------------------------------------------
+
+/// `right.bit`'s id, created (1) by a transaction whose AccountCellData
+/// witness names it `wrong.bit` (tx 0x0101, owner 0x01), then (2) moved by one
+/// whose witness names it `right.bit` (0x0201, owner 0x02).
+fn misnamed_account_chain() -> Vec<BlockResponseWithCycles> {
+    use crate::object_protocol_state::encode_dotbit_account_cell_witness_at;
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let id = dotbit_account_id_of("right.bit");
+    let account =
+        |capacity_ckb: u64, owner: u8| typed(capacity_ckb, owner, dotbit_type(), &dotbit_data(id));
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![account(1_000, 0x01), plain(FUND - 1_001, 0x20)],
+            vec![encode_dotbit_account_cell_witness_at(
+                &id,
+                "wrong.bit",
+                1_700_000_000,
+                1,
+            )],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![account(999, 0x02)],
+            vec![encode_dotbit_account_cell_witness_at(
+                &id,
+                "right.bit",
+                1_800_000_000,
+                2,
+            )],
+        )],
+    );
+    chain.blocks
+}
+
+/// R2 (a): the AccountCellData entity whose name does not hash to its id is
+/// not read on either path (the account has no name and no fields from it),
+/// the next one that does is; both paths write one store on every cut, the
+/// parser ahead, every block rolled back. RED at 8f719f77 (both paths
+/// alike): at tip 1 the account's row held `(Some("wrong.bit"),
+/// Some(1700000000), Some(1))`.
+#[tokio::test]
+async fn a_witness_whose_name_does_not_hash_to_the_id_names_no_account() {
+    let chain = misnamed_account_chain();
+    assert_written_alike_everywhere("misnamed account", &chain).await;
+    let id = dotbit_account_id_of("right.bit");
+    let mut wrong = Vec::new();
+    for (tip, expected) in [
+        (1, (None, None, None)),
+        (
+            2,
+            (Some("right.bit".to_string()), Some(1_800_000_000), Some(2)),
+        ),
+    ] {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip).await.unwrap();
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let fields = dotbit_witness_fields(store, &id);
+            if fields != expected {
+                wrong.push(format!("tip {tip}, {path}: {fields:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

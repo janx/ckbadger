@@ -52,11 +52,57 @@ pub(crate) struct DotbitWitnessBundle {
     pub(crate) accounts: HashMap<Vec<u8>, DotbitWitnessAccountData>,
 }
 
+/// What the one read ([`parse_dotbit_witness_bundle`]) takes of an account
+/// from the AccountCellData entity it keeps for it: the three fields the
+/// index stores, and where that entity sits, so the protocol evidence decodes
+/// the same entity whole ([`read_dotbit_account_cell_data`]).
 #[derive(Debug, Clone)]
 pub(crate) struct DotbitWitnessAccountData {
     pub(crate) name: Option<String>,
     pub(crate) registered_at: Option<u64>,
     pub(crate) status: Option<u8>,
+    /// The entity's AccountCellData version.
+    version: u32,
+    /// The entity's witness (its position in the transaction) and its bytes'
+    /// range in that witness.
+    entity_at: (usize, std::ops::Range<usize>),
+}
+
+/// A `.bit` account's AccountCellData as the one read takes it, decoded whole
+/// for the protocol evidence (`routes/asset_protocol.rs`). AccountCellData v1:
+/// id, account, registered_at, updated_at, status, records; v2 replaces
+/// updated_at by last_transfer_account_at, last_edit_manager_at,
+/// last_edit_records_at; v3 appends enable_sub_account and
+/// renew_sub_account_price; v4 appends approval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotbitAccountCellData {
+    pub version: u32,
+    /// The name, which hashes to the account's id (else the entity is not
+    /// read at all); `None` when the entity carries no characters.
+    pub account: Option<String>,
+    /// As stated (0: none; the index stores `None` for 0).
+    pub registered_at: u64,
+    pub status: u8,
+    /// v1 only.
+    pub updated_at: Option<u64>,
+    /// v2+.
+    pub last_transfer_account_at: Option<u64>,
+    pub last_edit_manager_at: Option<u64>,
+    pub last_edit_records_at: Option<u64>,
+    /// v3+.
+    pub enable_sub_account: Option<u8>,
+    pub renew_sub_account_price: Option<u64>,
+    pub records: Vec<DotbitRecord>,
+}
+
+/// One record of an AccountCellData: type, key, label, value, ttl.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotbitRecord {
+    pub record_type: Vec<u8>,
+    pub key: Vec<u8>,
+    pub label: Vec<u8>,
+    pub value: Vec<u8>,
+    pub ttl: u32,
 }
 
 #[derive(Debug)]
@@ -336,10 +382,21 @@ pub(crate) fn log_unindexed_account_cell(tx_hash: &str, output_index: i16, data:
     }
 }
 
+/// THE one read of a `.bit` account's AccountCellData, which the bulk sync,
+/// the live path and the API's protocol evidence all take (re-sync round D,
+/// round 2, R2): every AccountCellData entity of the transaction's DAS
+/// witnesses (`dep`, `old`, `new`, whatever output it names) that states an
+/// account, the last one for an id winning. No commitment check: sampled on
+/// mainnet (6,259 AccountCells, R2 (c)), the reading by output index and data
+/// hash refuses the 8 cells of `force_recover_account_status` transactions,
+/// which carry their entity twice, byte for byte, and agrees elsewhere. An
+/// entity whose name does not hash to its id (`blake2b(name)[..20]`, the DAS
+/// definition) states no account's data and is passed over, as an entity the
+/// read cannot read is.
 pub(crate) fn parse_dotbit_witness_bundle(witnesses: &[String]) -> DotbitWitnessBundle {
     let mut bundle = DotbitWitnessBundle::default();
 
-    for witness in witnesses {
+    for (position, witness) in witnesses.iter().enumerate() {
         if !witness_has_das_hex_prefix(witness) {
             continue;
         }
@@ -357,7 +414,7 @@ pub(crate) fn parse_dotbit_witness_bundle(witnesses: &[String]) -> DotbitWitness
                 bundle.action = parse_das_action_from_witness_bytes(&witness_bytes);
             }
         } else if action_data_type == DAS_ACCOUNT_CELL_ACTION_DATA_TYPE {
-            parse_account_data_from_witness_bytes(&witness_bytes, &mut bundle.accounts);
+            parse_account_data_from_witness_bytes(position, &witness_bytes, &mut bundle.accounts);
         }
     }
 
@@ -386,6 +443,7 @@ fn parse_das_action_from_witness_bytes(witness_bytes: &[u8]) -> Option<String> {
 }
 
 fn parse_account_data_from_witness_bytes(
+    position: usize,
     witness_bytes: &[u8],
     accounts: &mut HashMap<Vec<u8>, DotbitWitnessAccountData>,
 ) {
@@ -410,59 +468,171 @@ fn parse_account_data_from_witness_bytes(
         let Some(entity) = parse_bytes(data_entity_fields[2]) else {
             continue;
         };
-        if let Some((account_id, data)) = parse_account_cell_entity(entity, version) {
-            accounts.insert(account_id, data);
+        if let Some(read) = parse_account_cell_entity(entity, version) {
+            let start = entity.as_ptr() as usize - witness_bytes.as_ptr() as usize;
+            accounts.insert(
+                read.account_id,
+                DotbitWitnessAccountData {
+                    name: read.name,
+                    registered_at: read.registered_at,
+                    status: read.status,
+                    version,
+                    entity_at: (position, start..start + entity.len()),
+                },
+            );
         }
     }
 }
 
-fn parse_account_cell_entity(
-    entity: &[u8],
-    version: u32,
-) -> Option<(Vec<u8>, DotbitWitnessAccountData)> {
+/// The fields of an AccountCellData entity of `version`: at least the
+/// version's count (v4+ at least v4's).
+fn account_cell_entity_fields(entity: &[u8], version: u32) -> Option<Vec<&[u8]>> {
     let min_field_count = match version {
         1 => 6,
         2 => 8,
         3 => 10,
         _ => 11, // v4+
     };
-    let fields = parse_table_fields_at_least(entity, min_field_count)?;
+    parse_table_fields_at_least(entity, min_field_count)
+}
+
+/// The id an entity states and the three fields the index takes of it.
+struct AccountCellEntityRead {
+    account_id: Vec<u8>,
+    name: Option<String>,
+    registered_at: Option<u64>,
+    status: Option<u8>,
+}
+
+/// The id an entity states and the three fields the index takes of it: the
+/// name, `registered_at` (field 2, `None` for 0) and `status` (a Uint8: field
+/// 4 in v1, field 6 from v2). `None` when the entity cannot be read or its
+/// name does not hash to its id.
+fn parse_account_cell_entity(entity: &[u8], version: u32) -> Option<AccountCellEntityRead> {
+    let fields = account_cell_entity_fields(entity, version)?;
     let account_id = fields.first()?.to_vec();
     if account_id.len() != ACCOUNT_ID_LEN {
         return None;
     }
-
     let name = parse_account_chars_to_name(fields.get(1).copied()?);
-
-    // field[2] = registered_at (u64 LE, 8 bytes)
-    let registered_at = fields.get(2).and_then(|f| {
-        if f.len() != 8 {
-            return None;
-        }
-        let bytes: [u8; 8] = (*f).try_into().ok()?;
-        let val = u64::from_le_bytes(bytes);
-        if val == 0 {
-            None
-        } else {
-            Some(val)
-        }
-    });
-
-    // field[6] = status (u8, 1 byte) — only available in v2+
-    let status = if version >= 2 {
-        fields.get(6).and_then(|f| f.first().copied())
-    } else {
-        None
-    };
-
-    Some((
+    if name
+        .as_deref()
+        .is_some_and(|name| !names_account(name, &account_id))
+    {
+        return None;
+    }
+    let registered_at = entity_u64(&fields, 2).filter(|value| *value != 0);
+    let status = entity_u8(&fields, if version == 1 { 4 } else { 6 });
+    Some(AccountCellEntityRead {
         account_id,
-        DotbitWitnessAccountData {
-            name,
-            registered_at,
-            status,
-        },
-    ))
+        name,
+        registered_at,
+        status,
+    })
+}
+
+/// Whether `name` is the name of the account `account_id`: the account id is
+/// the first 20 bytes of the blake2b (CKB personalization) of the name,
+/// `.bit` included (the DAS definition; `parser/bit_cell.rs` reads a `.bit
+/// Cell`'s account id so).
+fn names_account(name: &str, account_id: &[u8]) -> bool {
+    ckb_hash::blake2b_256(name.as_bytes())[..ACCOUNT_ID_LEN] == *account_id
+}
+
+/// A Uint64 field of an entity; `None` unless it is 8 bytes.
+fn entity_u64(fields: &[&[u8]], index: usize) -> Option<u64> {
+    fields
+        .get(index)
+        .and_then(|field| <[u8; 8]>::try_from(*field).ok())
+        .map(u64::from_le_bytes)
+}
+
+/// A Uint8 field of an entity; `None` unless it is 1 byte.
+fn entity_u8(fields: &[&[u8]], index: usize) -> Option<u8> {
+    fields
+        .get(index)
+        .and_then(|field| <[u8; 1]>::try_from(*field).ok())
+        .map(|[byte]| byte)
+}
+
+/// The AccountCellData of `account_id` that the one read
+/// ([`parse_dotbit_witness_bundle`]) takes from `witnesses`, decoded whole:
+/// the protocol evidence's read, so a `.bit` item's page shows one reading of
+/// its witness (re-sync round D, round 2, R2). `Ok(None)`: the witnesses
+/// state no readable AccountCellData of the account. An error: the entity the
+/// read takes has a field the evidence decodes and it cannot (a Uint64 of the
+/// version's layout not 8 bytes, the status not one byte, a record not five
+/// fields), where the index takes none of that field.
+pub fn read_dotbit_account_cell_data(
+    witnesses: &[String],
+    account_id: &[u8],
+) -> Result<Option<DotbitAccountCellData>> {
+    let bundle = parse_dotbit_witness_bundle(witnesses);
+    let Some(taken) = bundle.accounts.get(account_id) else {
+        return Ok(None);
+    };
+    let (position, range) = &taken.entity_at;
+    let witness_bytes = parse_hex_to_bytes(&witnesses[*position]);
+    let entity = &witness_bytes[range.clone()];
+    let version = taken.version;
+    let fields = account_cell_entity_fields(entity, version)
+        .ok_or_else(|| anyhow!("the AccountCellData entity the one read took no longer reads"))?;
+    let u64_at = |index: usize| {
+        entity_u64(&fields, index)
+            .ok_or_else(|| anyhow!(".bit AccountCellData v{version} field {index} is not a Uint64"))
+    };
+    let u8_at = |index: usize| {
+        entity_u8(&fields, index)
+            .ok_or_else(|| anyhow!(".bit AccountCellData v{version} field {index} is not a Uint8"))
+    };
+    let (updated_at, last_transfer_account_at, last_edit_manager_at, last_edit_records_at) =
+        if version == 1 {
+            (Some(u64_at(3)?), None, None, None)
+        } else {
+            (None, Some(u64_at(3)?), Some(u64_at(4)?), Some(u64_at(5)?))
+        };
+    let (enable_sub_account, renew_sub_account_price) = if version >= 3 {
+        (Some(u8_at(8)?), Some(u64_at(9)?))
+    } else {
+        (None, None)
+    };
+    let records_at = if version == 1 { 5 } else { 7 };
+    let records = parse_dynvec_items(fields[records_at])
+        .ok_or_else(|| anyhow!(".bit AccountCellData v{version} records do not read"))?
+        .into_iter()
+        .map(|record| {
+            let parts = parse_table_fields_at_least(record, 5)
+                .filter(|parts| parts.len() == 5)
+                .ok_or_else(|| anyhow!(".bit Record field count invalid"))?;
+            let bytes = |index: usize| {
+                parse_bytes(parts[index])
+                    .map(<[u8]>::to_vec)
+                    .ok_or_else(|| anyhow!(".bit Record field {index} is not Bytes"))
+            };
+            Ok(DotbitRecord {
+                record_type: bytes(0)?,
+                key: bytes(1)?,
+                label: bytes(2)?,
+                value: bytes(3)?,
+                ttl: <[u8; 4]>::try_from(parts[4])
+                    .map(u32::from_le_bytes)
+                    .map_err(|_| anyhow!(".bit Record ttl is not a Uint32"))?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(DotbitAccountCellData {
+        version,
+        account: taken.name.clone(),
+        registered_at: u64_at(2)?,
+        status: u8_at(if version == 1 { 4 } else { 6 })?,
+        updated_at,
+        last_transfer_account_at,
+        last_edit_manager_at,
+        last_edit_records_at,
+        enable_sub_account,
+        renew_sub_account_price,
+        records,
+    }))
 }
 
 fn parse_account_chars_to_name(account_chars: &[u8]) -> Option<String> {
@@ -959,7 +1129,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_extracts_human_readable_name_from_witness() {
-        let account_id = [0x11u8; 20];
+        let account_id = account_id_of("alice.bit"); // the DAS id of the name the witness states (R2 (a))
         let tx = create_dotbit_tx(&account_id, true);
 
         let parsed_accounts = DotbitParser::parse_accounts(&tx).expect("parse dotbit accounts");
@@ -1083,7 +1253,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_resolves_account_id_from_type_args() {
-        let account_id = [0x33u8; 20];
+        let account_id = account_id_of("alice.bit"); // the DAS id of the name the witness states (R2 (a))
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -1172,7 +1342,7 @@ mod tests {
 
     #[test]
     fn test_parse_dotbit_witness_bundle_supports_v2_bytes_fixvec() {
-        let account_id = [0x55u8; 20];
+        let account_id = account_id_of("smartest.bit"); // the DAS id of the name the witness states (R2 (a))
         let witness = encode_dotbit_account_cell_witness_v2(&account_id, "smartest.bit");
         let result = parse_dotbit_witness_bundle(&[witness]);
 
@@ -1185,7 +1355,7 @@ mod tests {
 
     #[test]
     fn test_parse_dotbit_witness_bundle_extracts_account_data_and_action_once() {
-        let account_id = [0x77u8; 20];
+        let account_id = account_id_of("alice.bit"); // the DAS id of the name the witness states (R2 (a))
         let account_witness = encode_dotbit_account_cell_witness(&account_id, "alice.bit");
         let action_witness = encode_das_action_witness("transfer_account");
 
@@ -1197,6 +1367,107 @@ mod tests {
             .get(account_id.as_slice())
             .expect("account bundle entry");
         assert_eq!(account.name.as_deref(), Some("alice.bit"));
+    }
+
+    /// A `.bit` account's id is the first 20 bytes of the blake2b (CKB
+    /// personalization) of its name, `.bit` included: the DAS definition, as
+    /// `parser/bit_cell.rs` (`parse_data`, `account_id`) and verify's
+    /// `dotbit_account_id` state it.
+    fn account_id_of(account: &str) -> [u8; 20] {
+        ckb_hash::blake2b_256(account.as_bytes())[..20]
+            .try_into()
+            .unwrap()
+    }
+
+    /// Re-sync round D, round 2, R2 (a): an AccountCellData entity whose name
+    /// does not hash to its id states no account's data (a name that does not
+    /// hash to the id is not this account's name): the one read passes over it
+    /// as over an entity it cannot read, and an earlier entity of the id that
+    /// reads stays. RED at 8f719f77: the bundle took `alice.bit` for the id
+    /// `0x1111…` and `bob.bit` for `alice.bit`'s id.
+    #[test]
+    fn an_entity_whose_name_does_not_hash_to_its_id_is_not_read() {
+        let alice = account_id_of("alice.bit");
+        let name = |witnesses: &[String], id: &[u8]| {
+            parse_dotbit_witness_bundle(witnesses)
+                .accounts
+                .get(id)
+                .map(|data| data.name.clone())
+        };
+        assert_eq!(
+            name(
+                &[encode_dotbit_account_cell_witness(&alice, "alice.bit")],
+                &alice
+            ),
+            Some(Some("alice.bit".to_string()))
+        );
+        let other = [0x11u8; 20];
+        assert_eq!(
+            name(
+                &[encode_dotbit_account_cell_witness(&other, "alice.bit")],
+                &other
+            ),
+            None,
+            "alice.bit is not the name of 0x1111…"
+        );
+        assert_eq!(
+            name(
+                &[
+                    encode_dotbit_account_cell_witness(&alice, "alice.bit"),
+                    encode_dotbit_account_cell_witness(&alice, "bob.bit"),
+                ],
+                &alice
+            ),
+            Some(Some("alice.bit".to_string())),
+            "bob.bit is not the name of alice.bit's id"
+        );
+    }
+
+    /// R2: the one read takes a v1 entity's status where AccountCellData v1
+    /// holds it (id, account, registered_at, updated_at, status, records:
+    /// field 4), as the API's evidence read it; it took none from a v1 entity.
+    #[test]
+    fn a_v1_entity_states_its_status_at_field_4() {
+        let alice = account_id_of("alice.bit");
+        let chars = encode_molecule_dynvec(&[encode_molecule_table(&[
+            2u32.to_le_bytes().to_vec(),
+            encode_molecule_bytes(b"alice"),
+        ])]);
+        let entity = encode_molecule_table(&[
+            alice.to_vec(),
+            chars,
+            7u64.to_le_bytes().to_vec(),
+            8u64.to_le_bytes().to_vec(),
+            vec![3],
+            encode_molecule_dynvec(&[]),
+        ]);
+        let data = encode_molecule_table(&[
+            Vec::new(),
+            Vec::new(),
+            encode_molecule_table(&[
+                0u32.to_le_bytes().to_vec(),
+                1u32.to_le_bytes().to_vec(),
+                encode_molecule_bytes(&entity),
+            ]),
+        ]);
+        let mut witness = b"das".to_vec();
+        witness.extend_from_slice(&DAS_ACCOUNT_CELL_ACTION_DATA_TYPE);
+        witness.extend_from_slice(&data);
+        let witnesses = [format!("0x{}", hex::encode(witness))];
+        let bundle = parse_dotbit_witness_bundle(&witnesses);
+        let read = bundle.accounts.get(alice.as_slice()).expect("alice.bit");
+        assert_eq!(
+            (read.name.as_deref(), read.registered_at, read.status),
+            (Some("alice.bit"), Some(7), Some(3))
+        );
+        let whole = read_dotbit_account_cell_data(&witnesses, &alice)
+            .unwrap()
+            .expect("the entity the read took");
+        assert_eq!(whole.version, 1);
+        assert_eq!(whole.updated_at, Some(8));
+        assert_eq!((whole.registered_at, whole.status), (7, 3));
+        assert_eq!(whole.last_transfer_account_at, None);
+        assert!(whole.records.is_empty());
     }
 
     #[test]
@@ -1298,7 +1569,7 @@ mod tests {
 
     #[test]
     fn test_parse_accounts_extracts_registered_at_and_status() {
-        let account_id = [0x66u8; 20];
+        let account_id = account_id_of("bob.bit"); // the DAS id of the name the witness states (R2 (a))
         let registered_at = 1700000000u64;
         let status = 1u8; // selling
 

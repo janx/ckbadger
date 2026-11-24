@@ -3735,7 +3735,12 @@ mod tests {
     fn build_facts_arena_captures_protocol_facts_and_tx_metadata_for_bulk_build() {
         let cluster_id = [0x31; 32];
         let spore_id = [0x41; 32];
-        let dotbit_account_id = [0x51; 20];
+        // The DAS id of the name the witness states (re-sync round D, round
+        // 2, R2 (a): a witness whose name does not hash to the id names no
+        // account).
+        let dotbit_account_id: [u8; 20] = ckb_hash::blake2b_256(b"alice.bit")[..20]
+            .try_into()
+            .unwrap();
         let block = BlockResponseWithCycles {
             block: BlockView {
                 header: HeaderView {
