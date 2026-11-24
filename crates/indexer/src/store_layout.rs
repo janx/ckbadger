@@ -403,8 +403,9 @@ pub(crate) mod tests {
     /// 2); it keyed every identity row by its bare id, so the `.cell` sub-name
     /// `alice` under `bit` and the `.bit` account `alice.bit` were one row,
     /// stored a `.bit` account no witness named with its id in hex as its
-    /// name and let a witness-less AccountCell erase the fields an earlier
-    /// witness stated (re-sync round D); nothing in a row tells which build
+    /// name, let a witness-less AccountCell erase the fields an earlier
+    /// witness stated, and read the identity standards' out points by id
+    /// under one kind (re-sync round D); nothing in a row tells which build
     /// wrote it.
     /// Refused before anything is written, both layouts named.
     #[test]
@@ -443,8 +444,13 @@ pub(crate) mod tests {
                 && words.contains("the .cell namespace a fact of the network")
                 && words.contains("an identity row keyed by its standard and its id")
                 && words.contains(
-                    "a .bit account's name, registered_at and status what a witness stated, else \
-                     its row's, else none"
+                    "each identity standard's out points by id under its own kind"
+                )
+                // Re-pinned in re-sync round D, round 3: the read is the
+                // entity the cell commits to (was "what a witness stated").
+                && words.contains(
+                    "a .bit account's name, registered_at and status what the witness entity its \
+                     cell commits to stated, else its row's, else none"
                 )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
