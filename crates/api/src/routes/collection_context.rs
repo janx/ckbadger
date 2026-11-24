@@ -128,16 +128,15 @@ impl CollectionMembers {
             // The `.bit` outpoint index holds only `.bit` accounts.
             Self::Identity(IdentityStandard::DotBit) => Ok(candidates),
             // The spore outpoint index is shared by spores and the other
-            // identity standards: an id is this collection's when its identity
-            // row has this standard (ids already typed by an item delta skip
+            // identity standards: an id is this collection's when this
+            // standard has an identity row of it (`identity_data` is keyed by
+            // the standard and the id; ids already typed by an item delta skip
             // the read).
             Self::Identity(standard) => {
                 let mut out = Vec::new();
                 for id in candidates {
                     if known_identities.contains(&id)
-                        || store
-                            .get_identity(&id)?
-                            .is_some_and(|entry| entry.standard == *standard)
+                        || store.get_identity(*standard, &id)?.is_some()
                     {
                         out.push(id);
                     }

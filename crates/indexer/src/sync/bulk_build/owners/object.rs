@@ -40,6 +40,10 @@ use crate::sync::bulk_build::sequencer::BulkSequencer;
 pub(crate) struct ObjectOwner {
     spore_entries: BTreeMap<Vec<u8>, ObjectEntry>,
     mnft_entries: BTreeMap<Vec<u8>, ObjectEntry>,
+    /// `CF_IDENTITY_DATA` rows, keyed by the row's key `standard ‖ id`
+    /// (`keys::encode_identity_data_key`), so iteration is the emitted key
+    /// order; looked up by a key built on the stack. Two standards' items of
+    /// one id are two entries (re-sync round D).
     identities: BTreeMap<Vec<u8>, IdentityEntry>,
     cluster_aggs: BTreeMap<Vec<u8>, ClusterAggregate>,
     object_collection_aggs: BTreeMap<Vec<u8>, MnftCollectionAggregate>,
@@ -83,7 +87,7 @@ pub(crate) struct ObjectOwner {
 struct ConsumedObjectActions<'a> {
     spores: &'a BTreeSet<Vec<u8>>,
     mnft_tokens: &'a BTreeSet<Vec<u8>>,
-    identities: &'a BTreeMap<&'a [u8], ConsumedIdentityAction<'a>>,
+    identities: &'a BTreeMap<(IdentityStandard, &'a [u8]), ConsumedIdentityAction<'a>>,
 }
 
 struct ConsumedIdentityAction<'a> {
@@ -120,23 +124,32 @@ impl BulkReducer for ObjectOwner {
             .collect::<BTreeSet<_>>();
         let mut consumed_for_actions = BTreeMap::new();
         for input in &tx.resolved_inputs {
-            let id: Option<&[u8]> = match &input.protocol_facts {
-                Some(CellProtocolFacts::Dotbit(item)) => Some(&item.account_id),
-                Some(CellProtocolFacts::DidCkb(item)) => Some(&item.did_id),
-                Some(CellProtocolFacts::BitCell(item)) => Some(&item.identity_id),
+            let id: Option<(IdentityStandard, &[u8])> = match &input.protocol_facts {
+                Some(CellProtocolFacts::Dotbit(item)) => {
+                    Some((IdentityStandard::DotBit, &item.account_id))
+                }
+                Some(CellProtocolFacts::DidCkb(item)) => {
+                    Some((IdentityStandard::DidCkb, &item.did_id))
+                }
+                Some(CellProtocolFacts::BitCell(item)) => {
+                    Some((IdentityStandard::BitCell, &item.identity_id))
+                }
                 _ => None,
             };
-            if let Some(id) = id {
-                let previous = self.identities.get(id).ok_or_else(|| {
-                    anyhow!(
-                        "missing identity input for item action: item=0x{} block={} tx=0x{}",
-                        hex::encode(id),
-                        tx.block_number,
-                        hex::encode(tx.tx_hash)
-                    )
-                })?;
+            if let Some((standard, id)) = id {
+                let previous = self
+                    .identities
+                    .get(keys::encode_identity_data_key(standard, id).as_slice())
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "missing identity input for item action: item=0x{} block={} tx=0x{}",
+                            hex::encode(id),
+                            tx.block_number,
+                            hex::encode(tx.tx_hash)
+                        )
+                    })?;
                 consumed_for_actions.insert(
-                    id,
+                    (standard, id),
                     ConsumedIdentityAction {
                         state: IdentityActionState::from_entry(previous).with_context(|| {
                             format!(
@@ -381,10 +394,10 @@ impl ObjectOwner {
                 Vec::new(),
             ))?;
         }
-        for (id, entry) in &self.identities {
+        for (key, entry) in &self.identities {
             emit(MaterializedRow::new(
                 CF_IDENTITY_DATA,
-                id.clone(),
+                key.clone(),
                 bincode::serialize(entry)?,
             ))?;
         }
@@ -764,7 +777,7 @@ impl ObjectOwner {
                 tx,
                 consumed
                     .identities
-                    .get(did.did_id.as_slice())
+                    .get(&(IdentityStandard::DidCkb, did.did_id.as_slice()))
                     .map(|input| input.state),
             ),
             CellProtocolFacts::Spore(spore) => self.insert_spore(
@@ -790,11 +803,11 @@ impl ObjectOwner {
                 tx,
                 consumed
                     .identities
-                    .get(dotbit.account_id.as_slice())
+                    .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
                     .and_then(|input| input.dotbit_input_owner),
                 consumed
                     .identities
-                    .get(dotbit.account_id.as_slice())
+                    .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
                     .map(|input| input.state),
             ),
             CellProtocolFacts::BitCell(bit_cell) => self.insert_bit_cell(
@@ -804,7 +817,7 @@ impl ObjectOwner {
                 tx,
                 consumed
                     .identities
-                    .get(bit_cell.identity_id.as_slice())
+                    .get(&(IdentityStandard::BitCell, bit_cell.identity_id.as_slice()))
                     .map(|input| input.state),
             ),
             CellProtocolFacts::DotCell(facts) => self.insert_dotcell(facts, cell, tx),
@@ -900,7 +913,8 @@ impl ObjectOwner {
         })?;
         crate::db::writer::ensure_did_ckb_item_id(&did_id, &cell.outpoint.tx_hash, output_index)?;
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
-        let existing = self.identities.get(&did_id).cloned();
+        let key = keys::encode_identity_data_key(IdentityStandard::DidCkb, &did_id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -933,7 +947,7 @@ impl ObjectOwner {
         };
 
         self.identities.insert(
-            did_id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(owner_lock.clone()),
@@ -1046,16 +1060,11 @@ impl ObjectOwner {
         }
 
         let id = name.id.to_vec();
-        let existing = self.identities.get(&id).cloned();
-        if let Some(entry) = existing.as_ref() {
-            if entry.standard != IdentityStandard::DotCell {
-                bail!(
-                    "identity id 0x{} already used by standard {} — dotcell id collision",
-                    hex::encode(&id),
-                    entry.standard.as_str()
-                );
-            }
-        }
+        // The name's own row: another standard's item of the same id bytes
+        // (the `.bit` account `alice.bit` beside the sub-name `alice` under
+        // `bit`) is another row.
+        let key = keys::encode_identity_data_key(IdentityStandard::DotCell, &name.id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner20 = existing
             .as_ref()
@@ -1076,7 +1085,7 @@ impl ObjectOwner {
         )?;
 
         self.identities.insert(
-            id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DotCell,
                 owner_lock_hash: None,
@@ -1178,19 +1187,15 @@ impl ObjectOwner {
             // identity state.
             return Ok(());
         }
-        let entry = self.identities.get_mut(&id[..]).ok_or_else(|| {
-            anyhow!(
-                "missing dotcell identity during consume: id=0x{}",
-                hex::encode(id)
-            )
-        })?;
-        if entry.standard != IdentityStandard::DotCell {
-            bail!(
-                "identity id 0x{} is a {} identity, not a .cell name",
-                hex::encode(id),
-                entry.standard.as_str()
-            );
-        }
+        let entry = self
+            .identities
+            .get_mut(keys::encode_identity_data_key(IdentityStandard::DotCell, id).as_slice())
+            .ok_or_else(|| {
+                anyhow!(
+                    "missing dotcell identity during consume: id=0x{}",
+                    hex::encode(id)
+                )
+            })?;
         if !entry.is_live {
             bail!(
                 "dotcell identity already consumed: id=0x{}",
@@ -1821,7 +1826,8 @@ impl ObjectOwner {
     ) -> Result<()> {
         let account_id = dotbit.account_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
-        let existing = self.identities.get(&account_id).cloned();
+        let key = keys::encode_identity_data_key(IdentityStandard::DotBit, &dotbit.account_id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -1844,17 +1850,6 @@ impl ObjectOwner {
                 hex::encode(tx.tx_hash)
             )
         })?;
-        if existing
-            .as_ref()
-            .is_some_and(|entry| entry.standard != IdentityStandard::DotBit)
-        {
-            bail!(
-                ".bit account id collides with non-dotbit identity entry: account_id=0x{} block={}",
-                hex::encode(&account_id),
-                tx.block_number
-            );
-        }
-
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner = if was_live {
             existing
@@ -1877,7 +1872,7 @@ impl ObjectOwner {
             .unwrap_or_else(|| format!("0x{}", hex::encode(&account_id)));
 
         self.identities.insert(
-            account_id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DotBit,
                 owner_lock_hash: Some(owner_lock.clone()),
@@ -1967,7 +1962,8 @@ impl ObjectOwner {
     ) -> Result<()> {
         let identity_id = bit_cell.identity_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
-        let existing = self.identities.get(&identity_id).cloned();
+        let key = keys::encode_identity_data_key(IdentityStandard::BitCell, &bit_cell.identity_id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -1990,17 +1986,6 @@ impl ObjectOwner {
                 hex::encode(tx.tx_hash)
             )
         })?;
-        if existing
-            .as_ref()
-            .is_some_and(|entry| entry.standard != IdentityStandard::BitCell)
-        {
-            bail!(
-                ".bit Cell identity ID collides with another identity standard: identity_id=0x{} block={}",
-                hex::encode(&identity_id),
-                tx.block_number
-            );
-        }
-
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner = if was_live {
             existing
@@ -2018,7 +2003,7 @@ impl ObjectOwner {
         }
 
         self.identities.insert(
-            identity_id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::BitCell,
                 owner_lock_hash: Some(owner_lock.clone()),
@@ -2094,12 +2079,15 @@ impl ObjectOwner {
     }
 
     fn consume_did(&mut self, did_id: &[u8]) -> Result<()> {
-        let entry = self.identities.get_mut(did_id).ok_or_else(|| {
-            anyhow!(
-                "missing did:ckb identity during consume: did_id=0x{}",
-                hex::encode(did_id)
-            )
-        })?;
+        let entry = self
+            .identities
+            .get_mut(keys::encode_identity_data_key(IdentityStandard::DidCkb, did_id).as_slice())
+            .ok_or_else(|| {
+                anyhow!(
+                    "missing did:ckb identity during consume: did_id=0x{}",
+                    hex::encode(did_id)
+                )
+            })?;
         if !entry.is_live {
             bail!(
                 "did:ckb identity already consumed: did_id=0x{}",
@@ -2376,20 +2364,15 @@ impl ObjectOwner {
     fn consume_dotbit(&mut self, account_id: &[u8; 20]) -> Result<()> {
         let entry = self
             .identities
-            .get_mut(account_id.as_slice())
+            .get_mut(
+                keys::encode_identity_data_key(IdentityStandard::DotBit, account_id).as_slice(),
+            )
             .ok_or_else(|| {
                 anyhow!(
                     "missing .bit account during consume: account_id=0x{}",
                     hex::encode(account_id)
                 )
             })?;
-        if entry.standard != IdentityStandard::DotBit {
-            bail!(
-                "consume_dotbit expected dotbit identity entry, found {:?}: account_id=0x{}",
-                entry.standard,
-                hex::encode(account_id)
-            );
-        }
         if !entry.is_live {
             bail!(
                 ".bit account already consumed: account_id=0x{}",
@@ -2426,20 +2409,15 @@ impl ObjectOwner {
     fn consume_bit_cell(&mut self, identity_id: &[u8; 32]) -> Result<()> {
         let entry = self
             .identities
-            .get_mut(identity_id.as_slice())
+            .get_mut(
+                keys::encode_identity_data_key(IdentityStandard::BitCell, identity_id).as_slice(),
+            )
             .ok_or_else(|| {
                 anyhow!(
                     "missing .bit Cell identity during consume: identity_id=0x{}",
                     hex::encode(identity_id)
                 )
             })?;
-        if entry.standard != IdentityStandard::BitCell {
-            bail!(
-                "consume_bit_cell expected BitCell identity entry, found {:?}: identity_id=0x{}",
-                entry.standard,
-                hex::encode(identity_id)
-            );
-        }
         if !entry.is_live {
             bail!(
                 ".bit Cell identity already consumed: identity_id=0x{}",
@@ -3031,7 +3009,8 @@ fn checked_next_i64(
 pub struct ObjectStateSnapshot {
     pub spores: HashMap<Vec<u8>, ObjectEntry>,
     pub objects: HashMap<Vec<u8>, ObjectEntry>,
-    pub identities: HashMap<Vec<u8>, IdentityEntry>,
+    /// By (standard, id): `identity_data`'s key.
+    pub identities: HashMap<(IdentityStandard, Vec<u8>), IdentityEntry>,
     pub cluster_aggs: HashMap<Vec<u8>, ClusterAggregate>,
     pub object_collection_aggs: HashMap<Vec<u8>, MnftCollectionAggregate>,
     pub did_agg: Option<IdentityCollectionAggregate>,
@@ -3855,8 +3834,8 @@ mod tests {
 
         let entry = owner
             .identities
-            .get(&did_id)
-            .expect("identity entry keyed by the verbatim 20-byte id");
+            .get(keys::encode_identity_data_key(IdentityStandard::DidCkb, &did_id).as_slice())
+            .expect("identity entry keyed by did:ckb and the verbatim 20-byte id");
         assert_eq!(entry.standard, IdentityStandard::DidCkb);
         assert!(entry.is_live);
         assert_eq!(
@@ -4261,7 +4240,7 @@ mod tests {
         assert_eq!(type_index.cluster_id, Some(cluster_id.to_vec()));
 
         let did_entry = domain_store
-            .get_identity(&did_id)
+            .get_identity(IdentityStandard::DidCkb, &did_id)
             .expect("get did")
             .expect("did entry");
         assert!(!did_entry.is_live);
@@ -4963,7 +4942,7 @@ mod tests {
             .expect("materialize object owner");
 
         let entry = domain_store
-            .get_identity(&account_id)
+            .get_identity(IdentityStandard::DotBit, &account_id)
             .expect("get identity")
             .expect("identity exists");
         assert_eq!(entry.standard, IdentityStandard::DotBit);

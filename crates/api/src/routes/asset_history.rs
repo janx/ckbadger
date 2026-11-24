@@ -400,11 +400,9 @@ pub(crate) fn checked_versions(
             (object.is_live, object.owner_lock_hash)
         }
         _ => {
-            let entry = state
-                .store
-                .get_identity(id)
-                .map_err(|e| ApiError::internal(e.to_string()))?
-                .ok_or_else(|| ApiError::not_found("Identity not found"))?;
+            // The route's standard's item of the id (`identity_data` is keyed
+            // by the standard and the id): an id only another standard holds
+            // is not found here.
             let expected = match standard {
                 NftLifecycleStandard::DotBit => IdentityStandard::DotBit,
                 NftLifecycleStandard::DidCkb => IdentityStandard::DidCkb,
@@ -412,9 +410,11 @@ pub(crate) fn checked_versions(
                 NftLifecycleStandard::DotCell => IdentityStandard::DotCell,
                 _ => unreachable!(),
             };
-            if entry.standard != expected {
-                return Err(ApiError::bad_request("Item standard mismatch"));
-            }
+            let entry = state
+                .store
+                .get_identity(expected, id)
+                .map_err(|e| ApiError::internal(e.to_string()))?
+                .ok_or_else(|| ApiError::not_found("Identity not found"))?;
             (entry.is_live, entry.owner_lock_hash)
         }
     };

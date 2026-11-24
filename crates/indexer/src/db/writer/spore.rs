@@ -44,8 +44,14 @@ pub(crate) struct SporeBatchState {
     /// bulk sync hands `ObjectOwner::insert_spore` as `consumed_in_same_tx`,
     /// read by the Spore's re-creation in that transaction.
     spores_consumed_in_tx: HashSet<(Vec<u8>, Vec<u8>)>,
-    identities: HashMap<Vec<u8>, Option<IdentityEntry>>,
-    consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), IdentityActionState>,
+    /// The batch's did:ckb, `.bit Cell` and `.cell` rows, by (standard, id):
+    /// `identity_data` is keyed by the standard and the id, so two
+    /// standards' items of one id are two entries here (re-sync round D).
+    identities: HashMap<(IdentityStandard, Vec<u8>), Option<IdentityEntry>>,
+    /// The did:ckb and `.bit Cell` items a transaction consumed, by
+    /// (standard, id, tx hash), read by the item's re-creation in that
+    /// transaction.
+    consumed_for_actions: HashMap<(IdentityStandard, Vec<u8>, Vec<u8>), IdentityActionState>,
     cluster_aggs: HashMap<Vec<u8>, ClusterAggregate>,
     cluster_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
     identity_aggs: HashMap<Vec<u8>, IdentityCollectionAggregate>,
@@ -89,21 +95,27 @@ impl SporeBatchState {
         self.spores.insert(spore_id.to_vec(), Some(entry));
     }
 
+    /// The `standard` item `identity_id`'s row as this batch sees it.
     pub(super) fn get_identity(
         &mut self,
         store: &CkbadgerStore,
+        standard: IdentityStandard,
         identity_id: &[u8],
     ) -> Result<Option<IdentityEntry>> {
-        if let Some(cached) = self.identities.get(identity_id) {
+        let key = (standard, identity_id.to_vec());
+        if let Some(cached) = self.identities.get(&key) {
             return Ok(cached.clone());
         }
-        let loaded = store.get_identity(identity_id)?;
-        self.identities.insert(identity_id.to_vec(), loaded.clone());
+        let loaded = store.get_identity(standard, identity_id)?;
+        self.identities.insert(key, loaded.clone());
         Ok(loaded)
     }
 
+    /// Cache `entry` as the row this batch wrote for its own standard's item
+    /// `identity_id` (`StoreBatch::put_identity` keys it the same way).
     pub(super) fn put_identity(&mut self, identity_id: &[u8], entry: IdentityEntry) {
-        self.identities.insert(identity_id.to_vec(), Some(entry));
+        self.identities
+            .insert((entry.standard, identity_id.to_vec()), Some(entry));
     }
 
     fn get_cluster_aggregate(
@@ -794,10 +806,13 @@ impl BatchWriter {
         // no partial state. Same guard in bulk.
         super::ensure_did_ckb_item_id(&did.did_id, tx_hash, output_index)?;
 
-        let existing = state.get_identity(self.store.as_ref(), &did.did_id)?;
-        let consumed = state
-            .consumed_for_actions
-            .remove(&(did.did_id.to_vec(), tx_hash.to_vec()));
+        let existing =
+            state.get_identity(self.store.as_ref(), IdentityStandard::DidCkb, &did.did_id)?;
+        let consumed = state.consumed_for_actions.remove(&(
+            IdentityStandard::DidCkb,
+            did.did_id.to_vec(),
+            tx_hash.to_vec(),
+        ));
         let previous =
             IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
                 format!(
@@ -1180,20 +1195,16 @@ impl BatchWriter {
         state: &mut SporeBatchState,
     ) -> Result<()> {
         let identity_id = bit_cell.identity_id.as_slice();
-        let existing = state.get_identity(self.store.as_ref(), identity_id)?;
-        if let Some(existing) = existing.as_ref() {
-            if existing.standard != IdentityStandard::BitCell {
-                bail!(
-                    ".bit Cell identity ID collides with another identity standard: identity_id=0x{}, existing_standard={}",
-                    hex::encode(identity_id),
-                    existing.standard.as_str()
-                );
-            }
-        }
+        // The `.bit Cell` row of the id (`identity_data` under (BitCell, id)):
+        // another standard's item of the same id bytes is another row.
+        let existing =
+            state.get_identity(self.store.as_ref(), IdentityStandard::BitCell, identity_id)?;
 
-        let consumed = state
-            .consumed_for_actions
-            .remove(&(identity_id.to_vec(), tx_hash.to_vec()));
+        let consumed = state.consumed_for_actions.remove(&(
+            IdentityStandard::BitCell,
+            identity_id.to_vec(),
+            tx_hash.to_vec(),
+        ));
         let previous =
             IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
                 format!(
@@ -1285,24 +1296,35 @@ impl BatchWriter {
         Ok(())
     }
 
-    /// Consume a spore/object or did:ckb identity.
+    /// Consume a Spore, or a did:ckb or `.bit Cell` identity.
     ///
-    /// For did:ckb entries: marks the identity as consumed in the identity store.
-    /// Returns `None` (identities have no collection hierarchy).
+    /// `identity` is the identity standard the consumed cell's type script
+    /// names (did:ckb, `.bit Cell`), `None` for a Spore: the row consumed is
+    /// that standard's item of the id (`identity_data` is keyed by the
+    /// standard and the id), never another standard's or a Spore of the same
+    /// id bytes.
     ///
-    /// For regular spores: returns the `collection_id` (cluster_id or sentinel)
+    /// For an identity: marks it consumed in the identity store and returns
+    /// `None` (identities have no collection hierarchy); `None` too when the
+    /// standard has no row of the id.
+    ///
+    /// For a Spore: returns the `collection_id` (cluster_id or sentinel)
     /// if consumed, or `None` if entry not found.
     /// Bails on double-consume (identity or spore already consumed).
     pub(crate) fn consume_spore(
         &self,
+        identity: Option<IdentityStandard>,
         spore_id: &[u8],
         block_number: i64,
         tx_hash: &[u8],
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<Option<Vec<u8>>> {
-        // Check identity store first (`.bit Cell` or future did:ckb).
-        if let Some(mut identity) = state.get_identity(self.store.as_ref(), spore_id)? {
+        if let Some(standard) = identity {
+            let Some(mut identity) = state.get_identity(self.store.as_ref(), standard, spore_id)?
+            else {
+                return Ok(None);
+            };
             if !identity.is_live {
                 bail!(
                     "consume_spore: identity already consumed: spore_id=0x{}",
@@ -1310,7 +1332,7 @@ impl BatchWriter {
                 );
             }
             state.consumed_for_actions.insert(
-                (spore_id.to_vec(), tx_hash.to_vec()),
+                (standard, spore_id.to_vec(), tx_hash.to_vec()),
                 IdentityActionState::from_entry(&identity).with_context(|| {
                     format!(
                         "identity action snapshot: item=0x{} block={block_number} tx=0x{}",
@@ -1800,7 +1822,10 @@ mod tests {
             );
 
             rollback_to(&store, 199);
-            assert!(store.get_identity(&did_id).unwrap().is_none());
+            assert!(store
+                .get_identity(IdentityStandard::DidCkb, &did_id)
+                .unwrap()
+                .is_none());
             assert_no_outpoint_rows(&store, &writer, &did_id, &tx_hash, "did:ckb");
         }
 
@@ -1832,7 +1857,10 @@ mod tests {
             );
 
             rollback_to(&store, 199);
-            assert!(store.get_identity(&identity_id).unwrap().is_none());
+            assert!(store
+                .get_identity(IdentityStandard::BitCell, &identity_id)
+                .unwrap()
+                .is_none());
             assert_no_outpoint_rows(&store, &writer, &identity_id, &tx_hash, ".bit Cell");
         }
 
@@ -1931,14 +1959,28 @@ mod tests {
             assert_eq!(rebuilt(&store), vec![key(0xD4)], "mint at 200");
 
             write_bit_cell_block(&store, &writer, 201, |batch, state| {
-                writer.consume_spore(&identity_id, 201, &[0x93; 32], batch, state)?;
+                writer.consume_spore(
+                    Some(IdentityStandard::BitCell),
+                    &identity_id,
+                    201,
+                    &[0x93; 32],
+                    batch,
+                    state,
+                )?;
                 writer.insert_bit_cell(&parsed(0xD5), &[0x93; 32], 0, 201, batch, state)
             });
             assert_eq!(rebuilt(&store), vec![key(0xD5)], "re-pointed at 201");
 
             write_bit_cell_block(&store, &writer, 202, |batch, state| {
                 writer
-                    .consume_spore(&identity_id, 202, &[0x94; 32], batch, state)
+                    .consume_spore(
+                        Some(IdentityStandard::BitCell),
+                        &identity_id,
+                        202,
+                        &[0x94; 32],
+                        batch,
+                        state,
+                    )
                     .map(|_| ())
             });
             assert_eq!(rebuilt(&store), Vec::<Vec<u8>>::new(), "burnt at 202");
@@ -2015,7 +2057,7 @@ mod tests {
             // Block 201: the same spore is consumed and re-created elsewhere.
             journaled_block(&writer, 201, |batch, state| {
                 writer
-                    .consume_spore(&spore_id, 201, &transfer_tx, batch, state)
+                    .consume_spore(None, &spore_id, 201, &transfer_tx, batch, state)
                     .unwrap();
                 writer
                     .insert_spore_cell(
@@ -2500,7 +2542,7 @@ mod tests {
             let stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
             let mut state = writer.new_spore_batch_state(stats.clone());
             writer
-                .consume_spore(&spore_id, 2, &consuming_tx, &mut batch, &mut state)
+                .consume_spore(None, &spore_id, 2, &consuming_tx, &mut batch, &mut state)
                 .unwrap();
             writer
                 .insert_spore_cell(
@@ -2830,7 +2872,7 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let err = writer
-            .consume_spore(&spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
+            .consume_spore(None, &spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
             .unwrap_err();
         assert!(crate::lifecycle::is_rebuild_required(&err), "{err:#}");
         let text = err.to_string();
@@ -2871,7 +2913,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let err = writer
-            .consume_spore(&did.did_id, 2, &[0x44; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &did.did_id,
+                2,
+                &[0x44; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap_err();
         assert!(crate::lifecycle::is_rebuild_required(&err), "{err:#}");
         let text = err.to_string();
@@ -2916,7 +2965,7 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let err = writer
-            .consume_spore(&spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
+            .consume_spore(None, &spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
             .unwrap_err();
         assert!(err.to_string().contains("live_count underflow"));
     }
@@ -3075,7 +3124,14 @@ mod tests {
             .insert_did_ckb_cell(&did, &[0x33; 32], 0, 1, &mut batch, &mut state)
             .unwrap();
         writer
-            .consume_spore(&did.did_id, 2, &[0x44; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &did.did_id,
+                2,
+                &[0x44; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         writer
             .insert_did_ckb_cell(&did, &[0x44; 32], 0, 2, &mut batch, &mut state)
@@ -3130,7 +3186,7 @@ mod tests {
 
         // Verify identity was written to identity store
         let identity = store
-            .get_identity(&did_id)
+            .get_identity(IdentityStandard::DidCkb, &did_id)
             .unwrap()
             .expect("identity exists");
         assert_eq!(identity.standard, IdentityStandard::DidCkb);
@@ -3165,7 +3221,7 @@ mod tests {
         // Read back exactly the way the API detail route does (get_identity by
         // the args item id).
         let identity = store
-            .get_identity(&item_id)
+            .get_identity(IdentityStandard::DidCkb, &item_id)
             .unwrap()
             .expect("identity entry must exist under the args item id");
         assert_eq!(identity.standard, IdentityStandard::DidCkb);
@@ -3230,7 +3286,7 @@ mod tests {
         batch.commit().unwrap();
 
         let identity = store
-            .get_identity(&item_id)
+            .get_identity(IdentityStandard::DidCkb, &item_id)
             .unwrap()
             .expect("20-byte item id must be persisted verbatim");
         assert_eq!(identity.standard, IdentityStandard::DidCkb);
@@ -3295,8 +3351,11 @@ mod tests {
             );
             batch.commit().unwrap();
 
-            // Rejected before any write: no partial identity state.
-            assert!(store.get_identity(&bad_id).unwrap().is_none());
+            // Rejected before any write: no partial identity state. (An id of
+            // 0 or 33 bytes has no `identity_data` key to read it under — the
+            // encoder takes 1 to 32 — so "no partial identity state" is "no
+            // identity row at all", which says it for every width.)
+            assert!(store.list_identities(usize::MAX).unwrap().is_empty());
             assert!(store
                 .get_identity_collection_aggregate(&DID_CKB_SENTINEL_COLLECTION)
                 .unwrap()
@@ -3358,7 +3417,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let result = writer
-            .consume_spore(&did_id, 301, &[0x23; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &did_id,
+                301,
+                &[0x23; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         batch.commit().unwrap();
 
@@ -3366,7 +3432,7 @@ mod tests {
         assert!(result.is_none());
 
         let identity = store
-            .get_identity(&did_id)
+            .get_identity(IdentityStandard::DidCkb, &did_id)
             .unwrap()
             .expect("identity exists");
         assert!(!identity.is_live);
@@ -3550,7 +3616,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let result = writer
-            .consume_spore(&spore_id, 200, &[0xFF; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &spore_id,
+                200,
+                &[0xFF; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         batch.commit().unwrap();
 
@@ -3638,7 +3711,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         writer
-            .consume_spore(&spore_id, 200, &[0xFF; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &spore_id,
+                200,
+                &[0xFF; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         batch.commit().unwrap();
 
@@ -3736,7 +3816,7 @@ mod tests {
 
         // Consume it
         let result = writer
-            .consume_spore(&spore_id, 101, &[0x44u8; 32], &mut batch, &mut state)
+            .consume_spore(None, &spore_id, 101, &[0x44u8; 32], &mut batch, &mut state)
             .unwrap();
 
         // Should return the sentinel collection_id

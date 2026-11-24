@@ -4574,7 +4574,7 @@ async fn get_address_dotcell_names(
     for id in page {
         let entry = state
             .store
-            .get_identity(id)
+            .get_identity(ckbadger_store::types::IdentityStandard::DotCell, id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .ok_or_else(|| {
                 ApiError::internal(format!(

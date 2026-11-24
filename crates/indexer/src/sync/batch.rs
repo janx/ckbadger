@@ -16,9 +16,9 @@ use tracing::{debug, info, warn};
 use ckbadger_store::batch::StoreBatch;
 use ckbadger_store::block_overlay::SharedBlockOverlay;
 use ckbadger_store::types::{
-    DailyActivityStats, DaoDailySnapshot, LiveCellSummary, MnftTypeIndex, ParticipantId,
-    PositionedCellInfo, ScriptReferenceInfo, SporeTypeIndex, DOTCELL_SENTINEL_COLLECTION,
-    SOLE_SPORES_SENTINEL_COLLECTION,
+    DailyActivityStats, DaoDailySnapshot, IdentityStandard, LiveCellSummary, MnftTypeIndex,
+    ParticipantId, PositionedCellInfo, ScriptReferenceInfo, SporeTypeIndex,
+    DOTCELL_SENTINEL_COLLECTION, SOLE_SPORES_SENTINEL_COLLECTION,
 };
 use ckbadger_store::CkbadgerStore;
 
@@ -3228,17 +3228,27 @@ impl Indexer {
                                     | crate::sync::CellSemanticTag::BitCell => {
                                         match spore_map.get(&key) {
                                             Some(spore_id) => {
-                                                let identity_collection_id = match consumed_tag {
-                                                    crate::sync::CellSemanticTag::BitCell => Some(
-                                                        BIT_CELL_SENTINEL_COLLECTION.as_slice(),
-                                                    ),
+                                                // The identity standard the
+                                                // consumed cell's type script
+                                                // names (`None`: a Spore): its
+                                                // row, never another
+                                                // standard's of the same id.
+                                                let identity_standard = match consumed_tag {
+                                                    crate::sync::CellSemanticTag::BitCell => {
+                                                        Some(IdentityStandard::BitCell)
+                                                    }
                                                     crate::sync::CellSemanticTag::DidCkb => {
-                                                        Some(DID_CKB_SENTINEL_COLLECTION.as_slice())
+                                                        Some(IdentityStandard::DidCkb)
                                                     }
                                                     _ => None,
                                                 };
+                                                let identity_collection_id =
+                                                    identity_standard.map(|standard| {
+                                                        standard.sentinel_collection_id().as_slice()
+                                                    });
                                                 let object_collection_id =
                                                     self.writer.consume_spore(
+                                                        identity_standard,
                                                         spore_id,
                                                         parsed.number,
                                                         &tx_data.hash,
@@ -10467,7 +10477,10 @@ mod tests {
                 crate::rpc::parse_hex_to_bytes("0x69e8165efb4cb3b2cd62300e7d16f41a1c65ceab")
                     .try_into()
                     .unwrap();
-            assert!(store.get_identity(&joaom_id()).unwrap().is_some());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &joaom_id())
+                .unwrap()
+                .is_some());
             assert!(store.get_dotcell_ring(&namespace).unwrap().is_some());
 
             // Fork at 101: the registration is undone, the predecessor goes
@@ -10475,10 +10488,16 @@ mod tests {
             store.rollback_to_block(101).unwrap();
 
             assert!(
-                store.get_identity(&joaom_id()).unwrap().is_none(),
+                store
+                    .get_identity(IdentityStandard::DotCell, &joaom_id())
+                    .unwrap()
+                    .is_none(),
                 "the registered name is gone"
             );
-            let maria = store.get_identity(&maria_id()).unwrap().expect("maria");
+            let maria = store
+                .get_identity(IdentityStandard::DotCell, &maria_id())
+                .unwrap()
+                .expect("maria");
             assert!(maria.is_live);
             match &maria.extra {
                 IdentityExtra::DotCell {
@@ -10557,7 +10576,10 @@ mod tests {
 
             // Fork at 100: nothing `.cell` is left.
             store.rollback_to_block(100).unwrap();
-            assert!(store.get_identity(&maria_id()).unwrap().is_none());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &maria_id())
+                .unwrap()
+                .is_none());
             assert!(store
                 .list_dotcell_names_by_owner20(&maria_owner, None, 10)
                 .unwrap()
@@ -10769,8 +10791,14 @@ mod tests {
                     .expect("an unreadable name stops no live batch");
             }
             assert_eq!(store.get_sync_status().unwrap().tip_block_number, 102);
-            assert!(store.get_identity(&joaom_id()).unwrap().is_none());
-            assert!(store.get_identity(&maria_id()).unwrap().is_some());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &joaom_id())
+                .unwrap()
+                .is_none());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &maria_id())
+                .unwrap()
+                .is_some());
             assert!(store
                 .is_unindexed_protocol_outpoint(&[0xd2; 32], 1)
                 .unwrap());
@@ -10960,7 +10988,10 @@ mod tests {
             }
 
             let id = DotCellParser::derive_id("lapsed");
-            let entry = store.get_identity(&id).unwrap().expect("lapsed.cell");
+            let entry = store
+                .get_identity(IdentityStandard::DotCell, &id)
+                .unwrap()
+                .expect("lapsed.cell");
             assert_eq!(
                 entry.created_at_block, 102,
                 "a takeover starts a new holding"
@@ -11102,7 +11133,7 @@ mod tests {
 
             // Both names are identities of the `.cell` collection.
             let maria = store
-                .get_identity(&maria_id())
+                .get_identity(IdentityStandard::DotCell, &maria_id())
                 .unwrap()
                 .expect("maria.cell indexed");
             assert_eq!(maria.standard, IdentityStandard::DotCell);
@@ -11129,7 +11160,7 @@ mod tests {
             );
 
             let joaom = store
-                .get_identity(&joaom_id())
+                .get_identity(IdentityStandard::DotCell, &joaom_id())
                 .unwrap()
                 .expect("joaom.cell indexed");
             let joaom_owner = match &joaom.extra {

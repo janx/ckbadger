@@ -1,0 +1,737 @@
+//! Re-sync round D (the old branch's lanes I and N on today's shapes): an
+//! identity row is keyed by its standard and its id, and a `.bit` account
+//! keeps the fields a witness stated.
+//!
+//! The `.cell` sub-name `alice` under the name `bit` has the label
+//! `alice.bit`, so its id is `blake2b("alice.bit")[..20]`, and the `.bit`
+//! account `alice.bit` has that id too. Each item is its own `identity_data`
+//! row, and every reader serves the item of the standard it serves: the two
+//! item endpoints, both items' cells and their transactions' `display`, the
+//! collection item lists, the asset history, the protocol evidence and the
+//! item activities. The id under a standard that has no item of it is not
+//! found (404; it was 400 "Item is not a …" whenever another standard's row
+//! sat under the id). A `.bit` account no witness names is served with
+//! `name: null` (it was its id in hex), and one re-created by a transaction
+//! without its AccountCellData witness keeps the `registeredAt` and `status`
+//! an earlier witness stated (they were erased).
+//!
+//! The chain is written by the bulk sync and, apart, by the live path, and
+//! the API answers alike over both stores; the node database holds the same
+//! blocks.
+
+use crate::api_layout_pins::{
+    hex32, lock_hash, molecule_bytes, molecule_table, node_block, plain, Chain, FUND, GENESIS_C,
+    GENESIS_CELLBASE, SECONDARY_EPOCH_REWARD,
+};
+use crate::common::*;
+use ckbadger_indexer::rpc::{BlockResponseWithCycles, CellInput, CellOutput, Script};
+use ckbadger_indexer::sync::live_test_support::{restart, write_live_batch};
+
+const LABEL: &str = "alice.bit";
+const SECP_CODE_HASH: &str = "9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+/// The `.bit` accounts' holder: a das-lock-shaped lock (owner and manager
+/// each algorithm 3 with 20 bytes), as the `.bit` protocol evidence reads it.
+const DOTBIT_OWNER: u8 = 0x03;
+/// The `.cell` name's owner: its data stores the first 20 bytes of this
+/// lock's hash.
+const DOTCELL_OWNER: u8 = 0x05;
+/// A `.bit` account no witness ever names.
+const NAMELESS: [u8; 20] = [0x6b; 20];
+/// A `.bit` account a witness names, states `registeredAt` and `status` of,
+/// and a later transaction re-creates without that witness.
+const KEPT: [u8; 20] = [0x6c; 20];
+const KEPT_LABEL: &str = "kept.bit";
+const KEPT_REGISTERED_AT: u64 = 1_700_000_000;
+const KEPT_STATUS: u8 = 1;
+const DOTBIT_STATUS: u8 = 0;
+
+/// Transaction tags: block 1 creates the `.cell` name, the nameless account
+/// and the named one; block 2 burns the name and moves both accounts (no
+/// witness); block 3 creates the `.bit` account `alice.bit`; block 4
+/// registers the `.cell` name again.
+const NAME: u16 = 0x0101;
+const NAMELESS_CREATED: u16 = 0x0102;
+const KEPT_CREATED: u16 = 0x0103;
+const NAME_BURNT: u16 = 0x0201;
+const NAMELESS_MOVED: u16 = 0x0202;
+const KEPT_MOVED: u16 = 0x0203;
+const ACCOUNT: u16 = 0x0301;
+const NAME_AGAIN: u16 = 0x0401;
+
+fn alice_id() -> [u8; 20] {
+    ckbadger_store::types::derive_dotcell_id(LABEL)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+fn dotbit_lock_args() -> Vec<u8> {
+    [
+        vec![3],
+        vec![DOTBIT_OWNER; 20],
+        vec![3],
+        vec![DOTBIT_OWNER; 20],
+    ]
+    .concat()
+}
+
+fn dotbit_lock() -> Script {
+    Script {
+        code_hash: format!("0x{SECP_CODE_HASH}"),
+        hash_type: "type".to_string(),
+        args: hex(&dotbit_lock_args()),
+    }
+}
+
+fn dotbit_lock_hash() -> String {
+    hex(&compute_script_hash(
+        &hex::decode(SECP_CODE_HASH).unwrap(),
+        1,
+        &dotbit_lock_args(),
+    ))
+}
+
+fn owner20(owner: u8) -> [u8; 20] {
+    hex::decode(&lock_hash(owner)[2..]).unwrap()[..20]
+        .try_into()
+        .unwrap()
+}
+
+/// A DAS AccountCellData v3 witness (`"das"` ‖ type 1 ‖ `{ dep, old, new }`)
+/// naming account `id` as `account`, with its `registered_at` (entity field
+/// 2) and `status` (field 6).
+fn das_account_witness(id: &[u8; 20], account: &str, registered_at: u64, status: u8) -> String {
+    let dynvec = |items: &[Vec<u8>]| {
+        if items.is_empty() {
+            4u32.to_le_bytes().to_vec()
+        } else {
+            molecule_table(items)
+        }
+    };
+    let chars: Vec<_> = account
+        .strip_suffix(".bit")
+        .unwrap()
+        .chars()
+        .map(|ch| {
+            molecule_table(&[
+                2u32.to_le_bytes().to_vec(),
+                molecule_bytes(ch.to_string().as_bytes()),
+            ])
+        })
+        .collect();
+    let entity = molecule_table(&[
+        id.to_vec(),
+        dynvec(&chars),
+        registered_at.to_le_bytes().to_vec(),
+        0u64.to_le_bytes().to_vec(),
+        0u64.to_le_bytes().to_vec(),
+        0u64.to_le_bytes().to_vec(),
+        vec![status],
+        dynvec(&[]),
+        vec![0],
+        0u64.to_le_bytes().to_vec(),
+    ]);
+    let data = molecule_table(&[
+        Vec::new(),
+        Vec::new(),
+        molecule_table(&[
+            0u32.to_le_bytes().to_vec(),
+            3u32.to_le_bytes().to_vec(),
+            molecule_bytes(&entity),
+        ]),
+    ]);
+    let mut witness = b"das".to_vec();
+    witness.extend_from_slice(&[1, 0, 0, 0]);
+    witness.extend_from_slice(&data);
+    hex(&witness)
+}
+
+/// The fields of a molecule table.
+fn table_fields(bytes: &[u8]) -> Vec<&[u8]> {
+    let u32le = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let total = u32le(0);
+    let count = (u32le(4) - 4) / 4;
+    let mut offsets: Vec<usize> = (0..count).map(|i| u32le(4 + 4 * i)).collect();
+    offsets.push(total);
+    offsets.windows(2).map(|w| &bytes[w[0]..w[1]]).collect()
+}
+
+/// An AccountCell's data: the account hash (the blake2b of `witness`'s
+/// AccountCellData entity, as the protocol evidence checks it, or 32 bytes of
+/// 0x21 without a witness), the id, no next id, an expiry.
+fn account_cell_data(id: &[u8; 20], witness: Option<&str>) -> Vec<u8> {
+    let mut data = match witness {
+        Some(witness) => {
+            let bytes = hex::decode(witness.trim_start_matches("0x")).unwrap();
+            let data = table_fields(&bytes[7..]);
+            let new = table_fields(data[2]);
+            ckb_hash::blake2b_256(&new[2][4..]).to_vec()
+        }
+        None => vec![0x21; 32],
+    };
+    data.extend_from_slice(id);
+    data.extend_from_slice(&[0; 20]);
+    data.extend_from_slice(&4_102_444_800u64.to_le_bytes());
+    data
+}
+
+fn account_cell(id: &[u8; 20], witness: Option<&str>, capacity_ckb: u64) -> (CellOutput, String) {
+    (
+        CellOutput {
+            capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
+            lock: dotbit_lock(),
+            type_: Some(Script {
+                code_hash: ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID
+                    .to_string(),
+                hash_type: "type".to_string(),
+                args: "0x".to_string(),
+            }),
+        },
+        hex(&account_cell_data(id, witness)),
+    )
+}
+
+/// The `.cell` name `alice.bit` under the mainnet namespace: version 3, the
+/// records hash of an empty payload, no ring link, an expiry, owner =
+/// manager, the label.
+fn dotcell_name(capacity_ckb: u64) -> (CellOutput, String) {
+    let mut data = vec![3u8];
+    data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(&[
+        0, 0,
+    ]));
+    data.extend_from_slice(&[0u8; 20]);
+    data.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    data.extend_from_slice(&owner20(DOTCELL_OWNER));
+    data.extend_from_slice(&owner20(DOTCELL_OWNER));
+    data.extend_from_slice(LABEL.as_bytes());
+    (
+        CellOutput {
+            capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
+            lock: Script {
+                code_hash: "0x9f0f0ba142b58cba2fe047546cfd8481d5b1769437cd3533e6458b21b61871ab"
+                    .to_string(),
+                hash_type: "type".to_string(),
+                args: "0x".to_string(),
+            },
+            type_: Some(Script {
+                code_hash: "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54"
+                    .to_string(),
+                hash_type: "type".to_string(),
+                args: "0xb4f4302965b7d6421481a520ee7eb5971a5e808c".to_string(),
+            }),
+        },
+        hex(&data),
+    )
+}
+
+/// `WitnessArgs { output_type: [0, 0] }`: the empty records payload.
+fn records_witness() -> String {
+    let payload = [0u8, 0];
+    let total = 16 + 4 + payload.len();
+    let mut witness = (total as u32).to_le_bytes().to_vec();
+    for _ in 0..3 {
+        witness.extend_from_slice(&16u32.to_le_bytes());
+    }
+    witness.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    witness.extend_from_slice(&payload);
+    hex(&witness)
+}
+
+/// Transaction `tag` spending the outputs `inputs` (by their transaction's
+/// tag and index); witnesses as given, else one empty witness an input.
+fn tx(
+    c: &mut Chain,
+    tag: u16,
+    inputs: &[(u16, u32)],
+    outputs: Vec<(CellOutput, String)>,
+    witnesses: Vec<String>,
+) -> ckbadger_indexer::rpc::TransactionView {
+    let inputs: Vec<CellInput> = inputs
+        .iter()
+        .map(|&(from, index)| c.input(from, index))
+        .collect();
+    let (outputs, outputs_data): (Vec<_>, Vec<_>) = outputs.into_iter().unzip();
+    let witnesses = if witnesses.is_empty() {
+        vec!["0x".to_string(); inputs.len()]
+    } else {
+        witnesses
+    };
+    c.finish(
+        tag,
+        ckbadger_indexer::rpc::TransactionView {
+            hash: hex32([0; 32]),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            inputs,
+            outputs,
+            outputs_data,
+            witnesses,
+        },
+    )
+}
+
+/// Blocks 0 to 4 (see the tags).
+fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+
+    let name = tx(
+        &mut c,
+        NAME,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![dotcell_name(1_000), plain(FUND - 1_001, 0x20)],
+        vec![records_witness(), "0x".to_string()],
+    );
+    let nameless = tx(
+        &mut c,
+        NAMELESS_CREATED,
+        &[(GENESIS_CELLBASE, 1)],
+        vec![
+            account_cell(&NAMELESS, None, 1_000),
+            plain(FUND - 1_001, 0x21),
+        ],
+        vec![],
+    );
+    let kept_witness = das_account_witness(&KEPT, KEPT_LABEL, KEPT_REGISTERED_AT, KEPT_STATUS);
+    let kept = tx(
+        &mut c,
+        KEPT_CREATED,
+        &[(GENESIS_CELLBASE, 2)],
+        vec![
+            account_cell(&KEPT, Some(&kept_witness), 1_000),
+            plain(FUND - 1_001, 0x22),
+        ],
+        vec!["0x".to_string(), kept_witness.clone()],
+    );
+    let b1 = c.block(1, 0, vec![name, nameless, kept]);
+
+    let name_burnt = tx(
+        &mut c,
+        NAME_BURNT,
+        &[(NAME, 0)],
+        vec![plain(999, 0x23)],
+        vec![],
+    );
+    let nameless_moved = tx(
+        &mut c,
+        NAMELESS_MOVED,
+        &[(NAMELESS_CREATED, 0)],
+        vec![account_cell(&NAMELESS, None, 999)],
+        vec![],
+    );
+    let kept_moved = tx(
+        &mut c,
+        KEPT_MOVED,
+        &[(KEPT_CREATED, 0)],
+        vec![account_cell(&KEPT, None, 999)],
+        vec![],
+    );
+    let b2 = c.block(2, 0, vec![name_burnt, nameless_moved, kept_moved]);
+
+    let account_witness = das_account_witness(&alice_id(), LABEL, 0, DOTBIT_STATUS);
+    let account = tx(
+        &mut c,
+        ACCOUNT,
+        &[(GENESIS_CELLBASE, 3)],
+        vec![
+            account_cell(&alice_id(), Some(&account_witness), 1_000),
+            plain(FUND - 1_001, 0x24),
+        ],
+        vec!["0x".to_string(), account_witness.clone()],
+    );
+    let b3 = c.block(3, 0, vec![account]);
+
+    let name_again = tx(
+        &mut c,
+        NAME_AGAIN,
+        &[(GENESIS_CELLBASE, 4)],
+        vec![dotcell_name(1_000), plain(FUND - 1_001, 0x25)],
+        vec![records_witness(), "0x".to_string()],
+    );
+    let b4 = c.block(4, 0, vec![name_again]);
+    (c, vec![genesis, b1, b2, b3, b4])
+}
+
+/// Which sync path writes the store the API reads.
+#[derive(Clone, Copy, Debug)]
+enum Written {
+    /// The bulk sync, then a restart of the indexer, as a store is handed to
+    /// the live path.
+    Bulk,
+    /// The live path, a block a batch.
+    Live,
+}
+
+struct App {
+    app: axum::Router,
+    chain: Chain,
+    _rpc: MockServer,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+    _node: TestCkbChain,
+}
+
+/// The fixture's blocks `0..=tip` written by `written`, and the API over the
+/// stores and the node database.
+async fn app(written: Written, tip: usize) -> App {
+    let domain_dir = tempfile::tempdir().unwrap();
+    let append_dir = tempfile::tempdir().unwrap();
+    let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
+    let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+    domain
+        .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
+            total_issuance: GENESIS_C as i128,
+            burnt: 0,
+            virtual_occupied: 0,
+        })
+        .unwrap();
+    domain
+        .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+        .unwrap();
+    let (chain, blocks) = fixture();
+    let blocks = &blocks[..=tip];
+    match written {
+        Written::Bulk => {
+            ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+                &domain, &append, blocks,
+            )
+            .unwrap_or_else(|e| panic!("the bulk sync stopped: {e:#}"));
+            drop(restart(domain.clone(), append.clone(), "mainnet").unwrap());
+        }
+        Written::Live => {
+            let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+            for block in blocks {
+                write_live_batch(&indexer, vec![block.clone()])
+                    .await
+                    .unwrap_or_else(|e| panic!("the live path stopped: {e:#}"));
+            }
+        }
+    }
+    let node = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
+    let rpc = MockServer::start().await;
+    mount_block_economic_state_not_finalized(&rpc).await;
+    let app = create_router(AppConfig {
+        ckb_rpc_url: rpc.uri(),
+        ..test_config_with_ckb_db_path(
+            domain,
+            append,
+            node.path.clone(),
+            Some(node.cleanup.clone()),
+        )
+    })
+    .await;
+    App {
+        app,
+        chain,
+        _rpc: rpc,
+        _dirs: (domain_dir, append_dir),
+        _node: node,
+    }
+}
+
+/// `path`'s answer, or what was wrong with it.
+async fn answer(app: &App, path: &str, wrong: &mut Vec<String>) -> Option<serde_json::Value> {
+    let (status, body) = get_json(&app.app, path).await;
+    if status == StatusCode::OK {
+        Some(body)
+    } else {
+        wrong.push(format!("{path}: {status} {body}"));
+        None
+    }
+}
+
+/// An identity display: kind, standard, id and name, the rest null.
+fn identity(standard: &str, id: &[u8], name: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "identity",
+        "standard": standard,
+        "id": hex(id),
+        "name": name,
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": null,
+        "decimals": null,
+        "amount": null,
+        "noAmountReason": null,
+        "compositionTier": null,
+    })
+}
+
+/// The cell page of output 0 of `tag` and its transaction's output 0 carry
+/// `expected` as their display.
+async fn check_display(app: &App, tag: u16, expected: &serde_json::Value, wrong: &mut Vec<String>) {
+    let tx = hex32(app.chain.tx_hash(tag));
+    for (path, field) in [
+        (format!("/cells/{tx}/0"), "/display"),
+        (format!("/transactions/{tx}/detail"), "/outputs/0/display"),
+    ] {
+        if let Some(body) = answer(app, &path, wrong).await {
+            if body.pointer(field) != Some(expected) {
+                wrong.push(format!(
+                    "{path}: display {:?}, not {expected}",
+                    body.pointer(field)
+                ));
+            }
+        }
+    }
+}
+
+/// The rows of a list whose `nftId` is `id`.
+fn rows_of<'a>(list: &'a serde_json::Value, id: &[u8]) -> Vec<&'a serde_json::Value> {
+    list["data"]
+        .as_array()
+        .map(|rows| rows.iter().filter(|row| row["nftId"] == hex(id)).collect())
+        .unwrap_or_default()
+}
+
+/// What the API says at `tip` of the two items of one id (3: the `.cell`
+/// name burnt and the `.bit` account of its id live; 4: both live): rules 1,
+/// 2 and 4.
+async fn check_shared_id_at(written: Written, tip: usize) -> Vec<String> {
+    let app = app(written, tip).await;
+    let mut wrong = Vec::new();
+    let alice = hex(&alice_id());
+    let name_live = tip >= 4;
+
+    // The `.bit` account `alice.bit`: its own item, its own cell.
+    let path = format!("/assets/identities/dotbit/items/{alice}");
+    if let Some(item) = answer(&app, &path, &mut wrong).await {
+        for (field, expected) in [
+            ("standard", serde_json::json!("dotbit")),
+            ("name", serde_json::json!(LABEL)),
+            ("isLive", serde_json::json!(true)),
+            (
+                "txHash",
+                serde_json::json!(hex32(app.chain.tx_hash(ACCOUNT))),
+            ),
+        ] {
+            if item[field] != expected {
+                wrong.push(format!("{path}: {field} {}, not {expected}", item[field]));
+            }
+        }
+    }
+    check_display(
+        &app,
+        ACCOUNT,
+        &identity("dotbit", &alice_id(), Some(LABEL)),
+        &mut wrong,
+    )
+    .await;
+
+    // The `.cell` name `alice.bit`: by id, by label and by name.
+    for reference in [alice.clone(), LABEL.to_string(), format!("{LABEL}.cell")] {
+        let path = format!("/assets/identities/dotcell/items/{reference}");
+        if let Some(item) = answer(&app, &path, &mut wrong).await {
+            if item["identityId"] != alice || item["name"] != "alice.bit.cell" {
+                wrong.push(format!("{path}: not the .cell name alice.bit: {item}"));
+            }
+            if item["isLive"] != name_live {
+                wrong.push(format!(
+                    "{path}: isLive {}, not {name_live}",
+                    item["isLive"]
+                ));
+            }
+        }
+    }
+    let name_display = identity("dotcell", &alice_id(), Some("alice.bit.cell"));
+    check_display(&app, NAME, &name_display, &mut wrong).await;
+    if name_live {
+        check_display(&app, NAME_AGAIN, &name_display, &mut wrong).await;
+    }
+
+    // Each item's history, evidence and activities are its own.
+    for (standard, versions, last_tx) in [
+        ("dotbit", 1, ACCOUNT),
+        (
+            "dotcell",
+            if name_live { 2 } else { 1 },
+            if name_live { NAME_AGAIN } else { NAME },
+        ),
+    ] {
+        let path = format!("/assets/identities/{standard}/items/{alice}/cell-versions");
+        if let Some(body) = answer(&app, &path, &mut wrong).await {
+            if body["total"] != versions {
+                wrong.push(format!(
+                    "{path}: {} versions, not {versions}",
+                    body["total"]
+                ));
+            }
+        }
+        let path = format!("/assets/identities/{standard}/items/{alice}/protocol");
+        if let Some(body) = answer(&app, &path, &mut wrong).await {
+            let last = hex::encode(app.chain.tx_hash(last_tx));
+            if !body.to_string().contains(&last) {
+                wrong.push(format!("{path}: no version of tx 0x{last}: {body}"));
+            }
+        }
+        let path = format!("/assets/identities/{standard}/items/{alice}/activities");
+        if let Some(body) = answer(&app, &path, &mut wrong).await {
+            if body["data"].as_array().is_none_or(Vec::is_empty) {
+                wrong.push(format!("{path}: no activity: {body}"));
+            }
+        }
+    }
+
+    // Each standard's list holds its own item of the id once.
+    for (standard, name) in [("dotbit", LABEL), ("dotcell", "alice.bit.cell")] {
+        let path = format!("/assets/identities/{standard}/items?limit=50");
+        if let Some(list) = answer(&app, &path, &mut wrong).await {
+            let rows = rows_of(&list, &alice_id());
+            if rows.len() != 1 || rows[0]["name"] != name {
+                wrong.push(format!("{path}: the item of the id: {rows:?}"));
+            }
+        }
+    }
+
+    // The id under the two standards that hold no item of it: not found.
+    for path in [
+        format!("/assets/identities/did/items/{alice}"),
+        format!("/assets/identities/did/items/{alice}/activities"),
+        format!("/assets/identities/did/items/{alice}/cell-versions"),
+        format!("/assets/identities/bit-cell/items/{alice}"),
+        format!("/assets/identities/bit-cell/items/{alice}/activities"),
+        format!("/assets/identities/bit-cell/items/{alice}/cell-versions"),
+    ] {
+        let (status, body) = get_json(&app.app, &path).await;
+        if status != StatusCode::NOT_FOUND {
+            wrong.push(format!("{path}: {status} {body}, not 404"));
+        }
+    }
+
+    // The `.bit` accounts' holder holds the three accounts' cells, the
+    // `.bit` account `alice.bit`'s with its display.
+    let path = format!("/addresses/{}/holdings", dotbit_lock_hash());
+    if let Some(holdings) = answer(&app, &path, &mut wrong).await {
+        if holdings["holdings"]["identity"] != 3 {
+            wrong.push(format!("{path}: {holdings}"));
+        }
+    }
+    let path = format!("/addresses/{}/cells?class=identity", dotbit_lock_hash());
+    if let Some(cells) = answer(&app, &path, &mut wrong).await {
+        let account = hex32(app.chain.tx_hash(ACCOUNT));
+        let held = cells["data"].as_array().map_or(&[][..], Vec::as_slice);
+        if !held.iter().any(|cell| {
+            cell["txHash"] == account
+                && cell["display"] == identity("dotbit", &alice_id(), Some(LABEL))
+        }) {
+            wrong.push(format!("{path}: no alice.bit cell: {cells}"));
+        }
+    }
+
+    // The search: the name finds the `.cell` item.
+    let path = format!("/search?q={LABEL}");
+    if let Some(search) = answer(&app, &path, &mut wrong).await {
+        let found = search["results"].as_array().is_some_and(|hits| {
+            hits.iter().any(|hit| {
+                hit["id"] == alice && hit["url"] == format!("/identities/dotcell/{alice}")
+            })
+        });
+        if !found {
+            wrong.push(format!("{path}: no .cell hit: {search}"));
+        }
+    }
+
+    wrong
+        .into_iter()
+        .map(|line| format!("{written:?}, tip {tip}: {line}"))
+        .collect()
+}
+
+/// Rules 1, 2 and 4 through the API, over a store each sync path wrote, with
+/// the `.cell` name burnt (tip 3) and registered again (tip 4) beside the
+/// `.bit` account of its id. RED at 4535d291: the live-written store at tip 3
+/// (the live path wrote the `.bit` account over the burnt name's row)
+/// answered 500 "identity … standard mismatch" for the name's cell and its
+/// transaction, 500 "identity collection index mismatch" for the `.cell`
+/// list, 500 "asset cache warmup failed: invalid inventory aggregate" for the
+/// search, 400 "Item is not a .cell name" for the name; the bulk sync stopped
+/// at tip 3 (".bit account id collides with non-dotbit identity entry") and
+/// the live path at tip 4 ("dotcell id collision").
+#[tokio::test]
+async fn an_id_two_identity_standards_hold_is_served_by_each_over_either_sync_path() {
+    let mut wrong = Vec::new();
+    for tip in [3, 4] {
+        for written in [Written::Live, Written::Bulk] {
+            wrong.extend(check_shared_id_at(written, tip).await);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Only the `.bit` account `alice.bit` exists: the id under every other
+/// standard is not found (404), in the item, activities, children and history
+/// endpoints alike. RED at 4535d291: 400 "Item is not a …" / "Item standard
+/// mismatch" (the row under the bare id was the `.bit` one).
+#[tokio::test]
+async fn an_id_under_a_standard_that_has_no_item_of_it_is_not_found() {
+    let app = app(Written::Live, 3).await;
+    let alice = hex(&alice_id());
+    let mut wrong = Vec::new();
+    answer(
+        &app,
+        &format!("/assets/identities/dotbit/items/{alice}"),
+        &mut wrong,
+    )
+    .await;
+    for path in [
+        format!("/assets/identities/did/items/{alice}"),
+        format!("/assets/identities/did/items/{alice}/activities"),
+        format!("/assets/identities/did/items/{alice}/cell-versions"),
+        format!("/assets/identities/bit-cell/items/{alice}"),
+        format!("/assets/identities/bit-cell/items/{alice}/activities"),
+        format!("/assets/identities/bit-cell/items/{alice}/cell-versions"),
+        format!("/assets/identities/bit-cell/items/{}", hex(&KEPT)),
+        format!("/assets/identities/dotcell/items/{}", hex(&KEPT)),
+        format!("/assets/identities/dotcell/items/{}/children", hex(&KEPT)),
+        format!("/assets/identities/dotcell/items/{}/activities", hex(&KEPT)),
+        format!(
+            "/assets/identities/dotcell/items/{}/cell-versions",
+            hex(&KEPT)
+        ),
+    ] {
+        let (status, body) = get_json(&app.app, &path).await;
+        if status != StatusCode::NOT_FOUND {
+            wrong.push(format!("{path}: {status} {body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The rows the API reads: no `identity_data` key is a bare id (each is the
+/// standard's byte and the id), and the two items of one id are two rows.
+#[tokio::test]
+async fn the_two_items_of_one_id_are_two_identity_rows_keyed_by_their_standard() {
+    let domain_dir = tempfile::tempdir().unwrap();
+    let append_dir = tempfile::tempdir().unwrap();
+    let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
+    let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+    domain
+        .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
+            total_issuance: GENESIS_C as i128,
+            burnt: 0,
+            virtual_occupied: 0,
+        })
+        .unwrap();
+    domain
+        .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+        .unwrap();
+    let (_, blocks) = fixture();
+    ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(&domain, &append, &blocks)
+        .unwrap();
+    let keys: Vec<Vec<u8>> = domain
+        .iterator_cf(domain.cf_identity_data(), rocksdb::IteratorMode::Start)
+        .map(|row| row.unwrap().0.to_vec())
+        .collect();
+    let with = |byte: u8, id: &[u8]| [&[byte][..], id].concat();
+    assert_eq!(
+        keys,
+        vec![
+            with(0x01, &alice_id()),
+            with(0x01, &NAMELESS),
+            with(0x01, &KEPT),
+            with(0x04, &alice_id()),
+        ],
+        "the .bit accounts under 0x01, the .cell name under 0x04"
+    );
+}

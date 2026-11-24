@@ -479,8 +479,12 @@ fn collection_display(
 }
 
 /// An identity item's display: its id and its name. A `.bit` account's name
-/// is its row's (learned from validated witnesses at indexing time); every
-/// other name comes from this outpoint's bytes, and did:ckb supplies none.
+/// is its row's (learned from validated witnesses at indexing time; `None`
+/// when no witness has named it); every other name comes from this outpoint's
+/// bytes, and did:ckb supplies none. The row read is the `standard` item's
+/// (`identity_data` is keyed by the standard and the id): another standard's
+/// item of the same id bytes is another row, and a row whose value states
+/// another standard than its key is the store's read's error.
 fn identity_display(
     store: &CkbadgerStore,
     id: &[u8],
@@ -489,18 +493,13 @@ fn identity_display(
     indexed: bool,
 ) -> Result<Option<CellDisplay>> {
     let mut result = CellDisplay::new("identity", standard.as_str(), id);
-    let entry = store.get_identity(id)?;
+    let entry = store.get_identity(standard, id)?;
     ensure!(
         !indexed || entry.is_some(),
         "missing indexed identity metadata {}",
         result.id
     );
     result.name = if let Some(entry) = entry {
-        ensure!(
-            entry.standard == standard,
-            "identity {} standard mismatch",
-            result.id
-        );
         if standard == IdentityStandard::DotBit {
             entry.name
         } else {

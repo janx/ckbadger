@@ -524,7 +524,10 @@ async fn address_holdings_rejects_orphan_live_index_and_inconsistent_aggregate()
 async fn address_holdings_rejects_missing_known_metadata_and_never_reports_zero() {
     let f = fixture().await;
     f.store
-        .delete_cf(f.store.cf_identity_data(), &[0x61; 20])
+        .delete_cf(
+            f.store.cf_identity_data(),
+            &ckbadger_store::keys::encode_identity_data_key(IdentityStandard::DidCkb, &[0x61; 20]),
+        )
         .unwrap();
     let (s, error) = get(&f.app, &format!("/api/v1/addresses/{}/holdings", f.owner)).await;
     assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{error}");

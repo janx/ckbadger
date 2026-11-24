@@ -3092,7 +3092,10 @@ async fn burned_item_cannot_report_empty_canonical_history() {
 #[tokio::test]
 async fn item_history_rejects_current_owner_metadata_disagreement() {
     let (store, id) = history_fixture();
-    let mut entry = store.get_identity(&id).unwrap().unwrap();
+    let mut entry = store
+        .get_identity(IdentityStandard::DidCkb, &id)
+        .unwrap()
+        .unwrap();
     entry.owner_lock_hash = Some(vec![0xaa; 32]);
     let mut batch = StoreBatch::new(&store);
     batch.put_identity(&id, &entry);

@@ -718,10 +718,10 @@ fn bulk_build_keeps_simultaneous_account_cell_and_bit_cell_lifecycles_separate()
         snapshot.identities
     );
     assert_eq!(
-        snapshot.identities[account_id.as_slice()].standard,
+        snapshot.identities[&(IdentityStandard::DotBit, account_id.to_vec())].standard,
         IdentityStandard::DotBit
     );
-    let bit_cell = &snapshot.identities[bit_cell_id.as_slice()];
+    let bit_cell = &snapshot.identities[&(IdentityStandard::BitCell, bit_cell_id.to_vec())];
     assert_eq!(bit_cell.standard, IdentityStandard::BitCell);
     assert!(matches!(
         &bit_cell.extra,
@@ -815,7 +815,7 @@ fn bulk_build_object_owner_materializes_spore_cluster_and_bit_cell_state_without
 
     let bit_entry = snapshot
         .identities
-        .get(bit_identity_id.as_slice())
+        .get(&(IdentityStandard::BitCell, bit_identity_id.to_vec()))
         .expect(".bit Cell identity entry exists");
     assert_eq!(bit_entry.standard, IdentityStandard::BitCell);
     assert_eq!(bit_entry.name.as_deref(), Some("20240507.bit"));

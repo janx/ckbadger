@@ -85,16 +85,11 @@ impl BatchWriter {
             return Ok(());
         }
 
-        let existing = state.get_identity(self.store.as_ref(), &name.id)?;
-        if let Some(entry) = existing.as_ref() {
-            if entry.standard != IdentityStandard::DotCell {
-                bail!(
-                    "identity id 0x{} already used by standard {} — dotcell id collision",
-                    hex::encode(name.id),
-                    entry.standard.as_str()
-                );
-            }
-        }
+        // The name's own row (`identity_data` under (DotCell, id)): another
+        // standard's item of the same id bytes — the `.bit` account
+        // `alice.bit` beside the sub-name `alice` under `bit` — is another row.
+        let existing =
+            state.get_identity(self.store.as_ref(), IdentityStandard::DotCell, &name.id)?;
         let was_live = existing.as_ref().is_some_and(|e| e.is_live);
         let old_owner20 = existing
             .as_ref()
@@ -195,20 +190,13 @@ impl BatchWriter {
             return Ok(None);
         }
         let mut entry = state
-            .get_identity(self.store.as_ref(), id)?
+            .get_identity(self.store.as_ref(), IdentityStandard::DotCell, id)?
             .ok_or_else(|| {
                 anyhow!(
                     "missing dotcell identity during consume: id=0x{}",
                     hex::encode(id)
                 )
             })?;
-        if entry.standard != IdentityStandard::DotCell {
-            bail!(
-                "identity id 0x{} is a {} identity, not a .cell name",
-                hex::encode(id),
-                entry.standard.as_str()
-            );
-        }
         if !entry.is_live {
             bail!(
                 "dotcell identity already consumed: id=0x{}",
@@ -419,7 +407,7 @@ mod tests {
         batch.commit().unwrap();
 
         let entry = store
-            .get_identity(&name.id)
+            .get_identity(IdentityStandard::DotCell, &name.id)
             .unwrap()
             .expect("identity entry under the 20-byte name id");
         assert_eq!(entry.standard, IdentityStandard::DotCell);
@@ -520,7 +508,7 @@ mod tests {
         batch.commit().unwrap();
 
         assert!(
-            store.get_identity(&root.id).unwrap().is_none(),
+            store.list_identities(usize::MAX).unwrap().is_empty(),
             "the ring root is protocol infrastructure, not a name anyone holds"
         );
         assert!(store
@@ -731,7 +719,10 @@ mod tests {
             .unwrap();
         batch.commit().unwrap();
 
-        let entry = store.get_identity(&name.id).unwrap().unwrap();
+        let entry = store
+            .get_identity(IdentityStandard::DotCell, &name.id)
+            .unwrap()
+            .unwrap();
         assert!(!entry.is_live);
         match &entry.extra {
             IdentityExtra::DotCell { owner_hash20, .. } => assert_eq!(
@@ -818,7 +809,10 @@ mod tests {
 
         let name = support_name();
         for (cf, key) in [
-            (ckbadger_store::CF_IDENTITY_DATA, name.id.to_vec()),
+            (
+                ckbadger_store::CF_IDENTITY_DATA,
+                keys::encode_identity_data_key(IdentityStandard::DotCell, &name.id).to_vec(),
+            ),
             (
                 ckbadger_store::CF_DOTCELL_NAME_BY_OWNER,
                 keys::encode_dotcell_name_by_owner_key(&name.owner_hash20, &name.id).to_vec(),
@@ -837,27 +831,40 @@ mod tests {
         }
     }
 
+    /// Re-sync round D, rule 2 (re-pinned from
+    /// `a_name_id_already_used_by_another_standard_is_an_error`, which pinned
+    /// the "dotcell id collision" stop): another standard's item of the name's
+    /// id bytes is another row. The name is written beside it; that row is
+    /// left byte for byte as it was.
     #[test]
-    fn a_name_id_already_used_by_another_standard_is_an_error() {
-        let (_store, writer, _dir) = writer_for_test();
+    fn a_name_id_another_standard_holds_is_another_row() {
+        let (store, writer, _dir) = writer_for_test();
         let name = support_name();
+        let did = ckbadger_store::types::IdentityEntry {
+            standard: IdentityStandard::DidCkb,
+            owner_lock_hash: Some(vec![0x33; 32]),
+            name: None,
+            is_live: true,
+            created_at_block: 1,
+            created_at_tx: vec![0x44; 32],
+            extra: IdentityExtra::DidCkb,
+        };
 
         let mut batch = StoreBatch::new(writer.store());
-        batch.put_identity(
-            &name.id,
-            &ckbadger_store::types::IdentityEntry {
-                standard: IdentityStandard::DidCkb,
-                owner_lock_hash: Some(vec![0x33; 32]),
-                name: None,
-                is_live: true,
-                created_at_block: 1,
-                created_at_tx: vec![0x44; 32],
-                extra: IdentityExtra::DidCkb,
-            },
-        );
+        batch.put_identity(&name.id, &did);
         batch.commit().unwrap();
+        let did_row = || {
+            store
+                .get_cf(
+                    store.cf_identity_data(),
+                    &keys::encode_identity_data_key(IdentityStandard::DidCkb, &name.id),
+                )
+                .unwrap()
+        };
+        let before = did_row();
 
-        let err = writer
+        let mut batch = StoreBatch::new(writer.store());
+        writer
             .insert_dotcell_name(
                 &name,
                 &[],
@@ -866,11 +873,20 @@ mod tests {
                 0,
                 100,
                 TEST_BLOCK_TIME_MS,
-                &mut StoreBatch::new(writer.store()),
+                &mut batch,
                 &mut new_state(&writer),
             )
-            .unwrap_err();
-        assert!(err.to_string().contains("collision"), "{err}");
+            .unwrap();
+        batch.commit().unwrap();
+
+        assert_eq!(did_row(), before, "the did:ckb row is untouched");
+        let named = store
+            .get_identity(IdentityStandard::DotCell, &name.id)
+            .unwrap()
+            .expect("the .cell row beside it");
+        assert_eq!(named.name.as_deref(), Some("support.cell"));
+        assert!(named.is_live);
+        assert_eq!(store.list_identities(usize::MAX).unwrap().len(), 2);
     }
 
     #[test]

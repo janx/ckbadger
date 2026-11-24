@@ -385,6 +385,8 @@ struct ConsumedDotbitAccount {
 }
 
 pub(crate) struct DotbitBatchState {
+    /// The batch's `.bit` rows (`identity_data` under `(DotBit, account id)`),
+    /// by account id: this cache holds no other standard's row.
     accounts: HashMap<Vec<u8>, Option<IdentityEntry>>,
     /// The accounts consumed by a transaction, by (account id, tx hash),
     /// taken by the account's re-creation in that transaction.
@@ -403,7 +405,7 @@ impl DotbitBatchState {
         if let Some(cached) = self.accounts.get(account_id) {
             return Ok(cached.clone());
         }
-        let loaded = store.get_identity(account_id)?;
+        let loaded = store.get_identity(IdentityStandard::DotBit, account_id)?;
         self.accounts.insert(account_id.to_vec(), loaded.clone());
         Ok(loaded)
     }
@@ -1408,7 +1410,7 @@ mod tests {
 
         let entry = writer
             .store()
-            .get_identity(&account.account.account_id)
+            .get_identity(IdentityStandard::DotBit, &account.account.account_id)
             .unwrap()
             .expect("dotbit identity exists");
         assert_eq!(entry.name.as_deref(), Some("alice.bit"));
@@ -1548,7 +1550,7 @@ mod tests {
 
         let entry = writer
             .store()
-            .get_identity(&account.account.account_id)
+            .get_identity(IdentityStandard::DotBit, &account.account.account_id)
             .unwrap()
             .unwrap();
         assert!(entry.is_live);
@@ -1691,7 +1693,7 @@ mod tests {
 
         let entry = writer
             .store()
-            .get_identity(&account.account.account_id)
+            .get_identity(IdentityStandard::DotBit, &account.account.account_id)
             .unwrap()
             .unwrap();
         assert!(!entry.is_live);
@@ -2172,12 +2174,18 @@ mod tests {
         })
         .unwrap();
 
-        let before = domain.get_identity(&account_id).unwrap().unwrap();
+        let before = domain
+            .get_identity(IdentityStandard::DotBit, &account_id)
+            .unwrap()
+            .unwrap();
         assert!(before.is_live, "reactivation should make the account live");
 
         domain.rollback_to_block(150).unwrap();
 
-        let restored = domain.get_identity(&account_id).unwrap().unwrap();
+        let restored = domain
+            .get_identity(IdentityStandard::DotBit, &account_id)
+            .unwrap()
+            .unwrap();
         assert!(
             !restored.is_live,
             "rollback should restore the consumed state that existed at block 150"

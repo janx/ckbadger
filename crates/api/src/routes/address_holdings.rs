@@ -609,8 +609,16 @@ fn classify(
                 );
                 return Ok(result);
             }
+            // The row of the standard the cell's type script names: another
+            // standard's item of the same id bytes is another row.
+            let standard = match p {
+                ProtocolScript::DidCkb => IdentityStandard::DidCkb,
+                ProtocolScript::BitCell => IdentityStandard::BitCell,
+                ProtocolScript::DotbitAccount => IdentityStandard::DotBit,
+                _ => IdentityStandard::DotCell,
+            };
             let entry = store
-                .get_identity(&id)?
+                .get_identity(standard, &id)?
                 .context("missing indexed identity metadata")?;
             ensure!(
                 matches!(

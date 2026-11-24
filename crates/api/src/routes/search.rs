@@ -306,13 +306,16 @@ async fn search(
         if let Some(label) = dotcell_label_from_query(scoped_query) {
             let identity_id = ckbadger_store::types::derive_dotcell_id(&label);
             let store = state.store.clone();
-            let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id))
-                .await
-                .map_err(|e| ApiError::internal(e.to_string()))?
-                .map_err(|e| ApiError::internal(e.to_string()))?;
-            if entry.is_some_and(|entry| {
-                entry.standard == ckbadger_store::types::IdentityStandard::DotCell
-            }) {
+            let entry = tokio::task::spawn_blocking(move || {
+                store.get_identity(
+                    ckbadger_store::types::IdentityStandard::DotCell,
+                    &identity_id,
+                )
+            })
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+            if entry.is_some() {
                 let id_hex = format!("0x{}", hex::encode(identity_id));
                 results.push(SearchResult {
                     result_type: "identity".to_string(),

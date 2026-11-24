@@ -3127,8 +3127,10 @@ fn fetch_identity_collection_entries_by_ids(
     let mut out = Vec::with_capacity(nft_ids.len());
 
     for nft_id in nft_ids {
+        // The collection's standard's item of the id: `identity_data` is
+        // keyed by the standard and the id.
         let entry = store
-            .get_identity(nft_id)
+            .get_identity(expected_standard, nft_id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .ok_or_else(|| {
                 ApiError::internal(format!(
@@ -3138,15 +3140,6 @@ fn fetch_identity_collection_entries_by_ids(
                     expected_standard.as_str()
                 ))
             })?;
-        if entry.standard != expected_standard {
-            return Err(ApiError::internal(format!(
-                "identity collection index mismatch: collection_id=0x{}, nft_id=0x{}, expected_standard={}, entry_standard={}",
-                hex::encode(collection_id_bytes),
-                hex::encode(nft_id),
-                expected_standard.as_str(),
-                entry.standard.as_str()
-            )));
-        }
         out.push((nft_id.clone(), entry));
     }
 

@@ -1629,9 +1629,15 @@ impl<'a> StoreBatch<'a> {
 
     // ---- Identity ----
 
+    /// Write identity item `id`'s row under the entry's own standard
+    /// (`identity_data` key `standard ‖ id`,
+    /// [`keys::encode_identity_data_key`]), so a row is never written under
+    /// another standard's key. The live path writes every identity row here;
+    /// the bulk sync's object reducer keys its rows with the same encoder.
     pub fn put_identity(&mut self, id: &[u8], entry: &IdentityEntry) {
+        let key = keys::encode_identity_data_key(entry.standard, id);
         let value = bincode::serialize(entry).expect("serialize IdentityEntry");
-        self.put_cf(self.store.cf_identity_data(), id, &value);
+        self.put_cf(self.store.cf_identity_data(), key, &value);
     }
 
     pub fn put_identity_by_collection(&mut self, collection_id: &[u8], identity_id: &[u8]) {

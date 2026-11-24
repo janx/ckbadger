@@ -1264,10 +1264,14 @@ pub fn decode_spore_daily_key(key: &[u8]) -> (Vec<u8>, u32) {
 /// for one kind, so each kind's rows are one contiguous key range (the mNFT
 /// token scans and the per-transaction class seek read only their kind).
 pub mod object_outpoint_kind {
-    /// Spore, did:ckb and `.bit Cell` items, which share one id space: the
-    /// item id at its natural width (32 bytes; did:ckb also 20). By-id rows
-    /// carry the item's `AssetAction` byte for an identity, nothing for a
-    /// spore.
+    /// Spore, did:ckb, `.bit Cell` and `.cell` name items: the item id at its
+    /// natural width (32 bytes; did:ckb also 20; `.cell` 20). They share
+    /// this kind's key range; their ids are Type IDs or a hash of a label.
+    /// The `.bit` account, whose id a `.cell` sub-name's equals by
+    /// construction (`alice` under `bit` and `alice.bit`), has its own kind
+    /// ([`DOTBIT_ACCOUNT`]); its `identity_data` row is keyed by its standard
+    /// ([`super::encode_identity_data_key`]). By-id rows carry the item's
+    /// `AssetAction` byte for an identity, nothing for a spore.
     pub const SPORE_ITEM: u8 = 0x01;
     /// mNFT classes (outpoint rows only).
     pub const MNFT_CLASS: u8 = 0x02;
@@ -1313,8 +1317,9 @@ pub fn decode_spore_outpoint_key(key: &[u8]) -> (Vec<u8>, i16) {
 /// bytes, but did:ckb item ids are the type-script args verbatim and occur on
 /// chain in more than one width (390 × 32-byte and 31 × 20-byte among the 421
 /// live testnet did:ckb cells). The id is stored verbatim — the same way
-/// `CF_IDENTITY_DATA` and `identity_by_collection` key it — rather than hashed
-/// or padded, so a key still contains the id it belongs to.
+/// `identity_by_collection` keys it, and `CF_IDENTITY_DATA` after its standard
+/// byte — rather than hashed or padded, so a key still contains the id it
+/// belongs to.
 ///
 /// **Scanning contract**: a shorter id is a byte-prefix of a longer id that
 /// starts with the same bytes, so its rows share the scan prefix AND can sort
@@ -1601,6 +1606,110 @@ pub fn decode_object_by_collection_key(key: &[u8]) -> Option<(Vec<u8>, Vec<u8>)>
         return None;
     }
     Some((key[..32].to_vec(), key[32..].to_vec()))
+}
+
+// ---- Identity rows (CF_IDENTITY_DATA) ----
+
+/// The widest identity item id: a `.bit Cell` id or a did:ckb id of 32 bytes.
+pub const IDENTITY_DATA_MAX_ID_LEN: usize = HASH32_LEN;
+/// `standard(1B) ‖ id(1..=32B)`.
+pub const IDENTITY_DATA_KEY_MAX_LEN: usize = 1 + IDENTITY_DATA_MAX_ID_LEN;
+
+/// An `identity_data` key, built on the stack: `standard(1B) ‖ id(1..=32B,
+/// verbatim)`. The standard byte is
+/// [`crate::types::identity_standard_key_byte`]; the id is the item's id at its
+/// natural width (`.bit` and `.cell` 20 bytes, `.bit Cell` 32, did:ckb its type
+/// args, 20 to 32 bytes), neither hashed nor padded. Two standards' items with
+/// the same id bytes are two rows (the `.cell` sub-name `alice` under `bit` and
+/// the `.bit` account `alice.bit`), and so are a 20-byte id and a 32-byte id
+/// that starts with the same 20 bytes (different key lengths). Built only by
+/// [`encode_identity_data_key`] and split only by
+/// [`decode_identity_data_key`].
+#[derive(Clone, Copy)]
+pub struct IdentityDataKey {
+    bytes: [u8; IDENTITY_DATA_KEY_MAX_LEN],
+    len: u8,
+}
+
+impl IdentityDataKey {
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
+impl std::ops::Deref for IdentityDataKey {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for IdentityDataKey {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl std::fmt::Debug for IdentityDataKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "IdentityDataKey(0x{})", hex::encode(self.as_slice()))
+    }
+}
+
+/// The one `identity_data` key encoder: `standard ‖ id`. Every writer and
+/// reader of an identity row keys it here. An id outside `1..=32` bytes is a
+/// caller bug (every item protocol's read gives an id in that range, and the
+/// API validates its input to it): asserted, like the other key encoders.
+#[inline]
+#[track_caller]
+pub fn encode_identity_data_key(
+    standard: crate::types::IdentityStandard,
+    id: &[u8],
+) -> IdentityDataKey {
+    assert!(
+        (1..=IDENTITY_DATA_MAX_ID_LEN).contains(&id.len()),
+        "encode_identity_data_key: a {} id must be between 1 and {} bytes, got {}",
+        standard.as_str(),
+        IDENTITY_DATA_MAX_ID_LEN,
+        id.len()
+    );
+    let mut bytes = [0u8; IDENTITY_DATA_KEY_MAX_LEN];
+    bytes[0] = crate::types::identity_standard_key_byte(standard);
+    bytes[1..=id.len()].copy_from_slice(id);
+    IdentityDataKey {
+        bytes,
+        len: (1 + id.len()) as u8,
+    }
+}
+
+/// The one `identity_data` key decoder: the standard and the id of a stored
+/// key. A key without a known standard byte or with an id outside `1..=32`
+/// bytes was not written by [`encode_identity_data_key`]: an error naming it.
+pub fn decode_identity_data_key(
+    key: &[u8],
+) -> anyhow::Result<(crate::types::IdentityStandard, &[u8])> {
+    let (&byte, id) = key
+        .split_first()
+        .ok_or_else(|| anyhow::anyhow!("empty identity_data key"))?;
+    let standard = crate::types::identity_standard_from_key_byte(byte).ok_or_else(|| {
+        anyhow::anyhow!(
+            "identity_data key 0x{} starts with 0x{byte:02x}, which is no identity standard",
+            hex::encode(key)
+        )
+    })?;
+    anyhow::ensure!(
+        (1..=IDENTITY_DATA_MAX_ID_LEN).contains(&id.len()),
+        "identity_data key 0x{} carries a {}-byte {} id; ids are 1 to {} bytes",
+        hex::encode(key),
+        id.len(),
+        standard.as_str(),
+        IDENTITY_DATA_MAX_ID_LEN
+    );
+    Ok((standard, id))
 }
 
 // ---- Identity-by-collection secondary index ----
@@ -4716,6 +4825,76 @@ mod dotcell_key_tests {
     #[should_panic(expected = "name_id")]
     fn dotcell_name_by_owner_key_rejects_a_32_byte_id() {
         encode_dotcell_name_by_owner_key(&[0x11; 20], &[0x22; 32]);
+    }
+
+    /// Re-sync round D, rule 1: the `identity_data` key is `standard ‖ id`
+    /// for every standard and every id width, and decodes back to both.
+    #[test]
+    fn identity_data_key_round_trips_every_standard_and_width() {
+        for standard in crate::types::IDENTITY_STANDARDS {
+            for width in [1usize, 20, 32] {
+                let id: Vec<u8> = (0..width as u8).map(|i| i.wrapping_mul(7) ^ 0xa5).collect();
+                let key = encode_identity_data_key(standard, &id);
+                assert_eq!(key.len(), 1 + width);
+                assert_eq!(
+                    key[0],
+                    crate::types::identity_standard_key_byte(standard),
+                    "{standard:?}"
+                );
+                assert_eq!(&key[1..], id.as_slice());
+                let (decoded_standard, decoded_id) = decode_identity_data_key(&key).unwrap();
+                assert_eq!((decoded_standard, decoded_id), (standard, id.as_slice()));
+            }
+        }
+        // The standard bytes are fixed: a stored key keeps its meaning.
+        assert_eq!(
+            crate::types::IDENTITY_STANDARDS.map(crate::types::identity_standard_key_byte),
+            [0x01, 0x02, 0x03, 0x04]
+        );
+        // Two standards' keys of one id differ; a 20-byte id's key is a prefix
+        // of, not equal to, the key of a 32-byte id that starts with it.
+        let id = crate::types::derive_dotcell_id("alice.bit");
+        assert_ne!(
+            encode_identity_data_key(crate::types::IdentityStandard::DotBit, &id).as_slice(),
+            encode_identity_data_key(crate::types::IdentityStandard::DotCell, &id).as_slice()
+        );
+        let mut long = id.to_vec();
+        long.extend_from_slice(&[0x01; 12]);
+        let short_key = encode_identity_data_key(crate::types::IdentityStandard::DidCkb, &id);
+        let long_key = encode_identity_data_key(crate::types::IdentityStandard::DidCkb, &long);
+        assert_ne!(short_key.as_slice(), long_key.as_slice());
+        assert!(long_key.starts_with(short_key.as_slice()));
+    }
+
+    #[test]
+    fn identity_data_key_decoder_names_a_key_it_did_not_encode() {
+        for (key, expected) in [
+            (Vec::new(), "empty identity_data key".to_string()),
+            (
+                [&[0x09u8][..], &[0x11; 20]].concat(),
+                "starts with 0x09, which is no identity standard".to_string(),
+            ),
+            (vec![0x01], "carries a 0-byte dotbit id".to_string()),
+            (
+                [&[0x03u8][..], &[0x11; 33]].concat(),
+                "carries a 33-byte did_ckb id".to_string(),
+            ),
+        ] {
+            let error = decode_identity_data_key(&key).unwrap_err().to_string();
+            assert!(error.contains(&expected), "{error}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a dotcell id must be between 1 and 32 bytes, got 33")]
+    fn identity_data_key_encoder_rejects_a_33_byte_id() {
+        encode_identity_data_key(crate::types::IdentityStandard::DotCell, &[0x11; 33]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a did_ckb id must be between 1 and 32 bytes, got 0")]
+    fn identity_data_key_encoder_rejects_an_empty_id() {
+        encode_identity_data_key(crate::types::IdentityStandard::DidCkb, &[]);
     }
 
     #[test]

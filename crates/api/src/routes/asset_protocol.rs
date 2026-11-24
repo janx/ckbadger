@@ -953,8 +953,7 @@ pub(crate) fn protocol(
                         for(name,a,b)in [("prefix",0,1),("version",1,2),("witnessHash",2,22),("expiredAt",22,30),("account",30,content.len())]{fields.push(field(&data,name,start+a,start+b)?)}
                     }
 
-                    let linked=state.store.get_identity(&bit.account_id)?.map(|entry|->Result<Value>{
-                        anyhow::ensure!(entry.standard==ckbadger_store::IdentityStandard::DotBit,"linked .bit account has another identity standard");
+                    let linked=state.store.get_identity(ckbadger_store::IdentityStandard::DotBit,&bit.account_id)?.map(|entry|->Result<Value>{
                         let ckbadger_store::IdentityExtra::DotBit{registered_at,expired_at,..}=entry.extra else {anyhow::bail!("linked .bit account has incompatible metadata")};
                         Ok(serde_json::json!({"id":format!("0x{}",hex::encode(&bit.account_id)),"name":entry.name,"isLive":entry.is_live,"registeredAt":registered_at.map(|v|v.to_string()),"expiredAt":expired_at.map(|v|v.to_string())}))
                     }).transpose()?;
@@ -971,7 +970,7 @@ pub(crate) fn protocol(
                         Ok(mut witness)=>{witness["witnessUnreadable"]=Value::Null;witness}
                         Err(DotbitWitnessUnreadable(reason))=>serde_json::json!({"witnessUnreadable":reason}),
                     };
-                    let next_name=match &account.next_account_id {Some(next)=>state.store.get_identity(next)?.and_then(|e|e.name),None=>None};
+                    let next_name=match &account.next_account_id {Some(next)=>state.store.get_identity(ckbadger_store::IdentityStandard::DotBit,next)?.and_then(|e|e.name),None=>None};
                     let args=hex::decode(tx.outputs[index].lock.args.strip_prefix("0x").unwrap_or(&tx.outputs[index].lock.args))?;
                     let (owner,manager,lock_unreadable)=match dotbit_lock(&args) {Ok((owner,manager))=>(owner,manager,Value::Null),Err(e)=>(Value::Null,Value::Null,Value::String(format!("{e:#}")))};
                     let map=value.as_object_mut().expect("decoded account object");map.insert("accountId".into(),Value::String(format!("0x{}",hex::encode(&id))));map.insert("nextAccountId".into(),serde_json::to_value(account.next_account_id.map(|n|format!("0x{}",hex::encode(n))))?);map.insert("nextAccountName".into(),serde_json::to_value(next_name)?);map.insert("expiredAt".into(),serde_json::to_value(account.expired_at.map(|n|n.to_string()))?);map.insert("owner".into(),owner);map.insert("manager".into(),manager);map.insert("lockUnreadable".into(),lock_unreadable);
@@ -1037,13 +1036,12 @@ fn pds_groups_read(state: &crate::AppState) -> crate::response::ApiResult<Value>
         // `withoutPds` (whether they name a server is unknown).
         let mut unreadable = 0u64;
         for id in ids {
-            let entry = state.store.get_identity(&id)?.ok_or_else(|| {
-                anyhow::anyhow!("DID collection index points to missing identity")
-            })?;
-            anyhow::ensure!(
-                entry.standard == ckbadger_store::IdentityStandard::DidCkb,
-                "DID collection contains another identity standard"
-            );
+            let entry = state
+                .store
+                .get_identity(ckbadger_store::IdentityStandard::DidCkb, &id)?
+                .ok_or_else(|| {
+                    anyhow::anyhow!("DID collection index points to missing identity")
+                })?;
             if !entry.is_live {
                 continue;
             }

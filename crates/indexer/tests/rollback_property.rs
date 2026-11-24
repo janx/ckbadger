@@ -1561,6 +1561,12 @@ async fn a_rollback_inside_a_live_batch_of_two_moving_blocks_restores_the_hourly
 // ---------------------------------------------------------------------------
 
 /// The did:ckb type script (mainnet, by `type`) with these type args.
+/// The `identity_data` key of the did:ckb item `id`: the standard's byte,
+/// then the id (re-sync round D).
+fn did_identity_key(id: &[u8]) -> Vec<u8> {
+    keys::encode_identity_data_key(ckbadger_store::types::IdentityStandard::DidCkb, id).to_vec()
+}
+
 fn did_type_of(args: &[u8]) -> Script {
     Script {
         code_hash: DID_CKB_CODE_HASH.to_string(),
@@ -1843,8 +1849,9 @@ async fn a_did_ckb_typed_cell_whose_type_args_are_no_id_is_an_ordinary_cell_on_b
                 .collect()
         };
 
-        // The identity rows: the two items, no other.
-        let mut expected_ids = vec![DID_ID_32.to_vec(), DID_ID_20.to_vec()];
+        // The identity rows: the two items, no other (each key the did:ckb
+        // standard's byte and the id, re-sync round D).
+        let mut expected_ids = vec![did_identity_key(&DID_ID_32), did_identity_key(&DID_ID_20)];
         expected_ids.sort();
         assert_eq!(
             keys_of(ckbadger_store::CF_IDENTITY_DATA),
@@ -2306,7 +2313,7 @@ async fn a_did_ckb_item_beside_a_cell_without_an_id_in_one_transaction_has_the_r
             };
             assert_eq!(
                 keys_of(ckbadger_store::CF_IDENTITY_DATA),
-                vec![DID_ID_32.to_vec()],
+                vec![did_identity_key(&DID_ID_32)],
                 "{what}: identity_data holds the item and nothing else"
             );
             let outpoint = keys::encode_outpoint(&tx_hash(0x0101), 1);
@@ -2369,7 +2376,10 @@ async fn a_cell_whose_type_args_begin_with_a_live_items_id_leaves_the_item_untou
         |script: &Script| ckbadger_indexer::parser::ScriptParser::compute_script_hash(script);
     let identity_row = |store: &CkbadgerStore| {
         dump_domain(store)
-            .remove(&(ckbadger_store::CF_IDENTITY_DATA, DID_ID_32.to_vec()))
+            .remove(&(
+                ckbadger_store::CF_IDENTITY_DATA,
+                did_identity_key(&DID_ID_32),
+            ))
             .expect("the item's identity row")
     };
     let (_, at_creation, _) = did_args_chain_on_three_ways(&did_prefix_chain(Beside::PlainCell), 1)
@@ -2389,7 +2399,7 @@ async fn a_cell_whose_type_args_begin_with_a_live_items_id_leaves_the_item_untou
                 !dump
                     .keys()
                     .any(|(cf, key)| *cf == ckbadger_store::CF_IDENTITY_DATA
-                        && key.as_slice() == did_prefix_args().as_slice()),
+                        && key.get(1..) == Some(did_prefix_args().as_slice())),
                 "{what}: no identity row for the cell without an id"
             );
             let item_owner = if tip < 4 { 0x01 } else { 0x04 };
@@ -6934,7 +6944,10 @@ async fn edge_case_chain_exercises_each_edge_case() {
 
     // (d) The sub-name's parent → child row, gone below its block.
     assert!(store
-        .get_identity(&DotCellParser::derive_id(EDGE_PARENT_LABEL))
+        .get_identity(
+            ckbadger_store::types::IdentityStandard::DotCell,
+            &DotCellParser::derive_id(EDGE_PARENT_LABEL),
+        )
         .unwrap()
         .is_some());
     assert!(
@@ -6949,7 +6962,10 @@ async fn edge_case_chain_exercises_each_edge_case() {
         "the parent → child row survives a rollback below the sub-name's block"
     );
     assert!(store
-        .get_identity(&DotCellParser::derive_id(EDGE_PARENT_LABEL))
+        .get_identity(
+            ckbadger_store::types::IdentityStandard::DotCell,
+            &DotCellParser::derive_id(EDGE_PARENT_LABEL),
+        )
         .unwrap()
         .is_some());
 }
@@ -9296,4 +9312,438 @@ async fn a_dotcell_cell_under_another_namespace_is_an_ordinary_cell_on_both_sync
         let chain = foreign_namespace_chain(foreign_first, true);
         assert_rollback_properties(&chain, &single_block_plan(chain.len()), 4, &[3, 2, 1]).await;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round D: an identity row is keyed by its standard and its id
+// ---------------------------------------------------------------------------
+
+/// The label both items of one id carry: the `.bit` account `alice.bit` and
+/// the `.cell` sub-name `alice` under the name `bit` (label `alice.bit`).
+const SHARED_LABEL: &str = "alice.bit";
+
+/// The id the two items share, by construction (`blake2b(label)[..20]` for
+/// both standards).
+fn shared_id() -> [u8; 20] {
+    DotCellParser::derive_id(SHARED_LABEL)
+}
+
+/// The `identity_data` row of `standard`'s item `id`, decoded, or `None`.
+fn identity_entry(
+    store: &CkbadgerStore,
+    standard: ckbadger_store::types::IdentityStandard,
+    id: &[u8],
+) -> Option<ckbadger_store::types::IdentityEntry> {
+    store.get_identity(standard, id).unwrap()
+}
+
+/// Which of the two items of [`shared_id`] an event moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SharedItem {
+    Dotbit,
+    Dotcell,
+}
+
+impl SharedItem {
+    fn standard(self) -> ckbadger_store::types::IdentityStandard {
+        match self {
+            Self::Dotbit => ckbadger_store::types::IdentityStandard::DotBit,
+            Self::Dotcell => ckbadger_store::types::IdentityStandard::DotCell,
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::Dotbit => Self::Dotcell,
+            Self::Dotcell => Self::Dotbit,
+        }
+    }
+}
+
+/// What a block of a shared-id chain does to one of the two items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SharedEvent {
+    /// Created (the first registration, or a later one of a burnt item).
+    Create(SharedItem),
+    /// Spent into its own cell under a new owner.
+    Transfer(SharedItem),
+    /// Spent into a plain cell.
+    Burn(SharedItem),
+}
+
+impl SharedEvent {
+    fn item(self) -> SharedItem {
+        match self {
+            Self::Create(item) | Self::Transfer(item) | Self::Burn(item) => item,
+        }
+    }
+}
+
+/// The events of [`shared_id_chain`], block 1 on. `first` is created first;
+/// when `first_live` is false it is burnt before the other is created and
+/// registered again after it. Every block moves one item.
+fn shared_id_events(first: SharedItem, first_live: bool) -> Vec<SharedEvent> {
+    let second = first.other();
+    let mut events = vec![SharedEvent::Create(first)];
+    if first_live {
+        events.push(SharedEvent::Create(second));
+    } else {
+        events.push(SharedEvent::Burn(first));
+        events.push(SharedEvent::Create(second));
+        events.push(SharedEvent::Create(first));
+    }
+    events.extend([
+        SharedEvent::Transfer(first),
+        SharedEvent::Transfer(second),
+        SharedEvent::Burn(first),
+        SharedEvent::Burn(second),
+    ]);
+    events
+}
+
+/// The `.bit` account cell of [`shared_id`] under `owner`.
+fn shared_dotbit_cell(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+    typed(
+        capacity_ckb,
+        owner,
+        dotbit_type(),
+        &dotbit_data(shared_id()),
+    )
+}
+
+/// The `.cell` name of [`SHARED_LABEL`] owned by `owner`.
+fn shared_dotcell_cell(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+    dotcell_name(capacity_ckb, SHARED_LABEL, [owner; 20])
+}
+
+/// The owners of the two items, before and after their transfer.
+const SHARED_DOTBIT_OWNERS: [u8; 2] = [0x41, 0x42];
+const SHARED_DOTCELL_OWNERS: [u8; 2] = [0x51, 0x52];
+
+/// A chain of [`shared_id_events`]: block n (n ≥ 1) does event n-1 in one
+/// transaction (tag `0x0100 * n + 1`). A `.bit` creation carries the DAS
+/// witness naming the account; every `.cell` output its records witness at
+/// its own index.
+fn shared_id_chain(first: SharedItem, first_live: bool) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let events = shared_id_events(first, first_live);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let mut funding_index = 0u32;
+    // Each item's live cell: (tx tag, capacity).
+    let mut live: BTreeMap<&'static str, (u16, u64)> = BTreeMap::new();
+    let key = |item: SharedItem| match item {
+        SharedItem::Dotbit => "dotbit",
+        SharedItem::Dotcell => "dotcell",
+    };
+    for (index, event) in events.iter().enumerate() {
+        let n = index as u64 + 1;
+        let tag = 0x0100 * n as u16 + 1;
+        let (inputs, outputs, witnesses) = match *event {
+            SharedEvent::Create(item) => {
+                let funding_input = funding(funding_index);
+                funding_index += 1;
+                let (cell, witnesses) = match item {
+                    SharedItem::Dotbit => (
+                        shared_dotbit_cell(1_000, SHARED_DOTBIT_OWNERS[0]),
+                        vec![encode_dotbit_account_cell_witness(
+                            &shared_id(),
+                            SHARED_LABEL,
+                        )],
+                    ),
+                    SharedItem::Dotcell => (
+                        shared_dotcell_cell(1_000, SHARED_DOTCELL_OWNERS[0]),
+                        vec![witness_with_records(&[0, 0]), "0x".to_string()],
+                    ),
+                };
+                live.insert(key(item), (tag, 1_000));
+                (
+                    vec![funding_input],
+                    vec![cell, plain(FUND - 1_001, 0x30 + n as u8)],
+                    witnesses,
+                )
+            }
+            SharedEvent::Transfer(item) => {
+                let (from, capacity) = live[key(item)];
+                let (cell, witnesses) = match item {
+                    SharedItem::Dotbit => (
+                        shared_dotbit_cell(capacity - 1, SHARED_DOTBIT_OWNERS[1]),
+                        vec![encode_dotbit_account_cell_witness(
+                            &shared_id(),
+                            SHARED_LABEL,
+                        )],
+                    ),
+                    SharedItem::Dotcell => (
+                        shared_dotcell_cell(capacity - 1, SHARED_DOTCELL_OWNERS[1]),
+                        vec![witness_with_records(&[0, 0])],
+                    ),
+                };
+                live.insert(key(item), (tag, capacity - 1));
+                (vec![input(tx_hash(from), 0)], vec![cell], witnesses)
+            }
+            SharedEvent::Burn(item) => {
+                let (from, capacity) = live.remove(key(item)).expect("a live item to burn");
+                (
+                    vec![input(tx_hash(from), 0)],
+                    vec![plain(capacity - 1, 0x3f)],
+                    vec![],
+                )
+            }
+        };
+        chain.push(t(n), vec![tx(tag, inputs, outputs, witnesses)]);
+    }
+    chain.blocks
+}
+
+/// The rows of `item`'s standard in a dump: its `identity_data` rows (the
+/// standard's key byte), its out point rows (`.bit`: kind 0x04; `.cell`:
+/// kind 0x01, the only kind-0x01 item of these chains), the `.cell` owner
+/// index, and every row keyed by its collection (the sentinel, and for the
+/// `.cell` name its parent's padded id): aggregate, members, owner counts,
+/// activity feed and days, hourly and daily statistics.
+fn shared_item_rows(dump: &Dump, item: SharedItem) -> Dump {
+    let standard = item.standard();
+    let sentinel = standard.sentinel_collection_id();
+    let parent = keys::pad_id_32(&DotCellParser::derive_id("bit"));
+    dump.iter()
+        .filter(|((cf, key), _)| {
+            if !ITEM_ROW_CFS.contains(cf) {
+                return false;
+            }
+            if *cf == ckbadger_store::CF_IDENTITY_DATA {
+                return key.first()
+                    == Some(&ckbadger_store::types::identity_standard_key_byte(standard));
+            }
+            if *cf == ckbadger_store::CF_OBJECT_OUTPOINTS
+                || *cf == ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID
+            {
+                return key.first()
+                    == Some(match item {
+                        SharedItem::Dotbit => &0x04,
+                        SharedItem::Dotcell => &0x01,
+                    });
+            }
+            if *cf == ckbadger_store::CF_DOTCELL_NAME_BY_OWNER {
+                return item == SharedItem::Dotcell;
+            }
+            key.windows(32).any(|window| {
+                window == sentinel.as_slice()
+                    || (item == SharedItem::Dotcell && window == parent.as_slice())
+            })
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// What the store must say of `item` after `events` (the chain's blocks to
+/// the tip): `None` before its creation, else whether it is live and its
+/// owner's index (0 before its transfer, 1 after).
+fn shared_item_state(events: &[SharedEvent], item: SharedItem) -> Option<(bool, usize)> {
+    let mut state = None;
+    for event in events.iter().filter(|event| event.item() == item) {
+        state = Some(match event {
+            SharedEvent::Create(_) => (true, 0),
+            SharedEvent::Transfer(_) => (true, 1),
+            SharedEvent::Burn(_) => (false, state.map_or(0, |(_, owner)| owner)),
+        });
+    }
+    state
+}
+
+/// The rows a store holds for the two items at a tip, against what the events
+/// to the tip say: each item's row under its own standard (live or not, its
+/// name, its owner), no row under the two other standards, each collection's
+/// counts.
+fn assert_shared_id_rows(what: &str, store: &CkbadgerStore, events: &[SharedEvent]) {
+    use ckbadger_store::types::{IdentityExtra, IdentityStandard};
+    let id = shared_id();
+    for standard in [IdentityStandard::DidCkb, IdentityStandard::BitCell] {
+        assert!(
+            identity_entry(store, standard, &id).is_none(),
+            "{what}: no {standard:?} row of the id"
+        );
+    }
+    let mut rows = 0;
+    for item in [SharedItem::Dotbit, SharedItem::Dotcell] {
+        let standard = item.standard();
+        let entry = identity_entry(store, standard, &id);
+        let agg = store
+            .get_identity_collection_aggregate(standard.sentinel_collection_id())
+            .unwrap();
+        let Some((live, owner)) = shared_item_state(events, item) else {
+            assert!(
+                entry.is_none(),
+                "{what}: no {item:?} row before its creation"
+            );
+            assert!(agg.is_none(), "{what}: no {item:?} collection before it");
+            continue;
+        };
+        rows += 1;
+        let entry = entry.unwrap_or_else(|| panic!("{what}: the {item:?} row of the id"));
+        assert_eq!(entry.standard, standard, "{what}: {item:?}");
+        assert_eq!(entry.is_live, live, "{what}: {item:?} live");
+        let agg = agg.unwrap_or_else(|| panic!("{what}: the {item:?} collection"));
+        assert_eq!(
+            (agg.total_count, agg.live_count, agg.holders_count),
+            (1, i64::from(live), i64::from(live)),
+            "{what}: the {item:?} collection counts its one item"
+        );
+        match item {
+            SharedItem::Dotbit => {
+                assert_eq!(entry.name.as_deref(), Some(SHARED_LABEL), "{what}");
+                assert!(
+                    matches!(entry.extra, IdentityExtra::DotBit { .. }),
+                    "{what}: {:?}",
+                    entry.extra
+                );
+                let expected_owner = live.then(|| {
+                    ckbadger_indexer::parser::ScriptParser::compute_script_hash(&lock(
+                        SHARED_DOTBIT_OWNERS[owner],
+                    ))
+                    .to_vec()
+                });
+                assert_eq!(entry.owner_lock_hash, expected_owner, "{what}: .bit owner");
+            }
+            SharedItem::Dotcell => {
+                assert_eq!(
+                    entry.name.as_deref(),
+                    Some("alice.bit.cell"),
+                    "{what}: the .cell name"
+                );
+                let IdentityExtra::DotCell {
+                    owner_hash20,
+                    label,
+                    parent_id,
+                    ..
+                } = &entry.extra
+                else {
+                    panic!("{what}: {:?}", entry.extra)
+                };
+                assert_eq!(label, SHARED_LABEL, "{what}");
+                assert_eq!(
+                    *parent_id,
+                    Some(DotCellParser::derive_id("bit")),
+                    "{what}: a sub-name of bit"
+                );
+                assert_eq!(
+                    *owner_hash20, [SHARED_DOTCELL_OWNERS[owner]; 20],
+                    "{what}: .cell owner"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        store.list_identities(usize::MAX).unwrap().len(),
+        rows,
+        "{what}: one identity row an item"
+    );
+}
+
+/// One shape of the shared id: neither sync path stops at any tip; the bulk
+/// sync and the live path (a block a batch, the chain in one batch, every cut
+/// of the plan, the parser ahead of the writer) write one store; each item's
+/// row is under its own standard; at every block the rows of the item the
+/// block does not move are byte for byte those of the block before, and the
+/// rows of the one it moves change; every block rolls back byte for byte and
+/// replays to the same store.
+async fn assert_shared_id_shape(first: SharedItem, first_live: bool) {
+    let name = format!(
+        "{first:?} first, {}",
+        if first_live {
+            "live when the other is created"
+        } else {
+            "burnt before the other is created"
+        }
+    );
+    let chain = shared_id_chain(first, first_live);
+    let events = shared_id_events(first, first_live);
+    let last = chain.len() - 1;
+    let mut previous: Option<Dump> = None;
+    for tip in 1..=last {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("{name}, tip {tip}: {stops}"));
+        assert_three_ways_write_one_store_at(
+            &format!("{name}, tip {tip}: "),
+            &bulk,
+            &per_block,
+            &one_batch,
+        );
+        for plan_cut in 2..=last {
+            let live = open_stores();
+            sync_prefix(&live, &chain, &chunked_plan(chain.len(), plan_cut), 0, tip).await;
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("{name}, tip {tip}: live ({plan_cut} blocks a batch) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            assert_shared_id_rows(&format!("{name}, tip {tip}, {path}"), store, &events[..tip]);
+        }
+        let dump = dump_domain(&bulk.domain);
+        let moved = events[tip - 1].item();
+        if let Some(before) = &previous {
+            assert_eq!(
+                shared_item_rows(&dump, moved.other()),
+                shared_item_rows(before, moved.other()),
+                "{name}, tip {tip} ({:?}): the {:?} rows do not move",
+                events[tip - 1],
+                moved.other()
+            );
+            assert_ne!(
+                shared_item_rows(&dump, moved),
+                shared_item_rows(before, moved),
+                "{name}, tip {tip} ({:?}): the {moved:?} rows move",
+                events[tip - 1]
+            );
+        }
+        previous = Some(dump);
+    }
+    let forks: Vec<usize> = (0..last).collect();
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), last, &forks).await;
+}
+
+/// Rules 1 and 2: the `.bit` account `alice.bit`, then the `.cell` sub-name
+/// `alice` under `bit` while the account is live. RED at 4535d291: both sync
+/// paths stopped at the name ("identity id 0x631b…b044 already used by
+/// standard dotbit — dotcell id collision").
+#[tokio::test]
+async fn a_dotbit_account_then_a_dotcell_name_of_its_id_are_two_items_on_both_sync_paths() {
+    assert_shared_id_shape(SharedItem::Dotbit, true).await;
+}
+
+/// The `.cell` name first, live; then the `.bit` account. RED at 4535d291:
+/// the bulk sync stopped at the account ("identity action missing prior
+/// owner": it took the name's row for the account's), and so did the live
+/// path.
+#[tokio::test]
+async fn a_dotcell_name_then_a_dotbit_account_of_its_id_are_two_items_on_both_sync_paths() {
+    assert_shared_id_shape(SharedItem::Dotcell, true).await;
+}
+
+/// The `.bit` account burnt before the name is created, then registered
+/// again. RED at 4535d291: the name stopped both paths ("dotcell id
+/// collision").
+#[tokio::test]
+async fn a_burnt_dotbit_account_and_a_dotcell_name_of_its_id_are_two_items_on_both_sync_paths() {
+    assert_shared_id_shape(SharedItem::Dotbit, false).await;
+}
+
+/// The `.cell` name burnt before the account is created, then registered
+/// again. RED at 4535d291: the bulk sync stopped at the account (".bit
+/// account id collides with non-dotbit identity entry"); the live path wrote
+/// the account over the name's row and stopped at the name's registration
+/// ("dotcell id collision").
+#[tokio::test]
+async fn a_burnt_dotcell_name_and_a_dotbit_account_of_its_id_are_two_items_on_both_sync_paths() {
+    assert_shared_id_shape(SharedItem::Dotcell, false).await;
 }
