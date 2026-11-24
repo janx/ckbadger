@@ -338,7 +338,19 @@ The parent→child index lists every sub-name ever registered under a parent, re
 included; liveness is decided on read, so `children` and `…/children` serve live sub-names only,
 in id order. The detail carries the first 50; `…/children?cursor=<childrenNextCursor>` pages
 through the rest with the same `nextCursor` contract as every list. A child row that is missing
-or not a `.cell` identity is a `500` naming the parent and the child.
+is a `500` naming the parent and the child.
+
+**One id, two standards**
+
+Each route reads the item of its own standard: `identity_data` is keyed by the standard and the
+id (re-sync round D), and the four standards' ids are not one id space (the `.cell` sub-name
+`alice` under `bit` has the label `alice.bit` and so the id of the `.bit` account `alice.bit`).
+Both items are served, each by its own routes, its cells' `display` and its collection's list; an
+id that only another standard holds is a `404` "… not found" under this one (item, activities,
+children, `cell-versions`, `protocol`). A `.bit` item's `name` is what a DAS witness last stated,
+`null` while no witness has named the account (never its id in hex); `registeredAt` and `status`
+likewise are a witness's, kept when a later cell's transaction carries no witness for the
+account, and absent while none has stated them.
 
 ---
 

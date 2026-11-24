@@ -344,6 +344,29 @@ use rocksdb::DB;
 ///   the commitment index's key): the marker's key and value are the `.bit`
 ///   one's, the rows differ in which cells have them.
 ///
+///   Round D, "an identity row is keyed by its standard and its id, and a
+///   `.bit` account keeps the fields a witness stated": `identity_data` is
+///   keyed `standard(1B) ‖ id` (`keys::encode_identity_data_key`; `.bit` 01,
+///   `.bit Cell` 02, did:ckb 03, `.cell` 04), every key one byte longer than a
+///   layout-12 key, the values as they were but a `.bit` account's witness
+///   fields. What a layout-12 store holds otherwise:
+///   - every identity row under the bare id, the four standards in one id
+///     space: the `.cell` sub-name `alice` under `bit` (label `alice.bit`)
+///     and the `.bit` account `alice.bit` were one row, so the second of the
+///     two stopped both sync paths ("dotcell id collision", "identity action
+///     missing prior owner", ".bit account id collides with non-dotbit
+///     identity entry"), or the live path wrote the account over a burnt
+///     name's row (the API then answered 500 for the name's cell);
+///   - a `.bit` account no DAS witness named stored with its id in hex as its
+///     name, and an AccountCell re-created by a transaction without its
+///     AccountCellData witness erased the name, `registered_at` and `status`
+///     an earlier witness stated; both are now this witness's value, else
+///     the row's, else none, by one function both paths call.
+///
+///   Round D changes the `identity_data` key and no other row's form: the
+///   indexes that point at an identity (by collection, by owner, by out
+///   point, the derived `bit_cell_by_account`) already name one standard.
+///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
@@ -374,7 +397,9 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      class not live on the live path as on the bulk sync, the daily rows of an item's \
      collection by the cell's own read on the live path as on the bulk sync, an m-NFT token id \
      that two live cells hold one row on both sync paths, a Spore's cluster read from its data \
-     as the Spore contracts read it, the .cell namespace a fact of the network";
+     as the Spore contracts read it, the .cell namespace a fact of the network, an identity row \
+     keyed by its standard and its id, a .bit account's name, registered_at and status what a \
+     witness stated, else its row's, else none";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

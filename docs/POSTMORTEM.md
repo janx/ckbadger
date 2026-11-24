@@ -3058,11 +3058,12 @@ two live cells hold ("m-NFT token already consumed" / "mnft token already consum
 still stop a sync, open for a later round: a `.bit Cell` under the did-cell-type binary's
 registered data-hash pairs, which no script checks by the saved source, so two with the same type
 args both spent stop both paths ("`.bit Cell` identity already consumed", "consume_spore:
-identity already consumed") and one whose type args are another identity standard's id stops them
-("collides with another identity standard"); the `.cell` name and the `.bit` AccountCell under
-their binaries' data-hash pairs, the same class, not established; a `.cell` name and a `.bit`
-account that share an id (both paths stop when the name comes second; the bulk sync when the
-account does, the live path at the name's next spend).
+identity already consumed"); the `.cell` name and the `.bit` AccountCell under their binaries'
+data-hash pairs, the same class, not established. (Re-sync round D, the same layout: an identity
+row is keyed by its standard and its id, so a `.bit Cell` whose type args are another identity
+standard's id, and a `.cell` name and a `.bit` account that share an id, are two rows and stop
+neither path; the stops "collides with another identity standard" and "dotcell id collision"
+are gone.)
 The two `.cell` regressions above are re-pinned as
 `dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
 `a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its

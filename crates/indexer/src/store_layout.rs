@@ -400,7 +400,12 @@ pub(crate) mod tests {
     /// saw for the network's; it also stopped at the second spend of an m-NFT
     /// token id two live cells held, and put a Spore whose `SporeData` has a
     /// fourth field in the cluster that field named (re-sync round C, round
-    /// 2); nothing in a row tells which build wrote it.
+    /// 2); it keyed every identity row by its bare id, so the `.cell` sub-name
+    /// `alice` under `bit` and the `.bit` account `alice.bit` were one row,
+    /// stored a `.bit` account no witness named with its id in hex as its
+    /// name and let a witness-less AccountCell erase the fields an earlier
+    /// witness stated (re-sync round D); nothing in a row tells which build
+    /// wrote it.
     /// Refused before anything is written, both layouts named.
     #[test]
     fn a_store_stamped_before_the_unreadable_protocol_cell_rule_is_refused_before_anything_is_written(
@@ -436,6 +441,11 @@ pub(crate) mod tests {
                     "a Spore's cluster read from its data as the Spore contracts read it"
                 )
                 && words.contains("the .cell namespace a fact of the network")
+                && words.contains("an identity row keyed by its standard and its id")
+                && words.contains(
+                    "a .bit account's name, registered_at and status what a witness stated, else \
+                     its row's, else none"
+                )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
         );
