@@ -13,6 +13,22 @@ const HASH_TYPE_BYTE = { data: 0, type: 1, data1: 2, data2: 4 } as const;
 /** JoyID's lock code hash (mainnet), for a party on a lock that is not the default. */
 export const JOYID_CODE_HASH = '0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323';
 
+/**
+ * A lock with 600 bytes of args, which has an address like any other (RFC 0021 sets no length
+ * limit; 1,023 characters is the `bech32` crate's limit, not the RFC's): JoyID by type, args
+ * 0xab × 600, on mainnet. Its address, 1,025 characters, is the independent BIP-350 encoder's with
+ * no length cap (`lane-A-bip350-reference.py` of the 2026-11-12 review), not this file's
+ * `ckbAddress`; its lock hash is the script's blake2b (CKB personalisation).
+ */
+export const LONG_ARGS_JOYID = {
+  codeHash: JOYID_CODE_HASH,
+  hashType: 'type' as const,
+  args: `0x${'ab'.repeat(600)}`,
+  address:
+    'ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqdt4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2crt2zq4',
+  lockHash: '0xa2ffc4389222a0b195f2ea0e9021bb5efa806d15d9623be38af52be2620ef940',
+};
+
 function polymod(values: number[]): number {
   let chk = 1;
   for (const v of values) {

@@ -17,7 +17,7 @@ import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
-import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
+import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { feedSamples } from '@/__tests__/msw/fixtures/home';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
 import { TokenHolders } from '@/components/asset/token-holders';
@@ -381,12 +381,20 @@ describe('the transaction’s cell tiles read the same decision', () => {
   // B4 second fix round (review-rules-fixes-logic MUST 2, tests MUST-1; the two refusals the
   // removed lockCodeHashesByAddress tests held): a tile's owner and its lock are one cell's, so a
   // cell with an address and no lock, or an address that spells another lock, is refused with the
-  // transaction and the cell named; a lock with no address form (args over 599 bytes: the API
-  // sends no address) is owned by its lock hash, as a row writes a party with no address.
+  // transaction and the cell named. Lane "address without a length limit": every lock has an
+  // address (RFC 0021 sets no length limit), so a cell with a lock and no address is refused too,
+  // and a lock with 600 bytes of args is owned by its address like any other.
   it('refuses a cell with an address and no lock, naming the transaction and the output', () => {
     const cell = { ...output(JOYID_CODE_HASH, false, 'nolock'), lock: null };
     expect(() => cellTiles(txOf([cell]), LOOKUP)).toThrow(
       `Transaction 0x${'ee'.repeat(32)} missing required field "output 0.lock"`
+    );
+  });
+
+  it('refuses a cell with a lock and no address, naming the transaction and the output', () => {
+    const cell = { ...output(JOYID_CODE_HASH, false, 'noaddr'), address: null };
+    expect(() => cellTiles(txOf([cell]), LOOKUP)).toThrow(
+      `Transaction 0x${'ee'.repeat(32)} missing required field "output 0.address"`
     );
   });
 
@@ -422,11 +430,17 @@ describe('the transaction’s cell tiles read the same decision', () => {
     );
   });
 
-  it('owns a cell with no address form by its lock hash, its lock in words', () => {
-    const args = `0x${'ab'.repeat(600)}`;
+  // RE-PINNED (lane "address without a length limit"; it was 'owns a cell with no address form by
+  // its lock hash, its lock in words', a cell the API sent with a lock and a null address on the
+  // ruling that a lock with more than 599 bytes of args has no address; RFC 0021 sets no length
+  // limit, 1,023 characters is the `bech32` crate's): the cell comes with its 1,025-character
+  // address and is owned by it, at the row size, its lock in words.
+  it('owns a cell whose lock has 600 bytes of args by its address, its lock in words', () => {
+    const { address, args } = LONG_ARGS_JOYID;
+    expect(address).toHaveLength(1025);
     const cell = {
       ...output(JOYID_CODE_HASH, false, 'long'),
-      address: null,
+      address,
       lock: { codeHash: JOYID_CODE_HASH, hashType: 'type', args },
     };
     const [tile] = cellTiles(txOf([cell]), LOOKUP).outputs;
@@ -437,8 +451,8 @@ describe('the transaction’s cell tiles read the same decision', () => {
       </span>
     );
     const owner = screen.getByTestId('owner').querySelector('a')!;
-    expect(owner).toHaveAttribute('href', `/mainnet/address/0x${'1'.repeat(64)}`);
-    expect(owner).toHaveTextContent(/^0x11111111…111111$/);
+    expect(owner).toHaveAttribute('href', `/mainnet/address/${address}`);
+    expect(owner).toHaveTextContent(new RegExp(`^ckb1…${address.slice(-8)}$`));
     expect(screen.getByTestId('lock')).toHaveTextContent(/^JoyID$/);
   });
 

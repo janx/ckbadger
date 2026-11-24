@@ -224,8 +224,8 @@ function partyClause(party: DotCellPartyRef): string {
 /**
  * A `.cell` party's fact. Its owner line is drawn as every identity page's owner line is (lane D2,
  * PB-22: one owner line on the four pages): an address is the `Address` at the row size in the
- * body step, its lock named in the note (`ownerFact`); a lock the API resolved to no address is
- * its hash, linked; a bare prefix is the prefix, unlinked.
+ * body step, its lock named in the note (`ownerFact`); a lock hash the API sends with no address
+ * (its script not indexed) is its hash, linked; a bare prefix is the prefix, unlinked.
  */
 function partyFact(label: string, party: DotCellPartyRef): AssetMetric {
   return {

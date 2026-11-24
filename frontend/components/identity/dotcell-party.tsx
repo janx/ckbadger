@@ -54,8 +54,9 @@ function PartyIdentity({ party, size }: { party: PartyDisplay; size: ShortSize |
     );
   }
 
-  // Resolved to a lock hash the address page accepts, but the script encodes
-  // to no address (an unencodable lock).
+  // A full lock hash the API sends with no address: its script is not indexed
+  // (a sale's seller); the address page accepts the hash. Every known lock has
+  // an address.
   if (party.lockHash) {
     return (
       // the lock hash is the link to its address, not a copy target (lane c2-finish, rulings

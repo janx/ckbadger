@@ -717,7 +717,8 @@ export interface CobuildAction {
 /** F2-tx (R2b-a 36): an input lock whose inputs hold more than the transaction returns to it. */
 export interface TransactionFeePayer {
   lockHash: string;
-  address: string | null;
+  /** The paying lock's address: every lock has one (RFC 0021 sets no length limit). */
+  address: string;
   /** Shannons, > 0. */
   outflow: string;
 }
@@ -828,7 +829,8 @@ interface TransactionDetail extends Omit<
     /**
      * The consumed cell's scripts and address: absent while a pool transaction's input is not
      * resolved yet, and `null` (the API's `Option`) for a cellbase's one input, the null out point
-     * (`txHash` all zeros, `index` -1), which has no cell behind it.
+     * (`txHash` all zeros, `index` -1), which has no cell behind it. A cell's lock always comes with
+     * its address: every lock has one (RFC 0021 sets no length limit).
      */
     lock?: Script | null;
     type?: Script | null;
@@ -6070,7 +6072,7 @@ interface DaoAnchor {
 interface DaoDepositorRow {
   rank: number;
   lockScriptHash: string;
-  /** Round 3 (contracts L1): null when the lock encodes to no address (name it by lock hash). */
+  /** The depositor's address (every lock has one); null only when its lock script is not indexed (name it by lock hash). */
   address: string | null;
   /** Shannons. */
   capacity: string;

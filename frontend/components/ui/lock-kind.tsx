@@ -45,8 +45,10 @@ const COLUMN_WORDS = cn(LOCK_WORDS, 'text-meta min-w-0 truncate leading-4');
  * The lock of an API row (a holder, an owner, a token's issuer, a supply event): the registry's name
  * and the lock's code hash as the API sends them (a name comes with its code hash, Round 3 R-2),
  * and where the row has an address, the lock read off it, which carries the hash type and decides.
- * A row that sends its lock's hash type (a DAO depositor's `lockHashType`; lane B4 third round) is
- * decided by it where it has no address; where it has one, the address must spell that hash type.
+ * A row that sends its lock's hash type (a DAO depositor's `lockHashType`; lane B4 third round):
+ * where the row has an address, the address must spell that hash type. A row has no address only
+ * where its lock is not known (not indexed, a prefix resolved to no lock), and the API then sends no
+ * code hash or hash type either: every known lock has an address (RFC 0021 sets no length limit).
  */
 export function rowLockFacts({
   lockKind,
@@ -93,9 +95,10 @@ function hashTypeOf(value: string, where: string): ScriptRefHashType {
 
 /**
  * A cell's lock (a transaction's input or output, a version of an item's cell): its script and the
- * registry's name for its code hash. Its owner's address, where it has one, is that script spelled
- * (lane B4 second fix round): an address that spells another lock (code hash, hash type or args)
- * is refused with `where` named, as is a hash type the chain does not have.
+ * registry's name for its code hash. Its owner's address, where the caller passes one (a cell
+ * always has one; a lock group, which is no cell, passes none), is that script spelled (lane B4
+ * second fix round): an address that spells another lock (code hash, hash type or args) is refused
+ * with `where` named, as is a hash type the chain does not have.
  */
 export function cellLockFacts(
   cell: {
@@ -127,8 +130,8 @@ export function cellLockFacts(
 /**
  * A transaction party's lock: the registry's name the API sends and, where the party has an
  * address, the lock read off it (a feed's party carries no code hash). A party with no address (its
- * lock too long for one, or a protocol's prefix not resolved) is written by its lock hash and keeps
- * the name alone.
+ * lock not known, or a protocol's prefix not resolved) is written by its lock hash or its prefix and
+ * keeps the name alone.
  */
 export function partyLockFacts(party: ParticipantRef): LockFacts {
   return namedPartyLockFacts({

@@ -324,8 +324,9 @@ const GLOBAL_ACTIVITY_PARTIES_NOTE =
 function renderGlobalActivityRows(activities: GlobalActivity[]): unknown[][] {
   return activities.map((activity) => {
     const classified = classifyActivity(activity);
-    // The most specific identity the API gave: an address, else the lock hash
-    // of a lock that encodes to no address, else a protocol-named prefix.
+    // The most specific identity the API gave: an address (every known lock has
+    // one), else the lock hash of a lock whose script is not known, else a
+    // protocol-named prefix.
     const party = activity.participants[0];
     // No party: say so ("-", as every absent cell here), never an empty address or 0 CKB.
     const addr = party ? (party.address ?? party.lockHash ?? party.lockHashPrefix) : null;

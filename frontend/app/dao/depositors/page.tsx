@@ -62,8 +62,8 @@ function Ckb({ shannons, form }: { shannons: string; form: AmountForm }) {
 }
 
 /**
- * A depositor by address, or by its lock hash when the lock encodes to no address (L1), at the
- * form's size (U-09). In the table it is the row's key (table-rows T5): `className` sets it at body
+ * A depositor by address, or by its lock hash when its lock script is not indexed (every known
+ * lock has an address), at the form's size (U-09). In the table it is the row's key (table-rows T5): `className` sets it at body
  * on the row's 18 px line.
  */
 function Depositor({
@@ -109,9 +109,9 @@ const columns = (rows: readonly DaoDepositorRow[]): ListColumn<DaoDepositorRow>[
   {
     key: 'depositor',
     label: 'Depositor',
-    // The key at 14 px: an address at the row size (13 characters) or, for a lock no address
-    // encodes, its lock hash at the row size, "0x12345678…abcdef" (17, 142.8, the wider), and the
-    // gap. It was 260.
+    // The key at 14 px: an address at the row size (13 characters) or, for a lock not indexed,
+    // its lock hash at the row size, "0x12345678…abcdef" (17, 142.8, the wider), and the gap. It
+    // was 260.
     minWidth: columnPx(
       textPx(
         Math.max(shortChars(SHORT_FORMS.row.address), shortChars(SHORT_FORMS.row.hash)),

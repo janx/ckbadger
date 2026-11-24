@@ -1,4 +1,4 @@
-import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
+import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { tokenProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -511,16 +511,19 @@ describe('TokenDetailPage', () => {
     expect(metrics.querySelector('[data-lock-kind]')).toBeNull();
     expect(metrics).not.toHaveTextContent(/lock kind unavailable/i);
   });
-  // A4b review: an issuer whose lock has no address form (args longer than an address can carry)
-  // comes with a null address and its lock's code hash and kind: the metrics name it by its lock
-  // hash, linked to the address page that takes a lock hash, and by its lock kind.
-  it('names an issuer whose lock has no address form by its lock hash and kind (A4b review)', async () => {
+  // RE-PINNED (lane "address without a length limit"; it was the A4b review's case of a lock with
+  // "no address form", a null address beside a known lock, named by its lock hash; RFC 0021 sets no
+  // length limit, 1,023 characters is the `bech32` crate's): a lock with 600 bytes of args comes
+  // with its 1,025-character address, and the metrics name it by it at the row size
+  // (the whole address in the link) and by its lock kind.
+  it('names an issuer whose lock has 600 bytes of args by its address and kind', async () => {
+    const { address, lockHash } = LONG_ARGS_JOYID;
+    const tail = address.slice(-8);
     vi.mocked(api.getToken).mockResolvedValue({
       ...mockToken,
       issuer: {
-        lockHash: other,
-        address: null,
-        // B4 fix round: a real other lock (the made-up 0x9b… is no SECP256K1/blake160)
+        lockHash,
+        address,
         lockCodeHash: JOYID_CODE_HASH,
         lockKind: 'JoyID',
       },
@@ -528,11 +531,12 @@ describe('TokenDetailPage', () => {
     render(<TokenDetailPage typeHash={hash} />);
     await screen.findByRole('heading', { name: 'TEST' });
     const metrics = screen.getByRole('region', { name: 'Metrics' });
-    expect(within(metrics).getByRole('link', { name: /^0x3434/ })).toHaveAttribute(
-      'href',
-      expect.stringMatching(new RegExp(`/address/${other}$`))
+    expect(
+      within(metrics).getByRole('link', { name: new RegExp(`^ckb1…${tail}$`) })
+    ).toHaveAttribute('href', expect.stringMatching(new RegExp(`/address/${address}$`)));
+    expect(metrics).toHaveTextContent(
+      new RegExp(`${tail} · JoyID · owner lock proven by token script`)
     );
-    expect(metrics).toHaveTextContent(/343434 · JoyID · owner lock proven by token script/);
   });
   it('shows source errors instead of empty history and supports all-holder cursor paging', async () => {
     vi.mocked(api.getTokenHistory).mockRejectedValue(new Error('History read failed'));

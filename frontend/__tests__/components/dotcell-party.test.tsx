@@ -23,7 +23,10 @@ describe('DotCellParty', () => {
     expect(screen.queryByText('unresolved')).not.toBeInTheDocument();
   });
 
-  it('links a lock that encodes to no address by its full lock hash', () => {
+  // Re-worded (lane "address without a length limit": every known lock has an address, so a full
+  // lock hash with no address is a lock whose script is not indexed, a sale's seller; it said "a
+  // lock that encodes to no address"); its assertions are unchanged.
+  it('links a party whose lock is not indexed by its full lock hash', () => {
     render(<DotCellParty party={{ hashPrefix: PREFIX, lockHash: LOCK_HASH, address: null }} />);
     expect(screen.getByRole('link')).toHaveAttribute('href', `/mainnet/address/${LOCK_HASH}`);
     expect(screen.queryByText('unresolved')).not.toBeInTheDocument();
