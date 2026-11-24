@@ -29,7 +29,9 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/fiber/network", get(get_network))
 }
 
+mod delay;
 mod evidence;
+use delay::{delay_fields, FiberDelaySince, FiberEpochDelay};
 use evidence::get_channel_evidence;
 
 // ── Response types ──────────────────────────────────────────────────────
@@ -59,9 +61,16 @@ pub struct FiberChannelResponse {
     pub commitment_tx_hash: Option<String>,
     /// The commitment lock's `since`-encoded delay as an exact decimal string:
     /// its relative-epoch flag bits put it above 2^53, where a JSON number is
-    /// rounded by every browser.
+    /// rounded by every browser. `None` before a force close, and for the
+    /// testnet P2WSH commitment, whose delay is in its witness script.
     pub delay_epoch: Option<String>,
+    /// `delay_epoch` when it is a valid relative epoch `since`; `None` for any
+    /// other value, which `delay_since` describes.
     pub delay_epoch_decoded: Option<FiberEpochDelay>,
+    /// `delay_epoch` when it is anything but a valid relative epoch `since`:
+    /// absolute, another metric, or a value CKB rejects. Exactly one of the
+    /// two is set whenever `delay_epoch` is.
+    pub delay_since: Option<FiberDelaySince>,
     pub settlement_tx_hash: Option<String>,
     pub settlement_block: Option<i64>,
     pub settlement_timestamp: Option<String>,
@@ -79,37 +88,6 @@ pub struct FiberParticipantResponse {
     /// The lock's hash type where its named pair is not the registry's
     /// reference for its code, written beside the name; `None` otherwise.
     pub lock_script_name_by: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FiberEpochDelay {
-    pub relative: bool,
-    pub epochs: u64,
-    pub index: u64,
-    pub length: u64,
-}
-
-fn decode_epoch_delay(raw: u64) -> Result<FiberEpochDelay, String> {
-    if raw & 0x6000_0000_0000_0000 != 0x2000_0000_0000_0000 || raw & 0x1f00_0000_0000_0000 != 0 {
-        return Err(format!(
-            "Fiber commitment delay is not a valid epoch since: {raw:#x}"
-        ));
-    }
-    let index = (raw >> 24) & 0xffff;
-    let length = (raw >> 40) & 0xffff;
-    // RFC 0017 normalizes the encoded zero fraction 0/0 to 0/1.
-    if (length == 0 && index != 0) || (length != 0 && index >= length) {
-        return Err(format!(
-            "Fiber commitment delay has invalid epoch fraction: {raw:#x} ({index}/{length})"
-        ));
-    }
-    Ok(FiberEpochDelay {
-        relative: raw >> 63 != 0,
-        epochs: raw & 0xff_ffff,
-        index,
-        length: if length == 0 { 1 } else { length },
-    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -339,8 +317,9 @@ fn format_participant(lock_hash: &[u8]) -> String {
 fn build_channel_response(
     channel_id: &[u8],
     ch: &ckbadger_store::types::FiberChannel,
-) -> Result<FiberChannelResponse, String> {
-    Ok(FiberChannelResponse {
+) -> FiberChannelResponse {
+    let (delay_epoch_decoded, delay_since) = delay_fields(ch.delay_epoch);
+    FiberChannelResponse {
         channel_id: format_hex(channel_id),
         state: state_to_str(ch.state).to_string(),
         capacity: ch.capacity.to_string(),
@@ -363,11 +342,12 @@ fn build_channel_response(
         close_timestamp: ch.close_timestamp.map(|t| t.to_string()),
         commitment_tx_hash: ch.commitment_tx_hash.as_ref().map(|h| format_hex(h)),
         delay_epoch: ch.delay_epoch.map(|delay| delay.to_string()),
-        delay_epoch_decoded: ch.delay_epoch.map(decode_epoch_delay).transpose()?,
+        delay_epoch_decoded,
+        delay_since,
         settlement_tx_hash: ch.settlement_tx_hash.as_ref().map(|h| format_hex(h)),
         settlement_block: ch.settlement_block,
         settlement_timestamp: ch.settlement_timestamp.map(|t| t.to_string()),
-    })
+    }
 }
 
 fn build_timeline(
@@ -541,7 +521,7 @@ fn enrich_channel(
     tip_number: i64,
     tip_chain_time_ms: i64,
 ) -> anyhow::Result<FiberChannelResponse> {
-    let mut response = build_channel_response(id, ch).map_err(anyhow::Error::msg)?;
+    let mut response = build_channel_response(id, ch);
     response.observed_parties = ch
         .participants
         .iter()
@@ -1188,9 +1168,18 @@ mod tests {
     #[test]
     fn zero_epoch_fraction_is_valid_and_nonzero_over_zero_is_not() {
         // RFC 0017 permits 0/0 as an encoding of 0/1.
-        let zero = decode_epoch_delay(0xa000_0000_0000_0001).unwrap();
+        let delay::FiberDelay::RelativeEpoch(zero) = delay::decode_delay(0xa000_0000_0000_0001)
+        else {
+            panic!("0/0 is a valid relative epoch");
+        };
         assert_eq!((zero.epochs, zero.index, zero.length), (1, 0, 1));
-        assert!(decode_epoch_delay(0xa000_0000_0100_0001).is_err());
+        // Re-sync round B, rule 5 (re-pinned: 1/0 was `decode_epoch_delay(..)
+        // .is_err()`, a 500 on the channel pages for a value a chain can
+        // carry): the decoder is total, so 1/0 is a since CKB rejects.
+        let delay::FiberDelay::Since(nonzero) = delay::decode_delay(0xa000_0000_0100_0001) else {
+            panic!("1/0 is not a valid relative epoch");
+        };
+        assert!(!nonzero.valid);
     }
 
     #[test]
@@ -1223,7 +1212,7 @@ mod tests {
             funding_lock_args: vec![0xCC; 20],
         };
         let id = [0xFF; 32];
-        let resp = build_channel_response(&id, &channel).unwrap();
+        let resp = build_channel_response(&id, &channel);
 
         assert_eq!(resp.channel_id, format_hex(&id));
         assert_eq!(resp.state, "open");
@@ -1355,6 +1344,7 @@ mod tests {
             commitment_tx_hash: None,
             delay_epoch: None,
             delay_epoch_decoded: None,
+            delay_since: None,
             settlement_tx_hash: None,
             settlement_block: None,
             settlement_timestamp: None,
@@ -1413,6 +1403,7 @@ mod tests {
             commitment_tx_hash: None,
             delay_epoch: None,
             delay_epoch_decoded: None,
+            delay_since: None,
             settlement_tx_hash: None,
             settlement_block: None,
             settlement_timestamp: None,

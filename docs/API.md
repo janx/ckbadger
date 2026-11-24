@@ -1174,12 +1174,49 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
   script hash identifying the token, and the token amount held by the funding cell (decimal string,
   `u128`). Both are `null` for plain-CKB channels. A UDT-funded channel still reports its CKB
   `capacity` alongside these.
-- `participants` — the funding transaction's non-fiber owners. The funding and commitment locks
-  that implement the channel are never listed as participants.
-- `delayEpoch` / `commitmentOutputIndex` — the revocation delay encoded in the commitment lock args
-  and the index of the commitment output, both taken from the commitment cell of the most recent
-  force-close or commitment-revocation event. `null` while a channel is open or cooperatively
-  closed (no commitment cell exists).
+- `participants` — the locks of the opening transaction's cells with no Fiber role (the indexer's
+  one role function, `parser::fiber::fiber_cell_role`). The funding and commitment cells that
+  implement the channel are never listed, and a channel can have none (an opening whose every
+  cell has a Fiber role, such as a splice's new channel): the list is then empty.
+- `commitmentTxHash` — the transaction that created the channel's ONE tracked commitment cell
+  (its output index is the evidence's `currentCommitment.outputIndex`): set by the force close,
+  moved by each rotation, kept by the settlement (the cell it spent). `null` while a channel is
+  open or cooperatively closed.
+- `delayEpoch` — that commitment cell's delay, the eight bytes `args[20..28]` read as a CKB `since`
+  value, an exact u64 decimal string; `null` with no commitment cell, and for the 2024 testnet
+  P2WSH commitment (20-byte args, the hash of the witness script that holds its delay and keys).
+  The lock accepts any eight bytes, so the API decodes them by a total decoder
+  (`routes/fiber/delay.rs`, CKB's own `since` layout): exactly one of the next two is set whenever
+  `delayEpoch` is.
+- `delayEpochDecoded: { epochs, index, length } | null` — `delayEpoch` when it is a valid
+  RELATIVE epoch `since` (`0/0` normalized to `0/1`): `epochs + index/length` epochs after the
+  commitment cell's block.
+- `delaySince: { raw, relative, metric, value, valid } | null` — `delayEpoch` when it is any other
+  value: `raw` the exact decimal, `relative` bit 63, `metric` `blockNumber` / `epoch` /
+  `timestamp` (bits 61–62; `null` for `11`, which names none), `value` bits 0–55 under the metric
+  (a block count or number, or seconds, as an exact decimal; an epoch as `number+index/length`;
+  `null` without a metric), `valid` whether CKB's since rules accept it (reserved bits clear, a
+  metric, a well-formed epoch fraction, a timestamp whose milliseconds fit a u64).
+- The evidence (`/fiber/channels/{channel_id}/evidence`) `currentCommitment`: `pubkeyHash`,
+  `delayEpoch`, `delayEpochDecoded`, `delaySince` and `version` as above (`null` for the P2WSH
+  layout), `witnessScriptHash` (the P2WSH layout's args; `null` otherwise), `lockFormat`
+  (`legacy36` / `legacy56` / `full57` / `full58` / `p2wsh20`) and `epochLock`, the delay rule:
+  `firstSettlementDelay` (a first settlement whose delay is a relative epoch: `readyEpoch` and
+  `epochLockMetAtTip` are set), `firstSettlementDelayNotRelativeEpoch` (any other delay),
+  `subsequentSettlementNoReappliedDelay`, `legacyFormatRuleUnverified` (the daric 36 / 56-byte
+  layouts) or `witnessScriptDelay` (P2WSH); only the first sets `readyEpoch` and
+  `epochLockMetAtTip`. A stage's `fee` is `null` and its `feeSource` `cellbase` when the stage is
+  a block's cellbase (a miner's reward under a funding lock opens a channel): it spends no cell
+  and pays no fee.
+- An activity's Fiber action (`protocolActions[]` of protocol `fiber`) is ONE Fiber cell of the
+  transaction (one per Fiber-role input, then one `channel_open` per funding output), its metadata
+  naming the cell's out point (`channelOutpoint`, `commitmentOutpoint`, `oldCommitmentOutpoint` /
+  `newCommitmentOutpoint`: `0x` + the 36-byte key, transaction hash then index little-endian).
+  It carries `fiberChannel: { channelId, cell: { txHash, index } }`, resolved when the API reads
+  it: `cell` is the action's cell; `channelId` the channel it belongs to (a funding cell's out
+  point is its channel; a spent commitment cell's channel is the one that tracked it), `null` for
+  a commitment-lock cell no channel tracked, an ordinary cell. Absent on every other protocol's
+  action.
 
 ---
 
