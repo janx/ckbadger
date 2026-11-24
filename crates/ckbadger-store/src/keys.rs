@@ -956,7 +956,7 @@ pub mod stats_prefix {
     // not reused. A bucket's addresses are its `ACTIVITY_*_ADDR_ROW` rows
     // (C-3).
     // 0x25 (the unindexed `.bit` AccountCell marker) moved to
-    // `object_outpoints` as `object_outpoint_kind::DOTBIT_UNINDEXED` and is
+    // `object_outpoints` as `object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT` and is
     // not reused.
     /// One unique `Lock` address of a daily activity bucket: the dedup
     /// memory behind `DailyActivityStats::unique_address_count`. Suffix:
@@ -1276,11 +1276,17 @@ pub mod object_outpoint_kind {
     /// `.bit` accounts (20-byte account id); by-id rows carry the
     /// `AssetAction` byte.
     pub const DOTBIT_ACCOUNT: u8 = 0x04;
-    /// An output carrying the `.bit` AccountCell type script that names no
-    /// account (the DAS root AccountCell with its all-zero account id, or data
-    /// too short to name one); value empty, outpoint rows only. A consumed
-    /// AccountCell has exactly one of a `DOTBIT_ACCOUNT` row and this one.
-    pub const DOTBIT_UNINDEXED: u8 = 0x05;
+    /// An output under an item protocol's type script (Spore, Cluster, m-NFT
+    /// issuer / class / token, `.bit Cell`, `.bit` AccountCell, `.cell` name)
+    /// that the protocol's one read cannot read: an ordinary cell, never an
+    /// item (re-sync round C; the `.bit` AccountCell that names no account,
+    /// the DAS root AccountCell, is one). Value empty, outpoint rows only.
+    /// Written where the cell is created, by both sync paths, and kept when
+    /// it is spent, so the spend tells "never an item" from a row the index
+    /// lost: a consumed cell of such a protocol has exactly one of its item's
+    /// rows and this one. did:ckb has none: whether a did:ckb-typed cell is an
+    /// item is in its type args, which a spend sees.
+    pub const UNINDEXED_PROTOCOL_OUTPUT: u8 = 0x05;
 }
 
 /// Spore item outpoint key (`object_outpoints`): kind(1B) + outpoint(34B)
@@ -1430,17 +1436,18 @@ pub fn decode_dotbit_account_outpoint_key(key: &[u8]) -> (Vec<u8>, i16) {
     decode_outpoint(&key[1..35])
 }
 
-/// Unindexed `.bit` AccountCell outpoint marker key (`object_outpoints`):
-/// kind(1B) + outpoint(34B). The positive record that lets a later consumption
-/// of the cell tell "never an account" apart from a lost account outpoint row.
-pub const DOTBIT_UNINDEXED_OUTPOINT_KEY_SIZE: usize = 35;
+/// Unindexed-protocol outpoint marker key (`object_outpoints`): kind(1B) +
+/// outpoint(34B). The positive record that lets a later consumption of a
+/// cell under an item protocol's type script tell "never an item" apart from
+/// a lost item row ([`object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT`]).
+pub const UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE: usize = 35;
 
-pub fn encode_dotbit_unindexed_outpoint_key(
+pub fn encode_unindexed_protocol_outpoint_key(
     tx_hash: &[u8],
     output_index: i16,
-) -> [u8; DOTBIT_UNINDEXED_OUTPOINT_KEY_SIZE] {
-    let mut key = [0u8; DOTBIT_UNINDEXED_OUTPOINT_KEY_SIZE];
-    key[0] = object_outpoint_kind::DOTBIT_UNINDEXED;
+) -> [u8; UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE] {
+    let mut key = [0u8; UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE];
+    key[0] = object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT;
     key[1..35].copy_from_slice(&encode_outpoint(tx_hash, output_index));
     key
 }
@@ -3194,11 +3201,11 @@ mod tests {
     }
 
     #[test]
-    fn test_dotbit_unindexed_outpoint_key_structure() {
+    fn test_unindexed_protocol_outpoint_key_structure() {
         let tx_hash = [0xA7u8; 32];
-        let key = encode_dotbit_unindexed_outpoint_key(&tx_hash, 3);
-        assert_eq!(key.len(), DOTBIT_UNINDEXED_OUTPOINT_KEY_SIZE);
-        assert_eq!(key[0], object_outpoint_kind::DOTBIT_UNINDEXED);
+        let key = encode_unindexed_protocol_outpoint_key(&tx_hash, 3);
+        assert_eq!(key.len(), UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE);
+        assert_eq!(key[0], object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT);
         assert_eq!(&key[1..35], encode_outpoint(&tx_hash, 3).as_slice());
         assert_ne!(
             key[0],

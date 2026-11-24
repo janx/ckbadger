@@ -308,7 +308,7 @@ impl MnftParser {
             .collect()
     }
 
-    fn parse_issuer_data(data: &[u8]) -> Option<IssuerData> {
+    pub(crate) fn parse_issuer_data(data: &[u8]) -> Option<IssuerData> {
         if data.len() < 9 {
             return None;
         }
@@ -338,7 +338,7 @@ impl MnftParser {
         })
     }
 
-    fn parse_class_data(data: &[u8]) -> Option<ClassData> {
+    pub(crate) fn parse_class_data(data: &[u8]) -> Option<ClassData> {
         if data.len() < 10 {
             return None;
         }
@@ -364,7 +364,7 @@ impl MnftParser {
         })
     }
 
-    fn parse_token_data(data: &[u8]) -> Option<TokenData> {
+    pub(crate) fn parse_token_data(data: &[u8]) -> Option<TokenData> {
         if data.len() < 11 {
             return None;
         }
@@ -404,26 +404,26 @@ impl MnftParser {
     }
 }
 
-struct IssuerData {
-    class_count: u32,
-    set_count: u32,
-    name: Option<String>,
-    info: Option<Vec<u8>>,
+pub(crate) struct IssuerData {
+    pub(crate) class_count: u32,
+    pub(crate) set_count: u32,
+    pub(crate) name: Option<String>,
+    pub(crate) info: Option<Vec<u8>>,
 }
 
-struct ClassData {
-    total: u32,
-    issued: u32,
-    configure: u8,
-    name: Option<String>,
-    description: Option<String>,
-    renderer: Option<String>,
+pub(crate) struct ClassData {
+    pub(crate) total: u32,
+    pub(crate) issued: u32,
+    pub(crate) configure: u8,
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) renderer: Option<String>,
 }
 
-struct TokenData {
-    characteristic: Vec<u8>,
-    configure: u8,
-    state: u8,
+pub(crate) struct TokenData {
+    pub(crate) characteristic: Vec<u8>,
+    pub(crate) configure: u8,
+    pub(crate) state: u8,
 }
 
 #[cfg(test)]

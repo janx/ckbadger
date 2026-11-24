@@ -1268,7 +1268,7 @@ async fn das_root_account_cell_fixture(
         batch.put_cell_by_lock(&owner, 7, &hash, i as i16);
     }
     if record == RootAccountCellRecord::NoAccountMarker {
-        batch.put_dotbit_unindexed_outpoint(&hash, 1);
+        batch.put_unindexed_protocol_outpoint(&hash, 1);
     }
     batch.put_addr_balance(
         &owner,

@@ -1,17 +1,12 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use anyhow::{anyhow, Result};
 use serde::Serialize;
-use tracing::warn;
 
-use crate::parser::bit_cell::BitCellParser;
 use crate::parser::cell::ParsedCell;
-use crate::parser::did_ckb::DidCkbParser;
-use crate::parser::dotbit::{DotbitParser, DotbitWitnessBundle};
-use crate::parser::dotcell::{DotCellNameData, DotCellParser, DotCellRecord};
-use crate::parser::mnft::MnftParser;
-use crate::parser::spore::SporeParser;
+#[cfg(test)]
+use crate::parser::dotbit::DotbitParser;
+use crate::parser::dotbit::DotbitWitnessBundle;
 use crate::sync::types::InternId;
 
 #[derive(Debug, Default)]
@@ -42,116 +37,13 @@ pub(crate) struct BlockFacts {
     pub(crate) tx_range: Range<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct SporeProtocolFacts {
-    pub(crate) spore_id: [u8; 32],
-    pub(crate) content_type: String,
-    pub(crate) content: Vec<u8>,
-    pub(crate) cluster_id: Option<[u8; 32]>,
-}
-
-/// did:ckb identity cell facts. The item id is the full type-script args,
-/// which is NOT fixed-width on chain (live testnet holds both 32-byte and
-/// 20-byte ids), so it cannot share `SporeProtocolFacts`' fixed 32-byte id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct DidCkbProtocolFacts {
-    pub(crate) did_id: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct ClusterProtocolFacts {
-    pub(crate) cluster_id: [u8; 32],
-    pub(crate) name: Option<String>,
-    pub(crate) description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct MnftIssuerProtocolFacts {
-    pub(crate) issuer_id: [u8; 20],
-    pub(crate) name: Option<String>,
-    pub(crate) info: Option<Vec<u8>>,
-    pub(crate) class_count: u32,
-    pub(crate) set_count: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct MnftClassProtocolFacts {
-    pub(crate) class_id: Vec<u8>,
-    pub(crate) issuer_id: [u8; 20],
-    pub(crate) name: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) renderer: Option<String>,
-    pub(crate) total: u32,
-    pub(crate) issued: u32,
-    pub(crate) configure: u8,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct MnftTokenProtocolFacts {
-    pub(crate) token_id: Vec<u8>,
-    pub(crate) class_id: Vec<u8>,
-    pub(crate) token_index: u32,
-    pub(crate) characteristic: Vec<u8>,
-    pub(crate) configure: u8,
-    pub(crate) state: u8,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct DotbitProtocolFacts {
-    pub(crate) account_id: [u8; 20],
-    pub(crate) account: Option<String>,
-    pub(crate) next_account_id: Option<[u8; 20]>,
-    pub(crate) expired_at: Option<u64>,
-    pub(crate) registered_at: Option<u64>,
-    pub(crate) status: Option<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct BitCellProtocolFacts {
-    pub(crate) identity_id: [u8; 32],
-    pub(crate) account_id: [u8; 20],
-    pub(crate) account: String,
-    pub(crate) expired_at: u64,
-}
-
-/// A `.cell` name cell: the decoded header/label plus the records payload from
-/// the `WitnessArgs.output_type` at this output's own index, whose blake2b is
-/// `data[1..33]`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct DotCellProtocolFacts {
-    pub(crate) name: DotCellNameData,
-    pub(crate) namespace_args: [u8; 20],
-    pub(crate) records: Vec<DotCellRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) enum CellProtocolFacts {
-    Spore(SporeProtocolFacts),
-    DidCkb(DidCkbProtocolFacts),
-    Cluster(ClusterProtocolFacts),
-    MnftIssuer(MnftIssuerProtocolFacts),
-    MnftClass(MnftClassProtocolFacts),
-    MnftToken(MnftTokenProtocolFacts),
-    Dotbit(DotbitProtocolFacts),
-    BitCell(BitCellProtocolFacts),
-    DotCell(DotCellProtocolFacts),
-    /// An xUDT output's extension-script args (flags 0x1: from its args;
-    /// flags 0x2: from the witness its args hash), resolved at facts time
-    /// where the witnesses are at hand. Only the output's own transaction reads
-    /// them (the extension binding), so a consumed cell does not carry them.
-    XudtExtensions(Vec<Vec<u8>>),
-}
-
-impl CellProtocolFacts {
-    /// What a created cell's facts leave in the live set for the transaction
-    /// that later consumes it.
-    pub(crate) fn kept_while_live(facts: &Option<CellProtocolFacts>) -> Option<CellProtocolFacts> {
-        match facts {
-            Some(CellProtocolFacts::XudtExtensions(_)) | None => None,
-            Some(other) => Some(other.clone()),
-        }
-    }
-}
+// The protocol facts are the one read's (`parser::protocol_cell`), shared by
+// the bulk sync, the live path and the API (re-sync round C, rule 1).
+pub(crate) use crate::parser::protocol_cell::{
+    BitCellProtocolFacts, CellProtocolFacts, ClusterProtocolFacts, DidCkbProtocolFacts,
+    DotCellProtocolFacts, DotbitProtocolFacts, MnftClassProtocolFacts, MnftIssuerProtocolFacts,
+    MnftTokenProtocolFacts, SporeProtocolFacts,
+};
 
 /// An xUDT output's extension-script args, by the live rule
 /// (`token_helpers::extract_xudt_extension_scripts_with`). Callers pass xUDT
@@ -396,6 +288,24 @@ impl CellSemanticTag {
         }
     }
 
+    /// Whether this tag's protocol gives its cells item rows: the tags the
+    /// one read (`parser::protocol_cell::read_protocol_cell`) reads, exactly
+    /// those whose facts come from it ([`Self::protocol_facts_source`]). A
+    /// cell of such a tag with no facts is a cell its protocol's read could
+    /// not read: the bulk reducer's one test on a factless output.
+    pub const fn is_item_protocol(self) -> bool {
+        matches!(
+            self,
+            Self::Spore
+                | Self::Cluster
+                | Self::Mnft
+                | Self::Dotbit
+                | Self::BitCell
+                | Self::DidCkb
+                | Self::DotCell
+        )
+    }
+
     /// Convert to bitmask bit for `TxIndexEntry.semantic_tags`.
     pub fn to_bit(self) -> u16 {
         use ckbadger_store::types::semantic_tags;
@@ -548,294 +458,42 @@ impl FactsArenaSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Shared protocol facts parsing (single calculation path for both
-// pipeline.rs and binary_facts.rs)
+// Protocol facts: the one read (`parser::protocol_cell`)
 // ---------------------------------------------------------------------------
 
-pub(crate) fn parse_fixed_protocol_id<const N: usize>(
-    bytes: &[u8],
-    label: &str,
-    tx_hash: &[u8; 32],
-    output_index: i16,
-) -> Result<[u8; N]> {
-    bytes.try_into().map_err(|_| {
-        anyhow!(
-            "invalid {} length in protocol facts: tx=0x{}, output_index={}, expected={}, actual={}",
-            label,
-            hex::encode(tx_hash),
-            output_index,
-            N,
-            bytes.len()
-        )
-    })
-}
-
-pub(crate) fn parse_optional_fixed_protocol_id<const N: usize>(
-    bytes: Option<&Vec<u8>>,
-    label: &str,
-    tx_hash: &[u8; 32],
-    output_index: i16,
-) -> Result<Option<[u8; N]>> {
-    bytes
-        .map(|value| parse_fixed_protocol_id::<N>(value, label, tx_hash, output_index))
-        .transpose()
-}
-
-/// Decode the protocol-level facts of one output cell.
+/// The protocol facts of one output cell: the one read
+/// (`parser::protocol_cell::read_protocol_cell`), logged where the cell is
+/// created ([`log_protocol_cell_read`], the line the live path logs too).
+/// Never an error: a cell under an item protocol's type script that the read
+/// cannot read has no facts and is an ordinary cell (re-sync round C, rule 2;
+/// the reducer records its marker).
 ///
 /// `witness` is the raw `WitnessArgs` at **this output's own index** in the
 /// transaction, or `None` when the transaction has no witness there. `.cell`
 /// name cells keep their records payload in it (spec §1.3); every other
 /// protocol ignores it. `witness_bundle` is the separate, tx-level `.bit`
-/// (DAS) witness parse.
+/// (DAS) witness parse. `is_mainnet` names the network's `.cell` namespace.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_protocol_facts(
     cell: &ParsedCell,
     semantic_tag: CellSemanticTag,
+    is_mainnet: bool,
     witness_bundle: &DotbitWitnessBundle,
     witness: Option<&[u8]>,
     tx_hash: &[u8; 32],
-    output_index: i16,
-) -> Result<Option<CellProtocolFacts>> {
-    match semantic_tag {
-        CellSemanticTag::Plain
-        | CellSemanticTag::Dao
-        | CellSemanticTag::Sudt
-        | CellSemanticTag::Xudt
-        | CellSemanticTag::XudtCompatible => Ok(None),
-        CellSemanticTag::DotCell => {
-            let name = DotCellParser::parse_name_parsed_cell(cell)
-                .map_err(|e| {
-                    anyhow!(
-                        "dotcell name cell parse failed: tx=0x{}, output_index={}: {e}",
-                        hex::encode(tx_hash),
-                        output_index
-                    )
-                })?
-                .ok_or_else(|| {
-                    anyhow!(
-                        "semantic tag DotCell but cell is not a Cells Account cell: tx=0x{}, output_index={}",
-                        hex::encode(tx_hash),
-                        output_index
-                    )
-                })?;
-            let witness = witness.ok_or_else(|| {
-                anyhow!(
-                    "dotcell name cell has no witness at its output index: tx=0x{}, output_index={}",
-                    hex::encode(tx_hash),
-                    output_index
-                )
-            })?;
-            let records = DotCellParser::parse_witness_records_bytes(witness, &name.records_hash)
-                .map_err(|e| {
-                anyhow!(
-                    "dotcell records: tx=0x{}, output_index={}: {e}",
-                    hex::encode(tx_hash),
-                    output_index
-                )
-            })?;
-            let namespace_args = parse_fixed_protocol_id::<20>(
-                cell.type_args.as_deref().unwrap_or(&[]),
-                "dotcell namespace args",
-                tx_hash,
-                output_index,
-            )?;
-            Ok(Some(CellProtocolFacts::DotCell(DotCellProtocolFacts {
-                name,
-                namespace_args,
-                records,
-            })))
-        }
-        CellSemanticTag::BitCell => {
-            let cell = BitCellParser::parse_parsed_cell(cell).ok_or_else(|| {
-                anyhow!(
-                    "failed to parse .bit Cell semantics in protocol facts: tx=0x{}, output_index={}, data_len={}",
-                    hex::encode(tx_hash),
-                    output_index,
-                    cell.data.len()
-                )
-            })?;
-            Ok(Some(CellProtocolFacts::BitCell(BitCellProtocolFacts {
-                identity_id: parse_fixed_protocol_id::<32>(
-                    &cell.identity_id,
-                    ".bit Cell identity_id",
-                    tx_hash,
-                    output_index,
-                )?,
-                account_id: parse_fixed_protocol_id::<20>(
-                    &cell.account_id,
-                    ".bit Cell account_id",
-                    tx_hash,
-                    output_index,
-                )?,
-                account: cell.account,
-                expired_at: cell.expired_at,
-            })))
-        }
-        CellSemanticTag::Spore => {
-            let spore = SporeParser::parse_spore_parsed_cell(cell).ok_or_else(|| {
-                anyhow!(
-                    "failed to parse Spore cell semantics in protocol facts: tx=0x{}, output_index={}",
-                    hex::encode(tx_hash),
-                    output_index
-                )
-            })?;
-            Ok(Some(CellProtocolFacts::Spore(SporeProtocolFacts {
-                spore_id: parse_fixed_protocol_id::<32>(
-                    &spore.spore_id,
-                    "spore_id",
-                    tx_hash,
-                    output_index,
-                )?,
-                content_type: spore.content_type,
-                content: spore.content,
-                cluster_id: parse_optional_fixed_protocol_id::<32>(
-                    spore.cluster_id.as_ref(),
-                    "spore cluster_id",
-                    tx_hash,
-                    output_index,
-                )?,
-            })))
-        }
-        CellSemanticTag::DidCkb => {
-            // The tag is given to did:ckb ITEMS only (`cell_semantic_tag`,
-            // by `DidCkbParser::is_item_id`), and the parse reads the same
-            // rule: a tagged cell always parses, to an id of 20 to 32 bytes
-            // (the type args verbatim). The error is for a caller that hands
-            // in the tag for a cell the rule refuses; no chain data does
-            // (a cell under the did:ckb type script whose type args are no
-            // id is tagged `Plain` and never comes here: P2d).
-            let did = DidCkbParser::parse_did_parsed_cell(cell).ok_or_else(|| {
-                anyhow!(
-                    "a cell tagged did:ckb is no did:ckb item (the tag and the item rule \
-                     disagree): tx=0x{}, output_index={}, type_args_len={}",
-                    hex::encode(tx_hash),
-                    output_index,
-                    cell.type_args.as_ref().map_or(0, Vec::len)
-                )
-            })?;
-            Ok(Some(CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
-                did_id: did.did_id,
-            })))
-        }
-        CellSemanticTag::Cluster => {
-            let cluster = SporeParser::parse_cluster_parsed_cell(cell).ok_or_else(|| {
-                anyhow!(
-                    "failed to parse Cluster cell semantics in protocol facts: tx=0x{}, output_index={}",
-                    hex::encode(tx_hash),
-                    output_index
-                )
-            })?;
-            Ok(Some(CellProtocolFacts::Cluster(ClusterProtocolFacts {
-                cluster_id: parse_fixed_protocol_id::<32>(
-                    &cluster.cluster_id,
-                    "cluster_id",
-                    tx_hash,
-                    output_index,
-                )?,
-                name: cluster.name,
-                description: cluster.description,
-            })))
-        }
-        CellSemanticTag::Mnft => {
-            if let Some(issuer) = MnftParser::parse_issuer_parsed_cell(cell) {
-                return Ok(Some(CellProtocolFacts::MnftIssuer(
-                    MnftIssuerProtocolFacts {
-                        issuer_id: parse_fixed_protocol_id::<20>(
-                            &issuer.issuer_id,
-                            "mnft issuer_id",
-                            tx_hash,
-                            output_index,
-                        )?,
-                        name: issuer.name,
-                        info: issuer.info,
-                        class_count: issuer.class_count,
-                        set_count: issuer.set_count,
-                    },
-                )));
-            }
-
-            if let Some(class) = MnftParser::parse_class_parsed_cell(cell) {
-                return Ok(Some(CellProtocolFacts::MnftClass(MnftClassProtocolFacts {
-                    class_id: class.class_id,
-                    issuer_id: parse_fixed_protocol_id::<20>(
-                        &class.issuer_id,
-                        "mnft class issuer_id",
-                        tx_hash,
-                        output_index,
-                    )?,
-                    name: class.name,
-                    description: class.description,
-                    renderer: class.renderer,
-                    total: class.total,
-                    issued: class.issued,
-                    configure: class.configure,
-                })));
-            }
-
-            if let Some(token) = MnftParser::parse_token_parsed_cell(cell) {
-                return Ok(Some(CellProtocolFacts::MnftToken(MnftTokenProtocolFacts {
-                    token_id: token.token_id,
-                    class_id: token.class_id,
-                    token_index: token.token_index,
-                    characteristic: token.characteristic,
-                    configure: token.configure,
-                    state: token.state,
-                })));
-            }
-
-            Err(anyhow!(
-                "failed to parse mNFT cell semantics in protocol facts: tx=0x{}, output_index={}",
-                hex::encode(tx_hash),
-                output_index
-            ))
-        }
-        CellSemanticTag::Dotbit => {
-            let Some(mut account) = DotbitParser::parse_account_parsed_cell(cell) else {
-                crate::parser::dotbit::log_unindexed_account_cell(
-                    &format!("0x{}", hex::encode(tx_hash)),
-                    output_index,
-                    &cell.data,
-                );
-                return Ok(None);
-            };
-
-            if let Some(data) = witness_bundle.accounts.get(account.account_id.as_slice()) {
-                account.account = data.name.clone();
-                account.registered_at = data.registered_at;
-                account.status = data.status;
-            }
-
-            if account.account.is_none() {
-                // Same rule as live `parse_account_outputs`: the data names the
-                // account, so it is an identity; only its name is unknown.
-                warn!(
-                    tx = hex::encode(tx_hash),
-                    output_index,
-                    account_id = hex::encode(&account.account_id),
-                    "indexing DotBit account without a name: name missing in DAS witness"
-                );
-            }
-
-            Ok(Some(CellProtocolFacts::Dotbit(DotbitProtocolFacts {
-                account_id: parse_fixed_protocol_id::<20>(
-                    &account.account_id,
-                    "dotbit account_id",
-                    tx_hash,
-                    output_index,
-                )?,
-                account: account.account,
-                next_account_id: parse_optional_fixed_protocol_id::<20>(
-                    account.next_account_id.as_ref(),
-                    "dotbit next_account_id",
-                    tx_hash,
-                    output_index,
-                )?,
-                expired_at: account.expired_at,
-                registered_at: account.registered_at,
-                status: account.status,
-            })))
-        }
+    output_index: usize,
+    block_number: i64,
+) -> Option<CellProtocolFacts> {
+    use crate::parser::protocol_cell::{
+        log_protocol_cell_read, read_protocol_cell, ProtocolCellBytes,
+    };
+    if !semantic_tag.is_item_protocol() {
+        return None;
     }
+    let bytes = ProtocolCellBytes::of_parsed(cell)?;
+    let read = read_protocol_cell(bytes, semantic_tag, is_mainnet, witness_bundle, witness);
+    log_protocol_cell_read(is_mainnet, block_number, tx_hash, output_index, &read);
+    read.into_item()
 }
 
 #[cfg(test)]
@@ -1003,12 +661,13 @@ mod tests {
         let facts = parse_protocol_facts(
             &nameless,
             CellSemanticTag::Dotbit,
+            true,
             &DotbitWitnessBundle::default(),
             None,
             &[0x7b; 32],
             0,
-        )
-        .unwrap();
+            1,
+        );
         let expected_id = crate::rpc::parse_hex_to_bytes(MAINNET_ACCOUNT_CELL_ID);
         match facts {
             Some(CellProtocolFacts::Dotbit(dotbit)) => {
@@ -1031,17 +690,24 @@ mod tests {
         assert!(parse_protocol_facts(
             &root,
             CellSemanticTag::Dotbit,
+            true,
             &DotbitWitnessBundle::default(),
             None,
             &[0x7c; 32],
             0,
+            1,
         )
-        .unwrap()
         .is_none());
     }
 
+    /// Re-pinned in re-sync round C (rule 2: a cell its protocol's read
+    /// cannot read is an ordinary cell on both paths, never a stop; it was
+    /// `malformed_bit_cell_fails_protocol_fact_parsing_with_context`, which
+    /// pinned the bulk sync's stop "failed to parse .bit Cell semantics" with
+    /// the tx and the output index): the facts builder gives the cell no
+    /// facts and names it once in the log, with the same locator.
     #[test]
-    fn malformed_bit_cell_fails_protocol_fact_parsing_with_context() {
+    fn malformed_bit_cell_is_an_ordinary_cell_logged_with_context() {
         let tx_hash = [0x7a; 32];
         let cell = ParsedCell {
             capacity: 100_00000000,
@@ -1060,20 +726,29 @@ mod tests {
             data: vec![1, 2, 3],
         };
 
-        let err = parse_protocol_facts(
-            &cell,
-            CellSemanticTag::BitCell,
-            &DotbitWitnessBundle::default(),
-            None,
-            &tx_hash,
-            4,
-        )
-        .expect_err("recognized malformed .bit Cell must fail fast");
-
-        let message = err.to_string();
-        assert!(message.contains("failed to parse .bit Cell semantics"));
-        assert!(message.contains(&format!("tx=0x{}", hex::encode(tx_hash))));
-        assert!(message.contains("output_index=4"));
+        let (facts, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
+            parse_protocol_facts(
+                &cell,
+                CellSemanticTag::BitCell,
+                true,
+                &DotbitWitnessBundle::default(),
+                None,
+                &tx_hash,
+                4,
+                9,
+            )
+        });
+        assert_eq!(facts, None, "an unreadable .bit Cell has no facts");
+        for expected in [
+            "protocol cell indexed as an ordinary cell".to_string(),
+            "protocol=\".bit Cell\"".to_string(),
+            format!("tx=0x{}", hex::encode(tx_hash)),
+            "output_index=4".to_string(),
+            "block=9".to_string(),
+            "reason=data (3 bytes) names no .bit account".to_string(),
+        ] {
+            assert!(logs.contains(&expected), "`{expected}` missing in: {logs}");
+        }
     }
 
     #[test]

@@ -820,13 +820,13 @@ impl BatchWriter {
     /// failing as a lost `CF_DOTBIT_OUTPOINT` row. Domain store
     /// (`stats_mnft`), in the writing block's scope like the account outpoint
     /// rows (the block journal records its creation).
-    pub(crate) fn insert_dotbit_unindexed_outpoint(
+    pub(crate) fn insert_unindexed_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
         batch: &mut StoreBatch,
     ) -> Result<()> {
-        batch.put_dotbit_unindexed_outpoint(tx_hash, output_index);
+        batch.put_unindexed_protocol_outpoint(tx_hash, output_index);
         Ok(())
     }
 
@@ -2026,34 +2026,34 @@ mod tests {
         crate::db::writer::journal_test_support::journaled_headers(&domain, 150..=200);
         ckbadger_store::commit_journaled_block(domain.as_ref(), 100, |batch| {
             writer
-                .insert_dotbit_unindexed_outpoint(&survivor_tx, 0, batch)
+                .insert_unindexed_protocol_outpoint(&survivor_tx, 0, batch)
                 .unwrap();
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 200, |batch| {
             writer
-                .insert_dotbit_unindexed_outpoint(&rolled_back_tx, 1, batch)
+                .insert_unindexed_protocol_outpoint(&rolled_back_tx, 1, batch)
                 .unwrap();
         })
         .unwrap();
         assert!(domain
-            .is_dotbit_unindexed_outpoint(&survivor_tx, 0)
+            .is_unindexed_protocol_outpoint(&survivor_tx, 0)
             .unwrap());
         assert!(domain
-            .is_dotbit_unindexed_outpoint(&rolled_back_tx, 1)
+            .is_unindexed_protocol_outpoint(&rolled_back_tx, 1)
             .unwrap());
 
         domain.rollback_to_block(150).unwrap();
 
         assert!(
             domain
-                .is_dotbit_unindexed_outpoint(&survivor_tx, 0)
+                .is_unindexed_protocol_outpoint(&survivor_tx, 0)
                 .unwrap(),
             "a marker at or below the fork point survives"
         );
         assert!(
             !domain
-                .is_dotbit_unindexed_outpoint(&rolled_back_tx, 1)
+                .is_unindexed_protocol_outpoint(&rolled_back_tx, 1)
                 .unwrap(),
             "a rolled-back marker is removed by its journal entry"
         );

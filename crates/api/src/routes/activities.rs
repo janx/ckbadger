@@ -1920,6 +1920,7 @@ const BLOCK_ACTIONS_CHUNK: usize = 128;
 fn block_transaction_actions(
     store: &CkbadgerStore,
     node: Option<&ckb_store_reader::CkbChainReader>,
+    is_mainnet: bool,
     block: i64,
     txs: &[(i32, ckbadger_store::TxIndexEntry)],
     filter: Option<&str>,
@@ -1946,7 +1947,14 @@ fn block_transaction_actions(
         for ((index, entry), actions) in chunk.iter().zip(store.tx_actions_of(&page)?) {
             let actions = match actions {
                 Some(actions) => actions,
-                None => cellbase_transaction_actions(node, block, *index, entry, &block_hash)?,
+                None => cellbase_transaction_actions(
+                    node,
+                    is_mainnet,
+                    block,
+                    *index,
+                    entry,
+                    &block_hash,
+                )?,
             };
             if matches_global_activity_filter(&actions, filter) {
                 rows.push(actions);
@@ -1964,6 +1972,7 @@ fn block_transaction_actions(
 fn canonical_transaction_actions(
     store: &CkbadgerStore,
     node: Option<&ckb_store_reader::CkbChainReader>,
+    is_mainnet: bool,
     block: i64,
     index: i32,
     entry: &ckbadger_store::TxIndexEntry,
@@ -1983,14 +1992,18 @@ fn canonical_transaction_actions(
         .expect("one transaction, one row");
     match actions {
         Some(actions) => Ok(actions),
-        None => cellbase_transaction_actions(node, block, index, entry, &block_hash),
+        None => cellbase_transaction_actions(node, is_mainnet, block, index, entry, &block_hash),
     }
 }
 
 /// Cellbase actions are intentionally not materialized. Reuse the indexer's
 /// interpreter over the node's exact outputs when a block/detail requests one.
+///
+/// `is_mainnet` is the API's network: each output is read by the indexer's
+/// one protocol read (`ResolvedCell::new`), as the sync paths read it.
 fn cellbase_transaction_actions(
     node: Option<&ckb_store_reader::CkbChainReader>,
+    is_mainnet: bool,
     block: i64,
     index: i32,
     entry: &ckbadger_store::TxIndexEntry,
@@ -2020,11 +2033,13 @@ fn cellbase_transaction_actions(
         tx.outputs().len() == tx.outputs_data().len(),
         "cellbase output/data length mismatch at block {block}"
     );
+    let witnesses = tx.witnesses();
     let cells = tx
         .outputs()
         .into_iter()
         .zip(tx.outputs_data())
-        .map(|(output, data)| -> anyhow::Result<_> {
+        .enumerate()
+        .map(|(output_index, (output, data))| -> anyhow::Result<_> {
             let lock = output.lock();
             let capacity: u64 = output.capacity().unpack();
             let type_script = output.type_().to_opt().map(|script| {
@@ -2038,6 +2053,9 @@ fn cellbase_transaction_actions(
             let data_hash = ckb_types::packed::CellOutput::calc_data_hash(&data)
                 .as_slice()
                 .to_vec();
+            let own_witness = witnesses
+                .get(output_index)
+                .map(|witness| witness.raw_data());
             let cell = crate::pool::ResolvedCell::new(
                 i64::try_from(capacity)?,
                 lock.code_hash().as_slice().to_vec(),
@@ -2045,6 +2063,8 @@ fn cellbase_transaction_actions(
                 lock.args().raw_data().to_vec(),
                 type_script,
                 data.to_vec(),
+                is_mainnet,
+                own_witness.as_deref(),
             )
             .map_err(anyhow::Error::msg)?;
             Ok((cell, data_hash))
@@ -2066,6 +2086,7 @@ fn cellbase_transaction_actions(
                 data_hash,
                 data_size: i32::try_from(cell.data.len())?,
                 data: &cell.data,
+                item: cell.protocol_item.as_ref(),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -2095,9 +2116,15 @@ async fn get_transaction_activity(
         .get_tx_by_hash(&hash)
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| ApiError::not_found("Committed transaction not found"))?;
-    let actions =
-        canonical_transaction_actions(&state.store, state.ckb_store.as_deref(), block, index, &tx)
-            .map_err(|e| ApiError::internal(e.to_string()))?;
+    let actions = canonical_transaction_actions(
+        &state.store,
+        state.ckb_store.as_deref(),
+        state.ckb_network == "mainnet",
+        block,
+        index,
+        &tx,
+    )
+    .map_err(|e| ApiError::internal(e.to_string()))?;
     let activity = build_global_activity_response(
         &state.store,
         &state.ckb_network,
@@ -2168,6 +2195,7 @@ async fn get_global_activities(
             block_transaction_actions(
                 &store,
                 node.as_deref(),
+                network == "mainnet",
                 block,
                 &txs,
                 filter.as_deref(),

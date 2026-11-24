@@ -29,7 +29,7 @@ use crate::parser::analyze_spore_media_profile;
 use crate::rpc::BlockResponseWithCycles;
 use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
-    CellFacts, CellProtocolFacts, CellSemanticTag, ResolvedInputFacts, ResolvedTxFacts,
+    CellFacts, CellProtocolFacts, ResolvedInputFacts, ResolvedTxFacts,
 };
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
@@ -68,8 +68,6 @@ pub(crate) struct ObjectOwner {
     /// `CF_DOTCELL_NAME_BY_OWNER` keys: owner_hash20 ‖ name_id.
     dotcell_name_by_owner: BTreeSet<Vec<u8>>,
     dotcell_rings: BTreeMap<Vec<u8>, DotCellRingRoot>,
-    /// Every `.cell` namespace seen. A network runs exactly one.
-    dotcell_namespaces: BTreeSet<Vec<u8>>,
     dotbit_owner_counts: BTreeMap<Vec<u8>, i64>,
     bit_cell_owner_counts: BTreeMap<Vec<u8>, i64>,
     dotbit_hourly_transfers: BTreeMap<Vec<u8>, i64>,
@@ -545,9 +543,6 @@ impl ObjectOwner {
             )
             + crate::sync::bulk_build::accounting::btree_map_serialized_bytes(&self.dotcell_rings)
             + crate::sync::bulk_build::accounting::btree_set_serialized_bytes(
-                &self.dotcell_namespaces,
-            )
-            + crate::sync::bulk_build::accounting::btree_set_serialized_bytes(
                 &self.identity_by_collection,
             )
             + crate::sync::bulk_build::accounting::btree_set_serialized_bytes(
@@ -737,14 +732,18 @@ impl ObjectOwner {
         consumed: &ConsumedObjectActions<'_>,
     ) -> Result<()> {
         let Some(protocol) = cell.protocol_facts.as_ref() else {
-            if cell.semantic_tag == CellSemanticTag::Dotbit {
-                // An AccountCell-typed output whose facts name no account
-                // (the DAS root AccountCell, data too short to name one):
-                // live sync consumes these after the handoff and must find
-                // them recorded (`object_outpoints`, kind DOTBIT_UNINDEXED).
-                let output_index = Self::as_i16_outpoint_index(&cell.outpoint, ".bit")?;
+            if cell.semantic_tag.is_item_protocol() {
+                // An output under an item protocol's type script that has no
+                // facts: its protocol's one read could not read it
+                // (`facts::parse_protocol_facts`), so it is an ordinary cell.
+                // Live sync spends these after the handoff and must find
+                // them recorded (`object_outpoints`, kind
+                // UNINDEXED_PROTOCOL_OUTPUT). One test on the tag, where a
+                // factless output was compared with the `.bit` tag.
+                let output_index =
+                    Self::as_i16_outpoint_index(&cell.outpoint, "unindexed protocol output")?;
                 self.object_outpoints.insert(
-                    keys::encode_dotbit_unindexed_outpoint_key(
+                    keys::encode_unindexed_protocol_outpoint_key(
                         &cell.outpoint.tx_hash,
                         output_index,
                     )
@@ -1011,19 +1010,10 @@ impl ObjectOwner {
         cell: &CellFacts,
         tx: &ResolvedTxFacts<'_>,
     ) -> Result<()> {
+        // The facts were read under the network's namespace
+        // (`protocol_cell::read_dotcell`): a Cells Account cell under other
+        // args has none and never reaches here (re-sync round C, rule 4).
         let name = &facts.name;
-        let namespace = facts.namespace_args.to_vec();
-        for known in &self.dotcell_namespaces {
-            if *known != namespace {
-                bail!(
-                    "a second .cell namespace appeared: known=0x{}, new=0x{} — \
-                     bare 20-byte name ids would collide across namespaces",
-                    hex::encode(known),
-                    hex::encode(&namespace)
-                );
-            }
-        }
-        self.dotcell_namespaces.insert(namespace.clone());
 
         let output_index = Self::as_i16_outpoint_index(&cell.outpoint, "dotcell")?;
         crate::db::writer::ensure_outpoint_indexable_item_id(
@@ -1034,6 +1024,7 @@ impl ObjectOwner {
         )?;
 
         if name.is_root() {
+            let namespace = facts.namespace_args.to_vec();
             let created_at_block = self
                 .dotcell_rings
                 .get(&namespace)
@@ -1280,19 +1271,17 @@ impl ObjectOwner {
             .cluster_id
             .map(|value| value.to_vec())
             .unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec());
+        // The cluster's description when the Spore names a cluster that has
+        // its row, as the live writer takes it (`insert_spore_cell`). A
+        // cluster with no row is a cluster cell its read could not read (an
+        // ordinary cell, re-sync round C): the Spore is still read, with no
+        // description, where this stopped the bulk sync ("missing cluster
+        // entry before spore media analysis", P3c).
         let cluster_description = if spore.cluster_id.is_some() {
             self.spore_entries
                 .get(cluster_id.as_slice())
-                .ok_or_else(|| {
-                    anyhow!(
-                        "missing cluster entry before spore media analysis: cluster_id=0x{}, spore_id=0x{}, block={}",
-                        hex::encode(&cluster_id),
-                        hex::encode(&spore_id),
-                        tx.block_number
-                    )
-                })?
-                .description
-                .clone()
+                .filter(|entry| entry.standard == ObjectStandard::SporeCluster)
+                .and_then(|entry| entry.description.clone())
         } else {
             None
         };
@@ -2270,12 +2259,12 @@ impl ObjectOwner {
                 hex::encode(class_id)
             );
         }
-        if !entry.is_live {
-            bail!(
-                "mNFT class already consumed: class_id=0x{}",
-                hex::encode(class_id)
-            );
-        }
+        // An entry already not live is a chain shape, not a contradiction:
+        // one class id can have two live cells, under the class's `type`
+        // reference and under its binary by a data hash type (the class
+        // contract checks a creation against its own outputs only), and both
+        // can be burned (re-sync round C, rule 5). The live writer's step
+        // writes the same row (`consume_mnft_issuer_or_class`).
         entry.is_live = false;
         entry.owner_lock_hash = None;
         Ok(())
@@ -2942,10 +2931,17 @@ impl ObjectOwner {
 fn classify_nft_collection_from_protocol(
     protocol_facts: &Option<CellProtocolFacts>,
 ) -> Option<Vec<u8>> {
+    nft_collection_of_item(protocol_facts.as_ref()?)
+}
+
+/// The collection whose object type index and daily rows an item's cell
+/// counts in, from the one read's facts: the bulk sync's rule, which the live
+/// precompute takes too (re-sync round C, rule 3).
+pub(crate) fn nft_collection_of_item(item: &CellProtocolFacts) -> Option<Vec<u8>> {
     // Exhaustive on purpose: a protocol classified on one side but not the
     // other leaves its collection's daily row permanently wrong, and a
     // wildcard here would hide that at compile time.
-    match protocol_facts.as_ref()? {
+    match item {
         CellProtocolFacts::MnftToken(token) => Some(token.class_id.clone()),
         CellProtocolFacts::Dotbit(_) => Some(DOTBIT_SENTINEL_COLLECTION.to_vec()),
         CellProtocolFacts::BitCell(_) => Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
@@ -3025,7 +3021,7 @@ pub(crate) fn materialize_object_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<ObjectStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (mut arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
+    let (mut arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
     let mut previous_chain_time_ms = None;
     super::super::assign_chain_times_to_facts(&mut arena, &mut previous_chain_time_ms)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
@@ -4412,8 +4408,8 @@ mod tests {
 
         let blocks = bulk_build_mnft_object_fixture();
         let interner = IdentityInterner::default();
-        let (arena, _) =
-            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner).expect("build facts arena");
+        let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true)
+            .expect("build facts arena");
         let resolved = BulkSequencer::default()
             .resolve(&arena)
             .expect("resolve facts arena");
@@ -4875,7 +4871,7 @@ mod tests {
                 Ok(())
             })
             .expect("emit snapshot rows");
-        let marker = keys::encode_dotbit_unindexed_outpoint_key(&[0x35; 32], 1).to_vec();
+        let marker = keys::encode_unindexed_protocol_outpoint_key(&[0x35; 32], 1).to_vec();
         assert!(
             !rows.iter().any(|row| row.cf_name == CF_STATS_MNFT),
             "stats_mnft holds statistics only"

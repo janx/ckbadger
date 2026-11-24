@@ -632,7 +632,7 @@ mod tests {
                         crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, 1)
                     })
                     .and_then(|_| crate::parser::UdtParser::parse_amount(&self.data)),
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: self.data.len() as i32,
                 data: &self.data,
@@ -689,6 +689,7 @@ mod tests {
                 data_hash: &[],
                 data_size: self.data.len() as i32,
                 data: &self.data,
+                item: None,
             }
         }
     }

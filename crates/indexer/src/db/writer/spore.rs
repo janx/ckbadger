@@ -52,11 +52,9 @@ pub(crate) struct SporeBatchState {
     identity_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
     stats: SharedEntityStatsOverlay,
     spore_outpoints: HashMap<(Vec<u8>, i16), Vec<u8>>,
-    /// `.cell` namespaces seen in this batch, plus the ones already on disk.
-    /// A network runs exactly one.
-    dotcell_namespaces: HashSet<[u8; 20]>,
-    dotcell_namespaces_loaded: bool,
-    dotcell_rings: HashMap<[u8; 20], DotCellRingRoot>,
+    /// The `.cell` ring root rows this batch read or wrote, by namespace (a
+    /// point-read cache; `None`: the store holds none).
+    dotcell_rings: HashMap<[u8; 20], Option<DotCellRingRoot>>,
     /// `.bit Cell` identity entry transitions, in write order, for the derived
     /// `bit_cell_by_account` index.
     bit_cell_transitions: Vec<IdentityTransition>,
@@ -330,38 +328,21 @@ impl SporeBatchState {
 
     /// Every `.cell` namespace this store knows: the committed ring rows plus
     /// anything this batch has already written.
-    pub(super) fn dotcell_known_namespaces(
-        &mut self,
-        store: &CkbadgerStore,
-    ) -> Result<Vec<[u8; 20]>> {
-        if !self.dotcell_namespaces_loaded {
-            for (namespace, root) in store.list_dotcell_rings()? {
-                self.dotcell_namespaces.insert(namespace);
-                self.dotcell_rings.insert(namespace, root);
-            }
-            self.dotcell_namespaces_loaded = true;
-        }
-        Ok(self.dotcell_namespaces.iter().copied().collect())
-    }
-
-    pub(super) fn remember_dotcell_namespace(&mut self, namespace: [u8; 20]) {
-        self.dotcell_namespaces.insert(namespace);
-    }
-
     pub(super) fn get_dotcell_ring(
         &mut self,
         store: &CkbadgerStore,
         namespace: &[u8; 20],
     ) -> Result<Option<DotCellRingRoot>> {
-        if !self.dotcell_namespaces_loaded {
-            self.dotcell_known_namespaces(store)?;
+        if let Some(root) = self.dotcell_rings.get(namespace) {
+            return Ok(root.clone());
         }
-        Ok(self.dotcell_rings.get(namespace).cloned())
+        let root = store.get_dotcell_ring(namespace)?;
+        self.dotcell_rings.insert(*namespace, root.clone());
+        Ok(root)
     }
 
     pub(super) fn put_dotcell_ring(&mut self, namespace: &[u8; 20], root: DotCellRingRoot) {
-        self.dotcell_namespaces.insert(*namespace);
-        self.dotcell_rings.insert(*namespace, root);
+        self.dotcell_rings.insert(*namespace, Some(root));
     }
 
     pub(crate) fn get_cached_spore_id_by_outpoint(
@@ -388,8 +369,6 @@ impl BatchWriter {
             identity_owner_counts: HashMap::new(),
             stats,
             spore_outpoints: HashMap::new(),
-            dotcell_namespaces: HashSet::new(),
-            dotcell_namespaces_loaded: false,
             dotcell_rings: HashMap::new(),
             bit_cell_transitions: Vec::new(),
         }
@@ -735,6 +714,56 @@ impl BatchWriter {
         state.put_cluster_aggregate(&cluster.cluster_id, agg, batch);
 
         Ok(())
+    }
+
+    /// The consumption of a Cluster cell its creation read as a cluster
+    /// (re-sync round C, rule 5): its entry is no longer live and has no
+    /// owner, exactly the bulk sync's `ObjectOwner::consume_cluster`; a
+    /// transfer then writes it again from the transaction's output. Domain
+    /// store (`spore_data`), journaled in the block's scope.
+    ///
+    /// `Ok(false)` when the cluster has no entry: its caller, which found no
+    /// unindexed-protocol marker either, names the out point (the store
+    /// contradicting itself: a readable cluster's creation writes its entry,
+    /// an unreadable one's the marker). The entry must be a cluster's and be
+    /// live: a Cluster cell is consumed only with its group's one output
+    /// (every tagged Spore contract source, 0.1.0 to master: `(1, 0)` is
+    /// `InvalidClusterOperation`, "can not destroy a cluster cell"), and its
+    /// id is a Type ID of its creation, so no chain holds two live cells
+    /// under one cluster id; either refusal is the store contradicting itself.
+    pub(crate) fn consume_spore_cluster(
+        &self,
+        cluster_id: &[u8],
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<bool> {
+        let Some(mut entry) = state.get_spore(self.store.as_ref(), cluster_id)? else {
+            return Ok(false);
+        };
+        if entry.standard != ObjectStandard::SporeCluster {
+            bail!(
+                "consume_spore_cluster expected a cluster entry, found {:?}: cluster_id=0x{}, block={}, tx=0x{}",
+                entry.standard,
+                hex::encode(cluster_id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        if !entry.is_live {
+            bail!(
+                "cluster already consumed: cluster_id=0x{}, block={}, tx=0x{}",
+                hex::encode(cluster_id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        entry.is_live = false;
+        entry.owner_lock_hash = None;
+        batch.put_spore(cluster_id, &entry);
+        state.put_spore(cluster_id, entry);
+        Ok(true)
     }
 
     /// Insert a did:ckb item (live sync path).

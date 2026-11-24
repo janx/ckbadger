@@ -14,9 +14,8 @@ use ckbadger_store::types::{
     TAG_LOCK_CALL, TAG_PROTOCOL, TAG_TYPE_CALL,
 };
 
-use crate::parser::{
-    bit_cell::BitCellParser, dotbit::DotbitParser, dotcell::DotCellNameData, udt::UdtParser,
-};
+use crate::parser::protocol_cell::CellProtocolFacts;
+use crate::parser::{dotcell::DotCellNameData, udt::UdtParser};
 
 static CODE_HASHES: OnceLock<CodeHashes> = OnceLock::new();
 
@@ -115,9 +114,15 @@ pub struct InputCellView<'a> {
     /// function ([`consumed_udt_amount`]), never alone: none recorded is a
     /// cell that holds none only when its data is shorter than an amount.
     pub udt_amount: Option<u128>,
-    /// Pre-parsed `.bit Cell` identity ID carried by the bulk live-cell arena.
-    /// Live sync leaves this unset because it retains the input cell data.
-    pub bit_cell_identity_id: Option<&'a [u8]>,
+    /// The path's verdict on the consumed cell, as its creation recorded it
+    /// (re-sync round C, rule 1): the id of the item it was
+    /// (`CellProtocolFacts::item_id`), or `None`: no item protocol's cell, or
+    /// one its creation's one read could not read (the unindexed-protocol
+    /// marker). Bulk passes the id of the creation's facts, live the id its
+    /// consume pass resolved from the item rows, the tx-pool mirror the id
+    /// its read gives the consumed cell. The builder and every detector
+    /// decide an input's item from this (and `dotcell`), never from data.
+    pub item_id: Option<&'a [u8]>,
     /// The `.cell` name this input consumed, as it stood before the spend.
     /// Both sync paths must fill it — bulk from the cell's stored protocol
     /// facts, live from the identity entry the consume path just read — because
@@ -150,6 +155,13 @@ pub struct OutputCellView<'a> {
     pub data_hash: &'a [u8],
     pub data_size: i32,
     pub data: &'a [u8],
+    /// The path's verdict on this output (re-sync round C, rule 1): the facts
+    /// the one protocol read (`parser::protocol_cell`) gave it, or `None`:
+    /// no item protocol's cell, or one that read could not read (an ordinary
+    /// cell). Bulk passes the cell's facts, live its writer's read, the
+    /// tx-pool mirror its own. The builder and every detector decide an
+    /// output's item from this, never from data.
+    pub item: Option<&'a CellProtocolFacts>,
 }
 
 /// Transaction data needed for activity building.
@@ -953,6 +965,7 @@ fn build_tx_actions<'a>(
                 cell.type_script_hash,
                 cell.type_args,
                 cell.data,
+                cell.item,
                 hashes,
                 cell.capacity,
             )?;
@@ -1468,8 +1481,7 @@ fn classify_input<'a>(
         type_hash_type,
         type_script_hash,
         type_args,
-        bit_cell_identity_id,
-        data,
+        item_id,
         is_dao_withdraw_request,
         dao_compensation,
         capacity,
@@ -1510,66 +1522,21 @@ fn classify_input<'a>(
                 accum.dao_withdraw_completes.push((capacity, compensation));
             }
         }
-        Some(AssetKind::DidCkb) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.did_ckb_inputs.push(args);
-                }
-            }
-        }
-        Some(AssetKind::Spore | AssetKind::Cluster) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.spore_inputs.push(args);
-                }
-            }
-        }
-        Some(AssetKind::MnftToken) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.nft_inputs.push(args);
-                }
-            }
-        }
-        // `data` is the id the consumed cell was indexed under (empty for a
-        // cell creation did not index), or the real data in the tx-pool mirror.
-        Some(AssetKind::Dotbit) => {
-            if let Some(account_id) =
-                DotbitParser::resolve_account_id(type_code_hash, type_hash_type, type_args, data)
-            {
-                accum.dotbit_inputs.push(account_id);
-            }
-        }
+        // An item protocol's input moves the item its creation was indexed
+        // under (`item_id`, the path's verdict) and nothing when there was
+        // none: a cell its creation's read could not read is an ordinary
+        // cell (re-sync round C).
+        Some(AssetKind::DidCkb) => accum.did_ckb_inputs.extend(item_id),
+        Some(AssetKind::Spore | AssetKind::Cluster) => accum.spore_inputs.extend(item_id),
+        Some(AssetKind::MnftToken) => accum.nft_inputs.extend(item_id),
+        Some(AssetKind::Dotbit) => accum.dotbit_inputs.extend(item_id.map(<[u8]>::to_vec)),
         // `.cell` ownership lives in the cell's DATA, not in its lock: every
         // name cell carries the same Account Lock, so attributing the name to
         // the lock of the cell would credit the protocol's own lock for every
         // name. `DotCellDetector` names the real parties instead, so nothing
         // is collected per lock owner here.
         Some(AssetKind::DotCell) => {}
-        Some(AssetKind::BitCell) => {
-            let identity_id = if let Some(identity_id) = bit_cell_identity_id {
-                if identity_id.len() != 32 || identity_id.iter().all(|byte| *byte == 0) {
-                    bail!(
-                        "invalid pre-parsed .bit Cell input identity ID: code_hash=0x{}, identity_id_len={}, identity_id=0x{}",
-                        hex::encode(type_code_hash),
-                        identity_id.len(),
-                        hex::encode(identity_id)
-                    );
-                }
-                identity_id.to_vec()
-            } else {
-                BitCellParser::parse_identity_id_from_data(type_code_hash, type_hash_type, type_args, data)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "failed to parse .bit Cell input identity ID: code_hash=0x{}, type_args_len={}, data_len={}",
-                            hex::encode(type_code_hash),
-                            type_args.map_or(0, <[u8]>::len),
-                            data.len()
-                        )
-                    })?
-            };
-            accum.bit_cell_inputs.push(identity_id);
-        }
+        Some(AssetKind::BitCell) => accum.bit_cell_inputs.extend(item_id.map(<[u8]>::to_vec)),
         None => {
             record_script_call(accum, type_code_hash, Some(type_hash_type), type_args)?;
         }
@@ -1577,6 +1544,7 @@ fn classify_input<'a>(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn classify_output<'a>(
     accum: &mut OwnerAccum<'a>,
     type_code_hash: &'a [u8],
@@ -1584,6 +1552,7 @@ fn classify_output<'a>(
     type_script_hash: Option<&'a [u8]>,
     type_args: Option<&'a [u8]>,
     cell_data: &'a [u8],
+    item: Option<&'a CellProtocolFacts>,
     hashes: &CodeHashes,
     capacity: i64,
 ) -> Result<()> {
@@ -1630,56 +1599,43 @@ fn classify_output<'a>(
                 }
             }
         }
-        Some(AssetKind::DidCkb) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.did_ckb_outputs.push(args);
-                }
+        // An item protocol's output is the item the path's one read gave it
+        // (`item`), and no item when that read could not read it: an
+        // ordinary cell (re-sync round C). Facts of another protocol under
+        // this pair are a caller's mistake (every path reads the cell it
+        // hands over), an error.
+        Some(AssetKind::DidCkb) => match item {
+            Some(CellProtocolFacts::DidCkb(did)) => accum.did_ckb_outputs.push(&did.did_id),
+            other => ensure_no_other_item(other, "did:ckb", type_code_hash)?,
+        },
+        Some(AssetKind::Spore) => match item {
+            Some(CellProtocolFacts::Spore(spore)) => accum.spore_outputs.push(&spore.spore_id),
+            other => ensure_no_other_item(other, "Spore", type_code_hash)?,
+        },
+        Some(AssetKind::Cluster) => match item {
+            Some(CellProtocolFacts::Cluster(cluster)) => {
+                accum.spore_outputs.push(&cluster.cluster_id)
             }
-        }
-        Some(AssetKind::Spore | AssetKind::Cluster) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.spore_outputs.push(args);
-                }
+            other => ensure_no_other_item(other, "Cluster", type_code_hash)?,
+        },
+        Some(AssetKind::MnftToken) => match item {
+            Some(CellProtocolFacts::MnftToken(token)) => accum.nft_outputs.push(&token.token_id),
+            other => ensure_no_other_item(other, "m-NFT token", type_code_hash)?,
+        },
+        // The DAS root AccountCell and too-short data name no account: the
+        // read gives them no facts.
+        Some(AssetKind::Dotbit) => match item {
+            Some(CellProtocolFacts::Dotbit(account)) => {
+                accum.dotbit_outputs.push(account.account_id.to_vec())
             }
-        }
-        Some(AssetKind::MnftToken) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.nft_outputs.push(args);
-                }
+            other => ensure_no_other_item(other, ".bit AccountCell", type_code_hash)?,
+        },
+        Some(AssetKind::BitCell) => match item {
+            Some(CellProtocolFacts::BitCell(bit_cell)) => {
+                accum.bit_cell_outputs.push(bit_cell.identity_id.to_vec())
             }
-        }
-        // The DAS root AccountCell and too-short data name no account, exactly
-        // as identity materialization skips them.
-        Some(AssetKind::Dotbit) => {
-            if let Some(account_id) = DotbitParser::parse_account_id_from_data(
-                type_code_hash,
-                type_hash_type,
-                type_args,
-                cell_data,
-            ) {
-                accum.dotbit_outputs.push(account_id);
-            }
-        }
-        Some(AssetKind::BitCell) => {
-            let identity_id = BitCellParser::parse_identity_id_from_data(
-                type_code_hash,
-                type_hash_type,
-                type_args,
-                cell_data,
-            )
-            .ok_or_else(|| {
-                anyhow!(
-                    "failed to resolve .bit Cell output identity ID: code_hash=0x{}, type_args_len={}, data_len={}",
-                    hex::encode(type_code_hash),
-                    type_args.map_or(0, <[u8]>::len),
-                    cell_data.len()
-                )
-            })?;
-            accum.bit_cell_outputs.push(identity_id);
-        }
+            other => ensure_no_other_item(other, ".bit Cell", type_code_hash)?,
+        },
         // See `classify_input`: `.cell` ownership is in the data, never in the
         // lock, so the name never becomes an item of the cell's lock owner.
         Some(AssetKind::DotCell) => {}
@@ -1688,6 +1644,24 @@ fn classify_output<'a>(
         }
     }
     Ok(())
+}
+
+/// An output of an item protocol's pair handed over with no item (`None`,
+/// an ordinary cell) is no item; one handed over with ANOTHER protocol's
+/// facts is the caller's mistake: every path hands over the read of the cell
+/// itself.
+fn ensure_no_other_item(
+    item: Option<&CellProtocolFacts>,
+    protocol: &str,
+    type_code_hash: &[u8],
+) -> Result<()> {
+    match item {
+        None => Ok(()),
+        Some(other) => bail!(
+            "a {protocol} output carries another protocol's read: code_hash=0x{}, facts={other:?}",
+            hex::encode(type_code_hash)
+        ),
+    }
 }
 
 /// A type script the classifier recognises by its pair ran on one of this owner's cells: its pair,
@@ -1827,6 +1801,68 @@ pub(crate) mod test_fixtures {
             .unwrap_or(1)
     }
 
+    /// The verdict a sync path's one protocol read gives a fixture cell
+    /// (`parser::protocol_cell::read_classified_cell`, no own-index witness):
+    /// what a path hands the builder in `OutputCellView::item`. Read under
+    /// the mainnet `.cell` namespace, then the testnet one (a fixture's name
+    /// cell may be either network's capture).
+    pub(crate) fn fixture_protocol_item(
+        type_code_hash: Option<&[u8]>,
+        type_hash_type: Option<i16>,
+        type_args: Option<&[u8]>,
+        type_script_hash: Option<&[u8]>,
+        data: &[u8],
+    ) -> Option<super::CellProtocolFacts> {
+        use crate::parser::protocol_cell::{read_classified_cell, ProtocolCellBytes};
+        let (type_code_hash, type_hash_type) = type_code_hash.zip(type_hash_type)?;
+        let bytes = ProtocolCellBytes {
+            type_code_hash,
+            type_hash_type,
+            type_args: type_args.unwrap_or_default(),
+            type_script_hash: type_script_hash.unwrap_or(&[0; 32]),
+            data,
+        };
+        [true, false]
+            .into_iter()
+            .find_map(|is_mainnet| read_classified_cell(bytes, is_mainnet, None).into_item())
+    }
+
+    /// The id a sync path hands over for a fixture input that models an
+    /// indexed item cell (`InputCellView::item_id`): what its creation was
+    /// indexed under. Spore / Cluster / did:ckb / m-NFT token ids are their
+    /// args; a `.bit` account or `.bit Cell` id comes from the fixture's data
+    /// (an indexed 20-byte id, or the cell's real data), as the paths
+    /// resolved it.
+    pub(crate) fn fixture_input_item_id(
+        type_code_hash: Option<&[u8]>,
+        type_hash_type: Option<i16>,
+        type_args: Option<&[u8]>,
+        data: &[u8],
+    ) -> Option<Vec<u8>> {
+        let (code_hash, hash_type) = type_code_hash.zip(type_hash_type)?;
+        let args = type_args.unwrap_or_default();
+        match super::code_hashes().classify(code_hash, hash_type, type_args)? {
+            super::AssetKind::DidCkb
+            | super::AssetKind::Spore
+            | super::AssetKind::Cluster
+            | super::AssetKind::MnftToken => (!args.is_empty()).then(|| args.to_vec()),
+            super::AssetKind::Dotbit if data.len() == 20 && data.iter().any(|&byte| byte != 0) => {
+                Some(data.to_vec())
+            }
+            super::AssetKind::Dotbit => crate::parser::protocol_cell::read_dotbit_account(
+                args,
+                data,
+                &crate::parser::dotbit::DotbitWitnessBundle::default(),
+            )
+            .ok()
+            .map(|account| account.account_id.to_vec()),
+            super::AssetKind::BitCell => crate::parser::protocol_cell::read_bit_cell(args, data)
+                .ok()
+                .map(|bit_cell| bit_cell.identity_id.to_vec()),
+            super::AssetKind::Udt | super::AssetKind::Dao | super::AssetKind::DotCell => None,
+        }
+    }
+
     pub(crate) struct OwnedOutput {
         pub(crate) lock_script_hash: Vec<u8>,
         pub(crate) lock_code_hash: Vec<u8>,
@@ -1837,10 +1873,24 @@ pub(crate) mod test_fixtures {
         pub(crate) type_args: Option<Vec<u8>>,
         pub(crate) data: Vec<u8>,
         pub(crate) capacity: i64,
+        /// The path's verdict, read on first view from the fields above.
+        pub(crate) item: std::cell::OnceCell<Option<super::CellProtocolFacts>>,
     }
 
     impl OwnedOutput {
         pub(crate) fn view(&self) -> OutputCellView<'_> {
+            let type_hash_type = self
+                .type_hash_type
+                .or_else(|| self.type_code_hash.as_deref().map(registered_hash_type));
+            let item = self.item.get_or_init(|| {
+                fixture_protocol_item(
+                    self.type_code_hash.as_deref(),
+                    type_hash_type,
+                    self.type_args.as_deref(),
+                    self.type_script_hash.as_deref(),
+                    &self.data,
+                )
+            });
             OutputCellView {
                 capacity: self.capacity,
                 lock_code_hash: &self.lock_code_hash,
@@ -1856,6 +1906,7 @@ pub(crate) mod test_fixtures {
                 data_hash: &[],
                 data_size: self.data.len() as i32,
                 data: &self.data,
+                item: item.as_ref(),
             }
         }
     }
@@ -1878,6 +1929,7 @@ pub(crate) mod test_fixtures {
             type_args,
             data,
             capacity,
+            item: std::cell::OnceCell::new(),
         }
     }
 
@@ -1897,10 +1949,23 @@ pub(crate) mod test_fixtures {
         pub(crate) type_hash_type: Option<i16>,
         pub(crate) is_dao_withdraw_request: bool,
         pub(crate) dao_compensation: Option<i64>,
+        /// The creation's verdict, on first view (see `fixture_input_item_id`).
+        pub(crate) item_id: std::cell::OnceCell<Option<Vec<u8>>>,
     }
 
     impl OwnedInput {
         pub(crate) fn view(&self) -> InputCellView<'_> {
+            let type_hash_type = self
+                .type_hash_type
+                .or_else(|| self.type_code_hash.as_deref().map(registered_hash_type));
+            let item_id = self.item_id.get_or_init(|| {
+                fixture_input_item_id(
+                    self.type_code_hash.as_deref(),
+                    type_hash_type,
+                    self.type_args.as_deref(),
+                    &self.data,
+                )
+            });
             InputCellView {
                 previous_tx_hash: &[0u8; 32],
                 previous_output_index: 0,
@@ -1917,7 +1982,7 @@ pub(crate) mod test_fixtures {
                 type_script_hash: self.type_script_hash.as_deref(),
                 type_args: self.type_args.as_deref(),
                 udt_amount: self.udt_amount,
-                bit_cell_identity_id: None,
+                item_id: item_id.as_deref(),
                 dotcell: self.dotcell.as_ref(),
                 data_size: 0,
                 data: &self.data,
@@ -1943,6 +2008,7 @@ pub(crate) mod test_fixtures {
             type_hash_type: None,
             is_dao_withdraw_request: false,
             dao_compensation: None,
+            item_id: std::cell::OnceCell::new(),
         }
     }
 
@@ -4275,6 +4341,7 @@ mod tests {
             data: vec![],
             is_dao_withdraw_request: false,
             dao_compensation: None,
+            item_id: std::cell::OnceCell::new(),
         }
     }
 
@@ -4296,6 +4363,7 @@ mod tests {
             type_args,
             type_script_hash: None,
             data: vec![],
+            item: std::cell::OnceCell::new(),
         }
     }
 
@@ -4639,7 +4707,7 @@ mod tests {
             type_script_hash: None,
             type_args: None,
             udt_amount: None,
-            bit_cell_identity_id: None,
+            item_id: None,
             dotcell: None,
             data_size: 0,
             data: &input_data,
@@ -4660,6 +4728,7 @@ mod tests {
             data_hash: &[],
             data_size: 0,
             data: &output_data,
+            item: None,
         };
 
         let tx = TxView {
@@ -4899,7 +4968,7 @@ mod tests {
                 type_script_hash: Some(&type_script_hash),
                 type_args: Some(&[]),
                 udt_amount: Some(1000),
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -4919,6 +4988,7 @@ mod tests {
                 data_hash: &[0u8; 32],
                 data_size: 16,
                 data: &amount_le,
+                item: None,
             }],
         };
 

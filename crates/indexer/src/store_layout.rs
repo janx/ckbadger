@@ -387,6 +387,53 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(11));
     }
 
+    /// Re-sync round C (layout 13): a store stamped 12 was written by a build
+    /// that read a cell under an item protocol's type script with a parse of
+    /// its own on each path: its bulk sync stopped at a cell the parse could
+    /// not read, its LIVE path dropped such a cell silently (Cluster, m-NFT
+    /// issuer and class), wrote type-index, daily and cluster rows for a
+    /// Spore or an m-NFT token it had no row for, stopped at an unreadable
+    /// `.cell` name or `.bit Cell`, counted the DAS root AccountCell in the
+    /// `.bit` collection's day, charged a consumed Spore cell to the cluster
+    /// its transaction's new cell named, kept a burned Cluster, m-NFT issuer
+    /// or class live with its owner, and took the first `.cell` namespace it
+    /// saw for the network's; nothing in a row tells which build wrote it.
+    /// Refused before anything is written, both layouts named.
+    #[test]
+    fn a_store_stamped_before_the_unreadable_protocol_cell_rule_is_refused_before_anything_is_written(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(12).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 12")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "a cell under an item protocol's type script that its one read cannot \
+                     read an ordinary cell with the unindexed-protocol marker on both sync paths"
+                )
+                && words.contains(
+                    "a consumed Cluster, m-NFT issuer or m-NFT class not live on the live path \
+                     as on the bulk sync"
+                )
+                && words.contains(
+                    "the daily rows of an item's collection by the cell's own read on the live \
+                     path as on the bulk sync"
+                )
+                && words.contains("the .cell namespace a fact of the network")
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(12));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();

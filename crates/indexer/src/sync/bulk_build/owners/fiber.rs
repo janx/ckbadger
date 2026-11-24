@@ -1053,7 +1053,7 @@ mod tests {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -1074,7 +1074,7 @@ mod tests {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -1096,6 +1096,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 16,
                 data: &funding_data,
+                item: None,
             },
             OutputCellView {
                 capacity: 9_963_999_998_062,
@@ -1110,6 +1111,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 0,
                 data: &[],
+                item: None,
             },
             OutputCellView {
                 capacity: 9_996_199_999_787,
@@ -1124,6 +1126,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 0,
                 data: &[],
+                item: None,
             },
         ];
         let tx_view = TxView {
@@ -1336,7 +1339,7 @@ mod tests {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -1363,6 +1366,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 0,
                 data: &[],
+                item: None,
             }
         }
 
@@ -1414,6 +1418,7 @@ mod tests {
                     data_hash: &[],
                     data_size: 0,
                     data: &[],
+                    item: None,
                 },
                 secp_output_view(&secp_code_hash, 39_999_997_543, &secp_hash_a, &secp_args_a),
                 secp_output_view(&secp_code_hash, 137_599_999_298, &secp_hash_b, &secp_args_b),
@@ -1441,7 +1446,7 @@ mod tests {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -1461,6 +1466,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 0,
                 data: &[],
+                item: None,
             }],
         };
 
@@ -1775,7 +1781,7 @@ mod tests {
                         type_script_hash: o.type_hash.as_deref(),
                         type_args: c.type_script.as_ref().map(|(_, args)| args.as_slice()),
                         udt_amount: None,
-                        bit_cell_identity_id: None,
+                        item_id: None,
                         dotcell: None,
                         data_size: c.data.len() as i32,
                         data: &c.data,
@@ -1800,6 +1806,7 @@ mod tests {
                         data_hash: &[],
                         data_size: c.data.len() as i32,
                         data: &c.data,
+                        item: None,
                     })
                     .collect(),
             };

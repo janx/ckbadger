@@ -2507,6 +2507,8 @@ async fn pending_tx_paying_a_never_seen_lock_shows_its_real_address() {
         args.clone(),
         None,
         vec![],
+        true,
+        None,
     )
     .unwrap();
     let recipient: [u8; 32] = cell.lock_script_hash.clone().try_into().unwrap();

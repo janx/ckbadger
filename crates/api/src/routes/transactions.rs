@@ -1514,19 +1514,25 @@ async fn get_transaction_detail(
         // resolve here exactly as they do in the mirror.
         let pool_source = crate::pool::HttpPoolSource::new(state.ckb_rpc_url.clone());
         let pool_snapshot = state.pool_mirror.load();
-        let previous_outputs =
-            crate::pool::resolve_previous_outputs(&pool_source, rpc_tx, pool_snapshot.as_ref())
-                .await
-                .map_err(|e| {
-                    ApiError::internal(format!(
-                        "failed to resolve inputs of uncommitted transaction {hash}: {e}"
-                    ))
-                })?;
-        let resolved = crate::pool::resolve_pool_tx(rpc_tx, &previous_outputs).map_err(|e| {
+        let is_mainnet = state.ckb_network == "mainnet";
+        let previous_outputs = crate::pool::resolve_previous_outputs(
+            &pool_source,
+            rpc_tx,
+            pool_snapshot.as_ref(),
+            is_mainnet,
+        )
+        .await
+        .map_err(|e| {
             ApiError::internal(format!(
-                "failed to read uncommitted transaction {hash}: {e}"
+                "failed to resolve inputs of uncommitted transaction {hash}: {e}"
             ))
         })?;
+        let resolved = crate::pool::resolve_pool_tx(rpc_tx, &previous_outputs, is_mainnet)
+            .map_err(|e| {
+                ApiError::internal(format!(
+                    "failed to read uncommitted transaction {hash}: {e}"
+                ))
+            })?;
 
         // A parent the node does not know is a state that passes (it was
         // evicted, or has not propagated yet): say so and let the caller retry,
@@ -3229,8 +3235,17 @@ mod tests {
         output_lock: (Vec<u8>, i16, Vec<u8>),
     ) -> Result<PendingTxIoBundle, ApiRouteError> {
         let cell = |capacity: i64, (code_hash, hash_type, args): (Vec<u8>, i16, Vec<u8>)| {
-            crate::pool::ResolvedCell::new(capacity, code_hash, hash_type, args, None, vec![])
-                .expect("a resolved pool cell")
+            crate::pool::ResolvedCell::new(
+                capacity,
+                code_hash,
+                hash_type,
+                args,
+                None,
+                vec![],
+                true,
+                None,
+            )
+            .expect("a resolved pool cell")
         };
         let resolved = crate::pool::ResolvedPoolTx {
             tx_hash: [0x7a; 32],

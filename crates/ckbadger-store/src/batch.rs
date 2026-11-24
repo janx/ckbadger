@@ -1515,11 +1515,11 @@ impl<'a> StoreBatch<'a> {
         self.put_cf(self.store.cf_object_outpoints(), key, account_id);
     }
 
-    /// Record that this `.bit` AccountCell-typed output holds no indexed
-    /// account. Domain store (`object_outpoints`, kind `DOTBIT_UNINDEXED`);
-    /// value empty.
-    pub fn put_dotbit_unindexed_outpoint(&mut self, tx_hash: &[u8], output_index: i16) {
-        let key = keys::encode_dotbit_unindexed_outpoint_key(tx_hash, output_index);
+    /// Record that this output, under an item protocol's type script, is no
+    /// item: its protocol's one read cannot read it. Domain store
+    /// (`object_outpoints`, kind `UNINDEXED_PROTOCOL_OUTPUT`); value empty.
+    pub fn put_unindexed_protocol_outpoint(&mut self, tx_hash: &[u8], output_index: i16) {
+        let key = keys::encode_unindexed_protocol_outpoint_key(tx_hash, output_index);
         self.put_cf(self.store.cf_object_outpoints(), key, []);
     }
 

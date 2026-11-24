@@ -24,6 +24,7 @@ use ckbadger_store::types::{
 use tracing::{debug, warn};
 
 use crate::parser::dotcell::{DotCellNameData, DotCellParser, DOTCELL_GRACE_SECONDS};
+use crate::parser::protocol_cell::CellProtocolFacts;
 use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 
 use ckbadger_store::types::{LockCallEntry, TypeCallEntry};
@@ -235,7 +236,7 @@ struct RingRelinks {
 impl RingRelinks {
     fn of(
         prev: &BTreeMap<[u8; 20], &DotCellNameData>,
-        next: &BTreeMap<[u8; 20], DotCellNameData>,
+        next: &BTreeMap<[u8; 20], &DotCellNameData>,
         tx_hash: &[u8],
     ) -> Self {
         let mut into_new_next = HashMap::new();
@@ -328,19 +329,16 @@ pub(crate) fn classify_dotcell_transitions(tx: &TxView<'_>) -> Result<Vec<DotCel
             }
         }
     }
-    let mut next: BTreeMap<[u8; 20], DotCellNameData> = BTreeMap::new();
+    // An output's name is the one read's verdict on it (`item`, re-sync
+    // round C): a cell under the Cells Account type script that the read
+    // could not read (its data, its own witness's records, or type args
+    // other than the network's namespace) is no name, an ordinary cell.
+    let mut next: BTreeMap<[u8; 20], &DotCellNameData> = BTreeMap::new();
     for output in &tx.outputs {
-        if !output
-            .type_code_hash
-            .zip(output.type_hash_type)
-            .is_some_and(|(code_hash, hash_type)| {
-                DotCellParser::is_account_type_script(code_hash, hash_type)
-            })
-        {
+        let Some(CellProtocolFacts::DotCell(facts)) = output.item else {
             continue;
-        }
-        let name = DotCellParser::parse_name_data(output.data)
-            .map_err(|e| anyhow!("tx 0x{}: {e}", hex::encode(tx.tx_hash)))?;
+        };
+        let name = &facts.name;
         let id = name.id;
         if next.insert(id, name).is_some() {
             bail!(
@@ -978,6 +976,11 @@ mod tests {
         data: Vec<u8>,
         /// For inputs: the name this cell carried before it was spent.
         dotcell: Option<DotCellNameData>,
+        /// For outputs: the one read's verdict a sync path hands over
+        /// (`OutputCellView::item`), read on first view: the name its data
+        /// decodes to under the Cells Account type script. The detector reads
+        /// only the name of the facts, so the fixture carries no records.
+        item: std::cell::OnceCell<Option<CellProtocolFacts>>,
     }
 
     impl OwnedCell {
@@ -998,7 +1001,29 @@ mod tests {
                 type_script_hash: type_script.as_ref().map(ScriptParser::compute_script_hash),
                 data,
                 dotcell,
+                item: std::cell::OnceCell::new(),
             }
+        }
+
+        fn item(&self) -> Option<&CellProtocolFacts> {
+            self.item
+                .get_or_init(|| {
+                    let is_name_cell = self.type_code_hash.as_deref().is_some_and(|code_hash| {
+                        DotCellParser::is_account_type_script(code_hash, 1)
+                    });
+                    let namespace_args: [u8; 20] = self.type_args.as_deref()?.try_into().ok()?;
+                    let name = DotCellParser::parse_name_data(&self.data).ok()?;
+                    is_name_cell.then(|| {
+                        CellProtocolFacts::DotCell(
+                            crate::parser::protocol_cell::DotCellProtocolFacts {
+                                name,
+                                namespace_args,
+                                records: Vec::new(),
+                            },
+                        )
+                    })
+                })
+                .as_ref()
         }
 
         fn input_view(&self) -> InputCellView<'_> {
@@ -1016,7 +1041,7 @@ mod tests {
                 type_script_hash: self.type_script_hash.as_deref(),
                 type_args: self.type_args.as_deref(),
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 // Both sync paths carry this; the input itself has no data.
                 dotcell: self.dotcell.as_ref(),
                 data_size: 0,
@@ -1040,6 +1065,7 @@ mod tests {
                 data_hash: &[],
                 data_size: self.data.len() as i32,
                 data: &self.data,
+                item: self.item(),
             }
         }
     }
@@ -1660,6 +1686,7 @@ mod tests {
             type_script_hash: Some(vec![0x02; 32]),
             data: data.clone(),
             dotcell: as_input.then_some(name),
+            item: std::cell::OnceCell::new(),
         }
     }
 
@@ -2092,6 +2119,7 @@ mod tests {
             type_script_hash: None,
             data: Vec::new(),
             dotcell: None,
+            item: std::cell::OnceCell::new(),
         }
     }
 

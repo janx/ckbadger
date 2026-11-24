@@ -3026,11 +3026,8 @@ const DAO_CODE_HASH: &str = "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d
 /// did:ckb, mainnet (`docs/metadata/scripts/did-ckb.toml`).
 const DID_CKB_CODE_HASH: &str =
     "0x4a06164dc34dccade5afe3e847a97b6db743e79f5477fa3295acf02849c5984a";
-/// `.cell` account type / lock and the namespace, testnet deployment.
-const DOTCELL_ACCOUNT_TYPE: &str =
-    "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9";
-const DOTCELL_ACCOUNT_LOCK: &str =
-    "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd";
+/// The `.cell` namespace of testnet: on this mainnet chain, the args of a
+/// Cells Account cell that is no name ([`foreign_name`]).
 const DOTCELL_NAMESPACE: &str = "0x2510c78057479c9b023fe6e98ce43979e92a1353";
 /// Fiber funding lock, mainnet.
 const FIBER_FUNDING_LOCK: &str =
@@ -3094,30 +3091,14 @@ fn dotbit_data(account_id: [u8; 20]) -> Vec<u8> {
     bytes
 }
 
+/// A `.cell` name of this mainnet chain: the Cells Account type script and
+/// lock of mainnet under the mainnet namespace ([`dotcell_name_under`]). It
+/// was the testnet deployment and namespace, which the union registry read on
+/// a mainnet chain; since the namespace is a fact of the network (re-sync
+/// round C, rule 4) a name under the testnet namespace is no name here, so the
+/// fixture is a real mainnet name.
 fn dotcell_name(capacity_ckb: u64, label: &str, owner: [u8; 20]) -> (CellOutput, String) {
-    let mut bytes = vec![3u8];
-    bytes.extend_from_slice(&DotCellParser::records_hash(&[0, 0]));
-    bytes.extend_from_slice(&[0u8; 20]);
-    bytes.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
-    bytes.extend_from_slice(&owner);
-    bytes.extend_from_slice(&owner);
-    bytes.extend_from_slice(label.as_bytes());
-    (
-        CellOutput {
-            capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
-            lock: Script {
-                code_hash: DOTCELL_ACCOUNT_LOCK.to_string(),
-                hash_type: "type".to_string(),
-                args: "0x".to_string(),
-            },
-            type_: Some(Script {
-                code_hash: DOTCELL_ACCOUNT_TYPE.to_string(),
-                hash_type: "type".to_string(),
-                args: DOTCELL_NAMESPACE.to_string(),
-            }),
-        },
-        data(&bytes),
-    )
+    dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, capacity_ckb, label, owner)
 }
 
 /// `WitnessArgs { lock: None, input_type: None, output_type: payload }`.
@@ -6106,4 +6087,1030 @@ async fn a_crash_before_the_rollback_core_is_retried_after_the_restart() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round C: a cell under a protocol's type script that the protocol's
+// one read cannot read is an ordinary cell, on both sync paths
+// ---------------------------------------------------------------------------
+
+/// The Cells Account (`.cell`) type script, its lock and the network's
+/// namespace, mainnet (`docs/metadata/scripts/dotcell-account*.toml`; the
+/// namespace read on the node at 127.0.0.1:8114, 2026-11-24, tip 21,097,149:
+/// 75 live cells under the type script, every one under these args).
+const DOTCELL_ACCOUNT_TYPE_MAINNET: &str =
+    "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54";
+const DOTCELL_ACCOUNT_LOCK_MAINNET: &str =
+    "0x9f0f0ba142b58cba2fe047546cfd8481d5b1769437cd3533e6458b21b61871ab";
+const DOTCELL_NAMESPACE_MAINNET: &str = "0xb4f4302965b7d6421481a520ee7eb5971a5e808c";
+
+/// The live DAS root AccountCell's data on mainnet (176 bytes; its account id
+/// is all zero, so it names no account).
+const DAS_ROOT_ACCOUNT_CELL_DATA: &str = "0xd58e4b5c3c1a2e5687de0bc1ed0bc2039fd8a5918092640793b765cecea083100000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff1efc6340e3f0520d03a4af6f0dd9e152453482558358e5c79b92812654136d08b8b4ab3f45492a8942ba065938d5f065e29597aeb28941efe66e2c0d420d1a421748a38ee6f920076ba87f235f7c97137e4cf45be0af58b5f55355bc0996e7d0";
+
+/// The m-NFT class binary, mainnet (`version_hash` of
+/// `docs/metadata/scripts/m-nft-class.toml`): the one class code, which the
+/// registry recognises by its `type` reference and by this data hash under
+/// every data hash type.
+const MNFT_CLASS_BINARY_MAINNET: &str =
+    "0xc9aa394982bf0b7b1f8b19fbbbae42a5437516f8d908c84e87778eb19cd95125";
+
+/// The unindexed-protocol marker of an out point: `object_outpoints`, kind
+/// byte 0x05, then the out point (tx hash, index big-endian).
+fn unindexed_marker_key(tx: [u8; 32], index: i16) -> Vec<u8> {
+    let mut key = vec![0x05u8];
+    key.extend_from_slice(&keys::encode_outpoint(&tx, index));
+    key
+}
+
+/// Every unindexed-protocol marker a store holds, as out point keys.
+fn unindexed_markers(store: &CkbadgerStore) -> Vec<Vec<u8>> {
+    dump_domain(store)
+        .into_keys()
+        .filter(|(cf, key)| {
+            *cf == ckbadger_store::CF_OBJECT_OUTPOINTS && key.first() == Some(&0x05)
+        })
+        .map(|(_, key)| key)
+        .collect()
+}
+
+/// A `.cell` name cell under `namespace` (the Cells Account type script and
+/// lock of mainnet): layout 3, records hash of the empty payload `00 00`,
+/// owner and manager `owner`.
+fn dotcell_name_under(
+    namespace: &str,
+    capacity_ckb: u64,
+    label: &str,
+    owner: [u8; 20],
+) -> (CellOutput, String) {
+    let mut bytes = vec![3u8];
+    bytes.extend_from_slice(&DotCellParser::records_hash(&[0, 0]));
+    bytes.extend_from_slice(&[0u8; 20]);
+    bytes.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(label.as_bytes());
+    (
+        CellOutput {
+            capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
+            lock: Script {
+                code_hash: DOTCELL_ACCOUNT_LOCK_MAINNET.to_string(),
+                hash_type: "type".to_string(),
+                args: "0x".to_string(),
+            },
+            type_: Some(Script {
+                code_hash: DOTCELL_ACCOUNT_TYPE_MAINNET.to_string(),
+                hash_type: "type".to_string(),
+                args: namespace.to_string(),
+            }),
+        },
+        data(&bytes),
+    )
+}
+
+/// A `SporeData` table whose cluster id field holds `cluster` (any width).
+fn spore_data_with_cluster_bytes(content_type: &str, content: &[u8], cluster: &[u8]) -> Vec<u8> {
+    let encode = crate::object_protocol_state::encode_molecule_bytes;
+    let fields = [
+        encode(content_type.as_bytes()),
+        encode(content),
+        encode(cluster),
+    ];
+    crate::object_protocol_state::encode_molecule_table(&fields)
+}
+
+/// The protocols whose cells a read can refuse, each with one shape it
+/// refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unreadable {
+    /// A Spore whose data is no `SporeData` table.
+    Spore,
+    /// A Spore whose `SporeData` names a 3-byte cluster id.
+    SporeClusterIdWidth,
+    /// A Cluster whose data is no `ClusterData` table.
+    Cluster,
+    /// An m-NFT issuer, class and token whose data is one byte.
+    MnftIssuer,
+    MnftClass,
+    MnftToken,
+    /// A `.bit Cell` whose data names no `.bit` account.
+    BitCell,
+    /// The DAS root AccountCell (its account id is all zero).
+    DasRootAccountCell,
+    /// A `.cell` name cell whose data is 10 bytes.
+    DotcellName,
+}
+
+const UNREADABLE_CASES: [Unreadable; 9] = [
+    Unreadable::Spore,
+    Unreadable::SporeClusterIdWidth,
+    Unreadable::Cluster,
+    Unreadable::MnftIssuer,
+    Unreadable::MnftClass,
+    Unreadable::MnftToken,
+    Unreadable::BitCell,
+    Unreadable::DasRootAccountCell,
+    Unreadable::DotcellName,
+];
+
+/// The readable item of `case`'s protocol (`owner`'s), the cell its protocol
+/// cannot read, and the witnesses a transaction that creates or moves the
+/// item carries (output 0 is the item).
+struct UnreadableCase {
+    setup: Vec<(CellOutput, String)>,
+    item: Box<dyn Fn(u8) -> (CellOutput, String)>,
+    unreadable: (CellOutput, String),
+    witnesses: Vec<String>,
+}
+
+const ITEM_ACCOUNT_ID: [u8; 20] = [0x5a; 20];
+
+fn unreadable_case(case: Unreadable) -> UnreadableCase {
+    let no_setup = Vec::new;
+    match case {
+        Unreadable::Spore | Unreadable::SporeClusterIdWidth => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| {
+                typed(
+                    500,
+                    owner,
+                    create_spore_type_script(&[0x51; 32]),
+                    &create_spore_data("text/plain", b"item", None),
+                )
+            }),
+            unreadable: if case == Unreadable::Spore {
+                typed(500, 0x01, create_spore_type_script(&[0x52; 32]), &[1, 2, 3])
+            } else {
+                typed(
+                    500,
+                    0x01,
+                    create_spore_type_script(&[0x53; 32]),
+                    &spore_data_with_cluster_bytes("text/plain", b"x", &[7, 7, 7]),
+                )
+            },
+            witnesses: vec![],
+        },
+        Unreadable::Cluster => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| {
+                typed(
+                    500,
+                    owner,
+                    create_cluster_type_script(&[0x54; 32]),
+                    &create_cluster_data("Item", "readable"),
+                )
+            }),
+            unreadable: typed(
+                500,
+                0x01,
+                create_cluster_type_script(&[0x55; 32]),
+                &[1, 2, 3],
+            ),
+            witnesses: vec![],
+        },
+        Unreadable::MnftIssuer => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| {
+                typed(
+                    500,
+                    owner,
+                    create_mnft_issuer_type_script(&format!("0x{}", hex::encode([0x56u8; 32]))),
+                    &create_mnft_issuer_data(0, 0, None),
+                )
+            }),
+            unreadable: typed(
+                500,
+                0x01,
+                create_mnft_issuer_type_script(&format!("0x{}", hex::encode([0x57u8; 32]))),
+                &[0],
+            ),
+            witnesses: vec![],
+        },
+        Unreadable::MnftClass => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| {
+                typed(
+                    500,
+                    owner,
+                    create_mnft_class_type_script(&[0x58; 20], 0),
+                    &create_mnft_class_data(10, 0, 0, "Class", "item"),
+                )
+            }),
+            unreadable: typed(
+                500,
+                0x01,
+                create_mnft_class_type_script(&[0x58; 20], 1),
+                &[0],
+            ),
+            witnesses: vec![],
+        },
+        Unreadable::MnftToken => {
+            let mut class_id = [0x59u8; 20].to_vec();
+            class_id.extend_from_slice(&0u32.to_le_bytes());
+            let token_class = class_id.clone();
+            UnreadableCase {
+                setup: vec![typed(
+                    500,
+                    0x03,
+                    create_mnft_class_type_script(&[0x59; 20], 0),
+                    &create_mnft_class_data(10, 2, 0, "Class", "tokens"),
+                )],
+                item: Box::new(move |owner| {
+                    typed(
+                        500,
+                        owner,
+                        create_mnft_token_type_script(&token_class, 0),
+                        &create_mnft_token_data(&[0u8; 8], 0, 0),
+                    )
+                }),
+                unreadable: typed(500, 0x01, create_mnft_token_type_script(&class_id, 1), &[0]),
+                witnesses: vec![],
+            }
+        }
+        Unreadable::BitCell => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| {
+                (
+                    output(500, lock(owner), Some(create_bit_cell_type_script())),
+                    BIT_CELL_DATA.to_string(),
+                )
+            }),
+            unreadable: typed(500, 0x01, create_bit_cell_type_script(), &[1, 2, 3]),
+            witnesses: vec![],
+        },
+        Unreadable::DasRootAccountCell => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| typed(500, owner, dotbit_type(), &dotbit_data(ITEM_ACCOUNT_ID))),
+            unreadable: (
+                output(500, lock(0x01), Some(dotbit_type())),
+                DAS_ROOT_ACCOUNT_CELL_DATA.to_string(),
+            ),
+            witnesses: vec![encode_dotbit_account_cell_witness(
+                &ITEM_ACCOUNT_ID,
+                "item.bit",
+            )],
+        },
+        Unreadable::DotcellName => UnreadableCase {
+            setup: no_setup(),
+            item: Box::new(|owner| {
+                dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 500, "item", [owner; 20])
+            }),
+            unreadable: {
+                let (cell, _) =
+                    dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 500, "short", [0x01; 20]);
+                (cell, data(&[3u8; 10]))
+            },
+            witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
+        },
+    }
+}
+
+/// `case`'s chain, with the cell its protocol cannot read beside the item
+/// (`with_unreadable`) or, for the chain of the item alone, a cell of the
+/// same capacity, lock and data under no type script:
+/// 1: `setup` (an m-NFT token's class), when the case has one;
+/// 2: ONE transaction (0x0201) creates the item (output 0, owner 0x01) and
+///    the other cell (output 1, owner 0x01);
+/// 3: ONE transaction (0x0301) spends both: the item moves to owner 0x02, the
+///    other cell's capacity goes to a plain cell of owner 0x01.
+fn unreadable_beside_chain(
+    case: Unreadable,
+    with_unreadable: bool,
+) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let UnreadableCase {
+        setup,
+        item,
+        unreadable,
+        witnesses,
+    } = unreadable_case(case);
+    let beside = if with_unreadable {
+        unreadable
+    } else {
+        let (cell, bytes) = unreadable;
+        (
+            CellOutput {
+                type_: None,
+                ..cell
+            },
+            bytes,
+        )
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let setup_capacity: u64 = 500 * setup.len() as u64;
+    let mut setup_outputs = setup;
+    setup_outputs.push(plain(FUND - setup_capacity - 1, 0x21));
+    chain.push(
+        t(1),
+        vec![tx(0x0101, vec![funding(1)], setup_outputs, vec![])],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(0)],
+            vec![item(0x01), beside, plain(FUND - 1_001, 0x20)],
+            witnesses.clone(),
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0), input(tx_hash(0x0201), 1)],
+            vec![item(0x02), plain(500, 0x01)],
+            witnesses,
+        )],
+    );
+    chain.blocks
+}
+
+/// The column families an item's rows live in: the object, identity and
+/// collection rows, their indexes, aggregates, owner counts, activity feeds
+/// and days, the out point rows and the protocol statistics (type indexes,
+/// dailies). The marker of a cell its protocol cannot read is left out
+/// ([`unindexed_markers`] holds it); a cell beside the item that is no item
+/// writes no other row in them, as a cell under no type script writes none.
+const ITEM_ROW_CFS: &[&str] = &[
+    ckbadger_store::CF_SPORE_DATA,
+    ckbadger_store::CF_MNFT_DATA,
+    ckbadger_store::CF_MNFT_BY_COLLECTION,
+    ckbadger_store::CF_IDENTITY_DATA,
+    ckbadger_store::store::CF_IDENTITY_BY_COLLECTION,
+    ckbadger_store::store::CF_STATS_IDENTITY,
+    ckbadger_store::CF_STATS_SPORE,
+    ckbadger_store::CF_STATS_MNFT,
+    ckbadger_store::CF_SPORE_BY_CLUSTER,
+    ckbadger_store::CF_CLUSTER_AGG,
+    ckbadger_store::CF_MNFT_COLLECTION_AGG,
+    ckbadger_store::CF_IDENTITY_AGG,
+    ckbadger_store::CF_OBJECT_COLLECTION_ACTIVITIES,
+    ckbadger_store::CF_IDENTITY_COLLECTION_ACTIVITIES,
+    ckbadger_store::CF_OBJECT_COLLECTION_ACTIVITY_COUNT,
+    ckbadger_store::CF_COLLECTION_ACTIVITY_DAILY,
+    ckbadger_store::CF_BIT_CELL_BY_ACCOUNT,
+    ckbadger_store::CF_DOTCELL_NAME_BY_OWNER,
+    ckbadger_store::CF_DOTCELL_RING,
+    ckbadger_store::CF_OBJECT_OUTPOINTS,
+    ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
+];
+
+fn item_rows(store: &CkbadgerStore) -> Dump {
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, key), _)| {
+            ITEM_ROW_CFS.contains(cf)
+                && !(*cf == ckbadger_store::CF_OBJECT_OUTPOINTS && key.first() == Some(&0x05))
+        })
+        .collect()
+}
+
+/// What a transaction's activity row says of items: each party with its item
+/// deltas, the recognised type codes that ran, and the `tx_index` semantic
+/// tags. Type calls are left out (a cell under no type script makes none).
+fn item_view_of_tx(store: &CkbadgerStore, tag: u16) -> String {
+    did_item_view_of_tx(store, tag)
+}
+
+/// `chain` to `tip` on the three ways (the bulk sync, the live path a block a
+/// batch, the chain in one batch); each way's stop, if it stops.
+async fn on_three_ways(
+    chain: &[BlockResponseWithCycles],
+    tip: usize,
+) -> Result<(FixtureStores, Stores, Stores), String> {
+    did_args_chain_on_three_ways(chain, tip).await
+}
+
+/// One case to `tip`: the chain with the unreadable cell is written alike by
+/// the three ways (every row both paths write, and `CF_CELLS`); on each way
+/// the item's rows ([`ITEM_ROW_CFS`]) and its transactions' view of items are
+/// those of the chain of the item alone; the unreadable cell's out point, and
+/// no other, carries the marker.
+async fn assert_unreadable_case(case: Unreadable, tip: usize) {
+    let (bulk, per_block, one_batch) = on_three_ways(&unreadable_beside_chain(case, true), tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{case:?}, tip {tip}: {stops}"));
+    let (alone_bulk, alone_per_block, alone_one_batch) =
+        on_three_ways(&unreadable_beside_chain(case, false), tip)
+            .await
+            .unwrap_or_else(|stops| panic!("{case:?}, tip {tip}, the item alone: {stops}"));
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &rows_both_paths_write(&live.domain),
+            &rows_both_paths_write(&bulk.domain),
+            &format!("{case:?}, tip {tip}: live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        assert_eq!(
+            cell_payloads(&live._append),
+            cell_payloads(&bulk._append),
+            "{case:?}, tip {tip}: CF_CELLS, live ({shape}) vs the bulk sync"
+        );
+    }
+    let txs: &[u16] = if tip >= 3 {
+        &[0x0201, 0x0301]
+    } else {
+        &[0x0201]
+    };
+    for (path, store, alone) in [
+        ("bulk", &bulk.domain, &alone_bulk.domain),
+        (
+            "live, a block per batch",
+            &per_block.domain,
+            &alone_per_block.domain,
+        ),
+        (
+            "live, one batch",
+            &one_batch.domain,
+            &alone_one_batch.domain,
+        ),
+    ] {
+        compare_dumps(
+            &item_rows(store),
+            &item_rows(alone),
+            &format!("{case:?}, tip {tip}, {path}: the item's rows beside the unreadable cell vs the item alone"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+        for &tag in txs {
+            assert_eq!(
+                item_view_of_tx(store, tag),
+                item_view_of_tx(alone, tag),
+                "{case:?}, tip {tip}, {path}: what tx 0x{tag:04x}'s rows say of items"
+            );
+        }
+        assert_eq!(
+            unindexed_markers(store),
+            vec![unindexed_marker_key(tx_hash(0x0201), 1)],
+            "{case:?}, tip {tip}, {path}: the unreadable cell's out point carries the marker, \
+             and no other does"
+        );
+    }
+}
+
+macro_rules! unreadable_case_tests {
+    ($($name:ident => $case:expr,)+) => {
+        $(
+            /// A cell under the protocol's type script that its one read
+            /// cannot read, beside a readable item of the protocol in ONE
+            /// transaction, created then spent beside the item's move: no path
+            /// stops, both write the same store, the item's rows are those of
+            /// the item alone, the cell carries the unindexed-protocol marker
+            /// (re-sync round C, rules 1 to 3).
+            #[tokio::test]
+            async fn $name() {
+                assert_unreadable_case($case, 2).await;
+                assert_unreadable_case($case, 3).await;
+            }
+        )+
+    };
+}
+
+unreadable_case_tests! {
+    an_unreadable_spore_beside_a_spore_is_an_ordinary_cell_on_both_sync_paths => Unreadable::Spore,
+    a_spore_naming_a_three_byte_cluster_id_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::SporeClusterIdWidth,
+    an_unreadable_cluster_beside_a_cluster_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::Cluster,
+    an_unreadable_mnft_issuer_beside_an_issuer_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::MnftIssuer,
+    an_unreadable_mnft_class_beside_a_class_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::MnftClass,
+    an_unreadable_mnft_token_beside_a_token_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::MnftToken,
+    an_unreadable_bit_cell_beside_a_bit_cell_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::BitCell,
+    the_das_root_account_cell_beside_an_account_is_in_no_daily_row_on_both_sync_paths =>
+        Unreadable::DasRootAccountCell,
+    an_unreadable_dotcell_name_beside_a_name_is_an_ordinary_cell_on_both_sync_paths =>
+        Unreadable::DotcellName,
+}
+
+/// The blocks that create and spend the unreadable cell roll back byte for
+/// byte, the marker with them: rolled back, the domain store equals one that
+/// synced only to the fork; replayed, it is the store before. A block per
+/// batch, and the forks inside one batch of the whole chain.
+#[tokio::test]
+async fn the_blocks_that_create_and_spend_an_unreadable_protocol_cell_roll_back_byte_equal() {
+    for case in UNREADABLE_CASES {
+        let chain = unreadable_beside_chain(case, true);
+        assert_rollback_properties(&chain, &single_block_plan(chain.len()), 3, &[2, 1]).await;
+        assert_rollback_properties(&chain, &chunked_plan(chain.len(), chain.len()), 3, &[2, 1])
+            .await;
+    }
+}
+
+/// `CF_CELLS` (append-only) is touched by the round's paths only by the one
+/// append every created cell gets: the unreadable cell's payload is written
+/// at its out point as every cell's is (the chain with the same cell untyped
+/// differs in that one payload alone), and a rollback of the blocks that
+/// create and spend it, and their replay, delete and rewrite no payload.
+#[tokio::test]
+async fn an_unreadable_protocol_cells_payload_is_appended_once_and_a_rollback_leaves_cf_cells_as_it_was(
+) {
+    for case in UNREADABLE_CASES {
+        let chain = unreadable_beside_chain(case, true);
+        let plan = single_block_plan(chain.len());
+        let stores = open_stores();
+        sync_prefix(&stores, &chain, &plan, 0, 3).await;
+        let alone = open_stores();
+        sync_prefix(&alone, &unreadable_beside_chain(case, false), &plan, 0, 3).await;
+
+        let cells = cell_payloads(&stores._append);
+        let alone_cells = cell_payloads(&alone._append);
+        assert_eq!(
+            cells.keys().collect::<Vec<_>>(),
+            alone_cells.keys().collect::<Vec<_>>(),
+            "{case:?}: the same out points carry a payload"
+        );
+        let differing: Vec<&Vec<u8>> = cells
+            .iter()
+            .filter(|(key, payload)| alone_cells[*key] != **payload)
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(differing.len(), 1, "{case:?}: {differing:?}");
+        assert!(
+            differing[0].starts_with(&tx_hash(0x0201)),
+            "{case:?}: the one payload that differs is the unreadable cell's"
+        );
+
+        reorg_to(&stores.indexer, 1).await.unwrap();
+        assert_eq!(
+            cell_payloads(&stores._append),
+            cells,
+            "{case:?}: a rollback deletes and rewrites no payload"
+        );
+        sync_prefix(&stores, &chain, &plan, 2, 3).await;
+        assert_eq!(
+            cell_payloads(&stores._append),
+            cells,
+            "{case:?}: the replay appends nothing new"
+        );
+    }
+}
+
+/// The bulk sync writes the marker of the unreadable cells it built; the live
+/// path that takes the store over spends them as ordinary cells, and the
+/// store is the one a live sync from genesis writes.
+#[tokio::test]
+async fn a_bulk_written_unreadable_protocol_cell_is_spent_by_the_live_path_as_an_ordinary_cell() {
+    for case in UNREADABLE_CASES {
+        let chain = unreadable_beside_chain(case, true);
+        let plan = single_block_plan(chain.len());
+        // The live store takes the label import the restart below runs, so
+        // the two stores differ by nothing a sync does not write.
+        let live = open_stores();
+        startup_label_import(&live.domain, NETWORK).unwrap();
+        sync_prefix(&live, &chain, &plan, 0, 3).await;
+
+        let FixtureStores {
+            domain,
+            _append: append,
+            _dirs,
+        } = open_fixture_stores();
+        ckbadger_indexer::sync::bulk_build_into_stores_for_test(&domain, &append, &chain[..=2])
+            .unwrap_or_else(|e| panic!("{case:?}: bulk build to 2: {e:#}"));
+        let indexer = restart(domain.clone(), append.clone(), NETWORK)
+            .unwrap_or_else(|e| panic!("{case:?}: restart after the bulk build: {e:#}"));
+        let taken_over = Stores {
+            domain,
+            _append: append,
+            indexer,
+            _dirs,
+        };
+        write_live_batch(&taken_over.indexer, vec![chain[3].clone()])
+            .await
+            .unwrap_or_else(|e| panic!("{case:?}: the live spend after the bulk sync: {e:#}"));
+        compare_dumps(
+            &rows_both_paths_write(&taken_over.domain),
+            &rows_both_paths_write(&live.domain),
+            &format!("{case:?}: bulk to 2 then live 3 vs live from genesis"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+/// A protocol cell spent with neither its item row nor the marker is the
+/// store contradicting itself: the live batch stops, naming the block, the
+/// spending transaction and the out point. (The marker is taken out of a
+/// store written without the journal discipline.)
+#[tokio::test]
+async fn a_protocol_cell_spent_with_neither_its_item_row_nor_the_marker_stops_the_live_batch() {
+    for case in [
+        Unreadable::Spore,
+        Unreadable::Cluster,
+        Unreadable::MnftToken,
+        Unreadable::BitCell,
+        Unreadable::DotcellName,
+    ] {
+        let chain = unreadable_beside_chain(case, true);
+        let FixtureStores {
+            domain,
+            _append: append,
+            _dirs,
+        } = open_fixture_stores();
+        let indexer = indexer_with_stores(domain.clone(), append.clone(), NETWORK, -1, None);
+        for block in &chain[..=2] {
+            write_live_batch(&indexer, vec![block.clone()])
+                .await
+                .unwrap_or_else(|e| panic!("{case:?}: {e:#}"));
+        }
+        domain
+            .delete_cf(
+                domain.cf(ckbadger_store::CF_OBJECT_OUTPOINTS),
+                &unindexed_marker_key(tx_hash(0x0201), 1),
+            )
+            .unwrap();
+        let error = write_live_batch(&indexer, vec![chain[3].clone()])
+            .await
+            .expect_err("a spend with neither the item row nor the marker must stop");
+        let message = format!("{error:#}");
+        for expected in [
+            "neither its item row nor the unindexed-protocol marker".to_string(),
+            "block=3".to_string(),
+            format!("0x{}:1", hex::encode(tx_hash(0x0201))),
+        ] {
+            assert!(
+                message.contains(&expected),
+                "{case:?}: `{expected}` missing in: {message}"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Round C, rule 3: the live precompute goes by the cell's own verdict
+// ---------------------------------------------------------------------------
+
+/// A Spore's cell in cluster A spent and the Spore created again in cluster B
+/// by ONE transaction (a shape the Spore contract's source refuses: a
+/// transfer keeps the whole `SporeData`; still a shape the two paths must
+/// write alike). 1: clusters A and B; 2: the Spore in A; 3: the move to B.
+fn spore_changes_cluster_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let cluster_a = [0x41u8; 32];
+    let cluster_b = [0x42u8; 32];
+    let spore = [0x43u8; 32];
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(
+                    500,
+                    0x01,
+                    create_cluster_type_script(&cluster_a),
+                    &create_cluster_data("A", "a"),
+                ),
+                typed(
+                    500,
+                    0x01,
+                    create_cluster_type_script(&cluster_b),
+                    &create_cluster_data("B", "b"),
+                ),
+                plain(FUND - 1_001, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![
+                typed(
+                    998,
+                    0x02,
+                    create_spore_type_script(&spore),
+                    &create_spore_data("text/plain", b"moves", Some(&cluster_a)),
+                ),
+                plain(FUND - 999, 0x21),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![typed(
+                997,
+                0x03,
+                create_spore_type_script(&spore),
+                &create_spore_data("text/plain", b"moves", Some(&cluster_b)),
+            )],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Rule 3: the live precompute charged the consumed Spore cell to the cluster
+/// its own transaction's NEW cell names (it read the Spore's type index after
+/// the transaction's outputs had replaced it), the bulk sync to the cluster
+/// the consumed cell's own data names. Both now go by the consumed cell's
+/// own: the three ways write the same store.
+#[tokio::test]
+async fn a_consumed_spore_cell_is_charged_to_its_own_cluster_on_both_sync_paths() {
+    let chain = spore_changes_cluster_chain();
+    let (bulk, per_block, one_batch) = on_three_ways(&chain, 3)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (shape, live) in [
+        ("a block per batch", &per_block),
+        ("the chain in one batch", &one_batch),
+    ] {
+        compare_dumps(
+            &rows_both_paths_write(&live.domain),
+            &rows_both_paths_write(&bulk.domain),
+            &format!("live ({shape}) vs the bulk sync"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), 3, &[2]).await;
+}
+
+// ---------------------------------------------------------------------------
+// Round C, rule 5: a Cluster, an m-NFT issuer and an m-NFT class consumed
+// ---------------------------------------------------------------------------
+
+/// The m-NFT class type script by the class binary's data hash (`data1`):
+/// the class code by a pair the registry recognises beside its `type` one.
+fn mnft_class_by_binary(issuer_id: &[u8; 20], class_index: u32) -> Script {
+    let script = create_mnft_class_type_script(issuer_id, class_index);
+    Script {
+        code_hash: MNFT_CLASS_BINARY_MAINNET.to_string(),
+        hash_type: "data1".to_string(),
+        ..script
+    }
+}
+
+/// 1: a Cluster, an m-NFT issuer (no class) and an m-NFT class (none issued),
+///    owner 0x01;
+/// 2: the three burned (spent into plain cells);
+/// 3: two cells of ONE class id, one under the class's `type` reference and
+///    one under its binary by `data1` (each group of the class contract
+///    checks only its own outputs against the issuer's one increment);
+/// 4: the first burned; 5: the second burned.
+fn burns_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let issuer_type = create_mnft_issuer_type_script(&format!("0x{}", hex::encode([0x61u8; 32])));
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(
+                    500,
+                    0x01,
+                    create_cluster_type_script(&[0x60; 32]),
+                    &create_cluster_data("Burned", "cluster"),
+                ),
+                typed(500, 0x01, issuer_type, &create_mnft_issuer_data(0, 0, None)),
+                typed(
+                    500,
+                    0x01,
+                    create_mnft_class_type_script(&[0x62; 20], 0),
+                    &create_mnft_class_data(10, 0, 0, "Burned", "class"),
+                ),
+                plain(FUND - 1_501, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![
+                input(tx_hash(0x0101), 0),
+                input(tx_hash(0x0101), 1),
+                input(tx_hash(0x0101), 2),
+            ],
+            vec![plain(1_499, 0x01)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![funding(1)],
+            vec![
+                typed(
+                    500,
+                    0x02,
+                    create_mnft_class_type_script(&[0x63; 20], 0),
+                    &create_mnft_class_data(10, 0, 0, "Twice", "by type"),
+                ),
+                typed(
+                    500,
+                    0x03,
+                    mnft_class_by_binary(&[0x63; 20], 0),
+                    &create_mnft_class_data(10, 0, 0, "Twice", "by data1"),
+                ),
+                plain(FUND - 1_001, 0x21),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![plain(499, 0x02)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(5),
+        vec![tx(
+            0x0501,
+            vec![input(tx_hash(0x0301), 1)],
+            vec![plain(499, 0x03)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Rule 5: the bulk sync marks a consumed Cluster, m-NFT issuer or m-NFT
+/// class entry not live with no owner, the live path had no such step; and
+/// two live class cells of one class id (chain shape 3, reachable by the
+/// issuer's owner by the class contract's source) stopped the bulk sync at
+/// the second burn ("mNFT class already consumed"). Both paths now write the
+/// same store at every block, and neither stops.
+#[tokio::test]
+async fn burned_cluster_issuer_and_class_cells_are_written_alike_by_both_sync_paths() {
+    let chain = burns_chain();
+    for tip in 2..=5 {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        for (shape, live) in [
+            ("a block per batch", &per_block),
+            ("the chain in one batch", &one_batch),
+        ] {
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("tip {tip}: live ({shape}) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+    }
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), 5, &[4, 3, 1]).await;
+}
+
+// ---------------------------------------------------------------------------
+// Round C, rule 4: the `.cell` namespace is a fact of the network
+// ---------------------------------------------------------------------------
+
+/// A well-formed `.cell` name `label` under the TESTNET namespace on this
+/// mainnet chain, beside the network's own names.
+fn foreign_name(capacity_ckb: u64, label: &str, owner: [u8; 20]) -> (CellOutput, String) {
+    dotcell_name_under(DOTCELL_NAMESPACE, capacity_ckb, label, owner)
+}
+
+/// `foreign_first`: 1 the foreign `alice`, 2 the network's `alice`;
+/// otherwise the network's first. 3: the foreign cell spent; 4: the
+/// network's `alice` moved to owner 0x0b. `with_foreign` false makes the
+/// chain without the foreign name (the same cell under no type script).
+fn foreign_namespace_chain(
+    foreign_first: bool,
+    with_foreign: bool,
+) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let foreign = {
+        let (cell, bytes) = foreign_name(300, "alice", [0x0c; 20]);
+        if with_foreign {
+            (cell, bytes)
+        } else {
+            (
+                CellOutput {
+                    type_: None,
+                    ..cell
+                },
+                bytes,
+            )
+        }
+    };
+    let real = dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 300, "alice", [0x0a; 20]);
+    let (first, second) = if foreign_first {
+        ((0x0101u16, foreign), (0x0201u16, real))
+    } else {
+        ((0x0101u16, real), (0x0201u16, foreign))
+    };
+    let foreign_tx = if foreign_first { 0x0101 } else { 0x0201 };
+    let real_tx = if foreign_first { 0x0201 } else { 0x0101 };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    for (n, (tag, cell)) in [(1u64, first), (2, second)] {
+        chain.push(
+            t(n),
+            vec![tx(
+                tag,
+                vec![funding(n as u32 - 1)],
+                vec![cell, plain(FUND - 301, 0x20 + n as u8)],
+                vec![witness_with_records(&[0, 0]), "0x".to_string()],
+            )],
+        );
+    }
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(foreign_tx), 0)],
+            vec![plain(299, 0x0c)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(real_tx), 0)],
+            vec![dotcell_name_under(
+                DOTCELL_NAMESPACE_MAINNET,
+                299,
+                "alice",
+                [0x0b; 20],
+            )],
+            vec![witness_with_records(&[0, 0])],
+        )],
+    );
+    chain.blocks
+}
+
+/// Rule 4 (K2): a Cells Account cell under type args that are not the
+/// network's `.cell` namespace is no name: an ordinary cell with the marker.
+/// Both sync paths took the first namespace they saw for THE namespace and
+/// stopped at any other ("a second .cell namespace appeared"), and a foreign
+/// cell seen first stopped the real ones. Either order: no path stops, both
+/// write the same store, and the real name's rows are those of the chain
+/// without the foreign cell.
+#[tokio::test]
+async fn a_dotcell_cell_under_another_namespace_is_an_ordinary_cell_on_both_sync_paths() {
+    for foreign_first in [false, true] {
+        let foreign_tx = if foreign_first { 0x0101 } else { 0x0201 };
+        for tip in [2usize, 4] {
+            let what = format!("foreign first: {foreign_first}, tip {tip}");
+            let (bulk, per_block, one_batch) =
+                on_three_ways(&foreign_namespace_chain(foreign_first, true), tip)
+                    .await
+                    .unwrap_or_else(|stops| panic!("{what}: {stops}"));
+            let (alone_bulk, _, _) =
+                on_three_ways(&foreign_namespace_chain(foreign_first, false), tip)
+                    .await
+                    .unwrap_or_else(|stops| panic!("{what}, without the foreign cell: {stops}"));
+            for (shape, live) in [
+                ("a block per batch", &per_block),
+                ("the chain in one batch", &one_batch),
+            ] {
+                compare_dumps(
+                    &rows_both_paths_write(&live.domain),
+                    &rows_both_paths_write(&bulk.domain),
+                    &format!("{what}: live ({shape}) vs the bulk sync"),
+                )
+                .unwrap_or_else(|report| panic!("{report}"));
+            }
+            compare_dumps(
+                &item_rows(&bulk.domain),
+                &item_rows(&alone_bulk.domain),
+                &format!("{what}: the real name's rows beside the foreign cell vs without it"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+            assert_eq!(
+                unindexed_markers(&bulk.domain),
+                vec![unindexed_marker_key(tx_hash(foreign_tx), 0)],
+                "{what}: the foreign cell carries the marker"
+            );
+        }
+        let chain = foreign_namespace_chain(foreign_first, true);
+        assert_rollback_properties(&chain, &single_block_plan(chain.len()), 4, &[3, 2, 1]).await;
+    }
 }

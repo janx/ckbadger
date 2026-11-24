@@ -145,7 +145,7 @@ pub(crate) fn recorded_dotbit_account(
     index: i16,
 ) -> Result<Option<Vec<u8>>> {
     let account = store.get_dotbit_account_id_by_outpoint(tx_hash, index)?;
-    let names_no_account = store.is_dotbit_unindexed_outpoint(tx_hash, index)?;
+    let names_no_account = store.is_unindexed_protocol_outpoint(tx_hash, index)?;
     match (account, names_no_account) {
         (Some(id), false) => Ok(Some(id)),
         (None, true) => Ok(None),
@@ -1237,9 +1237,9 @@ mod tests {
         let tx = [0x7a; 32];
         let mut batch = ckbadger_store::StoreBatch::new(&store);
         batch.put_dotbit_account_outpoint(&tx, 0, &[0x5a; 20]);
-        batch.put_dotbit_unindexed_outpoint(&tx, 1);
+        batch.put_unindexed_protocol_outpoint(&tx, 1);
         batch.put_dotbit_account_outpoint(&tx, 3, &[0x5b; 20]);
-        batch.put_dotbit_unindexed_outpoint(&tx, 3);
+        batch.put_unindexed_protocol_outpoint(&tx, 3);
         batch.commit().unwrap();
         assert_eq!(
             recorded_dotbit_account(&store, &tx, 0).unwrap(),

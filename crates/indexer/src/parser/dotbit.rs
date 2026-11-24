@@ -60,13 +60,13 @@ pub(crate) struct DotbitWitnessAccountData {
 }
 
 #[derive(Debug)]
-struct ParsedDotbitCellData {
-    account_id: Vec<u8>,
-    account: Option<String>,
-    next_account_id: Option<Vec<u8>>,
-    expired_at: Option<u64>,
-    registered_at: Option<u64>,
-    status: Option<u8>,
+pub(crate) struct ParsedDotbitCellData {
+    pub(crate) account_id: Vec<u8>,
+    pub(crate) account: Option<String>,
+    pub(crate) next_account_id: Option<Vec<u8>>,
+    pub(crate) expired_at: Option<u64>,
+    pub(crate) registered_at: Option<u64>,
+    pub(crate) status: Option<u8>,
 }
 
 pub struct DotbitParser;
@@ -154,37 +154,6 @@ impl DotbitParser {
         .map(|parsed| parsed.account_id)
     }
 
-    /// The `.bit` account id of a consumed AccountCell INPUT.
-    ///
-    /// An input reaches the activity builder without its data, so both sync
-    /// paths hand over the id the cell was indexed under when it was created
-    /// (live: `CF_DOTBIT_OUTPOINT`; bulk: the cell's protocol facts), and an
-    /// empty slice for a cell creation did not index (see
-    /// `keys::object_outpoint_kind::DOTBIT_UNINDEXED`). The tx-pool mirror
-    /// holds the consumed cell's real data and passes that instead; it is
-    /// parsed exactly like an output.
-    pub(crate) fn resolve_account_id(
-        type_code_hash: &[u8],
-        type_hash_type: i16,
-        type_args: Option<&[u8]>,
-        indexed_id_or_data: &[u8],
-    ) -> Option<Vec<u8>> {
-        if !Self::is_account_cell_type_script(type_code_hash, type_hash_type) {
-            return None;
-        }
-        if indexed_id_or_data.len() == ACCOUNT_ID_LEN
-            && !indexed_id_or_data.iter().all(|&byte| byte == 0)
-        {
-            return Some(indexed_id_or_data.to_vec());
-        }
-        Self::parse_account_id_from_data(
-            type_code_hash,
-            type_hash_type,
-            type_args,
-            indexed_id_or_data,
-        )
-    }
-
     /// The DAS root AccountCell: the head of the account ring. Its data has
     /// an all-zero account id and `expired_at` = u64::MAX, so it names no
     /// account; it is protocol infrastructure, not an unparseable cell.
@@ -213,7 +182,7 @@ impl DotbitParser {
         }
     }
 
-    fn parse_legacy_account_cell_data(
+    pub(crate) fn parse_legacy_account_cell_data(
         type_args: &[u8],
         data: &[u8],
     ) -> Option<ParsedDotbitCellData> {
@@ -887,16 +856,6 @@ mod tests {
 
         assert_eq!(
             DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&[]), &data),
-            Some(id.clone())
-        );
-        // An input carries the id it was indexed under (live and bulk), or the
-        // real data (tx-pool mirror): both resolve to the same id.
-        assert_eq!(
-            DotbitParser::resolve_account_id(&code_hash, 1, Some(&[]), &id),
-            Some(id.clone())
-        );
-        assert_eq!(
-            DotbitParser::resolve_account_id(&code_hash, 1, Some(&[]), &data),
             Some(id)
         );
     }
@@ -907,10 +866,6 @@ mod tests {
     fn test_account_id_never_comes_from_type_args_alone() {
         let code_hash = crate::rpc::parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID);
         let args = [0x2d; 20];
-        assert_eq!(
-            DotbitParser::resolve_account_id(&code_hash, 1, Some(&args), &[]),
-            None
-        );
         assert_eq!(
             DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&args), &[]),
             None
@@ -927,10 +882,6 @@ mod tests {
         assert_eq!(root.len(), 176);
         assert_eq!(
             DotbitParser::parse_account_id_from_data(&code_hash, 1, Some(&[]), &root),
-            None
-        );
-        assert_eq!(
-            DotbitParser::resolve_account_id(&code_hash, 1, Some(&[]), &root),
             None
         );
         assert_eq!(

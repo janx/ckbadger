@@ -2942,8 +2942,11 @@ impl BulkBuildRuntimeState {
         }
 
         let facts_started = Instant::now();
-        let (mut arena, facts_breakdown) =
-            binary_facts::build_bulk_facts_arena_from_raw_blocks(blocks, &self.interner)?;
+        let (mut arena, facts_breakdown) = binary_facts::build_bulk_facts_arena_from_raw_blocks(
+            blocks,
+            &self.interner,
+            is_mainnet,
+        )?;
         self.assign_chain_times(&mut arena)?;
         let facts_elapsed = facts_started.elapsed();
 
@@ -4947,6 +4950,13 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
                     data_hash: cell.data_hash.as_ref().map_or(&[], |h| h.as_slice()),
                     data_size: cell.data_size,
                     data: &cell.data,
+                    // The verdict of the one read the facts builder made
+                    // (none for an unreadable cell; a UDT cell's extension
+                    // facts are no item).
+                    item: cell
+                        .protocol_facts
+                        .as_ref()
+                        .filter(|facts| facts.item_id().is_some()),
                 })
                 .collect::<Vec<_>>(),
         );
@@ -4997,12 +5007,13 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
                         type_script_hash: input.type_script_hash_id.map(|id| interner.resolve_bytes(id)),
                         type_args: input.type_args_id.map(|id| interner.resolve_bytes(id)),
                         udt_amount: input.udt_amount,
-                        bit_cell_identity_id: match input.protocol_facts.as_ref() {
-                            Some(facts::CellProtocolFacts::BitCell(bit_cell)) => {
-                                Some(bit_cell.identity_id.as_slice())
-                            }
-                            _ => None,
-                        },
+                        // The id the consumed cell's creation was read as
+                        // (its kept facts); none for a cell whose creation's
+                        // read could not read it.
+                        item_id: input
+                            .protocol_facts
+                            .as_ref()
+                            .and_then(facts::CellProtocolFacts::item_id),
                         // An input reaches the builder without its data, so the
                         // consumed name's state comes from the facts stored
                         // when the cell was created.
@@ -7754,8 +7765,9 @@ mod tests {
             "02".repeat(20)
         )));
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
+                .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -7821,8 +7833,9 @@ mod tests {
             hex::decode(&block.block.transactions[1].hash[2..]).expect("split tx hash");
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
+                .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -7888,8 +7901,9 @@ mod tests {
     fn finalize_stores_inline_flushes_domain_and_append_memtables() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
+                .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8610,8 +8624,9 @@ mod tests {
         )));
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
+                .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -8681,8 +8696,9 @@ mod tests {
     fn build_history_rows_excludes_cellbase_from_tx_actions_cf() {
         let block = bulk_build_addr_tx_fixture();
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
+                .expect("facts arena");
         let mut seq = sequencer::BulkSequencer::default();
         let resolved = seq.resolve(&arena).expect("resolved txs");
         let frozen = interner.snapshot_for_reads();
@@ -8770,8 +8786,9 @@ mod tests {
         let expected_channel_id = keys::encode_fiber_channel_id(&open_tx_hash, 0);
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, true)
+                .expect("facts arena");
         let frozen = interner.snapshot_for_reads();
         let mut sequencer = sequencer::BulkSequencer::default();
         let resolved = sequencer.resolve(&arena).expect("resolved txs");
@@ -8856,8 +8873,9 @@ mod tests {
         let transfer_tx_hash = vec![0xb1; 32];
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true)
+                .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");
@@ -9487,6 +9505,7 @@ mod tests {
         let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
             &[genesis_block, block_1],
             &interner,
+            true,
         )
         .expect("facts arena");
 
@@ -11075,6 +11094,7 @@ mod tests {
         let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &interner,
+            true,
         )
         .expect("facts arena");
         let mut seq = sequencer::BulkSequencer::default();
@@ -11933,8 +11953,9 @@ mod tests {
         ];
 
         let interner = interner::IdentityInterner::default();
-        let (arena, _) = binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner)
-            .expect("facts arena");
+        let (arena, _) =
+            binary_facts::build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, true)
+                .expect("facts arena");
         let resolved = sequencer::BulkSequencer::default()
             .resolve(&arena)
             .expect("resolved txs");

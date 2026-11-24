@@ -655,7 +655,8 @@ impl PoolRefresher {
                     tracked: next,
                     fresh: &fresh_outputs,
                 };
-                resolve_previous_outputs(self.source.as_ref(), tx, &parents).await
+                resolve_previous_outputs(self.source.as_ref(), tx, &parents, self.config.is_mainnet)
+                    .await
             };
             let previous_outputs = match resolution {
                 Ok(cells) => cells,
@@ -665,7 +666,7 @@ impl PoolRefresher {
                 }
             };
 
-            let resolved = match resolve_pool_tx(tx, &previous_outputs) {
+            let resolved = match resolve_pool_tx(tx, &previous_outputs, self.config.is_mainnet) {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     self.permanent_failure(hash, error, entry_errors);

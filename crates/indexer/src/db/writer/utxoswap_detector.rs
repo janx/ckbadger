@@ -154,7 +154,7 @@ mod tests {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &self.data,
@@ -202,6 +202,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 0,
                 data: &self.data,
+                item: None,
             }
         }
     }

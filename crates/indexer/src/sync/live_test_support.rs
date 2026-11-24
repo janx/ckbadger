@@ -202,6 +202,7 @@ pub async fn write_live_batch(
         cluster_daily_changes,
         object_type_index_changes,
         object_daily_changes,
+        protocol_outputs,
         ..
     } = precompute_live_batch(
         indexer.writer.store(),
@@ -210,6 +211,7 @@ pub async fn write_live_batch(
         &input_cell_info,
         start_block,
         end_block,
+        indexer.config.is_mainnet(),
     )?;
 
     indexer
@@ -229,6 +231,7 @@ pub async fn write_live_batch(
             cluster_daily_changes,
             object_type_index_changes,
             object_daily_changes,
+            protocol_outputs,
             end_block,
         )
         .await

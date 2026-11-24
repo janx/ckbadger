@@ -643,6 +643,63 @@ impl BatchWriter {
             })
     }
 
+    /// The consumption of an m-NFT issuer or class cell its creation read as
+    /// one (re-sync round C, rule 5): its entry is no longer live and has no
+    /// owner, the bulk sync's `ObjectOwner::consume_mnft_issuer` /
+    /// `consume_mnft_class`; an update then writes it again from the
+    /// transaction's output. Domain store (`mnft_data`), journaled in the
+    /// block's scope.
+    ///
+    /// `Ok(false)` when the id has no entry: its caller, which found no
+    /// unindexed-protocol marker either, names the out point (a readable
+    /// cell's creation writes the entry, an unreadable one's the marker). The
+    /// entry must be of `standard` (issuer ids are 20 bytes, class ids 24,
+    /// token ids 28 or more, so no id names two standards). An issuer must be live: its id is
+    /// a prefix of its type script hash and its contract admits one cell per
+    /// script (ckb-nft-scripts `issuer-type`, every tag: `(0, 1)` creation by
+    /// Type ID, `(1, 1)` update, `(1, 0)` destroy). A class need not be: the
+    /// class contract checks a creation's ids against its OWN outputs (those
+    /// of its code hash and hash type), so one transaction can create a class
+    /// id under the class's `type` reference and again under its binary by a
+    /// data hash type, both registered as the class here; with both burned
+    /// the entry is already not live at the second. Both paths write the same
+    /// row for it: not live, no owner.
+    pub(crate) fn consume_mnft_issuer_or_class(
+        &self,
+        id: &[u8],
+        standard: ObjectStandard,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut MnftBatchState,
+    ) -> Result<bool> {
+        let Some(mut entry) = state.get_token(self.store.as_ref(), id)? else {
+            return Ok(false);
+        };
+        if entry.standard != standard {
+            bail!(
+                "consume_mnft_issuer_or_class expected a {standard:?} entry, found {:?}: id=0x{}, block={}, tx=0x{}",
+                entry.standard,
+                hex::encode(id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        if standard == ObjectStandard::MnftIssuer && !entry.is_live {
+            bail!(
+                "mNFT issuer already consumed: issuer_id=0x{}, block={}, tx=0x{}",
+                hex::encode(id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        entry.is_live = false;
+        entry.owner_lock_hash = None;
+        batch.put_mnft(id, &entry);
+        state.put_token(id, entry);
+        Ok(true)
+    }
+
     pub(crate) fn consume_mnft_token_with_state(
         &self,
         token_id: &[u8],

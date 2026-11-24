@@ -9,6 +9,7 @@ pub mod fiber;
 pub mod media_source;
 pub mod mnft;
 pub(crate) mod molecule;
+pub mod protocol_cell;
 pub mod registry;
 pub mod rgbpp;
 pub mod script;

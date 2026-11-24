@@ -64,7 +64,10 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// says of its token's on-chain metadata (one binding, whole, from the
 /// token's first block), not a row format; re-pinned on purpose from 11, the
 /// rows below unchanged (no `tokens` row is among the picks).
-const EXPECTED_STORE_LAYOUT: u32 = 12;
+/// Layout 13 (re-sync round C) changes which cells have item rows and the
+/// unindexed-protocol marker (a cell its protocol's one read cannot read),
+/// not a row format; re-pinned on purpose from 12, the rows below unchanged.
+const EXPECTED_STORE_LAYOUT: u32 = 13;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

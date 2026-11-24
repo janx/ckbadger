@@ -45,29 +45,10 @@ fn checked_dec(current: i64, label: &str, id: &[u8]) -> Result<i64> {
 }
 
 impl BatchWriter {
-    /// A network runs exactly one `.cell` namespace. Two would make bare
-    /// 20-byte ids collide on identical labels, so a second one stops the sync
-    /// rather than silently merging two name spaces into one collection.
-    fn guard_dotcell_namespace(
-        &self,
-        namespace_args: &[u8; 20],
-        state: &mut SporeBatchState,
-    ) -> Result<()> {
-        for known in state.dotcell_known_namespaces(self.store.as_ref())? {
-            if known != *namespace_args {
-                bail!(
-                    "a second .cell namespace appeared: known=0x{}, new=0x{} — \
-                     bare 20-byte name ids would collide across namespaces",
-                    hex::encode(known),
-                    hex::encode(namespace_args)
-                );
-            }
-        }
-        state.remember_dotcell_namespace(*namespace_args);
-        Ok(())
-    }
-
-    /// Index one `.cell` name cell (or record the ring root it is).
+    /// Index one `.cell` name cell (or record the ring root it is). The name
+    /// was read under the network's namespace (`protocol_cell::read_dotcell`):
+    /// a Cells Account cell under other args has no name and never comes here
+    /// (re-sync round C, rule 4).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_dotcell_name(
         &self,
@@ -81,7 +62,6 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        self.guard_dotcell_namespace(namespace_args, state)?;
         super::ensure_outpoint_indexable_item_id(&name.id, "dotcell", tx_hash, output_index)?;
 
         if name.is_root() {
@@ -564,9 +544,22 @@ mod tests {
         );
     }
 
+    /// Re-pinned in re-sync round C (rule 4: the `.cell` namespace is a fact
+    /// of the network, and a Cells Account cell under other args is no name,
+    /// an ordinary cell, never a stop). It was `second_namespace_args_is_an_error`,
+    /// which pinned the writer's stop "a second .cell namespace appeared" for
+    /// `support.cell` written under `[0xFF; 20]` after mainnet's ring root.
+    /// Now the namespace is decided by the one read, not by the writer:
+    /// `support`'s real cell (M2 output 1 and its own witness) reads as a name
+    /// under mainnet's namespace and is unreadable under `[0xFF; 20]`, with a
+    /// reason naming both; the writer, never handed a name the read refused,
+    /// keeps exactly the network's ring row.
     #[test]
-    fn second_namespace_args_is_an_error() {
-        let (_store, writer, _dir) = writer_for_test();
+    fn a_second_namespace_is_an_ordinary_cell_not_an_error() {
+        use crate::parser::protocol_cell::{
+            read_classified_cell, ProtocolCellBytes, ProtocolCellRead, DOTCELL_NAME,
+        };
+        let (store, writer, _dir) = writer_for_test();
         let mut batch = StoreBatch::new(writer.store());
         let mut state = new_state(&writer);
         writer
@@ -584,22 +577,47 @@ mod tests {
             .unwrap();
         batch.commit().unwrap();
 
-        let mut batch = StoreBatch::new(writer.store());
-        let mut state = new_state(&writer);
-        let err = writer
-            .insert_dotcell_name(
-                &support_name(),
-                &[],
-                &[0xFF; 20],
-                &parse_hex_to_bytes(fixture::M2_REGISTER_SUPPORT.tx_hash),
-                1,
-                20_518_306,
-                TEST_BLOCK_TIME_MS,
-                &mut batch,
-                &mut state,
+        let code_hash = parse_hex_to_bytes(fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET);
+        let data = parse_hex_to_bytes(fixture::M2_OUT1_DATA);
+        let witness = parse_hex_to_bytes(fixture::M2_WITNESS_1);
+        let read = |args: &[u8]| {
+            read_classified_cell(
+                ProtocolCellBytes {
+                    type_code_hash: &code_hash,
+                    type_hash_type: 1,
+                    type_args: args,
+                    type_script_hash: &[0x5c; 32],
+                    data: &data,
+                },
+                true,
+                Some(&witness),
             )
-            .unwrap_err();
-        assert!(err.to_string().contains("namespace"), "{err}");
+        };
+        assert!(
+            matches!(read(&mainnet_namespace()), ProtocolCellRead::Item(_)),
+            "support.cell reads under mainnet's namespace"
+        );
+        let ProtocolCellRead::Unreadable(cell) = read(&[0xFF; 20]) else {
+            panic!("a name under another namespace must not read as a name");
+        };
+        assert_eq!(cell.protocol, DOTCELL_NAME);
+        assert_eq!(
+            cell.reason,
+            format!(
+                "type args 0x{} are not this network's .cell namespace 0x{}",
+                "ff".repeat(20),
+                hex::encode(mainnet_namespace())
+            )
+        );
+        assert_eq!(
+            store
+                .list_dotcell_rings()
+                .unwrap()
+                .into_iter()
+                .map(|(namespace, _)| namespace)
+                .collect::<Vec<_>>(),
+            vec![mainnet_namespace()]
+        );
     }
 
     #[test]

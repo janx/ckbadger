@@ -227,7 +227,7 @@ impl SporeParser {
         Self::parse_spore_data(data).map(|parsed| parsed.content)
     }
 
-    fn parse_spore_data(data: &[u8]) -> Option<SporeData> {
+    pub(crate) fn parse_spore_data(data: &[u8]) -> Option<SporeData> {
         if data.len() < 16 {
             return None;
         }
@@ -259,7 +259,7 @@ impl SporeParser {
         })
     }
 
-    fn parse_cluster_data(data: &[u8]) -> Option<ClusterData> {
+    pub(crate) fn parse_cluster_data(data: &[u8]) -> Option<ClusterData> {
         if data.len() < 12 {
             return None;
         }
@@ -326,15 +326,15 @@ impl SporeParser {
     }
 }
 
-struct SporeData {
-    content_type: String,
-    content: Vec<u8>,
-    cluster_id: Option<Vec<u8>>,
+pub(crate) struct SporeData {
+    pub(crate) content_type: String,
+    pub(crate) content: Vec<u8>,
+    pub(crate) cluster_id: Option<Vec<u8>>,
 }
 
-struct ClusterData {
-    name: Option<String>,
-    description: Option<String>,
+pub(crate) struct ClusterData {
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 #[cfg(test)]

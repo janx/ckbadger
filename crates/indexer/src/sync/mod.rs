@@ -65,7 +65,7 @@ pub fn build_facts_arena_snapshot_for_test(
 ) -> anyhow::Result<FactsArenaSnapshot> {
     let interner = bulk_build::interner::IdentityInterner::default();
     let (arena, _) =
-        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
+        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
     Ok(FactsArenaSnapshot::from_facts_arena(&arena))
 }
 
@@ -75,7 +75,7 @@ pub fn resolve_live_cell_snapshot_for_test(
 ) -> anyhow::Result<LiveCellResolutionSnapshot> {
     let interner = bulk_build::interner::IdentityInterner::default();
     let (arena, _) =
-        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
+        bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, true)?;
     bulk_build::live_cells::resolve_live_cell_snapshot_for_test(&arena)
 }
 

@@ -243,12 +243,48 @@ use rocksdb::DB;
 ///       ID check needs 20 bytes, at a creation and at a spend), so no
 ///       store of a real chain should hold one; that rests on the source,
 ///       not on the deployed binary.
+/// - 13 (re-sync round C, "a protocol cell the protocol's one read cannot
+///   read is an ordinary cell"): ONE read per item protocol (Spore, Cluster,
+///   m-NFT issuer / class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
+///   `.cell` name; `parser::protocol_cell`) says from the cell's own bytes
+///   whether it is the protocol's item and which; the bulk sync, the live
+///   path, the activity builder and the API take its verdict. A cell the
+///   read refuses is an ordinary cell on both sync paths, with no item,
+///   type-index, daily or collection row and the unindexed-protocol marker
+///   (`object_outpoints` kind 0x05, until now the `.bit` AccountCell's
+///   only) where it is created; its spend reads the marker. What a layout-12
+///   store holds otherwise:
+///   - its bulk sync stopped at a Spore, Cluster, m-NFT, `.bit Cell` or
+///     `.cell` name cell its parse could not read, and its live path stopped
+///     at a `.bit Cell` or `.cell` name, dropped a Cluster or m-NFT issuer /
+///     class silently (no marker), and wrote the type index, the daily rows
+///     and the cluster aggregate of a Spore or an m-NFT token it wrote no
+///     item row for (its creation loop parsed by RPC output, without the
+///     bulk sync's id width checks), so a store that passed such a cell holds
+///     rows this build does not write;
+///   - its live precompute counted every AccountCell-typed cell in the `.bit`
+///     collection's day by its pair (the DAS root AccountCell among them,
+///     which the bulk sync's facts never counted), and charged a consumed
+///     Spore cell to the cluster its own transaction's new cell named (the
+///     Spore type index read after the transaction's outputs wrote it);
+///   - its live path had no consumption step for a Cluster, an m-NFT issuer
+///     or an m-NFT class: a burned one stayed live with its owner where the
+///     bulk sync marked it not live; the bulk sync stopped at the second
+///     burn of a class id two cells held (the class's `type` reference and
+///     its binary by a data hash type, which the class contract admits);
+///   - both paths took the first 20-byte args they saw under the Cells
+///     Account type script for the `.cell` namespace and stopped at any
+///     other; the namespace is now a fact of the network, and a cell under
+///     other args is an ordinary cell.
+///
+///   No row format and no column family changes: the marker's key and value
+///   are the `.bit` one's, the rows differ in which cells have them.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 12;
+pub const STORE_LAYOUT: u32 = 13;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -266,7 +302,11 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      metadata the values of one binding, counted from the token's first block, on both sync \
      paths, a Unique Cell an extension names not read by the co-occurrence inference, the \
      hourly transfer of a Spore, an m-NFT token or a .bit account moved by one transaction \
-     counted on the live path as on the bulk sync";
+     counted on the live path as on the bulk sync, a cell under an item protocol's type script \
+     that its one read cannot read an ordinary cell with the unindexed-protocol marker on both \
+     sync paths, a consumed Cluster, m-NFT issuer or m-NFT class not live on the live path as \
+     on the bulk sync, the daily rows of an item's collection by the cell's own read on the \
+     live path as on the bulk sync, the .cell namespace a fact of the network";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

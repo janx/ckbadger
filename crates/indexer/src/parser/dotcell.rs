@@ -44,6 +44,38 @@ pub const DOTCELL_SALE_LOCK_ARGS_LEN: usize = 40;
 /// The 30-day grace period the contract enforces after expiry, in seconds.
 pub const DOTCELL_GRACE_SECONDS: u64 = 2_592_000;
 
+/// The `.cell` namespace of mainnet: the type args of every name cell under
+/// the Cells Account type script. Read on the node (127.0.0.1:8114,
+/// 2026-11-24, tip 21,097,149): 75 live cells under the type script
+/// `0xd96cee56…bfe54` (by `type`), every one under these args (and 73 of 73
+/// on 2026-11-13, lane K). The test fixtures keep their own captured
+/// constant (`dotcell_fixtures::NAMESPACE_ARGS_MAINNET`); a test compares the
+/// two.
+pub const DOTCELL_NAMESPACE_MAINNET: [u8; 20] = [
+    0xb4, 0xf4, 0x30, 0x29, 0x65, 0xb7, 0xd6, 0x42, 0x14, 0x81, 0xa5, 0x20, 0xee, 0x7e, 0xb5, 0x97,
+    0x1a, 0x5e, 0x80, 0x8c,
+];
+
+/// The `.cell` namespace of testnet: the type args of the captured testnet
+/// name cells (`dotcell_fixtures`, T1..T9, 2026-09-24; not read on a node
+/// here, no testnet node runs on this host).
+pub const DOTCELL_NAMESPACE_TESTNET: [u8; 20] = [
+    0x25, 0x10, 0xc7, 0x80, 0x57, 0x47, 0x9c, 0x9b, 0x02, 0x3f, 0xe6, 0xe9, 0x8c, 0xe4, 0x39, 0x79,
+    0xe9, 0x2a, 0x13, 0x53,
+];
+
+/// The network's `.cell` namespace, a fact of the network (re-sync round C,
+/// rule 4): the one read (`protocol_cell::read_dotcell_name`) reads a name
+/// only under it. `is_mainnet` is the indexer's configured network
+/// (`Config::is_mainnet`), the API's `ckb_network`.
+pub fn dotcell_namespace(is_mainnet: bool) -> &'static [u8; 20] {
+    if is_mainnet {
+        &DOTCELL_NAMESPACE_MAINNET
+    } else {
+        &DOTCELL_NAMESPACE_TESTNET
+    }
+}
+
 pub struct DotCellParser;
 
 impl DotCellParser {

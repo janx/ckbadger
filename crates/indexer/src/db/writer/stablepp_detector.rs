@@ -361,7 +361,7 @@ mod tests {
                 type_script_hash: self.type_script_hash.as_deref(),
                 type_args: self.type_args.as_deref(),
                 udt_amount: self.udt_amount,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: self.data_size,
                 data: &self.data,
@@ -397,6 +397,7 @@ mod tests {
                 data_hash: &[],
                 data_size: self.data.len() as i32,
                 data: &self.data,
+                item: None,
             }
         }
     }

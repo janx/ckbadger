@@ -29,19 +29,19 @@ impl CkbadgerStore {
         }
     }
 
-    /// Whether this outpoint carries the `.bit` AccountCell type script but
-    /// was never materialized as an account (see
-    /// `keys::object_outpoint_kind::DOTBIT_UNINDEXED`). The marker value is
-    /// empty; any other value is corruption.
-    pub fn is_dotbit_unindexed_outpoint(
+    /// Whether this outpoint is under an item protocol's type script and was
+    /// never an item: its creation's one read could not read it (see
+    /// `keys::object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT`). The marker
+    /// value is empty; any other value is corruption.
+    pub fn is_unindexed_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
     ) -> anyhow::Result<bool> {
-        let key = keys::encode_dotbit_unindexed_outpoint_key(tx_hash, output_index);
+        let key = keys::encode_unindexed_protocol_outpoint_key(tx_hash, output_index);
         match self.get_cf(self.cf_object_outpoints(), &key)? {
             Some(value) if !value.is_empty() => anyhow::bail!(
-                "unindexed .bit outpoint marker carries a value: tx_hash=0x{}, output_index={}, value_len={}",
+                "unindexed protocol outpoint marker carries a value: tx_hash=0x{}, output_index={}, value_len={}",
                 bytes_to_hex(tx_hash),
                 output_index,
                 value.len()
@@ -248,16 +248,16 @@ mod tests {
     }
 
     #[test]
-    fn test_dotbit_unindexed_outpoint_marker_roundtrip_is_separate_from_account_rows() {
+    fn test_unindexed_protocol_outpoint_marker_roundtrip_is_separate_from_account_rows() {
         let (_dir, store) = test_store();
         let tx = [0xC3u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_dotbit_unindexed_outpoint(&tx, 0);
+        batch.put_unindexed_protocol_outpoint(&tx, 0);
         batch.commit().unwrap();
 
-        assert!(store.is_dotbit_unindexed_outpoint(&tx, 0).unwrap());
-        assert!(!store.is_dotbit_unindexed_outpoint(&tx, 1).unwrap());
+        assert!(store.is_unindexed_protocol_outpoint(&tx, 0).unwrap());
+        assert!(!store.is_unindexed_protocol_outpoint(&tx, 1).unwrap());
         // The marker is not an account row: account lookups do not see it.
         assert_eq!(
             store.get_dotbit_account_id_by_outpoint(&tx, 0).unwrap(),
@@ -279,7 +279,7 @@ mod tests {
         let tx = [0xC5u8; 32];
         let account_id = [0x11u8; 20];
         let mut batch = StoreBatch::new(&store);
-        batch.put_dotbit_unindexed_outpoint(&tx, 0);
+        batch.put_unindexed_protocol_outpoint(&tx, 0);
         batch.put_dotbit_account_outpoint(&tx, 1, &account_id);
         batch.commit().unwrap();
 
@@ -299,14 +299,14 @@ mod tests {
             .collect();
         let mut indexed = vec![keys::object_outpoint_kind::DOTBIT_ACCOUNT];
         indexed.extend_from_slice(&keys::encode_outpoint(&tx, 1));
-        let mut unindexed = vec![keys::object_outpoint_kind::DOTBIT_UNINDEXED];
+        let mut unindexed = vec![keys::object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT];
         unindexed.extend_from_slice(&keys::encode_outpoint(&tx, 0));
         assert_eq!(
             rows,
             vec![(indexed, account_id.to_vec()), (unindexed, Vec::new())]
         );
-        assert!(store.is_dotbit_unindexed_outpoint(&tx, 0).unwrap());
-        assert!(!store.is_dotbit_unindexed_outpoint(&tx, 1).unwrap());
+        assert!(store.is_unindexed_protocol_outpoint(&tx, 0).unwrap());
+        assert!(!store.is_unindexed_protocol_outpoint(&tx, 1).unwrap());
         assert_eq!(
             store.get_dotbit_account_id_by_outpoint(&tx, 0).unwrap(),
             None
@@ -318,17 +318,18 @@ mod tests {
     }
 
     #[test]
-    fn test_dotbit_unindexed_outpoint_marker_with_a_value_is_corruption() {
+    fn test_unindexed_protocol_outpoint_marker_with_a_value_is_corruption() {
         let (_dir, store) = test_store();
         let tx = [0xC4u8; 32];
-        let key = keys::encode_dotbit_unindexed_outpoint_key(&tx, 2);
+        let key = keys::encode_unindexed_protocol_outpoint_key(&tx, 2);
         store
             .put_cf(store.cf_object_outpoints(), &key, b"x")
             .unwrap();
 
-        let err = store.is_dotbit_unindexed_outpoint(&tx, 2).unwrap_err();
+        let err = store.is_unindexed_protocol_outpoint(&tx, 2).unwrap_err();
         assert!(
-            err.to_string().contains("unindexed .bit outpoint marker"),
+            err.to_string()
+                .contains("unindexed protocol outpoint marker"),
             "{err}"
         );
         assert!(err.to_string().contains(&hex::encode(tx)), "{err}");

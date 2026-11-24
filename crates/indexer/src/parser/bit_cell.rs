@@ -32,10 +32,10 @@ pub struct ParsedBitCellOutput {
 }
 
 #[derive(Debug)]
-struct ParsedBitCellData {
-    account: String,
-    expired_at: u64,
-    account_hash: [u8; HASH_LEN],
+pub(crate) struct ParsedBitCellData {
+    pub(crate) account: String,
+    pub(crate) expired_at: u64,
+    pub(crate) account_hash: [u8; HASH_LEN],
 }
 
 pub struct BitCellParser;
@@ -144,20 +144,7 @@ impl BitCellParser {
         Ok(cells)
     }
 
-    pub(crate) fn parse_identity_id_from_data(
-        type_code_hash: &[u8],
-        type_hash_type: i16,
-        type_args: Option<&[u8]>,
-        data: &[u8],
-    ) -> Option<Vec<u8>> {
-        if !Self::is_type_script(type_code_hash, type_hash_type) {
-            return None;
-        }
-        let parsed = Self::parse_data(data)?;
-        Self::identity_id(type_args.unwrap_or_default(), &parsed.account_hash)
-    }
-
-    fn identity_id(type_args: &[u8], account_hash: &[u8; HASH_LEN]) -> Option<Vec<u8>> {
+    pub(crate) fn identity_id(type_args: &[u8], account_hash: &[u8; HASH_LEN]) -> Option<Vec<u8>> {
         if type_args.is_empty() {
             return Some(account_hash.to_vec());
         }
@@ -167,7 +154,7 @@ impl BitCellParser {
         None
     }
 
-    fn parse_data(data: &[u8]) -> Option<ParsedBitCellData> {
+    pub(crate) fn parse_data(data: &[u8]) -> Option<ParsedBitCellData> {
         let leading_word = parse_u32(data.get(..4)?)?;
         let (account_bytes, expired_at) = if leading_word == 0 {
             Self::parse_legacy_data(data)?
