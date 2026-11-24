@@ -340,15 +340,18 @@ impl DotbitParser {
                 }
             }
             if account.account.is_none() {
-                // The DAS witness does not carry this account's name. The
-                // data still names the account, so it is a `.bit` identity
-                // like any other — the activity builder counts it from the
-                // data alone — indexed under its id with the name unknown.
+                // The transaction's DAS witnesses name no account for it (the
+                // one read took no entity of its id). The data still names
+                // the account, so it is a `.bit` identity like any other (the
+                // activity builder counts it from the data alone), indexed
+                // under its id; the writer's merge keeps the name, the
+                // registration and the status its row holds, if any. The one
+                // line both paths log (`protocol_cell.rs`).
                 warn!(
                     tx_hash = %tx.hash,
                     output_index,
                     account_id = hex::encode(&account.account_id),
-                    "indexing DotBit account without a name: name missing in DAS witness"
+                    "DotBit AccountCell whose transaction's DAS witnesses name no account: indexed under its id, keeping the name its row holds, if any"
                 );
             }
             outputs.accounts.push(ParsedDotbitAccountOutput {

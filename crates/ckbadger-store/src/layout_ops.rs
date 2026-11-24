@@ -363,9 +363,25 @@ use rocksdb::DB;
 ///     an earlier witness stated; both are now this witness's value, else
 ///     the row's, else none, by one function both paths call.
 ///
-///   Round D changes the `identity_data` key and no other row's form: the
-///   indexes that point at an identity (by collection, by owner, by out
-///   point, the derived `bit_cell_by_account`) already name one standard.
+///   Its round 2 keys the by-id out-point index by the item, as the row:
+///   in `object_outpoint_by_id` a did:ckb item's rows are kind 0x06, a
+///   `.bit Cell`'s 0x07, a `.cell` name's 0x08 (all were 0x01, a Spore's
+///   kind, which stays; the `.bit` account's stays 0x04), so every read by
+///   id names the standard it reads (two standards' items of one id were
+///   one key range: the API answered 500 or took the other's cell). The
+///   other indexes that point at an identity (by collection, by owner, the
+///   derived `bit_cell_by_account`) name one standard; `object_outpoints`
+///   (by out point) keeps one kind for Spore, did:ckb, `.bit Cell` and
+///   `.cell` items, a reader by out point knowing the standard from the
+///   cell's type script. The block journal's rows hold these longer keys as
+///   bytes, and the `bit_cell_by_account` rebuild's cursor is the
+///   `identity_data` row key. Round D changes those two keys' form and no
+///   other row's.
+///
+///   The stamp names the whole re-sync set, not a round: a store written by
+///   an earlier build of the set (round D's first round wrote no by-id kind
+///   but 0x01) carries 13 too and is not refused. Only the lead's scratch
+///   stores are such, and they are never reused.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
@@ -398,8 +414,9 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      collection by the cell's own read on the live path as on the bulk sync, an m-NFT token id \
      that two live cells hold one row on both sync paths, a Spore's cluster read from its data \
      as the Spore contracts read it, the .cell namespace a fact of the network, an identity row \
-     keyed by its standard and its id, a .bit account's name, registered_at and status what a \
-     witness stated, else its row's, else none";
+     keyed by its standard and its id, each identity standard's out points by id under its own \
+     kind, a .bit account's name, registered_at and status what a witness stated, else its \
+     row's, else none";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -72,7 +72,14 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// and no Fiber row or action is among the picks). Layout 13 (re-sync round
 /// C) also changes which cells have item rows and the unindexed-protocol
 /// marker (a cell its protocol's one read cannot read), not a row format;
-/// the rows below unchanged by it.
+/// the rows below unchanged by it. Layout 13 (re-sync round D) also keys
+/// `identity_data` by the standard and the id (one byte longer: `.bit` 01,
+/// `.bit Cell` 02, did:ckb 03, `.cell` 04), keys each identity standard's
+/// `object_outpoint_by_id` rows under its own kind (did:ckb 0x06, `.bit Cell`
+/// 0x07, `.cell` 0x08; round 2), and changes what a `.bit` account's row
+/// says of its witness-stated fields; the codecs are pinned by the store's
+/// `keys` tests, the rows below unchanged by it (no identity row or by-id
+/// row is among the picks).
 const EXPECTED_STORE_LAYOUT: u32 = 13;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.

@@ -687,7 +687,8 @@ pub fn read_dotcell(
 
 /// What the writing paths log for one read, the same text from both: one
 /// warning per cell its protocol's read cannot read (a debug line for
-/// protocol infrastructure), and the `.bit` account indexed without a name.
+/// protocol infrastructure), and the `.bit` AccountCell whose transaction's
+/// DAS witnesses name no account.
 /// Readable cells of other protocols log nothing.
 pub(crate) fn log_protocol_cell_read(
     network: Network,
@@ -701,15 +702,18 @@ pub(crate) fn log_protocol_cell_read(
             log_unreadable_protocol_cell(network, block_number, tx_hash, output_index, cell)
         }
         ProtocolCellRead::Item(CellProtocolFacts::Dotbit(account)) if account.account.is_none() => {
-            // The data names the account, so it is a `.bit` identity like any
-            // other, indexed under its id with the name unknown.
+            // The transaction's DAS witnesses name no account for it; the
+            // data names the account, so it is a `.bit` identity like any
+            // other, indexed under its id, and the writer's merge keeps the
+            // name its row holds, if any (re-sync round D, rule 3). The one
+            // line both paths log (`parser/dotbit.rs`).
             warn!(
                 network = network_name(network),
                 block = block_number,
                 tx = %format_args!("0x{}", hex::encode(tx_hash)),
                 output_index,
                 account_id = %format_args!("0x{}", hex::encode(account.account_id)),
-                "indexing DotBit account without a name: name missing in DAS witness"
+                "DotBit AccountCell whose transaction's DAS witnesses name no account: indexed under its id, keeping the name its row holds, if any"
             );
         }
         ProtocolCellRead::Item(_) | ProtocolCellRead::NoItemProtocol => {}

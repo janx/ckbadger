@@ -773,8 +773,16 @@ namespace includes:
   paths (or the live path wrote the account over a burnt name's row, and the API answered 500 for
   the name's cell); and a `.bit` account no witness named held its id in hex as its name, and an
   AccountCell re-created without its AccountCellData witness erased the name, `registered_at` and
-  `status` an earlier witness stated. Round D changes the `identity_data` key (one byte longer)
-  and no other row's form. A store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused.
+  `status` an earlier witness stated. Its second round keys each identity standard's
+  `object_outpoint_by_id` rows under its own kind (did:ckb `0x06`, `.bit Cell` `0x07`, `.cell`
+  `0x08`; all were `0x01`, a Spore's, which stays), so a read by id names the standard it reads
+  (two standards' items of one id were one key range, and the API answered 500 or took the
+  other's cell). Round D changes the `identity_data` key (one byte longer) and those by-id keys'
+  kind byte, and no other row's form; the block journal's rows hold the new keys as bytes, and
+  the `bit_cell_by_account` rebuild's cursor is the `identity_data` row key. A store stamped 2,
+  3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused. The stamp names the whole re-sync set, not a
+  round: a store written by an earlier build of the set carries 13 too and is not refused (only
+  the lead's scratch stores are such; they are never reused).
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
