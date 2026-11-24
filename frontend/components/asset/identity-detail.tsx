@@ -64,6 +64,11 @@ export interface CanonicalIdentityDetailProps {
    * Unix seconds; null when the item states none. The one source of it on the page.
    */
   registeredAt?: number | null;
+  /**
+   * `.bit`: the account's id when no DAS witness has named it (its item's `name` is null, re-sync
+   * round D): the page is titled as a `.bit` account and names it by this id, in its head.
+   */
+  namelessId?: string;
   /** Extra tier-1 sections after the standard's own (the `.cell` sale). */
   children?: ReactNode;
   /** Extra tier-2 sections (the `.cell` name relationships). */
@@ -154,6 +159,7 @@ export function CanonicalIdentityDetail({
   dotcell,
   bitCells,
   registeredAt,
+  namelessId,
   children,
   tier2Extra,
 }: CanonicalIdentityDetailProps) {
@@ -280,6 +286,12 @@ export function CanonicalIdentityDetail({
           // line, where 336 + 40 did not
           <span className="text-text block">
             <HeadId value={didDecoded.did} kind="did" copy="copy DID" />
+          </span>
+        ) : namelessId !== undefined ? (
+          // a `.bit` account no witness has named has no name (re-sync round D; the API served its
+          // id in hex as one): the head names it by its id, as an id
+          <span className="text-text block">
+            <HeadId value={namelessId} kind="hash" copy="copy account id" />
           </span>
         ) : undefined
       }

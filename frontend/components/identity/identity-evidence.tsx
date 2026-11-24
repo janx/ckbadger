@@ -213,7 +213,9 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
             <Dim>none</Dim>
           ) : (
             <AppLink look="inline" href={`/identities/dotbit/${d.nextAccountId}`}>
-              {d.nextAccountName ?? d.nextAccountId}
+              {/* an account no witness has named has no name (re-sync round D): it is shown by
+                  its id, as an id, never in the name's place as though it were one */}
+              {d.nextAccountName ?? <ShortId value={d.nextAccountId} kind="hash" size="row" />}
             </AppLink>
           )}
         </Field>
@@ -394,7 +396,7 @@ export function BitCellAccountNow({ protocol }: { protocol: Of<'bit_cell'> }) {
                   'account now',
                   <>
                     <AppLink look="inline" href={`/identities/dotbit/${a.id}`}>
-                      {a.name ?? a.id}
+                      {a.name ?? <ShortId value={a.id} kind="hash" size="row" />}
                     </AppLink>
                     <Dim> · {a.isLive ? 'live' : 'not live'}</Dim>
                   </>,

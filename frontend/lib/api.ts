@@ -2830,6 +2830,10 @@ export interface IdentityCollection {
 
 interface CollectionItem {
   nftId: string;
+  /**
+   * A `.bit` account's is the name a DAS witness last stated, null while no witness has named it
+   * (never its id in hex; re-sync round D): such an account is shown by its id.
+   */
   name: string | null;
   standard: string;
   ownerLockHash: string | null;
@@ -2850,8 +2854,9 @@ interface CollectionItem {
   expiredAt?: number | null;
   /**
    * `.bit` accounts only: the account's registration as its stored row has it (Unix seconds),
-   * absent when the row states none (the indexer writes it from the latest cell's witness). The
-   * one source of an account's registration on its page.
+   * absent when the row states none (the indexer keeps what a witness last stated: a later cell
+   * whose transaction carries no witness for the account keeps it, re-sync round D). The one
+   * source of an account's registration on its page.
    */
   registeredAt?: number;
   txHash?: string | null;

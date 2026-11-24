@@ -171,6 +171,33 @@ describe('identity facts rail (ID-C6)', () => {
     expect(fact('.bit account')).toHaveTextContent('888899.bit · not live');
   });
 
+  // Re-sync round D, rule 4: a .bit account no witness has named has no name (the API served its
+  // id in hex as one); the fact shows it by its id, shortened as an id, linked to its page.
+  it('shows the .bit account of a .bit Cell that no witness has named by its id', () => {
+    const protocol = structuredClone(bitCellProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'bit_cell' }
+    >;
+    const id = '0x' + 'c9'.repeat(20);
+    protocol.versions[0].decoded.linkedAccount = {
+      id,
+      name: null,
+      isLive: true,
+      registeredAt: null,
+      expiredAt: null,
+    };
+    render(
+      <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={100} />
+    );
+    const account = fact('.bit account') as HTMLElement;
+    expect(within(account).getByRole('link', { name: '0xc9c9c9c9…c9c9c9' })).toHaveAttribute(
+      'href',
+      `/mainnet/identities/dotbit/${id}`
+    );
+    expect(account).toHaveTextContent(/^\.bit account0xc9c9c9c9…c9c9c9 · live$/);
+    expect(account).not.toHaveTextContent(id);
+  });
+
   it('gives did:ckb no expiry and its creation and last update', () => {
     const protocol = structuredClone(didProtocolProducer) as IdentityProtocol;
     render(
