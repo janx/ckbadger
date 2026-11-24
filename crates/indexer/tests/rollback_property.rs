@@ -9510,11 +9510,13 @@ fn shared_id_chain(first: SharedItem, first_live: bool) -> Vec<BlockResponseWith
 }
 
 /// The rows of `item`'s standard in a dump: its `identity_data` rows (the
-/// standard's key byte), its out point rows (`.bit`: kind 0x04; `.cell`:
-/// kind 0x01, the only kind-0x01 item of these chains), the `.cell` owner
-/// index, and every row keyed by its collection (the sentinel, and for the
-/// `.cell` name its parent's padded id): aggregate, members, owner counts,
-/// activity feed and days, hourly and daily statistics.
+/// standard's key byte), its out point rows (`.bit`: kind 0x04 in both
+/// out-point CFs; `.cell`: kind 0x01 by out point, the only kind-0x01 item of
+/// these chains, and its own kind 0x08 by id, re-sync round D, round 2, R5),
+/// the `.cell` owner index, and every row keyed by its collection (the
+/// sentinel, and for the `.cell` name its parent's padded id): aggregate,
+/// members, owner counts, activity feed and days, hourly and daily
+/// statistics.
 fn shared_item_rows(dump: &Dump, item: SharedItem) -> Dump {
     let standard = item.standard();
     let sentinel = standard.sentinel_collection_id();
@@ -9528,13 +9530,18 @@ fn shared_item_rows(dump: &Dump, item: SharedItem) -> Dump {
                 return key.first()
                     == Some(&ckbadger_store::types::identity_standard_key_byte(standard));
             }
-            if *cf == ckbadger_store::CF_OBJECT_OUTPOINTS
-                || *cf == ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID
-            {
+            if *cf == ckbadger_store::CF_OBJECT_OUTPOINTS {
                 return key.first()
                     == Some(match item {
-                        SharedItem::Dotbit => &0x04,
-                        SharedItem::Dotcell => &0x01,
+                        SharedItem::Dotbit => &keys::object_outpoint_kind::DOTBIT_ACCOUNT,
+                        SharedItem::Dotcell => &keys::object_outpoint_kind::SPORE_ITEM,
+                    });
+            }
+            if *cf == ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID {
+                return key.first()
+                    == Some(match item {
+                        SharedItem::Dotbit => &keys::object_outpoint_kind::DOTBIT_ACCOUNT,
+                        SharedItem::Dotcell => &keys::object_outpoint_kind::DOTCELL_NAME,
                     });
             }
             if *cf == ckbadger_store::CF_DOTCELL_NAME_BY_OWNER {
@@ -9763,10 +9770,10 @@ async fn a_burnt_dotcell_name_and_a_dotbit_account_of_its_id_are_two_items_on_bo
 // Re-sync round D, rule 3: a `.bit` account keeps the fields a witness stated
 // ---------------------------------------------------------------------------
 
-/// The `.bit` account a witness names (`named.bit`), and one no witness ever
+/// The `.bit` account a witness names, `named.bit` (its DAS id,
+/// `blake2b("named.bit")[..20]`; re-sync round D, round 2, R2 (a): it was
+/// `[0x6a; 20]`, which `named.bit` does not hash to), and one no witness ever
 /// names.
-/// `named.bit`'s DAS id (`blake2b("named.bit")[..20]`; re-sync round D,
-/// round 2, R2 (a): it was `[0x6a; 20]`, which `named.bit` does not hash to).
 const NAMED_ACCOUNT: [u8; 20] = [
     0x91, 0x11, 0x62, 0x67, 0x87, 0x69, 0xea, 0x1d, 0x4e, 0x7d, 0x4b, 0xf6, 0x69, 0xa7, 0x9c, 0x76,
     0xc8, 0xd2, 0x35, 0xb4,
@@ -10331,4 +10338,257 @@ async fn a_witness_whose_name_does_not_hash_to_the_id_names_no_account() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round D, round 2, R6: the shapes of the shared id round 1 did not
+// hold
+// ---------------------------------------------------------------------------
+
+/// A shared-id chain of blocks of transactions of events: block n + 1 is
+/// `blocks[n]`, each inner list one transaction (tag `0x0100 * (n + 1) + 1 +
+/// k`), each of its events moving one of the two items. In a transaction the
+/// `.cell` name's cell comes first (output 0, its records witness witness 0),
+/// then the `.bit` account's (its DAS witness after); a creation spends a
+/// funding cell and returns its change after the items' cells, a burn pays a
+/// plain cell.
+fn shared_id_chain_of(blocks: &[Vec<Vec<SharedEvent>>]) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let mut funding_index = 0u32;
+    // Each item's live cell: (tx tag, output index, capacity).
+    let mut live: BTreeMap<&'static str, (u16, u32, u64)> = BTreeMap::new();
+    let key = |item: SharedItem| match item {
+        SharedItem::Dotbit => "dotbit",
+        SharedItem::Dotcell => "dotcell",
+    };
+    let cell = |item: SharedItem, capacity: u64, owner: usize| match item {
+        SharedItem::Dotbit => shared_dotbit_cell(capacity, SHARED_DOTBIT_OWNERS[owner]),
+        SharedItem::Dotcell => shared_dotcell_cell(capacity, SHARED_DOTCELL_OWNERS[owner]),
+    };
+    let witness = |item: SharedItem| match item {
+        SharedItem::Dotbit => encode_dotbit_account_cell_witness(&shared_id(), SHARED_LABEL),
+        SharedItem::Dotcell => witness_with_records(&[0, 0]),
+    };
+    for (b, txs) in blocks.iter().enumerate() {
+        let n = b as u64 + 1;
+        let mut block_txs = Vec::new();
+        for (k, events) in txs.iter().enumerate() {
+            let tag = 0x0100 * n as u16 + 1 + k as u16;
+            let mut ordered = events.clone();
+            ordered.sort_by_key(|event| event.item() != SharedItem::Dotcell);
+            let (mut inputs, mut outputs, mut witnesses, mut tail) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for event in ordered {
+                let item = event.item();
+                match event {
+                    SharedEvent::Create(_) => {
+                        inputs.push(funding(funding_index));
+                        funding_index += 1;
+                        live.insert(key(item), (tag, outputs.len() as u32, 1_000));
+                        outputs.push(cell(item, 1_000, 0));
+                        witnesses.push(witness(item));
+                        tail.push(plain(FUND - 1_001, 0x30 + n as u8));
+                    }
+                    SharedEvent::Transfer(_) => {
+                        let (from, at, capacity) = live[key(item)];
+                        inputs.push(input(tx_hash(from), at));
+                        live.insert(key(item), (tag, outputs.len() as u32, capacity - 1));
+                        outputs.push(cell(item, capacity - 1, 1));
+                        witnesses.push(witness(item));
+                    }
+                    SharedEvent::Burn(_) => {
+                        let (from, at, capacity) =
+                            live.remove(key(item)).expect("a live item to burn");
+                        inputs.push(input(tx_hash(from), at));
+                        tail.push(plain(capacity - 1, 0x3f));
+                    }
+                }
+            }
+            outputs.extend(tail);
+            block_txs.push(tx(tag, inputs, outputs, witnesses));
+        }
+        chain.push(t(n), block_txs);
+    }
+    chain.blocks
+}
+
+/// The hand-over: the bulk sync builds `chain` to block `cut` and completes,
+/// the live path takes the store over (the startup steps) and writes the rest
+/// a block a batch. At every cut the store equals, whole (every row both
+/// paths write, and `CF_CELLS`), the one the live path writes from genesis
+/// and the one the bulk sync builds of the whole chain.
+async fn assert_handed_over_at_every_block(name: &str, chain: &[BlockResponseWithCycles]) {
+    let tip = chain.len() - 1;
+    let all_live = open_stores();
+    startup_label_import(&all_live.domain, NETWORK).unwrap();
+    sync_prefix(&all_live, chain, &single_block_plan(chain.len()), 0, tip).await;
+    let all_bulk = open_fixture_stores();
+    startup_label_import(&all_bulk.domain, NETWORK).unwrap();
+    ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &all_bulk.domain,
+        &all_bulk._append,
+        chain,
+        network_named(NETWORK),
+    )
+    .unwrap_or_else(|e| panic!("{name}: bulk build of the whole chain: {e:#}"));
+    let mut failures = Vec::new();
+    for cut in 1..tip {
+        let FixtureStores {
+            domain,
+            _append: append,
+            _dirs,
+        } = open_fixture_stores();
+        startup_label_import(&domain, NETWORK).unwrap();
+        ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+            &domain,
+            &append,
+            &chain[..=cut],
+            network_named(NETWORK),
+        )
+        .unwrap_or_else(|e| panic!("{name}: bulk build to {cut}: {e:#}"));
+        let indexer = restart(domain.clone(), append.clone(), NETWORK)
+            .unwrap_or_else(|e| panic!("{name}: restart after the bulk build to {cut}: {e:#}"));
+        let taken_over = Stores {
+            domain,
+            _append: append,
+            indexer,
+            _dirs,
+        };
+        sync_prefix(
+            &taken_over,
+            chain,
+            &single_block_plan(chain.len()),
+            cut + 1,
+            tip,
+        )
+        .await;
+        for (reference, store, cells) in [
+            ("all live", &all_live.domain, &all_live._append),
+            ("all bulk", &all_bulk.domain, &all_bulk._append),
+        ] {
+            if let Err(report) = compare_dumps(
+                &rows_both_paths_write(&taken_over.domain),
+                &rows_both_paths_write(store),
+                &format!("{name}: bulk to {cut}, then live to {tip}, vs {reference}"),
+            ) {
+                failures.push(report);
+            }
+            if cell_payloads(&taken_over._append) != cell_payloads(cells) {
+                failures.push(format!(
+                    "{name}: CF_CELLS, bulk to {cut} then live, vs {reference}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// One shape of the shared id, given by its blocks: neither path stops at
+/// any tip; the bulk sync and the live path (a block a batch, the chain in
+/// one batch, every cut of the plan) write one store; each item's row is
+/// under its own standard with what the events to the tip say; every block
+/// rolls back byte for byte and replays, under a plan of one block a batch
+/// and under every plan of multi-block batches (a rollback into a batch, the
+/// parser ahead of multi-block batches); and the bulk sync handed over to the
+/// live path at every block writes the same store.
+async fn assert_shared_id_blocks(name: &str, blocks: &[Vec<Vec<SharedEvent>>]) {
+    let chain = shared_id_chain_of(blocks);
+    let last = chain.len() - 1;
+    for tip in 1..=last {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("{name}, tip {tip}: {stops}"));
+        assert_three_ways_write_one_store_at(
+            &format!("{name}, tip {tip}: "),
+            &bulk,
+            &per_block,
+            &one_batch,
+        );
+        for plan_cut in 2..=last {
+            let live = open_stores();
+            sync_prefix(&live, &chain, &chunked_plan(chain.len(), plan_cut), 0, tip).await;
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("{name}, tip {tip}: live ({plan_cut} blocks a batch) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        let events: Vec<SharedEvent> = blocks[..tip].iter().flatten().flatten().copied().collect();
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            assert_shared_id_rows(&format!("{name}, tip {tip}, {path}"), store, &events);
+        }
+    }
+    let forks: Vec<usize> = (0..last).collect();
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), last, &forks).await;
+    for size in 2..=last {
+        assert_rollback_properties(&chain, &chunked_plan(chain.len(), size), last, &forks).await;
+    }
+    assert_handed_over_at_every_block(name, &chain).await;
+}
+
+/// R6: the two items of the shared id created in one block (two
+/// transactions), transferred in one block, burnt in one block.
+#[tokio::test]
+async fn the_two_items_of_one_id_moved_in_one_block_are_written_alike() {
+    use SharedEvent::{Burn, Create, Transfer};
+    use SharedItem::{Dotbit, Dotcell};
+    assert_shared_id_blocks(
+        "one block",
+        &[
+            vec![vec![Create(Dotbit)], vec![Create(Dotcell)]],
+            vec![vec![Transfer(Dotcell)], vec![Transfer(Dotbit)]],
+            vec![vec![Burn(Dotbit)], vec![Burn(Dotcell)]],
+        ],
+    )
+    .await;
+}
+
+/// R6: the two items of the shared id created by ONE transaction,
+/// transferred by one, burnt by one.
+#[tokio::test]
+async fn the_two_items_of_one_id_moved_in_one_transaction_are_written_alike() {
+    use SharedEvent::{Burn, Create, Transfer};
+    use SharedItem::{Dotbit, Dotcell};
+    assert_shared_id_blocks(
+        "one transaction",
+        &[
+            vec![vec![Create(Dotbit), Create(Dotcell)]],
+            vec![vec![Transfer(Dotbit), Transfer(Dotcell)]],
+            vec![vec![Burn(Dotcell), Burn(Dotbit)]],
+        ],
+    )
+    .await;
+}
+
+/// R6: the hand-over (the bulk sync, then live blocks) at every block of the
+/// four orders of round 1: between the two creations, and between a creation
+/// and a spend.
+#[tokio::test]
+async fn the_shared_id_handed_over_at_every_block_writes_the_store_of_either_path() {
+    for (first, first_live) in [
+        (SharedItem::Dotbit, true),
+        (SharedItem::Dotcell, true),
+        (SharedItem::Dotbit, false),
+        (SharedItem::Dotcell, false),
+    ] {
+        let chain = shared_id_chain(first, first_live);
+        assert_handed_over_at_every_block(&format!("{first:?} first, live {first_live}"), &chain)
+            .await;
+        let last = chain.len() - 1;
+        let forks: Vec<usize> = (0..last).collect();
+        for size in [2, 3] {
+            assert_rollback_properties(&chain, &chunked_plan(chain.len(), size), last, &forks)
+                .await;
+        }
+    }
 }

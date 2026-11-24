@@ -25,7 +25,7 @@ use crate::api_layout_pins::{
 };
 use crate::common::*;
 use ckbadger_indexer::rpc::{BlockResponseWithCycles, CellInput, CellOutput, Script};
-use ckbadger_indexer::sync::live_test_support::{restart, write_live_batch};
+use ckbadger_indexer::sync::live_test_support::{reorg_to, restart, write_live_batch};
 
 const LABEL: &str = "alice.bit";
 const SECP_CODE_HASH: &str = "9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
@@ -197,18 +197,24 @@ fn account_cell(id: &[u8; 20], witness: Option<&str>, capacity_ckb: u64) -> (Cel
     )
 }
 
+/// The `.cell` name `alice.bit` under the mainnet namespace, owned by
+/// [`DOTCELL_OWNER`] ([`dotcell_name_owned`]).
+fn dotcell_name(capacity_ckb: u64) -> (CellOutput, String) {
+    dotcell_name_owned(capacity_ckb, DOTCELL_OWNER)
+}
+
 /// The `.cell` name `alice.bit` under the mainnet namespace: version 3, the
 /// records hash of an empty payload, no ring link, an expiry, owner =
-/// manager, the label.
-fn dotcell_name(capacity_ckb: u64) -> (CellOutput, String) {
+/// manager = `owner`'s lock, the label.
+fn dotcell_name_owned(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
     let mut data = vec![3u8];
     data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(&[
         0, 0,
     ]));
     data.extend_from_slice(&[0u8; 20]);
     data.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
-    data.extend_from_slice(&owner20(DOTCELL_OWNER));
-    data.extend_from_slice(&owner20(DOTCELL_OWNER));
+    data.extend_from_slice(&owner20(owner));
+    data.extend_from_slice(&owner20(owner));
     data.extend_from_slice(LABEL.as_bytes());
     (
         CellOutput {
@@ -387,8 +393,22 @@ async fn app(written: Written, tip: usize) -> App {
 /// stores and the node database.
 async fn app_over(
     written: Written,
+    fixture: (Chain, Vec<BlockResponseWithCycles>),
+    tip: usize,
+) -> App {
+    app_over_rolled_back(written, fixture, tip, None).await
+}
+
+/// [`app_over`], then, with `back_to`, the store rolled back to that block
+/// by the production rollback (the node database holding the blocks to it).
+/// A rollback reaches no lower than the bulk sync's tip (the block journal's
+/// floor), so with `back_to` the bulk-written store is the bulk sync to block
+/// 1 taken over by the live path for the rest.
+async fn app_over_rolled_back(
+    written: Written,
     (chain, blocks): (Chain, Vec<BlockResponseWithCycles>),
     tip: usize,
+    back_to: Option<usize>,
 ) -> App {
     let domain_dir = tempfile::tempdir().unwrap();
     let append_dir = tempfile::tempdir().unwrap();
@@ -404,25 +424,45 @@ async fn app_over(
     domain
         .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
         .unwrap();
-    let blocks = &blocks[..=tip];
-    match written {
+    let written_blocks = &blocks[..=tip];
+    let indexer = match written {
         Written::Bulk => {
+            let bulk_to = if back_to.is_some() { 1 } else { tip };
             ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
-                &domain, &append, blocks,
+                &domain,
+                &append,
+                &blocks[..=bulk_to],
             )
             .unwrap_or_else(|e| panic!("the bulk sync stopped: {e:#}"));
-            drop(restart(domain.clone(), append.clone(), "mainnet").unwrap());
+            let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+            for block in &blocks[bulk_to + 1..=tip] {
+                write_live_batch(&indexer, vec![block.clone()])
+                    .await
+                    .unwrap_or_else(|e| panic!("the live path after the bulk sync stopped: {e:#}"));
+            }
+            indexer
         }
         Written::Live => {
             let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
-            for block in blocks {
+            for block in written_blocks {
                 write_live_batch(&indexer, vec![block.clone()])
                     .await
                     .unwrap_or_else(|e| panic!("the live path stopped: {e:#}"));
             }
+            indexer
         }
-    }
-    let node = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
+    };
+    let canonical = match back_to {
+        Some(back_to) => {
+            reorg_to(&indexer, back_to as i64)
+                .await
+                .unwrap_or_else(|e| panic!("the rollback to {back_to}: {e:#}"));
+            &blocks[..=back_to]
+        }
+        None => written_blocks,
+    };
+    drop(indexer);
+    let node = seed_ckb_chain(&canonical.iter().map(node_block).collect::<Vec<_>>());
     let rpc = MockServer::start().await;
     mount_block_economic_state_not_finalized(&rpc).await;
     let app = create_router(AppConfig {
@@ -1278,4 +1318,445 @@ async fn a_dotbit_accounts_evidence_is_the_one_reading_of_its_witness() {
         wrong.extend(here.into_iter().map(|line| format!("{written:?}: {line}")));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round D, round 2, R6: the orders and moves round 1 left unheld
+// through the API, and the answers after a rollback
+// ---------------------------------------------------------------------------
+
+const ORDER_NAME: u16 = 0x1201;
+const ORDER_ACCOUNT: u16 = 0x1301;
+const ORDER_NAME_MOVED: u16 = 0x1401;
+const ORDER_ACCOUNT_BURNT: u16 = 0x1501;
+const ORDER_ACCOUNT_AGAIN: u16 = 0x1701;
+/// The `.cell` name's owner after its transfer.
+const NEW_DOTCELL_OWNER: u8 = 0x06;
+
+/// What one block of an order fixture does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrderStep {
+    /// The `.cell` name `alice.bit` registered (tag [`ORDER_NAME`]).
+    Name,
+    /// The `.bit` account `alice.bit` registered ([`ORDER_ACCOUNT`]), or
+    /// registered again ([`ORDER_ACCOUNT_AGAIN`]).
+    Account,
+    /// The name moved to [`NEW_DOTCELL_OWNER`] ([`ORDER_NAME_MOVED`]).
+    NameMoved,
+    /// The account burnt ([`ORDER_ACCOUNT_BURNT`]).
+    AccountBurnt,
+}
+
+/// The two orders round 1 held through the API only on the parity runner:
+/// - `.cell` first, live: the name, then the account while the name lives,
+///   then the name's transfer, then the account burnt;
+/// - `.bit` first, burnt: the account, burnt, then the name, then the account
+///   registered again.
+const CELL_FIRST_LIVE: [OrderStep; 4] = [
+    OrderStep::Name,
+    OrderStep::Account,
+    OrderStep::NameMoved,
+    OrderStep::AccountBurnt,
+];
+const BIT_FIRST_BURNT: [OrderStep; 4] = [
+    OrderStep::Account,
+    OrderStep::AccountBurnt,
+    OrderStep::Name,
+    OrderStep::Account,
+];
+
+/// The chain of `steps`, block n + 1 doing step n in one transaction.
+fn order_fixture(steps: &[OrderStep]) -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let mut blocks = vec![c.block(0, 0, vec![])];
+    let witness = das_account_witness(&alice_id(), LABEL, 0, DOTBIT_STATUS);
+    let mut account_registered = false;
+    let mut live_account: Option<u16> = None;
+    let mut live_name: Option<u16> = None;
+    for (index, step) in steps.iter().enumerate() {
+        let n = index as u64 + 1;
+        let funding = (GENESIS_CELLBASE, index as u32);
+        let transaction = match step {
+            OrderStep::Name => {
+                live_name = Some(ORDER_NAME);
+                tx(
+                    &mut c,
+                    ORDER_NAME,
+                    &[funding],
+                    vec![dotcell_name(1_000), plain(FUND - 1_001, 0x20 + n as u8)],
+                    vec![records_witness(), "0x".to_string()],
+                )
+            }
+            OrderStep::Account => {
+                let tag = if account_registered {
+                    ORDER_ACCOUNT_AGAIN
+                } else {
+                    ORDER_ACCOUNT
+                };
+                account_registered = true;
+                live_account = Some(tag);
+                tx(
+                    &mut c,
+                    tag,
+                    &[funding],
+                    vec![
+                        account_cell(&alice_id(), Some(&witness), 1_000),
+                        plain(FUND - 1_001, 0x20 + n as u8),
+                    ],
+                    vec!["0x".to_string(), witness.clone()],
+                )
+            }
+            OrderStep::NameMoved => {
+                let from = live_name.replace(ORDER_NAME_MOVED).expect("a live name");
+                tx(
+                    &mut c,
+                    ORDER_NAME_MOVED,
+                    &[(from, 0)],
+                    vec![dotcell_name_owned(999, NEW_DOTCELL_OWNER)],
+                    vec![records_witness()],
+                )
+            }
+            OrderStep::AccountBurnt => {
+                let from = live_account.take().expect("a live account");
+                tx(
+                    &mut c,
+                    ORDER_ACCOUNT_BURNT,
+                    &[(from, 0)],
+                    vec![plain(999, 0x2f)],
+                    vec![],
+                )
+            }
+        };
+        blocks.push(c.block(n, 0, vec![transaction]));
+    }
+    (c, blocks)
+}
+
+/// What the API must say of the two items after `steps`: each item's
+/// detail (404 before its creation; live or not; its current cell), its
+/// versions, and the id under the two other standards not found.
+async fn check_order_at(app: &App, steps: &[OrderStep], wrong: &mut Vec<String>) {
+    let alice = hex(&alice_id());
+    let mut account: Option<(bool, u16, usize)> = None;
+    let mut name: Option<(bool, u16, usize)> = None;
+    for step in steps {
+        match step {
+            OrderStep::Name => name = Some((true, ORDER_NAME, 1)),
+            OrderStep::NameMoved => {
+                let (_, _, versions) = name.expect("a name");
+                name = Some((true, ORDER_NAME_MOVED, versions + 1));
+            }
+            OrderStep::Account => {
+                let (tag, versions) = match account {
+                    Some((_, _, versions)) => (ORDER_ACCOUNT_AGAIN, versions + 1),
+                    None => (ORDER_ACCOUNT, 1),
+                };
+                account = Some((true, tag, versions));
+            }
+            OrderStep::AccountBurnt => {
+                let (_, tag, versions) = account.expect("an account");
+                account = Some((false, tag, versions));
+            }
+        }
+    }
+    let path = format!("/assets/identities/dotbit/items/{alice}");
+    match account {
+        None => {
+            let (status, body) = get_json(&app.app, &path).await;
+            if status != StatusCode::NOT_FOUND {
+                wrong.push(format!("{path}: {status} {body}, not 404"));
+            }
+        }
+        Some((live, tag, versions)) => {
+            if let Some(item) = answer(app, &path, wrong).await {
+                if item["name"] != LABEL || item["isLive"] != live {
+                    wrong.push(format!("{path}: {item}"));
+                }
+                if live && item["txHash"] != hex32(app.chain.tx_hash(tag)) {
+                    wrong.push(format!(
+                        "{path}: txHash {}, not tag {tag:#x}",
+                        item["txHash"]
+                    ));
+                }
+            }
+            let path = format!("{path}/cell-versions");
+            if let Some(body) = answer(app, &path, wrong).await {
+                if body["total"] != versions {
+                    wrong.push(format!(
+                        "{path}: {} versions, not {versions}",
+                        body["total"]
+                    ));
+                }
+            }
+            answer(
+                app,
+                &format!("/assets/identities/dotbit/items/{alice}/protocol"),
+                wrong,
+            )
+            .await;
+        }
+    }
+    let path = format!("/assets/identities/dotcell/items/{alice}");
+    match name {
+        None => {
+            let (status, body) = get_json(&app.app, &path).await;
+            if status != StatusCode::NOT_FOUND {
+                wrong.push(format!("{path}: {status} {body}, not 404"));
+            }
+        }
+        Some((live, tag, versions)) => {
+            if let Some(item) = answer(app, &path, wrong).await {
+                if item["name"] != "alice.bit.cell"
+                    || item["isLive"] != live
+                    || item["liveOutPoint"]["txHash"] != hex32(app.chain.tx_hash(tag))
+                {
+                    wrong.push(format!("{path}: not the live name of tag {tag:#x}: {item}"));
+                }
+            }
+            let path = format!("{path}/cell-versions");
+            if let Some(body) = answer(app, &path, wrong).await {
+                if body["total"] != versions {
+                    wrong.push(format!(
+                        "{path}: {} versions, not {versions}",
+                        body["total"]
+                    ));
+                }
+            }
+            let path = format!("/assets/identities/dotcell/items/{alice}/activities");
+            if let Some(body) = answer(app, &path, wrong).await {
+                let rows = body["data"].as_array().map(Vec::len).unwrap_or(0);
+                if rows != versions {
+                    wrong.push(format!("{path}: {rows} rows, not {versions}"));
+                }
+            }
+        }
+    }
+    for path in [
+        format!("/assets/identities/did/items/{alice}"),
+        format!("/assets/identities/bit-cell/items/{alice}"),
+    ] {
+        let (status, body) = get_json(&app.app, &path).await;
+        if status != StatusCode::NOT_FOUND {
+            wrong.push(format!("{path}: {status} {body}, not 404"));
+        }
+    }
+}
+
+/// R6: the `.cell`-first-live order (with the name's transfer to a new
+/// owner) and the `.bit`-first-burnt order through the API, at every tip,
+/// over a store each sync path wrote.
+#[tokio::test]
+async fn the_other_orders_of_one_id_and_the_names_transfer_are_served_by_their_standard() {
+    let mut wrong = Vec::new();
+    for (order, steps) in [
+        ("cell first, live", CELL_FIRST_LIVE),
+        ("bit first, burnt", BIT_FIRST_BURNT),
+    ] {
+        for tip in 1..=steps.len() {
+            for written in [Written::Live, Written::Bulk] {
+                let app = app_over(written, order_fixture(&steps), tip).await;
+                let mut here = Vec::new();
+                check_order_at(&app, &steps[..tip], &mut here).await;
+                wrong.extend(
+                    here.into_iter()
+                        .map(|line| format!("{order}, {written:?}, tip {tip}: {line}")),
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The paths whose answers a rollback must leave as a store synced to the
+/// block it rolled back to has them.
+fn rollback_paths() -> Vec<String> {
+    let alice = hex(&alice_id());
+    let mut paths = Vec::new();
+    for standard in ["dotbit", "dotcell"] {
+        for tail in ["", "/cell-versions", "/protocol", "/activities"] {
+            paths.push(format!("/assets/identities/{standard}/items/{alice}{tail}"));
+        }
+        paths.push(format!("/assets/identities/{standard}/items?limit=50"));
+        paths.push(format!("/assets/identities/{standard}/activity-feed"));
+    }
+    for owner in [DOTBIT_OWNER, DOTCELL_OWNER, NEW_DOTCELL_OWNER] {
+        paths.push(format!(
+            "/addresses/{}/cells?class=identity",
+            lock_hash(owner)
+        ));
+    }
+    paths.push(format!(
+        "/addresses/{}/cells?class=identity",
+        dotbit_lock_hash()
+    ));
+    paths
+}
+
+/// R6: the answers after a rollback. Each order synced to its tip (live; or
+/// the bulk sync to block 1, then live) and rolled back (the production
+/// rollback) to every earlier block answers every path as a store synced to
+/// that block by the same path does: status and body.
+#[tokio::test]
+async fn the_answers_after_a_rollback_are_those_of_the_block_rolled_back_to() {
+    let mut wrong = Vec::new();
+    for (order, steps) in [
+        ("cell first, live", CELL_FIRST_LIVE),
+        ("bit first, burnt", BIT_FIRST_BURNT),
+    ] {
+        let tip = steps.len();
+        for written in [Written::Live, Written::Bulk] {
+            for back_to in 1..tip {
+                let rolled =
+                    app_over_rolled_back(written, order_fixture(&steps), tip, Some(back_to)).await;
+                let direct = app_over(written, order_fixture(&steps), back_to).await;
+                let mut here = Vec::new();
+                check_order_at(&rolled, &steps[..back_to], &mut here).await;
+                for path in rollback_paths() {
+                    let (status, body) = get_json(&rolled.app, &path).await;
+                    let (expected_status, expected) = get_json(&direct.app, &path).await;
+                    if (status, &body) != (expected_status, &expected) {
+                        here.push(format!(
+                            "{path}: {status} {body}, not {expected_status} {expected}"
+                        ));
+                    }
+                }
+                wrong.extend(here.into_iter().map(|line| {
+                    format!("{order}, {written:?}, {tip} rolled back to {back_to}: {line}")
+                }));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const BIT_CELLS: u16 = 0x1801;
+
+/// A `.bit Cell` (current layout: a `SporeData` table whose content is
+/// `[0, 1, witness_hash(20), expired_at(8), account]`) naming `account`,
+/// under the mainnet `.bit Cell` type with the 32-byte identity id `id`.
+fn bit_cell_naming(id: [u8; 32], account: &str, owner: u8) -> (CellOutput, String) {
+    let mut content = vec![0u8, 1];
+    content.extend_from_slice(&[0x77; 20]);
+    content.extend_from_slice(&4_102_444_800u64.to_le_bytes());
+    content.extend_from_slice(account.as_bytes());
+    let data = molecule_table(&[molecule_bytes(b""), molecule_bytes(&content), Vec::new()]);
+    crate::api_layout_pins::typed(
+        500,
+        owner,
+        Script {
+            code_hash: ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET.to_string(),
+            hash_type: "type".to_string(),
+            args: hex(&id),
+        },
+        &data,
+    )
+}
+
+/// Block 1: the `.cell` name `alice.bit` (the id `alice.bit`'s, which no `.bit`
+/// account holds here) and the `.bit` account `kept.bit` with its witness;
+/// block 2: a `.bit Cell` naming `alice.bit` and one naming `kept.bit`.
+fn verify_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let name = tx(
+        &mut c,
+        ORDER_NAME,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![dotcell_name(1_000), plain(FUND - 1_001, 0x20)],
+        vec![records_witness(), "0x".to_string()],
+    );
+    let kept_witness = das_account_witness(&KEPT, KEPT_LABEL, KEPT_REGISTERED_AT, KEPT_STATUS);
+    let kept = tx(
+        &mut c,
+        KEPT_CREATED,
+        &[(GENESIS_CELLBASE, 1)],
+        vec![
+            account_cell(&KEPT, Some(&kept_witness), 1_000),
+            plain(FUND - 1_001, 0x21),
+        ],
+        vec!["0x".to_string(), kept_witness],
+    );
+    let b1 = c.block(1, 0, vec![name, kept]);
+    let bit_cells = tx(
+        &mut c,
+        BIT_CELLS,
+        &[(GENESIS_CELLBASE, 2)],
+        vec![
+            bit_cell_naming([0x7a; 32], LABEL, 0x0a),
+            bit_cell_naming([0x7b; 32], KEPT_LABEL, 0x0b),
+            plain(FUND - 1_001, 0x22),
+        ],
+        vec![],
+    );
+    let b2 = c.block(2, 0, vec![bit_cells]);
+    (c, vec![genesis, b1, b2])
+}
+
+/// R6: verify's `bit_cell_account_index_consistency` at a 404. A `.bit Cell`
+/// names `alice.bit`, whose id only the `.cell` name `alice.bit` holds: the
+/// `.bit` detail of that id is 404 (the id under a standard with no item of
+/// it), which the check takes as an account with no `.bit` identity and
+/// names, not as a failure; beside it a `.bit Cell` naming `kept.bit`, which
+/// the account's `bitCells` lists. Over a store each sync path wrote.
+#[tokio::test]
+async fn verify_bit_cell_account_index_consistency_takes_a_404_as_no_account() {
+    use ckbadger_indexer::verify::{
+        api_checks::BitCellAccountIndexConsistency,
+        checks::{Check, CheckContext, CheckStatus, ProgressReporter},
+    };
+    for written in [Written::Live, Written::Bulk] {
+        let app = app_over(written, verify_fixture(), 2).await;
+        let alice = hex(&alice_id());
+        let (status, body) = get_json(
+            &app.app,
+            &format!("/assets/identities/dotbit/items/{alice}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{written:?}: {body}");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = app.app.clone();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let result = tokio::task::spawn_blocking(move || {
+            let ctx = CheckContext {
+                network: ckbadger_common::hardfork::NETWORK_MAINNET,
+                api_url: format!("http://{address}/api/v1"),
+                rpc_url: None,
+                explorer_url: None,
+                http: reqwest::blocking::Client::new(),
+                sample_count: 10,
+                seed: 42,
+                tolerance: 0.001,
+                cache_dir: None,
+                entities: Vec::new(),
+                verify_source_path: None,
+                evidence_dir: None,
+                entity_budget: Default::default(),
+                source_profile: std::sync::Mutex::new(None),
+            };
+            BitCellAccountIndexConsistency.run(&ctx, &ProgressReporter::new(None))
+        })
+        .await
+        .unwrap();
+        server.abort();
+        let _ = server.await;
+        let result = result.unwrap_or_else(|e| panic!("{written:?}: {e:#}"));
+        assert!(
+            matches!(result.status, CheckStatus::Pass),
+            "{written:?}: {:?} {:?} {:?}",
+            result.status,
+            result.detail,
+            result
+                .findings
+                .iter()
+                .map(|f| &f.details)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(result.items_checked, 2, "{written:?}: {:?}", result.detail);
+        let detail = result.detail.unwrap_or_default();
+        assert!(
+            detail.contains("1 name an account with no .bit identity: alice.bit"),
+            "{written:?}: {detail}"
+        );
+    }
 }
