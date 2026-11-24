@@ -583,8 +583,9 @@ pub fn read_bit_cell(
 }
 
 /// A `.bit` AccountCell: data naming a non-zero account id (or 20-byte type
-/// args naming it). The DAS witness only supplies the account's name and its
-/// witness-stated fields.
+/// args naming it). The entity of the transaction's DAS witnesses that the
+/// cell commits to (the one read, `DotbitWitnessBundle::account_cell_data`)
+/// only supplies the account's name and its witness-stated fields.
 pub(crate) fn read_dotbit_account(
     type_args: &[u8],
     data: &[u8],
@@ -617,14 +618,14 @@ pub(crate) fn read_dotbit_account(
     };
     let account_id = width(&account.account_id)?;
     let next_account_id = account.next_account_id.as_deref().map(width).transpose()?;
-    let witness = witness_bundle.accounts.get(account.account_id.as_slice());
+    let witness = witness_bundle.account_cell_data(&account.account_id, data);
     Ok(DotbitProtocolFacts {
         account_id,
-        account: witness.and_then(|data| data.name.clone()),
+        account: witness.as_ref().and_then(|data| data.name.clone()),
         next_account_id,
         expired_at: account.expired_at,
-        registered_at: witness.and_then(|data| data.registered_at),
-        status: witness.and_then(|data| data.status),
+        registered_at: witness.as_ref().and_then(|data| data.registered_at),
+        status: witness.as_ref().and_then(|data| data.status),
     })
 }
 
@@ -687,8 +688,8 @@ pub fn read_dotcell(
 
 /// What the writing paths log for one read, the same text from both: one
 /// warning per cell its protocol's read cannot read (a debug line for
-/// protocol infrastructure), and the `.bit` AccountCell whose transaction's
-/// DAS witnesses name no account.
+/// protocol infrastructure), and the `.bit` AccountCell that commits to no
+/// AccountCellData entity its transaction's DAS witnesses carry.
 /// Readable cells of other protocols log nothing.
 pub(crate) fn log_protocol_cell_read(
     network: Network,
@@ -702,18 +703,19 @@ pub(crate) fn log_protocol_cell_read(
             log_unreadable_protocol_cell(network, block_number, tx_hash, output_index, cell)
         }
         ProtocolCellRead::Item(CellProtocolFacts::Dotbit(account)) if account.account.is_none() => {
-            // The transaction's DAS witnesses name no account for it; the
-            // data names the account, so it is a `.bit` identity like any
-            // other, indexed under its id, and the writer's merge keeps the
-            // name its row holds, if any (re-sync round D, rule 3). The one
-            // line both paths log (`parser/dotbit.rs`).
+            // No entity of the transaction's DAS witnesses is the one this
+            // cell commits to (or it names no account); the data names the
+            // account, so it is a `.bit` identity like any other, indexed
+            // under its id, and the writer's merge keeps the name its row
+            // holds, if any (re-sync round D, rule 3). The one line both
+            // paths log (`parser/dotbit.rs`).
             warn!(
                 network = network_name(network),
                 block = block_number,
                 tx = %format_args!("0x{}", hex::encode(tx_hash)),
                 output_index,
                 account_id = %format_args!("0x{}", hex::encode(account.account_id)),
-                "DotBit AccountCell whose transaction's DAS witnesses name no account: indexed under its id, keeping the name its row holds, if any"
+                "DotBit AccountCell that commits to no AccountCellData entity its transaction's DAS witnesses carry: indexed under its id, keeping the name its row holds, if any"
             );
         }
         ProtocolCellRead::Item(_) | ProtocolCellRead::NoItemProtocol => {}

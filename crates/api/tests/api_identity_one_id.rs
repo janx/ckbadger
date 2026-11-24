@@ -1760,3 +1760,66 @@ async fn verify_bit_cell_account_index_consistency_takes_a_404_as_no_account() {
         );
     }
 }
+
+const COMMITTED_CREATED: u16 = 0x1901;
+
+/// Block 1: `committed.bit` created by a transaction whose witnesses carry
+/// the entity its cell commits to (registered_at 1,700,000,000, status 1)
+/// and, placed last, a second entity of its id the cell does not commit to
+/// (registered_at 1,800,000,000, status 2).
+fn committed_entity_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let id = dotbit_account_id_of("committed.bit");
+    let committed = das_account_witness(&id, "committed.bit", 1_700_000_000, 1);
+    let other = das_account_witness(&id, "committed.bit", 1_800_000_000, 2);
+    let created = tx(
+        &mut c,
+        COMMITTED_CREATED,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![
+            account_cell(&id, Some(&committed), 1_000),
+            plain(FUND - 1_001, 0x20),
+        ],
+        vec![committed, other],
+    );
+    let b1 = c.block(1, 0, vec![created]);
+    (c, vec![genesis, b1])
+}
+
+/// Re-sync round D, round 3: the account's item and its evidence are one
+/// reading, of the entity its cell commits to: the title, `registeredAt`
+/// and `status` of the item and of its `/protocol` agree, over both stores.
+/// RED at ee098c34 (both alike): the item and the evidence stated the
+/// uncommitted entity placed last (registeredAt 1800000000, status 2).
+#[tokio::test]
+async fn a_dotbit_accounts_item_and_evidence_read_the_entity_its_cell_commits_to() {
+    let id = hex(&dotbit_account_id_of("committed.bit"));
+    let mut wrong = Vec::new();
+    for written in [Written::Live, Written::Bulk] {
+        let app = app_over(written, committed_entity_fixture(), 1).await;
+        let mut here = Vec::new();
+        let path = format!("/assets/identities/dotbit/items/{id}");
+        if let Some(item) = answer(&app, &path, &mut here).await {
+            if item["name"] != "committed.bit"
+                || item["registeredAt"] != 1_700_000_000u64
+                || item["status"] != 1
+            {
+                here.push(format!("{path}: {item}"));
+            }
+        }
+        let path = format!("{path}/protocol");
+        if let Some(body) = answer(&app, &path, &mut here).await {
+            let decoded = &body["versions"][0]["decoded"];
+            if !decoded["witnessUnreadable"].is_null()
+                || decoded["account"] != "committed.bit"
+                || decoded["registeredAt"] != "1700000000"
+                || decoded["status"] != 1
+            {
+                here.push(format!("{path}: {decoded}"));
+            }
+        }
+        wrong.extend(here.into_iter().map(|line| format!("{written:?}: {line}")));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

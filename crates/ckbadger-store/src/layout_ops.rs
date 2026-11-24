@@ -360,8 +360,12 @@ use rocksdb::DB;
 ///   - a `.bit` account no DAS witness named stored with its id in hex as its
 ///     name, and an AccountCell re-created by a transaction without its
 ///     AccountCellData witness erased the name, `registered_at` and `status`
-///     an earlier witness stated; both are now this witness's value, else
-///     the row's, else none, by one function both paths call.
+///     an earlier witness stated; both are now the value of the entity the
+///     cell commits to (its bytes hash to the cell's `data[..32]`; round 3),
+///     else the row's, else none, by one function both paths call. A
+///     layout-12 store took them from the entity the transaction's witnesses
+///     stated last for the id, which the sampled mainnet cells never told
+///     apart.
 ///
 ///   Its round 2 keys the by-id out-point index by the item, as the row:
 ///   in `object_outpoint_by_id` a did:ckb item's rows are kind 0x06, a
@@ -378,10 +382,11 @@ use rocksdb::DB;
 ///   `identity_data` row key. Round D changes those two keys' form and no
 ///   other row's.
 ///
-///   The stamp names the whole re-sync set, not a round: a store written by
-///   an earlier build of the set (round D's first round wrote no by-id kind
-///   but 0x01) carries 13 too and is not refused. Only the lead's scratch
-///   stores are such, and they are never reused.
+///   The stamp names the whole re-sync set, not a round: the set is merged
+///   as one change, so no store of an intermediate build of it (round D's
+///   first round wrote no by-id kind but 0x01) exists outside its
+///   development, and a store written by such a build would carry 13 too and
+///   not be refused.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
@@ -415,8 +420,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      that two live cells hold one row on both sync paths, a Spore's cluster read from its data \
      as the Spore contracts read it, the .cell namespace a fact of the network, an identity row \
      keyed by its standard and its id, each identity standard's out points by id under its own \
-     kind, a .bit account's name, registered_at and status what a witness stated, else its \
-     row's, else none";
+     kind, a .bit account's name, registered_at and status what the witness entity its cell \
+     commits to stated, else its row's, else none";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -24,7 +24,7 @@
     }
   ],
   "feeRate": "22026431",
-  "hash": "0x926a6d7d0b257b70c8002da0e92f0978238667789a43bf545e1b7f891d47bd60",
+  "hash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
   "headerDeps": [],
   "index": 1,
   "inputs": [
@@ -124,7 +124,7 @@
       "capacity": "50000000000",
       "cellType": "spore",
       "commonKnowledgeSize": "208",
-      "consumedByTx": "0x59f98346664cd20e6dbba4a504acdfc0370f07d507449e04ef15f4b828d30c1e",
+      "consumedByTx": "0xd670047fbc040b9510955765ca98e7bc9e2b25ae20580c5cd2fdbeac3f051cb7",
       "display": {
         "amount": null,
         "collectionId": "0x8181818181818181818181818181818181818181818181818181818181818181",
@@ -161,7 +161,7 @@
       "capacity": "50000000000",
       "cellType": "spore",
       "commonKnowledgeSize": "134",
-      "consumedByTx": "0x59f98346664cd20e6dbba4a504acdfc0370f07d507449e04ef15f4b828d30c1e",
+      "consumedByTx": "0xd670047fbc040b9510955765ca98e7bc9e2b25ae20580c5cd2fdbeac3f051cb7",
       "display": null,
       "isChange": false,
       "lock": {

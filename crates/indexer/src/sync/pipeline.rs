@@ -3442,6 +3442,18 @@ mod tests {
         }
     }
 
+    /// [`create_dotbit_account_cell_data`] whose account data hash (its first
+    /// 32 bytes) commits to `witness`'s `new` AccountCellData entity.
+    fn dotbit_data_committing_to(account_id: &[u8; 20], witness: &str) -> Vec<u8> {
+        use crate::parser::molecule::{parse_bytes, parse_table_fields_at_least};
+        let bytes = crate::rpc::parse_hex_to_bytes(witness);
+        let data = parse_table_fields_at_least(&bytes[7..], 3).unwrap();
+        let entity = parse_table_fields_at_least(data[2], 3).unwrap();
+        let mut cell = create_dotbit_account_cell_data(account_id);
+        cell[..32].copy_from_slice(&ckb_hash::blake2b_256(parse_bytes(entity[2]).unwrap()));
+        cell
+    }
+
     fn create_dotbit_account_cell_data(account_id: &[u8; 20]) -> Vec<u8> {
         let mut data = vec![0u8; 32];
         data.extend_from_slice(account_id);
@@ -3822,7 +3834,16 @@ mod tests {
                             ),
                             format!(
                                 "0x{}",
-                                hex::encode(create_dotbit_account_cell_data(&dotbit_account_id))
+                                // The cell commits to its witness's entity
+                                // (round 3: the read is the entity a cell
+                                // commits to).
+                                hex::encode(dotbit_data_committing_to(
+                                    &dotbit_account_id,
+                                    &encode_dotbit_account_cell_witness(
+                                        &dotbit_account_id,
+                                        "alice.bit"
+                                    )
+                                ))
                             ),
                         ],
                         witnesses: vec![

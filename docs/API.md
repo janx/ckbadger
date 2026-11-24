@@ -347,10 +347,11 @@ id (re-sync round D), and the four standards' ids are not one id space (the `.ce
 `alice` under `bit` has the label `alice.bit` and so the id of the `.bit` account `alice.bit`).
 Both items are served, each by its own routes, its cells' `display` and its collection's list; an
 id that only another standard holds is a `404` "… not found" under this one (item, activities,
-children, `cell-versions`, `protocol`). A `.bit` item's `name` is what a DAS witness last stated,
-`null` while no witness has named the account (never its id in hex); `registeredAt` and `status`
-likewise are a witness's, kept when a later cell's transaction carries no witness for the
-account, and absent while none has stated them.
+children, `cell-versions`, `protocol`). A `.bit` item's `name` is what the AccountCellData entity
+its latest cell commits to stated (the entity whose bytes hash to the cell's first 32 bytes,
+wherever its transaction's DAS witnesses carry it), else what an earlier cell's stated, `null`
+while none has named the account (never its id in hex); `registeredAt` and `status` likewise, and
+absent while none has stated them. Its `protocol` evidence decodes the same entity.
 
 ---
 

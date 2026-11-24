@@ -979,12 +979,18 @@ fn moves_chain() -> Vec<BlockResponseWithCycles> {
             &create_mnft_token_data(&[0u8; 8], 0, 0),
         )
     };
+    // Every AccountCell commits to the name witness's entity (round 3: the
+    // read is the entity a cell commits to); a move without the witness
+    // carries none.
     let account = |capacity: u64, owner: u8| {
         typed(
             capacity,
             owner,
             dotbit_type(),
-            &dotbit_data(MOVES_ACCOUNT_ID),
+            &dotbit_data_of(
+                MOVES_ACCOUNT_ID,
+                &encode_dotbit_account_cell_witness(&MOVES_ACCOUNT_ID, "moves.bit"),
+            ),
         )
     };
     let named = || {
@@ -4506,7 +4512,15 @@ pub(crate) fn protocol_chain(plain_blocks: u64) -> Vec<BlockResponseWithCycles> 
                 0x0501,
                 vec![funding(7)],
                 vec![
-                    typed(1_000, 0x07, dotbit_type(), &dotbit_data(account_id)),
+                    typed(
+                        1_000,
+                        0x07,
+                        dotbit_type(),
+                        &dotbit_data_of(
+                            account_id,
+                            &encode_dotbit_account_cell_witness(&account_id, "rollback.bit"),
+                        ),
+                    ),
                     plain(FUND - 1_001, 0x27),
                 ],
                 vec![encode_dotbit_account_cell_witness(
@@ -4646,7 +4660,15 @@ pub(crate) fn protocol_chain(plain_blocks: u64) -> Vec<BlockResponseWithCycles> 
             tx(
                 0x0d01,
                 vec![input(tx_hash(0x0501), 0)],
-                vec![typed(999, 0x0c, dotbit_type(), &dotbit_data(account_id))],
+                vec![typed(
+                    999,
+                    0x0c,
+                    dotbit_type(),
+                    &dotbit_data_of(
+                        account_id,
+                        &encode_dotbit_account_cell_witness(&account_id, "rollback.bit"),
+                    ),
+                )],
                 vec![encode_dotbit_account_cell_witness(
                     &account_id,
                     "rollback.bit",
@@ -7582,7 +7604,17 @@ fn unreadable_case(case: Unreadable) -> UnreadableCase {
         },
         Unreadable::DasRootAccountCell => UnreadableCase {
             setup: no_setup(),
-            item: Box::new(|owner| typed(500, owner, dotbit_type(), &dotbit_data(ITEM_ACCOUNT_ID))),
+            item: Box::new(|owner| {
+                typed(
+                    500,
+                    owner,
+                    dotbit_type(),
+                    &dotbit_data_of(
+                        ITEM_ACCOUNT_ID,
+                        &encode_dotbit_account_cell_witness(&ITEM_ACCOUNT_ID, "item.bit"),
+                    ),
+                )
+            }),
             unreadable: (
                 output(500, lock(0x01), Some(dotbit_type())),
                 DAS_ROOT_ACCOUNT_CELL_DATA.to_string(),
@@ -9414,11 +9446,15 @@ fn shared_id_events(first: SharedItem, first_live: bool) -> Vec<SharedEvent> {
 
 /// The `.bit` account cell of [`shared_id`] under `owner`.
 fn shared_dotbit_cell(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+    // It commits to its DAS witness's entity (round 3).
     typed(
         capacity_ckb,
         owner,
         dotbit_type(),
-        &dotbit_data(shared_id()),
+        &dotbit_data_of(
+            shared_id(),
+            &encode_dotbit_account_cell_witness(&shared_id(), SHARED_LABEL),
+        ),
     )
 }
 
@@ -9801,6 +9837,28 @@ fn dotbit_witness_fields_chain() -> Vec<BlockResponseWithCycles> {
     let account = |capacity_ckb: u64, owner: u8, id: [u8; 20]| {
         typed(capacity_ckb, owner, dotbit_type(), &dotbit_data(id))
     };
+    // A cell created with a witness commits to that witness's entity (round
+    // 3); one re-created without a witness commits to none.
+    let first = encode_dotbit_account_cell_witness_at(
+        &NAMED_ACCOUNT,
+        NAMED_LABEL,
+        FIRST_REGISTERED_AT,
+        FIRST_STATUS,
+    );
+    let later = encode_dotbit_account_cell_witness_at(
+        &NAMED_ACCOUNT,
+        NAMED_LABEL,
+        LATER_REGISTERED_AT,
+        LATER_STATUS,
+    );
+    let witnessed = |capacity_ckb: u64, owner: u8, witness: &str| {
+        typed(
+            capacity_ckb,
+            owner,
+            dotbit_type(),
+            &dotbit_data_of(NAMED_ACCOUNT, witness),
+        )
+    };
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
@@ -9812,16 +9870,8 @@ fn dotbit_witness_fields_chain() -> Vec<BlockResponseWithCycles> {
             tx(
                 0x0101,
                 vec![funding(0)],
-                vec![
-                    account(1_000, 0x61, NAMED_ACCOUNT),
-                    plain(FUND - 1_001, 0x20),
-                ],
-                vec![encode_dotbit_account_cell_witness_at(
-                    &NAMED_ACCOUNT,
-                    NAMED_LABEL,
-                    FIRST_REGISTERED_AT,
-                    FIRST_STATUS,
-                )],
+                vec![witnessed(1_000, 0x61, &first), plain(FUND - 1_001, 0x20)],
+                vec![first.clone()],
             ),
             tx(
                 0x0102,
@@ -9856,13 +9906,8 @@ fn dotbit_witness_fields_chain() -> Vec<BlockResponseWithCycles> {
         vec![tx(
             0x0301,
             vec![input(tx_hash(0x0201), 0)],
-            vec![account(998, 0x63, NAMED_ACCOUNT)],
-            vec![encode_dotbit_account_cell_witness_at(
-                &NAMED_ACCOUNT,
-                NAMED_LABEL,
-                LATER_REGISTERED_AT,
-                LATER_STATUS,
-            )],
+            vec![witnessed(998, 0x63, &later)],
+            vec![later.clone()],
         )],
     );
     chain.push(
@@ -10093,15 +10138,17 @@ fn two_outputs_of_one_id_chain() -> Vec<BlockResponseWithCycles> {
         )
     };
     let account_id = dotbit_account_id_of(TWICE_LABEL);
+    let witness = encode_dotbit_account_cell_witness(&account_id, TWICE_LABEL);
+    // Every AccountCell commits to the witness's entity (round 3).
+    let data = dotbit_data_of(account_id, &witness);
     let account = |owner: u8, capacity: u64| {
         typed(
             capacity,
             owner,
             binary_pair(ACCOUNT_CELL_BINARY_MAINNET, &[]),
-            &dotbit_data(account_id),
+            &data,
         )
     };
-    let witness = encode_dotbit_account_cell_witness(&account_id, TWICE_LABEL);
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
@@ -10268,8 +10315,18 @@ fn misnamed_account_chain() -> Vec<BlockResponseWithCycles> {
     use crate::object_protocol_state::encode_dotbit_account_cell_witness_at;
     let t = |n: u64| T_EVENING + n * 10 * MINUTE;
     let id = dotbit_account_id_of("right.bit");
-    let account =
-        |capacity_ckb: u64, owner: u8| typed(capacity_ckb, owner, dotbit_type(), &dotbit_data(id));
+    let wrong = encode_dotbit_account_cell_witness_at(&id, "wrong.bit", 1_700_000_000, 1);
+    let right = encode_dotbit_account_cell_witness_at(&id, "right.bit", 1_800_000_000, 2);
+    // Each cell commits to its own transaction's entity (round 3), so the
+    // misnamed one is the entity the first cell commits to.
+    let account = |capacity_ckb: u64, owner: u8, witness: &str| {
+        typed(
+            capacity_ckb,
+            owner,
+            dotbit_type(),
+            &dotbit_data_of(id, witness),
+        )
+    };
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
@@ -10280,13 +10337,8 @@ fn misnamed_account_chain() -> Vec<BlockResponseWithCycles> {
         vec![tx(
             0x0101,
             vec![funding(0)],
-            vec![account(1_000, 0x01), plain(FUND - 1_001, 0x20)],
-            vec![encode_dotbit_account_cell_witness_at(
-                &id,
-                "wrong.bit",
-                1_700_000_000,
-                1,
-            )],
+            vec![account(1_000, 0x01, &wrong), plain(FUND - 1_001, 0x20)],
+            vec![wrong.clone()],
         )],
     );
     chain.push(
@@ -10294,13 +10346,8 @@ fn misnamed_account_chain() -> Vec<BlockResponseWithCycles> {
         vec![tx(
             0x0201,
             vec![input(tx_hash(0x0101), 0)],
-            vec![account(999, 0x02)],
-            vec![encode_dotbit_account_cell_witness_at(
-                &id,
-                "right.bit",
-                1_800_000_000,
-                2,
-            )],
+            vec![account(999, 0x02, &right)],
+            vec![right.clone()],
         )],
     );
     chain.blocks
@@ -10591,4 +10638,108 @@ async fn the_shared_id_handed_over_at_every_block_writes_the_store_of_either_pat
                 .await;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round D, round 3: the read by the cell's own commitment
+// ---------------------------------------------------------------------------
+
+/// The AccountCellData entity a DAS witness built here holds as its `new`
+/// DataEntity: the bytes an AccountCell commits to.
+fn new_entity_of(witness: &str) -> Vec<u8> {
+    let bytes = hex::decode(witness.trim_start_matches("0x")).unwrap();
+    let table = |b: &[u8]| -> Vec<Vec<u8>> {
+        let u32le = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let total = u32le(0);
+        let count = (u32le(4) - 4) / 4;
+        let mut offsets: Vec<usize> = (0..count).map(|i| u32le(4 + 4 * i)).collect();
+        offsets.push(total);
+        offsets.windows(2).map(|w| b[w[0]..w[1]].to_vec()).collect()
+    };
+    let data = table(&bytes[7..]);
+    let entity = table(&data[2]);
+    entity[2][4..].to_vec()
+}
+
+/// An AccountCell's data committing to `witness`'s `new` entity: the
+/// account data hash (`blake2b_256` of the entity's bytes, the cell's first
+/// 32 bytes, which the one read finds the cell's AccountCellData by), the
+/// id, no next id, an expiry. [`dotbit_data`] commits to no entity.
+fn dotbit_data_of(account_id: [u8; 20], witness: &str) -> Vec<u8> {
+    let mut bytes = ckb_hash::blake2b_256(new_entity_of(witness)).to_vec();
+    bytes.extend_from_slice(&dotbit_data(account_id)[32..]);
+    bytes
+}
+
+/// `committed.bit`: 1, created by a transaction whose witnesses carry the
+/// entity its cell commits to (registered_at 1,700,000,000, status 1) and,
+/// placed last, a second entity of its id that the cell does not commit to
+/// (registered_at 1,800,000,000, status 2); 2, moved by a transaction that
+/// carries only that second entity, its new cell committing to the first.
+fn committed_entity_chain() -> Vec<BlockResponseWithCycles> {
+    use crate::object_protocol_state::encode_dotbit_account_cell_witness_at;
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let id = dotbit_account_id_of("committed.bit");
+    let committed = encode_dotbit_account_cell_witness_at(&id, "committed.bit", 1_700_000_000, 1);
+    let other = encode_dotbit_account_cell_witness_at(&id, "committed.bit", 1_800_000_000, 2);
+    let data = dotbit_data_of(id, &committed);
+    let account = |capacity_ckb: u64, owner: u8| typed(capacity_ckb, owner, dotbit_type(), &data);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![account(1_000, 0x01), plain(FUND - 1_001, 0x20)],
+            vec![committed, other.clone()],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![account(999, 0x02)],
+            vec![other],
+        )],
+    );
+    chain.blocks
+}
+
+/// Round 3: an account's row holds the fields of the entity its cell
+/// commits to, on both paths (three ways, every cut, the parser ahead, each
+/// block rolled back): a second entity of its id the cell does not commit
+/// to, placed last, states nothing of it, at its creation or at a move that
+/// carries only that entity. RED at ee098c34 (both paths alike): "tip 1,
+/// bulk: (Some("committed.bit"), Some(1800000000), Some(2))", the lax read's
+/// last entity.
+#[tokio::test]
+async fn an_accounts_row_holds_the_entity_its_cell_commits_to() {
+    let chain = committed_entity_chain();
+    assert_written_alike_everywhere("committed entity", &chain).await;
+    let id = dotbit_account_id_of("committed.bit");
+    let expected = (
+        Some("committed.bit".to_string()),
+        Some(1_700_000_000),
+        Some(1),
+    );
+    let mut wrong = Vec::new();
+    for tip in [1, 2] {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip).await.unwrap();
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let fields = dotbit_witness_fields(store, &id);
+            if fields != expected {
+                wrong.push(format!("tip {tip}, {path}: {fields:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

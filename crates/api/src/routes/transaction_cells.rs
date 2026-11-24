@@ -479,11 +479,11 @@ fn collection_display(
 }
 
 /// An identity item's display: its id and its name. A `.bit` account's name
-/// is its row's (what the index's one read of its transactions' DAS
-/// witnesses took, `parse_dotbit_witness_bundle`: no check against the
-/// cell's commitment, and a name that does not hash to the id is no
-/// account's; `None` when no witness has named it); every other name comes
-/// from this outpoint's bytes, and did:ckb supplies none. The row read is the `standard` item's
+/// is its row's (what the index's one read took from the AccountCellData
+/// entity each of its cells commits to, `DotbitWitnessBundle::account_cell_data`:
+/// the entity whose bytes hash to the cell's `data[..32]`, under a name that
+/// hashes to the id; `None` when no witness has named it); every other name
+/// comes from this outpoint's bytes, and did:ckb supplies none. The row read is the `standard` item's
 /// (`identity_data` is keyed by the standard and the id): another standard's
 /// item of the same id bytes is another row, and a row whose value states
 /// another standard than its key is the store's read's error.

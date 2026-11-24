@@ -216,14 +216,15 @@ impl DotbitWitnessFields {
 }
 
 /// The one rule both sync paths apply to [`DotbitWitnessFields`] (re-sync
-/// round D, rule 3), field by field: the value the one read of the
-/// transaction's DAS witnesses takes for the account
-/// (`parser::dotbit::parse_dotbit_witness_bundle`: the last AccountCellData
-/// entity of the account's id whose name hashes to it, whatever output it
-/// names), else the value the account's row already has, else unknown. Never a placeholder (the name of
+/// round D, rule 3), field by field: the value the one read takes for the
+/// cell (`parser::dotbit::DotbitWitnessBundle::account_cell_data`: the
+/// AccountCellData entity of the transaction's DAS witnesses whose bytes hash
+/// to the cell's `data[..32]`, stating its account id under a name that
+/// hashes to it, wherever it sits), else the value the account's row already
+/// has, else unknown. Never a placeholder (the name of
 /// an account no witness has named is none, never its id in hex), and a
-/// later AccountCell whose transaction carries no AccountCellData witness for
-/// it erases nothing.
+/// later AccountCell whose transaction carries no entity it commits to
+/// erases nothing.
 ///
 /// `row` is what the account's own `.bit` row holds
 /// ([`DotbitWitnessFields::of_row`]): both paths read it under

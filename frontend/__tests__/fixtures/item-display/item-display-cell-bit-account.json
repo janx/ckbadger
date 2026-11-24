@@ -167,14 +167,14 @@
       "versionHashes": []
     }
   ],
-  "data": "0x2121212121212121212121212121212121212121212121212121212121212121911162678769ea1d4e7d4bf669a79c76c8d235b40000000000000000000000000000000000000000005786f400000000",
+  "data": "0xd25a0c197845fb517970c0812493e665d61a8e0d27236b09a5dd70b2c5947e73911162678769ea1d4e7d4bf669a79c76c8d235b40000000000000000000000000000000000000000005786f400000000",
   "dataAnalysis": {
     "deterministic": {
       "kind": "dotbit_account",
       "segments": [
         {
           "end": 32,
-          "humanValue": "0x2121212121212121212121212121212121212121212121212121212121212121",
+          "humanValue": "0xd25a0c197845fb517970c0812493e665d61a8e0d27236b09a5dd70b2c5947e73",
           "label": "account_hash",
           "meaning": "DAS account hash prefix",
           "start": 0
@@ -204,7 +204,7 @@
       "summary": "DAS account cell layout detected from type script"
     }
   },
-  "dataHash": "0x11b03fa5dbeef0591024f0582be4125374bd91d41e628c4eeff07e6b7ecc1fa6",
+  "dataHash": "0x66ec98d616c1ec43d76696f9d268072453401d0b9d859827d3a6e577a57559a9",
   "dataSize": 80,
   "depGroupItems": null,
   "display": {
@@ -237,7 +237,7 @@
   },
   "spentTimestamp": null,
   "status": "live",
-  "txHash": "0x926a6d7d0b257b70c8002da0e92f0978238667789a43bf545e1b7f891d47bd60",
+  "txHash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
   "type": {
     "args": "0x",
     "codeHash": "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",

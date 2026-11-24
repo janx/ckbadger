@@ -166,9 +166,22 @@ fn token_data() -> Vec<u8> {
 }
 
 /// A `.bit` AccountCell's data: account hash (32) ‖ id (20) ‖ next id (20)
-/// ‖ expiry (u64 LE).
-fn account_cell_data(id: &[u8; 20]) -> Vec<u8> {
-    let mut data = vec![0x21; 32];
+/// ‖ expiry (u64 LE). The account hash commits to the entity of the DAS
+/// witness the transaction carries for it ([`das_account_witness`] of `id`
+/// named `account`): the one read takes the entity a cell commits to
+/// (re-sync round D, round 3; it was 32 bytes of 0x21).
+fn account_cell_data(id: &[u8; 20], account: &str) -> Vec<u8> {
+    let witness = hex::decode(&das_account_witness(id, account)[2..]).unwrap();
+    let table = |b: &[u8]| -> Vec<Vec<u8>> {
+        let u32le = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let total = u32le(0);
+        let count = (u32le(4) - 4) / 4;
+        let mut offsets: Vec<usize> = (0..count).map(|i| u32le(4 + 4 * i)).collect();
+        offsets.push(total);
+        offsets.windows(2).map(|w| b[w[0]..w[1]].to_vec()).collect()
+    };
+    let new = table(&table(&witness[7..])[2]);
+    let mut data = ckb_hash::blake2b_256(&new[2][4..]).to_vec();
     data.extend_from_slice(id);
     data.extend_from_slice(&[0; 20]);
     data.extend_from_slice(&4_102_444_800u64.to_le_bytes());
@@ -384,7 +397,7 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
                 ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID,
                 &[],
             ),
-            &account_cell_data(&ACCOUNT),
+            &account_cell_data(&ACCOUNT, "named.bit"),
         ),
         typed(
             500,

@@ -2284,9 +2284,9 @@ async fn seed_dotbit_account_versions(
 /// `alice.bit` registered with its AccountCellData witness (block 100), then
 /// its AccountCell re-created under `recreated_lock_args` by a transaction
 /// that carries no DAS witness (block 101). Main's indexer keeps such a cell
-/// as the account ("DotBit AccountCell whose transaction's DAS witnesses name
-/// no account: indexed under its id, keeping the name its row holds, if
-/// any").
+/// as the account ("DotBit AccountCell that commits to no AccountCellData
+/// entity its transaction's DAS witnesses carry: indexed under its id,
+/// keeping the name its row holds, if any").
 async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8>) -> axum::Router {
     let (entity, witness) = dotbit_witness(3, id, 0);
     let (app, _) = seed_dotbit_account_versions(
@@ -2334,10 +2334,13 @@ async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() 
     let reason = second["witnessUnreadable"]
         .as_str()
         .unwrap_or_else(|| panic!("the version without a witness says why: {protocol}"));
-    // Re-pinned (re-sync round D, round 2, R2): the evidence is the index's
-    // one read, which reads the account's entity whatever output it names.
+    // Re-pinned (re-sync round D, rounds 2 and 3): the evidence is the
+    // index's one read, the entity the cell commits to, wherever it sits; the
+    // reason names the commitment no entity of the transaction hashes to.
     assert!(
-        reason.contains("state no readable AccountCellData of account 0x"),
+        reason.contains(
+            "carry no AccountCellData entity this cell commits to (account data hash 0x9999"
+        ),
         "{reason}"
     );
     assert_eq!(second["accountId"], alice, "{protocol}");
