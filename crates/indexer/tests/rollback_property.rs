@@ -6785,9 +6785,16 @@ async fn a_bulk_written_unreadable_protocol_cell_is_spent_by_the_live_path_as_an
 /// store written without the journal discipline.)
 #[tokio::test]
 async fn a_protocol_cell_spent_with_neither_its_item_row_nor_the_marker_stops_the_live_batch() {
+    // R6 (round 2): the m-NFT issuer and class too. They have no out-point
+    // row: their spend finds the row by the id the cell's own script gives
+    // (an issuer's the first 20 bytes of its type script hash, a class's the
+    // first 24 of its type args), so "neither" is: no marker at the out point
+    // and no row of that id.
     for case in [
         Unreadable::Spore,
         Unreadable::Cluster,
+        Unreadable::MnftIssuer,
+        Unreadable::MnftClass,
         Unreadable::MnftToken,
         Unreadable::BitCell,
         Unreadable::DotcellName,
@@ -7259,19 +7266,16 @@ fn one_token_id_from_two_class_cells_chain() -> Vec<BlockResponseWithCycles> {
     chain.blocks
 }
 
-/// R1: an m-NFT token id the contract does not make unique has ONE row; a
-/// creation over a live row rewrites it as a transfer does; a consumption of a
-/// row that is not live changes nothing. Spending the second cell of the id
-/// stopped both paths ("m-NFT token already consumed" in the bulk sync,
-/// "mnft token already consumed" on the live path). Neither stops now, the
-/// two paths write the same store at every tip (every cut, the parser ahead
-/// of the writer included), and every block rolls back byte for byte.
-async fn assert_one_token_id_twice(chain: &[BlockResponseWithCycles]) {
+/// `chain` stops neither sync path, the two paths write the same store at
+/// every tip (a block a batch, the chain in one batch, every cut of the plan;
+/// the parser ahead of the writer included), and every block rolls back byte
+/// for byte (R1, and the shapes of R6).
+async fn assert_written_alike_everywhere(name: &str, chain: &[BlockResponseWithCycles]) {
     let last = chain.len() - 1;
     for tip in 1..=last {
         let (bulk, per_block, one_batch) = on_three_ways(chain, tip)
             .await
-            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+            .unwrap_or_else(|stops| panic!("{name}, tip {tip}: {stops}"));
         for (shape, live) in [
             ("a block per batch", &per_block),
             ("the chain in one batch", &one_batch),
@@ -7279,9 +7283,14 @@ async fn assert_one_token_id_twice(chain: &[BlockResponseWithCycles]) {
             compare_dumps(
                 &rows_both_paths_write(&live.domain),
                 &rows_both_paths_write(&bulk.domain),
-                &format!("tip {tip}: live ({shape}) vs the bulk sync"),
+                &format!("{name}, tip {tip}: live ({shape}) vs the bulk sync"),
             )
             .unwrap_or_else(|report| panic!("{report}"));
+            assert_eq!(
+                cell_payloads(&live._append),
+                cell_payloads(&bulk._append),
+                "{name}, tip {tip}: CF_CELLS, live ({shape}) vs the bulk sync"
+            );
         }
         for plan_cut in 2..=last {
             let live = open_stores();
@@ -7289,7 +7298,7 @@ async fn assert_one_token_id_twice(chain: &[BlockResponseWithCycles]) {
             compare_dumps(
                 &rows_both_paths_write(&live.domain),
                 &rows_both_paths_write(&bulk.domain),
-                &format!("tip {tip}: live ({plan_cut} blocks a batch) vs the bulk sync"),
+                &format!("{name}, tip {tip}: live ({plan_cut} blocks a batch) vs the bulk sync"),
             )
             .unwrap_or_else(|report| panic!("{report}"));
         }
@@ -7298,14 +7307,19 @@ async fn assert_one_token_id_twice(chain: &[BlockResponseWithCycles]) {
     assert_rollback_properties(chain, &single_block_plan(chain.len()), last, &forks).await;
 }
 
+/// R1: an m-NFT token id the contract does not make unique has ONE row; a
+/// creation over a live row rewrites it as a transfer does; a consumption of a
+/// row that is not live changes nothing. Spending the second cell of the id
+/// stopped both paths ("m-NFT token already consumed" in the bulk sync,
+/// "mnft token already consumed" on the live path).
 #[tokio::test]
 async fn one_token_id_issued_twice_in_one_transaction_stops_neither_sync_path() {
-    assert_one_token_id_twice(&one_token_id_twice_in_one_tx_chain()).await;
+    assert_written_alike_everywhere("route (a)", &one_token_id_twice_in_one_tx_chain()).await;
 }
 
 #[tokio::test]
 async fn one_token_id_issued_by_two_class_cells_stops_neither_sync_path() {
-    assert_one_token_id_twice(&one_token_id_from_two_class_cells_chain()).await;
+    assert_written_alike_everywhere("route (b)", &one_token_id_from_two_class_cells_chain()).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -7431,6 +7445,613 @@ async fn a_four_field_spore_whose_cluster_field_is_empty_is_in_no_cluster_on_bot
         }
     }
     assert_rollback_properties(&chain, &single_block_plan(chain.len()), 3, &[2, 1]).await;
+}
+
+// ---------------------------------------------------------------------------
+// Round C, round 2, R6: the shapes the read found unheld
+// ---------------------------------------------------------------------------
+
+/// The cases whose unreadable cell can carry the readable item's own id: the
+/// item's type script with data its read refuses (a `.cell` name's id is in
+/// its data, the DAS root's is all zero, a three-byte cluster id is the
+/// Spore case's data again).
+const SAME_ID_CASES: [Unreadable; 6] = [
+    Unreadable::Spore,
+    Unreadable::Cluster,
+    Unreadable::MnftIssuer,
+    Unreadable::MnftClass,
+    Unreadable::MnftToken,
+    Unreadable::BitCell,
+];
+
+/// `case`'s item (`owner`'s) and a cell under the item's own type script
+/// (so of its id) with the data the case's unreadable cell carries.
+fn item_and_same_id_unreadable(
+    case: Unreadable,
+    owner: u8,
+) -> ((CellOutput, String), (CellOutput, String)) {
+    let UnreadableCase {
+        item, unreadable, ..
+    } = unreadable_case(case);
+    let readable = item(owner);
+    let same_id = (
+        CellOutput {
+            type_: readable.0.type_.clone(),
+            ..unreadable.0
+        },
+        unreadable.1,
+    );
+    (readable, same_id)
+}
+
+/// `case`'s setup block (an m-NFT token's class) and the genesis: the chain
+/// the R6 shapes start from, with `funds` funding cells.
+fn shape_start(case: Unreadable, funds: u8) -> ChainBuilder {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let UnreadableCase { setup, .. } = unreadable_case(case);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..funds).map(|i| plain(FUND, 0x20 + i)).collect(),
+    );
+    let setup_capacity: u64 = 500 * setup.len() as u64;
+    let mut setup_outputs = setup;
+    setup_outputs.push(plain(FUND - setup_capacity - 1, 0x21));
+    chain.push(
+        t(1),
+        vec![tx(0x0101, vec![funding(0)], setup_outputs, vec![])],
+    );
+    chain
+}
+
+/// R6, created and spent in one block: block 2 holds the transaction that
+/// creates the item and the unreadable cell beside it and the one that
+/// spends both (the item moves, the cell's capacity goes to a plain cell).
+fn created_and_spent_in_one_block_chain(case: Unreadable) -> Vec<BlockResponseWithCycles> {
+    let UnreadableCase {
+        item,
+        unreadable,
+        witnesses,
+        ..
+    } = unreadable_case(case);
+    let mut chain = shape_start(case, 2);
+    chain.push(
+        T_EVENING + 20 * MINUTE,
+        vec![
+            tx(
+                0x0201,
+                vec![funding(1)],
+                vec![item(0x01), unreadable, plain(FUND - 1_001, 0x20)],
+                witnesses.clone(),
+            ),
+            tx(
+                0x0202,
+                vec![input(tx_hash(0x0201), 0), input(tx_hash(0x0201), 1)],
+                vec![item(0x02), plain(499, 0x01)],
+                witnesses,
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+#[tokio::test]
+async fn an_unreadable_cell_and_an_item_created_and_spent_in_one_block_are_written_alike() {
+    for case in UNREADABLE_CASES {
+        let chain = created_and_spent_in_one_block_chain(case);
+        assert_written_alike_everywhere(&format!("{case:?}"), &chain).await;
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, 2).await.unwrap();
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block per batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            assert_eq!(
+                unindexed_markers(store),
+                vec![unindexed_marker_key(tx_hash(0x0201), 1)],
+                "{case:?}, {path}: the marker of the unreadable cell, kept after its spend"
+            );
+        }
+    }
+}
+
+/// R6, an unreadable cell and a readable item of the SAME id in one
+/// transaction: 2 creates both (the item output 0), 3 spends both (the item
+/// moves to 0x02, the other cell's capacity to a plain cell), 4 burns the
+/// item. The item's rows are those of the item alone at every tip; the other
+/// cell carries the marker.
+fn same_id_chain(case: Unreadable, with_unreadable: bool) -> Vec<BlockResponseWithCycles> {
+    let UnreadableCase {
+        item, witnesses, ..
+    } = unreadable_case(case);
+    let (_, same_id) = item_and_same_id_unreadable(case, 0x01);
+    let beside = if with_unreadable {
+        same_id
+    } else {
+        (
+            CellOutput {
+                type_: None,
+                ..same_id.0
+            },
+            same_id.1,
+        )
+    };
+    let mut chain = shape_start(case, 2);
+    chain.push(
+        T_EVENING + 20 * MINUTE,
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![item(0x01), beside, plain(FUND - 1_001, 0x20)],
+            witnesses.clone(),
+        )],
+    );
+    chain.push(
+        T_EVENING + 30 * MINUTE,
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0), input(tx_hash(0x0201), 1)],
+            vec![item(0x02), plain(499, 0x01)],
+            witnesses,
+        )],
+    );
+    chain.push(
+        T_EVENING + 40 * MINUTE,
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![plain(499, 0x02)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+#[tokio::test]
+async fn an_unreadable_cell_of_the_items_own_id_beside_it_is_written_alike_and_leaves_its_rows() {
+    for case in SAME_ID_CASES {
+        let chain = same_id_chain(case, true);
+        assert_written_alike_everywhere(&format!("{case:?}"), &chain).await;
+        let alone = same_id_chain(case, false);
+        for tip in 2..chain.len() {
+            let (bulk, per_block, one_batch) = on_three_ways(&chain, tip).await.unwrap();
+            let (alone_bulk, ..) = on_three_ways(&alone, tip).await.unwrap();
+            for (path, store) in [
+                ("bulk", &bulk.domain),
+                ("live, a block per batch", &per_block.domain),
+                ("live, one batch", &one_batch.domain),
+            ] {
+                compare_dumps(
+                    &item_rows(store),
+                    &item_rows(&alone_bulk.domain),
+                    &format!("{case:?}, tip {tip}, {path}: the item's rows vs the item alone"),
+                )
+                .unwrap_or_else(|report| panic!("{report}"));
+                assert_eq!(
+                    unindexed_markers(store),
+                    vec![unindexed_marker_key(tx_hash(0x0201), 1)],
+                    "{case:?}, tip {tip}, {path}"
+                );
+            }
+        }
+    }
+}
+
+/// R6, a readable item spent into an unreadable cell of its type script,
+/// and the reverse: 2 creates the item (0x01); 3 spends it into a cell of its
+/// type script its read refuses (0x02); 4 spends that cell into the item again
+/// (0x03); 5 burns the item.
+fn item_into_unreadable_and_back_chain(case: Unreadable) -> Vec<BlockResponseWithCycles> {
+    let UnreadableCase {
+        item, witnesses, ..
+    } = unreadable_case(case);
+    let (_, same_id) = item_and_same_id_unreadable(case, 0x02);
+    let mut chain = shape_start(case, 2);
+    chain.push(
+        T_EVENING + 20 * MINUTE,
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![item(0x01), plain(FUND - 501, 0x20)],
+            witnesses.clone(),
+        )],
+    );
+    chain.push(
+        T_EVENING + 30 * MINUTE,
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![same_id],
+            vec![],
+        )],
+    );
+    chain.push(
+        T_EVENING + 40 * MINUTE,
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![item(0x03)],
+            witnesses,
+        )],
+    );
+    chain.push(
+        T_EVENING + 50 * MINUTE,
+        vec![tx(
+            0x0501,
+            vec![input(tx_hash(0x0401), 0)],
+            vec![plain(499, 0x03)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+#[tokio::test]
+async fn an_item_spent_into_an_unreadable_cell_of_its_script_and_back_is_written_alike() {
+    for case in SAME_ID_CASES {
+        assert_written_alike_everywhere(
+            &format!("{case:?}"),
+            &item_into_unreadable_and_back_chain(case),
+        )
+        .await;
+    }
+}
+
+/// R6, P3c on both paths: 1 a cluster cell its read cannot read (no row,
+/// the marker); 2 a readable Spore naming it; 3 the Spore moves; 4 it burns.
+/// The live path writes the Spore of a cluster with no row as the bulk sync
+/// does, whole.
+fn spore_of_a_rowless_cluster_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let cluster = [0x6a; 32];
+    let spore_type = create_spore_type_script(&[0x6b; 32]);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(500, 0x01, create_cluster_type_script(&cluster), &[1, 2, 3]),
+                plain(FUND - 501, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    let spore = |owner: u8| {
+        typed(
+            500,
+            owner,
+            spore_type.clone(),
+            &create_spore_data("text/plain", b"of no row", Some(&cluster)),
+        )
+    };
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![spore(0x01), plain(FUND - 501, 0x21)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![spore(0x02)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![plain(499, 0x02)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+#[tokio::test]
+async fn a_spore_of_a_cluster_with_no_row_is_written_alike_by_the_live_path_whole() {
+    let chain = spore_of_a_rowless_cluster_chain();
+    assert_written_alike_everywhere("P3c", &chain).await;
+    let (bulk, per_block, _) = on_three_ways(&chain, 2).await.unwrap();
+    for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        let spore = store
+            .get_spore(&[0x6b; 32])
+            .unwrap()
+            .expect("the Spore's row");
+        assert_eq!(
+            spore.collection_id.as_deref(),
+            Some([0x6a; 32].as_slice()),
+            "{path}: the Spore names the cluster with no row"
+        );
+        assert!(store.get_spore(&[0x6a; 32]).unwrap().is_none(), "{path}");
+    }
+}
+
+/// One event of the two class cells of ONE class id (R6): cell A under the
+/// class's `type` reference, cell B under its binary by `data1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClassEvent {
+    Create(char),
+    /// The cell handed over to a new owner, its data updated.
+    HandOver(char),
+    Burn(char),
+}
+
+/// Every order of create, create, hand-over, burn, burn over the two cells
+/// (each cell created before it is handed over or burned; the hand-over of
+/// one of them, before its burn): 20 orders.
+fn class_event_orders() -> Vec<Vec<ClassEvent>> {
+    fn extend(
+        so_far: &mut Vec<ClassEvent>,
+        left: &mut Vec<ClassEvent>,
+        out: &mut Vec<Vec<ClassEvent>>,
+    ) {
+        if left.is_empty() {
+            out.push(so_far.clone());
+            return;
+        }
+        for i in 0..left.len() {
+            let event = left[i];
+            let ready = match event {
+                ClassEvent::Create(_) => true,
+                ClassEvent::HandOver(c) => so_far.contains(&ClassEvent::Create(c)),
+                ClassEvent::Burn(c) => {
+                    so_far.contains(&ClassEvent::Create(c))
+                        && !left.contains(&ClassEvent::HandOver(c))
+                }
+            };
+            if ready {
+                left.remove(i);
+                so_far.push(event);
+                extend(so_far, left, out);
+                so_far.pop();
+                left.insert(i, event);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for handed in ['A', 'B'] {
+        let mut left = vec![
+            ClassEvent::Create('A'),
+            ClassEvent::Create('B'),
+            ClassEvent::HandOver(handed),
+            ClassEvent::Burn('A'),
+            ClassEvent::Burn('B'),
+        ];
+        extend(&mut Vec::new(), &mut left, &mut out);
+    }
+    out.sort_by_key(|order| format!("{order:?}"));
+    out.dedup();
+    out
+}
+
+/// The chain of one order: block n + 1 is event n, one transaction each
+/// (tag 0x0n01), every created class cell its output 0.
+fn class_order_chain(order: &[ClassEvent]) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let issuer = [0x6c; 20];
+    let class = |cell: char, owner: u8, issued: u32| {
+        let script = if cell == 'A' {
+            create_mnft_class_type_script(&issuer, 0)
+        } else {
+            mnft_class_by_binary(&issuer, 0)
+        };
+        typed(
+            500,
+            owner,
+            script,
+            &create_mnft_class_data(10, issued, 0, &format!("Class {cell}"), "one id"),
+        )
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let mut live: std::collections::HashMap<char, [u8; 32]> = Default::default();
+    let mut funds = 0u32;
+    for (n, event) in order.iter().enumerate() {
+        let tag = 0x0101 + 0x0100 * n as u16;
+        let block = (n + 1) as u64;
+        let transaction = match *event {
+            ClassEvent::Create(cell) => {
+                funds += 1;
+                tx(
+                    tag,
+                    vec![funding(funds - 1)],
+                    vec![class(cell, 0x01, 0), plain(FUND - 501, 0x20)],
+                    vec![],
+                )
+            }
+            ClassEvent::HandOver(cell) => tx(
+                tag,
+                vec![input(live[&cell], 0)],
+                vec![class(cell, 0x02, 1)],
+                vec![],
+            ),
+            ClassEvent::Burn(cell) => tx(
+                tag,
+                vec![input(live[&cell], 0)],
+                vec![plain(499, 0x03)],
+                vec![],
+            ),
+        };
+        match *event {
+            ClassEvent::Create(cell) | ClassEvent::HandOver(cell) => {
+                live.insert(cell, tx_hash(tag));
+            }
+            ClassEvent::Burn(cell) => {
+                live.remove(&cell);
+            }
+        }
+        chain.push(t(block), vec![transaction]);
+    }
+    chain.blocks
+}
+
+/// R6: the two class cells of one class id in every order of create,
+/// create, hand-over, burn, burn: the two paths write the same store at the
+/// tip and the parser ahead of the writer changes nothing; every block of the
+/// order rolls back byte for byte.
+#[tokio::test]
+async fn two_class_cells_of_one_id_in_every_order_are_written_alike() {
+    let orders = class_event_orders();
+    assert_eq!(orders.len(), 20, "{orders:?}");
+    for order in orders {
+        let chain = class_order_chain(&order);
+        let last = chain.len() - 1;
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, last)
+            .await
+            .unwrap_or_else(|stops| panic!("{order:?}: {stops}"));
+        for (shape, live) in [
+            ("a block per batch", &per_block),
+            ("the chain in one batch", &one_batch),
+        ] {
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("{order:?}: live ({shape}) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        let forks: Vec<usize> = (1..last).collect();
+        assert_rollback_properties(&chain, &single_block_plan(chain.len()), last, &forks).await;
+    }
+}
+
+/// R6, the foreign-issuer route: an "issuer" under anyone's own type script
+/// whose hash starts with the class id's 20 bytes (the class contract's
+/// `check_issuer_id` asks no more), an ordinary cell here. 1 the foreign
+/// issuer; 2 it issues class cell A; 3 it issues class cell B of the same id;
+/// 4 A issues token 0; 5 B issues token 0; 6, 7 the two token cells burn;
+/// 8, 9 the two class cells burn.
+fn foreign_issuer_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let foreign = Script {
+        code_hash: format!("0x{}", hex::encode([0x6d; 32])),
+        hash_type: "type".to_string(),
+        args: "0x01".to_string(),
+    };
+    let hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&foreign);
+    let issuer: [u8; 20] = hash[..20].try_into().unwrap();
+    let mut class_id = issuer.to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    let foreign_cell = |count: u32| typed(500, 0x05, foreign.clone(), &count.to_be_bytes());
+    let class = |owner: u8, issued: u32| {
+        typed(
+            500,
+            owner,
+            create_mnft_class_type_script(&issuer, 0),
+            &create_mnft_class_data(10, issued, 0, "Foreign", "issued by no issuer cell"),
+        )
+    };
+    let token = |owner: u8| {
+        typed(
+            500,
+            owner,
+            create_mnft_token_type_script(&class_id, 0),
+            &create_mnft_token_data(&[0u8; 8], 0, 0),
+        )
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..6).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![foreign_cell(0), plain(FUND - 501, 0x20)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0), funding(1)],
+            vec![foreign_cell(1), class(0x01, 0), plain(FUND - 501, 0x21)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0), funding(2)],
+            vec![foreign_cell(1), class(0x02, 0), plain(FUND - 501, 0x22)],
+            vec![],
+        )],
+    );
+    for (block, tag, class_tag, owner, fund) in [
+        (4u64, 0x0401u16, 0x0201u16, 0x03u8, 3u32),
+        (5, 0x0501, 0x0301, 0x04, 4),
+    ] {
+        chain.push(
+            t(block),
+            vec![tx(
+                tag,
+                vec![input(tx_hash(class_tag), 1), funding(fund)],
+                vec![class(owner - 2, 1), token(owner), plain(FUND - 501, 0x23)],
+                vec![],
+            )],
+        );
+    }
+    for (block, tag, spent) in [
+        (6u64, 0x0601u16, (0x0401u16, 1u32)),
+        (7, 0x0701, (0x0501, 1)),
+        (8, 0x0801, (0x0401, 0)),
+        (9, 0x0901, (0x0501, 0)),
+    ] {
+        chain.push(
+            t(block),
+            vec![tx(
+                tag,
+                vec![input(tx_hash(spent.0), spent.1)],
+                vec![plain(499, 0x06)],
+                vec![],
+            )],
+        );
+    }
+    chain.blocks
+}
+
+#[tokio::test]
+async fn the_foreign_issuer_route_is_written_alike_by_both_sync_paths() {
+    let chain = foreign_issuer_chain();
+    assert_written_alike_everywhere("foreign issuer", &chain).await;
+    let (bulk, per_block, _) = on_three_ways(&chain, 5).await.unwrap();
+    let hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&Script {
+        code_hash: format!("0x{}", hex::encode([0x6d; 32])),
+        hash_type: "type".to_string(),
+        args: "0x01".to_string(),
+    });
+    for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        assert!(
+            store.get_mnft(&hash[..20]).unwrap().is_none(),
+            "{path}: the foreign issuer is no m-NFT issuer row"
+        );
+        let mut class_id = hash[..20].to_vec();
+        class_id.extend_from_slice(&0u32.to_le_bytes());
+        assert!(
+            store.get_mnft(&class_id).unwrap().is_some(),
+            "{path}: the class row"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
