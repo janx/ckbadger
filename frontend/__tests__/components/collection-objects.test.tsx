@@ -291,11 +291,14 @@ it('writes each Newest row on one line with the name bright and the rest in its 
       // keeps its column (a gene the same on every row is said once over the list)
       // re-pinned on purpose (lane P2's follow-up, item 3): its own owner's lock hash and its own
       // minting day, so the owner and the day vary on the page and keep their columns
+      // its owner's address (round 2 of lane "address without a length limit": a row that names its
+      // owner's lock sends its address; it was null): the project's encoder over the default lock
+      // the row names, its own args
       {
         ...base,
         sporeId: `0x${'03'.repeat(32)}`,
         number: null,
-        ownerAddress: null,
+        ownerAddress: seededAddress('owner05'),
         ownerLockHash: `0x${'05'.repeat(32)}`,
         chainTime: '1700100000100',
         traits: base.traits.map((t) => (t.name === 'Face' ? { ...t, value: 'Red' } : t)),
@@ -323,7 +326,9 @@ it('writes each Newest row on one line with the name bright and the rest in its 
     // for the default lock (it wrote the API's name, 'SECP256K1/blake160')
     `Genes #7 · ${base.sporeId} · Face ${own.value} · owner ${base.ownerAddress} · minted 2023-11-15 06:13:20 UTC+8 in block #100 · DNA ${base.dnaHex}`
   );
-  expect(plain.getAttribute('title')).toContain(`owner 0x${'05'.repeat(32)}`);
+  // RE-PINNED (round 2 of lane "address without a length limit"; it was `owner 0x0505…`, the owner
+  // of a known lock titled by its lock hash beside a null address, a shape the API cannot send)
+  expect(plain.getAttribute('title')).toContain(`owner ${seededAddress('owner05')}`);
 });
 
 // Lane P2's follow-up (item 3): the owner and the minting day the same on every row of the page

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
+import { ckbAddress, JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
@@ -516,15 +516,18 @@ describe('move 5 on the activity row', () => {
   // Readability B4 (re-pinned on purpose): LockKind's default form is plain dim words.
   it('LockKind: dim words by default; a row chip’s classes replace them', () => {
     const code = JOYID_CODE_HASH;
+    // the row's address, by the project's encoder (round 2 of lane "address without a length
+    // limit": a row that names its lock sends its address; it was `address={null}`)
+    const address = ckbAddress({ codeHash: code, args: `0x${'11'.repeat(20)}` });
     const { rerender } = render(
-      <LockKind address={null} size="row" lockKind="JoyID" lockCodeHash={code} />
+      <LockKind address={address} size="row" lockKind="JoyID" lockCodeHash={code} />
     );
     expect(screen.getByText('JoyID')).toHaveClass('text-text-dim');
     expect(screen.getByText('JoyID')).not.toHaveClass('small-caps');
     expect(screen.getByText('JoyID')).not.toHaveClass('lowercase');
     rerender(
       <LockKind
-        address={null}
+        address={address}
         size="row"
         lockKind="JoyID"
         lockCodeHash={code}

@@ -375,7 +375,9 @@ describe('TokenDetailPage', () => {
       sameSymbolTokens: [{ typeScriptHash: other, holdersCount: 2 }],
       issuer: {
         lockHash: other,
-        address: null,
+        // its lock's address (round 2 of lane "address without a length limit": an issuer whose
+        // lock the API names comes with its address; it was null): the project's encoder
+        address: seededAddress('issuer', JOYID_CODE_HASH),
         lockCodeHash: JOYID_CODE_HASH,
         lockKind: 'JoyID',
       },
@@ -394,7 +396,8 @@ describe('TokenDetailPage', () => {
           amount: '1',
           supplyAfter: '1000000000000',
           lockHash: other,
-          address: null,
+          // its lock's address (round 2 of lane "address without a length limit"; it was null)
+          address: seededAddress('issuer', JOYID_CODE_HASH),
           lockCodeHash: JOYID_CODE_HASH,
           lockKind: 'JoyID',
         },
@@ -425,7 +428,9 @@ describe('TokenDetailPage', () => {
       sameSymbolTokens: [{ typeScriptHash: other, holdersCount: 2 }],
       issuer: {
         lockHash: other,
-        address: null,
+        // its lock's address (round 2 of lane "address without a length limit": an issuer whose
+        // lock the API names comes with its address; it was null): the project's encoder
+        address: seededAddress('issuer', JOYID_CODE_HASH),
         lockCodeHash: JOYID_CODE_HASH,
         lockKind: 'JoyID',
       },

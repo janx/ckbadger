@@ -364,7 +364,10 @@ describe('Asset history', () => {
                 amount: '100000000',
                 supplyAfter: '1200000000',
                 lockHash: `0x${'bb'.repeat(32)}`,
-                address: null,
+                // its lock's address (round 2 of lane "address without a length limit": a party
+                // whose lock the API names comes with its address; it was null): the project's
+                // encoder
+                address: seededAddress('burner', JOYID_CODE_HASH),
                 lockCodeHash: JOYID_CODE_HASH,
                 lockKind: 'JoyID',
               },
@@ -380,8 +383,15 @@ describe('Asset history', () => {
         // decimals)
         ['change', 'Burn −1', '2024-01-02'],
         ['after', 'supply after 12', null],
-        // U-09 (re-pinned): the phone row's lock hash at the tight size
-        ['evidence', '#10 · tx 0 · sequence 2', 'from 0xbbbb…bbbb JoyID'],
+        // U-09 (re-pinned): the phone row's party at the tight size. RE-PINNED (round 2 of lane
+        // "address without a length limit"; it was 'from 0xbbbb…bbbb JoyID', the party of a known
+        // lock written by its lock hash beside a null address, a shape the API cannot send): its
+        // address, ckb1… and its last 6
+        [
+          'evidence',
+          '#10 · tx 0 · sequence 2',
+          `from ckb1…${seededAddress('burner', JOYID_CODE_HASH).slice(-6)} JoyID`,
+        ],
       ]);
     } finally {
       vi.restoreAllMocks();

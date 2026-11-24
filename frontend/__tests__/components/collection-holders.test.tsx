@@ -121,10 +121,18 @@ describe('Collection holders', () => {
     const load = vi.fn().mockResolvedValue(
       page(
         [
-          { ...resolved, lockCodeHash: JOYID_CODE_HASH, lockKind: 'JoyID' },
+          // each lock with its address (round 2 of lane "address without a length limit": a row
+          // that names its lock sends its address; `seededAddress`, the project's encoder)
+          {
+            ...resolved,
+            address: seededAddress('joyid', JOYID_CODE_HASH),
+            lockCodeHash: JOYID_CODE_HASH,
+            lockKind: 'JoyID',
+          },
           {
             ...resolved,
             lockScriptHash: `0x${'56'.repeat(32)}`,
+            address: seededAddress('lock43', `0x${'43'.repeat(32)}`),
             lockCodeHash: `0x${'43'.repeat(32)}`,
             lockKind: null,
           },
@@ -442,6 +450,9 @@ describe('Collection holders say a lock the same on every row once', () => {
 describe('Collection holders on the row rules (table-rows L2-4)', () => {
   const joyid = {
     ...resolved,
+    // the lock's address (round 2 of lane "address without a length limit": a row that names its
+    // lock sends its address; `seededAddress`, the project's encoder)
+    address: seededAddress('joyid', JOYID_CODE_HASH),
     itemCount: 6,
     lockKind: 'JoyID',
     lockCodeHash: JOYID_CODE_HASH,
@@ -485,7 +496,10 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
     expect(
       within(table).getByRole('columnheader', { name: 'Items' }).querySelector('[data-scale-ticks]')
     ).not.toBeNull();
-    expect(first).toHaveAttribute('title', `#1 · ${lock} · JoyID · 6 items`);
+    // RE-PINNED (round 2 of lane "address without a length limit"; it was `#1 · ${lock} · …`, the
+    // known lock's row titled by its lock hash beside a null address, a shape the API cannot send):
+    // the row is titled by its address, as every row whose lock is known
+    expect(first).toHaveAttribute('title', `#1 · ${joyid.address} · JoyID · 6 items`);
     // B4 second fix round (re-pinned on purpose): the row's title says what its Lock cell says, from the one decision: 'not indexed' (it was 'lock not indexed')
     expect(second).toHaveAttribute('title', `#2 · ${prefix} (unresolved) · not indexed · 6 items`);
     const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
@@ -657,11 +671,19 @@ describe('Collection holders phone rows (board L5)', () => {
 
   it('gives each holder two lines at 358 px: rank inline, holder, lock, count · the bar', async () => {
     atContainerWidth(358);
-    const load = vi
-      .fn()
-      .mockResolvedValue(
-        page([named, { ...resolved, lockKind: 'JoyID', lockCodeHash: JOYID_CODE_HASH }])
-      );
+    const load = vi.fn().mockResolvedValue(
+      page([
+        named,
+        // the lock's address (round 2 of lane "address without a length limit"; the project's
+        // encoder)
+        {
+          ...resolved,
+          address: seededAddress('joyid', JOYID_CODE_HASH),
+          lockKind: 'JoyID',
+          lockCodeHash: JOYID_CODE_HASH,
+        },
+      ])
+    );
     render(
       <CollectionHolders
         load={load}

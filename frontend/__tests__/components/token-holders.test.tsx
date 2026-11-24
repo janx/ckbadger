@@ -822,7 +822,9 @@ describe('Token holders where the table does not fit (L5)', () => {
         data: [
           {
             lockScriptHash: `0x${'11'.repeat(32)}`,
-            address: null,
+            // its lock's address (round 2 of lane "address without a length limit": a holder
+            // whose lock the API names comes with its address; it was null)
+            address: seededAddress('11', JOYID_CODE_HASH),
             balance: '100',
             lockCodeHash: JOYID_CODE_HASH,
             lockKind: 'JoyID',
@@ -848,8 +850,16 @@ describe('Token holders where the table does not fit (L5)', () => {
     // size, 10…6 for a lock hash (it was the tight 6…4)
     // Re-pinned on purpose (lane D4, PB-09): the lock at the bar line's right edge and the balance
     // named by its symbol (it was "… JoyID" on line 1 beside a bare "100")
+    // RE-PINNED (round 2 of lane "address without a length limit"; it was '10x11111111…111111', the
+    // holder of a known lock written by its lock hash beside a null address, a shape the API cannot
+    // send): the holder is its address at the row size, ckb1… and its last 8
     expect(phoneLines(row)).toEqual([
-      { key: 'holder', tone: 'head', left: '10x11111111…111111', right: '100 T' },
+      {
+        key: 'holder',
+        tone: 'head',
+        left: `1ckb1…${seededAddress('11', JOYID_CODE_HASH).slice(-8)}`,
+        right: '100 T',
+      },
       { key: 'axis', tone: 'quiet', left: '010%', right: null },
       { key: 'share', tone: 'quiet', left: '10.00%', right: 'JoyID' },
     ]);
