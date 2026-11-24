@@ -3428,6 +3428,14 @@ async fn committed_detail_lists_header_deps_and_decodes_cellbase_witness() {
         "{json}"
     );
     assert_eq!(json["witnessDetails"][0]["kind"], "cellbase", "{json}");
+    // The one input whose address is null: the cellbase's null out point
+    // spends no cell, so it has no lock, no capacity and no address (lane
+    // "address without a length limit": every lock has an address, and this
+    // is the reason `inputs[].address` stays nullable).
+    let input = &json["inputs"][0];
+    assert!(input["address"].is_null(), "{json}");
+    assert!(input["lock"].is_null(), "{json}");
+    assert!(input["capacity"].is_null(), "{json}");
 }
 
 // ---------------------------------------------------------------------------

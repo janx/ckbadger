@@ -2111,7 +2111,8 @@ pub struct CellDetailResponse {
     /// builds it for this cell; `null` when its type script has none.
     pub display: Option<super::transaction_cells::CellDisplay>,
     pub lock_script_hash: String,
-    pub address: Option<String>,
+    /// The cell's owner address: every lock has one.
+    pub address: String,
     pub type_script_hash: Option<String>,
     pub data_size: i32,
     pub created_at_block: i64,
@@ -3934,7 +3935,7 @@ async fn get_cell(
 
     // Every cell has a lock, so it always has an address: the one
     // `canonical_version_at` encoded (and failed on, naming the outpoint).
-    let address = Some(owner_address);
+    let address = owner_address;
 
     let node_tx = if let Some(reader) = state.ckb_store.as_ref() {
         let hash: [u8; 32] = hash_bytes.as_slice().try_into().expect("validated hash");

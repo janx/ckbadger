@@ -188,8 +188,9 @@ pub struct SameSymbolToken {
 
 /// A token party's lock as the collection holders name it
 /// ([`super::assets::owner_lock`]): `address`, `lock_code_hash` and
-/// `lock_kind` are all `None` when the lock's script is not indexed;
-/// `lock_kind` alone is `None` when the scripts registry names none.
+/// `lock_kind` are all `None` when the lock's script is not indexed, and only
+/// then (every lock has an address); `lock_kind` alone is `None` when the
+/// scripts registry names none.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenIssuer {
@@ -247,8 +248,12 @@ pub struct TokenTransferResponse {
     pub tx_hash: String,
     pub block_number: i64,
     pub from_lock_hash: Option<String>,
+    /// The sender lock's address (every lock has one); `None` only when there
+    /// is no `from_lock_hash` or its script is not indexed.
     pub from_address: Option<String>,
     pub to_lock_hash: String,
+    /// The receiver lock's address; `None` only when its script is not
+    /// indexed.
     pub to_address: Option<String>,
     pub amount: String,
     pub is_mint: bool,
@@ -659,7 +664,7 @@ async fn get_token(
                 )?;
                 response.issuer = Some(TokenIssuer {
                     lock_hash: format!("0x{}", hex::encode(lock)),
-                    address: owner.as_ref().and_then(|owner| owner.address.clone()),
+                    address: owner.as_ref().map(|owner| owner.address.clone()),
                     lock_code_hash: owner.as_ref().map(|owner| owner.lock_code_hash.clone()),
                     lock_hash_type: owner.as_ref().map(|owner| owner.lock_hash_type.clone()),
                     lock_kind_by: owner.as_ref().and_then(|owner| owner.lock_kind_by.clone()),
@@ -752,7 +757,7 @@ async fn get_token_holders(
             let owner =
                 super::assets::owner_lock(&state.store, &mut names, &lock, &state.ckb_network)?;
             Ok(TokenHolderResponse {
-                address: owner.as_ref().and_then(|owner| owner.address.clone()),
+                address: owner.as_ref().map(|owner| owner.address.clone()),
                 lock_code_hash: owner.as_ref().map(|owner| owner.lock_code_hash.clone()),
                 lock_hash_type: owner.as_ref().map(|owner| owner.lock_hash_type.clone()),
                 lock_kind_by: owner.as_ref().and_then(|owner| owner.lock_kind_by.clone()),
@@ -796,8 +801,10 @@ pub struct TokenActivityResponse {
 #[serde(rename_all = "camelCase")]
 pub struct TokenTransferDetail {
     pub from_lock_hash: Option<String>,
+    /// As [`TokenTransferResponse::from_address`].
     pub from_address: Option<String>,
     pub to_lock_hash: String,
+    /// As [`TokenTransferResponse::to_address`].
     pub to_address: Option<String>,
     pub amount: String,
     pub is_mint: bool,
@@ -825,11 +832,10 @@ fn resolve_lock_addresses<'a>(
         if lock_hash.is_empty() || addresses.contains_key(lock_hash) {
             continue;
         }
-        if let Some(address) =
+        if let Some(resolved) =
             crate::utils::address::resolve_lock_address(store, lock_hash, network)?
-                .and_then(|resolved| resolved.address)
         {
-            addresses.insert(lock_hash.to_vec(), address);
+            addresses.insert(lock_hash.to_vec(), resolved.address);
         }
     }
     Ok(addresses)

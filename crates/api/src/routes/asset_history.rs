@@ -250,22 +250,15 @@ fn canonical_version_from_marker(
     // the one free part: an occupied part above the whole is the cell's fault, named
     let free = crate::utils::assets::free_part(i128::from(cell.capacity), i128::from(occupied))
         .map_err(|error| anyhow!("cell version: {error}: {context}"))?;
-    // `owner_address` is not nullable in this answer, and every lock has an
-    // address. LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): the refusal below
-    // read `encode_lock_address`'s `None`, which nothing returns any more; it
-    // goes with that `Option`.
+    // Every lock has an address; a lock that is no CKB script is an error
+    // naming its lock hash (`encode_lock_address`).
     let owner_address = crate::utils::address::encode_lock_address(
         &cell.lock_script_hash(),
         &cell.lock_code_hash,
         cell.lock_hash_type,
         &cell.lock_args,
         &state.ckb_network,
-    )?
-    .ok_or_else(|| {
-        anyhow::anyhow!(
-            "lock script cannot be encoded as an address: it has no address form (its args are longer than an address can carry): {context}"
-        )
-    })?;
+    )?;
     let lock_name = names.name_stored(&cell.lock_code_hash, cell.lock_hash_type)?;
     let type_name = match (&cell.type_code_hash, cell.type_hash_type) {
         (Some(code), Some(hash_type)) => names.name_stored(code, hash_type)?,

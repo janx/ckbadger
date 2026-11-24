@@ -148,35 +148,27 @@ pub use ckbadger_common::script_to_address;
 /// or a mirrored pool cell) is not a CKB script — an unknown hash_type, a
 /// code hash that is not 32 bytes: an error naming the lock hash, never a
 /// guessed or fabricated address.
-///
-/// LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): the
-/// `Option`. Until this change a lock with more than 599 bytes of args was
-/// ruled to have "no address form" and came back as `Ok(None)`; nothing
-/// returns `None` any more, and the `Option`, with the branches of its callers
-/// that read `None`, is still to be removed.
 pub fn encode_lock_address(
     lock_hash: &[u8],
     code_hash: &[u8],
     hash_type: i16,
     args: &[u8],
     network: &str,
-) -> anyhow::Result<Option<String>> {
-    match script_to_address(code_hash, hash_type, args, network) {
-        Ok(address) => Ok(Some(address)),
-        Err(e) => Err(anyhow::anyhow!(
+) -> anyhow::Result<String> {
+    script_to_address(code_hash, hash_type, args, network).map_err(|e| {
+        anyhow::anyhow!(
             "lock script cannot be encoded as an address: lock_hash=0x{}, hash_type={hash_type}, error={e}",
             hex::encode(lock_hash)
-        )),
-    }
+        )
+    })
 }
 
 /// A lock hash the chain view knows, with its script and address.
 #[derive(Debug, Clone)]
 pub struct ResolvedLockAddress {
     pub entry: ckbadger_store::types::LockScriptEntry,
-    /// Always `Some` ([`encode_lock_address`], whose `Option` is left to be
-    /// removed).
-    pub address: Option<String>,
+    /// The lock's address ([`encode_lock_address`]): every lock has one.
+    pub address: String,
 }
 
 /// Resolve a full lock hash through `CF_LOCK_SCRIPTS`.
@@ -317,7 +309,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             known.address,
-            Some(script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap())
+            script_to_address(&secp, 1, &[0x11; 20], "mainnet").unwrap()
         );
         assert!(resolve_lock_address(&store, &[0x03; 32], "mainnet")
             .unwrap()
@@ -331,10 +323,7 @@ mod tests {
         let long_args = resolve_lock_address(&store, &[0x04; 32], "mainnet")
             .unwrap()
             .expect("a known script is resolved");
-        assert_eq!(
-            long_args.address.as_deref(),
-            Some(SECP_ARGS_600_OF_11_MAINNET)
-        );
+        assert_eq!(long_args.address, SECP_ARGS_600_OF_11_MAINNET);
         assert_eq!(long_args.entry.code_hash, secp);
         let err = resolve_lock_address(&store, &[0x05; 32], "mainnet")
             .unwrap_err()

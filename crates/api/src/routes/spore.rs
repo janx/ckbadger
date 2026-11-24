@@ -301,6 +301,8 @@ fn spore_cell_type_script_hash(
 #[serde(rename_all = "camelCase")]
 pub struct ClusterHolderResponse {
     pub lock_script_hash: String,
+    /// The holder lock's address (every lock has one); `None` only when its
+    /// script is not indexed.
     pub address: Option<String>,
     /// The holder lock's code hash; `None` when its script is not indexed.
     pub lock_code_hash: Option<String>,
@@ -909,7 +911,7 @@ async fn get_cluster_holders(
                 super::assets::owner_lock(&state.store, &mut names, lock_hash, &state.ckb_network)?;
             Ok(ClusterHolderResponse {
                 lock_script_hash: format!("0x{}", hex::encode(lock_hash)),
-                address: owner.as_ref().and_then(|owner| owner.address.clone()),
+                address: owner.as_ref().map(|owner| owner.address.clone()),
                 lock_code_hash: owner.as_ref().map(|owner| owner.lock_code_hash.clone()),
                 lock_hash_type: owner.as_ref().map(|owner| owner.lock_hash_type.clone()),
                 lock_kind_by: owner.as_ref().and_then(|owner| owner.lock_kind_by.clone()),
@@ -1310,7 +1312,7 @@ async fn get_spore(
                 .transpose()
                 .map_err(|e| ApiError::internal(e.to_string()))?
                 .flatten()
-                .and_then(|resolved| resolved.address);
+                .map(|resolved| resolved.address);
             // The spore's canonical cell history: the live cell (if any) and
             // the last cell, whose type script names the spore on chain.
             let versions = {

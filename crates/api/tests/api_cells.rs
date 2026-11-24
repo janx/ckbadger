@@ -2560,6 +2560,55 @@ async fn test_get_address_returns_canonical_network_encoding_not_input_echo() {
     );
 }
 
+/// Lane "address without a length limit": RFC 0021 removes Bech32m's length
+/// limit, so the address routes take an address past the `bech32` crate's
+/// 1,023-character code length and answer with it, canonical (an uppercase
+/// input too), as they do a short one; a full address of that length under
+/// the legacy checksum is refused with the checksum named, as a short one is.
+#[tokio::test]
+async fn test_address_routes_take_an_address_past_the_bech32_code_length() {
+    let store = test_store();
+    let lock_hash = compute_script_hash(&default_lock_code_hash(), 1, &[0x77; LONG_LOCK_ARGS_LEN]);
+    seed_long_args_lock(&store, &lock_hash);
+    let app = create_router(test_config(store)).await;
+    assert_eq!(LONG_ARGS_LOCK_ADDRESS.len(), 1_025);
+
+    let (status, json) = get_json(&app, &format!("/addresses/{LONG_ARGS_LOCK_ADDRESS}")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["address"], LONG_ARGS_LOCK_ADDRESS, "{json}");
+    assert_eq!(
+        json["lockScriptHash"],
+        format!("0x{}", hex::encode(&lock_hash)),
+        "{json}"
+    );
+    assert_eq!(
+        json["lockScript"]["args"],
+        format!("0x{}", "77".repeat(LONG_LOCK_ARGS_LEN)),
+        "{json}"
+    );
+    let (status, upper) = get_json(
+        &app,
+        &format!("/addresses/{}", LONG_ARGS_LOCK_ADDRESS.to_uppercase()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{upper}");
+    assert_eq!(upper, json);
+
+    for list in ["transactions", "tokens", "activities"] {
+        let (status, body) =
+            get_json(&app, &format!("/addresses/{LONG_ARGS_LOCK_ADDRESS}/{list}")).await;
+        assert_eq!(status, StatusCode::OK, "{list}: {body}");
+    }
+
+    let (status, json) = get_json(&app, &format!("/addresses/{LONG_ARGS_LEGACY_BECH32}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("require the bech32m checksum, found legacy bech32"),
+        "got: {message}"
+    );
+}
+
 #[tokio::test]
 async fn test_get_address_unindexed_uppercase_reports_canonical_form() {
     // Never-indexed address: no stored lock script, but the input itself

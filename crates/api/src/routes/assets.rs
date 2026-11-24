@@ -479,8 +479,9 @@ pub struct CollectionItemResponse {
     /// The owner's full lock hash. For `.cell` it is the lock the owner's
     /// 20-byte prefix resolves to, `None` when no indexed lock has that prefix.
     pub owner_lock_hash: Option<String>,
-    /// The owner lock's address (the site's one lock → address encoder);
-    /// `None` when the owner lock's script is not indexed.
+    /// The owner lock's address (the site's one lock → address encoder;
+    /// every lock has one); `None` only when there is no `owner_lock_hash` or
+    /// the owner lock's script is not indexed.
     pub owner_address: Option<String>,
     /// `.cell` only: the 20-byte owner prefix its data names.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -540,6 +541,8 @@ pub struct MnftLifecycleEventResponse {
 #[serde(rename_all = "camelCase")]
 pub struct MnftItemDetailResponse {
     pub created_at_tx: String,
+    /// The owner lock's address (every lock has one); `None` only when the
+    /// token names no owner lock or that lock's script is not indexed.
     pub owner_address: Option<String>,
     pub nft_id: String,
     pub standard: String,
@@ -582,6 +585,8 @@ pub struct CollectionHolderResponse {
     /// prefix (`.cell`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_hash_prefix: Option<String>,
+    /// The holder lock's address (every lock has one); `None` only when its
+    /// script is not indexed or its prefix resolves to no known lock.
     pub address: Option<String>,
     /// The holder lock's code hash; `None` when its script is not indexed.
     pub lock_code_hash: Option<String>,
@@ -602,9 +607,8 @@ pub struct CollectionHolderResponse {
 /// A holder's or object owner's lock as one row shows it: its address, its
 /// pair (code hash, hash type) and the name of the code the pair runs.
 pub(super) struct OwnerLock {
-    /// Always `Some` (`encode_lock_address`, whose `Option` is left to be
-    /// removed).
-    pub(super) address: Option<String>,
+    /// The lock's address (`encode_lock_address`): every lock has one.
+    pub(super) address: String,
     pub(super) lock_code_hash: String,
     pub(super) lock_hash_type: String,
     pub(super) lock_kind: Option<String>,
@@ -685,7 +689,7 @@ pub(super) fn holder_row(
     Ok(CollectionHolderResponse {
         lock_script_hash: Some(format!("0x{}", hex::encode(lock_hash))),
         owner_hash_prefix: None,
-        address: owner.as_ref().and_then(|owner| owner.address.clone()),
+        address: owner.as_ref().map(|owner| owner.address.clone()),
         lock_code_hash: owner.as_ref().map(|owner| owner.lock_code_hash.clone()),
         lock_hash_type: owner.as_ref().map(|owner| owner.lock_hash_type.clone()),
         lock_kind_by: owner.as_ref().and_then(|owner| owner.lock_kind_by.clone()),
@@ -709,7 +713,7 @@ pub(super) fn lock_address(
                     hex::encode(lock_hash)
                 ))
             })?
-            .and_then(|resolved| resolved.address),
+            .map(|resolved| resolved.address),
     )
 }
 
@@ -2141,7 +2145,7 @@ async fn get_object_item_detail(
             .transpose()
             .map_err(|e| ApiError::internal(e.to_string()))?
             .flatten()
-            .and_then(|resolved| resolved.address),
+            .map(|resolved| resolved.address),
         nft_id: format!("0x{}", hex::encode(&object_id_bytes)),
         standard: "m-nft".to_string(),
         is_live: entry.is_live,
@@ -2243,23 +2247,15 @@ pub(crate) fn mnft_class_cell_of_tx(
         "class outpoint index row disagrees with its cell's type args: {} output={output_index}",
         context()
     );
-    // The answer's `address` is not nullable, and every lock has an address.
-    // LEFT FROM BEFORE (A1 stopped after the encoder / decoder step): the refusal below read
-    // `encode_lock_address`'s `None`, which nothing returns any more; it goes
-    // with that `Option`.
+    // Every lock has an address; a lock that is no CKB script is an error
+    // naming its lock hash (`encode_lock_address`).
     let address = crate::utils::address::encode_lock_address(
         &cell.lock_script_hash(),
         &cell.lock_code_hash,
         cell.lock_hash_type,
         &cell.lock_args,
         &state.ckb_network,
-    )?
-    .ok_or_else(|| {
-        anyhow::anyhow!(
-            "class cell lock has no address form (its args are longer than an address can carry): {} output={output_index}",
-            context()
-        )
-    })?;
+    )?;
     Ok(Some(MnftClassCellRef {
         output_index,
         lock_hash: format!("0x{}", hex::encode(cell.lock_script_hash())),
