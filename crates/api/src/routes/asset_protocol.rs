@@ -437,6 +437,16 @@ fn dotcell_record_edits(
     })
 }
 
+/// A table field's name: the schema's for the fields it names,
+/// `appendedField{k}` for a field a compatible table appends (read by no
+/// contract version).
+fn protocol_field_name(schema: &[&str], index: usize) -> String {
+    schema
+        .get(index)
+        .map(|name| name.to_string())
+        .unwrap_or_else(|| format!("appendedField{index}"))
+}
+
 fn field(data: &[u8], name: &str, start: usize, end: usize) -> Result<ProtocolField> {
     let raw = data.get(start..end).ok_or_else(|| {
         anyhow::anyhow!(
@@ -923,7 +933,12 @@ pub(crate) fn protocol(
                 S::Spore=>{
                     let parsed=ckbadger_indexer::parser::SporeParser::parse_spore_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid Spore molecule content"))?;
                     anyhow::ensure!(parsed.spore_id==id,"Spore payload ID differs from indexed item");
-                    for (name,part) in ["contentType","content","clusterId"].iter().zip(molecule_fields(&data)?) {let start=part.as_ptr() as usize-data.as_ptr() as usize;fields.push(field(&data,name,start,start+part.len())?);}
+                    // R3 (re-sync round C, round 2): the fields where the one
+                    // read reads them, as the Spore contracts read a
+                    // `SporeData` (`from_compatible_slice`): no table parse of
+                    // the route's own.
+                    let layout=ckbadger_indexer::parser::SporeParser::spore_data_layout(&data).ok_or_else(||anyhow::anyhow!("the Spore read read this cell as a Spore and its layout finds no table"))?;
+                    for (index,range) in layout.fields.iter().enumerate() {fields.push(field(&data,&protocol_field_name(&["contentType","content","clusterId"],index),range.start,range.end)?);}
                     let dna=if matches!(ckbadger_indexer::sync::dob_decode_worker::parse_dob_version_from_content_type(&parsed.content_type),Some(0|1)){ckbadger_indexer::parser::media_source::parse_dna_hex_from_content(&parsed.content)}else{None};
                     serde_json::json!({"contentHex":format!("0x{}",hex::encode(parsed.content)),"dnaHex":dna.map(|d|format!("0x{d}"))})
                 },
@@ -1085,13 +1100,14 @@ pub(crate) async fn cluster_protocol(
             let data=hex::decode(tx.outputs_data[index].trim_start_matches("0x"))?;
             let parsed=ckbadger_indexer::parser::SporeParser::parse_cluster_cell(&tx.outputs[index],&tx.outputs_data[index]).ok_or_else(||anyhow::anyhow!("invalid cluster payload"))?;
             anyhow::ensure!(parsed.cluster_id==id,"cluster payload ID disagrees with canonical index");
-            let parts=molecule_fields(&data)?;
-            anyhow::ensure!(parts.len()==2 || parts.len()==3,"unsupported cluster field count {}",parts.len());
+            // R3 (re-sync round C, round 2): the fields where the one read
+            // reads a `ClusterData`, as the Cluster contracts read it (two
+            // fields, or V2's three and any appended field): no field count
+            // or table parse of the route's own.
+            let layout=ckbadger_indexer::parser::SporeParser::cluster_data_layout(&data).ok_or_else(||anyhow::anyhow!("the Cluster read read this cell as a cluster and its layout finds no table"))?;
             let mut fields=Vec::new();
-            let mut offset=4+parts.len()*4;
-            for (index,part) in parts.iter().enumerate() {
-                fields.push(field(&data,["name","description","mutantId"][index],offset,offset+part.len())?);
-                offset+=part.len();
+            for (index,range) in layout.fields.iter().enumerate() {
+                fields.push(field(&data,&protocol_field_name(&["name","description","mutantId"],index),range.start,range.end)?);
             }
             let current=ProtocolVersion{cell:current.response,data_hex:format!("0x{}",hex::encode(data)),fields,decoded:serde_json::json!({"name":parsed.name,"description":parsed.description})};
             Ok(serde_json::json!({"kind":"spore_cluster","clusterId":format!("0x{}",hex::encode(&id)),"source":"canonicalLiveTypeIndex","current":current}))

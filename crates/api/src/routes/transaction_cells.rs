@@ -518,7 +518,18 @@ fn identity_display(
 /// (a cluster cell its read could not read is an ordinary cell): both sync
 /// paths index the Spore with that cluster id and no description (re-sync
 /// round C, P3c), so its display names the id and no name. A row of another
-/// kind is an error.
+/// kind is an error no chain the Spore contracts admit reaches (re-sync round
+/// C, round 2, R3): since the read takes the cluster id from `SporeData`'s
+/// field 2 alone, as every contract version does, a Spore with a cluster id
+/// was created beside a cell dep whose type script runs a Cluster binary and
+/// whose args ARE that id (0.1.0 `get_position_by_type_args`:
+/// `CLUSTER_CODE_HASHES.contains(&script.code_hash().unpack()) &&
+/// script.args().as_slice()[..] == args[..]`; 0.2.x
+/// `find_position_by_type_args(&cluster_id, CellDep,
+/// Some(check_cluster_code_hash)).ok_or(Error::ClusterCellNotInDep)?`), and a
+/// Cluster's args begin with the Type ID of its own creation (`verify_type_id`),
+/// as a Spore's do of its own: no Spore id is a cluster's, and `spore_data`
+/// holds only Spores and clusters.
 fn spore_cluster_name(
     store: &CkbadgerStore,
     cluster_id: &[u8],

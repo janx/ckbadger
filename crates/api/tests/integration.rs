@@ -29,6 +29,7 @@ mod api_numeric_validation;
 mod api_scripts;
 mod api_search;
 mod api_spore;
+mod api_spore_compatible_read;
 mod api_statistics;
 mod api_store_readiness;
 mod api_token_redesign;

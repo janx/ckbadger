@@ -338,127 +338,75 @@ fn is_mnft_token_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
     PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftToken)
 }
 
-fn read_molecule_bytes_field(
-    data: &[u8],
-    start: usize,
-    end: usize,
-) -> Option<(usize, usize, Vec<u8>)> {
-    if start >= end || start + 4 > data.len() {
-        return None;
-    }
-    let len = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-    let value_start = start + 4;
-    let value_end = value_start.checked_add(len)?;
-    if value_end > data.len() || value_end > end {
-        return None;
-    }
-    Some((
-        value_start,
-        value_end,
-        data[value_start..value_end].to_vec(),
-    ))
-}
-
 /// Layer-0 decode of a Spore: the segments of the `SporeData` table where
 /// the Spore read reads it (`SporeParser::spore_data_layout`, the bytes of
 /// `parse_spore_data`), for a cell the one read reads as a Spore (re-sync
 /// round C, rule 7: the API, the bulk sync and the live path read a Spore's
-/// bytes one way). Its caller asks the read first, so a layout the read did
-/// not find is a code bug, not a cell.
+/// bytes one way; round 2, R3: the way the Spore contracts read it,
+/// `from_compatible_slice`). Its caller asks the read first, so a layout the
+/// read did not find is a code bug, not a cell.
 fn spore_decode(data: &[u8]) -> anyhow::Result<CellDeterministicDecode> {
-    use ckbadger_indexer::parser::spore::{SporeClusterIdField, SporeParser};
+    use ckbadger_indexer::parser::spore::SporeParser;
     let layout = SporeParser::spore_data_layout(data).ok_or_else(|| {
         anyhow::anyhow!(
             "the Spore read read this cell's {} bytes as a Spore and its layout finds no table",
             data.len()
         )
     })?;
-    let segment = |label: &str, range: std::ops::Range<usize>, meaning: &str, value: String| {
-        CellDataSegment {
-            label: label.to_string(),
-            start: range.start as i32,
-            end: range.end as i32,
-            meaning: meaning.to_string(),
-            human_value: value,
-        }
-    };
-    let mut segments = vec![
-        segment(
-            "total_size",
-            0..4,
-            "Molecule table total size (u32 LE)",
-            layout.total_size.to_string(),
-        ),
-        segment(
-            "offset_content_type",
-            4..8,
+    let mut segments = table_header_segments(
+        layout.total_size,
+        &layout.fields,
+        &[
             "Offset to content_type bytes field",
-            layout.offset_content_type.to_string(),
-        ),
-        segment(
-            "offset_content",
-            8..12,
             "Offset to content bytes field",
-            layout.offset_content.to_string(),
-        ),
-        segment(
-            "offset_cluster_id",
-            12..16,
             "Offset to optional cluster_id bytes field",
-            layout.offset_cluster_id.to_string(),
-        ),
-    ];
+        ],
+        &["offset_content_type", "offset_content", "offset_cluster_id"],
+    );
     let content_type_bytes = &data[layout.content_type.value.clone()];
-    segments.push(segment(
+    segments.push(data_segment(
         "content_type_length",
         layout.content_type.start..layout.content_type.value.start,
         "Molecule Bytes length word (u32 LE)",
         content_type_bytes.len().to_string(),
     ));
     let content_type = String::from_utf8_lossy(content_type_bytes).replace('\0', "");
-    segments.push(segment(
+    segments.push(data_segment(
         "content_type",
         layout.content_type.value.clone(),
         "Spore content MIME type",
         content_type.clone(),
     ));
     let content_bytes = &data[layout.content.value.clone()];
-    segments.push(segment(
+    segments.push(data_segment(
         "content_length",
         layout.content.start..layout.content.value.start,
         "Molecule Bytes length word (u32 LE)",
         content_bytes.len().to_string(),
     ));
-    segments.push(segment(
+    segments.push(data_segment(
         "content",
         layout.content.value.clone(),
         "Spore binary payload",
         summarize_spore_content_human_value(&content_type, content_bytes),
     ));
-    match &layout.cluster_id {
-        Some(SporeClusterIdField::None { start }) => segments.push(segment(
+    // An empty cluster id field is no cluster: it has no bytes to mark.
+    if let Some(field) = &layout.cluster_id {
+        let cluster = &data[field.value.clone()];
+        segments.push(data_segment(
+            "cluster_id_length",
+            field.start..field.value.start,
+            "Molecule optional Bytes length word (u32 LE)",
+            cluster.len().to_string(),
+        ));
+        segments.push(data_segment(
             "cluster_id",
-            *start..*start + 4,
-            "Optional cluster id marker",
-            "none".to_string(),
-        )),
-        Some(SporeClusterIdField::Bytes(field)) => {
-            let cluster = &data[field.value.clone()];
-            segments.push(segment(
-                "cluster_id_length",
-                field.start..field.value.start,
-                "Molecule optional Bytes length word (u32 LE)",
-                cluster.len().to_string(),
-            ));
-            segments.push(segment(
-                "cluster_id",
-                field.value.clone(),
-                "Cluster id bytes",
-                format!("0x{}", hex::encode(cluster)),
-            ));
-        }
-        None => {}
+            field.value.clone(),
+            "Cluster id bytes",
+            format!("0x{}", hex::encode(cluster)),
+        ));
     }
+    segments.extend(appended_field_segments(&layout.fields, 3));
     Ok(CellDeterministicDecode {
         kind: "spore_cell".to_string(),
         summary: format!(
@@ -468,6 +416,77 @@ fn spore_decode(data: &[u8]) -> anyhow::Result<CellDeterministicDecode> {
         ),
         segments,
     })
+}
+
+fn data_segment(
+    label: &str,
+    range: std::ops::Range<usize>,
+    meaning: &str,
+    value: String,
+) -> CellDataSegment {
+    CellDataSegment {
+        label: label.to_string(),
+        start: range.start as i32,
+        end: range.end as i32,
+        meaning: meaning.to_string(),
+        human_value: value,
+    }
+}
+
+/// A molecule table's header as segments: its total size, then one offset
+/// per field (`labels` / `meanings` for the fields its schema names, a
+/// general label for a field a compatible table appends).
+fn table_header_segments(
+    total_size: usize,
+    fields: &[std::ops::Range<usize>],
+    meanings: &[&str],
+    labels: &[&str],
+) -> Vec<CellDataSegment> {
+    let mut segments = vec![data_segment(
+        "total_size",
+        0..4,
+        "Molecule table total size (u32 LE)",
+        total_size.to_string(),
+    )];
+    for (index, field) in fields.iter().enumerate() {
+        let at = 4 + 4 * index;
+        let (label, meaning) = match (labels.get(index), meanings.get(index)) {
+            (Some(label), Some(meaning)) => (label.to_string(), meaning.to_string()),
+            _ => (
+                format!("offset_field_{index}"),
+                format!("Offset to field {index}, appended to the table"),
+            ),
+        };
+        segments.push(data_segment(
+            &label,
+            at..at + 4,
+            &meaning,
+            field.start.to_string(),
+        ));
+    }
+    segments
+}
+
+/// The fields from `first` on of a compatible table: appended to the schema,
+/// read by no contract version. An empty one has no bytes to mark.
+fn appended_field_segments(
+    fields: &[std::ops::Range<usize>],
+    first: usize,
+) -> Vec<CellDataSegment> {
+    fields
+        .iter()
+        .enumerate()
+        .skip(first)
+        .filter(|(_, field)| !field.is_empty())
+        .map(|(index, field)| {
+            data_segment(
+                &format!("field_{index}"),
+                field.clone(),
+                "A field appended to the table; the contracts do not read it",
+                format!("{} bytes", field.len()),
+            )
+        })
+        .collect()
 }
 
 fn summarize_spore_content_human_value(content_type: &str, content: &[u8]) -> String {
@@ -498,85 +517,46 @@ fn maybe_parse_cluster_decode(
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
+    use ckbadger_indexer::parser::spore::SporeParser;
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
     if !is_cluster_type_code_hash(type_code_hash, type_hash_type) {
         return None;
     }
-    if data.len() < 12 {
-        return None;
+    // The fields where the one read reads a `ClusterData` (re-sync round C,
+    // round 2, R3: as the Cluster contracts read it).
+    let layout = SporeParser::cluster_data_layout(data)?;
+    let mut segments = table_header_segments(
+        layout.total_size,
+        &layout.fields,
+        &[
+            "Offset to cluster name bytes",
+            "Offset to cluster description bytes",
+            "Offset to optional mutant id bytes",
+        ],
+        &["offset_name", "offset_description", "offset_mutant_id"],
+    );
+    segments.push(data_segment(
+        "name",
+        layout.name.value.clone(),
+        "Cluster name",
+        String::from_utf8_lossy(&data[layout.name.value.clone()]).replace('\0', ""),
+    ));
+    segments.push(data_segment(
+        "description",
+        layout.description.value.clone(),
+        "Cluster description",
+        String::from_utf8_lossy(&data[layout.description.value.clone()]).replace('\0', ""),
+    ));
+    if let Some(mutant) = &layout.mutant_id {
+        segments.push(data_segment(
+            "mutant_id",
+            mutant.value.clone(),
+            "Mutant id bytes",
+            format!("0x{}", hex::encode(&data[mutant.value.clone()])),
+        ));
     }
-
-    let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-    if total_size < 12 || data.len() < total_size {
-        return None;
-    }
-
-    let offset_name = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-    let offset_description = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-    if !(12 <= offset_name && offset_name <= offset_description && offset_description <= total_size)
-    {
-        return None;
-    }
-
-    let mut segments = vec![
-        CellDataSegment {
-            label: "total_size".to_string(),
-            start: 0,
-            end: 4,
-            meaning: "Molecule table total size (u32 LE)".to_string(),
-            human_value: total_size.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_name".to_string(),
-            start: 4,
-            end: 8,
-            meaning: "Offset to cluster name bytes".to_string(),
-            human_value: offset_name.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_description".to_string(),
-            start: 8,
-            end: 12,
-            meaning: "Offset to cluster description bytes".to_string(),
-            human_value: offset_description.to_string(),
-        },
-    ];
-
-    let desc_end = if data.len() >= 16 {
-        let candidate = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
-        if candidate >= offset_description && candidate <= total_size {
-            candidate
-        } else {
-            total_size
-        }
-    } else {
-        total_size
-    };
-
-    if let Some((name_start, name_end, name_bytes)) =
-        read_molecule_bytes_field(data, offset_name, offset_description)
-    {
-        segments.push(CellDataSegment {
-            label: "name".to_string(),
-            start: name_start as i32,
-            end: name_end as i32,
-            meaning: "Cluster name".to_string(),
-            human_value: String::from_utf8_lossy(&name_bytes).replace('\0', ""),
-        });
-    }
-    if let Some((desc_start, desc_end_offset, desc_bytes)) =
-        read_molecule_bytes_field(data, offset_description, desc_end)
-    {
-        segments.push(CellDataSegment {
-            label: "description".to_string(),
-            start: desc_start as i32,
-            end: desc_end_offset as i32,
-            meaning: "Cluster description".to_string(),
-            human_value: String::from_utf8_lossy(&desc_bytes).replace('\0', ""),
-        });
-    }
-
+    segments.extend(appended_field_segments(&layout.fields, 3));
     Some(CellDeterministicDecode {
         kind: "spore_cluster_cell".to_string(),
         summary: "Spore cluster molecule layout detected".to_string(),
@@ -5564,6 +5544,86 @@ mod tests {
                 .iter()
                 .any(|segment| segment.label == label));
         }
+    }
+
+    /// Re-sync round C, round 2, R3: the decode places a Spore's and a
+    /// cluster's segments where the one read reads them, as the contracts
+    /// read the tables (`from_compatible_slice`): the read's 75-byte Spore
+    /// (four fields, the cluster id field empty) has no cluster id segment
+    /// and its fourth field is an appended field; the read's 30-byte cluster
+    /// is named `a`, its fourth field appended.
+    #[test]
+    fn test_analyze_cell_data_places_four_field_spore_and_cluster_as_the_contracts_read_them() {
+        let typed = |code_hash: &str| {
+            positioned(LiveCellInfo {
+                type_code_hash: Some(
+                    hex::decode(code_hash.trim_start_matches("0x"))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
+                ),
+                type_args: Some(vec![0x5a; 32]),
+                ..make_payload()
+            })
+        };
+        let mut spore = hex::decode(
+            "4b000000140000002200000027000000270000000a000000746578742f706c61696e010000007820000000",
+        )
+        .unwrap();
+        spore.extend_from_slice(&[0x59; 32]);
+        assert_eq!(spore.len(), 75);
+        let decode = analyze(&typed(SPORE_CODE_HASHES[0]), &spore)
+            .expect("cell data analysis")
+            .deterministic
+            .expect("spore decode");
+        assert!(
+            decode
+                .segments
+                .iter()
+                .all(|s| !s.label.starts_with("cluster_id")),
+            "{:?}",
+            decode.segments
+        );
+        let mut end = 0;
+        for segment in &decode.segments {
+            assert_eq!(
+                segment.start, end,
+                "Spore bytes must be completely partitioned"
+            );
+            end = segment.end;
+        }
+        assert_eq!(end as usize, spore.len());
+        let appended = decode
+            .segments
+            .iter()
+            .find(|s| s.label == "field_3")
+            .expect("the fourth field");
+        assert_eq!((appended.start, appended.end), (39, 75));
+        assert!(decode.segments.iter().any(|s| s.label == "offset_field_3"));
+
+        let cluster = hex::decode(
+            [
+                "1e000000", "14000000", "19000000", "1d000000", "1d000000", "01000000", "61",
+                "00000000", "ff",
+            ]
+            .concat(),
+        )
+        .unwrap();
+        let decode = analyze(&typed(CLUSTER_CODE_HASHES[0]), &cluster)
+            .expect("cell data analysis")
+            .deterministic
+            .expect("spore cluster decode");
+        assert!(decode
+            .segments
+            .iter()
+            .any(|s| s.label == "name" && s.human_value == "a"));
+        assert!(decode.segments.iter().all(|s| s.label != "mutant_id"));
+        let appended = decode
+            .segments
+            .iter()
+            .find(|s| s.label == "field_3")
+            .expect("the fourth field");
+        assert_eq!((appended.start, appended.end), (29, 30));
     }
 
     #[test]

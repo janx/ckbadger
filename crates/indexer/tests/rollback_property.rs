@@ -7309,6 +7309,131 @@ async fn one_token_id_issued_by_two_class_cells_stops_neither_sync_path() {
 }
 
 // ---------------------------------------------------------------------------
+// Round C, round 2, R3: SporeData read as the contract reads it
+// ---------------------------------------------------------------------------
+
+/// A `SporeData` table of FOUR fields whose third (the cluster id, a
+/// `BytesOpt`) is empty and whose fourth holds `cluster` as a `Bytes`: 75
+/// bytes, `4b000000 14000000 22000000 27000000 27000000 0a000000
+/// 746578742f706c61696e 01000000 78 20000000 <cluster>`. Every Spore contract
+/// version reads `SporeData` with `from_compatible_slice`: field 2 is empty,
+/// `cluster_id().to_opt()` is none, no cluster is asked for. A Spore the
+/// contract holds cluster-less.
+fn four_field_spore_data(cluster: &[u8; 32]) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&75u32.to_le_bytes());
+    for offset in [20u32, 34, 39, 39] {
+        data.extend_from_slice(&offset.to_le_bytes());
+    }
+    data.extend_from_slice(&10u32.to_le_bytes());
+    data.extend_from_slice(b"text/plain");
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.push(b'x');
+    data.extend_from_slice(&32u32.to_le_bytes());
+    data.extend_from_slice(cluster);
+    assert_eq!(data.len(), 75);
+    data
+}
+
+/// 1: a readable cluster 0x41…; 2: a Spore of [`four_field_spore_data`]
+/// naming 0x41… in its fourth field; 3: the Spore spent.
+fn four_field_spore_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(
+                    500,
+                    0x01,
+                    create_cluster_type_script(&[0x41; 32]),
+                    &create_cluster_data("Forged into", "not a member"),
+                ),
+                plain(FUND - 501, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![
+                typed(
+                    500,
+                    0x02,
+                    create_spore_type_script(&[0x42; 32]),
+                    &four_field_spore_data(&[0x41; 32]),
+                ),
+                plain(FUND - 501, 0x21),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![plain(499, 0x02)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// R3: a four-field `SporeData` whose cluster id field is empty is a Spore of
+/// no cluster, on both sync paths, whatever its fourth field holds: the read
+/// took the bytes at field 3's offset up to the total size as the cluster id,
+/// so the Spore was put in the cluster its minter named (its list, counts and
+/// days). The two paths write the same store, and the Spore's row names the
+/// Sole Spores collection.
+#[tokio::test]
+async fn a_four_field_spore_whose_cluster_field_is_empty_is_in_no_cluster_on_both_sync_paths() {
+    let chain = four_field_spore_chain();
+    for tip in 2..=3 {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block per batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let spore = store
+                .get_spore(&[0x42; 32])
+                .unwrap()
+                .unwrap_or_else(|| panic!("tip {tip}, {path}: the Spore has its row"));
+            assert_eq!(
+                spore.collection_id.as_deref(),
+                Some(ckbadger_store::types::SOLE_SPORES_SENTINEL_COLLECTION.as_slice()),
+                "tip {tip}, {path}: the Spore is in no cluster"
+            );
+        }
+        for (shape, live) in [
+            ("a block per batch", &per_block),
+            ("the chain in one batch", &one_batch),
+        ] {
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("tip {tip}: live ({shape}) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+    }
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), 3, &[2, 1]).await;
+}
+
+// ---------------------------------------------------------------------------
 // Round C, rule 4: the `.cell` namespace is a fact of the network
 // ---------------------------------------------------------------------------
 

@@ -4,6 +4,7 @@ use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
 
 use super::bytes_to_safe_string;
 use super::cell::ParsedCell;
+use super::molecule::{bytes_in, bytes_opt_in, table_field_ranges_at_least};
 use super::script::ScriptParser;
 
 // Mainnet Spore v2 (latest)
@@ -227,39 +228,35 @@ impl SporeParser {
         Self::parse_spore_data(data).map(|parsed| parsed.content)
     }
 
-    /// Where a `SporeData` table's fields lie in a cell's data, as the Spore
-    /// read reads them ([`Self::parse_spore_data`] is this layout's bytes): the
-    /// API's cell data decode places its segments by it, so the bytes of a
-    /// Spore are read one way (re-sync round C, rule 7). `None` exactly where
-    /// the read finds no `SporeData` table.
+    /// Where a `SporeData` table's fields lie in a cell's data, read as every
+    /// Spore contract version reads it (`SporeData::from_compatible_slice`,
+    /// spore-contract 0.1.0 to master): a molecule table whose total size is
+    /// the data's length, of at least three fields (a compatible table may
+    /// append more, which are not read), field `k` the bytes from offset `k`
+    /// to offset `k + 1`; `content_type` and `content` a `Bytes` filling its
+    /// field exactly, the cluster id field 2 and nothing else, a `BytesOpt`
+    /// (an empty field is no cluster). [`Self::parse_spore_data`] is this
+    /// layout's bytes and the API's cell data decode places its segments by
+    /// it, so the bytes of a Spore are read one way (re-sync round C, round
+    /// 2, R3). `None` exactly where the contract finds no `SporeData`.
     pub fn spore_data_layout(data: &[u8]) -> Option<SporeDataLayout> {
-        if data.len() < 16 {
-            return None;
-        }
-
-        let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-        if data.len() < total_size || total_size < 16 {
-            return None;
-        }
-
-        let offset_content_type = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-        let offset_content = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-        let offset_cluster_id = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
-
-        let content_type = Self::bytes_field(data, offset_content_type, offset_content)?;
-        let content = Self::bytes_field(data, offset_content, offset_cluster_id)?;
-
-        let cluster_id = if offset_cluster_id < total_size {
-            Self::cluster_id_field(data, offset_cluster_id, total_size)
-        } else {
-            None
+        let fields = table_field_ranges_at_least(data, 3)?;
+        let field = |index: usize| -> Option<SporeBytesField> {
+            let range = &fields[index];
+            Some(SporeBytesField {
+                start: range.start,
+                value: bytes_in(data, range)?,
+            })
         };
-
+        let content_type = field(0)?;
+        let content = field(1)?;
+        let cluster_id = bytes_opt_in(data, &fields[2])?.map(|value| SporeBytesField {
+            start: fields[2].start,
+            value,
+        });
         Some(SporeDataLayout {
-            total_size,
-            offset_content_type,
-            offset_content,
-            offset_cluster_id,
+            total_size: data.len(),
+            fields,
             content_type,
             content,
             cluster_id,
@@ -271,82 +268,52 @@ impl SporeParser {
         Some(SporeData {
             content_type: bytes_to_safe_string(&data[layout.content_type.value.clone()]),
             content: data[layout.content.value].to_vec(),
-            cluster_id: match layout.cluster_id {
-                Some(SporeClusterIdField::Bytes(field)) => Some(data[field.value].to_vec()),
-                Some(SporeClusterIdField::None { .. }) | None => None,
-            },
+            cluster_id: layout.cluster_id.map(|field| data[field.value].to_vec()),
         })
     }
 
-    /// A Molecule `Bytes` field at `start`, bounded by `end` (the next
-    /// field's offset): its length word and its value. The read's own
-    /// bounds: the value must lie within the data (not within `end`).
-    fn bytes_field(data: &[u8], start: usize, end: usize) -> Option<SporeBytesField> {
-        if start >= end || start + 4 > data.len() {
-            return None;
-        }
-
-        let content_len = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-        let content_start = start + 4;
-
-        if content_start + content_len > data.len() {
-            return None;
-        }
-
-        Some(SporeBytesField {
-            start,
-            value: content_start..content_start + content_len,
+    /// Where a `ClusterData` table's fields lie, read as the Cluster
+    /// contracts read it: 0.1.0 `ClusterData::from_slice` (two fields), 0.2.x
+    /// `ClusterDataV2::from_compatible_slice` (name, description, mutant id,
+    /// and any appended field, not read). A molecule table whose total size
+    /// is the data's length, of at least two fields, `name` and
+    /// `description` a `Bytes` filling its field exactly, a third field (V2's
+    /// `mutant_id`) a `BytesOpt` (re-sync round C, round 2, R3). [`Self::parse_cluster_data`] is this layout's bytes; the
+    /// API's per-item readers place their fields by it. `None` where no
+    /// contract version finds a `ClusterData`.
+    pub fn cluster_data_layout(data: &[u8]) -> Option<ClusterDataLayout> {
+        let fields = table_field_ranges_at_least(data, 2)?;
+        let field = |index: usize| -> Option<SporeBytesField> {
+            let range = &fields[index];
+            Some(SporeBytesField {
+                start: range.start,
+                value: bytes_in(data, range)?,
+            })
+        };
+        let name = field(0)?;
+        let description = field(1)?;
+        let mutant_id = match fields.get(2) {
+            Some(range) => bytes_opt_in(data, range)?.map(|value| SporeBytesField {
+                start: range.start,
+                value,
+            }),
+            None => None,
+        };
+        Some(ClusterDataLayout {
+            total_size: data.len(),
+            fields,
+            name,
+            description,
+            mutant_id,
         })
-    }
-
-    /// The optional cluster id at `start`: a zero header word is the
-    /// `None` marker; a field the read cannot place is no cluster id (`None`).
-    fn cluster_id_field(data: &[u8], start: usize, end: usize) -> Option<SporeClusterIdField> {
-        if start >= end || start >= data.len() || start + 4 > data.len() {
-            return None;
-        }
-        let opt_header = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-        if opt_header == 0 {
-            return Some(SporeClusterIdField::None { start });
-        }
-        Self::bytes_field(data, start, end).map(SporeClusterIdField::Bytes)
     }
 
     pub(crate) fn parse_cluster_data(data: &[u8]) -> Option<ClusterData> {
-        if data.len() < 12 {
-            return None;
-        }
-
-        let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-        if data.len() < total_size || total_size < 12 {
-            return None;
-        }
-
-        let offset_name = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-        let offset_description = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-
-        // The first offset is the table-header size. V1 has two fields
-        // (12 bytes), so data[12..16] is the name's length, not an offset.
-        // V2 and compatible extended tables have a third field offset.
-        let end_of_description = match offset_name {
-            12 => total_size,
-            first_offset if first_offset >= 16 => {
-                u32::from_le_bytes(data.get(12..16)?.try_into().ok()?) as usize
-            }
-            _ => return None,
-        };
-
-        let name = Self::read_bytes_field(data, offset_name, offset_description)
-            .map(|b| bytes_to_safe_string(&b));
-
-        let description = Self::read_bytes_field(data, offset_description, end_of_description)
-            .map(|b| bytes_to_safe_string(&b));
-
-        Some(ClusterData { name, description })
-    }
-
-    fn read_bytes_field(data: &[u8], start: usize, end: usize) -> Option<Vec<u8>> {
-        Self::bytes_field(data, start, end).map(|field| data[field.value].to_vec())
+        let layout = Self::cluster_data_layout(data)?;
+        Some(ClusterData {
+            name: Some(bytes_to_safe_string(&data[layout.name.value])),
+            description: Some(bytes_to_safe_string(&data[layout.description.value])),
+        })
     }
 }
 
@@ -354,13 +321,26 @@ impl SporeParser {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SporeDataLayout {
     pub total_size: usize,
-    pub offset_content_type: usize,
-    pub offset_content: usize,
-    pub offset_cluster_id: usize,
+    /// Every field's range, in order: three, or more in a compatible table.
+    pub fields: Vec<std::ops::Range<usize>>,
     pub content_type: SporeBytesField,
     pub content: SporeBytesField,
-    /// `None`: the table has no cluster id field the read reads.
-    pub cluster_id: Option<SporeClusterIdField>,
+    /// Field 2, a `BytesOpt`: `None` when the field is empty (no cluster).
+    pub cluster_id: Option<SporeBytesField>,
+}
+
+/// Where a `ClusterData` table's fields lie ([`SporeParser::cluster_data_layout`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterDataLayout {
+    pub total_size: usize,
+    /// Every field's range, in order: two, or more (V2's mutant id, appended
+    /// fields).
+    pub fields: Vec<std::ops::Range<usize>>,
+    pub name: SporeBytesField,
+    pub description: SporeBytesField,
+    /// Field 2 when the table has one (V2's `mutant_id`, a `BytesOpt`):
+    /// `None` when absent or empty.
+    pub mutant_id: Option<SporeBytesField>,
 }
 
 /// A Molecule `Bytes` field: its length word at `start`, its value.
@@ -368,16 +348,6 @@ pub struct SporeDataLayout {
 pub struct SporeBytesField {
     pub start: usize,
     pub value: std::ops::Range<usize>,
-}
-
-/// A Spore's optional cluster id field.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SporeClusterIdField {
-    /// The zero header word at `start`: no cluster.
-    None {
-        start: usize,
-    },
-    Bytes(SporeBytesField),
 }
 
 pub(crate) struct SporeData {
@@ -822,30 +792,36 @@ mod tests {
         assert!(result.is_none());
     }
 
-    /// Re-sync round C, rule 7: the layout the API's data decode places its
-    /// segments by is the read's: its fields' bytes are what
-    /// `parse_spore_data` reads, the cluster id's `None` marker and absence
-    /// included, and it finds no table exactly where the read finds none (a
-    /// value that runs past its field's slot but not past the data is read
-    /// by both, as the read has always read it).
+    /// A molecule table of `fields`, each a `Bytes` of the given content, or
+    /// a raw field when `None` is given for its Bytes (raw bytes as they are).
+    fn table(fields: &[Vec<u8>]) -> Vec<u8> {
+        let head = 4 * (fields.len() + 1);
+        let total = head + fields.iter().map(Vec::len).sum::<usize>();
+        let mut out = (total as u32).to_le_bytes().to_vec();
+        let mut offset = head;
+        for field in fields {
+            out.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += field.len();
+        }
+        for field in fields {
+            out.extend_from_slice(field);
+        }
+        out
+    }
+
+    /// Re-sync round C, round 2, R3: the layout is `SporeData` read as every
+    /// Spore contract reads it, `from_compatible_slice`: a table whose total
+    /// size is the data's length, three fields or more, field `k` from offset
+    /// `k` to offset `k + 1`; `content_type` and `content` a `Bytes` filling
+    /// its field; the cluster id field 2 alone, a `BytesOpt` (an empty field
+    /// is no cluster). Its bytes are what `parse_spore_data` reads.
     #[test]
-    fn spore_data_layout_is_the_reads_bytes() {
+    fn spore_data_layout_is_the_contracts_compatible_read() {
         let with_cluster = create_spore_data("image/png", b"test", Some(&[0xab; 32]));
         let without = create_spore_data("text/plain", b"hello", None);
-        let mut none_marker = create_spore_data("text/plain", b"x", None);
-        let total = none_marker.len() as u32 + 4;
-        none_marker[0..4].copy_from_slice(&total.to_le_bytes());
-        none_marker.extend_from_slice(&0u32.to_le_bytes());
-        // content's length word says one byte more than its slot holds; the
-        // data goes on (the cluster marker), so the read still reads it.
-        let mut overlong = none_marker.clone();
-        let content_at = u32::from_le_bytes(overlong[8..12].try_into().unwrap()) as usize;
-        overlong[content_at..content_at + 4].copy_from_slice(&2u32.to_le_bytes());
-        for (name, data) in [
-            ("with a cluster", &with_cluster),
-            ("without", &without),
-            ("with the None marker", &none_marker),
-            ("overlong content", &overlong),
+        for (name, data, cluster) in [
+            ("with a cluster", &with_cluster, Some(vec![0xab; 32])),
+            ("without", &without, None),
         ] {
             let layout = SporeParser::spore_data_layout(data).unwrap_or_else(|| panic!("{name}"));
             let read = SporeParser::parse_spore_data(data).unwrap();
@@ -859,43 +835,120 @@ mod tests {
                 read.content,
                 "{name}"
             );
-            assert_eq!(
-                match &layout.cluster_id {
-                    Some(SporeClusterIdField::Bytes(field)) =>
-                        Some(data[field.value.clone()].to_vec()),
-                    _ => None,
-                },
-                read.cluster_id,
-                "{name}"
-            );
+            assert_eq!(read.cluster_id, cluster, "{name}");
+            assert_eq!(layout.fields.len(), 3, "{name}");
         }
+
+        // The read's 75 bytes: four fields, field 2 empty, field 3 a 32-byte
+        // Bytes. The contract holds it cluster-less (`cluster_id().to_opt()`
+        // is none); the read took field 3 for the cluster id.
+        let mut four = Vec::new();
+        four.extend_from_slice(&75u32.to_le_bytes());
+        for offset in [20u32, 34, 39, 39] {
+            four.extend_from_slice(&offset.to_le_bytes());
+        }
+        four.extend_from_slice(&10u32.to_le_bytes());
+        four.extend_from_slice(b"text/plain");
+        four.extend_from_slice(&1u32.to_le_bytes());
+        four.push(b'x');
+        four.extend_from_slice(&32u32.to_le_bytes());
+        four.extend_from_slice(&[0x59; 32]);
+        let layout = SporeParser::spore_data_layout(&four).unwrap();
+        assert_eq!(layout.fields.len(), 4);
+        assert_eq!(layout.cluster_id, None);
         assert_eq!(
-            SporeParser::spore_data_layout(&none_marker)
-                .unwrap()
-                .cluster_id,
-            Some(SporeClusterIdField::None {
-                start: none_marker.len() - 4
-            })
-        );
-        assert_eq!(
-            SporeParser::spore_data_layout(&without).unwrap().cluster_id,
+            SporeParser::parse_spore_data(&four).unwrap().cluster_id,
             None
         );
-        for bad in [
-            &with_cluster[..15],
-            &with_cluster[..with_cluster.len() - 1],
-            &[0u8; 16][..],
+
+        // A cluster id field of a zero length word is a `Bytes` of no bytes,
+        // not "none": the read then refuses a cluster id of 0 bytes.
+        let empty_cluster = table(&[
+            encode_molecule_bytes(b"text/plain"),
+            encode_molecule_bytes(b"x"),
+            encode_molecule_bytes(b""),
+        ]);
+        assert_eq!(
+            SporeParser::parse_spore_data(&empty_cluster)
+                .unwrap()
+                .cluster_id,
+            Some(Vec::new())
+        );
+
+        // Not `SporeData` to the contract, nor to the read: a `Bytes` whose
+        // length word overruns its field; trailing bytes after the total
+        // size; two fields; a total size past the data.
+        let mut overrun = without.clone();
+        let content_at = u32::from_le_bytes(overrun[8..12].try_into().unwrap()) as usize;
+        let length = u32::from_le_bytes(overrun[content_at..content_at + 4].try_into().unwrap());
+        overrun[content_at..content_at + 4].copy_from_slice(&(length + 1).to_le_bytes());
+        let mut trailing = without.clone();
+        trailing.push(0);
+        let two = table(&[
+            encode_molecule_bytes(b"text/plain"),
+            encode_molecule_bytes(b"x"),
+        ]);
+        for (name, bad) in [
+            ("overrun", &overrun[..]),
+            ("trailing", &trailing[..]),
+            ("two fields", &two[..]),
+            ("short", &with_cluster[..with_cluster.len() - 1]),
+            ("zeros", &[0u8; 16][..]),
         ] {
-            assert!(SporeParser::spore_data_layout(bad).is_none());
-            assert!(SporeParser::parse_spore_data(bad).is_none());
+            assert!(SporeParser::spore_data_layout(bad).is_none(), "{name}");
+            assert!(SporeParser::parse_spore_data(bad).is_none(), "{name}");
         }
     }
 
+    /// R3: `ClusterData` read as the Cluster contracts read it: two fields
+    /// (0.1.0) or more (0.2.x's `ClusterDataV2` and any appended field), name
+    /// and description `Bytes` filling their fields. The read's 30-byte
+    /// cluster, four fields (name `a`, description empty, mutant id none, a
+    /// fourth of one byte): name `a`.
     #[test]
-    fn test_read_bytes_field_invalid_range() {
-        let data = [0u8; 16];
-        let result = SporeParser::read_bytes_field(&data, 20, 30);
-        assert!(result.is_none());
+    fn cluster_data_layout_is_the_contracts_compatible_read() {
+        let four = hex::decode(
+            [
+                "1e000000", "14000000", "19000000", "1d000000", "1d000000", "01000000", "61",
+                "00000000", "ff",
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(four.len(), 30);
+        let layout = SporeParser::cluster_data_layout(&four).unwrap();
+        assert_eq!(layout.fields.len(), 4);
+        let read = SporeParser::parse_cluster_data(&four).unwrap();
+        assert_eq!(read.name.as_deref(), Some("a"));
+        assert_eq!(read.description.as_deref(), Some(""));
+
+        let v1 = create_cluster_data("Name", "Description");
+        let read = SporeParser::parse_cluster_data(&v1).unwrap();
+        assert_eq!(read.name.as_deref(), Some("Name"));
+        assert_eq!(read.description.as_deref(), Some("Description"));
+
+        let mut trailing = v1.clone();
+        trailing.push(0);
+        assert!(SporeParser::cluster_data_layout(&trailing).is_none());
+        let one = table(&[encode_molecule_bytes(b"Name")]);
+        assert!(SporeParser::cluster_data_layout(&one).is_none());
+
+        // V2's third field is a `BytesOpt`: empty (no mutant), or a `Bytes`
+        // filling it. Two zero bytes are neither: the 0.2.x Cluster contract
+        // refuses the table, and so does the read.
+        let mutant = table(&[
+            encode_molecule_bytes(b"n"),
+            encode_molecule_bytes(b"d"),
+            encode_molecule_bytes(&[0x42; 32]),
+        ]);
+        let layout = SporeParser::cluster_data_layout(&mutant).unwrap();
+        assert_eq!(&mutant[layout.mutant_id.unwrap().value], &[0x42; 32]);
+        let not_bytes_opt = table(&[
+            encode_molecule_bytes(b"n"),
+            encode_molecule_bytes(b"d"),
+            vec![0, 0],
+        ]);
+        assert!(SporeParser::cluster_data_layout(&not_bytes_opt).is_none());
     }
 
     #[test]
