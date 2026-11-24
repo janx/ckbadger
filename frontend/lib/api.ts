@@ -3052,7 +3052,12 @@ interface MnftItemDetail {
   txHash: string | null;
   outputIndex: number | null;
   class: MnftClassSummary;
-  issuer: MnftIssuerSummary;
+  /**
+   * The class's issuer; null when the index holds no m-NFT issuer of its id: the class contract
+   * takes any input whose type script hash starts with the class args' 20 bytes, so a class can be
+   * issued from a cell under anyone's own type script (re-sync round C, round 2, R1).
+   */
+  issuer: MnftIssuerSummary | null;
   lifecycle: MnftLifecycleEvent[];
   composition?: {
     tier:

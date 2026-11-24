@@ -23,6 +23,7 @@ mod api_inventory_summary;
 mod api_layout_pins;
 mod api_live_cell_filters;
 mod api_mempool;
+mod api_mnft_one_id_two_cells;
 mod api_network;
 mod api_numeric_validation;
 mod api_scripts;

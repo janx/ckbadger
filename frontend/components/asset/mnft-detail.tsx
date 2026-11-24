@@ -3,7 +3,7 @@
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { NoteCount } from '@/components/ui/units';
 import { useQuery } from '@tanstack/react-query';
-import { api, isNotFoundApiError } from '@/lib/api';
+import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
@@ -25,6 +25,7 @@ import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
+import { ShortId } from '@/components/ui/short-id';
 import { formatBlockNumber } from '@/lib/format-block';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import {
@@ -121,6 +122,35 @@ export interface MnftDetailProps {
   objectId: string;
 }
 
+/** The record of a class's m-NFT issuer, as its issuer cell says it. */
+function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issuer']> }) {
+  return (
+    <>
+      <p className="text-text text-small max-w-measure">
+        <span className="text-text-dim text-meta">Name ·</span> {issuer.name ?? 'not recorded'}
+      </p>
+      {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
+          was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
+          width from 360 (328 less the copy's 40) */}
+      <div className="text-meta max-w-measure">
+        <span className="text-text-dim">Issuer ID</span>
+        <HeadId value={issuer.issuerId} kind="hash" copy="copy issuer id" />
+      </div>
+      <p className="text-text text-small max-w-measure mt-2">
+        <AssetCount value={issuer.classCount} /> classes · <AssetCount value={issuer.setCount} />{' '}
+        sets
+      </p>
+      {issuer.infoHex !== null && (
+        // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
+        // bytes keep the 12 px they took from the disclosure
+        <SectionDisclosure form="inner" summary="Raw issuer metadata" className="mt-3">
+          <pre className="text-text text-small whitespace-pre-wrap break-all">{issuer.infoHex}</pre>
+        </SectionDisclosure>
+      )}
+    </>
+  );
+}
+
 export function MnftDetail({ objectId }: MnftDetailProps) {
   const detail = useQuery({
     queryKey: ['mnft-item-detail', objectId],
@@ -209,7 +239,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               <ItemLife
                 versions={history.data}
                 verb="Issued"
-                by={item.issuer.name ?? 'its issuer'}
+                by={item.issuer?.name ?? 'its issuer'}
                 lede
               />
             </p>
@@ -439,29 +469,17 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             state={{ claimed: item.claimed, locked: item.locked, value: item.state }}
           />
           <DetailSection title="Issuer record">
-            <p className="text-text text-small max-w-measure">
-              <span className="text-text-dim text-meta">Name ·</span>{' '}
-              {item.issuer.name ?? 'not recorded'}
-            </p>
-            {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
-                was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
-                width from 360 (328 less the copy's 40) */}
-            <div className="text-meta max-w-measure">
-              <span className="text-text-dim">Issuer ID</span>
-              <HeadId value={item.issuer.issuerId} kind="hash" copy="copy issuer id" />
-            </div>
-            <p className="text-text text-small max-w-measure mt-2">
-              <AssetCount value={item.issuer.classCount} /> classes ·{' '}
-              <AssetCount value={item.issuer.setCount} /> sets
-            </p>
-            {item.issuer.infoHex !== null && (
-              // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
-              // bytes keep the 12 px they took from the disclosure
-              <SectionDisclosure form="inner" summary="Raw issuer metadata" className="mt-3">
-                <pre className="text-text text-small whitespace-pre-wrap break-all">
-                  {item.issuer.infoHex}
-                </pre>
-              </SectionDisclosure>
+            {item.issuer === null ? (
+              // Re-sync round C, round 2, R1: the class was issued from a cell this index reads as
+              // no m-NFT issuer (the class contract takes any input whose type script hash starts
+              // with the class's issuer id).
+              <p data-testid="mnft-issuer-none" className="text-text text-small max-w-measure">
+                This class's issuer is no m-NFT issuer cell this index reads: its issuer id is the
+                first 20 bytes of the class id,{' '}
+                <ShortId value={item.class.issuerId} kind="hash" size="row" />.
+              </p>
+            ) : (
+              <MnftIssuerRecord issuer={item.issuer} />
             )}
           </DetailSection>
           <AssetReadState
@@ -568,7 +586,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               {collection.data.composition && (
                 <CompositionBadge tier={collection.data.composition.tier} size="sm" />
               )}
-              <span>issued by {item.issuer.name ?? 'an unnamed issuer'}</span>
+              <span>
+                issued by{' '}
+                {item.issuer === null
+                  ? 'no m-NFT issuer this index reads'
+                  : (item.issuer.name ?? 'an unnamed issuer')}
+              </span>
             </div>
           </>
         ) : (

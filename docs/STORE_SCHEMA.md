@@ -461,6 +461,20 @@ id takes no marker: its verdict is in the type script a spend sees (below). An a
 the DAS witness does not carry is still an account (indexed under its id), because the activity
 builder counts identities from the data alone.
 
+An m-NFT class id and an m-NFT token id can each have two live cells: from v0.2.0 the class
+contract and the token contract count a creation's outputs by their own code hash and hash type,
+so the `type` reference and the binary by a data hash type (both registered here) can each create
+the id in one transaction; and in every version a class can be issued from a cell under
+anyone's own type script whose hash starts with the class id's 20 bytes, so two class cells of one
+id can each issue token `n`. The id keeps ONE `mnft_data` row, on both sync paths: a creation over
+a live row rewrites it as a transfer does (the new cell's owner, data and fields; the first
+`created_at` kept); a consumption makes it not live with no owner; a consumption of a row that is
+not live changes nothing of the row or of what its state counts (owner counts, the class
+aggregate's live and tier counts). So while a second cell of the id lives, the row says what its
+last event did: live with the last creation's owner, or not live after a spend of either cell. Each
+cell keeps its own out-point row and its own capacity in the class's day and its transaction in the
+class's activity, created and spent. The API lists both cells as live versions of a token.
+
 Identity output history rows are the identity's `object_outpoint_by_id` rows (kind `0x01` for
 did:ckb / .bit Cell, `0x04` for .bit AccountCell). Their value is one `AssetAction` byte: mint 0, transfer 1,
 burn 2, recycle 3, renew 4, update 5. Bulk and live use the same prior-owner/expiry classifier;

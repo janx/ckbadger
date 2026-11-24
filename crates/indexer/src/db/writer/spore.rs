@@ -726,11 +726,17 @@ impl BatchWriter {
     /// unindexed-protocol marker either, names the out point (the store
     /// contradicting itself: a readable cluster's creation writes its entry,
     /// an unreadable one's the marker). The entry must be a cluster's and be
-    /// live: a Cluster cell is consumed only with its group's one output
-    /// (every tagged Spore contract source, 0.1.0 to master: `(1, 0)` is
-    /// `InvalidClusterOperation`, "can not destroy a cluster cell"), and its
-    /// id is a Type ID of its creation, so no chain holds two live cells
-    /// under one cluster id; either refusal is the store contradicting itself.
+    /// live:
+    ///
+    /// Why a consumed Cluster's entry is a live cluster's, by the Cluster contract
+    /// (spore-contract 0.1.0, 0.2.1, 0.2.2-beta.2, master): it is never destroyed
+    /// (`(1, 0) => { return Err(Error::InvalidClusterOperation); }` under "can not
+    /// destroy a cluster cell"; 0.1.0 `Error::InvalidOperation`), a group holds one
+    /// cell a side (`if cluster_in_output.len() > 1 { … // Conflict Creation`), and
+    /// its id is its creation's Type ID (`verify_type_id(index)`,
+    /// `type_id_args.as_ref()[..32] == expected_id`): one live cell an id, which
+    /// is no Spore's. The checks below are the store contradicting itself
+    /// (re-sync round C, round 2, R1).
     pub(crate) fn consume_spore_cluster(
         &self,
         cluster_id: &[u8],
@@ -1360,7 +1366,10 @@ impl BatchWriter {
             return Ok(None);
         }
 
-        // Check object store (regular spore)
+        // Check object store (regular spore). A consumed Spore's entry is a
+        // live Spore's (`ObjectOwner::consume_spore` quotes the Spore
+        // contract's lines: one Type ID, one live cell): the refusal below is
+        // the store contradicting itself.
         if let Some(mut entry) = state.get_spore(self.store.as_ref(), spore_id)? {
             if !entry.is_live {
                 bail!(

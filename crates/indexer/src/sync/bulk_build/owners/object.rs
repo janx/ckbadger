@@ -2128,6 +2128,20 @@ impl ObjectOwner {
         )
     }
 
+    /// Why a consumed Spore's entry is a live Spore's, by the Spore contract
+    /// (spore-contract 0.1.0, 0.2.1, 0.2.2-beta.2, master; every registered Spore
+    /// pair runs one of these binaries): a Spore's id is its creation's Type ID,
+    /// checked at its creation (0.1.0 `verify_type_id(index, Output)`:
+    /// `type_id[..] == verify_id[..]`; 0.2.x `verify_type_id(index)`:
+    /// `type_id_args.as_ref()[..32] == expected_id`) over
+    /// `calc_type_id(first_input, output_index)` (`blake2b.update(prevout_hash);
+    /// blake2b.update(&(output_index as u64).to_le_bytes())`), and a group holds one
+    /// cell a side (`if spore_in_output.len() > 1 { return Err(…ConflictCreation) }`,
+    /// `if spore_in_input.len() > 1 { return Err(…MultipleSpend) }`). Two live
+    /// cells of one id would need one first input and one output index: one cell.
+    /// A Cluster's id is the same Type ID of its own cell, so no Spore id is a
+    /// cluster's. The checks below are the store contradicting itself (re-sync
+    /// round C, round 2, R1).
     fn consume_spore(&mut self, spore_id: &[u8]) -> Result<()> {
         let entry = self.spore_entries.get_mut(spore_id).ok_or_else(|| {
             anyhow!(
@@ -2188,6 +2202,15 @@ impl ObjectOwner {
         )
     }
 
+    /// Why a consumed Cluster's entry is a live cluster's, by the Cluster contract
+    /// (spore-contract 0.1.0, 0.2.1, 0.2.2-beta.2, master): it is never destroyed
+    /// (`(1, 0) => { return Err(Error::InvalidClusterOperation); }` under "can not
+    /// destroy a cluster cell"; 0.1.0 `Error::InvalidOperation`), a group holds one
+    /// cell a side (`if cluster_in_output.len() > 1 { … // Conflict Creation`), and
+    /// its id is its creation's Type ID (`verify_type_id(index)`,
+    /// `type_id_args.as_ref()[..32] == expected_id`): one live cell an id, which
+    /// is no Spore's. The checks below are the store contradicting itself
+    /// (re-sync round C, round 2, R1).
     fn consume_cluster(&mut self, cluster_id: &[u8; 32]) -> Result<()> {
         let entry = self
             .spore_entries
@@ -2217,6 +2240,18 @@ impl ObjectOwner {
         Ok(())
     }
 
+    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
+    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
+    /// cells are counted by the whole script (`type_.as_slice() ==
+    /// issuer_type.as_slice()`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
+    /// Ok(Action::Update)`, `(1, 0) => Ok(Action::Destroy)`, `_ =>
+    /// Err(Error::IssuerCellsCountError)`, and a creation's args are its Type ID
+    /// (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN] { return
+    /// Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
+    /// first_output_index)`). The issuer id is the first 20 bytes of the script's
+    /// hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
+    /// more (token) bytes, so no id names two standards. The checks below are the
+    /// store contradicting itself (re-sync round C, round 2, R1).
     fn consume_mnft_issuer(&mut self, issuer_id: &[u8; 20]) -> Result<()> {
         let entry = self
             .mnft_entries
@@ -2260,11 +2295,14 @@ impl ObjectOwner {
             );
         }
         // An entry already not live is a chain shape, not a contradiction:
-        // one class id can have two live cells, under the class's `type`
-        // reference and under its binary by a data hash type (the class
-        // contract checks a creation against its own outputs only), and both
-        // can be burned (re-sync round C, rule 5). The live writer's step
-        // writes the same row (`consume_mnft_issuer_or_class`).
+        // one class id can have two live cells, by two routes
+        // (`db/writer/mnft.rs` `consume_mnft_issuer_or_class` quotes the
+        // lines): (a) the class's `type` reference and its binary by a data
+        // hash type in one transaction, v0.2.0 to develop; (b) two class
+        // cells under the `type` reference issued from anyone's own
+        // "issuer" script, every version. The id keeps ONE row; consuming it
+        // while it is not live changes nothing (re-sync round C, rule 5;
+        // round 2, R1).
         entry.is_live = false;
         entry.owner_lock_hash = None;
         Ok(())
@@ -2284,11 +2322,12 @@ impl ObjectOwner {
                 hex::encode(token_id)
             );
         }
+        // An entry already not live is a chain shape: one token id can have
+        // two live cells (re-sync round C, round 2, R1; `db/writer/mnft.rs`
+        // `consume_mnft_token_with_state` names both routes). The id keeps
+        // ONE row; consuming it while it is not live changes nothing.
         if !entry.is_live {
-            bail!(
-                "mNFT token already consumed: token_id=0x{}",
-                hex::encode(token_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone().ok_or_else(|| {
             anyhow!(

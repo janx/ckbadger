@@ -559,7 +559,12 @@ pub struct MnftItemDetailResponse {
     pub tx_hash: Option<String>,
     pub output_index: Option<i16>,
     pub class: MnftClassSummaryResponse,
-    pub issuer: MnftIssuerSummaryResponse,
+    /// The class's issuer, `None` when the index holds no m-NFT issuer row
+    /// of its id: the class contract takes any input whose type script HASH
+    /// starts with the class args' 20 bytes (`check_issuer_id`), so a class
+    /// can be issued from a cell under anyone's own type script, which is no
+    /// m-NFT issuer here (re-sync round C, round 2, R1).
+    pub issuer: Option<MnftIssuerSummaryResponse>,
     pub lifecycle: Vec<MnftLifecycleEventResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composition: Option<CollectionCompositionResponse>,
@@ -2048,33 +2053,30 @@ async fn get_object_item_detail(
             hex::encode(&object_id_bytes)
         ))
     })?;
-    let issuer_entry = state
+    let issuer = state
         .store
         .get_mnft(&issuer_id)
         .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| {
-            ApiError::internal(format!(
-                "mNFT issuer entry missing: issuer_id=0x{}, class_id=0x{}, object_id=0x{}",
+        .map(|issuer_entry| match &issuer_entry.extra {
+            ckbadger_store::types::ObjectExtra::MnftIssuer {
+                class_count,
+                set_count,
+                info,
+            } => Ok(MnftIssuerSummaryResponse {
+                issuer_id: format!("0x{}", hex::encode(&issuer_id)),
+                name: issuer_entry.name.clone(),
+                class_count: *class_count,
+                set_count: *set_count,
+                info_hex: info.as_ref().map(|v| format!("0x{}", hex::encode(v))),
+            }),
+            _ => Err(ApiError::internal(format!(
+                "invalid issuer extra type for mNFT token: issuer_id=0x{}, class_id=0x{}, object_id=0x{}",
                 hex::encode(&issuer_id),
                 hex::encode(&class_id),
                 hex::encode(&object_id_bytes)
-            ))
-        })?;
-    let (issuer_class_count, issuer_set_count, issuer_info) = match &issuer_entry.extra {
-        ckbadger_store::types::ObjectExtra::MnftIssuer {
-            class_count,
-            set_count,
-            info,
-        } => (*class_count, *set_count, info.clone()),
-        _ => {
-            return Err(ApiError::internal(format!(
-            "invalid issuer extra type for mNFT token: issuer_id=0x{}, class_id=0x{}, object_id=0x{}",
-            hex::encode(&issuer_id),
-            hex::encode(&class_id),
-            hex::encode(&object_id_bytes)
-        )))
-        }
-    };
+            ))),
+        })
+        .transpose()?;
 
     let live_outpoint = if entry.is_live {
         let map = state
@@ -2176,13 +2178,7 @@ async fn get_object_item_detail(
             configure: class_configure,
             permissions: super::asset_protocol::mnft_permissions(class_configure),
         },
-        issuer: MnftIssuerSummaryResponse {
-            issuer_id: format!("0x{}", hex::encode(&issuer_id)),
-            name: issuer_entry.name,
-            class_count: issuer_class_count,
-            set_count: issuer_set_count,
-            info_hex: issuer_info.map(|v| format!("0x{}", hex::encode(v))),
-        },
+        issuer,
         lifecycle,
         composition,
     })
@@ -2263,7 +2259,7 @@ pub(crate) fn mnft_class_cell_of_tx(
     }))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NftLifecycleStandard {
     MnftToken,
     DotBit,

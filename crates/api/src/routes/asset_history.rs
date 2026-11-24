@@ -346,8 +346,17 @@ pub(crate) fn canonical_versions(
             v.response.output_index,
         )
     });
+    // One live cell an item, but for an m-NFT token: one token id can have
+    // two live cells (re-sync round C, round 2, R1: the token binary under
+    // its registered data-hash pair beside the `type` pair in one
+    // transaction; two class cells of one class id each issuing it), each a
+    // live version of the token. A Spore's and an identity's id is unique
+    // where its contract runs (`db/writer/mnft.rs` names the routes; the
+    // `.bit Cell`, `.cell` name and `.bit` AccountCell under their binaries'
+    // data-hash pairs are a later round's).
     ensure!(
-        versions.iter().filter(|v| v.response.is_live).count() <= 1,
+        standard == NftLifecycleStandard::MnftToken
+            || versions.iter().filter(|v| v.response.is_live).count() <= 1,
         "multiple live item cells: item=0x{}",
         hex::encode(id)
     );
@@ -416,6 +425,26 @@ pub(crate) fn checked_versions(
             "item missing canonical history: 0x{}",
             hex::encode(id)
         )));
+    }
+    if standard == NftLifecycleStandard::MnftToken {
+        // ONE row a token id, though the id can have two live cells (re-sync
+        // round C, round 2, R1): the row is its last event's. A creation over
+        // a live row rewrites it with the new cell's owner; a consumption
+        // makes it not live while the other cell of the id may still live.
+        // So a live row's owner is a live version's, and a row not live may
+        // stand beside a live version.
+        if expected_live
+            && !data.iter().any(|v| {
+                v.response.is_live
+                    && Some(v.cell.lock_script_hash().as_slice()) == expected_owner.as_deref()
+            })
+        {
+            return Err(ApiError::internal(format!(
+                "item current owner disagrees with every live canonical cell: 0x{}",
+                hex::encode(id)
+            )));
+        }
+        return Ok(data);
     }
     if expected_live && !matches!(standard, NftLifecycleStandard::DotCell) {
         let actual = data

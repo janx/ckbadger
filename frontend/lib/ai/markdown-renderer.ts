@@ -1389,16 +1389,18 @@ export async function renderMarkdownPage(
         '',
         '## Issuer',
         '',
-        markdownTable(
-          ['field', 'value'],
-          [
-            ['issuerId', item.issuer.issuerId],
-            ['name', item.issuer.name ?? '-'],
-            ['classCount', item.issuer.classCount],
-            ['setCount', item.issuer.setCount],
-            ['infoHex', item.issuer.infoHex ?? '-'],
-          ]
-        ),
+        item.issuer === null
+          ? `No m-NFT issuer cell this index reads; issuer id ${item.class.issuerId}.`
+          : markdownTable(
+              ['field', 'value'],
+              [
+                ['issuerId', item.issuer.issuerId],
+                ['name', item.issuer.name ?? '-'],
+                ['classCount', item.issuer.classCount],
+                ['setCount', item.issuer.setCount],
+                ['infoHex', item.issuer.infoHex ?? '-'],
+              ]
+            ),
         '',
         '## Lifecycle',
         '',

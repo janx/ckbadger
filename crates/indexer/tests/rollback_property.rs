@@ -7067,6 +7067,248 @@ async fn burned_cluster_issuer_and_class_cells_are_written_alike_by_both_sync_pa
 }
 
 // ---------------------------------------------------------------------------
+// Round C, round 2, R1: two live m-NFT token cells of one token id
+// ---------------------------------------------------------------------------
+
+/// The m-NFT token binary by its data hash (`data1`), mainnet
+/// (`docs/metadata/scripts/m-nft.toml` `version_hash`): the token code by a
+/// pair the registry recognises beside its `type` one.
+const MNFT_TOKEN_BINARY_MAINNET: &str =
+    "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df";
+
+fn mnft_token_by_binary(class_id: &[u8], token_index: u32) -> Script {
+    Script {
+        code_hash: MNFT_TOKEN_BINARY_MAINNET.to_string(),
+        hash_type: "data1".to_string(),
+        ..create_mnft_token_type_script(class_id, token_index)
+    }
+}
+
+/// Route (a) of R1: ONE transaction issues token 0 of a class twice, under the
+/// token's `type` reference and under its binary by `data1` (from v0.2.0
+/// `check_nft_type` counts the outputs of its OWN code hash and hash type
+/// against the class's one increment, so each group passes).
+/// 1: the class (issued 0), owner 0x02; 2: the issue (the class consumed and
+/// created again, issued 1; the two token cells, owners 0x03 and 0x04);
+/// 3: the first token cell spent; 4: the second.
+fn one_token_id_twice_in_one_tx_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let issuer = [0x71u8; 20];
+    let mut class_id = issuer.to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(
+                    500,
+                    0x02,
+                    create_mnft_class_type_script(&issuer, 0),
+                    &create_mnft_class_data(10, 0, 0, "Twice", "issued twice"),
+                ),
+                plain(FUND - 501, 0x20),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0), funding(1)],
+            vec![
+                typed(
+                    500,
+                    0x02,
+                    create_mnft_class_type_script(&issuer, 0),
+                    &create_mnft_class_data(10, 1, 0, "Twice", "issued twice"),
+                ),
+                typed(
+                    500,
+                    0x03,
+                    create_mnft_token_type_script(&class_id, 0),
+                    &create_mnft_token_data(&[0u8; 8], 0, 0),
+                ),
+                typed(
+                    500,
+                    0x04,
+                    mnft_token_by_binary(&class_id, 0),
+                    &create_mnft_token_data(&[0u8; 8], 0, 0),
+                ),
+                plain(FUND - 1_001, 0x21),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 1)],
+            vec![plain(499, 0x03)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0201), 2)],
+            vec![plain(499, 0x04)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Route (b) of R1: two class cells of ONE class id under the class's `type`
+/// reference (the class contract's `check_issuer_id` takes any input whose
+/// type script HASH starts with the class args' 20 bytes, so an "issuer" of
+/// anyone's own type script raises its count twice from 0), each issuing
+/// token 0 in its own transaction.
+/// 1: the first class cell; 2: the second; 3: the first issues token 0
+/// (owner 0x03); 4: the second issues token 0 (owner 0x04); 5: the first
+/// token cell spent; 6: the second.
+fn one_token_id_from_two_class_cells_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let issuer = [0x72u8; 20];
+    let mut class_id = issuer.to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    let class = |issued: u32| {
+        typed(
+            500,
+            0x02,
+            create_mnft_class_type_script(&issuer, 0),
+            &create_mnft_class_data(10, issued, 0, "Twice", "two class cells"),
+        )
+    };
+    let token = |owner: u8| {
+        typed(
+            500,
+            owner,
+            create_mnft_token_type_script(&class_id, 0),
+            &create_mnft_token_data(&[0u8; 8], 0, 0),
+        )
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![class(0), plain(FUND - 501, 0x20)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![funding(1)],
+            vec![class(0), plain(FUND - 501, 0x21)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0101), 0), funding(2)],
+            vec![class(1), token(0x03), plain(FUND - 501, 0x22)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0201), 0), funding(3)],
+            vec![class(1), token(0x04), plain(FUND - 501, 0x23)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(5),
+        vec![tx(
+            0x0501,
+            vec![input(tx_hash(0x0301), 1)],
+            vec![plain(499, 0x03)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(6),
+        vec![tx(
+            0x0601,
+            vec![input(tx_hash(0x0401), 1)],
+            vec![plain(499, 0x04)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// R1: an m-NFT token id the contract does not make unique has ONE row; a
+/// creation over a live row rewrites it as a transfer does; a consumption of a
+/// row that is not live changes nothing. Spending the second cell of the id
+/// stopped both paths ("m-NFT token already consumed" in the bulk sync,
+/// "mnft token already consumed" on the live path). Neither stops now, the
+/// two paths write the same store at every tip (every cut, the parser ahead
+/// of the writer included), and every block rolls back byte for byte.
+async fn assert_one_token_id_twice(chain: &[BlockResponseWithCycles]) {
+    let last = chain.len() - 1;
+    for tip in 1..=last {
+        let (bulk, per_block, one_batch) = on_three_ways(chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        for (shape, live) in [
+            ("a block per batch", &per_block),
+            ("the chain in one batch", &one_batch),
+        ] {
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("tip {tip}: live ({shape}) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        for plan_cut in 2..=last {
+            let live = open_stores();
+            sync_prefix(&live, chain, &chunked_plan(chain.len(), plan_cut), 0, tip).await;
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("tip {tip}: live ({plan_cut} blocks a batch) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+    }
+    let forks: Vec<usize> = (1..last).collect();
+    assert_rollback_properties(chain, &single_block_plan(chain.len()), last, &forks).await;
+}
+
+#[tokio::test]
+async fn one_token_id_issued_twice_in_one_transaction_stops_neither_sync_path() {
+    assert_one_token_id_twice(&one_token_id_twice_in_one_tx_chain()).await;
+}
+
+#[tokio::test]
+async fn one_token_id_issued_by_two_class_cells_stops_neither_sync_path() {
+    assert_one_token_id_twice(&one_token_id_from_two_class_cells_chain()).await;
+}
+
+// ---------------------------------------------------------------------------
 // Round C, rule 4: the `.cell` namespace is a fact of the network
 // ---------------------------------------------------------------------------
 
