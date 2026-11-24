@@ -177,6 +177,52 @@ impl IdentityActionState {
     }
 }
 
+/// The fields of a `.bit` account that only a DAS witness states (the
+/// account's name, `registered_at`, `status`); `None` is unknown. The cell's
+/// own data and args state the rest (the account id, `expired_at`, the next
+/// account id), always from the cell at hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DotbitWitnessFields {
+    pub(crate) name: Option<String>,
+    pub(crate) registered_at: Option<u64>,
+    pub(crate) status: Option<u8>,
+}
+
+/// The one rule both sync paths apply to [`DotbitWitnessFields`] (re-sync
+/// round D, rule 3), field by field: this output's witness value, else the
+/// value the account's row already has, else unknown. Never a placeholder
+/// (the name of an account no witness has named is none, never its id in
+/// hex), and a later AccountCell whose transaction carries no AccountCellData
+/// witness for it erases nothing.
+///
+/// `existing` is the account's own `.bit` row: both paths read it under
+/// `(DotBit, account id)` (`identity_data` is keyed by the standard and the
+/// id), so another identity standard's item of the same id bytes (the `.cell`
+/// sub-name `alice` under `bit`, a did:ckb whose args are the account id) is
+/// another row and never reaches this merge. A `.bit` row whose extra is not
+/// `.bit`'s contributes nothing: every writer pairs the two.
+pub(crate) fn merge_dotbit_witness_fields(
+    witness: DotbitWitnessFields,
+    existing: Option<&IdentityEntry>,
+) -> DotbitWitnessFields {
+    let Some((
+        existing,
+        IdentityExtra::DotBit {
+            registered_at,
+            status,
+            ..
+        },
+    )) = existing.map(|entry| (entry, &entry.extra))
+    else {
+        return witness;
+    };
+    DotbitWitnessFields {
+        name: witness.name.or_else(|| existing.name.clone()),
+        registered_at: witness.registered_at.or(*registered_at),
+        status: witness.status.or(*status),
+    }
+}
+
 /// Per-item action, shared by bulk and live. Transaction-wide ActionData
 /// cannot turn an unchanged neighbour into a mint, transfer or recycle;
 /// classify from owner/expiry chain facts only. Collection activity handles
@@ -643,10 +689,6 @@ impl BatchWriter {
         state: &mut DotbitBatchState,
     ) -> Result<()> {
         let account = &account_output.account;
-        let account_name = account
-            .account
-            .clone()
-            .unwrap_or_else(|| format!("0x{}", hex::encode(&account.account_id)));
         let existing = state.get_account(self.store.as_ref(), &account.account_id)?;
         let consumed = state
             .consumed_for_actions
@@ -684,10 +726,20 @@ impl BatchWriter {
             None
         };
 
+        // The witness-stated fields: this witness's, else the row's (the
+        // `.bit` row of the id, read above), else none (rule 3).
+        let witnessed = merge_dotbit_witness_fields(
+            DotbitWitnessFields {
+                name: account.account.clone(),
+                registered_at: account.registered_at,
+                status: account.status,
+            },
+            existing.as_ref(),
+        );
         let entry = IdentityEntry {
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(account.owner_lock_hash.clone()),
-            name: Some(account_name),
+            name: witnessed.name,
             is_live: true,
             created_at_block: existing
                 .as_ref()
@@ -699,8 +751,8 @@ impl BatchWriter {
                 .unwrap_or_else(|| tx_hash.to_vec()),
             extra: IdentityExtra::DotBit {
                 expired_at: account.expired_at,
-                registered_at: account.registered_at,
-                status: account.status,
+                registered_at: witnessed.registered_at,
+                status: witnessed.status,
             },
         };
         batch.put_identity(&account.account_id, &entry);
@@ -961,6 +1013,80 @@ mod tests {
     use ckbadger_store::store::CkbadgerStore;
     use ckbadger_store::{CachedBlockHeader, LiveCellInfo, ScriptReferenceInfo, TxIndexEntry};
     use std::sync::Arc;
+
+    fn dotbit_row(
+        name: Option<&str>,
+        registered_at: Option<u64>,
+        status: Option<u8>,
+    ) -> IdentityEntry {
+        IdentityEntry {
+            standard: IdentityStandard::DotBit,
+            owner_lock_hash: Some(vec![0x11; 32]),
+            name: name.map(str::to_string),
+            is_live: true,
+            created_at_block: 1,
+            created_at_tx: vec![0x22; 32],
+            extra: IdentityExtra::DotBit {
+                expired_at: Some(4_102_444_800),
+                registered_at,
+                status,
+            },
+        }
+    }
+
+    fn fields(
+        name: Option<&str>,
+        registered_at: Option<u64>,
+        status: Option<u8>,
+    ) -> DotbitWitnessFields {
+        DotbitWitnessFields {
+            name: name.map(str::to_string),
+            registered_at,
+            status,
+        }
+    }
+
+    /// Re-sync round D, rule 3: field by field, this witness's value, else
+    /// the row's, else none; never a placeholder (the account's id in hex was
+    /// the name of an account no witness named, and a later witness-less
+    /// AccountCell erased what an earlier one stated).
+    #[test]
+    fn a_dotbit_accounts_witness_fields_are_this_witness_else_its_row_else_none() {
+        // No row, no witness: nothing is known, and nothing is made up.
+        assert_eq!(
+            merge_dotbit_witness_fields(fields(None, None, None), None),
+            fields(None, None, None)
+        );
+        // No row: the witness's.
+        assert_eq!(
+            merge_dotbit_witness_fields(
+                fields(Some("alice.bit"), Some(1_700_000_000), Some(1)),
+                None
+            ),
+            fields(Some("alice.bit"), Some(1_700_000_000), Some(1))
+        );
+        let row = dotbit_row(Some("alice.bit"), Some(1_700_000_000), Some(1));
+        // A witness that states nothing of the account: the row's, all three.
+        assert_eq!(
+            merge_dotbit_witness_fields(fields(None, None, None), Some(&row)),
+            fields(Some("alice.bit"), Some(1_700_000_000), Some(1))
+        );
+        // Field by field: what this witness states wins, the rest is the row's.
+        assert_eq!(
+            merge_dotbit_witness_fields(fields(None, Some(1_800_000_000), None), Some(&row)),
+            fields(Some("alice.bit"), Some(1_800_000_000), Some(1))
+        );
+        assert_eq!(
+            merge_dotbit_witness_fields(fields(Some("bob.bit"), None, Some(2)), Some(&row)),
+            fields(Some("bob.bit"), Some(1_700_000_000), Some(2))
+        );
+        // A row no witness has named stays nameless.
+        let nameless = dotbit_row(None, None, None);
+        assert_eq!(
+            merge_dotbit_witness_fields(fields(None, None, None), Some(&nameless)),
+            fields(None, None, None)
+        );
+    }
 
     /// One batch's .bit writer state, built the way `write_parsed_batch`
     /// builds it (one entity stats overlay), around a single write.

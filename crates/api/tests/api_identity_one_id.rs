@@ -638,6 +638,67 @@ async fn check_shared_id_at(written: Written, tip: usize) -> Vec<String> {
         .collect()
 }
 
+/// What the API says at `tip` of the two `.bit` accounts of blocks 1 and 2
+/// (rules 3 and 4).
+async fn check_dotbit_fields_at(written: Written, tip: usize) -> Vec<String> {
+    let app = app(written, tip).await;
+    let mut wrong = Vec::new();
+
+    // The account no witness names: no name, everywhere; its cells shown by
+    // their display, which names it by its id alone.
+    let path = format!("/assets/identities/dotbit/items/{}", hex(&NAMELESS));
+    if let Some(item) = answer(&app, &path, &mut wrong).await {
+        if !item["name"].is_null() {
+            wrong.push(format!("{path}: name {}, not null", item["name"]));
+        }
+    }
+    for tag in [NAMELESS_CREATED, NAMELESS_MOVED] {
+        check_display(&app, tag, &identity("dotbit", &NAMELESS, None), &mut wrong).await;
+    }
+    let path = "/assets/identities/dotbit/items?limit=50".to_string();
+    if let Some(list) = answer(&app, &path, &mut wrong).await {
+        let rows = rows_of(&list, &NAMELESS);
+        if rows.len() != 1 || !rows[0]["name"].is_null() {
+            wrong.push(format!("{path}: the nameless account: {rows:?}"));
+        }
+    }
+    let path = format!(
+        "/assets/identities/dotbit/items/{}/protocol",
+        hex(&NAMELESS)
+    );
+    answer(&app, &path, &mut wrong).await;
+
+    // The account re-created without its witness: the name, `registeredAt`
+    // and `status` its first witness stated.
+    let path = format!("/assets/identities/dotbit/items/{}", hex(&KEPT));
+    if let Some(item) = answer(&app, &path, &mut wrong).await {
+        for (field, expected) in [
+            ("name", serde_json::json!(KEPT_LABEL)),
+            ("registeredAt", serde_json::json!(KEPT_REGISTERED_AT)),
+            ("status", serde_json::json!(KEPT_STATUS)),
+            (
+                "txHash",
+                serde_json::json!(hex32(app.chain.tx_hash(KEPT_MOVED))),
+            ),
+        ] {
+            if item[field] != expected {
+                wrong.push(format!("{path}: {field} {}, not {expected}", item[field]));
+            }
+        }
+    }
+    check_display(
+        &app,
+        KEPT_MOVED,
+        &identity("dotbit", &KEPT, Some(KEPT_LABEL)),
+        &mut wrong,
+    )
+    .await;
+    wrong
+        .into_iter()
+        .map(|line| format!("{written:?}, tip {tip}: {line}"))
+        .collect()
+}
+
 /// Rules 1, 2 and 4 through the API, over a store each sync path wrote, with
 /// the `.cell` name burnt (tip 3) and registered again (tip 4) beside the
 /// `.bit` account of its id. RED at 4535d291: the live-written store at tip 3
@@ -654,6 +715,25 @@ async fn an_id_two_identity_standards_hold_is_served_by_each_over_either_sync_pa
     for tip in [3, 4] {
         for written in [Written::Live, Written::Bulk] {
             wrong.extend(check_shared_id_at(written, tip).await);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Rules 3 and 4 through the API, over a store each sync path wrote: the
+/// account no witness names is `name: null` on its item, in the list and in
+/// its cells' display (it was its id in hex), and its protocol evidence
+/// answers; the account re-created by a transaction without its
+/// AccountCellData witness keeps the name, `registeredAt` and `status` its
+/// first witness stated (they were the id in hex and absent). RED at
+/// 4535d291 (both sync paths alike): `"name": "0x6b6b…6b"`,
+/// `"name": "0x6c6c…6c"`, `registeredAt` and `status` absent.
+#[tokio::test]
+async fn a_dotbit_account_is_named_only_by_a_witness_over_either_sync_path() {
+    let mut wrong = Vec::new();
+    for tip in [2, 4] {
+        for written in [Written::Live, Written::Bulk] {
+            wrong.extend(check_dotbit_fields_at(written, tip).await);
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -9747,3 +9747,207 @@ async fn a_burnt_dotbit_account_and_a_dotcell_name_of_its_id_are_two_items_on_bo
 async fn a_burnt_dotcell_name_and_a_dotbit_account_of_its_id_are_two_items_on_both_sync_paths() {
     assert_shared_id_shape(SharedItem::Dotcell, false).await;
 }
+
+// ---------------------------------------------------------------------------
+// Re-sync round D, rule 3: a `.bit` account keeps the fields a witness stated
+// ---------------------------------------------------------------------------
+
+/// The `.bit` account a witness names (`named.bit`), and one no witness ever
+/// names.
+const NAMED_ACCOUNT: [u8; 20] = [0x6a; 20];
+const NAMELESS_ACCOUNT: [u8; 20] = [0x6b; 20];
+const NAMED_LABEL: &str = "named.bit";
+/// What the first and the third block's witnesses state of `named.bit`.
+const FIRST_REGISTERED_AT: u64 = 1_700_000_000;
+const FIRST_STATUS: u8 = 1;
+const LATER_REGISTERED_AT: u64 = 1_800_000_000;
+const LATER_STATUS: u8 = 2;
+
+/// 1: `named.bit` created with its AccountCellData witness (name,
+///    `registered_at` 1,700,000,000, `status` 1; tx 0x0101, owner 0x61), and
+///    an account no witness names (tx 0x0102, owner 0x62);
+/// 2: `named.bit` re-created under a new owner (0x63) by a transaction that
+///    carries no AccountCellData witness (0x0201); the nameless account moved
+///    the same way (0x0202, owner 0x64);
+/// 3: `named.bit` re-created with a witness stating `registered_at`
+///    1,800,000,000 and `status` 2 (0x0301);
+/// 4: `named.bit` re-created again without a witness (0x0401).
+fn dotbit_witness_fields_chain() -> Vec<BlockResponseWithCycles> {
+    use crate::object_protocol_state::encode_dotbit_account_cell_witness_at;
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let account = |capacity_ckb: u64, owner: u8, id: [u8; 20]| {
+        typed(capacity_ckb, owner, dotbit_type(), &dotbit_data(id))
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x0101,
+                vec![funding(0)],
+                vec![
+                    account(1_000, 0x61, NAMED_ACCOUNT),
+                    plain(FUND - 1_001, 0x20),
+                ],
+                vec![encode_dotbit_account_cell_witness_at(
+                    &NAMED_ACCOUNT,
+                    NAMED_LABEL,
+                    FIRST_REGISTERED_AT,
+                    FIRST_STATUS,
+                )],
+            ),
+            tx(
+                0x0102,
+                vec![funding(1)],
+                vec![
+                    account(1_000, 0x62, NAMELESS_ACCOUNT),
+                    plain(FUND - 1_001, 0x21),
+                ],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(2),
+        vec![
+            tx(
+                0x0201,
+                vec![input(tx_hash(0x0101), 0)],
+                vec![account(999, 0x63, NAMED_ACCOUNT)],
+                vec![],
+            ),
+            tx(
+                0x0202,
+                vec![input(tx_hash(0x0102), 0)],
+                vec![account(999, 0x64, NAMELESS_ACCOUNT)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![account(998, 0x63, NAMED_ACCOUNT)],
+            vec![encode_dotbit_account_cell_witness_at(
+                &NAMED_ACCOUNT,
+                NAMED_LABEL,
+                LATER_REGISTERED_AT,
+                LATER_STATUS,
+            )],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![account(997, 0x63, NAMED_ACCOUNT)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// A `.bit` account's witness-stated fields as its row holds them: name,
+/// `registered_at`, `status`.
+fn dotbit_witness_fields(
+    store: &CkbadgerStore,
+    id: &[u8; 20],
+) -> (Option<String>, Option<u64>, Option<u8>) {
+    let entry = identity_entry(store, ckbadger_store::types::IdentityStandard::DotBit, id)
+        .unwrap_or_else(|| panic!("the .bit row of 0x{}", hex::encode(id)));
+    let ckbadger_store::types::IdentityExtra::DotBit {
+        registered_at,
+        status,
+        ..
+    } = entry.extra
+    else {
+        panic!("a .bit row with another extra: {:?}", entry.extra)
+    };
+    (entry.name, registered_at, status)
+}
+
+/// Rule 3: a `.bit` account's name, `registered_at` and `status` are this
+/// witness's value, else the row's, else none, by one function both sync
+/// paths call. A re-creation whose transaction carries no AccountCellData
+/// witness keeps what an earlier witness stated; a later witness that states
+/// them wins; an account no witness names has no name (never its id in hex).
+/// Neither path stops; the bulk sync and the live path (a block a batch, the
+/// chain in one batch, every cut, the parser ahead of the writer) write one
+/// store at every tip; every block rolls back byte for byte, and its replay
+/// merges from the row the rollback restored to the same store.
+///
+/// RED at 4535d291 (both paths alike): at tip 1 the nameless account's name
+/// was `Some("0x6b6b…6b")`; at tip 2 `named.bit`'s row was `(Some("0x6a6a…6a"),
+/// None, None)`: the re-creation without a witness erased all three.
+#[tokio::test]
+async fn a_dotbit_account_keeps_the_fields_a_witness_stated_on_both_sync_paths() {
+    let chain = dotbit_witness_fields_chain();
+    let last = chain.len() - 1;
+    let named = |registered_at, status| {
+        (
+            Some(NAMED_LABEL.to_string()),
+            Some(registered_at),
+            Some(status),
+        )
+    };
+    let expected = [
+        None,
+        Some(named(FIRST_REGISTERED_AT, FIRST_STATUS)),
+        Some(named(FIRST_REGISTERED_AT, FIRST_STATUS)),
+        Some(named(LATER_REGISTERED_AT, LATER_STATUS)),
+        Some(named(LATER_REGISTERED_AT, LATER_STATUS)),
+    ];
+    assert_eq!(expected.len(), chain.len(), "one expectation a block");
+    let mut wrong = Vec::new();
+    for (tip, expected) in expected.iter().enumerate().skip(1) {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        assert_three_ways_write_one_store_at(
+            &format!("tip {tip}: "),
+            &bulk,
+            &per_block,
+            &one_batch,
+        );
+        for plan_cut in 2..=last {
+            let live = open_stores();
+            sync_prefix(&live, &chain, &chunked_plan(chain.len(), plan_cut), 0, tip).await;
+            compare_dumps(
+                &rows_both_paths_write(&live.domain),
+                &rows_both_paths_write(&bulk.domain),
+                &format!("tip {tip}: live ({plan_cut} blocks a batch) vs the bulk sync"),
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let named = Some(dotbit_witness_fields(store, &NAMED_ACCOUNT));
+            if named != *expected {
+                wrong.push(format!(
+                    "tip {tip}, {path}: named.bit's witness-stated fields are {named:?}, not {:?}",
+                    expected
+                ));
+            }
+            let nameless = dotbit_witness_fields(store, &NAMELESS_ACCOUNT);
+            if nameless != (None, None, None) {
+                wrong.push(format!(
+                    "tip {tip}, {path}: the account no witness names holds {nameless:?}, \
+                     not (None, None, None)"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let forks: Vec<usize> = (0..last).collect();
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), last, &forks).await;
+}

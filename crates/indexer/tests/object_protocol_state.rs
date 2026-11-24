@@ -81,6 +81,18 @@ pub(crate) fn encode_molecule_dynvec(items: &[Vec<u8>]) -> Vec<u8> {
 }
 
 pub(crate) fn encode_dotbit_account_cell_witness(account_id: &[u8; 20], account: &str) -> String {
+    encode_dotbit_account_cell_witness_at(account_id, account, 0, 0)
+}
+
+/// A DAS AccountCellData v3 witness naming `account_id` as `account` and
+/// stating its `registered_at` (entity field 2; 0 is read as unknown) and
+/// `status` (field 6).
+pub(crate) fn encode_dotbit_account_cell_witness_at(
+    account_id: &[u8; 20],
+    account: &str,
+    registered_at: u64,
+    status: u8,
+) -> String {
     let account_items = account
         .strip_suffix(".bit")
         .unwrap_or(account)
@@ -95,11 +107,11 @@ pub(crate) fn encode_dotbit_account_cell_witness(account_id: &[u8; 20], account:
     let entity = encode_molecule_table(&[
         account_id.to_vec(),
         encode_molecule_dynvec(&account_items),
+        registered_at.to_le_bytes().to_vec(),
         0u64.to_le_bytes().to_vec(),
         0u64.to_le_bytes().to_vec(),
         0u64.to_le_bytes().to_vec(),
-        0u64.to_le_bytes().to_vec(),
-        vec![0],
+        vec![status],
         encode_molecule_dynvec(&[]),
         vec![0],
         0u64.to_le_bytes().to_vec(),

@@ -1866,17 +1866,24 @@ impl ObjectOwner {
             );
         }
 
-        let account_name = dotbit
-            .account
-            .clone()
-            .unwrap_or_else(|| format!("0x{}", hex::encode(&account_id)));
+        // The witness-stated fields by the one rule both paths call (re-sync
+        // round D, rule 3): this witness's, else the `.bit` row's (`existing`,
+        // the entry the reducer already holds), else none.
+        let witnessed = crate::db::writer::dotbit::merge_dotbit_witness_fields(
+            crate::db::writer::dotbit::DotbitWitnessFields {
+                name: dotbit.account.clone(),
+                registered_at: dotbit.registered_at,
+                status: dotbit.status,
+            },
+            existing.as_ref(),
+        );
 
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DotBit,
                 owner_lock_hash: Some(owner_lock.clone()),
-                name: Some(account_name),
+                name: witnessed.name,
                 is_live: true,
                 created_at_block: existing
                     .as_ref()
@@ -1888,8 +1895,8 @@ impl ObjectOwner {
                     .unwrap_or_else(|| tx.tx_hash.to_vec()),
                 extra: IdentityExtra::DotBit {
                     expired_at: dotbit.expired_at,
-                    registered_at: dotbit.registered_at,
-                    status: dotbit.status,
+                    registered_at: witnessed.registered_at,
+                    status: witnessed.status,
                 },
             },
         );
