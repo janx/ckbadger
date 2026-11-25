@@ -563,17 +563,29 @@ block 20,500,000): the two give the same name, `registered_at` and `status` for 
 the other 8 are DAS root AccountCells, which neither reading reads (they name no account). The
 stricter read of round E (an entity's name must read and hash, F5) was checked after it on 7,690
 account cells of the 400 newest and 400 oldest AccountCell transactions, asked of the node by an
-independent reader (7,284 commit to a v2 entity, 406 to a v4): none changes. Where the index and the
-protocol evidence could still differ (an entity whose name reads and hashes while another of its
-fields has the wrong width, or a v2 entity under the label 1), the current DAS contracts admit no
-such cell: dotbitHQ/did-contracts 5186304b decodes the entity of every AccountCell an action
-creates or updates (account-cell-type entry.rs 66-68, 117-119, 307; proposal-cell-type 197,
-682-686) by `util::parse_account_cell_witness` (libs/das-core/src/util.rs 988-1043: v1 refused,
-1006-1009; v2, v3, v4 each by its own layout), which checks the entity's hash and decodes it with
-`from_compatible_slice` (libs/witness-parser/src/parsers/v1/witness_parser.rs 368-389: every field
-of the version's layout read at its width, extra trailing fields allowed). That rests on the source
-read; the cells earlier deployments of the account type validated (v1 entities among them) are not
-covered by it (re-sync round E, round 4, J2: a STOP for the lead). Measured on mainnet to block 21,099,256 (a store
+independent reader (7,284 commit to a v2 entity, 406 to a v4): none changes. The index and the
+protocol evidence take one entity by one read, and could still differ at two seams (re-sync round
+E, round 6, M2). (1) Widths and a record's field count: an entity whose name reads and hashes while
+another field has the wrong width, or a record table of more than five fields, which the evidence
+refuses (`parser/dotbit.rs`, ".bit Record field count invalid") while the index reads the entity.
+dotbitHQ/did-contracts 5186304b closes it for the current contracts, though not by the entity's
+first decode: `util::parse_account_cell_witness` (libs/das-core/src/util.rs 988-1043: v1 refused,
+1006-1009) checks the entity's hash and decodes it with `from_compatible_slice`
+(libs/witness-parser/src/parsers/v1/witness_parser.rs 368-389), the compatible mode, which admits
+more fields than the layout (a record of six fields, an entity of twelve). What closes it is
+`verify_account_witness_consistent` (libs/das-core/src/verifiers/account_cell.rs 303-446; called
+by account-cell-type 130, 140, 313, 551, 740, 907, 1081, 1092, 1130, 1141, 1174, 1192, 1251, 1276,
+1300, 1325, proposal-cell-type 689, offer-cell-type 294, account-sale-cell-type 426, 436,
+sub-account-cell-type 106): every path that updates an AccountCell requires the output to be
+version 4 and re-reads it by `try_into_latest()`, which is `AccountCellDataReader::from_slice`, the
+STRICT verify (libs/das-types/rust/src/mixer.rs 337: every field at its width, each record five
+fields); a new AccountCell is re-read the same way (proposal-cell-type 735-743). (2) A record's
+`label` that is not UTF-8, which no line of the source checks (a record's type and key are bound to
+the key namespace at `edit_records`; its label is read by no line of `contracts/` or
+`libs/das-core`): the protocol evidence then says `witnessUnreadable` for an entity the index reads
+(`routes/asset_protocol.rs`, the record's `from_utf8`). Not established: the cells earlier
+deployments of the account type validated (v1 entities among them); the source read covers the
+current contracts alone. Measured on mainnet to block 21,099,256 (a store
 synced by 4535d291): 250,043 `.bit` accounts, 5,859 live; none named by its id in hex, none whose
 name does not end in `.bit`, none without `registered_at` or `status` (status values seen: 0, 1,
 3, 153). So at that tip the merge's "else the row's" and "else none" shapes have no instance; the

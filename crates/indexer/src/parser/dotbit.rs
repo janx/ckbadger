@@ -85,14 +85,25 @@ impl DotbitWitnessBundle {
     /// nothing of THIS cell, even when another entity states its id.
     ///
     /// The index and the protocol evidence ([`read_dotbit_account_cell_data`])
-    /// take one entity by this read; they could differ only on an entity whose
-    /// name reads and hashes while another field has the wrong width, which
-    /// the current DAS contracts admit for no AccountCell they create or
-    /// update (did-contracts 5186304b: `parse_account_cell_witness`,
-    /// libs/das-core/src/util.rs 988-1043, decodes the committed entity with
-    /// `from_compatible_slice`, witness_parser.rs 368-389; v1 refused). Cells
-    /// earlier deployments validated are not covered by that source
-    /// (`docs/STORE_SCHEMA.md`; re-sync round E, round 4, J2).
+    /// take one entity by this read; they could differ at two seams (re-sync
+    /// round E, round 6, M2; `docs/STORE_SCHEMA.md`). (1) Widths and a
+    /// record's field count (an entity whose name reads and hashes while
+    /// another field has the wrong width, or a record of more than five
+    /// fields, which the evidence refuses and the index reads): closed for the
+    /// current DAS contracts (did-contracts 5186304b) not by the first decode,
+    /// `parse_account_cell_witness` (libs/das-core/src/util.rs 988-1043; v1
+    /// refused), whose `from_compatible_slice` (witness_parser.rs 368-389) is
+    /// the compatible mode and admits more fields than the layout, but by
+    /// `verify_account_witness_consistent` (libs/das-core/src/verifiers/
+    /// account_cell.rs 303-446), which every path that updates an AccountCell
+    /// calls: the output must be version 4 and is re-read by
+    /// `try_into_latest()` = `AccountCellDataReader::from_slice`, the strict
+    /// verify (libs/das-types/rust/src/mixer.rs 337); a new AccountCell is
+    /// re-read the same way (proposal-cell-type 735-743). (2) A record's
+    /// `label` that is not UTF-8, which no line of the source checks: the
+    /// evidence then says `witnessUnreadable` for an entity the index reads
+    /// (`routes/asset_protocol.rs`). Not established: the cells earlier
+    /// deployments validated.
     ///
     /// Per AccountCell output: one map lookup by the id and a blake2b of each
     /// entity of that id until one hashes to the commitment (mainnet's carry
