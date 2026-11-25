@@ -2053,3 +2053,111 @@ async fn a_registration_that_re_creates_the_ring_root_touches_the_name_alone() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A DAS `ActionData` witness: `"das"` + type `0x00000000` + the molecule
+/// table `{ action: Bytes, params: Bytes }` with empty params (the bytes of
+/// the indexer's test fixture `parser::dotbit::fixtures::das_action_witness`).
+fn das_action_witness(action: &str) -> String {
+    let bytes = |payload: &[u8]| {
+        let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(payload);
+        out
+    };
+    let fields = [bytes(action.as_bytes()), bytes(&[])];
+    let header = 4 + 4 * fields.len();
+    let total = header + fields.iter().map(Vec::len).sum::<usize>();
+    let mut table = (total as u32).to_le_bytes().to_vec();
+    let mut offset = header as u32;
+    for field in &fields {
+        table.extend_from_slice(&offset.to_le_bytes());
+        offset += field.len() as u32;
+    }
+    for field in &fields {
+        table.extend_from_slice(field);
+    }
+    let mut witness = b"das".to_vec();
+    witness.extend_from_slice(&[0, 0, 0, 0]);
+    witness.extend_from_slice(&table);
+    hex(&witness)
+}
+
+/// Re-sync round E, round 7, N1: block 1 registers `kept.bit`; block 2 holds
+/// a transaction with the DAS action `edit_account_sale` that consumes and
+/// creates no AccountCell (mainnet's 18,069: only an AccountSaleCell), beside
+/// `kept.bit` moved.
+fn das_action_without_an_account_cell_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let kept_witness = das_account_witness(&KEPT, KEPT_LABEL, KEPT_REGISTERED_AT, KEPT_STATUS);
+    let kept = tx(
+        &mut c,
+        KEPT_CREATED,
+        &[(GENESIS_CELLBASE, 0)],
+        vec![
+            account_cell(&KEPT, Some(&kept_witness), 1_000),
+            plain(FUND - 1_001, 0x22),
+        ],
+        vec!["0x".to_string(), kept_witness.clone()],
+    );
+    let b1 = c.block(1, 0, vec![kept]);
+    let sale = tx(
+        &mut c,
+        0x0e01,
+        &[(GENESIS_CELLBASE, 1)],
+        vec![plain(FUND - 1, 0x23)],
+        vec![das_action_witness("edit_account_sale")],
+    );
+    let kept_moved = tx(
+        &mut c,
+        KEPT_MOVED,
+        &[(KEPT_CREATED, 0)],
+        vec![account_cell(&KEPT, None, 999)],
+        vec![],
+    );
+    let b2 = c.block(2, 0, vec![sale, kept_moved]);
+    (c, vec![genesis, b1, b2])
+}
+
+/// Re-sync round E, round 7, N1: over a store each sync path wrote, every
+/// page of the `.bit` collection's two feeds answers 200 and `total` is the
+/// rows the pages list (the transaction with a DAS action and no AccountCell
+/// has no row). The bulk-written store listed it, and its page answered 500
+/// ("the collection's activity index lists it, but it touched no item of the
+/// collection"), a refusal that stays.
+#[tokio::test]
+async fn the_dotbit_feeds_list_no_transaction_that_touched_no_account_cell() {
+    let mut wrong = Vec::new();
+    for written in [Written::Bulk, Written::Live] {
+        let app = app_over(written, das_action_without_an_account_cell_fixture(), 2).await;
+        for route in ["activity-feed", "transactions"] {
+            let mut rows = 0u64;
+            let mut total = None;
+            let mut cursor: Option<String> = None;
+            loop {
+                let path = match &cursor {
+                    Some(cursor) => {
+                        format!("/assets/identities/dotbit/{route}?limit=1&cursor={cursor}")
+                    }
+                    None => format!("/assets/identities/dotbit/{route}?limit=1"),
+                };
+                let (status, page) = get_json(&app.app, &path).await;
+                if status != StatusCode::OK {
+                    wrong.push(format!("{written:?}: {path}: {status} {page}"));
+                    break;
+                }
+                rows += page["data"].as_array().map_or(0, |data| data.len() as u64);
+                total = page["total"].as_u64();
+                match page["nextCursor"].as_str() {
+                    Some(next) if page["hasMore"] == true => cursor = Some(next.to_string()),
+                    _ => break,
+                }
+            }
+            if total != Some(rows) {
+                wrong.push(format!(
+                    "{written:?}: {route}: total {total:?}, the pages list {rows} rows"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

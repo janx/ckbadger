@@ -472,6 +472,11 @@ pub(crate) mod tests {
                     "the Nervape Shadow Lock's testnet deployment imported, named and counted \
                      (its data1 reference, as on mainnet)"
                 )
+                // Round 7 (N1): the `.bit` collection activity index.
+                && words.contains(
+                    "a .bit collection activity row only for a transaction that consumed or \
+                     created an AccountCell on both sync paths"
+                )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
         );

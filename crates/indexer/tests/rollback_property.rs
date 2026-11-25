@@ -12017,3 +12017,99 @@ async fn a_cell_under_an_unread_binary_is_an_ordinary_cell() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert_written_alike_everywhere("cells under unread binaries", &chain).await;
 }
+
+// ---------------------------------------------------------------------------
+// Re-sync round E, round 7, N1: the `.bit` collection activity index lists a
+// transaction only when it touched an AccountCell the index holds
+// ---------------------------------------------------------------------------
+
+/// A DAS `ActionData` witness: `"das"` + type `0x00000000` + the molecule
+/// table `{ action: Bytes, params: Bytes }` with empty params (the bytes of
+/// the in-crate fixture `parser::dotbit::fixtures::das_action_witness`, which
+/// an integration test cannot reach).
+fn das_action_witness(action: &str) -> String {
+    let bytes = |payload: &[u8]| {
+        let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(payload);
+        out
+    };
+    let fields = [bytes(action.as_bytes()), bytes(&[])];
+    let header = 4 + 4 * fields.len();
+    let total = header + fields.iter().map(Vec::len).sum::<usize>();
+    let mut table = (total as u32).to_le_bytes().to_vec();
+    let mut offset = header as u32;
+    for field in &fields {
+        table.extend_from_slice(&offset.to_le_bytes());
+        offset += field.len() as u32;
+    }
+    for field in &fields {
+        table.extend_from_slice(field);
+    }
+    let mut witness = b"das".to_vec();
+    witness.extend_from_slice(&[0, 0, 0, 0]);
+    witness.extend_from_slice(&table);
+    format!("0x{}", hex::encode(witness))
+}
+
+/// 1: `moves.bit` registered (an ordinary `.bit` transaction); 2: a
+/// transaction carrying the DAS action `edit_account_sale` (a mapped action,
+/// an Update) that consumes and creates no AccountCell (mainnet's 18,069:
+/// only an AccountSaleCell), beside `moves.bit` moved to a new lock.
+fn das_action_without_an_account_cell_chain() -> Vec<BlockResponseWithCycles> {
+    let witness = encode_dotbit_account_cell_witness(&MOVES_ACCOUNT_ID, "moves.bit");
+    let account = |capacity: u64, owner: u8| {
+        typed(
+            capacity,
+            owner,
+            dotbit_type(),
+            &dotbit_data_of(MOVES_ACCOUNT_ID, &witness),
+        )
+    };
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        T_EVENING,
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![account(1_000, 0x01), plain(FUND - 1_001, 0x20)],
+            vec![witness.clone()],
+        )],
+    );
+    chain.push(
+        T_EVENING + 10 * MINUTE,
+        vec![
+            tx(
+                0x0201,
+                vec![funding(1)],
+                vec![plain(FUND - 1, 0x21)],
+                vec![das_action_witness("edit_account_sale")],
+            ),
+            tx(
+                0x0202,
+                vec![input(tx_hash(0x0101), 0)],
+                vec![account(999, 0x02)],
+                vec![witness.clone()],
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+/// Re-sync round E, round 7, N1: a transaction with a mapped DAS action and
+/// no AccountCell among its inputs and outputs has no `.bit` collection
+/// activity row, no daily count and no activity count, on either path: the
+/// bulk sync wrote all three, the live path none (the bed: 18,076 of 653,283
+/// rows of mainnet's `.bit` feed). The two paths write the same store at
+/// every tip and every cut, and roll back byte for byte.
+#[tokio::test]
+async fn a_das_action_without_an_account_cell_has_no_dotbit_collection_row_on_either_path() {
+    assert_written_alike_everywhere(
+        "a DAS action without an AccountCell",
+        &das_action_without_an_account_cell_chain(),
+    )
+    .await;
+}

@@ -409,7 +409,13 @@ use rocksdb::DB;
 ///   imported on testnet (round 6, M1): a testnet store names its cells and
 ///   counts them under its family, as mainnet's (the registry read the
 ///   reference on both networks already: a data-hash reference is a binary
-///   pair; no registered pair changes, the pin below keeps its 271 rows). A
+///   pair; no registered pair changes, the pin below keeps its 271 rows).
+///   A `.bit` collection activity row exists exactly for a transaction that
+///   consumed or created an AccountCell the index holds, on both sync paths
+///   (round 7, N1): a store a bulk sync wrote before holds a row, a daily
+///   count and an activity count for every transaction with a mapped DAS
+///   action and no AccountCell (mainnet at block 21,102,944: 18,076 rows of
+///   653,283), which the live path never wrote. A
 ///   layout-12 store read the other network's `type` pairs as the protocol's
 ///   and these binaries' pairs as the items': a `.bit Cell` under its binary
 ///   was an identity (two of one id spent stopped both sync paths). Every
@@ -461,7 +467,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      cell under any other binary by a data hash type an ordinary cell: the .bit Cell, .bit \
      AccountCell, RGB++ lock and BTC time lock binaries, and every build no source is shown to \
      be), the Nervape Shadow Lock's testnet deployment imported, named and counted (its data1 \
-     reference, as on mainnet)";
+     reference, as on mainnet), a .bit collection activity row only for a transaction that \
+     consumed or created an AccountCell on both sync paths";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

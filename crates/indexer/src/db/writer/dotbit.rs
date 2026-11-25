@@ -315,6 +315,17 @@ pub(crate) fn das_action_to_asset_action(action: &str) -> Option<AssetAction> {
 
 /// Resolve .bit collection activity for a single transaction.
 ///
+/// A `.bit` collection activity row exists exactly for a transaction that
+/// consumed or created an AccountCell the index holds (re-sync round E,
+/// round 7, N1): with both id sets empty there is no entry, decided here
+/// before the action is looked at, so both sync paths give one answer (the
+/// live path reaches this builder only for such a transaction; the bulk sync
+/// asks it for every transaction, and wrote a row, a daily count and an
+/// activity count for a mapped DAS action that touched no AccountCell:
+/// mainnet's `edit_account_sale` on an AccountSaleCell alone, and actions of
+/// an earlier AccountCell type the registry does not hold). The DAS action
+/// says what the row's action IS, never whether there is a row.
+///
 /// Uses the parsed DAS action to determine the correct `AssetAction`, with
 /// neighbor suppression: for `confirm_proposal`, only new accounts (in
 /// outputs but NOT inputs) get Mint; for `recycle_expired_account`, only
@@ -327,6 +338,9 @@ pub(crate) fn build_dotbit_tx_activity_entry<S: BuildHasher>(
     block_hash: &[u8],
     timestamp_ms: i64,
 ) -> Option<ObjectCollectionActivityEntry> {
+    if created_account_ids.is_empty() && consumed_account_ids.is_empty() {
+        return None;
+    }
     let actions = match das_action.and_then(das_action_to_asset_action) {
         Some(asset_action) => match asset_action {
             AssetAction::Mint => {
@@ -2004,6 +2018,42 @@ mod tests {
             das_action_to_asset_action("sell_account"),
             Some(AssetAction::Transfer)
         ));
+    }
+
+    /// Re-sync round E, round 7, N1: a `.bit` collection activity row exists
+    /// exactly for a transaction that consumed or created an AccountCell the
+    /// index holds. A mapped action (`edit_account_sale`, an Update) with no
+    /// AccountCell on either side has no row (mainnet: 18,069 such
+    /// transactions touch only an AccountSaleCell); the same action with an
+    /// account consumed and created keeps the row it gives.
+    #[test]
+    fn a_mapped_das_action_without_an_account_cell_has_no_collection_activity_row() {
+        let none: HashSet<Vec<u8>> = HashSet::new();
+        let entry = build_dotbit_tx_activity_entry(
+            Some("edit_account_sale"),
+            &none,
+            &none,
+            &[0xAAu8; 32],
+            &[0xBBu8; 32],
+            1_700_000_000_000,
+        );
+        assert!(
+            entry.is_none(),
+            "no AccountCell, no row: {:?}",
+            entry.map(|entry| entry.actions)
+        );
+        let one: HashSet<Vec<u8>> = HashSet::from([vec![0x11; 20]]);
+        let entry = build_dotbit_tx_activity_entry(
+            Some("edit_account_sale"),
+            &one,
+            &one,
+            &[0xAAu8; 32],
+            &[0xBBu8; 32],
+            1_700_000_000_000,
+        )
+        .expect("an account consumed and created keeps its row");
+        assert_eq!(entry.actions, vec![AssetAction::Update]);
+        assert_eq!(entry.tx_hash, vec![0xAA; 32]);
     }
 
     #[test]
