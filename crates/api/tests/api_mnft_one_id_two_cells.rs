@@ -1575,15 +1575,19 @@ async fn sweep_routes(
                 }
                 // Round 7, P4 (L2): a mint row names the class cell its
                 // transaction created last (the highest output index), by
-                // its out point's index and its lock.
+                // its out point's index and its lock. Round 8, T1: a mint
+                // row of a transaction that created a cell of the class MUST
+                // name it (a row naming none fails), and any row naming one
+                // names that one.
                 let class_cell = &row["itemContext"]["classCell"];
-                if !class_cell.is_null() {
-                    let expected = sweep
-                        .class_cells
-                        .iter()
-                        .filter(|((tag, _), _)| hex32(sweep.chain.tx_hash(*tag)) == hash)
-                        .max_by_key(|((_, index), _)| *index)
-                        .map(|((_, index), owner)| (i64::from(*index), lock_hash(*owner)));
+                let expected = sweep
+                    .class_cells
+                    .iter()
+                    .filter(|((tag, _), _)| hex32(sweep.chain.tx_hash(*tag)) == hash)
+                    .max_by_key(|((_, index), _)| *index)
+                    .map(|((_, index), owner)| (i64::from(*index), lock_hash(*owner)));
+                let mint = row["itemContext"]["action"] == "mint";
+                if (mint && expected.is_some()) || !class_cell.is_null() {
                     let stated = class_cell["outputIndex"]
                         .as_i64()
                         .zip(class_cell["lockHash"].as_str().map(str::to_string));
