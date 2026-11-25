@@ -441,12 +441,53 @@ fn changes_of(context: &serde_json::Value) -> BTreeSet<&'static str> {
     .collect()
 }
 
+/// The rows of each identity collection's activity list at the fixture's
+/// tip, `(block, tx index, actions)` in position order: what each row holds,
+/// stated (round 3, U7: the test compared a row with its feed row alone, and
+/// since both come from one recorded action two equal wrong answers passed).
+fn expected_rows(collection: &str) -> Vec<(i64, i64, Vec<&'static str>)> {
+    match collection {
+        "dotbit" => vec![
+            (1, 1, vec!["mint"]),
+            (2, 1, vec!["update"]),
+            (2, 2, vec!["update"]),
+            (2, 3, vec!["transfer"]),
+            (3, 1, vec!["mint", "update"]),
+            (3, 2, vec!["update"]),
+            (3, 3, vec!["recycle", "update"]),
+            (3, 4, vec!["update"]),
+        ],
+        "did_ckb" => vec![
+            (4, 1, vec!["mint"]),
+            (5, 1, vec!["update"]),
+            (6, 1, vec!["transfer"]),
+            (7, 1, vec!["burn"]),
+        ],
+        "bit_cell" => vec![
+            (4, 1, vec!["mint"]),
+            (5, 2, vec!["update"]),
+            (6, 2, vec!["renew"]),
+            (7, 2, vec!["transfer"]),
+            (8, 1, vec!["burn"]),
+        ],
+        "dotcell" => vec![
+            (5, 3, vec!["mint"]),
+            (6, 3, vec!["mint", "update"]),
+            (7, 3, vec!["transfer"]),
+        ],
+        other => panic!("no identity collection {other:?}"),
+    }
+}
+
 /// Every row of each identity collection's activity list holds the actions
-/// that, mapped through the one collection vocabulary, are the changes the
-/// row's `collectionContext` counts on the feed (minted, burned, transferred,
-/// updated each present or absent alike), over a store the bulk sync wrote
-/// and one the live path wrote; and the two lists hold the same transactions
-/// (`.bit` 8, did:ckb 4, `.bit Cell` 5, `.cell` 3). Before round 1: `.bit` case 1 and 2
+/// [`expected_rows`] states, and they, mapped through the one collection
+/// vocabulary, are the changes the row's `collectionContext` counts on the
+/// feed (minted, burned, transferred, updated each present or absent alike),
+/// over a store the bulk sync wrote and one the live path wrote. Which
+/// transactions have a row is what the stated rows pin: the feed pages the
+/// index the list reads (`nft_collection_activity_page`), so the two hold the
+/// same transactions by construction (round 3, U7: this said "the two lists
+/// hold the same transactions", which could not fail). Before round 1: `.bit` case 1 and 2
 /// said transfer where the feed said updated, case 3 update where it said
 /// transferred, case 4's registration mint where it said minted and updated,
 /// its lone rewrite and case 6 had no row, case 5 said recycle alone where it
@@ -459,12 +500,7 @@ async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_eit
     let mut wrong = Vec::new();
     for written in [Written::Bulk, Written::Live] {
         let app = app_over(written, fixture(), 8).await;
-        for (collection, rows_expected) in [
-            ("dotbit", 8),
-            ("did_ckb", 4),
-            ("bit_cell", 5),
-            ("dotcell", 3),
-        ] {
+        for collection in ["dotbit", "did_ckb", "bit_cell", "dotcell"] {
             let (status, rows) = get_json(
                 &app.app,
                 &format!("/assets/identities/{collection}/activities?limit=50"),
@@ -488,6 +524,30 @@ async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_eit
                     )
                 })
                 .collect();
+            let mut held: Vec<(i64, i64, Vec<&str>)> = rows["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row["blockNumber"].as_i64().unwrap(),
+                        row["txIndex"].as_i64().unwrap(),
+                        row["actions"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|word| word.as_str().unwrap())
+                            .collect(),
+                    )
+                })
+                .collect();
+            held.sort();
+            if held != expected_rows(collection) {
+                wrong.push(format!(
+                    "{written:?} {collection}: the rows hold {held:?}, not {:?}",
+                    expected_rows(collection)
+                ));
+            }
             let listed: BTreeMap<String, BTreeSet<&'static str>> = rows["data"]
                 .as_array()
                 .unwrap()
@@ -508,12 +568,6 @@ async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_eit
                     )
                 })
                 .collect();
-            if listed.len() != rows_expected {
-                wrong.push(format!(
-                    "{written:?} {collection}: {} rows listed, not {rows_expected}",
-                    listed.len()
-                ));
-            }
             if listed != contexts {
                 wrong.push(format!(
                     "{written:?} {collection}: the rows' actions say {listed:?}, the feed says \
