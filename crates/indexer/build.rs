@@ -277,26 +277,77 @@ struct ProtocolMetadata {
 }
 
 /// The slugs a `fn …(slug: &str)` of the registry's source names in its
-/// match arms (`"slug" =>`).
+/// match arms (`"slug" =>`). Fails closed (re-sync round E, round 6, M5): the
+/// function not found, a body with no `match slug {`, a match with no slug
+/// arm, or an arm that is neither `"slug" =>` nor the default `_ =>` (an
+/// or-pattern, a guard, a constant, a table) fails the build, naming the line,
+/// so no slug drops out of the set unseen.
 fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
     let start = source
         .find(signature)
         .unwrap_or_else(|| panic!("registry.rs has no `{signature}`"));
-    let body = &source[start..];
-    let end = body.find("\n}\n").unwrap_or(body.len());
+    // The signature's line, 1-based.
+    let first_line = source[..start].lines().count() + 1;
+    let lines: Vec<&str> = source[start..].lines().collect();
+    let open = lines
+        .iter()
+        .position(|line| line.trim_end().ends_with("match slug {"))
+        .unwrap_or_else(|| {
+            panic!(
+                "registry.rs:{first_line}: `{signature}` has no `match slug {{` the build can read"
+            )
+        });
     let mut slugs = Vec::new();
-    let mut rest = &body[..end];
-    while let Some(at) = rest.find('"') {
-        let after = &rest[at + 1..];
-        let close = after.find('"').unwrap_or(after.len());
-        if after[close..]
-            .trim_start_matches('"')
-            .trim_start()
-            .starts_with("=>")
-        {
-            slugs.push(after[..close].to_string());
+    let mut default_arm = false;
+    let mut depth = 1i32;
+    for (offset, line) in lines.iter().enumerate().skip(open + 1) {
+        let at_depth = depth;
+        depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        if depth <= 0 {
+            break;
         }
-        rest = &after[(close + 1).min(after.len())..];
+        let text = line.trim();
+        if at_depth != 1 || text.is_empty() || text.starts_with("//") {
+            continue;
+        }
+        let number = first_line + offset;
+        let unread = || {
+            panic!(
+                "registry.rs:{number}: an arm of `{signature}` the build cannot read: `{text}` \
+                 (an arm is `\"slug\" =>` or the default `_ =>`)"
+            )
+        };
+        if let Some(rest) = text.strip_prefix("_") {
+            if !rest.trim_start().starts_with("=>") {
+                unread();
+            }
+            default_arm = true;
+            continue;
+        }
+        let Some(quoted) = text.strip_prefix('"') else {
+            unread()
+        };
+        let Some(close) = quoted.find('"') else {
+            unread()
+        };
+        let slug = &quoted[..close];
+        if slug.is_empty()
+            || !slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            || !quoted[close + 1..].trim_start().starts_with("=>")
+        {
+            unread();
+        }
+        slugs.push(slug.to_string());
+    }
+    if slugs.is_empty() || !default_arm {
+        panic!(
+            "registry.rs:{first_line}: `{signature}`'s match has {} slug arm(s) and {} default arm: \
+             the build reads one or more `\"slug\" =>` arms and the default `_ =>`",
+            slugs.len(),
+            if default_arm { "a" } else { "no" }
+        );
     }
     slugs
 }

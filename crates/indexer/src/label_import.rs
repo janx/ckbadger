@@ -212,6 +212,10 @@ impl TryFrom<ScriptDeploymentEntryRaw> for ScriptDeploymentEntry {
                 "canonical_hash_type",
             )?,
             deprecated: raw.deprecated,
+            // Its spelling is checked for every file, a workdir overlay's
+            // too; the value is read only from the bundled files, which the
+            // registry is compiled from: an overlay's `binary_pairs` registers
+            // no pair (re-sync round E, round 6, M5).
             binary_pairs: raw
                 .binary_pairs
                 .map(|value| match value.as_str() {

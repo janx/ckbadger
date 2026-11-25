@@ -1493,7 +1493,9 @@ disabled or empty state. A point lookup still returns not found.
   `ccbtc-asset`, `wckb-asset`, `usdi-asset`), and for those the label agrees with the API's token
   rule, which is built from the bundled registry alone; under an overlay the two can differ, and
   the field is the label the operator wrote. A page reads a family's label from it and compares
-  no deployment's name.
+  no deployment's name. An overlay file's `binary_pairs` is checked for its spelling and read by
+  nothing: the registry (which pairs are a protocol's) is compiled from the bundled files, so an
+  overlay's `validated` registers no pair.
 - `ScriptCustodyResponse` (`custody`, on each observed reference, each deployment
   and each history event) — who can change a code cell: `class` (`fixed`,
   `unspendable`, `one_key`, `multisig`, `unsupported`, `retired`, `mixed` or
