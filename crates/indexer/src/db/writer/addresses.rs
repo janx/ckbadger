@@ -2606,14 +2606,39 @@ mod tests {
         )
         .unwrap();
         let versions: HashMap<_, _> = rollup.versions.into_iter().collect();
-        let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
-            versions.values(),
-            std::iter::empty(),
-            0,
-        )
-        .unwrap();
+        let families: HashMap<_, _> = rollup.families.into_iter().collect();
+        // The fixture's last block, and the block the bundled registry declares the first `.bit`
+        // account deployment retired at (registry 14): the index at either refuses a deployment
+        // under the declared reference at or past that block, so building it is the check that
+        // none of the 471 is (D6).
+        let membership_at = |block: i64| {
+            ckbadger_store::ScriptFamilyMembershipIndex::new(
+                versions.values(),
+                families.values(),
+                block,
+            )
+            .unwrap()
+        };
+        let membership = membership_at(12_000_000);
         let copy = hex::decode("e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2")
             .unwrap();
+        assert_eq!(
+            families["bit-account-first-deployment"].retired_type_id,
+            Some(ckbadger_store::types::RetiredTypeId {
+                reference_hash: copy.clone(),
+                retired_at_block: 4_919_802,
+            })
+        );
+        let latest_under_copy = observations
+            .iter()
+            .filter(|observation| observation.reference_hash == copy)
+            .map(|observation| observation.block_number)
+            .max();
+        assert_eq!(
+            latest_under_copy,
+            Some(4_872_142),
+            "no deployment at or past 4,919,802"
+        );
         assert!(versions.values().all(|version| !version
             .registered_references
             .iter()
@@ -2628,8 +2653,11 @@ mod tests {
                 .contains(&(observation.reference_hash.clone(), observation.block_number)));
             if observation.reference_hash == copy {
                 copy_observations += 1;
+                // below the declared block the copy follows the binary it runs
                 assert_eq!(
-                    membership.resolve_family(&copy, 1, Some(hash)).unwrap(),
+                    membership_at(4_919_801)
+                        .resolve_family(&copy, 1, Some(hash))
+                        .unwrap(),
                     version.family_id.as_deref()
                 );
                 if let Some(family) = &version.family_id {
@@ -2642,11 +2670,55 @@ mod tests {
             copied_families,
             std::collections::BTreeSet::from(["bit-account", "bit-lock"])
         );
+        // Registry 14: the copy the registry declares has, retired at or past its block, the
+        // declared family; one block before, the old rule (no family once retired). The other
+        // retired unregistered copies of the same binaries keep the old rule at every block.
         assert_eq!(
             membership.resolve_family(&copy, 1, None).unwrap(),
+            Some("bit-account-first-deployment")
+        );
+        assert_eq!(
+            membership_at(4_919_802)
+                .resolve_family(&copy, 1, None)
+                .unwrap(),
+            Some("bit-account-first-deployment")
+        );
+        assert_eq!(
+            membership_at(4_919_801)
+                .resolve_family(&copy, 1, None)
+                .unwrap(),
             None,
             "unregistered copy has no permanent family after retirement"
         );
+        for undeclared in [
+            "303ead37be5eebfcf3504847155538cb623a26f237609df24bd296750c123078",
+            "5ecd4a2a4a19e8d27a681783ba31da02ae21723c3f572b3a74d1a291b4608ab2",
+        ] {
+            let undeclared = hex::decode(undeclared).unwrap();
+            assert!(observations
+                .iter()
+                .any(|observation| observation.reference_hash == undeclared));
+            assert_eq!(membership.declared_family(&undeclared), None);
+            assert_eq!(
+                membership.resolve_family(&undeclared, 1, None).unwrap(),
+                None,
+                "an undeclared retired copy keeps the old clause"
+            );
+            // bound to the .bit lock binary it ran, it is that binary's family
+            let bit_lock =
+                hex::decode("e683b04139344768348499c23eb1326d5a52d6db006c0d2fece00a831f3660d7")
+                    .unwrap();
+            assert_eq!(
+                membership
+                    .resolve_family(&undeclared, 1, Some(&bit_lock))
+                    .unwrap(),
+                Some("bit-lock")
+            );
+        }
+        // the declaration registers no binary: the declared family has no version
+        assert!(versions
+            .values()
+            .all(|version| version.family_id.as_deref() != Some("bit-account-first-deployment")));
         for (hash, version) in &versions {
             match imported.get(hash) {
                 Some(seed) => {

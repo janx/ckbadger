@@ -403,6 +403,10 @@ fn registered_pairs_by_network(
                         hash_type_byte(pseudo.hash_type.as_str(), slug),
                     ),
                 )),
+                // Registry 14: a declared retired Type ID runs no code, so it is
+                // no pair of any script the registry reads (no protocol, no
+                // lock, no layout); it is named by its family alone.
+                ImportDeployment::Retired(_) => {}
             }
         }
     }

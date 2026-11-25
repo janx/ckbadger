@@ -111,11 +111,15 @@ pub(crate) struct CobuildActionMetadata {
     pub fields: usize,
 }
 
+/// A network's deployments of a script: exactly one of its `versions`, a
+/// `pseudo` deployment (Zero Lock, Type ID: no code cell), or a `retired` Type
+/// ID reference declared as a script of its own (registry 14).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "ScriptNetworkMetadataRaw")]
 pub(crate) struct ScriptNetworkMetadata {
     pub versions: Vec<ScriptDeploymentEntry>,
     pub pseudo: Option<PseudoScriptDeployment>,
+    pub retired: Option<RetiredTypeIdDeployment>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -125,26 +129,98 @@ struct ScriptNetworkMetadataRaw {
     versions: Vec<ScriptDeploymentEntry>,
     #[serde(default)]
     pseudo: Option<PseudoScriptDeployment>,
+    #[serde(default)]
+    retired: Option<RetiredTypeIdDeployment>,
 }
 
 impl TryFrom<ScriptNetworkMetadataRaw> for ScriptNetworkMetadata {
     type Error = String;
 
     fn try_from(raw: ScriptNetworkMetadataRaw) -> std::result::Result<Self, Self::Error> {
-        let has_versions = !raw.versions.is_empty();
-        let has_pseudo = raw.pseudo.is_some();
-        match (has_versions, has_pseudo) {
-            (true, false) | (false, true) => Ok(Self {
-                versions: raw.versions,
-                pseudo: raw.pseudo,
-            }),
-            (false, false) => Err(
-                "network metadata must define exactly one of `versions` or `pseudo`".to_string(),
-            ),
-            (true, true) => {
-                Err("network metadata cannot define both `versions` and `pseudo`".to_string())
-            }
+        let shapes = usize::from(!raw.versions.is_empty())
+            + usize::from(raw.pseudo.is_some())
+            + usize::from(raw.retired.is_some());
+        if shapes != 1 {
+            return Err(format!(
+                "network metadata must define exactly one of `versions`, `pseudo` or `retired`, \
+                 it defines {shapes}"
+            ));
         }
+        Ok(Self {
+            versions: raw.versions,
+            pseudo: raw.pseudo,
+            retired: raw.retired,
+        })
+    }
+}
+
+/// `[<network>.retired]` (registry 14): a Type ID reference whose code cell
+/// was consumed with no successor at `retired_at`, declared as a script of its
+/// own. Its pair is by `type`, a Type ID's; any other hash type is refused
+/// where the file is read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "RetiredTypeIdDeploymentRaw")]
+pub(crate) struct RetiredTypeIdDeployment {
+    pub code_hash: String,
+    pub hash_type: ValidatedHashType,
+    pub retired_at: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetiredTypeIdDeploymentRaw {
+    code_hash: String,
+    hash_type: ValidatedHashType,
+    retired_at: u64,
+}
+
+impl TryFrom<RetiredTypeIdDeploymentRaw> for RetiredTypeIdDeployment {
+    type Error = String;
+
+    fn try_from(raw: RetiredTypeIdDeploymentRaw) -> std::result::Result<Self, Self::Error> {
+        if raw.hash_type.as_str() != "type" {
+            return Err(format!(
+                "a declared retired Type ID reference is by `type`, not `{}`: code_hash={}",
+                raw.hash_type.as_str(),
+                raw.code_hash
+            ));
+        }
+        if raw.retired_at == 0 {
+            return Err(format!(
+                "a declared retired Type ID reference names the block that consumed its code cell, \
+                 not 0: code_hash={}",
+                raw.code_hash
+            ));
+        }
+        Ok(Self {
+            code_hash: raw.code_hash,
+            hash_type: raw.hash_type,
+            retired_at: raw.retired_at,
+        })
+    }
+}
+
+impl RetiredTypeIdDeployment {
+    /// The family row's form of the declaration.
+    pub(crate) fn declaration(&self) -> Result<ckbadger_store::types::RetiredTypeId> {
+        let reference_hash = decode_hex(&self.code_hash)?;
+        anyhow::ensure!(
+            reference_hash.len() == 32,
+            "declared retired Type ID reference {} is {} bytes, not 32",
+            self.code_hash,
+            reference_hash.len()
+        );
+        let retired_at_block = i64::try_from(self.retired_at).map_err(|_| {
+            anyhow::anyhow!(
+                "declared retired Type ID reference {} names block {}, past i64",
+                self.code_hash,
+                self.retired_at
+            )
+        })?;
+        Ok(ckbadger_store::types::RetiredTypeId {
+            reference_hash,
+            retired_at_block,
+        })
     }
 }
 
@@ -259,6 +335,9 @@ impl<'de> Deserialize<'de> for ValidatedHashType {
 pub(crate) enum ImportDeployment {
     Version(ScriptDeploymentEntry),
     Pseudo(PseudoScriptDeployment),
+    /// A retired Type ID reference declared as a script of its own (registry
+    /// 14): no pair is registered for it, no label row, no version.
+    Retired(RetiredTypeIdDeployment),
 }
 
 /// What a version entry's `version_hash` field attaches to.
@@ -320,6 +399,9 @@ impl ScriptNetworkMetadata {
     pub(crate) fn import_deployments(&self) -> Vec<ImportDeployment> {
         if let Some(pseudo) = &self.pseudo {
             return vec![ImportDeployment::Pseudo(pseudo.clone())];
+        }
+        if let Some(retired) = &self.retired {
+            return vec![ImportDeployment::Retired(retired.clone())];
         }
         self.versions
             .iter()
@@ -567,6 +649,7 @@ fn import_on(
         }
     }
     remove_script_labels_not_imported(store, existing_labels, &registrations.label_pairs)?;
+    clear_retired_declarations_not_imported(store, &registrations.retired)?;
     set_family_versions_counts(store)?;
     info!(
         "Label import completed: {} UDT, {} scripts, {} errors",
@@ -921,12 +1004,16 @@ struct ScriptRegistrations {
     /// and the only rows the CF keeps. A version's pair has no label row: it
     /// is named by the code it runs (its family, through the version rows).
     label_pairs: std::collections::HashSet<(Vec<u8>, u8)>,
+    /// The active declared retired Type ID references (registry 14), by
+    /// declaring family: the one declaration each family row may hold.
+    retired: std::collections::HashMap<String, ckbadger_store::types::RetiredTypeId>,
 }
 
 fn deployment_reference(deployment: &ImportDeployment) -> &str {
     match deployment {
         ImportDeployment::Version(version) => &version.canonical_ref_hash,
         ImportDeployment::Pseudo(pseudo) => &pseudo.code_hash,
+        ImportDeployment::Retired(retired) => &retired.code_hash,
     }
 }
 
@@ -939,6 +1026,7 @@ fn deployment_pair(deployment: &ImportDeployment) -> Result<(Vec<u8>, u8)> {
     let hash_type = match deployment {
         ImportDeployment::Version(version) => version.canonical_hash_type.as_str(),
         ImportDeployment::Pseudo(pseudo) => pseudo.hash_type.as_str(),
+        ImportDeployment::Retired(retired) => retired.hash_type.as_str(),
     };
     let reference = deployment_reference(deployment);
     let code_hash = decode_hex(reference)?;
@@ -962,6 +1050,10 @@ fn validate_script_registrations(
     let existing_versions = store
         .list_script_versions()
         .with_context(|| format!("label import preflight: network={network}"))?;
+    // The persisted versions' membership. The declared retired Type ID
+    // references (registry 14) are label import's to write: the ones this
+    // import writes are checked below, against the active registry and the
+    // observed deployments, not the stored ones they replace.
     ckbadger_store::ScriptFamilyMembershipIndex::new(
         existing_versions.iter().map(|(_, version)| version),
         std::iter::empty(),
@@ -993,6 +1085,21 @@ fn validate_script_registrations(
         }
         for deployment in &active {
             let pair = entry_pair(deployment)?;
+            if let ImportDeployment::Retired(retired) = deployment {
+                let declaration = retired
+                    .declaration()
+                    .with_context(|| format!("{} script={}", context(), script.name))?;
+                anyhow::ensure!(
+                    active_registrations
+                        .retired
+                        .insert(family.to_string(), declaration)
+                        .is_none(),
+                    "{} script={} declares two retired Type ID references",
+                    context(),
+                    script.name
+                );
+                continue;
+            }
             if !matches!(deployment, ImportDeployment::Pseudo(_)) {
                 continue;
             }
@@ -1086,6 +1193,36 @@ fn validate_script_registrations(
             );
         }
     }
+    // Registry 14: a declared retired Type ID reference is a script of its
+    // own, never a version's registered reference nor a pseudo deployment's
+    // pair, and declared by one family; and no code cell under it is deployed
+    // at or past the block that, by the declaration, consumed its code cell.
+    let mut declared_by: std::collections::HashMap<&[u8], &str> = std::collections::HashMap::new();
+    for (family, declared) in &active_registrations.retired {
+        let reference = declared.reference_hash.as_slice();
+        if let Some(previous) = declared_by.insert(reference, family) {
+            anyhow::bail!("label import: type-id reference 0x{} declared retired by two families: network={network} families={previous}/{family}", hex::encode(reference));
+        }
+        if let Some(registered) = active_registrations
+            .references
+            .get(&(reference.to_vec(), 1))
+        {
+            anyhow::bail!("label import: declared retired type-id reference is also a registered reference: network={network} reference=0x{} declared_family={family} registered_family={registered}", hex::encode(reference));
+        }
+        anyhow::ensure!(
+            !active_registrations.label_pairs.contains(&(reference.to_vec(), 1)),
+            "label import: declared retired type-id reference is a pseudo deployment's pair: network={network} reference=0x{} declared_family={family}",
+            hex::encode(reference)
+        );
+    }
+    for (hash, version) in &existing_versions {
+        for (reference, block) in &version.type_id_deployments {
+            if let Some(family) = declared_by.get(reference.as_slice()) {
+                let declared = &active_registrations.retired[*family];
+                anyhow::ensure!(*block < declared.retired_at_block, "label import: a code cell is deployed under a declared retired type-id at or past its retirement block: network={network} reference=0x{} block={block} retired_at={} binary=0x{} declared_family={family}; correct the declaration", hex::encode(reference), declared.retired_at_block, hex::encode(hash));
+            }
+        }
+    }
     // An observation can retain existing binary attribution, but cannot repair
     // missing/wrong attribution or grant a copied Type ID a registration. Check
     // all observations against the complete active registry, independently of
@@ -1151,7 +1288,12 @@ fn upsert_script_label_validated(
     let registrations = registered_versions(&active)?;
 
     if !active.is_empty() {
-        upsert_script_family(store, script, family_id)?;
+        upsert_script_family(
+            store,
+            script,
+            family_id,
+            active_registrations.retired.get(family_id).cloned(),
+        )?;
     }
 
     for deployment in &excluded {
@@ -1252,10 +1394,15 @@ fn set_family_versions_counts(store: &CkbadgerStore) -> Result<()> {
     Ok(())
 }
 
+/// The family row's metadata, as the registry states it: its name, words and
+/// links, and the retired Type ID reference it declares (registry 14; `None`
+/// for every other family). The rollup writes the row's usage and carries the
+/// rest as it found it.
 fn upsert_script_family(
     store: &CkbadgerStore,
     script: &ScriptMetadata,
     family_id: &str,
+    retired_type_id: Option<ckbadger_store::types::RetiredTypeId>,
 ) -> Result<()> {
     let mut family = store.get_script_family(family_id)?.unwrap_or_else(|| {
         ckbadger_store::types::ScriptFamilyInfo {
@@ -1271,8 +1418,30 @@ fn upsert_script_family(
     family.description = script.description.clone();
     family.website = script.website.clone();
     family.category = script.category.clone();
+    family.retired_type_id = retired_type_id;
     store.put_script_family_direct(family_id, &family)?;
     store.put_script_family_name_direct(&script.name, family_id)?;
+    Ok(())
+}
+
+/// A family row whose script declares no retired Type ID reference on this
+/// network any more (its file gone or disabled, or the declaration removed)
+/// loses the one it held: the registry is the declaration's only source, and
+/// a stale one would keep naming and counting a reference by a family the
+/// registry no longer declares. Domain store, outside the journal (the
+/// caller's `OutsideWriter::LabelImport` scope).
+fn clear_retired_declarations_not_imported(
+    store: &CkbadgerStore,
+    retired: &std::collections::HashMap<String, ckbadger_store::types::RetiredTypeId>,
+) -> Result<()> {
+    for (family_id, mut family) in store.list_script_families()? {
+        if family.retired_type_id.is_some() && !retired.contains_key(&family_id) {
+            family.retired_type_id = None;
+            store
+                .put_script_family_direct(&family_id, &family)
+                .with_context(|| format!("label import: clear family {family_id}'s declaration"))?;
+        }
+    }
     Ok(())
 }
 
@@ -1289,6 +1458,11 @@ fn import_single_deployment(
     // A version's pair has no label row: it is named by the code it runs, the
     // family its version rows below record (`ckbadger_api::utils::ScriptNamer`).
     let (code_hash, hash_type) = deployment_pair(deployment)?;
+    // A declared retired Type ID reference is its family row's declaration
+    // (written with the family above): no label row and no version.
+    if let ImportDeployment::Retired(_) = deployment {
+        return Ok(());
+    }
     if let ImportDeployment::Pseudo(_) = deployment {
         let info = ckbadger_store::types::ScriptInfo {
             name: script.name.clone(),
@@ -1313,6 +1487,7 @@ fn import_single_deployment(
     // written above is kept; the canonical reference hash itself is real chain
     // vocabulary.
     let version_hash = match deployment {
+        ImportDeployment::Retired(_) => None,
         ImportDeployment::Version(version) => match version_attachment(version)? {
             VersionAttachment::Attachable(version_hash) => Some(version_hash),
             VersionAttachment::NoVersion => None,
@@ -2767,6 +2942,7 @@ canonical_hash_type = "data1"
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             testnet: Some(ScriptNetworkMetadata {
                 versions: vec![ScriptDeploymentEntry {
@@ -2785,6 +2961,7 @@ canonical_hash_type = "data1"
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             lock_args: None,
             cobuild: None,
@@ -2844,6 +3021,7 @@ canonical_hash_type = "data1"
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             testnet: None,
             lock_args: None,
@@ -2876,6 +3054,7 @@ canonical_hash_type = "data1"
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             testnet: None,
             lock_args: None,
@@ -3138,6 +3317,7 @@ canonical_hash_type = "data1"
                     code_hash: "0x00000000000000000000000000000000000000000000000000545950455f4944"
                         .to_string(),
                 }),
+                retired: None,
             }),
             testnet: None,
             lock_args: None,
@@ -3334,6 +3514,7 @@ canonical_hash_type = "data1"
                             .to_string(),
                 }],
                 pseudo: None,
+                retired: None,
             }),
             testnet: None,
             lock_args: None,
@@ -3394,6 +3575,7 @@ canonical_hash_type = "data1"
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             testnet: Some(ScriptNetworkMetadata {
                 versions: vec![ScriptDeploymentEntry {
@@ -3412,6 +3594,7 @@ canonical_hash_type = "data1"
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             lock_args: None,
             cobuild: None,
@@ -3445,6 +3628,309 @@ canonical_hash_type = "data1"
                 .unwrap(),
             vec![version_hash]
         );
+    }
+
+    /// A script whose `network` declares the retired Type ID `reference` at `retired_at` (registry
+    /// 14, `[<network>.retired]`), as the bundled files are read.
+    fn declaring_metadata(
+        slug: &str,
+        name: &str,
+        network: &str,
+        reference: &[u8],
+        retired_at: u64,
+    ) -> ScriptMetadata {
+        serde_json::from_value(serde_json::json!({
+            "metadata_slug": slug, "name": name, "description": "a retired Type ID",
+            network: {"retired": {"code_hash": format!("0x{}", hex::encode(reference)), "hash_type": "type", "retired_at": retired_at}}
+        }))
+        .unwrap()
+    }
+
+    /// Registry 14 (R6): the registry's third shape, a retired Type ID reference declared as a
+    /// script of its own, is read; a declaration that cannot be one is refused where the file is
+    /// read: a pair that is not `type`, no block, or a second shape beside it.
+    #[test]
+    fn a_retired_type_id_declaration_is_read_and_one_that_cannot_be_is_refused() {
+        let script: ScriptMetadata = toml::from_str(
+            r#"
+name = "First"
+
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+retired_at = 4919802
+"#,
+        )
+        .unwrap();
+        let mainnet = script.mainnet.expect("mainnet metadata");
+        assert!(mainnet.versions.is_empty() && mainnet.pseudo.is_none());
+        let declared = mainnet
+            .retired
+            .expect("a declaration")
+            .declaration()
+            .unwrap();
+        assert_eq!(
+            declared,
+            ckbadger_store::types::RetiredTypeId {
+                reference_hash: hex::decode(
+                    "e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+                )
+                .unwrap(),
+                retired_at_block: 4_919_802,
+            }
+        );
+        assert!(script.testnet.is_none());
+        let refused = |body: &str| {
+            toml::from_str::<ScriptMetadata>(body)
+                .unwrap_err()
+                .to_string()
+        };
+        let data1 = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "data1"
+retired_at = 4919802
+"#,
+        );
+        assert!(data1.contains("is by `type`, not `data1`"), "{data1}");
+        let zero = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+retired_at = 0
+"#,
+        );
+        assert!(zero.contains("not 0"), "{zero}");
+        let two = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+retired_at = 4919802
+[mainnet.pseudo]
+code_hash = "0x00000000000000000000000000000000000000000000000000545950455f4944"
+hash_type = "type"
+"#,
+        );
+        assert!(
+            two.contains("exactly one of `versions`, `pseudo` or `retired`"),
+            "{two}"
+        );
+        let unknown = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+retired_at = 4919802
+cells = 65
+"#,
+        );
+        assert!(unknown.contains("unknown field"), "{unknown}");
+    }
+
+    /// Registry 14 (R7): label import writes a declaration into its family's row (its name and
+    /// words, no label row, no version), keeps it across a re-import, and clears it when the
+    /// registry no longer declares it (the file gone, or another network's store).
+    #[test]
+    fn label_import_writes_the_declaration_into_its_family_row_and_clears_a_dropped_one() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let script = declaring_metadata("first", "First", "mainnet", &[0xe3; 32], 30);
+        let declared = Some(ckbadger_store::types::RetiredTypeId {
+            reference_hash: vec![0xe3; 32],
+            retired_at_block: 30,
+        });
+        for _ in 0..2 {
+            let result = import_all(&store, "mainnet", &[], std::slice::from_ref(&script)).unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            let family = store.get_script_family("first").unwrap().unwrap();
+            assert_eq!(family.name, "First");
+            assert_eq!(family.description.as_deref(), Some("a retired Type ID"));
+            assert_eq!(family.retired_type_id, declared);
+            assert_eq!(family.versions_count, 0);
+            assert_eq!(
+                store
+                    .get_script_family_id_by_name("First")
+                    .unwrap()
+                    .as_deref(),
+                Some("first")
+            );
+            assert!(store.get_script_info(&[0xe3; 32], 1).unwrap().is_none());
+            assert!(store.list_script_versions().unwrap().is_empty());
+        }
+        // the same file read on testnet declares nothing there
+        import_all(&store, "testnet", &[], std::slice::from_ref(&script)).unwrap();
+        assert_eq!(
+            store
+                .get_script_family("first")
+                .unwrap()
+                .unwrap()
+                .retired_type_id,
+            None
+        );
+        import_all(&store, "mainnet", &[], std::slice::from_ref(&script)).unwrap();
+        assert_eq!(
+            store
+                .get_script_family("first")
+                .unwrap()
+                .unwrap()
+                .retired_type_id,
+            declared
+        );
+        // the file gone: the row stays, the declaration goes
+        import_all(&store, "mainnet", &[], &[]).unwrap();
+        assert_eq!(
+            store
+                .get_script_family("first")
+                .unwrap()
+                .unwrap()
+                .retired_type_id,
+            None
+        );
+    }
+
+    /// Registry 14 (R8): label import refuses, before any write, a declaration the registry or
+    /// the chain contradicts: a reference a version registers, a reference two files declare, a
+    /// code cell observed under the reference at or past the declared block.
+    #[test]
+    fn label_import_refuses_a_contradicted_declaration_before_any_write() {
+        let refused = |store: &CkbadgerStore, scripts: &[ScriptMetadata]| {
+            let before = store.list_script_families().unwrap();
+            let error = format!(
+                "{:#}",
+                import_all(store, "mainnet", &[], scripts).unwrap_err()
+            );
+            assert_eq!(
+                store.list_script_families().unwrap(),
+                before,
+                "no write: {error}"
+            );
+            error
+        };
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        // startup_metadata registers 0x51.. by type on mainnet
+        let registered = declaring_metadata("first", "First", "mainnet", &[0x51; 32], 30);
+        let error = refused(&store, &[startup_metadata(), registered]);
+        assert!(error.contains("also a registered reference"), "{error}");
+        let (one, two) = (
+            declaring_metadata("one", "One", "mainnet", &[0xe3; 32], 30),
+            declaring_metadata("two", "Two", "mainnet", &[0xe3; 32], 30),
+        );
+        let error = refused(&store, &[one, two]);
+        assert!(
+            error.contains("declared retired by two families"),
+            "{error}"
+        );
+        store
+            .put_script_version(
+                &[0x41; 32],
+                &ScriptVersionInfo {
+                    version_hash: vec![0x41; 32],
+                    type_id_deployments: vec![(vec![0xe3; 32], 30)],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let error = refused(
+            &store,
+            &[declaring_metadata(
+                "first",
+                "First",
+                "mainnet",
+                &[0xe3; 32],
+                30,
+            )],
+        );
+        assert!(
+            error.contains(
+                "deployed under a declared retired type-id at or past its retirement block"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains("block=30") && error.contains("retired_at=30"),
+            "{error}"
+        );
+        // a block after the observed deployment is true chain data
+        let result = import_all(
+            &store,
+            "mainnet",
+            &[],
+            &[declaring_metadata(
+                "first",
+                "First",
+                "mainnet",
+                &[0xe3; 32],
+                31,
+            )],
+        )
+        .unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+    }
+
+    /// Registry 14 (R9): the bundled mainnet registry declares the first `.bit` account type
+    /// deployment a script of its own, retired at block 4,919,802; a mainnet import writes it
+    /// into its family's row and a testnet import does not; it is no pair of the registry (no
+    /// protocol, no lock, no layout: never a `.bit` account).
+    #[test]
+    fn the_bundled_registry_declares_the_first_bit_account_deployment_retired() {
+        let reference =
+            hex::decode("e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2")
+                .unwrap();
+        let labels = bundled::script_labels();
+        let script = labels
+            .iter()
+            .find(|s| s.metadata_slug.as_deref() == Some("bit-account-first-deployment"))
+            .expect("bundled");
+        assert_eq!(script.name, ".bit Account (first deployment)");
+        assert!(script.testnet.is_none());
+        let declared = script
+            .mainnet
+            .as_ref()
+            .and_then(|mainnet| mainnet.retired.as_ref())
+            .expect("declared")
+            .declaration()
+            .unwrap();
+        assert_eq!(
+            declared,
+            ckbadger_store::types::RetiredTypeId {
+                reference_hash: reference.clone(),
+                retired_at_block: 4_919_802,
+            }
+        );
+        for (network, expected) in [("mainnet", Some(declared)), ("testnet", None)] {
+            let dir = TempDir::new().unwrap();
+            let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+            let result = run_label_import_bundled(&store, network).unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(
+                store
+                    .get_script_family("bit-account-first-deployment")
+                    .unwrap()
+                    .and_then(|family| family.retired_type_id),
+                expected,
+                "{network}"
+            );
+        }
+        use crate::parser::registry::{Network, PROTOCOL_REGISTRY};
+        for network in [Network::Mainnet, Network::Testnet] {
+            for hash_type in [0, 1, 2, 4] {
+                assert_eq!(
+                    PROTOCOL_REGISTRY.script_on(network, &reference, hash_type),
+                    None
+                );
+            }
+            assert!(PROTOCOL_REGISTRY
+                .scripts_on(network)
+                .all(|((code_hash, _), _)| code_hash != reference.as_slice()));
+        }
     }
 }
 
@@ -4111,6 +4597,7 @@ mod version_identity_tests {
             mainnet: Some(ScriptNetworkMetadata {
                 versions,
                 pseudo: None,
+                retired: None,
             }),
             testnet: None,
             lock_args: None,
@@ -4209,6 +4696,7 @@ mod version_identity_tests {
                     binary_pairs: None,
                 }],
                 pseudo: None,
+                retired: None,
             }),
             testnet: None,
             lock_args: None,

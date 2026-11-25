@@ -233,6 +233,8 @@ fn udt_pairs(network: crate::parser::registry::Network) -> anyhow::Result<Vec<Ud
                     ImportDeployment::Pseudo(pseudo) => {
                         code_hashes.insert(parse_hex_to_bytes(&pseudo.code_hash));
                     }
+                    // a declared retired Type ID runs no code and is no token
+                    ImportDeployment::Retired(_) => {}
                 }
             }
         }
