@@ -211,11 +211,12 @@ impl UdtPair {
 /// and the rule is not restated: the candidates are every entry's hashes, and
 /// the rule alone decides.
 ///
-/// Every network's, because the rule is built from every network's entries
-/// (a binary is the same code wherever it is deployed): a cell under a pair
-/// the registry holds on the other network only is filed as a token's on
-/// this one too, so its pair is walked here. Sorted by code hash, then hash
-/// type.
+/// The candidates are every network's hashes; the rule decides for
+/// `network` alone (re-sync round E, rule 1): a `type` reference is a token's
+/// only on the network whose deployment lists it, a validated version's
+/// binary by a data hash type on both (round 5, K1: an `unread` or
+/// `not_validated` version's binary on neither). Sorted by code hash, then
+/// hash type.
 fn udt_pairs(network: crate::parser::registry::Network) -> anyhow::Result<Vec<UdtPair>> {
     let mut code_hashes: BTreeSet<Vec<u8>> = BTreeSet::new();
     for meta in script_labels() {
@@ -3146,21 +3147,49 @@ mod tests {
         assert_eq!(cell_amount(&[0xff; 16]), Some(u128::MAX));
     }
 
-    /// The pairs are the registry's own, of every network: exactly the pairs
-    /// of its `udt`-category entries by THE pair rule (the registry's
-    /// statement, `udt_category_pairs_for_test`), each with the standard the
-    /// rule gives it, the three deployments of the regression among them.
+    /// The pairs are each network's own: exactly the pairs of its
+    /// `udt`-category entries by THE pair rule on that network (the
+    /// registry's statement, `udt_category_pairs_for_test(network)`), each
+    /// with the standard the rule gives it, the three deployments of the
+    /// regression among them, and the other network's `type` reference NOT
+    /// among them; both networks read.
     ///
-    /// Re-pinned in round 2 (item 5): this held that a network's pairs are
-    /// the ones its own entries name (mainnet's without testnet's xUDT
-    /// reference, testnet's without ccBTC's and wCKB's mainnet references).
-    /// The indexer's pair rule is built from both networks' entries, so a
-    /// cell under a pair the registry holds on the other network only is a
-    /// token's cell here too, and its pair must be walked: the pairs are
-    /// every network's.
+    /// RE-PINNED (re-sync round E, round 5, K3; was
+    /// `udt_pairs_are_the_registrys_token_pairs_of_every_network`): its name
+    /// and doc said the pairs were every network's, and its last assertion,
+    /// under "testnet's xUDT reference, beside mainnet's pairs", held
+    /// mainnet's own reference once rule 1 changed the constant (it held
+    /// the union at the base). Rule 1 reads one network's pairs.
     #[test]
-    fn udt_pairs_are_the_registrys_token_pairs_of_every_network() {
-        let network = crate::parser::registry::Network::Mainnet;
+    fn udt_pairs_are_each_networks_own_token_pairs() {
+        use crate::parser::registry::Network;
+        for network in [Network::Mainnet, Network::Testnet] {
+            let pairs = udt_pairs(network).unwrap();
+            let ours: Vec<([u8; 32], u8)> = pairs
+                .iter()
+                .map(|pair| (pair.code_hash, pair.hash_type))
+                .collect();
+            let mut registrys: Vec<([u8; 32], u8)> =
+                crate::parser::registry::udt_category_pairs_for_test(network)
+                    .into_iter()
+                    .map(|(_, code_hash, hash_type)| (code_hash, hash_type))
+                    .collect();
+            registrys.sort_unstable();
+            registrys.dedup();
+            assert_eq!(ours, registrys, "{network:?}");
+            // The other network's xUDT reference by `type` is no pair here.
+            let other_xudt = match network {
+                Network::Mainnet => crate::parser::udt::XUDT_CODE_HASH_TYPE_TESTNET,
+                Network::Testnet => crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET,
+            };
+            assert!(
+                !pairs
+                    .iter()
+                    .any(|pair| pair.code_hash_hex() == other_xudt && pair.hash_type == 1),
+                "{network:?}: the other network's xUDT reference"
+            );
+        }
+        let network = Network::Mainnet;
         let pairs = udt_pairs(network).unwrap();
         let ours: Vec<([u8; 32], u8)> = pairs
             .iter()
@@ -3204,13 +3233,13 @@ mod tests {
             };
             assert_eq!(standard_of(pair), Some("xudt_compatible"), "{reference}");
         }
-        // testnet's xUDT reference, beside mainnet's pairs
-        let testnet_xudt = Pair {
+        // mainnet's own xUDT reference
+        let mainnet_xudt = Pair {
             code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET,
             hash_type: "type",
             standard: "xudt",
         };
-        assert_eq!(standard_of(testnet_xudt), Some("xudt"));
+        assert_eq!(standard_of(mainnet_xudt), Some("xudt"));
         // a reference is its hash type's alone: ELSEWHERE's binary is no
         // token's code by `type`
         assert_eq!(
