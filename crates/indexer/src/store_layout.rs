@@ -459,10 +459,13 @@ pub(crate) mod tests {
                     "every registered pair read on the store's network alone (a lock under the \
                      other network's Type ID an ordinary cell)"
                 )
+                // Re-pinned in round 5 (K1): an `unread` build registers
+                // no binary pair either.
                 && words.contains(
-                    "a binary's data-hash pair a protocol's only where its contract validates \
-                     the cell (a cell under the .bit Cell, .bit AccountCell, RGB++ lock or BTC \
-                     time lock binary by a data hash type an ordinary cell)"
+                    "a binary's data-hash pair a protocol's only where its contract's source \
+                     shows it validates the cell (a cell under any other binary by a data hash \
+                     type an ordinary cell: the .bit Cell, .bit AccountCell, RGB++ lock and BTC \
+                     time lock binaries, and every build no source is shown to be)"
                 )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
@@ -553,14 +556,11 @@ pub(crate) mod tests {
         /// line: its network, its slug, its code hash, its hash type. A
         /// reference by `type` is its own network's alone (re-sync round E,
         /// rule 1: the set was both networks' union, re-pinned at layout 13).
+        /// RE-PINNED (round 5, K1): the xUDT-compatible versions are `unread`,
+        /// so their binaries by data, data1, data2 are no pair (ccBTC,
+        /// Stable++ Asset, USDI, wCKB: 30 lines left); their references stay.
         const PINNED_UDT_PAIRS: &str = "\
 mainnet ccbtc-asset 0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3 type
-mainnet ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data
-mainnet ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data1
-mainnet ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data2
-mainnet ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data
-mainnet ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data1
-mainnet ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data2
 mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data
 mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data1
 mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data2
@@ -569,30 +569,12 @@ mainnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77
 mainnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data1
 mainnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data2
 mainnet stable-asset 0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b type
-mainnet stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data
-mainnet stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data1
-mainnet stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data2
-mainnet stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data
-mainnet stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data1
-mainnet stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data2
-mainnet usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data
-mainnet usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data1
-mainnet usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data2
 mainnet wckb-asset 0x42a0b2aacc836c0fc2bbd421a9020de42b8411584190f30be547fdf54214acc3 type
-mainnet wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data
-mainnet wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data1
-mainnet wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data2
 mainnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data
 mainnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data1
 mainnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data2
 mainnet xudt 0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc type
-testnet ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data
-testnet ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data1
-testnet ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data2
 testnet ccbtc-asset 0x98701eaf939113606a8a70013fd2e8f27b8f1e234acdc329f3d71f9e9d3d3233 type
-testnet ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data
-testnet ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data1
-testnet ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data2
 testnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data
 testnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data1
 testnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data2
@@ -601,19 +583,7 @@ testnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77
 testnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data1
 testnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data2
 testnet stable-asset 0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a type
-testnet stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data
-testnet stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data1
-testnet stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data2
-testnet stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data
-testnet stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data1
-testnet stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data2
-testnet usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data
-testnet usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data1
-testnet usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data2
 testnet usdi-asset 0xcc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037 type
-testnet wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data
-testnet wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data1
-testnet wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data2
 testnet xudt 0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb type
 testnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data
 testnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data1

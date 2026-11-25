@@ -485,3 +485,71 @@ async fn a_cell_under_a_binary_its_contract_does_not_validate_is_no_protocols_th
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+const UNREAD_JOYID: u16 = 0x0301;
+const UNREAD_SPEND: u16 = 0x0302;
+/// The JoyID binary (`joyid.toml`, an `unread` version) and the Shadow
+/// Lock's binary, which is also its deployment's canonical reference by
+/// `data1` (`shadow-lock.toml`).
+const JOYID_BINARY_MAINNET: &str =
+    "0x7e1baf1e2c98959b3b2972b57942cd6977afce520551913a6ff4933037848d0a";
+const SHADOW_LOCK: &str = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24";
+
+/// Block 1 on mainnet: a cell under the JoyID binary by `data1` and one under
+/// the Shadow Lock's reference by `data1` (`UNREAD_JOYID`); block 2 spends
+/// both (`UNREAD_SPEND`).
+fn unread_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let mut c = Chain::default();
+    let genesis = c.block(0, 0, vec![]);
+    let mut shadow_args = vec![0x01];
+    shadow_args.extend_from_slice(&[0x5d; 32]);
+    let created = c.tx(
+        UNREAD_JOYID,
+        vec![c.input(GENESIS_CELLBASE, 0)],
+        vec![
+            locked(
+                500,
+                binary_pair(JOYID_BINARY_MAINNET, &[0x4a; 22]),
+                None,
+                &[],
+            ),
+            locked(500, binary_pair(SHADOW_LOCK, &shadow_args), None, &[]),
+            plain(FUND - 1_001, 0x20),
+        ],
+    );
+    let b1 = c.block(1, 0, vec![created]);
+    let spend = c.tx(
+        UNREAD_SPEND,
+        vec![c.input(UNREAD_JOYID, 0), c.input(UNREAD_JOYID, 1)],
+        vec![plain(999, 0x21)],
+    );
+    let b2 = c.block(2, 0, vec![spend]);
+    (c, vec![genesis, b1, b2])
+}
+
+/// Re-sync round E, round 5, K1, through the API on mainnet over either sync
+/// path: the cell under the JoyID binary by `data1` (an `unread` version, no
+/// pair of JoyID's now) is a lock the creating transaction calls, its args
+/// decoded by nothing; the cell under the Shadow Lock's canonical `data1`
+/// reference (its deployment's own, whatever its version says) is still the
+/// Shadow Lock's: its call's args read by its layout.
+#[tokio::test]
+async fn a_lock_under_an_unread_binary_is_a_lock_the_transaction_calls() {
+    let mut wrong = Vec::new();
+    for written in [Written::Bulk, Written::Live] {
+        let app = app_on("mainnet", written, unread_fixture()).await;
+        // A transaction calls a non-standard lock it creates a cell under
+        // (`lock_calls`, the senders' activity).
+        if let Some((actions, calls)) = activity_reading(&app, UNREAD_JOYID, &mut wrong).await {
+            let joyid = calls.iter().find(|(code, _)| code == JOYID_BINARY_MAINNET);
+            let shadow = calls.iter().find(|(code, _)| code == SHADOW_LOCK);
+            if !actions.is_empty()
+                || joyid.is_none_or(|(_, decoded)| !decoded.is_null())
+                || shadow.is_none_or(|(_, decoded)| decoded.is_null())
+            {
+                wrong.push(format!("{written:?}: actions {actions:?}, calls {calls:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

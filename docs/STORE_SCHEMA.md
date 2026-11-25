@@ -358,9 +358,11 @@ role. There is no lookup of both networks' pairs together. A registered script r
 deployment's registered reference on that deployment's network (`canonical_ref_hash` by
 `canonical_hash_type`, or a pseudo deployment's pair; by `type` on the network whose deployment
 lists it, by a data hash type on both) and at each registered version's binary by every data hash
-type on either network (`version_hash` by data, data1 and data2) where the version's
-`binary_pairs` says its contract validates a cell of its own script under them as under its
-reference (re-sync round E, rule 2). A lock runs only when its cell is spent, so anyone can create
+type on either network (`version_hash` by data, data1 and data2) ONLY where the version's
+`binary_pairs` is `validated`: its contract's source shows it validates a cell of its own script
+under them as under its reference (re-sync round E, rule 2; round 5, K1: `not_validated` and
+`unread` register none). A deployment's own reference (by `type`, or a canonical data-hash
+reference such as xUDT's or the Shadow Lock's) is not a version's binary pair and stays. A lock runs only when its cell is spent, so anyone can create
 a cell whose lock names the OTHER network's Type ID: it runs no code here and can never be spent,
 and it is a cell under a lock nothing registers (no action, count or label; a standard lock of
 the other network is a lock the transaction calls). For a type script the network changes no
@@ -386,26 +388,35 @@ layout (`crates/indexer/tests/layout_rows.rs`).
 Whether a binary's data-hash pairs are a protocol's, from the contract's source (re-sync round E;
 each version's evidence is the comment beside its `binary_pairs`):
 
-| Script                                                     | Binary pairs                                                                        | Why                                                                                                                                                                  |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Spore, Cluster (and the cluster agent / proxy)             | validated                                                                           | spore-contract 0.1.0, 0.2.2-beta.1/2: each checks its own group (`GroupInput`, `GroupOutput`)                                                                        |
-| m-NFT issuer, class, token                                 | validated                                                                           | ckb-nft-scripts b5af002e (the Lina deployment): each checks its own script's code hash and hash type                                                                 |
-| did:ckb                                                    | validated                                                                           | did-ckb f37c14af: `check_type_id(0, 20)` on its own group                                                                                                            |
-| `.bit Cell`                                                | not validated                                                                       | did-contracts 5186304b: did-cell-type checks only the cells under its Type ID by `type` (`find_cells_by_type_id`)                                                    |
-| `.bit` AccountCell                                         | not validated                                                                       | did-contracts 5186304b: account-cell-type leaves an AccountCell's creation and sale to types that find AccountCells by the configured Type ID alone                  |
-| `.cell` name, account lock, sale lock, price               | validated (mainnet's current builds); unread (the deploy build, the testnet builds) | cells-contracts ac4780e / 6d29dab2: each finds its cells by its own script hash, a ring starts only by its namespace's genesis token                                 |
-| sUDT, xUDT                                                 | validated                                                                           | ckb-production-scripts 26b0b4f1: each sums its own group                                                                                                             |
-| the xUDT-compatible UDTs (Stable++, ccBTC, USDI, wCKB)     | unread                                                                              | no public source found                                                                                                                                               |
-| Unique Cell                                                | validated                                                                           | unique-cell beabe978: checks its own script                                                                                                                          |
-| CKBFS                                                      | validated                                                                           | ckbfs 4ee6689b: finds its cells by its own script hash                                                                                                               |
-| Nervos DAO                                                 | not validated                                                                       | the consensus pays compensation for its reference by `type` alone                                                                                                    |
-| RGB++ lock, BTC time lock                                  | not validated                                                                       | rgbpp 4abd216d: the config (the BTC light client) is read from the transaction of the code cell its own pair names, so under a data hash type the spender chooses it |
-| Fiber funding, commitment locks                            | validated                                                                           | fiber-scripts 6bfcebfb: each checks its own group by its own script                                                                                                  |
-| UTXOSwap intent lock, Stable++ locks and types             | unread                                                                              | no public source found                                                                                                                                               |
-| default lock, multisig, anyone-can-pay, omni-lock, pw-lock | validated                                                                           | each checks its own group's witnesses                                                                                                                                |
-| JoyID                                                      | unread                                                                              | no public source found                                                                                                                                               |
+| Script                                                                 | Value         | Why                                                                                                                                                                  |
+| ---------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spore, Cluster (and the cluster agent / proxy)                         | validated     | spore-contract 0.1.0, 0.2.2-beta.1/2: each checks its own group (`GroupInput`, `GroupOutput`)                                                                        |
+| m-NFT issuer, class, token, mainnet                                    | validated     | ckb-nft-scripts b5af002e (the Lina deployment): each checks its own script's code hash and hash type                                                                 |
+| m-NFT issuer, class, token, testnet                                    | unread        | the source read (develop 88caddde) is not shown to be the deployed testnet build                                                                                     |
+| did:ckb                                                                | validated     | did-ckb f37c14af: `check_type_id(0, 20)` on its own group                                                                                                            |
+| `.bit Cell`                                                            | not validated | did-contracts 5186304b: did-cell-type checks only the cells under its Type ID by `type` (`find_cells_by_type_id`)                                                    |
+| `.bit` AccountCell                                                     | not validated | did-contracts 5186304b: account-cell-type leaves an AccountCell's creation and sale to types that find AccountCells by the configured Type ID alone                  |
+| `.cell` name, account lock, sale lock, price: mainnet's current builds | validated     | cells-contracts ac4780e / 6d29dab2: each finds its cells by its own script hash, a ring starts only by its namespace's genesis token                                 |
+| `.cell` name: the mainnet deploy build 8b800e1c; the testnet builds    | unread        | no public commit is that build                                                                                                                                       |
+| sUDT, xUDT                                                             | validated     | ckb-production-scripts 26b0b4f1: each sums its own group                                                                                                             |
+| the xUDT-compatible UDTs (Stable++, ccBTC, USDI, wCKB)                 | unread        | no public source found                                                                                                                                               |
+| Unique Cell                                                            | validated     | unique-cell beabe978: checks its own script                                                                                                                          |
+| CKBFS                                                                  | validated     | ckbfs 4ee6689b: finds its cells by its own script hash                                                                                                               |
+| Nervos DAO                                                             | not validated | the consensus pays compensation for its reference by `type` alone                                                                                                    |
+| RGB++ lock, BTC time lock                                              | not validated | rgbpp 4abd216d: the config (the BTC light client) is read from the transaction of the code cell its own pair names, so under a data hash type the spender chooses it |
+| Fiber funding, commitment locks                                        | validated     | fiber-scripts 6bfcebfb: each checks its own group by its own script                                                                                                  |
+| UTXOSwap intent lock, Stable++ locks and pool                          | unread        | no public source found                                                                                                                                               |
+| default lock, multisig, anyone-can-pay, omni-lock, pw-lock             | validated     | each checks its own group's witnesses                                                                                                                                |
+| JoyID, the Shadow Lock                                                 | unread        | no public source found                                                                                                                                               |
 
-"Unread" keeps the binary's pairs the script's (as before round E) until the source can be read.
+What each value does: `validated` registers the version's binary by data, data1 and data2 as the
+script's; `not_validated` (the source shows the contract does not validate the cell there) and
+`unread` (no source is shown to be that build) register none, one arm, the value saying why (round
+5, K1); a deployment's own reference is registered whatever its version says (the Shadow Lock's
+canonical reference is its binary by data1, so that pair stays and data, data2 do not). The node's
+census at tip 21,102,301 (mainnet): no live cell under any `unread` binary by data, data1 or data2
+but the Shadow Lock's own data1 reference (2,439 lock cells); the independent reader's census of all
+68 binaries found no transaction either: the pairs K1 drops change no row of mainnet's history.
 
 The pair is not yet a version: `type` references are current-state dependent and may resolve
 differently across upgrades, and exact version attribution for historical execution must come from
@@ -590,7 +601,9 @@ identity standard's id has two live cells by a chain whose contract's source was
 validated pair each id is a Type ID (did:ckb, `.bit Cell`) or a place in its ring (`.bit` account,
 `.cell` name), and the binary pairs of the `.bit Cell` and `.bit` AccountCell are no item pairs
 (re-sync round E). The `.cell` builds whose source is not public (the mainnet deploy build, the
-testnet builds) keep their binary pairs, and what they admit is not established.
+testnet builds) register no binary pairs either (round 5, K1), so the `.cell` stops are reached
+through no pair whose source was not read. Still not established: what the deploy build admitted
+under the `type` pair in the blocks it validated, which every sync of mainnet has passed.
 
 Identity output history rows are the identity's `object_outpoint_by_id` rows, each standard under
 its own kind (`0x06` did:ckb, `0x07` .bit Cell, `0x08` .cell name, `0x04` .bit AccountCell; re-sync

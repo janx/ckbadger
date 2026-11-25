@@ -180,8 +180,10 @@ pub(crate) enum BinaryPairs {
     /// carries, or reads its config by its own pair, or the consensus pays
     /// the reference alone): a cell under those pairs is an ordinary cell.
     NotValidated,
-    /// The contract's source could not be read: the pairs stay the script's
-    /// until it is.
+    /// No source is shown to be this build: no source shows the contract
+    /// validates a cell under the binary, so the pairs are not the script's
+    /// (re-sync round E, round 5, K1; one arm with `NotValidated`, the value
+    /// saying why).
     Unread,
 }
 

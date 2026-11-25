@@ -11901,3 +11901,114 @@ async fn two_class_cells_of_one_id_in_every_order_are_handed_over_at_every_block
         assert_handed_over_at_every_block(&format!("{order:?}"), &class_order_chain(&order)).await;
     }
 }
+
+/// The mainnet `.cell` account deploy build (`dotcell-account.toml`, its
+/// `unread` version) and the JoyID binary (`joyid.toml`, `unread`).
+const DOTCELL_DEPLOY_BINARY_MAINNET: &str =
+    "0x8b800e1c5bd79129745939a1b5a8f382d55fe83ef41a9202f64d29287585b150";
+const JOYID_BINARY_MAINNET: &str =
+    "0x7e1baf1e2c98959b3b2972b57942cd6977afce520551913a6ff4933037848d0a";
+
+/// K1's chain: block 1, one transaction creates two name-shaped cells of
+/// one id (`unread.cell`) under the `.cell` deploy build by `data1` with
+/// mainnet's namespace as args, and a cell under the JoyID binary by `data1`
+/// (0x0101); block 2 spends all three (0x0201).
+fn unread_binary_cells_chain() -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let name = |owner: u8| {
+        let (_, data) = dotcell_ring_cell("unread", [0; 20], [owner; 20]);
+        (
+            output(
+                1_000,
+                lock(owner),
+                Some(binary_pair(
+                    DOTCELL_DEPLOY_BINARY_MAINNET,
+                    &hex::decode(&DOTCELL_NAMESPACE_MAINNET[2..]).unwrap(),
+                )),
+            ),
+            data,
+        )
+    };
+    let joyid = (
+        output(1_000, binary_pair(JOYID_BINARY_MAINNET, &[0x4a; 22]), None),
+        "0x".to_string(),
+    );
+    let records = witness_with_records(&[0, 0]);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![name(0x51), name(0x52), joyid, plain(FUND - 3_001, 0x20)],
+            vec![records.clone(), records, "0x".to_string(), "0x".to_string()],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![
+                input(tx_hash(0x0101), 0),
+                input(tx_hash(0x0101), 1),
+                input(tx_hash(0x0101), 2),
+            ],
+            vec![plain(2_999, 0x53)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Re-sync round E, round 5, K1: a version's binary is a protocol's pair by
+/// data, data1, data2 only where its `binary_pairs` is `validated`; an
+/// `unread` version (no source shown to be that build) registers none. Two
+/// name-shaped cells of one id under the `.cell` deploy build by `data1`
+/// with mainnet's namespace, created in one transaction and spent: ordinary
+/// cells, no item row, marker or action, no stop; a cell under the JoyID
+/// binary by `data1`: a lock the creating transaction calls. Three ways,
+/// every cut, the parser ahead, every block rolled back.
+///
+/// An `unread` version kept its binary's pairs, so the two names were the
+/// `.cell` protocol's and their creation stopped both paths ("created
+/// twice"), and the JoyID cell was a standard lock.
+#[tokio::test]
+async fn a_cell_under_an_unread_binary_is_an_ordinary_cell() {
+    let chain = unread_binary_cells_chain();
+    let mut wrong = Vec::new();
+    for tip in 1..chain.len() {
+        let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {tip}: {stops}"));
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live, a block a batch", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            let items = item_rows_and_markers(store);
+            if !items.is_empty() {
+                wrong.push(format!("tip {tip}, {path}: item rows {items:?}"));
+            }
+            // A transaction calls a non-standard lock it creates a cell
+            // under (`lock_calls`, the senders' activity).
+            let (actions, locks) = network_lock_tx_of(store, 0x0101);
+            if !actions.is_empty() || !locks.contains(&JOYID_BINARY_MAINNET.to_string()) {
+                wrong.push(format!(
+                    "tip {tip}, {path}: the creation's actions {actions:?}, called locks {locks:?}"
+                ));
+            }
+            if tip == 2 {
+                let (actions, _) = network_lock_tx_of(store, 0x0201);
+                if !actions.is_empty() {
+                    wrong.push(format!("tip 2, {path}: the spend's actions {actions:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_written_alike_everywhere("cells under unread binaries", &chain).await;
+}

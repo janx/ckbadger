@@ -397,7 +397,13 @@ use rocksdb::DB;
 ///   by the configured Type ID) and the RGB++ and BTC time lock binaries (their
 ///   config is read from the code cell's own transaction, chosen by the spender
 ///   under a data hash type) are no such pairs, so a cell under them is an
-///   ordinary cell on both sync paths, with no item row, marker or action. A
+///   ordinary cell on both sync paths, with no item row, marker or action;
+///   and so is a cell under a build no source is shown to be (`unread`:
+///   JoyID, the UTXOSwap intent lock, Stable++, ccBTC, USDI, wCKB, the Shadow
+///   Lock's binary beside its own reference, the `.cell` deploy and testnet
+///   builds, the testnet m-NFT builds; round 5, K1). A deployment's own
+///   reference (by type, or a canonical data-hash reference) is not a
+///   version's binary pair and stays. A
 ///   layout-12 store read the other network's `type` pairs as the protocol's
 ///   and these binaries' pairs as the items': a `.bit Cell` under its binary
 ///   was an identity (two of one id spent stopped both sync paths). Every
@@ -445,9 +451,10 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      kind, a .bit account's name, registered_at and status what the witness entity its cell \
      commits to stated, else its row's, else none, every registered pair read on the store's \
      network alone (a lock under the other network's Type ID an ordinary cell), a binary's \
-     data-hash pair a protocol's only where its contract validates the cell (a cell under the \
-     .bit Cell, .bit AccountCell, RGB++ lock or BTC time lock binary by a data hash type an \
-     ordinary cell)";
+     data-hash pair a protocol's only where its contract's source shows it validates the cell (a \
+     cell under any other binary by a data hash type an ordinary cell: the .bit Cell, .bit \
+     AccountCell, RGB++ lock and BTC time lock binaries, and every build no source is shown to \
+     be)";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

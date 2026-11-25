@@ -3185,9 +3185,13 @@ mod tests {
                 })
                 .map(|listed| listed.standard.as_str())
         };
-        for pair in [SUDT, XUDT, COMPATIBLE, ELSEWHERE] {
+        for pair in [SUDT, XUDT, COMPATIBLE] {
             assert_eq!(standard_of(pair), Some(pair.standard), "{}", pair.short());
         }
+        // RE-PINNED (re-sync round E, round 5, K1): ELSEWHERE, the USDI
+        // binary by data1, is an `unread` version's binary: no pair (it was
+        // xudt_compatible).
+        assert_eq!(standard_of(ELSEWHERE), None, "{}", ELSEWHERE.short());
         // ccBTC's and wCKB's deployments, the regression's other two
         for reference in [
             "0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3",
@@ -3736,10 +3740,12 @@ mod tests {
         assert!(detail.contains("14 live cell(s)"), "{detail}");
     }
 
-    /// The pairs are every network's: a binary the registry holds on the
-    /// other network only is a token's code on this one too (the indexer's
-    /// pair rule is built from both), so its pair is walked, named on the
-    /// result line, and a token under it without a row is a finding.
+    /// RE-PINNED (re-sync round E, round 5, K1): it held that a binary the
+    /// registry held "on the other network only" was walked as a token's
+    /// code (ELSEWHERE, the USDI binary by data1). Binary pairs are both
+    /// networks' or none (rule 1), and an `unread` version registers none
+    /// (K1): a cell under ELSEWHERE is no token's, so the check walks no pair
+    /// of it and a token there without a row is no finding.
     #[test]
     fn token_cells_check_walks_a_pair_the_registry_holds_on_the_other_network() {
         let far = token(ELSEWHERE, &[0xe1; 32]);
@@ -3748,16 +3754,14 @@ mod tests {
 
         let result = check(TokenCellsResponder::new(node.clone()));
         assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
-        assert_eq!(result.items_checked, 6);
+        assert_eq!(result.items_checked, 5);
         let detail = result.detail.unwrap_or_default();
-        let words = format!("{} 1/1", ELSEWHERE.short());
-        assert!(detail.contains(&words), "no {words:?} in: {detail}");
+        assert!(!detail.contains(&ELSEWHERE.short()), "{detail}");
 
         let mut responder = TokenCellsResponder::new(node);
         responder.explorer.tokens.remove(&hash_hex(&far));
-        let (entity, details) = one_finding(&check(responder));
-        assert_names(&entity, &details, &far, ELSEWHERE);
-        assert!(details.contains("no token row"), "{details}");
+        let result = check(responder);
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
     }
 
     /// A holder the explorer lists and the node holds no cell for: the

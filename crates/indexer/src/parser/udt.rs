@@ -699,9 +699,15 @@ mod tests {
 
     /// resync fix round, logic NOTE N3: an xUDT-compatible deployment runs at
     /// the pairs THE pair rule registers for every registry entry (the
-    /// protocol registry's): its reference by its hash type and its version's
-    /// binary by every data hash type. The Stable++ Asset (mainnet) binary by
-    /// data1 is that token code; the binary by `type` runs no registered code.
+    /// protocol registry's): its reference by its hash type, and its version's
+    /// binary by every data hash type only where `binary_pairs` is
+    /// `validated`.
+    ///
+    /// RE-PINNED (re-sync round E, round 5, K1): the Stable++ Asset (mainnet)
+    /// version is `unread` (no public source), so its binary by data, data1,
+    /// data2 is no token code here (it pinned the binary as xUDT-compatible);
+    /// the deployment's `type` reference still is; the binary by `type` runs
+    /// no registered code.
     #[test]
     fn test_an_xudt_compatible_binary_is_a_udt_by_the_one_pair_rule() {
         let network = crate::parser::registry::Network::Mainnet;
@@ -711,12 +717,19 @@ mod tests {
         for data_type in [0i16, 2, 4] {
             assert_eq!(
                 UdtParser::is_udt_code_hash_bytes(network, &binary, data_type),
-                // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is its own
-                Some(UdtStandard::XudtCompatible),
+                None,
                 "the Stable++ Asset binary by hash type {data_type}"
             );
         }
         assert_eq!(UdtParser::is_udt_code_hash_bytes(network, &binary, 1), None);
+        let reference = parse_hex_to_bytes(
+            "0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b",
+        );
+        assert_eq!(
+            UdtParser::is_udt_code_hash_bytes(network, &reference, 1),
+            Some(UdtStandard::XudtCompatible),
+            "the Stable++ Asset reference by type"
+        );
     }
 
     /// Tests report NOTE-6 (N3's own question): a compatible deployment's

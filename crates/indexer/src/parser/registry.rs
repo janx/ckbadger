@@ -269,14 +269,17 @@ pub struct ProtocolRegistry {
 /// pair; by `type` on the network whose deployment lists it, by a data hash
 /// type on both), and each registered version's binary by every data hash
 /// type (data, data1, data2: the same code on each VM, on either network)
-/// where the version's `binary_pairs` says the contract validates a cell
-/// under them as it does one under the reference (re-sync round E, rule 2).
-/// Where it does not (`not_validated`: the did-cell-type and account-cell-type
-/// contracts, the RGB++ and BTC time locks, and the Nervos DAO, whose
-/// compensation the consensus pays for its reference by type alone), a cell
-/// under the binary by a data hash type is checked as no protocol cell is,
-/// and those pairs are no pair of the script; `unread` (the contract's source
-/// could not be read) keeps them the script's. A version of a script the
+/// ONLY where the version's `binary_pairs` is `validated`: its contract's
+/// source shows it validates a cell under them as it does one under the
+/// reference (re-sync round E, rule 2; round 5, K1). `not_validated` (the
+/// source shows it does not: the did-cell-type and account-cell-type
+/// contracts, the RGB++ and BTC time locks, the Nervos DAO, whose
+/// compensation the consensus pays for its reference by type alone) and
+/// `unread` (no source shown to be that build) register no binary pair: a
+/// cell under them is checked as no protocol cell is. A deployment's own
+/// registered reference (its `type` reference, or a canonical data-hash
+/// reference such as xUDT's or the Shadow Lock's) is not a version's binary
+/// pair and stays whatever the version says. A version of a script the
 /// indexer reads that does not say is refused here: the fact lives in the
 /// metadata, never in a list beside this code.
 ///
@@ -344,13 +347,17 @@ fn registered_pairs_by_network(
                         crate::label_import::VersionAttachment::Attachable(binary) => {
                             use crate::label_import::BinaryPairs;
                             match version.binary_pairs {
-                                Some(BinaryPairs::Validated | BinaryPairs::Unread) => {
+                                Some(BinaryPairs::Validated) => {
                                     let binary = key(binary);
                                     for data_type in [0u8, 2, 4] {
                                         pairs.push((network, (binary, data_type)));
                                     }
                                 }
-                                Some(BinaryPairs::NotValidated) => {}
+                                // Re-sync round E, round 5, K1: no source
+                                // shown to validate the cell under the binary
+                                // (the source shows it does not, or no source
+                                // is shown to be that build): no pair.
+                                Some(BinaryPairs::NotValidated | BinaryPairs::Unread) => {}
                                 None => panic!(
                                     "{slug}: version {} states no `binary_pairs`: whether its \
                                      contract validates a cell under its binary by a data hash \
