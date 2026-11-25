@@ -9,6 +9,7 @@ import bothLive from '@/__tests__/fixtures/mnft-two-cells/both-live.json';
 import oneSpentRowLive from '@/__tests__/fixtures/mnft-two-cells/one-spent-row-live.json';
 import oneSpentRowNotLive from '@/__tests__/fixtures/mnft-two-cells/one-spent-row-not-live.json';
 import bothSpent from '@/__tests__/fixtures/mnft-two-cells/both-spent.json';
+import oneTransferredLast from '@/__tests__/fixtures/mnft-two-cells/one-transferred-last.json';
 
 /**
  * Re-sync round E, round 6, L3: the token's page names the cell the API names. The fixtures are
@@ -163,5 +164,52 @@ describe('the m-NFT token page of an id with two cells', () => {
     const sentence = await renderPage(answers);
     for (const link of within(sentence).getAllByRole('link'))
       expect(textRunPx(link.textContent!, sentence, 360)).toBeLessThanOrEqual(360 - 32);
+  });
+
+  /**
+   * Re-sync round E, round 7, P1 (L3's lookup withdrawn): the page takes its cell from the
+   * versions answer alone, the last live version; the detail and the versions are two reads of two
+   * moments. A detail read after a transfer names a cell the versions do not hold yet: the page
+   * renders, with the versions' last live cell.
+   */
+  it('a detail fresher than its versions: no throw, the versions’ last live cell', async () => {
+    const answers = {
+      ...(bothLive as unknown as Answers),
+      detail: (oneSpentRowLive as unknown as Answers).detail,
+    };
+    serve(answers);
+    render(<MnftDetail objectId={answers.detail.nftId} />);
+    await screen.findByRole('region', { name: 'History' });
+    const lastLive = cells(answers)
+      .filter((cell) => cell.isLive)
+      .at(-1)!;
+    expect(within(metric('Owner')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/mainnet/address/${lastLive.ownerAddress}`
+    );
+  });
+
+  /**
+   * P1, the first-load mix: the detail names a cell the versions, read a moment later, show spent
+   * (the second cell transferred). Owner and CKB held are one cell's, the versions' last live one,
+   * as the lede's.
+   */
+  it('a detail older than its versions: Owner and CKB held are the versions’ last live cell', async () => {
+    const answers = {
+      ...(oneTransferredLast as unknown as Answers),
+      detail: (bothLive as unknown as Answers).detail,
+    };
+    serve(answers);
+    render(<MnftDetail objectId={answers.detail.nftId} />);
+    await screen.findByRole('region', { name: 'History' });
+    const lastLive = cells(answers)
+      .filter((cell) => cell.isLive)
+      .at(-1)! as unknown as { ownerAddress: string; capacity: string };
+    expect(within(metric('Owner')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/mainnet/address/${lastLive.ownerAddress}`
+    );
+    expect(metric('CKB held in its cell').textContent).toMatch(/499/);
+    expect(lastLive.capacity).toBe('49900000000');
   });
 });

@@ -1546,6 +1546,39 @@ async fn sweep_routes(
             }
         }
     }
+    // Re-sync round E, round 7, P1: the token page takes its cell from the
+    // history answer alone (the last live version, in creation order); the
+    // detail's cell IS that version, its out point and its owner, wherever
+    // the detail states a live cell.
+    if token_exists {
+        let (_, detail) = get_json(app, &format!("/assets/objects/items/{token}")).await;
+        let (_, protocol) = get_json(app, &format!("/assets/objects/items/{token}/protocol")).await;
+        if detail["isLive"] == true {
+            let last_live = protocol["versions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|version| &version["cell"])
+                .rfind(|cell| cell["isLive"] == true);
+            let stated = (
+                &detail["txHash"],
+                &detail["outputIndex"],
+                &detail["ownerLockHash"],
+            );
+            let history = last_live.map(|cell| {
+                (
+                    &cell["txHash"],
+                    &cell["outputIndex"],
+                    &cell["ownerLockHash"],
+                )
+            });
+            if history != Some(stated) {
+                wrong.push(format!(
+                    "{when}: the detail's cell {stated:?} is not the history's last live version {history:?}"
+                ));
+            }
+        }
+    }
     // Re-sync round E, round 6, L4: the class's detail counts its live items
     // and their holders as the rows of its item list do.
     let (status, detail) = get_json(app, &format!("/assets/objects/{class}")).await;
@@ -1709,17 +1742,50 @@ async fn every_route_answers_on_the_chains_of_one_token_id_with_several_cells() 
     );
 }
 
+/// One state of the token page on R1's chains: the sweep chain (route (b) or
+/// (a), from `TOKEN_HOLDERS`) with its steps, read at `block`.
+struct PageState {
+    name: &'static str,
+    route_b: bool,
+    steps: &'static [Step],
+    block: usize,
+}
+
 /// The token page's states on R1's chains (re-sync round E, round 6, L3), by
-/// name: (route (a)'s steps from `TOKEN_HOLDERS`, the block).
-const PAGE_STATES: &[(&str, &[Step], usize)] = &[
-    ("both-live", &[Step::Spend(&[0]), Step::Spend(&[1])], 2),
-    ("one-spent-row-live", &[Step::Transfer(0, 0x05)], 3),
-    (
-        "one-spent-row-not-live",
-        &[Step::Spend(&[0]), Step::Spend(&[1])],
-        3,
-    ),
-    ("both-spent", &[Step::Spend(&[0]), Step::Spend(&[1])], 4),
+/// name. Round 7, P1: "one-transferred-last", the second cell of the id
+/// transferred (a detail read before it names a cell this history shows
+/// spent).
+const PAGE_STATES: &[PageState] = &[
+    PageState {
+        name: "both-live",
+        route_b: false,
+        steps: &[Step::Spend(&[0]), Step::Spend(&[1])],
+        block: 2,
+    },
+    PageState {
+        name: "one-spent-row-live",
+        route_b: false,
+        steps: &[Step::Transfer(0, 0x05)],
+        block: 3,
+    },
+    PageState {
+        name: "one-spent-row-not-live",
+        route_b: false,
+        steps: &[Step::Spend(&[0]), Step::Spend(&[1])],
+        block: 3,
+    },
+    PageState {
+        name: "both-spent",
+        route_b: false,
+        steps: &[Step::Spend(&[0]), Step::Spend(&[1])],
+        block: 4,
+    },
+    PageState {
+        name: "one-transferred-last",
+        route_b: false,
+        steps: &[Step::Transfer(1, 0x05)],
+        block: 3,
+    },
 ];
 
 /// The frontend's fixtures of the token page are the API's answers: for each
@@ -1733,9 +1799,15 @@ async fn the_token_pages_fixtures_are_the_apis_answers() {
         .join("../../frontend/__tests__/fixtures/mnft-two-cells");
     let write = std::env::var("CKBADGER_MNFT_PAGE_FIXTURE_DIR").ok();
     let mut wrong = Vec::new();
-    for (name, steps, block) in PAGE_STATES {
-        let issuer = 0x75;
-        let sweep = sweep_chain(false, TOKEN_HOLDERS, steps);
+    for PageState {
+        name,
+        route_b,
+        steps,
+        block,
+    } in PAGE_STATES
+    {
+        let issuer = if *route_b { 0x76 } else { 0x75 };
+        let sweep = sweep_chain(*route_b, TOKEN_HOLDERS, steps);
         let node = seed_ckb_chain(&sweep.blocks.iter().map(node_block).collect::<Vec<_>>());
         let (domain, append, _dirs) = stores();
         let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();

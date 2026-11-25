@@ -202,10 +202,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   };
   const first = history?.data[0];
   const last = history?.data.at(-1);
-  // Re-sync round E, round 6, L3: the page's one cell is the cell the API's detail states (the
-  // token's last created live cell, H1), found in the history by its out point; a row that is not
-  // live has no current cell.
-  const current = history && item.isLive ? currentCell(history.data, item) : undefined;
+  // Re-sync round E, round 7, P1 (L3's lookup of the detail's out point withdrawn): every
+  // cell-level fact is the versions answer's alone, its last live version when the row is live
+  // (the list is whole and in creation order, block, transaction index, output index: rule M's
+  // "created last"); the detail gives the item-level facts. The detail and the versions are two
+  // reads of two moments, so they are not tied together here (the API holds that the detail's cell
+  // IS that version, `api_mnft_one_id_two_cells`). A row that is not live has no current cell.
+  const current =
+    history && item.isLive ? history.data.filter((cell) => cell.isLive).at(-1) : undefined;
   // ONE chain when every version but the first is created by the transaction that consumed the
   // version before it; else the token has, or had, several cells at once (round C, round 2, R1).
   const oneChain =
@@ -644,19 +648,6 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
  * it is locked; otherwise as its class's configuration permits, before or after its holder claims
  * it (the permissions the evidence tier lists, the script's own terms said there once).
  */
-/** The history's version the API's detail states as the token's cell (`txHash`, `outputIndex`). */
-function currentCell(
-  versions: ItemCellVersion[],
-  item: { txHash: string | null; outputIndex: number | null; nftId: string }
-): ItemCellVersion {
-  const cell = versions.find(
-    (version) => version.txHash === item.txHash && version.outputIndex === item.outputIndex
-  );
-  if (!cell)
-    throw new Error(`${item.nftId}: the detail's live cell is not among its cell versions`);
-  return cell;
-}
-
 /** An out point as text, linked to its cell page. */
 function CellRef({ cell }: { cell: { txHash: string; outputIndex: number } }) {
   return (
