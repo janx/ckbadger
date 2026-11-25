@@ -893,11 +893,24 @@ pub(crate) fn coarse_asset_action(actions: &[AssetAction]) -> Option<AssetAction
 /// a next-only rewrite), a relink reference from an action that cannot
 /// relink, a relinking action with no id, a `dotcell` action naming no name,
 /// an action no mapping knows.
+///
+/// Both sync paths ask it for every transaction of the chain, cellbases
+/// included, and nearly none has a `dotcell` action: such a transaction is
+/// answered (no name) before anything is allocated, and the transaction hash
+/// is formatted on the error paths alone (lane "the `.bit` collection row
+/// says what its items' cells did", round 3, U1: it was formatted first, two
+/// heap strings for every transaction of a bulk sync).
 pub fn dotcell_name_changes(
     tx_hash: &[u8],
     protocol_actions: &[ProtocolAction],
 ) -> Result<BTreeMap<String, DotcellNameChange>> {
-    let tx = hex0x(tx_hash);
+    if !protocol_actions
+        .iter()
+        .any(|action| action.protocol == "dotcell")
+    {
+        return Ok(BTreeMap::new());
+    }
+    let tx = || hex0x(tx_hash);
     let mut own: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut relinked_by: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let mut unattributed: BTreeSet<String> = BTreeSet::new();
@@ -905,13 +918,18 @@ pub fn dotcell_name_changes(
         .iter()
         .filter(|action| action.protocol == "dotcell")
     {
-        let metadata = action
-            .metadata_value()
-            .map_err(|e| anyhow!(".cell action {:?} in {tx}: metadata: {e}", action.action))?;
+        let metadata = action.metadata_value().map_err(|e| {
+            anyhow!(
+                ".cell action {:?} in {}: metadata: {e}",
+                action.action,
+                tx()
+            )
+        })?;
         let id = metadata["id"].as_str().ok_or_else(|| {
             anyhow!(
-                ".cell action {:?} in {tx} names no name (no metadata.id)",
-                action.action
+                ".cell action {:?} in {} names no name (no metadata.id)",
+                action.action,
+                tx()
             )
         })?;
         if action.action == DOTCELL_RING_RELINK_ACTION {
@@ -930,8 +948,9 @@ pub fn dotcell_name_changes(
                 "register" | "register_subname" | "recycle"
             ) {
                 bail!(
-                    ".cell action {:?} in {tx} relinks {neighbour}; only register, register_subname and recycle relink a neighbour",
-                    action.action
+                    ".cell action {:?} in {} relinks {neighbour}; only register, register_subname and recycle relink a neighbour",
+                    action.action,
+                    tx()
                 );
             }
             relinked_by
@@ -952,12 +971,13 @@ pub fn dotcell_name_changes(
         let ring_relink = unattributed.contains(name);
         if !own_actions.is_empty() && ring_relink {
             bail!(
-                ".cell transaction {tx} records both own actions {own_actions:?} and an unattributed ring relink for {name}"
+                ".cell transaction {} records both own actions {own_actions:?} and an unattributed ring relink for {name}",
+                tx()
             );
         }
         let asset_actions = own_actions
             .iter()
-            .map(|action| dotcell_asset_action(action).map_err(|e| anyhow!("tx {tx}: {e}")))
+            .map(|action| dotcell_asset_action(action).map_err(|e| anyhow!("tx {}: {e}", tx())))
             .collect::<Result<Vec<_>>>()?;
         let change = match coarse_asset_action(&asset_actions) {
             Some(asset_action) => DotcellNameChange {
@@ -2830,6 +2850,61 @@ mod tests {
             ]),
             Some(vec![AssetAction::Transfer])
         );
+    }
+
+    /// Counts the heap allocations of the CURRENT thread in the indexer's
+    /// unit-test binary (tests run in parallel: a thread's own count keeps
+    /// another test's allocations out of a measurement). The pattern of
+    /// `ckbadger_common::token`'s compact-form test.
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    // SAFETY: every call is handed to the system allocator unchanged; the
+    // count touches a thread-local `Cell` only and allocates nothing.
+    unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+            std::alloc::System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+            std::alloc::System.dealloc(pointer, layout)
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: CountingAllocator = CountingAllocator;
+
+    fn allocations_of_this_thread() -> usize {
+        ALLOCATIONS.with(|count| count.get())
+    }
+
+    /// Lane "the `.bit` collection row says what its items' cells did", round
+    /// 3, U1: both sync paths ask for the `.cell` row of EVERY transaction of
+    /// the chain, cellbases included, and nearly none has a `dotcell` action.
+    /// Such a transaction is answered (no name changed, no row) before
+    /// anything is allocated, as it was before round 2: the reading formatted
+    /// the transaction hash first (two heap strings for every transaction of
+    /// a bulk sync); the hash is formatted on the error paths alone.
+    #[test]
+    fn a_transaction_without_a_dotcell_action_is_read_without_a_heap_allocation() {
+        let tx_hash = [0xAA; 32];
+        let others = [
+            ProtocolAction::new("rgbpp", "leap_to_ckb", serde_json::json!({})),
+            ProtocolAction::new("spore", "mint", serde_json::json!({ "id": "0x01" })),
+        ];
+        for (what, actions) in [("no action", &[][..]), ("other protocols", &others[..])] {
+            let before = allocations_of_this_thread();
+            let changes = dotcell_name_changes(&tx_hash, actions);
+            let entry = build_dotcell_tx_activity_entry(actions, &tx_hash, &[0xBB; 32], 1);
+            let allocated = allocations_of_this_thread() - before;
+            assert!(changes.unwrap().is_empty(), "{what}: no name changed");
+            assert!(entry.unwrap().is_none(), "{what}: no row");
+            assert_eq!(allocated, 0, "{what}: heap allocations of the reading");
+        }
     }
 
     /// The coarse action of several own actions follows the one documented
