@@ -110,7 +110,13 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
       key: 'close',
       t: ms(required(channel.closeTimestamp, 'a close time', id), 'close time'),
       block: required(channel.closeBlock, 'a close block', id),
-      label: forced ? 'force-closed' : 'closed together',
+      // one fact, one wording: the point says what the svg's name says (re-sync round E, round
+      // 6, L6); "closed together" only where the row shows the two
+      label: forced
+        ? 'force-closed'
+        : saysWhoActed(channel)
+          ? 'closed together'
+          : 'funding cell spent',
       // A force close starts the wait, and above the line at the wait's right end stands its own
       // label ("settled", or "not settled · wait …" while it runs): the close goes under the line,
       // settled or not (readability 2026-11-18: above it, "force-closed" met the wait's words).

@@ -2238,14 +2238,20 @@ async fn every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store() {
             // The frontend's fixtures of channels with fewer than two observed
             // parties (round 2, R6): S (none, closed inside B1's force close),
             // B1 (one, force closed), C (one, settled).
+            // Re-sync round E, round 6, L6: and their evidence, so the
+            // who-acted test reads the page the evidence completes.
             for (name, channel) in [
-                ("fiber-spent-into-commitment-detail", id(shapes.splice, 0)),
-                ("fiber-one-party-force-closed-detail", id(shapes.open_b, 0)),
-                ("fiber-one-party-settled-detail", id(shapes.open_cd, 0)),
+                ("fiber-spent-into-commitment", id(shapes.splice, 0)),
+                ("fiber-one-party-force-closed", id(shapes.open_b, 0)),
+                ("fiber-one-party-settled", id(shapes.open_cd, 0)),
             ] {
                 export_fiber_fixture(
-                    name,
+                    &format!("{name}-detail"),
                     &ok_json(&app, &format!("/fiber/channels/{channel}")).await,
+                );
+                export_fiber_fixture(
+                    &format!("{name}-evidence"),
+                    &ok_json(&app, &format!("/fiber/channels/{channel}/evidence")).await,
                 );
             }
         }

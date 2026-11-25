@@ -1,0 +1,47 @@
+{
+  "channelId": "0xb22ee093db05cb9780871cbc036d68fce849d30daa41285b13d760477a5f1916",
+  "currentCommitment": null,
+  "funding": {
+    "blockNumber": 6,
+    "capacity": "49900000000",
+    "consumedByTx": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+    "isLive": false,
+    "lockArgs": "0x4444444444444444444444444444444444444444",
+    "lockCodeHash": "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1",
+    "lockHashType": "type",
+    "outputIndex": 0,
+    "txHash": "0x9fb5f2842c6c29e1c375a3f9c36b9123562b3ddd426706bc6c13f6a00c3ee373"
+  },
+  "openingPartyFlows": [],
+  "settlementOutputs": [],
+  "stages": [
+    {
+      "blockNumber": 6,
+      "channelInput": "50000000000",
+      "epoch": "0+6/1800",
+      "fee": "100000000",
+      "feeSource": "channel_only",
+      "inputs": 1,
+      "outputs": 1,
+      "partyFlows": [],
+      "stage": "opening",
+      "timestamp": "1790042400000",
+      "txHash": "0x9fb5f2842c6c29e1c375a3f9c36b9123562b3ddd426706bc6c13f6a00c3ee373",
+      "witnessCount": 1
+    },
+    {
+      "blockNumber": 18,
+      "channelInput": "99900000000",
+      "epoch": "0+18/1800",
+      "fee": "100000000",
+      "feeSource": "channel_only",
+      "inputs": 2,
+      "outputs": 1,
+      "partyFlows": [],
+      "stage": "close",
+      "timestamp": "1790049600000",
+      "txHash": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+      "witnessCount": 2
+    }
+  ]
+}

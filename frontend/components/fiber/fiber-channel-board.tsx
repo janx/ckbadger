@@ -746,8 +746,13 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
           <p>
             The chain never sees a Fiber payment, only the split when the channel opens and the
             split when it closes.
+            {/* "the amount that changed sides" speaks of this channel's two: said where the row
+                shows them (`saysWhoActed`, re-sync round E, round 6, L6); the rest is the
+                mechanism's */}
             {paid &&
-              ' Both splits include fees, and the chain does not say which side paid them, so the amount that changed sides is not shown.'}
+              (saysWhoActed(channel)
+                ? ' Both splits include fees, and the chain does not say which side paid them, so the amount that changed sides is not shown.'
+                : ' Both splits include fees, and the chain does not say which side paid them.')}
           </p>
         )}
         {/* The caveat of tier 1's "Opening transaction, per party" whole, on the measure (it was
