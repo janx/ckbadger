@@ -14,13 +14,15 @@ name = ".bit Account (first deployment)"
 description = "The first mainnet deployment of the .bit AccountCell type, July 2021. Its Type ID code cell was consumed at block 4,919,802 with no successor, and .bit moved to a new Type ID; no transaction can run this script again, so the cells under it can never be spent."
 
 [mainnet.retired]
-# node-verified 2026-11-25: Type ID args
-# 0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583 hash to this reference; its
-# code cell held 0x63fa1a6a… (block 4,854,213), 0xe683b041… (4,860,738), 0x63fa1a6a… (4,860,778),
-# 0xe683b041… (4,861,320), 0x63fa1a6a… (4,861,632) and 0x1c288436… (4,872,142); transaction
+# node-verified 2026-11-25: the Type ID args below hash to this reference; its code cell held
+# 0x63fa1a6a… (block 4,854,213), 0xe683b041… (4,860,738), 0x63fa1a6a… (4,860,778), 0xe683b041…
+# (4,861,320), 0x63fa1a6a… (4,861,632) and 0x1c288436… (4,872,142); transaction
 # 0x0fec298538b59dc3232e0e431bc001487788579291bf89d78c7db2ba93e37c75 consumed it at 4,919,802
 # and created no cell under the Type ID.
 code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
 hash_type = "type"
+# the Type ID's args: label import refuses a code_hash that is not the hash of the Type ID script
+# with them
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583"
 # the block whose transaction consumed the Type ID code cell with no successor
 retired_at = 4919802

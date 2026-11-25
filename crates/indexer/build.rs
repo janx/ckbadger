@@ -140,6 +140,10 @@ fn validate_references(path: &Path, script: &ScriptMetadata) {
                 panic!("{at}: {network} `retired` retired_at = 0: name the block that consumed its code cell");
             }
             references.push(("retired code_hash", &retired.code_hash));
+            // The Type ID's args (32 bytes); that `code_hash` is their hash is
+            // checked by label import where the file is read (the build has no
+            // hashing dependency), and a test holds every bundled file.
+            references.push(("retired args", &retired.args));
         }
         for (field, value) in references {
             if !is_hex_of_len(value, 32) {
@@ -244,6 +248,7 @@ impl TryFrom<ScriptNetworkMetadataRaw> for ScriptNetworkMetadata {
 struct RetiredTypeIdDeployment {
     code_hash: String,
     hash_type: ValidatedHashType,
+    args: String,
     retired_at: u64,
 }
 

@@ -156,13 +156,18 @@ impl TryFrom<ScriptNetworkMetadataRaw> for ScriptNetworkMetadata {
 
 /// `[<network>.retired]` (registry 14): a Type ID reference whose code cell
 /// was consumed with no successor at `retired_at`, declared as a script of its
-/// own. Its pair is by `type`, a Type ID's; any other hash type is refused
-/// where the file is read.
+/// own. Its pair is by `type`, a Type ID's, and it proves it is a Type ID: its
+/// `code_hash` is the hash of the script (the Type ID code hash, `type`, its
+/// `args`), so no transaction can create a code cell under it again (consensus
+/// runs the Type ID script on any cell under it). Anything else is refused
+/// where the file is read (fix round, S1: a generic type reference, under
+/// which anyone can create a code cell, would stop every live batch).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RetiredTypeIdDeploymentRaw")]
 pub(crate) struct RetiredTypeIdDeployment {
     pub code_hash: String,
     pub hash_type: ValidatedHashType,
+    pub args: String,
     pub retired_at: u64,
 }
 
@@ -171,6 +176,7 @@ pub(crate) struct RetiredTypeIdDeployment {
 struct RetiredTypeIdDeploymentRaw {
     code_hash: String,
     hash_type: ValidatedHashType,
+    args: String,
     retired_at: u64,
 }
 
@@ -192,9 +198,37 @@ impl TryFrom<RetiredTypeIdDeploymentRaw> for RetiredTypeIdDeployment {
                 raw.code_hash
             ));
         }
+        let args = decode_hex(&raw.args)
+            .map_err(|e| format!("declared retired Type ID args {}: {e}", raw.args))?;
+        if args.len() != 32 {
+            return Err(format!(
+                "declared retired Type ID args {} are {} bytes, not 32 (a Type ID's args): \
+                 code_hash={}",
+                raw.args,
+                args.len(),
+                raw.code_hash
+            ));
+        }
+        let reference = ScriptParser::compute_script_hash_raw(
+            &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+            1,
+            &args,
+        );
+        let stated = decode_hex(&raw.code_hash)
+            .map_err(|e| format!("declared retired Type ID code_hash {}: {e}", raw.code_hash))?;
+        if stated != reference {
+            return Err(format!(
+                "declared retired Type ID code_hash {} is not the hash of the Type ID script with \
+                 args {} (0x{}): a declaration names a Type ID reference",
+                raw.code_hash,
+                raw.args,
+                hex::encode(&reference)
+            ));
+        }
         Ok(Self {
             code_hash: raw.code_hash,
             hash_type: raw.hash_type,
+            args: raw.args,
             retired_at: raw.retired_at,
         })
     }
@@ -203,12 +237,19 @@ impl TryFrom<RetiredTypeIdDeploymentRaw> for RetiredTypeIdDeployment {
 impl RetiredTypeIdDeployment {
     /// The family row's form of the declaration.
     pub(crate) fn declaration(&self) -> Result<ckbadger_store::types::RetiredTypeId> {
-        let reference_hash = decode_hex(&self.code_hash)?;
+        // The reference is the hash of the Type ID script with its args (equal to
+        // `code_hash`: refused where the file is read otherwise).
+        let reference_hash = ScriptParser::compute_script_hash_raw(
+            &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+            1,
+            &decode_hex(&self.args)?,
+        );
         anyhow::ensure!(
-            reference_hash.len() == 32,
-            "declared retired Type ID reference {} is {} bytes, not 32",
+            reference_hash == decode_hex(&self.code_hash)?,
+            "declared retired Type ID reference {} is not the hash of the Type ID script with \
+             args {}",
             self.code_hash,
-            reference_hash.len()
+            self.args
         );
         let retired_at_block = i64::try_from(self.retired_at).map_err(|_| {
             anyhow::anyhow!(
@@ -3630,18 +3671,30 @@ canonical_hash_type = "data1"
         );
     }
 
-    /// A script whose `network` declares the retired Type ID `reference` at `retired_at` (registry
-    /// 14, `[<network>.retired]`), as the bundled files are read.
+    /// The Type ID reference of `args`: the hash of the script (the Type ID code hash, `type`,
+    /// `args`), as consensus and the parser compute it.
+    fn type_id_reference(args: &[u8]) -> Vec<u8> {
+        ScriptParser::compute_script_hash_raw(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, args)
+    }
+
+    /// A script whose `network` declares the retired Type ID of `args` at `retired_at` (registry
+    /// 14, `[<network>.retired]`: the reference and the args it is the hash of), as the bundled
+    /// files are read.
     fn declaring_metadata(
         slug: &str,
         name: &str,
         network: &str,
-        reference: &[u8],
+        args: &[u8],
         retired_at: u64,
     ) -> ScriptMetadata {
         serde_json::from_value(serde_json::json!({
             "metadata_slug": slug, "name": name, "description": "a retired Type ID",
-            network: {"retired": {"code_hash": format!("0x{}", hex::encode(reference)), "hash_type": "type", "retired_at": retired_at}}
+            network: {"retired": {
+                "code_hash": format!("0x{}", hex::encode(type_id_reference(args))),
+                "hash_type": "type",
+                "args": format!("0x{}", hex::encode(args)),
+                "retired_at": retired_at,
+            }}
         }))
         .unwrap()
     }
@@ -3658,6 +3711,7 @@ name = "First"
 [mainnet.retired]
 code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
 hash_type = "type"
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583"
 retired_at = 4919802
 "#,
         )
@@ -3691,6 +3745,7 @@ name = "First"
 [mainnet.retired]
 code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
 hash_type = "data1"
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583"
 retired_at = 4919802
 "#,
         );
@@ -3701,6 +3756,7 @@ name = "First"
 [mainnet.retired]
 code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
 hash_type = "type"
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583"
 retired_at = 0
 "#,
         );
@@ -3711,6 +3767,7 @@ name = "First"
 [mainnet.retired]
 code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
 hash_type = "type"
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583"
 retired_at = 4919802
 [mainnet.pseudo]
 code_hash = "0x00000000000000000000000000000000000000000000000000545950455f4944"
@@ -3727,11 +3784,52 @@ name = "First"
 [mainnet.retired]
 code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
 hash_type = "type"
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0583"
 retired_at = 4919802
 cells = 65
 "#,
         );
         assert!(unknown.contains("unknown field"), "{unknown}");
+        // Fix round, S1: the declaration proves it is a Type ID. Its args are read, and a
+        // `code_hash` that is not the hash of (the Type ID code hash, `type`, those args) is
+        // refused where the file is read; so is a declaration without its args.
+        let no_args = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+retired_at = 4919802
+"#,
+        );
+        assert!(no_args.contains("missing field `args`"), "{no_args}");
+        let other_args = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+args = "0x16305f9a1464d4f8784056764035709981d385f5688263c3622932fdd57e0584"
+retired_at = 4919802
+"#,
+        );
+        assert!(
+            other_args.contains("is not the hash of the Type ID script")
+                && other_args
+                    .contains("e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"),
+            "{other_args}"
+        );
+        let short_args = refused(
+            r#"
+name = "First"
+[mainnet.retired]
+code_hash = "0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2"
+hash_type = "type"
+args = "0x16305f9a"
+retired_at = 4919802
+"#,
+        );
+        assert!(short_args.contains("4 bytes, not 32"), "{short_args}");
     }
 
     /// Registry 14 (R7): label import writes a declaration into its family's row (its name and
@@ -3741,9 +3839,10 @@ cells = 65
     fn label_import_writes_the_declaration_into_its_family_row_and_clears_a_dropped_one() {
         let dir = TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
-        let script = declaring_metadata("first", "First", "mainnet", &[0xe3; 32], 30);
+        let reference = type_id_reference(&[0x34; 32]);
+        let script = declaring_metadata("first", "First", "mainnet", &[0x34; 32], 30);
         let declared = Some(ckbadger_store::types::RetiredTypeId {
-            reference_hash: vec![0xe3; 32],
+            reference_hash: reference.clone(),
             retired_at_block: 30,
         });
         for _ in 0..2 {
@@ -3761,7 +3860,7 @@ cells = 65
                     .as_deref(),
                 Some("first")
             );
-            assert!(store.get_script_info(&[0xe3; 32], 1).unwrap().is_none());
+            assert!(store.get_script_info(&reference, 1).unwrap().is_none());
             assert!(store.list_script_versions().unwrap().is_empty());
         }
         // the same file read on testnet declares nothing there
@@ -3815,13 +3914,35 @@ cells = 65
         };
         let dir = TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
-        // startup_metadata registers 0x51.. by type on mainnet
-        let registered = declaring_metadata("first", "First", "mainnet", &[0x51; 32], 30);
-        let error = refused(&store, &[startup_metadata(), registered]);
+        let args = [0x34; 32];
+        let reference = type_id_reference(&args);
+        // a version registers the declared reference by type
+        let registering: ScriptMetadata = serde_json::from_value(serde_json::json!({
+            "metadata_slug": "registering", "name": "Registering",
+            "mainnet": {"versions": [{
+                "version_hash": format!("0x{}", "41".repeat(32)),
+                "canonical_ref_hash": format!("0x{}", hex::encode(&reference)),
+                "canonical_hash_type": "type"
+            }]}
+        }))
+        .unwrap();
+        let declared = declaring_metadata("first", "First", "mainnet", &args, 30);
+        let error = refused(&store, &[registering, declared.clone()]);
         assert!(error.contains("also a registered reference"), "{error}");
+        // Fix round, S5: a pseudo deployment names the declared reference's pair
+        let pseudo: ScriptMetadata = serde_json::from_value(serde_json::json!({
+            "metadata_slug": "pseudo", "name": "Pseudo",
+            "mainnet": {"pseudo": {
+                "code_hash": format!("0x{}", hex::encode(&reference)),
+                "hash_type": "type"
+            }}
+        }))
+        .unwrap();
+        let error = refused(&store, &[pseudo, declared]);
+        assert!(error.contains("is a pseudo deployment's pair"), "{error}");
         let (one, two) = (
-            declaring_metadata("one", "One", "mainnet", &[0xe3; 32], 30),
-            declaring_metadata("two", "Two", "mainnet", &[0xe3; 32], 30),
+            declaring_metadata("one", "One", "mainnet", &args, 30),
+            declaring_metadata("two", "Two", "mainnet", &args, 30),
         );
         let error = refused(&store, &[one, two]);
         assert!(
@@ -3833,20 +3954,14 @@ cells = 65
                 &[0x41; 32],
                 &ScriptVersionInfo {
                     version_hash: vec![0x41; 32],
-                    type_id_deployments: vec![(vec![0xe3; 32], 30)],
+                    type_id_deployments: vec![(reference.clone(), 30)],
                     ..Default::default()
                 },
             )
             .unwrap();
         let error = refused(
             &store,
-            &[declaring_metadata(
-                "first",
-                "First",
-                "mainnet",
-                &[0xe3; 32],
-                30,
-            )],
+            &[declaring_metadata("first", "First", "mainnet", &args, 30)],
         );
         assert!(
             error.contains(
@@ -3863,16 +3978,37 @@ cells = 65
             &store,
             "mainnet",
             &[],
-            &[declaring_metadata(
-                "first",
-                "First",
-                "mainnet",
-                &[0xe3; 32],
-                31,
-            )],
+            &[declaring_metadata("first", "First", "mainnet", &args, 31)],
         )
         .unwrap();
         assert!(result.errors.is_empty(), "{:?}", result.errors);
+    }
+
+    /// Fix round, S1: every declaration the bundled registry holds is the hash of the Type ID
+    /// script with the args it states (build.rs has no hashing dependency; label import checks
+    /// it where the file is read, and this holds the bundled files).
+    #[test]
+    fn every_bundled_retired_declaration_is_the_hash_of_its_type_id_script() {
+        let mut declarations = 0;
+        for script in bundled::script_labels() {
+            for listed in [&script.mainnet, &script.testnet].into_iter().flatten() {
+                let Some(retired) = &listed.retired else {
+                    continue;
+                };
+                declarations += 1;
+                let args = hex::decode(retired.args.trim_start_matches("0x")).unwrap();
+                assert_eq!(
+                    format!("0x{}", hex::encode(type_id_reference(&args))),
+                    retired.code_hash,
+                    "{}",
+                    script.name
+                );
+            }
+        }
+        assert_eq!(
+            declarations, 1,
+            "the bundled registry declares the first .bit account"
+        );
     }
 
     /// Registry 14 (R9): the bundled mainnet registry declares the first `.bit` account type
