@@ -1256,6 +1256,32 @@ fn validate_script_registrations(
             hex::encode(reference)
         );
     }
+    // Fix round, S2: the store this import writes into, synced at or past a
+    // declared block, must hold the reference running nothing there (no Type
+    // ID binding at its tip). Below the block nothing can be known yet: the
+    // live rollup's forced step at the block refuses, if it still runs code.
+    if !declared_by.is_empty() {
+        let (synced, _) = store
+            .get_sync_tip()
+            .with_context(|| format!("label import preflight: network={network} sync tip"))?;
+        for (family, declared) in &active_registrations.retired {
+            if synced < declared.retired_at_block {
+                continue;
+            }
+            let reference = declared.reference_hash.as_slice();
+            if let Some(binary) = store
+                .get_script_reference_version_hash(1, reference)
+                .with_context(|| {
+                    format!(
+                        "label import preflight: network={network} binding of 0x{}",
+                        hex::encode(reference)
+                    )
+                })?
+            {
+                anyhow::bail!("label import: declared retired type-id still runs code at the synced block: network={network} reference=0x{} retired_at={} synced={synced} binary=0x{} declared_family={family}; correct the declaration", hex::encode(reference), declared.retired_at_block, hex::encode(binary));
+            }
+        }
+    }
     for (hash, version) in &existing_versions {
         for (reference, block) in &version.type_id_deployments {
             if let Some(family) = declared_by.get(reference.as_slice()) {
@@ -3896,7 +3922,8 @@ retired_at = 4919802
 
     /// Registry 14 (R8): label import refuses, before any write, a declaration the registry or
     /// the chain contradicts: a reference a version registers, a reference two files declare, a
-    /// code cell observed under the reference at or past the declared block.
+    /// code cell observed under the reference at or past the declared block, and (fix round, S2)
+    /// a store synced at or past the block whose reference still runs code there.
     #[test]
     fn label_import_refuses_a_contradicted_declaration_before_any_write() {
         let refused = |store: &CkbadgerStore, scripts: &[ScriptMetadata]| {
@@ -3973,7 +4000,41 @@ retired_at = 4919802
             error.contains("block=30") && error.contains("retired_at=30"),
             "{error}"
         );
-        // a block after the observed deployment is true chain data
+        // Fix round, S2: the store it writes into, synced at or past the block, still has the
+        // reference run code there (its Type ID bound): refused before any write, naming the
+        // reference, the block, the synced block and the binary
+        store
+            .put_script_reference_to_version_direct(1, &reference, &[0x41; 32])
+            .unwrap();
+        store.update_sync_tip(31, &[0x5a; 32], 0).unwrap();
+        let error = refused(
+            &store,
+            &[declaring_metadata("first", "First", "mainnet", &args, 31)],
+        );
+        assert!(
+            error.contains("still runs code at the synced block")
+                && error.contains(&hex::encode(&reference))
+                && error.contains("retired_at=31")
+                && error.contains("synced=31")
+                && error.contains(&"41".repeat(32)),
+            "{error}"
+        );
+        // below the block nothing can be known yet: the import writes it (the forced step at
+        // the block refuses, if it still runs code then)
+        store.update_sync_tip(30, &[0x5a; 32], 0).unwrap();
+        let result = import_all(
+            &store,
+            "mainnet",
+            &[],
+            &[declaring_metadata("first", "First", "mainnet", &args, 31)],
+        )
+        .unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        // retired at the store's tip: a block after the observed deployment is true chain data
+        store
+            .delete_script_reference_to_version_direct(1, &reference)
+            .unwrap();
+        store.update_sync_tip(40, &[0x5a; 32], 0).unwrap();
         let result = import_all(
             &store,
             "mainnet",

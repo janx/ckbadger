@@ -336,16 +336,20 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
   reference it is registered by), a `pseudo` deployment (Zero Lock, Type ID: a pair with no code
   cell, named by its `script_info` row above), or (registry 14) a `retired` Type ID reference
   declared as a script of its own (`[<network>.retired]`: `code_hash`, `hash_type = "type"`,
-  `retired_at`, the block whose transaction consumed its Type ID code cell with no successor).
-  `build.rs` and `label_import` refuse a file with none or two, a `retired` pair that is not by
-  `type`, and a `retired_at` of 0. A declaration registers no pair (no protocol, lock or layout
+  `args`, the Type ID's args, and `retired_at`, the block whose transaction consumed its Type ID
+  code cell with no successor). `build.rs` and `label_import` refuse a file with none or two, a
+  `retired` pair that is not by `type`, and a `retired_at` of 0; `label_import` refuses a
+  `code_hash` that is not the hash of the Type ID script with those `args` (`build.rs` has no
+  hashing dependency; a test holds every bundled file). A declaration registers no pair (no protocol, lock or layout
   reads it), no label row and no version: label import writes it into its family's
   `script_families` row (`retired_type_id`) and clears it from a row whose file no longer
   declares it on the store's network. It registers none of the binaries its code cell held: each
   keeps the family its own registration gives it. Label import refuses, before any write, a
   declared reference that a version registers or a pseudo deployment names, one two families
-  declare, and one under which a code cell is observed deployed at or past its `retired_at`; the
-  family membership index (`ScriptFamilyMembershipIndex::new`) refuses the first, the second and
+  declare, one under which a code cell is observed deployed at or past its `retired_at`, and, on a
+  store synced at or past its `retired_at`, one whose Type ID is still bound to a binary (it still
+  runs code at the synced block; below the block nothing is known yet, and the live rollup's
+  forced step at the block refuses then); the family membership index (`ScriptFamilyMembershipIndex::new`) refuses the first, the second and
   the last of these in the rows it is built from. What is checked of `retired_at` (the lead's ruling D2): the block a binding retired
   at is not a stored fact, so no exact check is made at the retirement event. Two checks are the
   rule: at a tip at or past the block the reference runs nothing, and no deployment under it is
