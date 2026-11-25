@@ -741,10 +741,12 @@ enum Swept {
     Search,
 }
 
-/// Every GET route of the router whose path takes a token's or a class's
-/// id, a holder's address or lock hash, a transaction's hash or a cell's out
-/// point, each with what it takes. Held complete against the routes the
-/// router declares (`every_route_with_a_swept_parameter_is_in_the_sweep`).
+/// The routes the sweep asks, each with what it takes: every route whose
+/// path takes a token's or a class's id, a holder's address or lock hash, a
+/// transaction's hash or a cell's out point, and the routes with no such
+/// parameter whose answer can hold the token's rows or count it (`Plain`,
+/// `Block`, `Search`; round 6, L4). With `NOT_SWEPT`, a partition of the
+/// routes the router declares (`every_declared_route_is_in_the_sweep_or_named_with_why_not`).
 const SWEPT_ROUTES: &[(&str, Swept)] = &[
     ("/assets/objects/items/{object_id}", Swept::Token),
     ("/assets/objects/items/{object_id}/activities", Swept::Token),
@@ -1741,13 +1743,15 @@ async fn sweep_every_block(
     wrong
 }
 
-/// Re-sync round E, round 4, J1 (rule M): every GET route of the router that
-/// takes the token's id, the class's id, a holder's address or lock hash, a
-/// transaction's hash or a cell's out point of the chain answers 200 (the
-/// token's routes 404 before its first cell), on R1's two routes and five
-/// chain shapes, over the live path after every block and the bulk sync at
-/// the tip; the token's detail and its row in the class's list name ONE
-/// cell, the last created, beside its lock as the owner.
+/// Re-sync round E, round 4, J1 (rule M): every route of `SWEPT_ROUTES`
+/// answers 200 on the chain (the token's routes 404 before its first cell),
+/// on R1's two routes and their chain shapes, over the live path after every
+/// block and the bulk sync to every block (round 6, L4); the agreements
+/// `sweep_routes` states hold (the token's detail and its row in the class's
+/// list name ONE cell, the last created, beside its lock as the owner; the
+/// counts of one holdings answer; the class's counts against its list; the
+/// feeds' created cell and class cell; the detail's cell the history's last
+/// live version, round 7, P1).
 #[tokio::test]
 async fn every_route_answers_on_the_chains_of_one_token_id_with_several_cells() {
     let mut wrong = Vec::new();

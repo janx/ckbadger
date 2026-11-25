@@ -648,11 +648,6 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   );
 }
 
-/**
- * Whether the token can be transferred, in plain words (lane P2's third round, item 8): not while
- * it is locked; otherwise as its class's configuration permits, before or after its holder claims
- * it (the permissions the evidence tier lists, the script's own terms said there once).
- */
 /** An out point as text, linked to its cell page. */
 function CellRef({ cell }: { cell: { txHash: string; outputIndex: number } }) {
   return (
@@ -713,6 +708,11 @@ function SeveralCells({
   );
 }
 
+/**
+ * Whether the token can be transferred, in plain words (lane P2's third round, item 8): not while
+ * it is locked; otherwise as its class's configuration permits, before or after its holder claims
+ * it (the permissions the evidence tier lists, the script's own terms said there once).
+ */
 function transferWords(item: {
   locked: boolean;
   claimed: boolean;

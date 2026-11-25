@@ -1097,7 +1097,7 @@ function AddressCollections({ holdings }: { holdings: AddressHoldings }) {
         );
       })}
       <p className="text-text text-small max-w-measure mt-3.5">
-        Open a collection to list its objects here; every object is one live cell of this address.
+        Open a collection to list the live cells of its objects that this address holds.
       </p>
     </div>
   );

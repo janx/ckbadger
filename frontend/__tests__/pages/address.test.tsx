@@ -2272,9 +2272,11 @@ describe('the ink and size roles of the address page (lane P1)', () => {
       return h!;
     });
     expect(inkOf(dao.nextElementSibling!)).toBe(READING);
-    expect(inkOf(await screen.findByText(/^Open a collection to list its objects here/))).toBe(
-      READING
-    );
+    // re-pinned (re-sync round E, round 7, P7): the sentence's words changed (it said "every object
+    // is one live cell of this address", untrue of a lock holding two cells of one object)
+    expect(
+      inkOf(await screen.findByText(/^Open a collection to list the live cells of its objects/))
+    ).toBe(READING);
     fireEvent.click(screen.getByRole('button', { name: 'Open 拯救民主' }));
     const list = await screen.findByRole('table', { name: '拯救民主 objects held here' });
     const unread = within(list).getAllByText('Composition unavailable');

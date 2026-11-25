@@ -362,7 +362,7 @@ pub(crate) fn canonical_versions(
     // `.bit Cell` and `.bit` AccountCell binaries' data-hash pairs are no
     // item pairs (re-sync round E, rule 2), and the `.cell` binary's are
     // validated by its ring where its source is read (the builds whose
-    // source is not public keep their pairs: not established).
+    // source is not public register no pairs: round 5, K1).
     ensure!(
         standard == NftLifecycleStandard::MnftToken
             || versions.iter().filter(|v| v.response.is_live).count() <= 1,
