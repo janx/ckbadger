@@ -12054,7 +12054,11 @@ fn das_action_witness(action: &str) -> String {
 /// 1: `moves.bit` registered (an ordinary `.bit` transaction); 2: a
 /// transaction carrying the DAS action `edit_account_sale` (a mapped action,
 /// an Update) that consumes and creates no AccountCell (mainnet's 18,069:
-/// only an AccountSaleCell), beside `moves.bit` moved to a new lock.
+/// only an AccountSaleCell), beside `moves.bit` moved to a new lock, and a
+/// transaction carrying `transfer_account` (a mapped Transfer, which adds to
+/// the collection's day) with no AccountCell either (mainnet has two, blocks
+/// 4,862,793 and 4,862,884, under an AccountCell type the registry does not
+/// hold; round 7, S1).
 fn das_action_without_an_account_cell_chain() -> Vec<BlockResponseWithCycles> {
     let witness = encode_dotbit_account_cell_witness(&MOVES_ACCOUNT_ID, "moves.bit");
     let account = |capacity: u64, owner: u8| {
@@ -12093,6 +12097,12 @@ fn das_action_without_an_account_cell_chain() -> Vec<BlockResponseWithCycles> {
                 vec![input(tx_hash(0x0101), 0)],
                 vec![account(999, 0x02)],
                 vec![witness.clone()],
+            ),
+            tx(
+                0x0203,
+                vec![funding(2)],
+                vec![plain(FUND - 1, 0x22)],
+                vec![das_action_witness("transfer_account")],
             ),
         ],
     );
