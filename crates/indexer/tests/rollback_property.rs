@@ -11592,6 +11592,11 @@ fn item_rows_and_markers(store: &CkbadgerStore) -> Dump {
 /// so these cells were the protocols': a forged `.bit Cell` identity, the
 /// real one's row taken over, and the sync stopped at two of one id spent
 /// ("`.bit Cell` identity already consumed").
+///
+/// The chain uses each binary by `data1`; by `data` and `data2`, and the
+/// other network's binaries, these pairs are held by the pin of every
+/// registered pair (`tests/layout_rows.rs`), which holds none of them
+/// (re-sync round E, round 5, K5).
 #[tokio::test]
 async fn a_cell_under_a_binary_whose_contract_does_not_validate_it_is_an_ordinary_cell() {
     let chain = binary_pair_cells_chain(true);

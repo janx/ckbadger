@@ -440,6 +440,10 @@ fn binary_fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
     (c, vec![genesis, b1])
 }
 
+/// (The fixture uses each binary by `data1`; by `data`, `data2` and the other
+/// network's binaries the pairs are held by the registry's pin,
+/// `crates/indexer/tests/layout_rows.rs`; re-sync round E, round 5, K5.)
+///
 /// Re-sync round E, rule 2, through the API on mainnet over either sync
 /// path: the `.bit Cell`-shaped cell under the binary's data-hash pair has no
 /// protocol and no display on its cell page and is its owner's `script`

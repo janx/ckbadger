@@ -255,11 +255,17 @@ pub enum RegisteredScript {
 ///
 /// A registered script runs at: each deployment's registered reference
 /// (`canonical_ref_hash` by `canonical_hash_type`, or a pseudo deployment's
-/// pair), and each registered version's binary by every data hash type
-/// (`version_hash` by data, data1 and data2: the same code on each VM). No
-/// other pair runs it. In particular a code hash registered by `type` is no
-/// protocol by `data` (the Nervos DAO is its consensus reference alone, by
-/// `type`: the consensus pays compensation for that script only): a lock (which runs only when its cell is spent) can
+/// pair; a `type` reference on the network whose deployment lists it), and
+/// each registered version's binary by every data hash type (`version_hash`
+/// by data, data1 and data2: the same code on each VM, on either network)
+/// ONLY where the version's `binary_pairs` is `validated` (re-sync round E,
+/// rule 2 and round 5, K1; [`registered_pairs`]): a `not_validated` version
+/// (the `.bit Cell`, the `.bit` AccountCell, the RGB++ and BTC time locks,
+/// the Nervos DAO, whose compensation the consensus pays for its `type`
+/// reference alone) and an `unread` one register no binary pair. No other
+/// pair runs it, and it is read for one network at a time ([`Self::script_on`]).
+/// In particular a code hash registered by `type` is no protocol by `data`: a
+/// lock (which runs only when its cell is spent) can
 /// be put on a cell under any pair, and a cell under the protocol's code hash
 /// by another hash type runs a binary whose data hash is that code hash, which
 /// no registered deployment holds.

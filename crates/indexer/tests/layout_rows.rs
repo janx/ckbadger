@@ -1990,7 +1990,8 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
 /// that changes what a sync writes (a pair added or removed on a network, a
 /// pair's role) is a new `STORE_LAYOUT`: the stores of the layout before hold
 /// rows written under the other list. Round B's Fiber pin above is the Fiber
-/// part of this list.
+/// part of this list. 271 rows (re-sync round E, round 5, K1: 373 before, the
+/// `unread` versions' binary pairs gone).
 #[test]
 fn every_registered_pair_by_network_and_role_is_the_layouts_own() {
     use ckbadger_indexer::parser::registry::{Network, RegisteredScript, PROTOCOL_REGISTRY};
