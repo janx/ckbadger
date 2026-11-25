@@ -12421,31 +12421,14 @@ fn identity_collection_view(
     (rows, days, count)
 }
 
-/// Lane "the `.bit` collection row says what its items' cells did": the
-/// cases' rows hold the actions of the items their transactions created or
-/// consumed, the actions recorded on the out points (no previous cell: mint;
-/// the lock hash changed: transfer; a later expiry: renew; else update) and,
-/// for an item removed, recycle (`.bit`) or burn (did:ckb, `.bit Cell`),
-/// whatever a DAS action named; the daily rows count a recycle as a burn; on
-/// the bulk sync and the live path alike (a block a batch, the chain in one
-/// batch), and the two paths write one store at every tip and cut and roll
-/// back byte for byte. Before round 1: `.bit` case 1 and 2 were transfers,
-/// case 3 an update, case 4's registration a mint alone and its lone rewrite
-/// no row, case 5 a recycle alone counting no burn, case 6 no row. Before
-/// round 2: the did:ckb and `.bit Cell` rewrites under their lock (and the
-/// renewal) were transfers, and the `.cell` registration that rewrote its
-/// predecessor's `next` was a mint alone (a `.cell` row holds what the
-/// transaction did to every name it touched, the relinked neighbour an
-/// update). Renamed in round 2 (it was
-/// `a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths`).
-#[tokio::test]
-async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths() {
+/// What [`identity_row_actions_chain`] leaves in each identity collection
+/// at its tip: `(the collection's name, its id, its rows, days and count)`.
+fn identity_row_actions_expected() -> [(&'static str, [u8; 32], IdentityCollectionView); 4] {
     use ckbadger_store::types::{
         BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
         DOTCELL_SENTINEL_COLLECTION,
     };
     use ckbadger_store::{AssetAction::*, CollectionActivityDailyCounts};
-    let chain = identity_row_actions_chain();
     let day = |chain_time: u64| keys::stats_day_yyyymmdd(chain_time as i64).unwrap();
     let counts = |mint, transfer, burn| CollectionActivityDailyCounts {
         mint_transactions: mint,
@@ -12463,7 +12446,7 @@ async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths()
         second_day,
         "blocks 3 to 8 are on one day"
     );
-    let expected: [(&str, [u8; 32], IdentityCollectionView); 4] = [
+    [
         (
             ".bit",
             DOTBIT_SENTINEL_COLLECTION,
@@ -12527,7 +12510,30 @@ async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths()
                 3,
             ),
         ),
-    ];
+    ]
+}
+
+/// Lane "the `.bit` collection row says what its items' cells did": the
+/// cases' rows hold the actions of the items their transactions created or
+/// consumed, the actions recorded on the out points (no previous cell: mint;
+/// the lock hash changed: transfer; a later expiry: renew; else update) and,
+/// for an item removed, recycle (`.bit`) or burn (did:ckb, `.bit Cell`),
+/// whatever a DAS action named; the daily rows count a recycle as a burn; on
+/// the bulk sync and the live path alike (a block a batch, the chain in one
+/// batch), and the two paths write one store at every tip and cut and roll
+/// back byte for byte. Before round 1: `.bit` case 1 and 2 were transfers,
+/// case 3 an update, case 4's registration a mint alone and its lone rewrite
+/// no row, case 5 a recycle alone counting no burn, case 6 no row. Before
+/// round 2: the did:ckb and `.bit Cell` rewrites under their lock (and the
+/// renewal) were transfers, and the `.cell` registration that rewrote its
+/// predecessor's `next` was a mint alone (a `.cell` row holds what the
+/// transaction did to every name it touched, the relinked neighbour an
+/// update). Renamed in round 2 (it was
+/// `a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths`).
+#[tokio::test]
+async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths() {
+    let chain = identity_row_actions_chain();
+    let expected = identity_row_actions_expected();
     let tip = chain.len() - 1;
     let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
         .await
@@ -12549,4 +12555,118 @@ async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths()
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert_written_alike_everywhere("an identity row of its items' actions", &chain).await;
+}
+
+/// Round 3, U2 (read A, F2): the rows only [`identity_row_actions_chain`]
+/// holds (the did:ckb and `.bit Cell` rows of the round-2 builder; every
+/// Update, Renew, `[Mint, Update]` and `[Recycle, Update]` row) taken over:
+/// the bulk sync built to every block and the live path writing the rest,
+/// whole store against the store either path writes alone.
+#[tokio::test]
+async fn an_identity_collection_row_is_handed_over_at_every_block() {
+    assert_handed_over_at_every_block(
+        "an identity row of its items' actions",
+        &identity_row_actions_chain(),
+    )
+    .await;
+}
+
+/// Round 3, U2: the chain's rows rolled back into multi-block live batches,
+/// byte for byte, and replayed (a fork at every block; the parser ahead of
+/// the writer): three blocks a batch, and the first day in one batch with
+/// the second day's blocks (every identity row but `.bit`'s first three) two
+/// a batch, so a fork lands inside a batch on either day.
+/// `assert_written_alike_everywhere` rolls back under one block a batch
+/// alone.
+///
+/// Neither plan has a batch holding both UTC+8 days (blocks 2 and 3): two
+/// blocks a batch from genesis does ([2, 3]), and its fork at block 2
+/// replays block 3 alone into an undo log that differs from the two-day
+/// batch's. That batch seals the DAO day of block 2 (`stats_dao`, its
+/// `DaoDailySnapshot`) in block 3's scope; the replayed one-day batch seals
+/// no day, so block 3's undo log holds no `stats_dao` row (22
+/// `reorg_undo_log_by_block` rows of block 3 differ, every other domain row
+/// equal). That is the live DAO snapshot writer's journal
+/// (`write_dao_daily_snapshots`, a day sealed only by a batch holding the
+/// next day), not an identity row: reported in the lane's hand-back, not
+/// changed here.
+#[tokio::test]
+async fn an_identity_collection_row_rolls_back_into_a_multi_block_batch() {
+    let chain = identity_row_actions_chain();
+    let last = chain.len() - 1;
+    let forks: Vec<usize> = (0..last).collect();
+    let second_day_in_pairs: Vec<RangeInclusive<usize>> = std::iter::once(0..=2)
+        .chain(
+            (3..chain.len())
+                .step_by(2)
+                .map(|start| start..=(start + 1).min(last)),
+        )
+        .collect();
+    for plan in [chunked_plan(chain.len(), 3), second_day_in_pairs] {
+        assert!(
+            plan.iter()
+                .all(|batch| !(batch.contains(&2) && batch.contains(&3))),
+            "no batch holds both days: {plan:?}"
+        );
+        assert_rollback_properties(&chain, &plan, last, &forks).await;
+    }
+}
+
+/// Round 3, U2: the chain's identity rows of two UTC+8 days inside ONE bulk
+/// batch (the chain in batches of 2 and 3 blocks, and the whole chain in one
+/// batch, against one block a batch): every day row sealed once, every row
+/// counted once, the whole store and `CF_CELLS` the one-block-a-batch bulk
+/// sync's. The case commit `1926d8cb` moved the collection days' seal for
+/// (after the object reducer's identity rows join the batch); the parity
+/// seam fed one block a batch, so no test fed it.
+#[tokio::test]
+async fn identity_rows_of_two_days_in_one_bulk_batch_are_sealed_and_counted_once() {
+    let chain = identity_row_actions_chain();
+    let day_of = |block: &BlockResponseWithCycles| {
+        let time =
+            u64::from_str_radix(block.block.header.timestamp.trim_start_matches("0x"), 16).unwrap();
+        keys::stats_day_yyyymmdd(time as i64).unwrap()
+    };
+    let days: std::collections::BTreeSet<u32> = chain[1..].iter().map(day_of).collect();
+    assert_eq!(days.len(), 2, "the chain's identity rows are on two days");
+    let bulk_in = |batch_blocks: usize| {
+        let stores = open_fixture_stores();
+        startup_label_import(&stores.domain, NETWORK).unwrap();
+        ckbadger_indexer::sync::bulk_build_into_stores_in_batches_on_network_for_test(
+            &stores.domain,
+            &stores._append,
+            &chain,
+            batch_blocks,
+            network_named(NETWORK),
+        )
+        .unwrap_or_else(|e| panic!("bulk build {batch_blocks} blocks a batch: {e:#}"));
+        stores
+    };
+    let one_a_batch = bulk_in(1);
+    let expected = identity_row_actions_expected();
+    let mut wrong = Vec::new();
+    for batch_blocks in [2, 3, chain.len()] {
+        let batched = bulk_in(batch_blocks);
+        for (collection, id, expected) in &expected {
+            let held = identity_collection_view(&batched.domain, id);
+            if held != *expected {
+                wrong.push(format!(
+                    "{batch_blocks} blocks a batch, {collection}: holds {held:?}\n  expected {expected:?}"
+                ));
+            }
+        }
+        if let Err(report) = compare_dumps(
+            &rows_both_paths_write(&batched.domain),
+            &rows_both_paths_write(&one_a_batch.domain),
+            &format!("the bulk sync {batch_blocks} blocks a batch vs one block a batch"),
+        ) {
+            wrong.push(report);
+        }
+        if cell_payloads(&batched._append) != cell_payloads(&one_a_batch._append) {
+            wrong.push(format!(
+                "CF_CELLS, {batch_blocks} blocks a batch vs one block a batch"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }

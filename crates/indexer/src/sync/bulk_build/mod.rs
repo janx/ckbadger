@@ -4252,7 +4252,7 @@ where
             runtime,
             &domain_store,
             &append_store,
-            blocks,
+            &blocks.chunks(1).collect::<Vec<_>>(),
             chain_tip,
             bulk_sync_threshold,
             Network::Mainnet,
@@ -4284,6 +4284,30 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
     blocks: &[BlockResponseWithCycles],
     network: Network,
 ) -> Result<()> {
+    bulk_build_into_stores_in_batches_on_network_for_test(
+        domain_store,
+        append_store,
+        blocks,
+        1,
+        network,
+    )
+}
+
+/// [`bulk_build_into_stores_on_network_for_test`] with `batch_blocks` blocks
+/// a batch (the last batch the rest): a batch that spans two UTC+8 days, as
+/// a bulk sync's batches do (lane "the `.bit` collection row says what its
+/// items' cells did", round 3, U2; the seam fed one block a batch alone).
+pub(crate) fn bulk_build_into_stores_in_batches_on_network_for_test(
+    domain_store: &Arc<CkbadgerStore>,
+    append_store: &Arc<CkbadgerStore>,
+    blocks: &[BlockResponseWithCycles],
+    batch_blocks: usize,
+    network: Network,
+) -> Result<()> {
+    anyhow::ensure!(
+        batch_blocks > 0,
+        "a bulk build test batch holds one block at least"
+    );
     let last = blocks
         .last()
         .ok_or_else(|| anyhow!("bulk build test seam needs at least one block"))?;
@@ -4298,7 +4322,7 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
         runtime,
         domain_store,
         append_store,
-        blocks,
+        &blocks.chunks(batch_blocks).collect::<Vec<_>>(),
         tip + 1,
         0,
         network,
@@ -4313,13 +4337,14 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
 }
 
 /// The bulk stage of the test seams on open stores: the blocks behind
-/// `chain_tip - bulk_sync_threshold`, one per batch, then finalize, the
-/// handoff sync status and the DAO statistics.
+/// `chain_tip - bulk_sync_threshold`, in `batches` (each one batch of the
+/// bulk sync), then finalize, the handoff sync status and the DAO
+/// statistics.
 fn run_bulk_stage_on_stores(
     mut runtime: BulkBuildRuntimeState,
     domain_store: &Arc<CkbadgerStore>,
     append_store: &Arc<CkbadgerStore>,
-    blocks: &[BlockResponseWithCycles],
+    batches: &[&[BlockResponseWithCycles]],
     chain_tip: u64,
     bulk_sync_threshold: u64,
     network: Network,
@@ -4331,13 +4356,12 @@ fn run_bulk_stage_on_stores(
         materialize::Materializer::new(domain_store.as_ref(), append_store.as_ref());
     let mut current_block = 0u64;
     let mut processed_blocks = 0usize;
-    for (block_idx, block) in blocks.iter().enumerate() {
+    for batch in batches {
         if chain_tip.saturating_sub(current_block) <= bulk_sync_threshold {
             break;
         }
 
-        let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), network)?;
+        let (batch_stats, _timings, pending) = runtime.apply_seam_blocks(batch, network)?;
         let history_count = pending.history_row_count();
         let sealed_count = pending.sealed_rows.len();
         let prepared = materialize::prepare_flush(
@@ -4363,7 +4387,7 @@ fn run_bulk_stage_on_stores(
                 last_block_number
             )
         })?;
-        processed_blocks = block_idx + 1;
+        processed_blocks += batch.len();
     }
 
     let live_cell_summary =
