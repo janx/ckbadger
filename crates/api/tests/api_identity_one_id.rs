@@ -2161,3 +2161,76 @@ async fn the_dotbit_feeds_list_no_transaction_that_touched_no_account_cell() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Re-sync round E, round 7, P5: L5's skip is for the `.cell` ring root's
+/// CREATED OUTPUT (by design no identity row); an item DELTA that names the
+/// ring root's id is written by no writer (`.cell` gives the lock owner no
+/// item), so it is the store contradicting itself and stays the error J3
+/// gave it. The registration of [`root_registration_fixture`] (block 2,
+/// `0x0201`: the root re-created beside the name), written by the live path;
+/// seeded in its block's journaled scope: a delta of the ring root's id on
+/// the transaction's first party. The `.cell` feeds answer an error naming
+/// the transaction and the root's id (they skipped it and listed the name).
+#[tokio::test]
+async fn a_delta_that_names_the_ring_root_is_an_error_naming_it() {
+    let (chain, blocks) = root_registration_fixture();
+    let node = seed_ckb_chain(&blocks[..=2].iter().map(node_block).collect::<Vec<_>>());
+    let domain_dir = tempfile::tempdir().unwrap();
+    let append_dir = tempfile::tempdir().unwrap();
+    let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
+    let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+    domain
+        .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
+            total_issuance: GENESIS_C as i128,
+            burnt: 0,
+            virtual_occupied: 0,
+        })
+        .unwrap();
+    domain
+        .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+        .unwrap();
+    let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+    for block in &blocks[..=2] {
+        write_live_batch(&indexer, vec![block.clone()])
+            .await
+            .unwrap();
+    }
+    drop(indexer);
+    let root = ckbadger_store::types::derive_dotcell_id("");
+    let registration = chain.tx_hash(0x0201);
+    let (number, index) = domain.get_tx_location(&registration).unwrap().unwrap();
+    let mut actions = domain
+        .get_tx_actions(number, index, &registration)
+        .unwrap()
+        .unwrap();
+    actions.participants[0]
+        .item_deltas
+        .push(ckbadger_store::types::ItemDelta {
+            item_id: root.to_vec(),
+            kind: ckbadger_store::types::ItemKind::Identity(IdentityStandard::DotCell),
+            magnitude: 1.into(),
+            negative: false,
+        });
+    ckbadger_store::commit_journaled_block(domain.as_ref(), number, |batch| {
+        batch.put_tx_actions(&actions);
+    })
+    .unwrap();
+    let app = create_router(test_config_with_ckb_db_path(
+        domain.clone(),
+        append.clone(),
+        node.path.clone(),
+        Some(node.cleanup.clone()),
+    ))
+    .await;
+    for route in ["activity-feed", "transactions"] {
+        let (status, body) = get_json(&app, &format!("/assets/identities/dotcell/{route}")).await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            status == StatusCode::INTERNAL_SERVER_ERROR
+                && message.contains(&hex::encode(registration))
+                && message.contains(&hex::encode(root))
+                && message.contains("no identity row"),
+            "{route}: {status} {body}"
+        );
+    }
+}

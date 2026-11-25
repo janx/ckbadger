@@ -127,10 +127,12 @@ impl CollectionMembers {
     }
 
     /// The subset of `candidates` that are items of this collection;
+    /// `named_by_delta` are the candidates an item delta names.
     fn members(
         &self,
         store: &CkbadgerStore,
         candidates: Vec<Vec<u8>>,
+        named_by_delta: &std::collections::HashSet<Vec<u8>>,
     ) -> anyhow::Result<Vec<Vec<u8>>> {
         match self {
             Self::SporeCluster(cluster) => Ok(store
@@ -166,7 +168,10 @@ impl CollectionMembers {
             // unindexed-protocol marker, no by-id row (re-sync round C). Any
             // other id with no row, named by an item delta or by an out-point
             // row alone (a renewal, an edit, a relink), is the store
-            // contradicting itself.
+            // contradicting itself. The skip is the ring root's CREATED
+            // OUTPUT: an item delta naming the root's id is written by no
+            // writer (`.cell` gives the lock owner no item), so it stays the
+            // error (round 7, P5).
             Self::Identity(standard) => {
                 let ring_root = derive_dotcell_id("");
                 let rows = store.get_identities(*standard, &candidates)?;
@@ -175,10 +180,11 @@ impl CollectionMembers {
                     match row {
                         Some(_) => items.push(id),
                         None if *standard == IdentityStandard::DotCell
-                            && id.as_slice() == ring_root.as_slice() => {}
+                            && id.as_slice() == ring_root.as_slice()
+                            && !named_by_delta.contains(&id) => {}
                         None => anyhow::bail!(
                             "{} item 0x{} of the transaction has no identity row (only the \
-                             `.cell` ring root has none)",
+                             `.cell` ring root's created output has none)",
                             standard.as_str(),
                             hex::encode(&id)
                         ),
@@ -288,7 +294,15 @@ pub(super) fn collection_context(
         }
     }
     let member_ids: HashMap<Vec<u8>, ()> = members
-        .members(store, facts.keys().cloned().collect())
+        .members(
+            store,
+            facts.keys().cloned().collect(),
+            &facts
+                .iter()
+                .filter(|(_, item)| item.arrived > 0 || item.departed > 0)
+                .map(|(id, _)| id.clone())
+                .collect(),
+        )
         .map_err(|e| internal(format!("{e:#}")))?
         .into_iter()
         .map(|id| (id, ()))
