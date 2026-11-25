@@ -1604,6 +1604,17 @@ mod tests {
         standard: "xudt_compatible",
     };
 
+    /// The sUDT binary of the testnet deployment by `data`
+    /// (`0x48dbf59b…`, `binary_pairs = "validated"`): a deployment the
+    /// metadata lists on testnet only, whose binary pair is both networks'
+    /// (rule 1), so a token's code on a mainnet store too (re-sync round E,
+    /// round 6, M4).
+    const OTHER_NETWORK_SUDT: Pair = Pair {
+        code_hash: "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212",
+        hash_type: "data",
+        standard: "sudt",
+    };
+
     /// USDI Asset's binary by `data1`: a deployment the registry holds on
     /// testnet only. Its code is a token's on any network it is deployed to
     /// under a data hash type.
@@ -1850,7 +1861,7 @@ mod tests {
                     .collect();
                 holders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
                 let script = cells[0].type_.clone();
-                let standard = [SUDT, XUDT, COMPATIBLE, ELSEWHERE]
+                let standard = [SUDT, XUDT, COMPATIBLE, ELSEWHERE, OTHER_NETWORK_SUDT]
                     .into_iter()
                     .find(|pair| {
                         pair.code_hash == script.code_hash && pair.hash_type == script.hash_type
@@ -3769,14 +3780,40 @@ mod tests {
         assert!(detail.contains("14 live cell(s)"), "{detail}");
     }
 
-    /// RE-PINNED (re-sync round E, round 5, K1): it held that a binary the
-    /// registry held "on the other network only" was walked as a token's
-    /// code (ELSEWHERE, the USDI binary by data1). Binary pairs are both
-    /// networks' or none (rule 1), and an `unread` version registers none
-    /// (K1): a cell under ELSEWHERE is no token's, so the check walks no pair
-    /// of it and a token there without a row is no finding.
+    /// The pairs are every network's: a binary the registry lists on the
+    /// other network only is a token's code on this one too (a binary pair is
+    /// both networks'), so its pair is walked, named on the result line, and a
+    /// token under it without a row is a finding. Re-sync round E, round 6,
+    /// M4: again on a real pair, the testnet-listed sUDT binary by `data` on
+    /// this (mainnet) store; K1 had re-pinned it to `unread`'s subject, which
+    /// is now its own test below.
     #[test]
     fn token_cells_check_walks_a_pair_the_registry_holds_on_the_other_network() {
+        let far = token(OTHER_NETWORK_SUDT, &[0xe1; 32]);
+        let mut node = chain();
+        node.extend(cells(&far, 90, &[(1, amount(5))]));
+
+        let result = check(TokenCellsResponder::new(node.clone()));
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
+        assert_eq!(result.items_checked, 6);
+        let detail = result.detail.unwrap_or_default();
+        let words = format!("{} 1/1", OTHER_NETWORK_SUDT.short());
+        assert!(detail.contains(&words), "no {words:?} in: {detail}");
+
+        let mut responder = TokenCellsResponder::new(node);
+        responder.explorer.tokens.remove(&hash_hex(&far));
+        let (entity, details) = one_finding(&check(responder));
+        assert_names(&entity, &details, &far, OTHER_NETWORK_SUDT);
+        assert!(details.contains("no token row"), "{details}");
+    }
+
+    /// Re-sync round E, round 5, K1 (its own test since round 6, M4; it stood
+    /// under the name above): an `unread` version registers no binary pair,
+    /// so a cell under ELSEWHERE (the USDI binary by data1) is no token's: the
+    /// check walks no pair of it, and a token there without a row is no
+    /// finding.
+    #[test]
+    fn token_cells_check_walks_no_pair_of_an_unread_binary() {
         let far = token(ELSEWHERE, &[0xe1; 32]);
         let mut node = chain();
         node.extend(cells(&far, 90, &[(1, amount(5))]));
