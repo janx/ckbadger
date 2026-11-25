@@ -62,6 +62,14 @@ export function isImmutableClass(value: ScriptCodeClassTotalApi['class']): boole
 }
 
 /**
+ * A retired reference: a type reference whose code cell is gone. Nothing can run its code, nor
+ * replace it, and it follows no upgrade; it is never "upgradable" (registry 14, D4).
+ */
+export function isRetiredClass(value: ScriptCodeClassTotalApi['class']): boolean {
+  return value === 'retired';
+}
+
+/**
  * What "deprecated" means for a script, the title of its warn tag on /scripts and the script page:
  * the registry the labels come from marks it superseded.
  */

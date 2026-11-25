@@ -13,6 +13,7 @@ import {
   ScriptCustodyEvidence,
   immutableHow,
   isImmutableClass,
+  isRetiredClass,
 } from '@/components/scripts/script-code-evidence';
 import { RowTag } from '@/components/ui/row-tag';
 import type {
@@ -59,11 +60,20 @@ function roleNoun(scriptKind: string | null): string {
         : 'script';
 }
 
-/** "lock script · upgradable": the role and whether anyone can replace the code. */
-export function scriptCodeWord(family: ScriptFamilyDetail): string | null {
+/**
+ * "lock script · upgradable": the role and whether anyone can replace the code. A retired
+ * reference (its code cell is gone: nothing can run its code, nor replace it) says nothing of
+ * the others' code, so the word is the other references'; a family whose every reference is
+ * retired is retired (registry 14, D4).
+ */
+export function scriptCodeWord(
+  family: ScriptFamilyDetail
+): 'immutable' | 'upgradable' | 'retired' | null {
   const classes = family.codeClasses ?? [];
   if (!classes.length) return null;
-  return classes.every((row) => isImmutableClass(row.class)) ? 'immutable' : 'upgradable';
+  const running = classes.filter((row) => !isRetiredClass(row.class));
+  if (!running.length) return 'retired';
+  return running.every((row) => isImmutableClass(row.class)) ? 'immutable' : 'upgradable';
 }
 
 /**
@@ -169,6 +179,7 @@ export function ScriptSummarySentence({
       have used it
       {unitNode(Number.isFinite(firstDeployed) ? ` since ${formatUtc8Date(firstDeployed)}` : '')}.
       {code === 'immutable' && ' Its code is immutable: no one can replace it.'}
+      {code === 'retired' && ' Retired: no current code cell, so nothing can run its code.'}
       {code === 'upgradable' && lineage && last && lineage.length > 1 && (
         <>
           {' '}
@@ -289,7 +300,9 @@ export function ScriptHeroMetrics({
           parts={
             code === 'immutable'
               ? ['Immutable']
-              : ['Upgradable', formatCount(family.versionsCount, 'version')]
+              : code === 'retired'
+                ? ['Retired', 'no current code cell']
+                : ['Upgradable', formatCount(family.versionsCount, 'version')]
           }
         />
       )}

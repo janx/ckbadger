@@ -18,6 +18,7 @@ import {
   ScriptCustodyEvidence,
   DEPRECATED_TITLE,
   isImmutableClass,
+  isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
@@ -206,6 +207,21 @@ const ANATOMY_LEGEND = [
 
 type ReferenceRow = NonNullable<ScriptFamilyDetail['references']>[number];
 
+/** A retired reference, by its code class: its code cell is gone (registry 14, D4). */
+function isRetiredReference(reference: ReferenceRow): boolean {
+  return reference.custody ? isRetiredClass(reference.custody.class) : false;
+}
+
+/**
+ * What a reference's code follows, in the page's words: a `type` reference follows every upgrade
+ * of its code cell and a data reference pins its exact binary; a retired reference follows no
+ * upgrade and pins nothing (its code cell is gone, nothing can run its code): it is retired.
+ */
+function referenceFollows(reference: ReferenceRow): string {
+  if (isRetiredReference(reference)) return 'retired';
+  return reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary';
+}
+
 /** A reference's live code cells: the deployments of its current version that are live. */
 function liveDeployments(family: ScriptFamilyDetail, reference: ReferenceRow) {
   const version = family.versions.find((v) => v.versionHash === reference.currentVersionHash);
@@ -229,8 +245,7 @@ function ReferenceFacts({
       <dd className={value}>{reference.referenceHash}</dd>
       <dt className={term}>hash type</dt>
       <dd className={value}>
-        {reference.hashType} ·{' '}
-        {reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary'} ·{' '}
+        {reference.hashType} · {referenceFollows(reference)} ·{' '}
         {unitNode(formatCount(reference.liveCellsCount, 'live cell'))}
       </dd>
       <dt className={term}>current code</dt>
@@ -364,7 +379,7 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
   const title = (reference: ReferenceRow) => {
     const { live } = liveDeployments(family, reference);
     return [
-      `${reference.hashType} · ${reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary'}`,
+      `${reference.hashType} · ${referenceFollows(reference)}`,
       `code hash ${reference.referenceHash}`,
       `current code ${reference.currentVersionHash ?? 'retired'}`,
       formatCount(reference.liveCellsCount, 'live cell'),
@@ -457,7 +472,7 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
               />
             )}
           />
-          {references.some((r) => r.hashType === 'type') && (
+          {references.some((r) => r.hashType === 'type' && !isRetiredReference(r)) && (
             <p className="text-text max-w-measure m-0">
               A type reference follows every upgrade; its data hash with hash type data1 or data2
               pins this exact binary; an upgrade will not reach cells that pin it.

@@ -25,6 +25,7 @@ import {
   DEPRECATED_TITLE,
   immutableHow,
   isImmutableClass,
+  isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
 import { CkbAmount } from '@/components/ui/ckb-amount';
@@ -82,20 +83,34 @@ const GOVERNOR: Partial<Record<NonNullable<KnownScript['codeClasses']>[number]['
  * The board's Code column as words: "Immutable" or "Upgradable · N versions", then by whom. `facts`
  * are the code's own facts without the day it is known from (how immutable code is held; by whom
  * upgradable code is changed, and whether some references are pinned): the phone row writes them,
- * the day being the script page's and the row's title's.
+ * the day being the script page's and the row's title's. A retired reference (its code cell is
+ * gone) says nothing of the others' code; a family whose every reference is retired is "Retired"
+ * (registry 14, D3, D4): nothing can run its code, nor replace it.
  */
 function scriptCodeClass(script: KnownScript): {
   head: string;
   sub: string;
   facts: string[];
   replaceable: boolean;
+  /** Every reference retired: no code cell holds the code. */
+  retired: boolean;
   /** Who can replace the code, the Code column's words ("by a multisig"); none for immutable code. */
   who: string | null;
 } | null {
   const classes = script.codeClasses ?? [];
   if (!classes.length) return null;
-  const replaceable = classes.filter((row) => !isImmutableClass(row.class));
-  const immutable = classes.filter((row) => isImmutableClass(row.class));
+  const running = classes.filter((row) => !isRetiredClass(row.class));
+  if (!running.length)
+    return {
+      head: 'Retired',
+      sub: 'no current code cell',
+      facts: ['no current code cell'],
+      replaceable: false,
+      retired: true,
+      who: null,
+    };
+  const replaceable = running.filter((row) => !isImmutableClass(row.class));
+  const immutable = running.filter((row) => isImmutableClass(row.class));
   if (script.firstDeployedAt === undefined)
     throw new Error(`Script family ${script.name} row has no firstDeployedAt`);
   const first = script.firstDeployedAt;
@@ -109,6 +124,7 @@ function scriptCodeClass(script: KnownScript): {
       ].join(' · '),
       facts,
       replaceable: false,
+      retired: false,
       who: null,
     };
   }
@@ -123,6 +139,7 @@ function scriptCodeClass(script: KnownScript): {
     ),
     facts: [formatCount(script.versionsCount, 'version'), by, ...pinned],
     replaceable: true,
+    retired: false,
     who: by,
   };
 }
@@ -159,8 +176,10 @@ function ScriptCodeClass({ script }: { script: KnownScript }) {
       title={codeStatusText(script)}
       className="flex min-w-0 items-center gap-2"
     >
-      {code && <CodeClassPip replaceable={code.replaceable} />}
-      {code && !code.replaceable ? (
+      {code && !code.retired && <CodeClassPip replaceable={code.replaceable} />}
+      {code?.retired ? (
+        <span className="text-text min-w-0">retired</span>
+      ) : code && !code.replaceable ? (
         <RowTag variant="accent">immutable</RowTag>
       ) : code ? (
         <span className="text-text min-w-0">upgradable {code.who}</span>
@@ -222,9 +241,15 @@ function ScriptPhoneRow({ script: s }: { script: KnownScript }) {
     ...(code
       ? [
           <span key="class" className="inline-flex items-center gap-1.5">
-            <CodeClassPip replaceable={code.replaceable} />
+            {!code.retired && <CodeClassPip replaceable={code.replaceable} />}
             {/* Lane F follow-up: immutable is the accent tag; the name stays the one bright thing. */}
-            {code.replaceable ? 'upgradable' : <RowTag variant="accent">immutable</RowTag>}
+            {code.retired ? (
+              'retired'
+            ) : code.replaceable ? (
+              'upgradable'
+            ) : (
+              <RowTag variant="accent">immutable</RowTag>
+            )}
           </span>,
           ...code.facts,
         ]
