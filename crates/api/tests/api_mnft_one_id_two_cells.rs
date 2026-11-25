@@ -1379,3 +1379,84 @@ async fn every_route_answers_on_the_chains_of_one_token_id_with_several_cells() 
         wrong.join("\n")
     );
 }
+
+/// The token page's states on R1's chains (re-sync round E, round 6, L3), by
+/// name: (route (a)'s steps from `TOKEN_HOLDERS`, the block).
+const PAGE_STATES: &[(&str, &[Step], usize)] = &[
+    ("both-live", &[Step::Spend(&[0]), Step::Spend(&[1])], 2),
+    ("one-spent-row-live", &[Step::Transfer(0, 0x05)], 3),
+    (
+        "one-spent-row-not-live",
+        &[Step::Spend(&[0]), Step::Spend(&[1])],
+        3,
+    ),
+    ("both-spent", &[Step::Spend(&[0]), Step::Spend(&[1])], 4),
+];
+
+/// The frontend's fixtures of the token page are the API's answers: for each
+/// state, `{detail, protocol, collection}` as the API answers them over the
+/// live path at that block. With `CKBADGER_MNFT_PAGE_FIXTURE_DIR` set the test
+/// writes them there; otherwise it fails on a difference from the files in
+/// `frontend/__tests__/fixtures/mnft-two-cells/`.
+#[tokio::test]
+async fn the_token_pages_fixtures_are_the_apis_answers() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../frontend/__tests__/fixtures/mnft-two-cells");
+    let write = std::env::var("CKBADGER_MNFT_PAGE_FIXTURE_DIR").ok();
+    let mut wrong = Vec::new();
+    for (name, steps, block) in PAGE_STATES {
+        let issuer = 0x75;
+        let sweep = sweep_chain(false, TOKEN_HOLDERS, steps);
+        let node = seed_ckb_chain(&sweep.blocks.iter().map(node_block).collect::<Vec<_>>());
+        let (domain, append, _dirs) = stores();
+        let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+        for b in &sweep.blocks[..=*block] {
+            write_live_batch(&indexer, vec![b.clone()]).await.unwrap();
+        }
+        let app = create_router(test_config_with_ckb_db_path(
+            domain.clone(),
+            append.clone(),
+            node.path.clone(),
+            Some(node.cleanup.clone()),
+        ))
+        .await;
+        let token = format!("0x{}", hex::encode(token_id_n(issuer, 0)));
+        let class = format!("0x{}", hex::encode(class_id(issuer)));
+        let mut answer = serde_json::Map::new();
+        for (key, path) in [
+            ("detail", format!("/assets/objects/items/{token}")),
+            (
+                "protocol",
+                format!("/assets/objects/items/{token}/protocol"),
+            ),
+            ("collection", format!("/assets/objects/{class}")),
+        ] {
+            let (status, body) = get_json(&app, &path).await;
+            assert_eq!(status, StatusCode::OK, "{name}: {path}: {body}");
+            answer.insert(key.to_string(), body);
+        }
+        let answer = serde_json::Value::Object(answer);
+        let file = format!("{name}.json");
+        match &write {
+            Some(out) => {
+                std::fs::create_dir_all(out).unwrap();
+                std::fs::write(
+                    std::path::Path::new(out).join(&file),
+                    serde_json::to_string_pretty(&answer).unwrap() + "\n",
+                )
+                .unwrap();
+            }
+            None => {
+                let held: serde_json::Value = serde_json::from_str(
+                    &std::fs::read_to_string(dir.join(&file))
+                        .unwrap_or_else(|e| panic!("{file}: {e}")),
+                )
+                .unwrap();
+                if held != answer {
+                    wrong.push(format!("{file} is not the API's answer"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

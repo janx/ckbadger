@@ -39,6 +39,8 @@ import {
 import { formatCount } from '@/lib/format-count';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
+import { OutpointIndex } from '@/components/ui/outpoint-index';
+import type { ItemCellVersion } from '@/lib/api';
 import { versionFree } from '@/lib/held-point';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
@@ -200,7 +202,22 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   };
   const first = history?.data[0];
   const last = history?.data.at(-1);
-  const current = history?.data.find((cell) => cell.isLive);
+  // Re-sync round E, round 6, L3: the page's one cell is the cell the API's detail states (the
+  // token's last created live cell, H1), found in the history by its out point; a row that is not
+  // live has no current cell.
+  const current = history && item.isLive ? currentCell(history.data, item) : undefined;
+  // ONE chain when every version but the first is created by the transaction that consumed the
+  // version before it; else the token has, or had, several cells at once (round C, round 2, R1).
+  const oneChain =
+    !history ||
+    history.data.every((cell, at) => at === 0 || history.data[at - 1].consumedByTx === cell.txHash);
+  const otherLive = history
+    ? history.data.filter(
+        (cell) =>
+          cell.isLive &&
+          !(current && cell.txHash === current.txHash && cell.outputIndex === current.outputIndex)
+      )
+    : [];
   const moves = history ? history.data.length - 1 : null;
   const characteristic = hexBytes(item.characteristicHex, 'm-NFT characteristic');
   const classHref = getMnftClassDetailHref(item.class.classId);
@@ -231,7 +248,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
       // composition first and the life after it
       lede={
         <div className="space-y-2.5 pt-1">
-          {history && history.data.length > 0 ? (
+          {history && history.data.length > 0 && !oneChain ? (
+            <p
+              data-role="object-state"
+              className="text-text text-body max-w-measure leading-relaxed"
+            >
+              <SeveralCells current={current} otherLive={otherLive} />
+            </p>
+          ) : history && history.data.length > 0 ? (
             <p
               data-role="object-state"
               className="text-text text-body max-w-measure leading-relaxed"
@@ -330,6 +354,9 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                       className="text-body"
                     />
                   </AppLink>
+                ) : otherLive.length > 0 ? (
+                  // the row is not live beside a live cell of the id (L3)
+                  'No current owner'
                 ) : (
                   'No live owner'
                 )
@@ -393,6 +420,13 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 last && moves !== null ? (
                   moves === 0 ? (
                     'since issue'
+                  ) : !oneChain ? (
+                    // several cells: no count of transfers (L3)
+                    <span className="text-text">
+                      <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
+                        {formatBlockNumber(last.blockNumber)}
+                      </AppLink>
+                    </span>
                   ) : (
                     <>
                       <span className="text-text">
@@ -418,6 +452,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                     signed={false}
                     tone="plain"
                   />
+                ) : otherLive.length > 0 ? (
+                  'No current cell'
                 ) : (
                   'No live cell'
                 )
@@ -512,7 +548,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             title="History"
             actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
             intro={
-              history.data.length > 0 && (
+              history.data.length > 0 &&
+              oneChain && (
                 <p
                   data-role="history-sentence"
                   className="text-text text-body max-w-measure mb-4 leading-relaxed"
@@ -607,6 +644,77 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
  * it is locked; otherwise as its class's configuration permits, before or after its holder claims
  * it (the permissions the evidence tier lists, the script's own terms said there once).
  */
+/** The history's version the API's detail states as the token's cell (`txHash`, `outputIndex`). */
+function currentCell(
+  versions: ItemCellVersion[],
+  item: { txHash: string | null; outputIndex: number | null; nftId: string }
+): ItemCellVersion {
+  const cell = versions.find(
+    (version) => version.txHash === item.txHash && version.outputIndex === item.outputIndex
+  );
+  if (!cell)
+    throw new Error(`${item.nftId}: the detail's live cell is not among its cell versions`);
+  return cell;
+}
+
+/** An out point as text, linked to its cell page. */
+function CellRef({ cell }: { cell: { txHash: string; outputIndex: number } }) {
+  return (
+    <AppLink
+      look="inline"
+      href={`/cell/${cell.txHash}-${cell.outputIndex}`}
+      title={`${cell.txHash}:${cell.outputIndex}`}
+    >
+      <ShortId value={cell.txHash} kind="hash" size="row" />
+      <OutpointIndex index={cell.outputIndex} />
+    </AppLink>
+  );
+}
+
+/**
+ * Re-sync round E, round 6, L3: a token that has, or had, several cells at once (round C,
+ * round 2, R1) is said in one plain sentence, naming each other cell that is still live; the
+ * sentences that assume one chain are not said.
+ */
+function SeveralCells({
+  current,
+  otherLive,
+}: {
+  current: ItemCellVersion | undefined;
+  otherLive: ItemCellVersion[];
+}) {
+  const others = otherLive.map((cell, at) => (
+    <span key={`${cell.txHash}-${cell.outputIndex}`}>
+      {at > 0 ? ', ' : ''}
+      <CellRef cell={cell} />
+    </span>
+  ));
+  const another = otherLive.length === 1 ? 'another cell of it is' : 'other cells of it are';
+  if (current)
+    return (
+      <>
+        This token has had more than one cell at once. It is held in <CellRef cell={current} />
+        {otherLive.length > 0 ? (
+          <>
+            ; {another} live too: {others}
+          </>
+        ) : null}
+        .
+      </>
+    );
+  return otherLive.length > 0 ? (
+    <>
+      This token has had more than one cell at once. Its last event spent a cell of it, so it reads
+      as gone, though {another} still live: {others}.
+    </>
+  ) : (
+    <>
+      This token has had more than one cell at once. Its last event spent the last of them: it is
+      gone.
+    </>
+  );
+}
+
 function transferWords(item: {
   locked: boolean;
   claimed: boolean;
