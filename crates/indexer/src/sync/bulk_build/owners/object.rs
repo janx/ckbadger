@@ -151,7 +151,8 @@ impl BulkReducer for ObjectOwner {
                             &input.outpoint.tx_hash,
                             input.outpoint.index,
                         )
-                    })?;
+                    })
+                    .with_context(|| consuming_tx(tx))?;
                 consumed_for_actions.insert(
                     (standard, id),
                     ConsumedIdentityAction {
@@ -190,7 +191,7 @@ impl BulkReducer for ObjectOwner {
                     -i128::from(input.occupied_capacity),
                 );
             }
-            self.apply_input(input)?;
+            self.apply_input(input).with_context(|| consuming_tx(tx))?;
         }
 
         for cell in tx.cells.iter() {
@@ -2984,6 +2985,13 @@ impl ObjectOwner {
     }
 }
 
+/// The consuming transaction a bulk consume error names as context, beside
+/// the consumed cell (re-sync round E, round 2, F5: the bulk words named the
+/// block and the transaction before round D's R1 made them the live path's).
+fn consuming_tx(tx: &ResolvedTxFacts<'_>) -> String {
+    format!("block={} tx=0x{}", tx.block_number, hex::encode(tx.tx_hash))
+}
+
 /// Classify a cell's protocol facts into an object collection ID for daily delta tracking
 /// ([`nft_collection_of_item`]).
 fn classify_nft_collection_from_protocol(
@@ -3902,6 +3910,68 @@ mod tests {
                 protocol_facts: Some(CellProtocolFacts::DidCkb(DidCkbProtocolFacts { did_id })),
             }]
             .into(),
+        }
+    }
+
+    /// Re-sync round E, round 2, F5: the bulk sync's consume error names the
+    /// block and the consuming transaction as context, beside the consumed
+    /// cell, as its words did before round D's R1 made them the live path's.
+    #[test]
+    fn a_consume_error_names_the_block_and_the_consuming_transaction() {
+        let interner = IdentityInterner::default();
+        let lock = interner.intern_bytes(vec![0xcc; 32]);
+        let type_hash = interner.intern_bytes(vec![0x18; 32]);
+        let frozen = interner.snapshot_for_reads();
+        let ctx = ReducerContext::new(&frozen);
+        let mut tx = did_ckb_tx_facts(vec![0x62; 32], [0x63; 32], lock, type_hash);
+        tx.cells = Vec::new().into();
+        for (semantic_tag, protocol_facts) in [
+            (
+                CellSemanticTag::DidCkb,
+                CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
+                    did_id: vec![0x61; 32],
+                }),
+            ),
+            (
+                CellSemanticTag::Spore,
+                CellProtocolFacts::Spore(crate::parser::protocol_cell::SporeProtocolFacts {
+                    spore_id: [0x64; 32],
+                    content_type: String::new(),
+                    content: Vec::new(),
+                    cluster_id: None,
+                }),
+            ),
+        ] {
+            tx.resolved_inputs = vec![resolved_input_facts! {
+                outpoint: OutPointKey::new([0x02; 32], 1),
+                created_at_block: 100,
+                capacity: 150_00000000,
+                occupied_capacity: 61_00000000,
+                udt_amount: None,
+                lock_script_hash_id: lock,
+                lock_code_hash_id: InternId::new(16),
+                lock_hash_type: 1,
+                lock_args_id: InternId::new(17),
+                type_script_hash_id: Some(type_hash),
+                type_code_hash_id: Some(InternId::new(18)),
+                type_hash_type: Some(1),
+                type_args_id: Some(InternId::new(19)),
+                semantic_tag,
+                dao_state: None,
+                protocol_facts: Some(protocol_facts),
+            }];
+            let error = format!(
+                "{:#}",
+                ObjectOwner::default().apply_tx(&tx, &ctx).unwrap_err()
+            );
+            assert!(
+                error.starts_with(&format!(
+                    "block=21080336 tx=0x{}: consumed cell 0x{}:1: missing",
+                    hex::encode([0x63; 32]),
+                    hex::encode([0x02; 32])
+                )),
+                "{error}"
+            );
         }
     }
 

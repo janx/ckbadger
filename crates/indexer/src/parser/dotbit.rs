@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::rpc::{parse_hex_to_bytes, CellOutput};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 
 use super::molecule::{parse_bytes, parse_dynvec_items, parse_table_fields_at_least};
 use super::script::ScriptParser;
@@ -75,11 +75,14 @@ impl DotbitWitnessBundle {
     /// `blake2b_256(entity) == data[..32]`). Its place (`dep`, `old`, `new`)
     /// and the index it names add nothing once the bytes are the committed
     /// bytes, and entities of one hash are one entity, however often they are
-    /// carried. Then the entity's name must hash to the id
-    /// (`blake2b(name)[..20]`, the DAS definition) and the fields are read by
-    /// the version's layout. `None`: no entity of the transaction is the one
-    /// this cell commits to, so the witnesses state nothing of THIS cell,
-    /// even when another entity states its id.
+    /// carried. Then the entity's name must READ and hash to the id
+    /// (`blake2b(name)[..20]`, the DAS definition; re-sync round E, round 2,
+    /// F5: an entity whose account characters are empty or do not decode has
+    /// no such name and gives no field) and the fields are read by the
+    /// version's layout. `None`: no entity of the transaction is the one this
+    /// cell commits to, or that entity is refused
+    /// ([`Self::committed_entity_refusal`] says why), so the witnesses state
+    /// nothing of THIS cell, even when another entity states its id.
     ///
     /// Per AccountCell output: one map lookup by the id and a blake2b of each
     /// entity of that id until one hashes to the commitment (mainnet's carry
@@ -95,13 +98,38 @@ impl DotbitWitnessBundle {
             .get(account_id)?
             .iter()
             .find(|at| ckb_hash::blake2b_256(self.bytes(at)).as_slice() == commitment)?;
-        let read = parse_account_cell_entity(self.bytes(at), at.version)?;
+        let read = parse_account_cell_entity(self.bytes(at), at.version).ok()?;
         (read.account_id == account_id).then(|| DotbitWitnessAccountData {
             name: read.name,
             registered_at: read.registered_at,
             status: read.status,
             entity: at.clone(),
         })
+    }
+
+    /// Why the one read refuses the entity this cell commits to when that
+    /// entity names no account: its account characters are empty, or do not
+    /// decode (the evidence's reason; re-sync round E, round 2, F5). `None`
+    /// when the cell commits to no entity of the id, the entity is read, or
+    /// it is refused for another reason (its fields, or a name that does not
+    /// hash to the id).
+    pub(crate) fn committed_entity_refusal(
+        &self,
+        account_id: &[u8],
+        data: &[u8],
+    ) -> Option<String> {
+        let commitment = data.get(..HASH_BYTES_LEN)?;
+        let at = self
+            .entities
+            .get(account_id)?
+            .iter()
+            .find(|at| ckb_hash::blake2b_256(self.bytes(at)).as_slice() == commitment)?;
+        match parse_account_cell_entity(self.bytes(at), at.version) {
+            Err(EntityRefusal::NoName(why)) => Some(format!(
+                "the AccountCellData entity this cell commits to names no account: {why}"
+            )),
+            Ok(_) | Err(EntityRefusal::Fields | EntityRefusal::OtherName) => None,
+        }
     }
 }
 
@@ -111,7 +139,8 @@ impl DotbitWitnessBundle {
 /// same entity whole ([`read_dotbit_account_cell_data`]).
 #[derive(Debug, Clone)]
 pub(crate) struct DotbitWitnessAccountData {
-    pub(crate) name: Option<String>,
+    /// The name, which reads and hashes to the account's id.
+    pub(crate) name: String,
     pub(crate) registered_at: Option<u64>,
     pub(crate) status: Option<u8>,
     entity: AccountCellEntityAt,
@@ -126,9 +155,9 @@ pub(crate) struct DotbitWitnessAccountData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DotbitAccountCellData {
     pub version: u32,
-    /// The name, which hashes to the account's id (else the entity is not
-    /// read at all); `None` when the entity carries no characters.
-    pub account: Option<String>,
+    /// The name, which reads and hashes to the account's id (else the entity
+    /// is not read at all).
+    pub account: String,
     /// As stated (0: none; the index stores `None` for 0).
     pub registered_at: u64,
     pub status: u8,
@@ -434,31 +463,43 @@ fn account_cell_entity_fields(entity: &[u8], version: u32) -> Option<Vec<&[u8]>>
 /// The id an entity states and the three fields the index takes of it.
 struct AccountCellEntityRead {
     account_id: Vec<u8>,
-    name: Option<String>,
+    name: String,
     registered_at: Option<u64>,
     status: Option<u8>,
 }
 
+/// Why an entity is not read.
+enum EntityRefusal {
+    /// Its table, or its id, does not read.
+    Fields,
+    /// Its account characters give no name: empty, or not decoding.
+    NoName(&'static str),
+    /// Its name does not hash to the id it states.
+    OtherName,
+}
+
 /// The id an entity states and the three fields the index takes of it: the
 /// name, `registered_at` (field 2, `None` for 0) and `status` (a Uint8: field
-/// 4 in v1, field 6 from v2). `None` when the entity cannot be read or its
-/// name does not hash to its id.
-fn parse_account_cell_entity(entity: &[u8], version: u32) -> Option<AccountCellEntityRead> {
-    let fields = account_cell_entity_fields(entity, version)?;
-    let account_id = fields.first()?.to_vec();
+/// 4 in v1, field 6 from v2). Refused when the entity cannot be read, or its
+/// name does not READ and hash to its id (R2 (a) in its strict form, re-sync
+/// round E, round 2, F5: an entity with no name gives no field either).
+fn parse_account_cell_entity(
+    entity: &[u8],
+    version: u32,
+) -> std::result::Result<AccountCellEntityRead, EntityRefusal> {
+    let fields = account_cell_entity_fields(entity, version).ok_or(EntityRefusal::Fields)?;
+    let account_id = fields.first().ok_or(EntityRefusal::Fields)?.to_vec();
     if account_id.len() != ACCOUNT_ID_LEN {
-        return None;
+        return Err(EntityRefusal::Fields);
     }
-    let name = parse_account_chars_to_name(fields.get(1).copied()?);
-    if name
-        .as_deref()
-        .is_some_and(|name| !names_account(name, &account_id))
-    {
-        return None;
+    let name = read_account_chars(fields.get(1).copied().ok_or(EntityRefusal::Fields)?)
+        .map_err(EntityRefusal::NoName)?;
+    if !names_account(&name, &account_id) {
+        return Err(EntityRefusal::OtherName);
     }
     let registered_at = entity_u64(&fields, 2).filter(|value| *value != 0);
     let status = entity_u8(&fields, if version == 1 { 4 } else { 6 });
-    Some(AccountCellEntityRead {
+    Ok(AccountCellEntityRead {
         account_id,
         name,
         registered_at,
@@ -506,6 +547,9 @@ pub fn read_dotbit_account_cell_data(
 ) -> Result<Option<DotbitAccountCellData>> {
     let bundle = parse_dotbit_witness_bundle(witnesses);
     let Some(taken) = bundle.account_cell_data(account_id, data) else {
+        if let Some(why) = bundle.committed_entity_refusal(account_id, data) {
+            bail!(why);
+        }
         return Ok(None);
     };
     let entity = bundle.bytes(&taken.entity);
@@ -570,28 +614,30 @@ pub fn read_dotbit_account_cell_data(
     }))
 }
 
-fn parse_account_chars_to_name(account_chars: &[u8]) -> Option<String> {
-    let items = parse_dynvec_items(account_chars)?;
-    if items.is_empty() {
-        return None;
-    }
-
+/// An entity's name from its account characters (each an AccountChar table:
+/// char_set_name Uint32, bytes Bytes), `.bit` appended. Refused, saying
+/// which: characters that are empty, or that do not decode (a dynvec, table
+/// or Bytes that does not read, bytes that are not UTF-8).
+fn read_account_chars(account_chars: &[u8]) -> std::result::Result<String, &'static str> {
+    const EMPTY: &str = "its account characters are empty";
+    const UNDECODABLE: &str = "its account characters do not decode";
+    let items = parse_dynvec_items(account_chars).ok_or(UNDECODABLE)?;
     let mut account = String::new();
     for item in items {
-        // AccountChar table: char_set_name(Uint32), bytes(Bytes)
-        let fields = parse_table_fields_at_least(item, 2)?;
-        let char_bytes = parse_bytes(fields.get(1).copied()?)?;
-        let ch = std::str::from_utf8(char_bytes).ok()?;
+        let fields = parse_table_fields_at_least(item, 2).ok_or(UNDECODABLE)?;
+        let char_bytes =
+            parse_bytes(fields.get(1).copied().ok_or(UNDECODABLE)?).ok_or(UNDECODABLE)?;
+        let ch = std::str::from_utf8(char_bytes).map_err(|_| UNDECODABLE)?;
         account.push_str(ch);
     }
 
     if account.is_empty() {
-        return None;
+        return Err(EMPTY);
     }
     if !account.ends_with(".bit") {
         account.push_str(".bit");
     }
-    Some(account)
+    Ok(account)
 }
 
 /// Real on-chain `.bit` AccountCell data, shared by the parser, activity and
@@ -1387,7 +1433,7 @@ mod tests {
         let data = result
             .account_cell_data(&account_id, &data_committing_to(&account_id, &witness))
             .expect("should find account");
-        assert_eq!(data.name.as_deref(), Some("smartest.bit"));
+        assert_eq!(data.name, "smartest.bit");
     }
 
     #[test]
@@ -1404,7 +1450,7 @@ mod tests {
         let account = bundle
             .account_cell_data(&account_id, &data)
             .expect("account bundle entry");
-        assert_eq!(account.name.as_deref(), Some("alice.bit"));
+        assert_eq!(account.name, "alice.bit");
     }
 
     /// A `.bit` account's id is the first 20 bytes of the blake2b (CKB
@@ -1457,7 +1503,7 @@ mod tests {
         let name = |witnesses: &[String], id: &[u8; 20], committed: &str| {
             parse_dotbit_witness_bundle(witnesses)
                 .account_cell_data(id, &data_committing_to(id, committed))
-                .map(|data| data.name)
+                .map(|data| Some(data.name))
         };
         let alices = encode_dotbit_account_cell_witness(&alice, "alice.bit");
         assert_eq!(
@@ -1519,7 +1565,7 @@ mod tests {
         let bundle = parse_dotbit_witness_bundle(&witnesses);
         let read = bundle.account_cell_data(&alice, &data).expect("alice.bit");
         assert_eq!(
-            (read.name.as_deref(), read.registered_at, read.status),
+            (Some(read.name.as_str()), read.registered_at, read.status),
             (Some("alice.bit"), Some(7), Some(3))
         );
         let whole = read_dotbit_account_cell_data(&witnesses, &alice, &data)
@@ -1827,9 +1873,20 @@ mod tests {
                 ])
             })
             .collect::<Vec<_>>();
+        account_entity_of_chars(account_id, &chars, registered_at, status)
+    }
+
+    /// An AccountCellData v3 entity whose account characters are `chars`
+    /// (each an AccountChar table, as built or not).
+    fn account_entity_of_chars(
+        account_id: &[u8; 20],
+        chars: &[Vec<u8>],
+        registered_at: u64,
+        status: u8,
+    ) -> Vec<u8> {
         encode_molecule_table(&[
             account_id.to_vec(),
-            encode_molecule_dynvec(&chars),
+            encode_molecule_dynvec(chars),
             registered_at.to_le_bytes().to_vec(),
             0u64.to_le_bytes().to_vec(),
             0u64.to_le_bytes().to_vec(),
@@ -1989,6 +2046,38 @@ mod tests {
                     Some(expected.0),
                     Some(expected.1)
                 )
+            );
+        }
+    }
+
+    /// Re-sync round E, round 2, F5 (R2 (a) in its strict form): an entity
+    /// the cell commits to whose account characters are missing, or do not
+    /// decode, has no name that hashes to the id: the read takes nothing of
+    /// it (no `registered_at`, no `status`), and the evidence says which of
+    /// the two it was.
+    #[test]
+    fn a_committed_entity_whose_name_does_not_read_is_not_read() {
+        let alice = account_id_of("alice.bit");
+        let not_utf8 = encode_molecule_table(&[
+            2u32.to_le_bytes().to_vec(),
+            encode_molecule_bytes(&[0xff, 0xfe]),
+        ]);
+        for (chars, why) in [
+            (vec![], "its account characters are empty"),
+            (vec![not_utf8], "its account characters do not decode"),
+        ] {
+            let entity = account_entity_of_chars(&alice, &chars, 100, 1);
+            let tx =
+                committed_account_tx(&alice, &entity, vec![witness_with(Place::New, 0, &entity)]);
+            assert_eq!(read_of(&tx), (None, None, None), "{why}");
+            let data = parse_hex_to_bytes(&tx.outputs_data[0]);
+            let evidence = read_dotbit_account_cell_data(&tx.witnesses, &alice, &data)
+                .map(|read| format!("{read:?}"));
+            assert!(
+                evidence
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains(&format!("names no account: {why}"))),
+                "{why}: {evidence:?}"
             );
         }
     }

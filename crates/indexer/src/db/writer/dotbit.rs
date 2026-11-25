@@ -247,19 +247,22 @@ pub(crate) fn merge_dotbit_witness_fields(
 }
 
 /// The one error of a consumed identity cell (did:ckb, `.bit` AccountCell,
-/// `.bit Cell`, `.cell` name) whose out-point row names an item
-/// `identity_data` holds no row of, on both sync paths (re-sync round D,
-/// round 2, R1). No chain reaches it on a store one build wrote: the item row
+/// `.bit Cell`, `.cell` name) that names an item `identity_data` holds no row
+/// of, on both sync paths (re-sync round D, round 2, R1): on the live path by
+/// its out-point row, on the bulk sync by its kept facts (re-sync round E,
+/// round 2, F5: the words said "out-point row" of both). No chain reaches it
+/// on a store one build wrote: the item row
 /// and the out-point rows are written together where the cell is created
 /// (live: in one call, in the creating block's scope; bulk: in one insert,
 /// materialized together), no writer deletes an item row (a consume keeps it,
 /// not live), and a rollback restores both from the same block's journal. The
-/// caller names the consumed cell ([`consumed_cell`]).
+/// caller names the consumed cell ([`consumed_cell`]), and the bulk sync the
+/// block and the consuming transaction.
 pub(crate) fn missing_identity_at_consume(standard: IdentityStandard, id: &[u8]) -> anyhow::Error {
     anyhow!(
-        "missing {} identity during consume: id=0x{}: the consumed cell's out-point row names \
-         it and identity_data holds no row of it, though the two are written together where \
-         the cell is created: the store contradicts itself",
+        "missing {} identity during consume: id=0x{}: the consumed cell names it (live: its \
+         out-point row; bulk: its kept facts) and identity_data holds no row of it, though the \
+         two are written together where the cell is created: the store contradicts itself",
         standard.as_str(),
         hex::encode(id)
     )

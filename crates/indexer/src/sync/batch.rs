@@ -3203,9 +3203,10 @@ impl Indexer {
 
                             if !bulk_sync_active {
                                 match consumed_tag {
-                                    // `.cell` consumption. It shares the outpoint
-                                    // reverse index with spores but NOT the spore
-                                    // consume path: a `.cell` name's ownership is
+                                    // `.cell` consumption. It shares the kind by
+                                    // out point with spores (its reverse index by
+                                    // id is its own: re-sync round D, round 2, R5)
+                                    // but NOT the spore consume path: a `.cell` name's ownership is
                                     // in its data, and its collection feed comes
                                     // from the state diff, not from a
                                     // create/consume pair.
@@ -3251,7 +3252,9 @@ impl Indexer {
                                         }
                                     }
                                     // Spore, did:ckb item and `.bit Cell`
-                                    // consumption (one outpoint reverse index).
+                                    // consumption (one kind by out point; each
+                                    // standard's reverse index by id is its own,
+                                    // re-sync round D, round 2, R5).
                                     crate::sync::CellSemanticTag::Spore
                                     | crate::sync::CellSemanticTag::DidCkb
                                     | crate::sync::CellSemanticTag::BitCell => {

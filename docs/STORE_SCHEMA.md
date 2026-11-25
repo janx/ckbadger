@@ -530,15 +530,19 @@ round D, rounds 2 and 3): of the AccountCellData entities the transaction's DAS 
 bytes hash to the cell's commitment, its first 32 bytes (`blake2b_256(entity) == data[..32]`, the
 binding the DAS contracts check: their witness parser verifies it for a cell's entity). Its place
 and index add nothing, and entities of one hash are one entity however often they are carried
-(mainnet's `force_recover_account_status` transactions carry theirs twice). Then its name must hash
-to the id (`blake2b(name)[..20]`, the DAS definition) and the fields are read by its version's
-layout: `status` a Uint8 at field 4 in AccountCellData v1 and field 6 from v2, `registered_at` 0
-stored as none. When no entity of the transaction is the one the cell commits to, the witnesses
-state nothing of that cell, even when another entity states its id. The fields merge as the row
+(mainnet's `force_recover_account_status` transactions carry theirs twice). Then its name must
+read and hash to the id (`blake2b(name)[..20]`, the DAS definition; an entity whose account
+characters are empty or do not decode has no such name and gives no field, re-sync round E, round
+2, F5) and the fields are read by its version's layout: `status` a Uint8 at field 4 in
+AccountCellData v1 and field 6 from v2, `registered_at` 0 stored as none. When no entity of the
+transaction is the one the cell commits to, or the read refuses it, the witnesses state nothing of
+that cell, even when another entity states its id; the protocol evidence says why (for an entity
+with no name: its account characters are empty, or do not decode). The fields merge as the row
 above says: this entity's value, else the row's, else none. On mainnet the read was sampled
 beside the earlier "last entity stating the id" reading on 10,259 AccountCells (5,859 live, 400
 of their predecessors, the 2,000 earliest on chain and 200 from each of ten block ranges up to
-block 20,500,000): the two give the same name, `registered_at` and `status` for every one of them. Measured on mainnet to block 21,099,256 (a store
+block 20,500,000): the two give the same name, `registered_at` and `status` for 10,251 of them;
+the other 8 are DAS root AccountCells, which neither reading reads (they name no account). Measured on mainnet to block 21,099,256 (a store
 synced by 4535d291): 250,043 `.bit` accounts, 5,859 live; none named by its id in hex, none whose
 name does not end in `.bit`, none without `registered_at` or `status` (status values seen: 0, 1,
 3, 153). So at that tip the merge's "else the row's" and "else none" shapes have no instance; the

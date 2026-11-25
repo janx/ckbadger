@@ -622,7 +622,7 @@ pub(crate) fn read_dotbit_account(
     let witness = witness_bundle.account_cell_data(&account.account_id, data);
     Ok(DotbitProtocolFacts {
         account_id,
-        account: witness.as_ref().and_then(|data| data.name.clone()),
+        account: witness.as_ref().map(|data| data.name.clone()),
         next_account_id,
         expired_at: account.expired_at,
         registered_at: witness.as_ref().and_then(|data| data.registered_at),
@@ -689,8 +689,9 @@ pub fn read_dotcell(
 
 /// What the writing paths log for one read, the same text from both: one
 /// warning per cell its protocol's read cannot read (a debug line for
-/// protocol infrastructure), and the `.bit` AccountCell that commits to no
-/// AccountCellData entity its transaction's DAS witnesses carry.
+/// protocol infrastructure), and the `.bit` AccountCell whose committed
+/// AccountCellData entity the one read does not take (none carried, or one
+/// whose name does not read and hash to its id).
 /// Readable cells of other protocols log nothing.
 pub(crate) fn log_protocol_cell_read(
     network: Network,
@@ -705,7 +706,8 @@ pub(crate) fn log_protocol_cell_read(
         }
         ProtocolCellRead::Item(CellProtocolFacts::Dotbit(account)) if account.account.is_none() => {
             // No entity of the transaction's DAS witnesses is the one this
-            // cell commits to (or it names no account); the data names the
+            // cell commits to, or the read refuses it (its name does not read
+            // and hash to the id: re-sync round E, round 2, F5); the data names the
             // account, so it is a `.bit` identity like any other, indexed
             // under its id, and the writer's merge keeps the name its row
             // holds, if any (re-sync round D, rule 3). The one line both
@@ -717,7 +719,7 @@ pub(crate) fn log_protocol_cell_read(
                 tx = %format_args!("0x{}", hex::encode(tx_hash)),
                 output_index,
                 account_id = %format_args!("0x{}", hex::encode(account.account_id)),
-                "DotBit AccountCell that commits to no AccountCellData entity its transaction's DAS witnesses carry: indexed under its id, keeping the name its row holds, if any"
+                "DotBit AccountCell whose transaction's DAS witnesses carry no AccountCellData entity it commits to that the read takes (none, or one whose name does not read and hash to its id): indexed under its id, keeping the name its row holds, if any"
             );
         }
         ProtocolCellRead::Item(_) | ProtocolCellRead::NoItemProtocol => {}

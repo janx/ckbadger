@@ -99,15 +99,16 @@ impl CollectionMembers {
                     store.get_mnft_token_ids_by_outpoints_batch(&outpoints)?,
                 ))
             }
-            Self::Identity(IdentityStandard::DotBit) => {
-                return Ok(Self::by_output(
-                    store.get_dotbit_account_ids_by_outpoints_batch(&outpoints)?,
-                ))
-            }
             Self::SporeCluster(_) => ItemById::Spore,
-            Self::Identity(IdentityStandard::DidCkb) => ItemById::DidCkb,
-            Self::Identity(IdentityStandard::BitCell) => ItemById::BitCell,
-            Self::Identity(IdentityStandard::DotCell) => ItemById::DotCell,
+            Self::Identity(standard) => match ItemById::of_identity(*standard) {
+                Some(item) => item,
+                // `.bit`'s by-id rows are its own codec's.
+                None => {
+                    return Ok(Self::by_output(
+                        store.get_dotbit_account_ids_by_outpoints_batch(&outpoints)?,
+                    ))
+                }
+            },
         };
         let mut created = Vec::new();
         for (output, id) in Self::by_output(store.get_spore_ids_by_outpoints_batch(&outpoints)?) {

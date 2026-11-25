@@ -1384,19 +1384,12 @@ fn identity_predecessors(
 ) -> Result<Vec<(Vec<u8>, i16, ckbadger_store::ConsumedCellInfo)>> {
     // Each standard's reverse index by id is its own (re-sync round D, round
     // 2, R5): another standard's item of this id is never in the history.
-    let outpoints = match standard {
-        IdentityStandard::DotBit => state
+    let outpoints = match ckbadger_store::ItemById::of_identity(standard) {
+        Some(item) => state.store.list_item_outpoints_by_id(item, id)?,
+        // `.bit`'s by-id rows are its own codec's.
+        None => state
             .store
             .list_dotbit_account_outpoints_by_account_id(id)?,
-        IdentityStandard::DidCkb => state
-            .store
-            .list_item_outpoints_by_id(ckbadger_store::ItemById::DidCkb, id)?,
-        IdentityStandard::BitCell => state
-            .store
-            .list_item_outpoints_by_id(ckbadger_store::ItemById::BitCell, id)?,
-        IdentityStandard::DotCell => state
-            .store
-            .list_item_outpoints_by_id(ckbadger_store::ItemById::DotCell, id)?,
     };
     ensure!(
         outpoints.iter().any(|(h, i)| h == hash && *i == index),

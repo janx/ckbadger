@@ -758,11 +758,9 @@ fn dotbit_account_witness(
 fn dotbit_account_value(
     data: &ckbadger_indexer::parser::dotbit::DotbitAccountCellData,
 ) -> Result<Value> {
-    let account = data.account.as_deref().ok_or_else(|| {
-        anyhow::anyhow!(
-            "the AccountCellData entity names no account (its account characters are empty)"
-        )
-    })?;
+    // The one read refuses an entity with no name, saying which (re-sync
+    // round E, round 2, F5): the read gives a name here.
+    let account = data.account.as_str();
     let text = |value: Option<u64>| value.map_or(Value::Null, |v| Value::String(v.to_string()));
     let mut records = Vec::new();
     for record in &data.records {

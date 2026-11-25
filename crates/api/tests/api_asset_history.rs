@@ -2285,9 +2285,9 @@ async fn seed_dotbit_account_versions(
 /// `alice.bit` registered with its AccountCellData witness (block 100), then
 /// its AccountCell re-created under `recreated_lock_args` by a transaction
 /// that carries no DAS witness (block 101). Main's indexer keeps such a cell
-/// as the account ("DotBit AccountCell that commits to no AccountCellData
-/// entity its transaction's DAS witnesses carry: indexed under its id,
-/// keeping the name its row holds, if any").
+/// as the account ("DotBit AccountCell whose transaction's DAS witnesses
+/// carry no AccountCellData entity it commits to that the read takes …:
+/// indexed under its id, keeping the name its row holds, if any").
 async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8>) -> axum::Router {
     let (entity, witness) = dotbit_witness(3, id, 0);
     let (app, _) = seed_dotbit_account_versions(
