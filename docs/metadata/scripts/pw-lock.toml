@@ -18,6 +18,8 @@ description = "Forked from CKB's system scripts, and currently supports signatur
 # 0xafb4962ca75801340fdf56667e9d7a8e8bd3e56025108c6c76776b96ee68d5ca:0, blocks 2,418,759 to
 # 2,479,210 (node-verified 2026-11-25).
 [[mainnet.versions]]
+# Code cell 0x1d60cb8f4666e039f418ea94730b1a8c5aa0bf2f7781474406387462924d15d4:0, blocks
+# 2,479,211 to 20,961,350 (node-verified 2026-11-25).
 canonical_ref_hash = "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc"
 version_hash = "0xd6a5a0edb152e88e8bbc702e164441cb3890fae35da672b408d28ca9a1bde3ee"
 canonical_hash_type = "type"

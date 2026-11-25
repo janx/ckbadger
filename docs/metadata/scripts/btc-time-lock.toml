@@ -15,6 +15,9 @@ codec = "btc_time_lock"
 
 [mainnet]
 [[mainnet.versions]]
+# Code cells 0x6257bf4297ee75fcebe2654d8c5f8d93bc9fc1b3dc62b8cef54ffe166162e996:0 (blocks
+# 12,583,398 to 17,659,451) and 0x3d1c26b966504b09253ad84173bf3baa7b8135c5ff520c32cf70b631c1d08b9b:0
+# (17,659,452 to 21,102,255), node-verified 2026-11-25.
 canonical_ref_hash = "0x70d64497a075bd651e98ac030455ea200637ee325a12ad08aff03f1a117e5a62"
 version_hash = "0xfac2c0484baf71419420c6abcbd4a54c4f6061eb34fe703e8f254dbeb0439699"
 canonical_hash_type = "type"

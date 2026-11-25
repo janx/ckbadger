@@ -230,11 +230,12 @@ pub(crate) fn is_expired_takeover(
 /// Cells contracts' source (LusoCryptoLabs/cells-contracts) was read for each
 /// mainnet account-type build after the deploy build (re-sync round E, round
 /// 6, M7, by the node and the repo's `docs/SECURITY.md`): `f86bdba9` from
-/// block 20,515,964 (source ac4780e, whose CI builds it), `99ea60a4` from
-/// 20,583,638 (31e5a89), `e44bd566` from 20,943,808, the live build (6d29dab2,
-/// README 36-39). In each the account type relinks one predecessor a
-/// transaction: the cells under its own script hash are counted
-/// (main.rs 72-74 / 73-75 / 73-75), a registration spends one AccountCell and
+/// block 20,515,964 to 20,583,637 (source ac4780e, whose CI builds it),
+/// `99ea60a4` from 20,583,638 to 20,943,807 (31e5a89), `e44bd566` from
+/// 20,943,808, its code cell still live at block 21,107,598 when the node was
+/// read (6d29dab2, README 36-39); the registry lists each (registry 14). In
+/// each the account type relinks one predecessor a transaction: the cells
+/// under its own script hash are counted (main.rs 72-74 / 73-75 / 73-75), a registration spends one AccountCell and
 /// makes two (239 / 240 / 240), a recycle spends two and makes one (835 / 854
 /// / 861), every other action is one in, one out (`one_in_one_out`). No
 /// public commit is the source of the deploy build (8b800e1c, blocks
