@@ -434,32 +434,41 @@ use rocksdb::DB;
 ///   development, and a store written by such a build would carry 13 too and
 ///   not be refused.
 /// - 14: lane "the `.bit` collection row says what its items' cells did".
-///   A `.bit` collection activity row's actions are the actions of the
-///   AccountCells its transaction created or consumed, on both sync paths
-///   (`db::writer::dotbit::DotbitTxItems` in the indexer): for each
-///   AccountCell created, the action recorded on its out point by the same
-///   call (no previous cell mint, the lock hash changed transfer,
-///   `expired_at` later renew, else update), and recycle for each account
-///   consumed and not created again, each once, in the enum's order; a row
-///   exists exactly when the transaction created or consumed an AccountCell
-///   the index holds. A layout-13 row was the transaction's DAS action
-///   name's action (`transfer_account` a transfer, `edit_manager` an
-///   update, …), for a sub-account action or none "the same account id on
-///   both sides is a transfer" whatever the lock, and an unknown name had no
-///   row: mainnet (block 21,105,057) held 12,134 of 635,208 rows that said
-///   transfer where the feed and the item pages said update or the other
-///   way round, registrations without their rewritten neighbour's update,
-///   recycles without theirs. And a collection's daily counts count a row's
+///   Every identity collection activity row's actions are its items'
+///   actions, on both sync paths. A `.bit`, did:ckb or `.bit Cell` row
+///   (`db::writer::dotbit::IdentityTxItems` in the indexer): for each item
+///   cell its transaction created, the action recorded on its out point by
+///   the same call (no previous cell mint, the lock hash changed transfer,
+///   the expiry later renew, else update), and for each item consumed and
+///   not created again recycle (`.bit`) or burn (did:ckb, `.bit Cell`), each
+///   once, in the enum's order; a row exists exactly when the transaction
+///   created or consumed an item cell the index holds. A `.cell` row: what
+///   its transaction did to every name its `dotcell` actions touch, the
+///   ring neighbour a registration or recycle rewrote included (an update),
+///   by the one reading the feed takes (`db::dotcell_name_changes`). A
+///   layout-13 `.bit` row was the transaction's DAS action name's action
+///   (`transfer_account` a transfer, `edit_manager` an update, …), for a
+///   sub-account action or none "the same account id on both sides is a
+///   transfer" whatever the lock, and an unknown name had no row: mainnet
+///   (block 21,105,057) held 12,134 of 635,208 rows that said transfer where
+///   the feed and the item pages said update or the other way round,
+///   registrations without their rewritten neighbour's update, recycles
+///   without theirs. A layout-13 did:ckb or `.bit Cell` row was "created and
+///   consumed is a transfer" whatever the lock (the owner's store, build
+///   bdd5d691: 1 of 115 did:ckb and 351 of 5,981 `.bit Cell` rows said
+///   transfer where the feed said updated), a `.cell` row the distinct
+///   actions of the transaction's own `dotcell` actions (91 of 216 said mint
+///   where the feed said minted and updated: a registration beside its
+///   relinked neighbour). And a collection's daily counts count a row's
 ///   actions by the one collection vocabulary
 ///   ([`crate::types::AssetAction::collection_change`]), so a recycle is a
 ///   burn transaction, as the feed calls it burned: a layout-13 store
 ///   counted none (252,391 `.bit` rows carry a recycle; a `.cell` recycle
 ///   row, the one other writer of a recycle, none either). Both change the
-///   `.bit` collection's `identity_collection_activities` rows, its
-///   `collection_activity_daily` rows and its activity count, and the
-///   `.cell` collection's daily rows on a day with a recycle; no row format
-///   and no column family change, so nothing in a row tells which build
-///   wrote it.
+///   four identity collections' `identity_collection_activities` rows, their
+///   `collection_activity_daily` rows and (`.bit`, `.cell`) their activity
+///   counts; no row format and no column family change, so nothing in a row
+///   tells which build wrote it.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
@@ -502,10 +511,12 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      be), the Nervape Shadow Lock's testnet deployment imported, named and counted (its data1 \
      reference, as on mainnet), a .bit collection activity row only for a transaction that \
      consumed or created an AccountCell on both sync paths, the DAS balance cells labelled .bit \
-     Balance Cell and the income cells .bit Income Cell, a .bit collection activity row's \
-     actions those of the AccountCells its transaction created (the action recorded on each out \
-     point) or consumed and did not create again (recycle) on both sync paths, the DAS action \
-     name deciding neither, and a recycle counted as a burn in a collection's daily counts";
+     Balance Cell and the income cells .bit Income Cell, every identity collection activity \
+     row's actions those of its items on both sync paths: a .bit, did:ckb or .bit Cell row the \
+     action recorded on each item cell its transaction created and, for one it consumed and did \
+     not create again, recycle (.bit) or burn, a .cell row what its transaction did to every name \
+     it touched, the relinked ring neighbour included, the DAS action name deciding none, and a \
+     recycle counted as a burn in a collection's daily counts";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

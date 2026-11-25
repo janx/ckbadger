@@ -477,7 +477,7 @@ so the two sync paths cannot disagree about what a transaction meant.
 | `touch`            | Update                   | none                                                                                                                            | —                                             |
 | `recycle`          | Recycle                  | owner `-1`                                                                                                                      | `from`                                        |
 | (ring root)        | — suppressed             | none                                                                                                                            | no action at all                              |
-| (ring relink)      | — suppressed             | none                                                                                                                            | no action at all                              |
+| (ring relink)      | Update (the neighbour)   | none                                                                                                                            | no action at all                              |
 
 Layer-2 deltas follow `owner20` uniformly, with no special case for the Sale
 Lock: while a name is listed the chain says a Sale Lock script instance owns
@@ -487,7 +487,11 @@ so the general merge rule attaches the ±1 to it.
 The collection feed entry is derived from the `dotcell:*` actions already
 written to `CF_TX_ACTIONS`, by `build_dotcell_tx_activity_entry`, in both sync
 paths — never from a create/consume pair, which would read a re-created name as
-a Transfer.
+a Transfer. Its actions are what the transaction did to every name it touched
+(`dotcell_name_changes`, the one reading the API's item and collection feeds
+take: a name's own actions' coarse action, or an Update for a ring neighbour a
+registration or recycle rewrote), each once, in the enum's order (store layout
+14).
 
 ### UDT Amount Parsing
 

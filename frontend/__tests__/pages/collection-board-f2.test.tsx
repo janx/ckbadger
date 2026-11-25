@@ -355,7 +355,7 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
   expect(within(holders).getAllByText('90').at(-1)).toHaveClass('text-text');
   expect(within(rail).getByText('Transactions').parentElement).toHaveAttribute(
     'title',
-    'Mints, transfers and burns are counted by complete week through 2026-10-24. A transaction counts once in each of them it carries (a recycle is a burn), and one that only updates or renews counts in none, so they need not add up to the transactions.'
+    'Mints, transfers and burns are counted by complete week through 2026-10-24. A transaction counts once in each of them its items took (a recycle is a burn), and one whose items were only updated or renewed counts in none, so they need not add up to the transactions.'
   );
   const history = screen.getByRole('region', { name: 'History' });
   expect(history).toHaveTextContent('Minted in 90 transactions · 94 transfers since');

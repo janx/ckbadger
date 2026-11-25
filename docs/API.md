@@ -322,16 +322,18 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 - `IdentityCollectionDetailResponse` — collection_id, standard, name, counts, owned capacity/knowledge
 - `RankedPage<CollectionHolderResponse>` (from assets.rs) — a cursor page with `firstRank`
 - `CollectionActivityResponse` (from assets.rs) — `actions` are the row's stored actions
-  (`mint` / `transfer` / `burn` / `recycle` / `renew` / `update`). A `.bit` row's are the actions
-  of the AccountCells its transaction created or consumed (store layout 14): for each AccountCell
-  created, the action recorded on its out point (`mint`: no previous cell; `transfer`: the lock
-  hash changed; `renew`: `expired_at` later; else `update`), and `recycle` for each account
-  consumed and not created again, each once, in the order `mint`, `transfer`, `recycle`, `renew`,
-  `update` (the enum's); the transaction's DAS action name
-  decides neither the row nor its actions. Mapped through the one collection vocabulary
-  (`AssetAction::collection_change`: `recycle` is burned, `renew` updated) they are the changes
-  the same transaction's `collectionContext` counts on `…/activity-feed`, and what the
-  collection's daily counts count
+  (`mint` / `transfer` / `burn` / `recycle` / `renew` / `update`), the actions of the items its
+  transaction touched, in every identity collection (store layout 14). A `.bit`, did:ckb or
+  `.bit Cell` row's: for each item cell its transaction created, the action recorded on its out
+  point (`mint`: no previous cell; `transfer`: the lock hash changed; `renew`: the expiry later;
+  else `update`), and for each item consumed and not created again `recycle` (`.bit`) or `burn`
+  (did:ckb, `.bit Cell`); a `.cell` row's: what the transaction did to every name it touched (a
+  name's own actions' coarse action, or `update` for a ring neighbour a registration or recycle
+  rewrote); each once, in the order `mint`, `transfer`, `burn`, `recycle`, `renew`, `update` (the
+  enum's). A `.bit` transaction's DAS action name decides neither the row nor its actions. Mapped
+  through the one collection vocabulary (`AssetAction::collection_change`: `recycle` is burned,
+  `renew` updated) they are the changes the same transaction's `collectionContext` counts on
+  `…/activity-feed`, and what the collection's daily counts count
 - `CollectionItemResponse` (from assets.rs) — used for item detail and item list
 - `CursorPaginatedResponse<MnftItemActivityResponse>` — per-item activities
 - `DotCellRingResponse` — `namespaceArgs`, `rootOutPoint`, `firstId`, `liveCount`; `404` on a
