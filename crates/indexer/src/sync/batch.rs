@@ -326,6 +326,71 @@ pub(crate) struct ConsumedItemDailies {
 /// script with neither its out-point row nor the marker is the store
 /// contradicting itself: an error naming the out point. Cluster, m-NFT
 /// issuer and class cells are in no day.
+/// An item whose consumed cell the item dailies debit: the live consumed
+/// side's ONE table (re-sync round E, round 2, G4), exhaustive over the
+/// consumed cell's semantic tag (no wildcard arm), beside the bulk sync's
+/// exhaustive `owners::object::nft_collection_of_item` over the cell's facts;
+/// a unit test holds the two alike over every protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsumedDailyItem {
+    Spore,
+    MnftToken,
+    Dotbit,
+    BitCell,
+    DidCkb,
+    DotCell,
+}
+
+impl ConsumedDailyItem {
+    /// The item a consumed cell of `tag` is (`is_mnft_token`: an m-NFT cell
+    /// under the token's pair; an issuer's or a class's cell debits no item
+    /// day).
+    pub(crate) fn of(tag: crate::sync::CellSemanticTag, is_mnft_token: bool) -> Option<Self> {
+        use crate::sync::CellSemanticTag;
+        match tag {
+            CellSemanticTag::Spore => Some(Self::Spore),
+            CellSemanticTag::Mnft => is_mnft_token.then_some(Self::MnftToken),
+            CellSemanticTag::Dotbit => Some(Self::Dotbit),
+            CellSemanticTag::BitCell => Some(Self::BitCell),
+            CellSemanticTag::DidCkb => Some(Self::DidCkb),
+            CellSemanticTag::DotCell => Some(Self::DotCell),
+            CellSemanticTag::Plain
+            | CellSemanticTag::Dao
+            | CellSemanticTag::Sudt
+            | CellSemanticTag::Xudt
+            | CellSemanticTag::XudtCompatible
+            | CellSemanticTag::Cluster => None,
+        }
+    }
+
+    /// The protocol's name in an error.
+    fn protocol(self) -> &'static str {
+        match self {
+            Self::Spore => "Spore",
+            Self::MnftToken => "m-NFT token",
+            Self::Dotbit => ".bit AccountCell",
+            Self::BitCell => ".bit Cell",
+            Self::DidCkb => "did:ckb",
+            Self::DotCell => ".cell name",
+        }
+    }
+
+    /// An identity's collection, its standard's sentinel; `None` for a
+    /// Spore and an m-NFT token, whose collection is their row's.
+    pub(crate) fn identity_collection(self) -> Option<&'static [u8]> {
+        use ckbadger_store::types::{
+            BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+        };
+        match self {
+            Self::Spore | Self::MnftToken => None,
+            Self::Dotbit => Some(&DOTBIT_SENTINEL_COLLECTION),
+            Self::BitCell => Some(&BIT_CELL_SENTINEL_COLLECTION),
+            Self::DidCkb => Some(&DID_CKB_SENTINEL_COLLECTION),
+            Self::DotCell => Some(&DOTCELL_SENTINEL_COLLECTION),
+        }
+    }
+}
+
 pub(crate) fn consumed_item_dailies(
     network: crate::parser::registry::Network,
     store: &CkbadgerStore,
@@ -337,9 +402,6 @@ pub(crate) fn consumed_item_dailies(
     use crate::parser::protocol_cell::CellProtocolFacts;
     use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
     use crate::sync::CellSemanticTag;
-    use ckbadger_store::types::{
-        BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
-    };
 
     if protocol_outputs.len() != all_tx_data.len() {
         bail!(
@@ -401,17 +463,9 @@ pub(crate) fn consumed_item_dailies(
                         PROTOCOL_REGISTRY.protocol_on(network, code_hash.as_slice(), hash_type)
                             == Some(ProtocolScript::MnftToken)
                     });
-            let in_a_day = matches!(
-                tag,
-                CellSemanticTag::Spore
-                    | CellSemanticTag::Dotbit
-                    | CellSemanticTag::BitCell
-                    | CellSemanticTag::DidCkb
-                    | CellSemanticTag::DotCell
-            ) || is_token;
-            if !in_a_day {
+            let Some(item) = ConsumedDailyItem::of(tag, is_token) else {
                 continue;
-            }
+            };
             let neither = |protocol: &str| {
                 anyhow!(
                     "consumed {protocol} cell has neither its item row nor the unindexed-protocol marker: block={block}, tx=0x{}, prev_outpoint=0x{}:{index}; its creation wrote neither — fix the writer, then purge and re-sync from genesis",
@@ -436,32 +490,30 @@ pub(crate) fn consumed_item_dailies(
                     }
                 }
                 None => {
-                    let recorded = match tag {
-                        CellSemanticTag::Spore => store.get_spore_id_by_outpoint(&key.0, index)?,
-                        CellSemanticTag::Mnft => {
+                    let recorded = match item {
+                        ConsumedDailyItem::MnftToken => {
                             store.get_mnft_token_id_by_outpoint(&key.0, index)?
                         }
-                        CellSemanticTag::Dotbit => {
+                        ConsumedDailyItem::Dotbit => {
                             store.get_dotbit_account_id_by_outpoint(&key.0, index)?
                         }
-                        _ => store.get_spore_id_by_outpoint(&key.0, index)?,
-                    };
-                    let protocol = match tag {
-                        CellSemanticTag::Spore => "Spore",
-                        CellSemanticTag::Mnft => "m-NFT token",
-                        CellSemanticTag::Dotbit => ".bit AccountCell",
-                        CellSemanticTag::BitCell => ".bit Cell",
-                        CellSemanticTag::DidCkb => "did:ckb",
-                        _ => ".cell name",
+                        // One kind by out point: Spore, did:ckb, `.bit Cell`,
+                        // `.cell` name.
+                        ConsumedDailyItem::Spore
+                        | ConsumedDailyItem::BitCell
+                        | ConsumedDailyItem::DidCkb
+                        | ConsumedDailyItem::DotCell => {
+                            store.get_spore_id_by_outpoint(&key.0, index)?
+                        }
                     };
                     let Some(id) = recorded else {
                         if store.is_unindexed_protocol_outpoint(&key.0, index)? {
                             continue;
                         }
-                        return Err(neither(protocol));
+                        return Err(neither(item.protocol()));
                     };
-                    match tag {
-                        CellSemanticTag::Spore => {
+                    match item {
+                        ConsumedDailyItem::Spore => {
                             let row = store.get_spore(&id)?.ok_or_else(|| {
                                 anyhow!(
                                     "consumed Spore cell's out-point row names 0x{} and spore_data holds no row of it: block={block}, prev_outpoint=0x{}:{index}",
@@ -478,7 +530,7 @@ pub(crate) fn consumed_item_dailies(
                             })?;
                             (Some(id), cluster)
                         }
-                        CellSemanticTag::Mnft => {
+                        ConsumedDailyItem::MnftToken => {
                             let row = store.get_mnft(&id)?.ok_or_else(|| {
                                 anyhow!(
                                     "consumed m-NFT token cell's out-point row names 0x{} and mnft_data holds no row of it: block={block}, prev_outpoint=0x{}:{index}",
@@ -495,10 +547,17 @@ pub(crate) fn consumed_item_dailies(
                             })?;
                             (None, class)
                         }
-                        CellSemanticTag::Dotbit => (None, DOTBIT_SENTINEL_COLLECTION.to_vec()),
-                        CellSemanticTag::BitCell => (None, BIT_CELL_SENTINEL_COLLECTION.to_vec()),
-                        CellSemanticTag::DidCkb => (None, DID_CKB_SENTINEL_COLLECTION.to_vec()),
-                        _ => (None, DOTCELL_SENTINEL_COLLECTION.to_vec()),
+                        ConsumedDailyItem::Dotbit
+                        | ConsumedDailyItem::BitCell
+                        | ConsumedDailyItem::DidCkb
+                        | ConsumedDailyItem::DotCell => (
+                            None,
+                            item.identity_collection()
+                                .ok_or_else(|| {
+                                    anyhow!("{} has no identity collection", item.protocol())
+                                })?
+                                .to_vec(),
+                        ),
                     }
                 }
             };
@@ -5496,6 +5555,140 @@ impl Indexer {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod consumed_daily_item_tests {
+    use super::ConsumedDailyItem;
+    use crate::parser::protocol_cell::*;
+    use crate::sync::bulk_build::owners::object::nft_collection_of_item;
+    use crate::sync::CellSemanticTag;
+    use ckbadger_store::types::{
+        BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+        DOTCELL_SENTINEL_COLLECTION,
+    };
+
+    /// The semantic tag of an item protocol's cell, and whether it is an
+    /// m-NFT token: exhaustive over the facts, so a protocol added there is
+    /// added here.
+    fn tag_of(facts: &CellProtocolFacts) -> (CellSemanticTag, bool) {
+        match facts {
+            CellProtocolFacts::Spore(_) => (CellSemanticTag::Spore, false),
+            CellProtocolFacts::DidCkb(_) => (CellSemanticTag::DidCkb, false),
+            CellProtocolFacts::Cluster(_) => (CellSemanticTag::Cluster, false),
+            CellProtocolFacts::MnftIssuer(_) | CellProtocolFacts::MnftClass(_) => {
+                (CellSemanticTag::Mnft, false)
+            }
+            CellProtocolFacts::MnftToken(_) => (CellSemanticTag::Mnft, true),
+            CellProtocolFacts::Dotbit(_) => (CellSemanticTag::Dotbit, false),
+            CellProtocolFacts::BitCell(_) => (CellSemanticTag::BitCell, false),
+            CellProtocolFacts::DotCell(_) => (CellSemanticTag::DotCell, false),
+            CellProtocolFacts::XudtExtensions(_) => (CellSemanticTag::Xudt, false),
+        }
+    }
+
+    /// Re-sync round E, round 2, G4: the live consumed side of the item
+    /// dailies (`ConsumedDailyItem::of`, by the consumed cell's tag) and the
+    /// bulk sync's (`nft_collection_of_item` over the cell's facts, a Spore by
+    /// its cluster) classify every protocol alike: the same cells debit a
+    /// day, an identity its standard's collection. Every tag that is no item
+    /// protocol's debits nothing.
+    #[test]
+    fn the_live_and_the_bulk_consumed_sides_classify_every_protocol_alike() {
+        let name = crate::parser::DotCellParser::parse_name_data(&crate::rpc::parse_hex_to_bytes(
+            crate::parser::test_helpers::real_dotcell::T2_OUT1_DATA,
+        ))
+        .unwrap();
+        let samples = vec![
+            CellProtocolFacts::Spore(SporeProtocolFacts {
+                spore_id: [1; 32],
+                content_type: String::new(),
+                content: Vec::new(),
+                cluster_id: None,
+            }),
+            CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
+                did_id: vec![2; 32],
+            }),
+            CellProtocolFacts::Cluster(ClusterProtocolFacts {
+                cluster_id: [3; 32],
+                name: None,
+                description: None,
+            }),
+            CellProtocolFacts::MnftIssuer(MnftIssuerProtocolFacts {
+                issuer_id: [4; 20],
+                name: None,
+                info: None,
+                class_count: 0,
+                set_count: 0,
+            }),
+            CellProtocolFacts::MnftClass(MnftClassProtocolFacts {
+                class_id: vec![5; 24],
+                issuer_id: [5; 20],
+                name: None,
+                description: None,
+                renderer: None,
+                total: 0,
+                issued: 0,
+                configure: 0,
+            }),
+            CellProtocolFacts::MnftToken(MnftTokenProtocolFacts {
+                token_id: vec![6; 28],
+                class_id: vec![6; 24],
+                token_index: 0,
+                characteristic: Vec::new(),
+                configure: 0,
+                state: 0,
+            }),
+            CellProtocolFacts::Dotbit(DotbitProtocolFacts {
+                account_id: [7; 20],
+                account: None,
+                next_account_id: None,
+                expired_at: None,
+                registered_at: None,
+                status: None,
+            }),
+            CellProtocolFacts::BitCell(BitCellProtocolFacts {
+                identity_id: [8; 32],
+                account_id: [8; 20],
+                account: "eight.bit".to_string(),
+                expired_at: 0,
+            }),
+            CellProtocolFacts::DotCell(DotCellProtocolFacts {
+                name,
+                namespace_args: [9; 20],
+                records: Vec::new(),
+            }),
+            CellProtocolFacts::XudtExtensions(Vec::new()),
+        ];
+        let mut tags_seen = Vec::new();
+        for facts in &samples {
+            let (tag, is_token) = tag_of(facts);
+            tags_seen.push(tag);
+            let live = ConsumedDailyItem::of(tag, is_token);
+            let bulk_debits = matches!(facts, CellProtocolFacts::Spore(_))
+                || nft_collection_of_item(facts).is_some();
+            assert_eq!(live.is_some(), bulk_debits, "{facts:?}: live {live:?}");
+            if let Some(item) = live {
+                let identity = match item {
+                    ConsumedDailyItem::Spore | ConsumedDailyItem::MnftToken => None,
+                    ConsumedDailyItem::Dotbit => Some(DOTBIT_SENTINEL_COLLECTION.to_vec()),
+                    ConsumedDailyItem::BitCell => Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
+                    ConsumedDailyItem::DidCkb => Some(DID_CKB_SENTINEL_COLLECTION.to_vec()),
+                    ConsumedDailyItem::DotCell => Some(DOTCELL_SENTINEL_COLLECTION.to_vec()),
+                };
+                assert_eq!(item.identity_collection().map(<[u8]>::to_vec), identity);
+                if identity.is_some() {
+                    assert_eq!(nft_collection_of_item(facts), identity, "{facts:?}");
+                }
+            }
+        }
+        for tag in CellSemanticTag::ALL {
+            if !tags_seen.contains(tag) {
+                assert_eq!(ConsumedDailyItem::of(*tag, false), None, "{tag:?}");
+                assert_eq!(ConsumedDailyItem::of(*tag, true), None, "{tag:?}");
+            }
+        }
     }
 }
 
