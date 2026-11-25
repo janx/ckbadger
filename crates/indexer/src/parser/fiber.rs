@@ -42,8 +42,6 @@
 use anyhow::{bail, Result};
 
 use crate::parser::registry::{Network, ProtocolScript, PROTOCOL_REGISTRY};
-use crate::rpc::parse_hex_to_bytes;
-
 // Mainnet code hashes
 pub const FUNDING_LOCK_CODE_HASH_MAINNET: &str =
     "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1";
@@ -207,17 +205,6 @@ pub fn is_fiber_lock_on(network: Network, code_hash: &[u8], hash_type: i16) -> b
         PROTOCOL_REGISTRY.protocol_on(network, code_hash, hash_type),
         Some(ProtocolScript::FiberFunding | ProtocolScript::FiberCommitment)
     )
-}
-
-/// Returns all Fiber lock code hashes (funding + commitment, mainnet + testnet) as byte vectors.
-/// Used for populating PROTOCOL_ACTION_LOCKS.
-pub fn all_fiber_lock_code_hashes() -> Vec<Vec<u8>> {
-    vec![
-        parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET),
-        parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_TESTNET),
-        parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET),
-        parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_TESTNET),
-    ]
 }
 
 /// Byte width of the UDT amount prefix carried by a UDT-funded funding cell:
@@ -476,32 +463,73 @@ mod tests {
         assert!(!is_commitment_lock(network, &code_hash, 1));
     }
 
-    // --- all_fiber_lock_code_hashes tests ---
+    // --- the Fiber lock pairs, by network (re-sync round E, round 3, H2) ---
+    //
+    // RE-POINTED: these held `all_fiber_lock_code_hashes()`, a list of both
+    // networks' references that no production code asked (rule 1 leaves no
+    // lookup over both networks together). Each now asks the lookup
+    // production asks, by network, and holds of each network what it held of
+    // both.
 
-    #[test]
-    fn test_all_fiber_lock_code_hashes_count() {
-        let hashes = all_fiber_lock_code_hashes();
-        assert_eq!(hashes.len(), 4);
+    /// Each network's Fiber lock references by `type`.
+    fn fiber_type_references(network: Network) -> Vec<(Vec<u8>, ProtocolScript)> {
+        PROTOCOL_REGISTRY
+            .protocol_pairs_on(network)
+            .filter(|((_, hash_type), protocol)| {
+                *hash_type == 1
+                    && matches!(
+                        protocol,
+                        ProtocolScript::FiberFunding | ProtocolScript::FiberCommitment
+                    )
+            })
+            .map(|((code_hash, _), protocol)| (code_hash.to_vec(), protocol))
+            .collect()
     }
 
     #[test]
-    fn test_all_fiber_lock_code_hashes_contains_all() {
-        let hashes = all_fiber_lock_code_hashes();
-        let funding_mainnet = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_MAINNET);
-        let funding_testnet = parse_hex_to_bytes(FUNDING_LOCK_CODE_HASH_TESTNET);
-        let commitment_mainnet = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_MAINNET);
-        let commitment_testnet = parse_hex_to_bytes(COMMITMENT_LOCK_CODE_HASH_TESTNET);
-
-        assert!(hashes.contains(&funding_mainnet));
-        assert!(hashes.contains(&funding_testnet));
-        assert!(hashes.contains(&commitment_mainnet));
-        assert!(hashes.contains(&commitment_testnet));
+    fn test_fiber_lock_references_count_two_on_each_network() {
+        for network in [Network::Mainnet, Network::Testnet] {
+            assert_eq!(fiber_type_references(network).len(), 2, "{network:?}");
+        }
     }
 
     #[test]
-    fn test_all_fiber_lock_code_hashes_each_is_32_bytes() {
-        for hash in all_fiber_lock_code_hashes() {
-            assert_eq!(hash.len(), 32, "each code hash should be 32 bytes");
+    fn test_fiber_lock_references_contain_both_locks_on_each_network() {
+        for (network, funding, commitment) in [
+            (
+                Network::Mainnet,
+                FUNDING_LOCK_CODE_HASH_MAINNET,
+                COMMITMENT_LOCK_CODE_HASH_MAINNET,
+            ),
+            (
+                Network::Testnet,
+                FUNDING_LOCK_CODE_HASH_TESTNET,
+                COMMITMENT_LOCK_CODE_HASH_TESTNET,
+            ),
+        ] {
+            let references = fiber_type_references(network);
+            assert!(
+                references.contains(&(parse_hex_to_bytes(funding), ProtocolScript::FiberFunding))
+            );
+            assert!(references.contains(&(
+                parse_hex_to_bytes(commitment),
+                ProtocolScript::FiberCommitment
+            )));
+            assert!(is_fiber_lock_on(network, &parse_hex_to_bytes(funding), 1));
+            assert!(is_fiber_lock_on(
+                network,
+                &parse_hex_to_bytes(commitment),
+                1
+            ));
+        }
+    }
+
+    #[test]
+    fn test_fiber_lock_references_are_32_bytes_on_each_network() {
+        for network in [Network::Mainnet, Network::Testnet] {
+            for (hash, _) in fiber_type_references(network) {
+                assert_eq!(hash.len(), 32, "each code hash should be 32 bytes");
+            }
         }
     }
 
