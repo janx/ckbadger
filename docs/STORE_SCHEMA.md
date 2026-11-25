@@ -240,9 +240,12 @@ activity rows (`object_collection_activities` / `identity_collection_activities`
   (`AssetAction::collection_change`, the mapping the API's `collectionContext` names each item's
   change by): Mint is minted, Transfer transferred, Burn and Recycle burned (a row with both is one
   burn transaction), Renew and Update updated, which adds nothing. A row can add to more than one,
-  and a day whose rows add nothing has no row. Layout 14: a Recycle added nothing, so the `.bit`
-  collection's calendar showed no burn (252,391 mainnet rows carry one) and a `.cell` recycle
-  (`dotcell:recycle`, the one other writer of a Recycle) none either.
+  and a day whose rows add nothing has no row. Before layout 14 a Recycle added nothing, so the
+  `.bit` collection's calendar showed no burn (252,391 mainnet rows carry one) and a `.cell`
+  recycle (`dotcell:recycle`, the one other writer of a Recycle) none either. The `action` filter
+  of a collection's `…/activities` list matches the stored action by its name, not this
+  vocabulary: `burn` lists the rows holding a Burn, `recycle` those holding a Recycle, while the
+  calendar's burns count both (a `.bit` collection's burns are its `recycle` rows).
   `CollectionActivityDailyDeltas::add_row` folds a row into its `(collection, day)`; both sync paths
   and the API test fixtures call it.
 - **Write.** Live: every site that writes a collection activity row folds it in the same place

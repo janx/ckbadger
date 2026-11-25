@@ -2008,7 +2008,10 @@ mod tests {
     /// `create_approval`, `delay_approval` and `revoke_approval` an Update,
     /// `fulfill_approval` a Transfer, by the name): the row of an approval
     /// action is its AccountCell's action, whatever the name: kept under its
-    /// lock an Update, moved to another lock a Transfer.
+    /// lock an Update, moved to another lock a Transfer. The four names are
+    /// in the DAS catalogue (`is_known_das_action`), so their rows log
+    /// nothing: the old test's `Some(action)` held that; round 3, U5 gives
+    /// it back (the rows read the name for the log alone).
     #[test]
     fn approval_actions_rows_are_their_accounts_actions() {
         let names = [
@@ -2017,6 +2020,9 @@ mod tests {
             "revoke_approval",
             "fulfill_approval",
         ];
+        for name in names {
+            assert!(is_known_das_action(name), "{name} is a known action");
+        }
         assert_eq!(
             rows_of_a_rewrite(&names, 0x01),
             vec![Some(vec![AssetAction::Update]); 4]
@@ -2031,9 +2037,13 @@ mod tests {
     /// cells did" (was `test_das_action_to_asset_action_new_mappings`:
     /// `upgrade_did` and `account_cell_upgrade` an Update, `sell_account` a
     /// Transfer, by the name): each one's row is its AccountCell's action.
+    /// The three names are in the DAS catalogue (round 3, U5, as above).
     #[test]
     fn upgrade_and_sale_actions_rows_are_their_accounts_actions() {
         let names = ["upgrade_did", "account_cell_upgrade", "sell_account"];
+        for name in names {
+            assert!(is_known_das_action(name), "{name} is a known action");
+        }
         assert_eq!(
             rows_of_a_rewrite(&names, 0x01),
             vec![Some(vec![AssetAction::Update]); 3]

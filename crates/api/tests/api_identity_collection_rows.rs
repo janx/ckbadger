@@ -47,10 +47,15 @@ fn dotbit_type() -> Script {
 /// An AccountCell of the account `[id; 20]` under `owner`'s lock: the
 /// account hash of no witness, the id, no next id, an expiry.
 fn account(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, String) {
+    account_expiring(capacity_ckb, id, owner, 4_102_444_800)
+}
+
+/// [`account`] expiring at `expired_at` (a renewal: a later one).
+fn account_expiring(capacity_ckb: u64, id: u8, owner: u8, expired_at: u64) -> (CellOutput, String) {
     let mut data = vec![0x21u8; 32];
     data.extend_from_slice(&[id; 20]);
     data.extend_from_slice(&[0; 20]);
-    data.extend_from_slice(&4_102_444_800u64.to_le_bytes());
+    data.extend_from_slice(&expired_at.to_le_bytes());
     typed(capacity_ckb, owner, dotbit_type(), &data)
 }
 
@@ -88,15 +93,52 @@ fn bit_cell(capacity_ckb: u64, owner: u8, renewed: bool) -> (CellOutput, String)
 /// ring `next`, an expiry, owner = manager = the first 20 bytes of `owner`'s
 /// lock hash, the label. The empty label is the ring root.
 fn dotcell_cell(label: &str, next: [u8; 20], owner: u8) -> (CellOutput, String) {
-    let owner20 = &hex::decode(&lock_hash(owner)[2..]).unwrap()[..20];
+    let owner20 = owner20_of(owner);
+    dotcell_cell_held(label, next, owner20, owner20)
+}
+
+/// The first 20 bytes of `owner`'s lock hash: a `.cell` owner.
+fn owner20_of(owner: u8) -> [u8; 20] {
+    hex::decode(&lock_hash(owner)[2..]).unwrap()[..20]
+        .try_into()
+        .unwrap()
+}
+
+/// The first 20 bytes of `script`'s hash: a `.cell` owner (a Sale Lock
+/// instance holding a listed name).
+fn hash20(script: &Script) -> [u8; 20] {
+    ckbadger_indexer::parser::ScriptParser::compute_script_hash(script)[..20]
+        .try_into()
+        .unwrap()
+}
+
+/// The mainnet `.cell` Sale Lock instance of `seller` at a price: its args
+/// the seller's 32 bytes `[seller; 32]` and the price (u64 LE).
+fn sale_lock(seller: u8) -> Script {
+    let mut args = [seller; 32].to_vec();
+    args.extend(1_000_000_000_000u64.to_le_bytes());
+    Script {
+        code_hash: "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879".to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(args)),
+    }
+}
+
+/// [`dotcell_cell`] owned by `owner20` and managed by `manager20`.
+fn dotcell_cell_held(
+    label: &str,
+    next: [u8; 20],
+    owner20: [u8; 20],
+    manager20: [u8; 20],
+) -> (CellOutput, String) {
     let mut data = vec![3u8];
     data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(&[
         0, 0,
     ]));
     data.extend_from_slice(&next);
     data.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
-    data.extend_from_slice(owner20);
-    data.extend_from_slice(owner20);
+    data.extend_from_slice(&owner20);
+    data.extend_from_slice(&manager20);
     data.extend_from_slice(label.as_bytes());
     (
         CellOutput {
@@ -229,7 +271,12 @@ fn item_tx(
 /// the `.bit Cell`; block 8 burns the `.bit Cell`. `.cell` (round 2): block 4
 /// creates the ring root; block 5 registers `alpha.cell` after it; block 6
 /// registers `beta.cell` after `alpha.cell`, rewriting its `next`; block 7
-/// moves `beta.cell` to another owner.
+/// moves `beta.cell` to another owner. Round 3, U6: block 9 recycles
+/// `beta.cell`, rewriting `alpha.cell`'s `next`, and renews `.bit` account A
+/// under its lock (`renew_account`); block 10 rewrites `alpha.cell`'s `next`
+/// alone, with no registration or recycle (an unattributed `ring_relink`);
+/// block 11 lists `alpha.cell` under a Sale Lock instance; block 12 buys it
+/// and lists it again under the buyer's instance, in one transaction.
 fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
     let alpha = ckbadger_store::types::derive_dotcell_id("alpha.cell");
     let beta = ckbadger_store::types::derive_dotcell_id("beta.cell");
@@ -411,7 +458,65 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
         None,
     )];
     let b8 = c.block(8, 0, b8_txs);
-    (c, vec![genesis, b1, b2, b3, b4, b5, b6, b7, b8])
+    let alpha_owner = owner20_of(0x55);
+    let (sale_a, sale_b) = (sale_lock(0x55), sale_lock(0x57));
+    let b9_txs = vec![
+        dotcell_tx(
+            &mut c,
+            0x0901,
+            &[(0x0603, 0), (0x0703, 0)],
+            vec![dotcell_cell("alpha.cell", [0; 20], 0x55)],
+            &[true],
+        ),
+        item_tx(
+            &mut c,
+            0x0902,
+            &[(0x0201, 0)],
+            vec![account_expiring(
+                998,
+                0x91,
+                0x01,
+                4_102_444_800 + 31_536_000,
+            )],
+            Some("renew_account"),
+        ),
+    ];
+    let b9 = c.block(9, 0, b9_txs);
+    let b10_txs = vec![dotcell_tx(
+        &mut c,
+        0x0a01,
+        &[(0x0901, 0)],
+        vec![dotcell_cell("alpha.cell", [0x77; 20], 0x55)],
+        &[true],
+    )];
+    let b10 = c.block(10, 0, b10_txs);
+    let b11_txs = vec![dotcell_tx(
+        &mut c,
+        0x0b01,
+        &[(0x0a01, 0), (GENESIS, 7)],
+        vec![
+            dotcell_cell_held("alpha.cell", [0x77; 20], hash20(&sale_a), alpha_owner),
+            (output(100, sale_a, None), "0x".to_string()),
+            plain(FUND - 101, 0x27),
+        ],
+        &[true, false, false],
+    )];
+    let b11 = c.block(11, 0, b11_txs);
+    let b12_txs = vec![dotcell_tx(
+        &mut c,
+        0x0c01,
+        &[(0x0b01, 0), (0x0b01, 1)],
+        vec![
+            dotcell_cell_held("alpha.cell", [0x77; 20], hash20(&sale_b), alpha_owner),
+            (output(99, sale_b, None), "0x".to_string()),
+        ],
+        &[true, false],
+    )];
+    let b12 = c.block(12, 0, b12_txs);
+    (
+        c,
+        vec![genesis, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12],
+    )
 }
 
 /// A collection activity row's wire action.
@@ -441,12 +546,58 @@ fn changes_of(context: &serde_json::Value) -> BTreeSet<&'static str> {
     .collect()
 }
 
+/// The rows of each identity collection's activity list at the fixture's
+/// tip, `(block, tx index, actions)` in position order: what each row holds,
+/// stated (round 3, U7: the test compared a row with its feed row alone, and
+/// since both come from one recorded action two equal wrong answers passed).
+fn expected_rows(collection: &str) -> Vec<(i64, i64, Vec<&'static str>)> {
+    match collection {
+        "dotbit" => vec![
+            (1, 1, vec!["mint"]),
+            (2, 1, vec!["update"]),
+            (2, 2, vec!["update"]),
+            (2, 3, vec!["transfer"]),
+            (3, 1, vec!["mint", "update"]),
+            (3, 2, vec!["update"]),
+            (3, 3, vec!["recycle", "update"]),
+            (3, 4, vec!["update"]),
+            (9, 2, vec!["renew"]),
+        ],
+        "did_ckb" => vec![
+            (4, 1, vec!["mint"]),
+            (5, 1, vec!["update"]),
+            (6, 1, vec!["transfer"]),
+            (7, 1, vec!["burn"]),
+        ],
+        "bit_cell" => vec![
+            (4, 1, vec!["mint"]),
+            (5, 2, vec!["update"]),
+            (6, 2, vec!["renew"]),
+            (7, 2, vec!["transfer"]),
+            (8, 1, vec!["burn"]),
+        ],
+        "dotcell" => vec![
+            (5, 3, vec!["mint"]),
+            (6, 3, vec!["mint", "update"]),
+            (7, 3, vec!["transfer"]),
+            (9, 1, vec!["recycle", "update"]),
+            (10, 1, vec!["update"]),
+            (11, 1, vec!["update"]),
+            (12, 1, vec!["transfer"]),
+        ],
+        other => panic!("no identity collection {other:?}"),
+    }
+}
+
 /// Every row of each identity collection's activity list holds the actions
-/// that, mapped through the one collection vocabulary, are the changes the
-/// row's `collectionContext` counts on the feed (minted, burned, transferred,
-/// updated each present or absent alike), over a store the bulk sync wrote
-/// and one the live path wrote; and the two lists hold the same transactions
-/// (`.bit` 8, did:ckb 4, `.bit Cell` 5, `.cell` 3). Before round 1: `.bit` case 1 and 2
+/// [`expected_rows`] states, and they, mapped through the one collection
+/// vocabulary, are the changes the row's `collectionContext` counts on the
+/// feed (minted, burned, transferred, updated each present or absent alike),
+/// over a store the bulk sync wrote and one the live path wrote. Which
+/// transactions have a row is what the stated rows pin: the feed pages the
+/// index the list reads (`nft_collection_activity_page`), so the two hold the
+/// same transactions by construction (round 3, U7: this said "the two lists
+/// hold the same transactions", which could not fail). Before round 1: `.bit` case 1 and 2
 /// said transfer where the feed said updated, case 3 update where it said
 /// transferred, case 4's registration mint where it said minted and updated,
 /// its lone rewrite and case 6 had no row, case 5 said recycle alone where it
@@ -458,13 +609,8 @@ fn changes_of(context: &serde_json::Value) -> BTreeSet<&'static str> {
 async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_either_sync_path() {
     let mut wrong = Vec::new();
     for written in [Written::Bulk, Written::Live] {
-        let app = app_over(written, fixture(), 8).await;
-        for (collection, rows_expected) in [
-            ("dotbit", 8),
-            ("did_ckb", 4),
-            ("bit_cell", 5),
-            ("dotcell", 3),
-        ] {
+        let app = app_over(written, fixture(), 12).await;
+        for collection in ["dotbit", "did_ckb", "bit_cell", "dotcell"] {
             let (status, rows) = get_json(
                 &app.app,
                 &format!("/assets/identities/{collection}/activities?limit=50"),
@@ -488,6 +634,30 @@ async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_eit
                     )
                 })
                 .collect();
+            let mut held: Vec<(i64, i64, Vec<&str>)> = rows["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row["blockNumber"].as_i64().unwrap(),
+                        row["txIndex"].as_i64().unwrap(),
+                        row["actions"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|word| word.as_str().unwrap())
+                            .collect(),
+                    )
+                })
+                .collect();
+            held.sort();
+            if held != expected_rows(collection) {
+                wrong.push(format!(
+                    "{written:?} {collection}: the rows hold {held:?}, not {:?}",
+                    expected_rows(collection)
+                ));
+            }
             let listed: BTreeMap<String, BTreeSet<&'static str>> = rows["data"]
                 .as_array()
                 .unwrap()
@@ -508,12 +678,6 @@ async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_eit
                     )
                 })
                 .collect();
-            if listed.len() != rows_expected {
-                wrong.push(format!(
-                    "{written:?} {collection}: {} rows listed, not {rows_expected}",
-                    listed.len()
-                ));
-            }
             if listed != contexts {
                 wrong.push(format!(
                     "{written:?} {collection}: the rows' actions say {listed:?}, the feed says \

@@ -143,9 +143,10 @@ impl BulkReducer for ObjectOwner {
             })
             .collect::<BTreeSet<_>>();
         let mut consumed_for_actions = BTreeMap::new();
-        // The AccountCells the transaction consumed and created, each created
-        // one with the action `insert_dotbit` records on its out point: its
-        // `.bit` collection activity row.
+        // The identity items (`.bit` AccountCells, did:ckb items, `.bit
+        // Cell`s) the transaction consumed and created, by standard, each
+        // created one with the action its insert records on its out point:
+        // each standard's collection activity row.
         let mut identity_items: BTreeMap<ItemCellStandard, IdentityTxItems> = BTreeMap::new();
         for input in &tx.resolved_inputs {
             let id: Option<(IdentityStandard, ItemCellStandard, &[u8])> =
@@ -4597,11 +4598,15 @@ mod tests {
             Some(&3),
             "fixture should accumulate three activity deltas for the mNFT class"
         );
+        // What the engine reads of the object reducer for the identity
+        // collections (`apply_blocks` adds them to the batch's history): an
+        // m-NFT transaction makes no identity row. Round 3, U4: this asserted
+        // the test helper's rows hold none, which cannot fail since round 2
+        // (the helper builds object rows alone); the reducer is where an
+        // identity row is built.
         assert!(
-            !rows
-                .iter()
-                .any(|row| row.cf_name == ckbadger_store::CF_IDENTITY_COLLECTION_ACTIVITIES),
-            "mNFT fixture should not produce identity rows"
+            owner.take_identity_collection_rows().is_empty(),
+            "an m-NFT transaction makes no identity collection row"
         );
 
         owner

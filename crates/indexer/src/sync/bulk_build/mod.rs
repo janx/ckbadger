@@ -1756,7 +1756,8 @@ struct ActivityStatsAccumulator {
     /// watermark; a day is written once, when its UTC+8 end is sealed (the
     /// same rule as `ACTIVITY_DAILY`), or at finalize. Sealed by
     /// [`Self::seal_collection_daily`], after the batch's reducers have run
-    /// (the object reducer builds the `.bit` collection's rows).
+    /// (the object reducer builds the `.bit`, did:ckb and `.bit Cell`
+    /// collections' rows).
     collection_daily: ckbadger_store::CollectionActivityDailyDeltas,
     /// The chain-time watermark the collection days were last sealed at: the
     /// previous batch's, while a batch is being applied.
@@ -2106,7 +2107,8 @@ impl ActivityStatsAccumulator {
     }
 
     /// Fold one batch's collection activity rows (its history rows' and the
-    /// `.bit` rows the object reducer built) into their open days, then seal
+    /// `.bit`, did:ckb and `.bit Cell` rows the object reducer built) into
+    /// their open days, then seal
     /// every day complete at the batch's watermark, which [`Self::apply_batch`]
     /// of the same batch advanced: a day is complete once the watermark
     /// reaches the next day. Called once a batch, after the batch's reducers
@@ -3062,7 +3064,8 @@ impl BulkBuildRuntimeState {
                 let history_elapsed = history_started.elapsed();
 
                 // activity_stats depends only on history.tx_actions_list, not on any reducer state.
-                // Its collection days wait for the object reducer's `.bit` rows (post-overlap).
+                // Its collection days wait for the object reducer's `.bit`, did:ckb and `.bit Cell`
+                // rows (post-overlap).
                 let activity_stats_started = Instant::now();
                 let activity_sealed_rows =
                     activity_stats.apply_batch(&arena.blocks, &history.tx_actions_list)?;
@@ -4252,7 +4255,7 @@ where
             runtime,
             &domain_store,
             &append_store,
-            blocks,
+            &blocks.chunks(1).collect::<Vec<_>>(),
             chain_tip,
             bulk_sync_threshold,
             Network::Mainnet,
@@ -4284,6 +4287,30 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
     blocks: &[BlockResponseWithCycles],
     network: Network,
 ) -> Result<()> {
+    bulk_build_into_stores_in_batches_on_network_for_test(
+        domain_store,
+        append_store,
+        blocks,
+        1,
+        network,
+    )
+}
+
+/// [`bulk_build_into_stores_on_network_for_test`] with `batch_blocks` blocks
+/// a batch (the last batch the rest): a batch that spans two UTC+8 days, as
+/// a bulk sync's batches do (lane "the `.bit` collection row says what its
+/// items' cells did", round 3, U2; the seam fed one block a batch alone).
+pub(crate) fn bulk_build_into_stores_in_batches_on_network_for_test(
+    domain_store: &Arc<CkbadgerStore>,
+    append_store: &Arc<CkbadgerStore>,
+    blocks: &[BlockResponseWithCycles],
+    batch_blocks: usize,
+    network: Network,
+) -> Result<()> {
+    anyhow::ensure!(
+        batch_blocks > 0,
+        "a bulk build test batch holds one block at least"
+    );
     let last = blocks
         .last()
         .ok_or_else(|| anyhow!("bulk build test seam needs at least one block"))?;
@@ -4298,7 +4325,7 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
         runtime,
         domain_store,
         append_store,
-        blocks,
+        &blocks.chunks(batch_blocks).collect::<Vec<_>>(),
         tip + 1,
         0,
         network,
@@ -4313,13 +4340,14 @@ pub(crate) fn bulk_build_into_stores_on_network_for_test(
 }
 
 /// The bulk stage of the test seams on open stores: the blocks behind
-/// `chain_tip - bulk_sync_threshold`, one per batch, then finalize, the
-/// handoff sync status and the DAO statistics.
+/// `chain_tip - bulk_sync_threshold`, in `batches` (each one batch of the
+/// bulk sync), then finalize, the handoff sync status and the DAO
+/// statistics.
 fn run_bulk_stage_on_stores(
     mut runtime: BulkBuildRuntimeState,
     domain_store: &Arc<CkbadgerStore>,
     append_store: &Arc<CkbadgerStore>,
-    blocks: &[BlockResponseWithCycles],
+    batches: &[&[BlockResponseWithCycles]],
     chain_tip: u64,
     bulk_sync_threshold: u64,
     network: Network,
@@ -4331,13 +4359,12 @@ fn run_bulk_stage_on_stores(
         materialize::Materializer::new(domain_store.as_ref(), append_store.as_ref());
     let mut current_block = 0u64;
     let mut processed_blocks = 0usize;
-    for (block_idx, block) in blocks.iter().enumerate() {
+    for batch in batches {
         if chain_tip.saturating_sub(current_block) <= bulk_sync_threshold {
             break;
         }
 
-        let (batch_stats, _timings, pending) =
-            runtime.apply_seam_blocks(std::slice::from_ref(block), network)?;
+        let (batch_stats, _timings, pending) = runtime.apply_seam_blocks(batch, network)?;
         let history_count = pending.history_row_count();
         let sealed_count = pending.sealed_rows.len();
         let prepared = materialize::prepare_flush(
@@ -4363,7 +4390,7 @@ fn run_bulk_stage_on_stores(
                 last_block_number
             )
         })?;
-        processed_blocks = block_idx + 1;
+        processed_blocks += batch.len();
     }
 
     let live_cell_summary =
@@ -5199,8 +5226,9 @@ thread_local! {
 /// Fold one collection activity row into its block's
 /// `collection_activity_daily` day (`CollectionActivityDailyDeltas::add_row`,
 /// the rule live sync uses). A row is one (collection, transaction): the
-/// object / identity accumulators group a transaction's item deltas first, and
-/// `.bit` / `.cell` write one row per transaction, so a transaction reaches a
+/// object accumulator groups a transaction's item deltas first, the object
+/// reducer builds one `.bit`, did:ckb or `.bit Cell` row per transaction and
+/// standard, and `.cell` one row per transaction, so a transaction reaches a
 /// collection's day once however many of its items it moves.
 fn fold_collection_activity_row(
     daily: &mut ckbadger_store::CollectionActivityDailyDeltas,
@@ -8788,8 +8816,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A batch's Spore cluster rows (the history builder's) and its `.bit
+    /// Cell` rows (the object reducer's, joined to the history by hand here
+    /// as `apply_blocks` joins them) are written by one flush, and both
+    /// collections' feeds complete each row from the tx index entry and the
+    /// block header the same history rows wrote. It holds the rows and their
+    /// completion, not the engine's join: deleting that join
+    /// (`history.add_identity_collection_rows(..)` in `apply_blocks`) turns
+    /// red `sync::batch`'s
+    /// `live_dotbit_feed_keeps_the_consumed_accounts_of_a_tx_that_also_creates_one`,
+    /// 27 integration tests (the parity tests of every identity item,
+    /// `an_identity_collection_row_holds_its_items_actions_on_both_sync_paths`
+    /// among them, and `bulk_build_materializes_bit_cell_as_independent_collection_history`)
+    /// and the API's
+    /// `an_identity_collection_rows_actions_are_what_its_feed_row_says_over_either_sync_path`,
+    /// not this one. Renamed by round 3, U8 of lane "the `.bit`
+    /// collection row says what its items' cells did" (it was
+    /// `build_history_rows_materializes_spore_and_bit_cell_identity_activities`:
+    /// since round 2 the history builder makes no identity row).
     #[test]
-    fn build_history_rows_materializes_spore_and_bit_cell_identity_activities() {
+    fn a_batchs_cluster_rows_and_its_reduced_bit_cell_rows_are_written_and_completed() {
         let blocks = bulk_build_object_activity_fixture();
         let cluster_id = [0x11; 32];
         let create_block_hash = vec![0x81; 32];
@@ -8824,8 +8870,8 @@ mod tests {
         // Since round 2 of lane "the `.bit` collection row says what its
         // items' cells did" the `.bit Cell` rows are the object reducer's, as
         // the engine adds them after the overlap (`apply_blocks`): this test
-        // reduces the batch as it does (it read them from the history
-        // builder, which builds the object collections' rows alone now).
+        // reduces the batch and joins its rows by hand (the history builder
+        // builds the object collections' rows alone).
         {
             use owners::BulkReducer;
             let ctx = owners::ReducerContext::new(&frozen);
@@ -9263,13 +9309,16 @@ mod tests {
             .collect();
 
         assert_eq!(object_rows.len(), 3, "expected 3 mNFT activity rows");
-
-        // No identity rows for mNFT
-        let identity_count = rows
-            .iter()
-            .filter(|row| row.cf_name == CF_IDENTITY_COLLECTION_ACTIVITIES)
-            .count();
-        assert_eq!(identity_count, 0);
+        // The helper builds object rows alone (since round 2 of lane "the
+        // `.bit` collection row says what its items' cells did"); "an m-NFT
+        // transaction makes no identity row" is a fact of the object reducer
+        // and is asserted on the reduced owner, over real m-NFT blocks, in
+        // `owners::object`'s `object_owner_real_mnft_blocks_apply_activity_count_deltas`.
+        // These hand-built transactions cannot be reduced: their burn spends
+        // a token no transaction created (the reducer refuses: "missing mNFT
+        // token during consume") and their intern ids name no interner
+        // (round 3, U4: the identity-row count asserted here, zero by
+        // construction, is gone).
 
         // Verify mint
         let mint_key = keys::encode_object_collection_activity_key(&class_id, 400, 0);
@@ -9297,9 +9346,6 @@ mod tests {
             Some(&3),
             "3 mNFT activity entries should produce delta of 3"
         );
-        // (The helper builds object rows alone since round 2 of lane "the
-        // `.bit` collection row says what its items' cells did"; "no identity
-        // deltas for mNFT" is the identity-row count asserted zero above.)
     }
 
     /// Regression: bulk build must include genesis block 0 in the first batch.
