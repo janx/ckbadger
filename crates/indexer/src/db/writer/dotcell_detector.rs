@@ -2963,19 +2963,83 @@ mod tests {
         .is_none());
 
         // An unknown `dotcell:*` action stops the batch, naming the action and
-        // the transaction.
-        let err = build_dotcell_tx_activity_entry(
-            &[ckbadger_store::types::ProtocolAction::new(
-                "dotcell",
+        // the transaction (the regression of `dc3636ff`). The action names a
+        // name, so the refusal reached is the unknown action's own: since
+        // round 2 an action with no `metadata.id` stops first, at "names no
+        // name", and this test, whose action had none, passed through that
+        // refusal instead (lane "the `.bit` collection row says what its
+        // items' cells did", round 3, U3).
+        assert_eq!(
+            dotcell_refusal(&[dotcell_action(
                 "teleport",
-                serde_json::json!({}),
-            )],
-            &[0xAA; 32],
-            &[0xBB; 32],
-            1_234,
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("teleport"), "{err}");
+                "0x0000000000000000000000000000000000000c01",
+                None,
+            )]),
+            format!(
+                "tx 0x{}: unknown dotcell action \"teleport\": no collection AssetAction maps to it",
+                "aa".repeat(32)
+            )
+        );
+    }
+
+    /// The refusal `build_dotcell_tx_activity_entry` (both sync paths) gives
+    /// for a transaction's `dotcell` actions, which must be refused.
+    fn dotcell_refusal(actions: &[ProtocolAction]) -> String {
+        build_dotcell_tx_activity_entry(actions, &[0xAA; 32], &[0xBB; 32], 1)
+            .unwrap_err()
+            .to_string()
+    }
+
+    /// Round 3, U3: a `dotcell` action naming no name (no `metadata.id`) is
+    /// refused in its own words. The detector always writes the id (read A,
+    /// question 5); a row built without it would lose the name.
+    #[test]
+    fn a_dotcell_action_naming_no_name_is_refused() {
+        assert_eq!(
+            dotcell_refusal(&[ProtocolAction::new(
+                "dotcell",
+                "transfer",
+                serde_json::json!({ "to": "0x0000000000000000000000000000000000000c02" })
+            )]),
+            format!(
+                ".cell action \"transfer\" in 0x{} names no name (no metadata.id)",
+                "aa".repeat(32)
+            )
+        );
+    }
+
+    /// Round 3, U3: own actions beside an unattributed `ring_relink` for one
+    /// name are refused in their own words (the detector writes a
+    /// `ring_relink` only for a name whose one change is its `next`).
+    #[test]
+    fn own_actions_beside_a_ring_relink_of_one_name_are_refused() {
+        let a = "0x0000000000000000000000000000000000000c02";
+        assert_eq!(
+            dotcell_refusal(&[
+                dotcell_action("edit_records", a, None),
+                dotcell_action(DOTCELL_RING_RELINK_ACTION, a, None),
+            ]),
+            format!(
+                ".cell transaction 0x{} records both own actions [\"edit_records\"] and an unattributed ring relink for {a}",
+                "aa".repeat(32)
+            )
+        );
+    }
+
+    /// Round 3, U3: a `relinked` neighbour named by an action other than
+    /// register, register_subname or recycle is refused in its own words
+    /// (the detector writes `relinked` for those three alone).
+    #[test]
+    fn a_relink_named_by_an_action_that_cannot_relink_is_refused() {
+        let a = "0x0000000000000000000000000000000000000c02";
+        let b = "0x0000000000000000000000000000000000000c03";
+        assert_eq!(
+            dotcell_refusal(&[dotcell_action("transfer", a, Some(b))]),
+            format!(
+                ".cell action \"transfer\" in 0x{} relinks {b}; only register, register_subname and recycle relink a neighbour",
+                "aa".repeat(32)
+            )
+        );
     }
 
     #[test]
