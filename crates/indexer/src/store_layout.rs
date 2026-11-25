@@ -467,6 +467,11 @@ pub(crate) mod tests {
                      type an ordinary cell: the .bit Cell, .bit AccountCell, RGB++ lock and BTC \
                      time lock binaries, and every build no source is shown to be)"
                 )
+                // Round 6 (M1): the Shadow Lock's testnet deployment.
+                && words.contains(
+                    "the Nervape Shadow Lock's testnet deployment imported, named and counted \
+                     (its data1 reference, as on mainnet)"
+                )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
         );

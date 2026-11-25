@@ -557,3 +557,28 @@ async fn a_lock_under_an_unread_binary_is_a_lock_the_transaction_calls() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Re-sync round E, round 6, M1: the Shadow Lock's testnet deployment, as
+/// the chain shows it (the same binary under the same `data1` reference as
+/// mainnet's: 440 live cells since block 15,294,616, the lead's census at
+/// testnet tip 23,175,306). On a testnet store, over either sync path, a cell
+/// under it is the Shadow Lock's: the creating transaction's call of it has
+/// its args read by the lock's layout. (The registry held this before the
+/// metadata listed the testnet deployment: a canonical data-hash reference is
+/// a binary pair, both networks'; the import, the store's name and family of
+/// it, is what testnet lacked: `label_import`'s
+/// `the_bundled_testnet_import_holds_the_shadow_locks_deployment`.)
+#[tokio::test]
+async fn the_shadow_lock_s_testnet_deployment_is_the_shadow_lock() {
+    let mut wrong = Vec::new();
+    for written in [Written::Bulk, Written::Live] {
+        let app = app_on("testnet", written, unread_fixture()).await;
+        if let Some((_, calls)) = activity_reading(&app, UNREAD_JOYID, &mut wrong).await {
+            let shadow = calls.iter().find(|(code, _)| code == SHADOW_LOCK);
+            if shadow.is_none_or(|(_, decoded)| decoded.is_null()) {
+                wrong.push(format!("{written:?}: calls {calls:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

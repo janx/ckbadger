@@ -413,10 +413,17 @@ What each value does: `validated` registers the version's binary by data, data1 
 script's; `not_validated` (the source shows the contract does not validate the cell there) and
 `unread` (no source is shown to be that build) register none, one arm, the value saying why (round
 5, K1); a deployment's own reference is registered whatever its version says (the Shadow Lock's
-canonical reference is its binary by data1, so that pair stays and data, data2 do not). The node's
-census at tip 21,102,301 (mainnet): no live cell under any `unread` binary by data, data1 or data2
-but the Shadow Lock's own data1 reference (2,439 lock cells); the independent reader's census of all
-68 binaries found no transaction either: the pairs K1 drops change no row of mainnet's history.
+canonical reference is its binary by data1, so that pair stays and data, data2 do not; a
+data-hash reference is a binary pair, so it is both networks'). The census of every binary whose
+pairs are not registered (31: every `not_validated` and `unread` version), by data, data1 and data2,
+as a lock and as a type, for a transaction ever and its live cells (round 6, M1): mainnet (the
+local node, tip 21,102,845): none but the Shadow Lock's own data1 reference (2,439 live lock cells,
+1,074,080 CKB); testnet (a public node, tip 23,175,306): two, the Nervos DAO binary `0x32064a14…` by
+data as a type (1 live cell, 1,000 CKB, its first transaction at block 2,891,126: `not_validated`,
+an ordinary cell) and the Shadow Lock's binary by data1 as a lock (440 live cells, 168,960 CKB, since
+block 15,294,616), the Shadow Lock's testnet deployment, which its metadata lists since round 6
+(M1): a testnet store imports, names and counts it as mainnet's. The pairs K1 drops change no row
+of either network's history.
 
 The pair is not yet a version: `type` references are current-state dependent and may resolve
 differently across upgrades, and exact version attribution for historical execution must come from

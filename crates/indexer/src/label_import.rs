@@ -2551,6 +2551,34 @@ canonical_hash_type = "data1"
         );
     }
 
+    /// Re-sync round E, round 6, M1: the Shadow Lock's testnet deployment,
+    /// as the chain shows it (the same binary under the same `data1`
+    /// reference as mainnet's: 440 live cells since block 15,294,616, the
+    /// lead's census at testnet tip 23,175,306). A testnet store's bundled
+    /// import holds its version under its family, named, with its reference
+    /// registered (it held none: the metadata listed mainnet's alone).
+    #[test]
+    fn the_bundled_testnet_import_holds_the_shadow_locks_deployment() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path().to_str().unwrap()).unwrap();
+        super::run_label_import_bundled(&store, "testnet").unwrap();
+        let binary =
+            hex::decode("6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24")
+                .unwrap();
+        assert_eq!(
+            store
+                .list_script_version_hashes_by_family("shadow-lock")
+                .unwrap(),
+            vec![binary.clone()]
+        );
+        let version = store
+            .get_script_version(&binary)
+            .unwrap()
+            .expect("the Shadow Lock's testnet version");
+        assert_eq!(version.name.as_deref(), Some("Nervape Shadow Lock"));
+        assert_eq!(version.registered_references, vec![(binary, 2)]);
+    }
+
     #[test]
     fn test_label_import_writes_multiple_versions_for_one_family() {
         let dir = TempDir::new().unwrap();

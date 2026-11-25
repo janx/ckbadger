@@ -26,3 +26,15 @@ version_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f
 canonical_hash_type = "data1"
 # no public source of the Nervape Shadow Lock was found (its args layout above says so too)
 binary_pairs = "unread"
+
+# Re-sync round E, round 6, M1: the testnet deployment the chain shows. The same binary under the
+# same `data1` reference as mainnet's: on a public testnet node at tip 23,175,306, 440 live cells
+# hold this lock (168,960 CKB), the first transaction at block 15,294,616 (the lead's census of
+# every binary whose pairs are not registered, `e13_pair_census.py`).
+[testnet]
+[[testnet.versions]]
+canonical_ref_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24"
+version_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24"
+canonical_hash_type = "data1"
+# no public source of the Nervape Shadow Lock was found, as on mainnet
+binary_pairs = "unread"

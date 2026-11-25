@@ -403,7 +403,13 @@ use rocksdb::DB;
 ///   Lock's binary beside its own reference, the `.cell` deploy and testnet
 ///   builds, the testnet m-NFT builds; round 5, K1). A deployment's own
 ///   reference (by type, or a canonical data-hash reference) is not a
-///   version's binary pair and stays. A
+///   version's binary pair and stays. The Nervape Shadow Lock's testnet
+///   deployment, the same binary under the same data1 reference as
+///   mainnet's (440 live cells since block 15,294,616), is listed and so
+///   imported on testnet (round 6, M1): a testnet store names its cells and
+///   counts them under its family, as mainnet's (the registry read the
+///   reference on both networks already: a data-hash reference is a binary
+///   pair; no registered pair changes, the pin below keeps its 271 rows). A
 ///   layout-12 store read the other network's `type` pairs as the protocol's
 ///   and these binaries' pairs as the items': a `.bit Cell` under its binary
 ///   was an identity (two of one id spent stopped both sync paths). Every
@@ -454,7 +460,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      data-hash pair a protocol's only where its contract's source shows it validates the cell (a \
      cell under any other binary by a data hash type an ordinary cell: the .bit Cell, .bit \
      AccountCell, RGB++ lock and BTC time lock binaries, and every build no source is shown to \
-     be)";
+     be), the Nervape Shadow Lock's testnet deployment imported, named and counted (its data1 \
+     reference, as on mainnet)";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
