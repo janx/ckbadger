@@ -37,7 +37,7 @@
     "name": "Twice",
     "ownedCapacity": "100000000000",
     "ownedKnowledge": "26600000000",
-    "ownerLockHash": "0xbf7373a319dce28331dfdf2b158db8b67ba213c61a19d7a6cab5e6c23c11ff4b",
+    "ownerLockHash": "0x5d64d444aacad37ded80fd80dd4a56120279d1b5095a724e1afdbfe93f72b7b8",
     "standard": "m-nft",
     "totalCount": 1
   },
@@ -293,7 +293,7 @@
           "blockNumber": 5,
           "capacity": "49900000000",
           "consumedAtBlock": 6,
-          "consumedByTx": "0xda669c7f193a21412fd8bfca9aa7b3e87f01136d185e28d492c33fd7d0b169a7",
+          "consumedByTx": "0x36d7590817d5441556b8fecdf73546fbbad422faf94678d2032a9eb89db0c740",
           "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
           "freeCapacity": "36600000000",
           "isLive": false,
@@ -309,7 +309,7 @@
           "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg9q5zs2pg9q5zs2pg9q5zs2pg9q5zs2pgky7660",
           "ownerLockHash": "0x4dd0e2a5926e468a264177639aac0670e0bb26922826be165cd03e1bbe2852bb",
           "timestamp": "1790041800000",
-          "txHash": "0x2e4aa20b5001db9d55eab86fc26113b74956027fa8f008c6af114afc17f1ba8c",
+          "txHash": "0xd444da821623acf4fac86845c61ea6e666126e5f9cc5a2234a169fbfe3bf05fb",
           "txIndex": 1,
           "type": {
             "args": "0x76767676767676767676767676767676767676760000000000000000",

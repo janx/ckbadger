@@ -1,0 +1,67 @@
+{
+  "data": [
+    {
+      "capacity": "50000000000",
+      "class": "object",
+      "createdAtBlock": 2,
+      "dao": null,
+      "dataSize": 11,
+      "display": {
+        "amount": null,
+        "collectionId": "0x757575757575757575757575757575757575757500000000",
+        "collectionName": "Twice",
+        "compositionTier": "pure_ckb",
+        "decimals": null,
+        "id": "0x75757575757575757575757575757575757575750000000000000000",
+        "kind": "object",
+        "name": null,
+        "noAmountReason": null,
+        "standard": "m-nft",
+        "symbol": null
+      },
+      "expiresAt": null,
+      "heldSinceBlock": null,
+      "lockScriptHash": "0xad316c44980df4736e26a0dd6efe24118a928655a25c297553f5113645934388",
+      "occupiedCapacity": "13300000000",
+      "outputIndex": 1,
+      "txHash": "0xca9912f3c97fc99d539539644f6978ad43112d740515e83a7a6293e595173d2f",
+      "typeCellType": "m-nft",
+      "typeCodeHash": "0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9",
+      "typeHashType": "type",
+      "typeScriptHash": "0x30874b43dcfafe1d15e44ef44b20a3ba0a018bac431a3cb29fcbe5a46a9fc332"
+    },
+    {
+      "capacity": "50000000000",
+      "class": "object",
+      "createdAtBlock": 2,
+      "dao": null,
+      "dataSize": 11,
+      "display": {
+        "amount": null,
+        "collectionId": "0x757575757575757575757575757575757575757500000000",
+        "collectionName": "Twice",
+        "compositionTier": "pure_ckb",
+        "decimals": null,
+        "id": "0x75757575757575757575757575757575757575750000000000000000",
+        "kind": "object",
+        "name": null,
+        "noAmountReason": null,
+        "standard": "m-nft",
+        "symbol": null
+      },
+      "expiresAt": null,
+      "heldSinceBlock": null,
+      "lockScriptHash": "0xad316c44980df4736e26a0dd6efe24118a928655a25c297553f5113645934388",
+      "occupiedCapacity": "13300000000",
+      "outputIndex": 2,
+      "txHash": "0xca9912f3c97fc99d539539644f6978ad43112d740515e83a7a6293e595173d2f",
+      "typeCellType": "m-nft",
+      "typeCodeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
+      "typeHashType": "data1",
+      "typeScriptHash": "0x28d7fe3225441b46c45c12f7aada15e314a02b2cce7e1a9abb55c39d68e82a2f"
+    }
+  ],
+  "hasMore": false,
+  "limit": 10,
+  "nextCursor": null
+}

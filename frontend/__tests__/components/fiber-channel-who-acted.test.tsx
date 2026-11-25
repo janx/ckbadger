@@ -200,7 +200,11 @@ describe('the channel page with its evidence (round 6, L6)', () => {
 
   it('two observed parties, the funding cell spent into another channel’s commitment cell: no amount that changed sides', () => {
     // c07e's two parties and its evidence (both splits drawn), its close made into another
-    // channel's commitment cell, as the reader's case: the row does not show who acted.
+    // channel's commitment cell, as the reader's case: the row does not show who acted. Round 7,
+    // P4: a combination NO route answers (a channel whose own force close made a commitment cell
+    // has no `closeCommitmentChannelId`), drawn to reach the branch: `c07e.channel` and
+    // `c07e.evidence` are `/fiber/channels/{c07e}` and its `/evidence` (mainnet), the id beside
+    // them is `/fiber/channels/{S}`'s (`api_fiber`'s splice channel).
     const channel: FiberChannelDetail = {
       ...(c07e.channel as FiberChannelDetail),
       closeCommitmentChannelId: (spentIntoDetail as FiberChannelDetail).closeCommitmentChannelId,
@@ -240,6 +244,9 @@ describe('the channel page with its evidence (round 6, L6)', () => {
   });
 
   it('two observed parties, open: its payments never touch the chain', () => {
+    // Round 7, P4: a combination NO route answers, drawn to reach the two-party branch: the
+    // detail is `/fiber/channels/{B}` (`api_fiber`, one observed party), its parties are
+    // `/fiber/channels/0x01…`'s (`fiber-open`, two), the evidence is B's `/evidence`.
     const channel: FiberChannelDetail = {
       ...(openOne as FiberChannelDetail),
       observedParties: (twoParties as FiberChannel).observedParties,

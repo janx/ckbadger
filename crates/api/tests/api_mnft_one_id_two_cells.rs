@@ -1190,6 +1190,9 @@ struct SweepChain {
     /// Every output of every transaction of the blocks.
     outputs: Vec<(u16, u32)>,
     owners: Vec<u8>,
+    /// Every class cell of the class id the chain creates, with its owner
+    /// (round 7, P4: a mint row names the one its transaction created last).
+    class_cells: Vec<((u16, u32), u8)>,
 }
 
 /// R1's routes with the token's two cells owned by `owners`, then `steps`.
@@ -1220,6 +1223,7 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
     // (tag, index, by_binary, owner) of each token cell; class cells (tag, index).
     let mut token: Vec<((u16, i16), u8, bool)> = Vec::new();
     let mut classes: Vec<(u16, u32)> = Vec::new();
+    let mut class_cells: Vec<((u16, u32), u8)> = Vec::new();
     let mut tag = || {
         let t = next_tag;
         next_tag += 0x0100;
@@ -1240,6 +1244,7 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
             );
             push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
             classes.push((t, 0));
+            class_cells.push(((t, 0), 0x02));
         }
         for (which, owner) in owners.iter().enumerate() {
             let t = tag();
@@ -1257,6 +1262,7 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
             );
             push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
             classes[which] = (t, 0);
+            class_cells.push(((t, 0), 0x02));
             token.push(((t, 1), *owner, false));
         }
     } else {
@@ -1272,6 +1278,7 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
             ],
         );
         push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+        class_cells.push(((t, 0), 0x02));
         let class_tag = t;
         let t = tag();
         let class_in = c.input(class_tag, 0);
@@ -1287,6 +1294,7 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
             ],
         );
         push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+        class_cells.push(((t, 0), 0x02));
         token.push(((t, 1), owners[0], false));
         token.push(((t, 2), owners[1], true));
     }
@@ -1337,14 +1345,18 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
                     t,
                     inputs,
                     vec![
+                        // round 7, P4: the two class cells differ (lock and
+                        // capacity), so the one a mint row names is told
                         typed(249, 0x02, class_type(issuer), &class_data(1)),
-                        typed(249, 0x02, class_type(issuer), &class_data(1)),
+                        typed(250, 0x06, class_type(issuer), &class_data(1)),
                         // as much as a spend's plain output (499), so the
                         // token cell can be spent (round 7, P3)
                         typed(499, 0x05, token_type(issuer, false), &token_data()),
                     ],
                 );
                 classes = vec![(t, 0), (t, 1)];
+                class_cells.push(((t, 0), 0x02));
+                class_cells.push(((t, 1), 0x06));
                 token.push(((t, 2), 0x05, false));
                 if !all_owners.contains(&0x05) {
                     all_owners.push(0x05);
@@ -1364,6 +1376,7 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
         txs,
         outputs,
         owners: all_owners,
+        class_cells,
     }
 }
 
@@ -1529,6 +1542,26 @@ async fn sweep_routes(
                     wrong.push(format!(
                         "{when}: {path}: the row of {hash} names created output {named:?}, not {last:?}"
                     ));
+                }
+                // Round 7, P4 (L2): a mint row names the class cell its
+                // transaction created last (the highest output index), by
+                // its out point's index and its lock.
+                let class_cell = &row["itemContext"]["classCell"];
+                if !class_cell.is_null() {
+                    let expected = sweep
+                        .class_cells
+                        .iter()
+                        .filter(|((tag, _), _)| hex32(sweep.chain.tx_hash(*tag)) == hash)
+                        .max_by_key(|((_, index), _)| *index)
+                        .map(|((_, index), owner)| (i64::from(*index), lock_hash(*owner)));
+                    let stated = class_cell["outputIndex"]
+                        .as_i64()
+                        .zip(class_cell["lockHash"].as_str().map(str::to_string));
+                    if stated != expected {
+                        wrong.push(format!(
+                            "{when}: {path}: the row of {hash} names class cell {stated:?}, not {expected:?}"
+                        ));
+                    }
                 }
             }
             // Re-sync round E, round 6, L4: the feed's first row is the id's
@@ -2033,5 +2066,73 @@ async fn every_other_kind_keeps_every_refusal() {
         &path,
         "arrived 0 and departed 2 times",
     ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Re-sync round E, round 7, P4 (L1): the frontend's fixtures of a lock
+/// holding both cells of one m-NFT token id are the API's answers, written
+/// and held as the token page's are: route (a), one lock (0x03), block 2, its
+/// holdings and its one object collection's opened list (`/cells?class=object
+/// &collection=…`, the page's first page of ten). With
+/// `CKBADGER_HOLDINGS_FIXTURE_DIR` set the test writes them there; otherwise
+/// it fails on a difference from the files in `frontend/__tests__/fixtures/`.
+#[tokio::test]
+async fn the_holdings_fixtures_are_the_apis_answers() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/__tests__/fixtures");
+    let write = std::env::var("CKBADGER_HOLDINGS_FIXTURE_DIR").ok();
+    let sweep = sweep_chain(false, [0x03, 0x03], &[Step::Spend(&[0])]);
+    let node = seed_ckb_chain(&sweep.blocks.iter().map(node_block).collect::<Vec<_>>());
+    let (domain, append, _dirs) = stores();
+    let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+    for b in &sweep.blocks[..=2] {
+        write_live_batch(&indexer, vec![b.clone()]).await.unwrap();
+    }
+    let app = create_router(test_config_with_ckb_db_path(
+        domain.clone(),
+        append.clone(),
+        node.path.clone(),
+        Some(node.cleanup.clone()),
+    ))
+    .await;
+    let lock = lock_hash(0x03);
+    let (status, holdings) = get_json(&app, &format!("/addresses/{lock}/holdings")).await;
+    assert_eq!(status, StatusCode::OK, "{holdings}");
+    let collection = holdings["objectCollections"][0]["id"]
+        .as_str()
+        .expect("one object collection")
+        .to_string();
+    let (status, objects) = get_json(
+        &app,
+        &format!("/addresses/{lock}/cells?class=object&collection={collection}&limit=10"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{objects}");
+    let mut wrong = Vec::new();
+    for (file, answer) in [
+        ("address-holdings-one-token-two-cells.json", &holdings),
+        (
+            "address-holdings-one-token-two-cells-objects.json",
+            &objects,
+        ),
+    ] {
+        match &write {
+            Some(out) => std::fs::write(
+                std::path::Path::new(out).join(file),
+                serde_json::to_string_pretty(answer).unwrap() + "\n",
+            )
+            .unwrap(),
+            None => {
+                let held: serde_json::Value = serde_json::from_str(
+                    &std::fs::read_to_string(dir.join(file))
+                        .unwrap_or_else(|e| panic!("{file}: {e}")),
+                )
+                .unwrap();
+                if &held != answer {
+                    wrong.push(format!("{file} is not the API's answer"));
+                }
+            }
+        }
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

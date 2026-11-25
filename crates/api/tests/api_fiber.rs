@@ -2,12 +2,31 @@ use crate::common::*;
 
 use ckbadger_store::types::{FiberChannel, FiberChannelState};
 
+/// The frontend fixtures this file HOLDS (re-sync round E, round 7, P4): with
+/// `D7_FIXTURE_DIR` unset, each is compared with its file in
+/// `frontend/__tests__/fixtures/`, and a difference fails the test that
+/// exports it. The rest are only written under the switch.
+const HELD_FIBER_FIXTURES: &[&str] = &[
+    "fiber-spent-into-commitment-evidence",
+    "fiber-one-party-force-closed-evidence",
+    "fiber-one-party-settled-evidence",
+    "fiber-closed-together-detail",
+];
+
 fn export_fiber_fixture(name: &str, body: &serde_json::Value) {
     if let Ok(dir) = std::env::var("D7_FIXTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         let mut bytes = serde_json::to_vec_pretty(body).unwrap();
         bytes.push(b'\n');
         std::fs::write(format!("{dir}/{name}.json"), bytes).unwrap();
+    } else if HELD_FIBER_FIXTURES.contains(&name) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../frontend/__tests__/fixtures/{name}.json"));
+        let held: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}.json: {e}")),
+        )
+        .unwrap();
+        assert_eq!(&held, body, "{name}.json is not the API's answer");
     }
 }
 
@@ -201,6 +220,16 @@ async fn fiber_network_aggregates_exact_pairs_states_and_chain_lifetimes() {
     );
     export_fiber_fixture("fiber-network", &body);
     export_fiber_fixture("fiber-open", &open);
+    // Round 7, P4: a channel of two observed parties closed together (no
+    // commitment cell): the timeline's "closed together" is this answer's.
+    let (status, together) = get_json(
+        &app,
+        &format!("/fiber/channels/0x{}", hex::encode([0x02; 32])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{together}");
+    assert_eq!(together["state"], "cooperativelyClosed", "{together}");
+    export_fiber_fixture("fiber-closed-together-detail", &together);
 }
 
 #[tokio::test]
