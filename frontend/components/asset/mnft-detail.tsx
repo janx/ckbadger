@@ -668,9 +668,10 @@ function CellRef({ cell }: { cell: { txHash: string; outputIndex: number } }) {
 }
 
 /**
- * Re-sync round E, round 6, L3: a token that has, or had, several cells at once (round C,
- * round 2, R1) is said in one plain sentence, naming each other cell that is still live; the
- * sentences that assume one chain are not said.
+ * Re-sync round E, round 6, L3: a token whose history is not one chain (round C, round 2, R1) is
+ * said in one plain sentence, naming each other cell that is still live; the sentences that
+ * assume one chain are not said. Round 7, P3: the sentence is true of every such history, a gap
+ * too (issued, burned, issued again: never two cells at once): it was issued more than once.
  */
 function SeveralCells({
   current,
@@ -689,7 +690,8 @@ function SeveralCells({
   if (current)
     return (
       <>
-        This token has had more than one cell at once. It is held in <CellRef cell={current} />
+        This token was issued more than once: its cells are not one cell handed on. It is held in{' '}
+        <CellRef cell={current} />
         {otherLive.length > 0 ? (
           <>
             ; {another} live too: {others}
@@ -700,13 +702,13 @@ function SeveralCells({
     );
   return otherLive.length > 0 ? (
     <>
-      This token has had more than one cell at once. Its last event spent a cell of it, so it reads
-      as gone, though {another} still live: {others}.
+      This token was issued more than once: its cells are not one cell handed on. Its last event
+      spent a cell of it, so it reads as gone, though {another} still live: {others}.
     </>
   ) : (
     <>
-      This token has had more than one cell at once. Its last event spent the last of them: it is
-      gone.
+      This token was issued more than once: its cells are not one cell handed on. Its last event
+      spent the last of them: it is gone.
     </>
   );
 }

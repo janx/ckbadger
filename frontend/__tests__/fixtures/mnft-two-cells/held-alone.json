@@ -1,0 +1,369 @@
+{
+  "collection": {
+    "activitiesCount": 3,
+    "classDetail": {
+      "classId": "0x757575757575757575757575757575757575757500000000",
+      "configure": 0,
+      "description": "one token id, two cells",
+      "issued": 1,
+      "issuerId": "0x7575757575757575757575757575757575757575",
+      "name": "Twice",
+      "permissions": {
+        "allowCharacteristicUpdate": true,
+        "allowClaim": true,
+        "allowDestroyAfterClaim": true,
+        "allowDestroyBeforeClaim": true,
+        "allowExtension": true,
+        "allowLock": true,
+        "allowTransferAfterClaim": true,
+        "allowTransferBeforeClaim": true
+      },
+      "renderer": null,
+      "total": 10
+    },
+    "collectionId": "0x757575757575757575757575757575757575757500000000",
+    "composition": {
+      "centralizedMixtureCount": 0,
+      "decentralizedMixtureCount": 0,
+      "onchainCount": 1,
+      "onchainRatio": "1.0000",
+      "pureCkbCount": 1,
+      "tier": "pure_ckb",
+      "unknownCount": 0
+    },
+    "createdAtBlock": 1,
+    "holdersCount": 1,
+    "liveCount": 1,
+    "name": "Twice",
+    "ownedCapacity": "49900000000",
+    "ownedKnowledge": "13300000000",
+    "ownerLockHash": "0xbf7373a319dce28331dfdf2b158db8b67ba213c61a19d7a6cab5e6c23c11ff4b",
+    "standard": "m-nft",
+    "totalCount": 1
+  },
+  "detail": {
+    "characteristicHex": "0x5a5a5a5a5a5a5a5a",
+    "claimed": false,
+    "class": {
+      "classId": "0x757575757575757575757575757575757575757500000000",
+      "configure": 0,
+      "description": "one token id, two cells",
+      "issued": 1,
+      "issuerId": "0x7575757575757575757575757575757575757575",
+      "name": "Twice",
+      "permissions": {
+        "allowCharacteristicUpdate": true,
+        "allowClaim": true,
+        "allowDestroyAfterClaim": true,
+        "allowDestroyBeforeClaim": true,
+        "allowExtension": true,
+        "allowLock": true,
+        "allowTransferAfterClaim": true,
+        "allowTransferBeforeClaim": true
+      },
+      "renderer": null,
+      "total": 10
+    },
+    "composition": {
+      "centralizedMixtureCount": 0,
+      "decentralizedMixtureCount": 0,
+      "onchainCount": 1,
+      "onchainRatio": "1.0000",
+      "pureCkbCount": 1,
+      "tier": "pure_ckb",
+      "unknownCount": 0
+    },
+    "configure": 0,
+    "createdAtBlock": 2,
+    "createdAtTx": "0x406e9146c76528c13e5b70db8c6b948eba4afc582acef2899a6a597d47024560",
+    "isLive": true,
+    "issuer": null,
+    "lifecycle": [
+      {
+        "blockNumber": 2,
+        "event": "mint",
+        "note": "Minted at the first observed block for this token.",
+        "outputIndex": null,
+        "txHash": null
+      },
+      {
+        "blockNumber": null,
+        "event": "live",
+        "note": "Current live outpoint resolved from mNFT outpoint index.",
+        "outputIndex": 0,
+        "txHash": "0x8cf6343aab2ab0bb63bef5e15f99a8272732fb1735372cb3d9b583054a168160"
+      }
+    ],
+    "locked": false,
+    "nftId": "0x75757575757575757575757575757575757575750000000000000000",
+    "outputIndex": 0,
+    "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg9q5zs2pg9q5zs2pg9q5zs2pg9q5zs2pgky7660",
+    "ownerLockHash": "0x4dd0e2a5926e468a264177639aac0670e0bb26922826be165cd03e1bbe2852bb",
+    "permissions": {
+      "allowCharacteristicUpdate": true,
+      "allowClaim": true,
+      "allowDestroyAfterClaim": true,
+      "allowDestroyBeforeClaim": true,
+      "allowExtension": true,
+      "allowLock": true,
+      "allowTransferAfterClaim": true,
+      "allowTransferBeforeClaim": true
+    },
+    "standard": "m-nft",
+    "state": 0,
+    "tokenIndex": 0,
+    "txHash": "0x8cf6343aab2ab0bb63bef5e15f99a8272732fb1735372cb3d9b583054a168160"
+  },
+  "protocol": {
+    "itemId": "0x75757575757575757575757575757575757575750000000000000000",
+    "kind": "m-nft",
+    "versions": [
+      {
+        "cell": {
+          "anatomy": {
+            "capacityBytes": 8,
+            "dataBytes": 11,
+            "lockBytes": 53,
+            "typeBytes": 61
+          },
+          "blockNumber": 2,
+          "capacity": "50000000000",
+          "consumedAtBlock": 3,
+          "consumedByTx": "0x5c30df813d5a037a2814ce67aa81bb9d0c98c9308ce08acad411aa30808d8de7",
+          "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
+          "freeCapacity": "36700000000",
+          "isLive": false,
+          "lock": {
+            "args": "0x0303030303030303030303030303030303030303",
+            "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            "hashType": "type"
+          },
+          "lockName": null,
+          "lockNameBy": null,
+          "occupiedCapacity": "13300000000",
+          "outputIndex": 1,
+          "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcgaaeew",
+          "ownerLockHash": "0xad316c44980df4736e26a0dd6efe24118a928655a25c297553f5113645934388",
+          "timestamp": "1790040000000",
+          "txHash": "0x406e9146c76528c13e5b70db8c6b948eba4afc582acef2899a6a597d47024560",
+          "txIndex": 1,
+          "type": {
+            "args": "0x75757575757575757575757575757575757575750000000000000000",
+            "codeHash": "0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9",
+            "hashType": "type"
+          },
+          "typeName": null,
+          "typeNameBy": null
+        },
+        "dataHex": "0x005a5a5a5a5a5a5a5a0000",
+        "decoded": {
+          "characteristicHex": "0x5a5a5a5a5a5a5a5a",
+          "claimed": false,
+          "configure": 0,
+          "locked": false,
+          "permissions": {
+            "allowCharacteristicUpdate": true,
+            "allowClaim": true,
+            "allowDestroyAfterClaim": true,
+            "allowDestroyBeforeClaim": true,
+            "allowExtension": true,
+            "allowLock": true,
+            "allowTransferAfterClaim": true,
+            "allowTransferBeforeClaim": true
+          },
+          "state": 0
+        },
+        "fields": [
+          {
+            "end": 1,
+            "name": "version",
+            "start": 0,
+            "valueHex": "0x00"
+          },
+          {
+            "end": 9,
+            "name": "characteristic",
+            "start": 1,
+            "valueHex": "0x5a5a5a5a5a5a5a5a"
+          },
+          {
+            "end": 10,
+            "name": "configure",
+            "start": 9,
+            "valueHex": "0x00"
+          },
+          {
+            "end": 11,
+            "name": "state",
+            "start": 10,
+            "valueHex": "0x00"
+          }
+        ]
+      },
+      {
+        "cell": {
+          "anatomy": {
+            "capacityBytes": 8,
+            "dataBytes": 11,
+            "lockBytes": 53,
+            "typeBytes": 61
+          },
+          "blockNumber": 2,
+          "capacity": "50000000000",
+          "consumedAtBlock": 4,
+          "consumedByTx": "0x8cf6343aab2ab0bb63bef5e15f99a8272732fb1735372cb3d9b583054a168160",
+          "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
+          "freeCapacity": "36700000000",
+          "isLive": false,
+          "lock": {
+            "args": "0x0404040404040404040404040404040404040404",
+            "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            "hashType": "type"
+          },
+          "lockName": null,
+          "lockNameBy": null,
+          "occupiedCapacity": "13300000000",
+          "outputIndex": 2,
+          "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgyqszqgpqyqszqgpqyqszqgpqyqszqgpqevtte2",
+          "ownerLockHash": "0xee63ec4fa5c653d7f11379af129a860b890e36ea314ea0d7d635a4b6afd05139",
+          "timestamp": "1790040000000",
+          "txHash": "0x406e9146c76528c13e5b70db8c6b948eba4afc582acef2899a6a597d47024560",
+          "txIndex": 1,
+          "type": {
+            "args": "0x75757575757575757575757575757575757575750000000000000000",
+            "codeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
+            "hashType": "data1"
+          },
+          "typeName": "M-NFT",
+          "typeNameBy": "data1"
+        },
+        "dataHex": "0x005a5a5a5a5a5a5a5a0000",
+        "decoded": {
+          "characteristicHex": "0x5a5a5a5a5a5a5a5a",
+          "claimed": false,
+          "configure": 0,
+          "locked": false,
+          "permissions": {
+            "allowCharacteristicUpdate": true,
+            "allowClaim": true,
+            "allowDestroyAfterClaim": true,
+            "allowDestroyBeforeClaim": true,
+            "allowExtension": true,
+            "allowLock": true,
+            "allowTransferAfterClaim": true,
+            "allowTransferBeforeClaim": true
+          },
+          "state": 0
+        },
+        "fields": [
+          {
+            "end": 1,
+            "name": "version",
+            "start": 0,
+            "valueHex": "0x00"
+          },
+          {
+            "end": 9,
+            "name": "characteristic",
+            "start": 1,
+            "valueHex": "0x5a5a5a5a5a5a5a5a"
+          },
+          {
+            "end": 10,
+            "name": "configure",
+            "start": 9,
+            "valueHex": "0x00"
+          },
+          {
+            "end": 11,
+            "name": "state",
+            "start": 10,
+            "valueHex": "0x00"
+          }
+        ]
+      },
+      {
+        "cell": {
+          "anatomy": {
+            "capacityBytes": 8,
+            "dataBytes": 11,
+            "lockBytes": 53,
+            "typeBytes": 61
+          },
+          "blockNumber": 4,
+          "capacity": "49900000000",
+          "consumedAtBlock": null,
+          "consumedByTx": null,
+          "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
+          "freeCapacity": "36600000000",
+          "isLive": true,
+          "lock": {
+            "args": "0x0505050505050505050505050505050505050505",
+            "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            "hashType": "type"
+          },
+          "lockName": null,
+          "lockNameBy": null,
+          "occupiedCapacity": "13300000000",
+          "outputIndex": 0,
+          "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg9q5zs2pg9q5zs2pg9q5zs2pg9q5zs2pgky7660",
+          "ownerLockHash": "0x4dd0e2a5926e468a264177639aac0670e0bb26922826be165cd03e1bbe2852bb",
+          "timestamp": "1790041200000",
+          "txHash": "0x8cf6343aab2ab0bb63bef5e15f99a8272732fb1735372cb3d9b583054a168160",
+          "txIndex": 1,
+          "type": {
+            "args": "0x75757575757575757575757575757575757575750000000000000000",
+            "codeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
+            "hashType": "data1"
+          },
+          "typeName": "M-NFT",
+          "typeNameBy": "data1"
+        },
+        "dataHex": "0x005a5a5a5a5a5a5a5a0000",
+        "decoded": {
+          "characteristicHex": "0x5a5a5a5a5a5a5a5a",
+          "claimed": false,
+          "configure": 0,
+          "locked": false,
+          "permissions": {
+            "allowCharacteristicUpdate": true,
+            "allowClaim": true,
+            "allowDestroyAfterClaim": true,
+            "allowDestroyBeforeClaim": true,
+            "allowExtension": true,
+            "allowLock": true,
+            "allowTransferAfterClaim": true,
+            "allowTransferBeforeClaim": true
+          },
+          "state": 0
+        },
+        "fields": [
+          {
+            "end": 1,
+            "name": "version",
+            "start": 0,
+            "valueHex": "0x00"
+          },
+          {
+            "end": 9,
+            "name": "characteristic",
+            "start": 1,
+            "valueHex": "0x5a5a5a5a5a5a5a5a"
+          },
+          {
+            "end": 10,
+            "name": "configure",
+            "start": 9,
+            "valueHex": "0x00"
+          },
+          {
+            "end": 11,
+            "name": "state",
+            "start": 10,
+            "valueHex": "0x00"
+          }
+        ]
+      }
+    ]
+  }
+}

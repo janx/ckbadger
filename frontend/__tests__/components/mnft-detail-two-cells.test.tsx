@@ -10,6 +10,9 @@ import oneSpentRowLive from '@/__tests__/fixtures/mnft-two-cells/one-spent-row-l
 import oneSpentRowNotLive from '@/__tests__/fixtures/mnft-two-cells/one-spent-row-not-live.json';
 import bothSpent from '@/__tests__/fixtures/mnft-two-cells/both-spent.json';
 import oneTransferredLast from '@/__tests__/fixtures/mnft-two-cells/one-transferred-last.json';
+import heldAlone from '@/__tests__/fixtures/mnft-two-cells/held-alone.json';
+import threeLive from '@/__tests__/fixtures/mnft-two-cells/three-live.json';
+import threeOneSpent from '@/__tests__/fixtures/mnft-two-cells/three-one-spent.json';
 
 /**
  * Re-sync round E, round 6, L3: the token's page names the cell the API names. The fixtures are
@@ -54,7 +57,7 @@ async function renderPage(answers: Answers) {
   serve(answers);
   render(<MnftDetail objectId={answers.detail.nftId} />);
   await screen.findByRole('region', { name: 'History' });
-  return screen.findByText(/This token has had more than one cell at once/);
+  return screen.findByText(SENTENCE);
 }
 
 /** What the page says of one chain, which an id with two cells never is. */
@@ -72,6 +75,12 @@ function expectNoOneChainWords() {
   expect(labels).not.toContain('Now');
   expect(labels).not.toContain('Moved');
 }
+
+/**
+ * The page's sentence on a history that is not one chain (round 7, P3: true of a gap too; it was
+ * "This token has had more than one cell at once.").
+ */
+const SENTENCE = /^This token was issued more than once: its cells are not one cell handed on\./;
 
 /** The versions' labels, in the History region's order. */
 function historyLabels(): (string | null)[] {
@@ -106,9 +115,9 @@ describe('the m-NFT token page of an id with two cells', () => {
       'href',
       `/mainnet/address/${last.ownerAddress}`
     );
-    const sentence = screen.getByText(/This token has had more than one cell at once/);
+    const sentence = screen.getByText(SENTENCE);
     expect(sentence.textContent).toMatch(
-      /^This token has had more than one cell at once\. It is held in \S+:2; another cell of it is live too: \S+:1\.$/
+      /^This token was issued more than once: its cells are not one cell handed on\. It is held in \S+:2; another cell of it is live too: \S+:1\.$/
     );
     const links = within(sentence)
       .getAllByRole('link')
@@ -129,7 +138,7 @@ describe('the m-NFT token page of an id with two cells', () => {
     const [, other, now] = cells(answers);
     expect(now.isLive && other.isLive).toBe(true);
     expectNoOneChainWords();
-    const sentence = screen.getByText(/This token has had more than one cell at once/);
+    const sentence = screen.getByText(SENTENCE);
     const links = within(sentence)
       .getAllByRole('link')
       .map((a) => a.getAttribute('href'));
@@ -151,7 +160,7 @@ describe('the m-NFT token page of an id with two cells', () => {
     expect(screen.getByText('Burned')).toBeInTheDocument();
     expect(within(metric('Owner')).queryByRole('link')).toBeNull();
     expectNoOneChainWords();
-    const sentence = screen.getByText(/This token has had more than one cell at once/);
+    const sentence = screen.getByText(SENTENCE);
     expect(sentence.textContent).toMatch(/reads as gone, though another cell of it is still live/);
     const links = within(sentence)
       .getAllByRole('link')
@@ -170,7 +179,7 @@ describe('the m-NFT token page of an id with two cells', () => {
     await screen.findByRole('region', { name: 'History' });
     expect(screen.getByText('Burned')).toBeInTheDocument();
     expectNoOneChainWords();
-    const sentence = screen.getByText(/This token has had more than one cell at once/);
+    const sentence = screen.getByText(SENTENCE);
     expect(sentence.textContent).toMatch(/Its last event spent the last of them: it is gone\./);
     expect(within(sentence).queryAllByRole('link')).toHaveLength(0);
     expect(metric('Owner').textContent).toMatch(/No live owner/);
@@ -254,5 +263,30 @@ describe('the m-NFT token page of an id with two cells', () => {
       expect(historyLabels()).toEqual(labels);
       view.unmount();
     }
+  });
+
+  /** P3: each form of the sentence, asserted whole. */
+  it.each([
+    [
+      'one cell left, live: "It is held in {out point}."',
+      heldAlone,
+      /^This token was issued more than once: its cells are not one cell handed on\. It is held in \S+:0\.$/,
+    ],
+    [
+      'three live: the plural of the other live cells',
+      threeLive,
+      /^This token was issued more than once: its cells are not one cell handed on\. It is held in \S+:2; other cells of it are live too: \S+:1, \S+:1\.$/,
+    ],
+    [
+      'the row not live beside two live cells: the plural',
+      threeOneSpent,
+      /^This token was issued more than once: its cells are not one cell handed on\. Its last event spent a cell of it, so it reads as gone, though other cells of it are still live: \S+:1, \S+:1\.$/,
+    ],
+  ])('%s', async (_, fixture, words) => {
+    const answers = fixture as unknown as Answers;
+    serve(answers);
+    render(<MnftDetail objectId={answers.detail.nftId} />);
+    await screen.findByRole('region', { name: 'History' });
+    expect(screen.getByText(SENTENCE).textContent).toMatch(words);
   });
 });

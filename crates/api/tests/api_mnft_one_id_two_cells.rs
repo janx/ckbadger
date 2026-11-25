@@ -1337,9 +1337,11 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
                     t,
                     inputs,
                     vec![
-                        typed(330, 0x02, class_type(issuer), &class_data(1)),
-                        typed(330, 0x02, class_type(issuer), &class_data(1)),
-                        typed(330, 0x05, token_type(issuer, false), &token_data()),
+                        typed(249, 0x02, class_type(issuer), &class_data(1)),
+                        typed(249, 0x02, class_type(issuer), &class_data(1)),
+                        // as much as a spend's plain output (499), so the
+                        // token cell can be spent (round 7, P3)
+                        typed(499, 0x05, token_type(issuer, false), &token_data()),
                     ],
                 );
                 classes = vec![(t, 0), (t, 1)];
@@ -1754,7 +1756,7 @@ struct PageState {
 /// The token page's states on R1's chains (re-sync round E, round 6, L3), by
 /// name. Round 7, P1: "one-transferred-last", the second cell of the id
 /// transferred (a detail read before it names a cell this history shows
-/// spent).
+/// spent); P3: "held-alone", "three-live", "three-one-spent".
 const PAGE_STATES: &[PageState] = &[
     PageState {
         name: "both-live",
@@ -1785,6 +1787,29 @@ const PAGE_STATES: &[PageState] = &[
         route_b: false,
         steps: &[Step::Transfer(1, 0x05)],
         block: 3,
+    },
+    // Round 7, P3: the sentence's other forms. One cell left, live (the first
+    // spent, the second transferred).
+    PageState {
+        name: "held-alone",
+        route_b: false,
+        steps: &[Step::Spend(&[0]), Step::Transfer(1, 0x05)],
+        block: 4,
+    },
+    // Route (b): two class cells issue the token, then a transaction touching
+    // both issues it a third time: three live cells.
+    PageState {
+        name: "three-live",
+        route_b: true,
+        steps: &[Step::TouchBothClasses, Step::Spend(&[2])],
+        block: 5,
+    },
+    // Then the third spent: the row not live beside two live cells.
+    PageState {
+        name: "three-one-spent",
+        route_b: true,
+        steps: &[Step::TouchBothClasses, Step::Spend(&[2])],
+        block: 6,
     },
 ];
 
