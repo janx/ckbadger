@@ -560,14 +560,19 @@ not live changes nothing of the row or of what its state counts (owner counts, t
 aggregate's live and tier counts). So while a second cell of the id lives, the row says what its
 last event did: live with the last creation's owner, or not live after a spend of either cell. Each
 cell keeps its own out-point row and its own capacity in the class's day and its transaction in the
-class's activity, created and spent. The API lists both cells as live versions of a token
-(`cell-versions`), and an address's cells and holdings describe each cell (live, its lock the
-owner) beside the id's row (re-sync round E, round 2, G1). The token's detail and the class's item
-list state one cell, the live token's last created live cell (by block, transaction index, output
-index; `get_live_mnft_token_outpoints_by_token_ids`, re-sync round E, round 3, H1): a live row's
-last event is a creation, so the row was written from that cell, and its owner is the row's. The
-token has no by-id rows: the read scans the token out-point rows to their end, and reads a
-transaction's location only for an id with more than one live out point. No
+class's activity, created and spent. The API reads such an id by ONE rule (rule M, re-sync round
+E, round 4, J1), for an m-NFT token id and an m-NFT class id alike: wherever an answer names one
+cell of the id out of several (live now, created by one transaction, consumed by one transaction),
+it names the one created last (block, transaction index, output index), the cell the row was last
+written from (the token's detail, its row in the class's item list, its feeds' created and consumed
+cell, the lifecycle's created output; `get_live_mnft_token_outpoints_by_token_ids` reads the token
+out-point rows to their end and the creating transaction's location only for an id with more than
+one live cell); a count of cells counts every cell and a count of items counts the id once (an
+address holding both cells holds one item in two cells); and a transaction's effect on the id is
+that it arrived if any holder gained a cell of it and departed if any holder lost one. No answer
+refuses a second arrival, departure, created output or version of these two kinds; every other
+kind keeps its refusals, which only a store contradicting itself reaches. `cell-versions` lists
+every cell, both live ones as live versions. No
 identity standard's id has two live cells by a chain whose contract's source was read: under its
 validated pair each id is a Type ID (did:ckb, `.bit Cell`) or a place in its ring (`.bit` account,
 `.cell` name), and the binary pairs of the `.bit Cell` and `.bit` AccountCell are no item pairs

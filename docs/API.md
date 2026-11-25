@@ -640,7 +640,10 @@ index in one pinned read view. It returns:
 - `classes`: fixed keys `dao`, `token`, `object`, `identity`, `script`, `plain`;
   each contains `cellCount`, `capacity`, `occupiedCapacity`.
 - `holdings`: `dao` counts live DAO cells (both phases), `token` counts distinct
-  types with a positive balance, `object` and `identity` count current items.
+  types with a positive balance, `object` and `identity` count current items,
+  each id once: an address can hold one m-NFT token id in two cells (rule M, re-sync
+  round E, round 4, J1), counted once here and twice in `classes.object.cellCount`, and
+  its collection group's `itemCount` counts it once.
   A cell under a protocol's type script that the indexer records as no item (the
   `.cell` ring root; a cell its protocol's one read could not read, by the
   indexer's unindexed-protocol marker: the DAS root AccountCell, an unreadable

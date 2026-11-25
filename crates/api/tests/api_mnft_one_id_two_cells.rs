@@ -560,7 +560,7 @@ async fn assert_one_cell_and_its_owner(
         let id = format!("0x{}", hex::encode(token_id_n(issuer, n as u32)));
         // The id's one row is its last event's (round C, R1): live iff its
         // last event is a creation, and then the cell is the last created
-        // one (the chains put no creation and spend of one id in one block).
+        // one (each block of the chains holds one transaction).
         let Some(last) = token_cells
             .iter()
             .rev()
@@ -573,7 +573,9 @@ async fn assert_one_cell_and_its_owner(
             .iter()
             .filter_map(|(cell, _)| spent_in(blocks, chain, *cell, block))
             .max();
-        let expected = (last_spent < last_created).then(|| {
+        // A transaction spends before it creates: a cell spent and the id
+        // re-created in one transaction (a transfer) leaves the row live.
+        let expected = (last_spent.map(|b| (b, 0)) < last_created.map(|b| (b, 1))).then(|| {
             (
                 serde_json::json!(hex32(chain.tx_hash(last.0 .0))),
                 serde_json::json!(last.0 .1),
@@ -709,4 +711,632 @@ async fn a_token_ids_live_out_point_is_its_last_created_cell_at_every_block() {
         );
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Re-sync round E, round 4, J1: the route sweep over R1's chains
+// ---------------------------------------------------------------------------
+
+/// What a swept route's path parameter is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Swept {
+    /// `{object_id}`: the m-NFT token's id.
+    Token,
+    /// `{collection_id}` of `/assets/objects`: the class's id.
+    Class,
+    /// `{addr}`: a holder's lock hash.
+    Address,
+    /// `{lock_hash}`: a holder's lock hash.
+    LockHash,
+    /// `{hash}`: a transaction of the chain.
+    Transaction,
+    /// `{tx_hash}/{output_index}`: an output of the chain.
+    Cell,
+}
+
+/// Every GET route of the router whose path takes a token's or a class's
+/// id, a holder's address or lock hash, a transaction's hash or a cell's out
+/// point, each with what it takes. Held complete against the routes the
+/// router declares (`every_route_with_a_swept_parameter_is_in_the_sweep`).
+const SWEPT_ROUTES: &[(&str, Swept)] = &[
+    ("/assets/objects/items/{object_id}", Swept::Token),
+    ("/assets/objects/items/{object_id}/activities", Swept::Token),
+    (
+        "/assets/objects/items/{object_id}/activity-feed",
+        Swept::Token,
+    ),
+    (
+        "/assets/objects/items/{object_id}/cell-versions",
+        Swept::Token,
+    ),
+    ("/assets/objects/items/{object_id}/protocol", Swept::Token),
+    (
+        "/assets/objects/items/{object_id}/transactions",
+        Swept::Token,
+    ),
+    ("/assets/objects/{collection_id}", Swept::Class),
+    ("/assets/objects/{collection_id}/activities", Swept::Class),
+    (
+        "/assets/objects/{collection_id}/activity-feed",
+        Swept::Class,
+    ),
+    (
+        "/assets/objects/{collection_id}/charts/capacity-history",
+        Swept::Class,
+    ),
+    ("/assets/objects/{collection_id}/holders", Swept::Class),
+    ("/assets/objects/{collection_id}/insights", Swept::Class),
+    ("/assets/objects/{collection_id}/items", Swept::Class),
+    ("/assets/objects/{collection_id}/transactions", Swept::Class),
+    ("/addresses/{addr}", Swept::Address),
+    ("/addresses/{addr}/activities", Swept::Address),
+    ("/addresses/{addr}/cells", Swept::Address),
+    ("/addresses/{addr}/dotcell-names", Swept::Address),
+    ("/addresses/{addr}/fiber/channels", Swept::Address),
+    ("/addresses/{addr}/holdings", Swept::Address),
+    ("/addresses/{addr}/tokens", Swept::Address),
+    ("/addresses/{addr}/transactions", Swept::Address),
+    ("/dao/deposits/{lock_hash}", Swept::LockHash),
+    ("/dao/summary/{lock_hash}", Swept::LockHash),
+    ("/spore/owner/{lock_hash}", Swept::LockHash),
+    ("/transactions/{hash}", Swept::Transaction),
+    ("/transactions/{hash}/activity", Swept::Transaction),
+    ("/transactions/{hash}/cell-deps", Swept::Transaction),
+    ("/transactions/{hash}/cycles", Swept::Transaction),
+    ("/transactions/{hash}/detail", Swept::Transaction),
+    ("/transactions/{hash}/lifecycle", Swept::Transaction),
+    ("/graph/transaction/{hash}", Swept::Transaction),
+    ("/cells/{tx_hash}/{output_index}", Swept::Cell),
+    ("/graph/cell/{tx_hash}/{output_index}", Swept::Cell),
+];
+
+/// Routes with a swept parameter's name that the sweep does not ask, and why.
+const NOT_SWEPT: &[(&str, &str)] = &[
+    (
+        "/assets/identities/{collection_id}",
+        "an identity collection, no m-NFT",
+    ),
+    (
+        "/assets/identities/{collection_id}/activities",
+        "an identity collection, no m-NFT",
+    ),
+    (
+        "/assets/identities/{collection_id}/activity-feed",
+        "an identity collection, no m-NFT",
+    ),
+    (
+        "/assets/identities/{collection_id}/holders",
+        "an identity collection, no m-NFT",
+    ),
+    (
+        "/assets/identities/{collection_id}/items",
+        "an identity collection, no m-NFT",
+    ),
+    (
+        "/assets/identities/{collection_id}/transactions",
+        "an identity collection, no m-NFT",
+    ),
+    (
+        "/spore/objects/{spore_id}/media/{hash}",
+        "a Spore's media hash",
+    ),
+    (
+        "/transactions/{hash}/calculate-cycles",
+        "POST: asks the indexer, writes",
+    ),
+];
+
+/// The router's routes: every path a `.route("…", …)` in `src/routes`
+/// declares (the router is built from these declarations alone).
+fn declared_routes() -> std::collections::BTreeSet<String> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/routes"),
+        &mut files,
+    );
+    let mut routes = std::collections::BTreeSet::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).unwrap();
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find(".route(") {
+            rest = &rest[at + ".route(".len()..];
+            let trimmed = rest.trim_start();
+            if let Some(quoted) = trimmed.strip_prefix('"') {
+                let end = quoted.find('"').unwrap();
+                routes.insert(quoted[..end].to_string());
+            }
+        }
+    }
+    routes
+}
+
+/// The sweep's table is the router's: every declared route with one of the
+/// swept parameters is swept or named with why it is not.
+#[test]
+fn every_route_with_a_swept_parameter_is_in_the_sweep() {
+    let declared = declared_routes();
+    let params = [
+        "{object_id}",
+        "{collection_id}",
+        "{addr}",
+        "{lock_hash}",
+        "{hash}",
+        "{tx_hash}",
+    ];
+    let mut missing = Vec::new();
+    for route in &declared {
+        if params.iter().any(|param| route.contains(param))
+            && !SWEPT_ROUTES.iter().any(|(swept, _)| swept == route)
+            && !NOT_SWEPT.iter().any(|(not, _)| not == route)
+        {
+            missing.push(route.clone());
+        }
+    }
+    for route in SWEPT_ROUTES
+        .iter()
+        .map(|(route, _)| route)
+        .chain(NOT_SWEPT.iter().map(|(route, _)| route))
+    {
+        assert!(declared.contains(*route), "{route} is no declared route");
+    }
+    assert!(missing.is_empty(), "routes not in the sweep: {missing:?}");
+}
+
+/// One step of a sweep chain, a block of its own.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// The token cells (by creation order) spent together, each to a plain
+    /// cell of its owner.
+    Spend(&'static [usize]),
+    /// A token cell spent and the token re-created under the same pair in
+    /// one transaction, owned by the given lock.
+    Transfer(usize, u8),
+    /// Route (b): the class cell (0 or 1) spent to a plain cell.
+    SpendClass(usize),
+    /// Route (b): one transaction spends both class cells and re-creates
+    /// them.
+    TouchBothClasses,
+}
+
+/// A chain of the sweep and what it made.
+struct SweepChain {
+    blocks: Vec<BlockResponseWithCycles>,
+    chain: Chain,
+    /// The token's cells in creation order, each with its owner.
+    token: Vec<Cell>,
+    /// The tags of every transaction in the blocks, by block.
+    txs: Vec<(usize, u16)>,
+    /// Every output of every transaction of the blocks.
+    outputs: Vec<(u16, u32)>,
+    owners: Vec<u8>,
+}
+
+/// R1's routes with the token's two cells owned by `owners`, then `steps`.
+/// Route (a), issuer 0x75: one transaction issues token 0 under the `type`
+/// pair and under the binary by `data1`. Route (b), issuer 0x76: two class
+/// cells of one id each issue token 0.
+fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
+    let issuer = if route_b { 0x76 } else { 0x75 };
+    let mut c = Chain::default();
+    let mut blocks = vec![c.block(0, 0, vec![])];
+    let mut txs = Vec::new();
+    let mut outputs = Vec::new();
+    let mut funding = 0u32;
+    let mut next_tag = 0x0101u16;
+    let push = |c: &mut Chain,
+                blocks: &mut Vec<BlockResponseWithCycles>,
+                txs: &mut Vec<(usize, u16)>,
+                outputs: &mut Vec<(u16, u32)>,
+                tag: u16,
+                tx: ckbadger_indexer::rpc::TransactionView| {
+        let n = blocks.len();
+        for index in 0..tx.outputs.len() {
+            outputs.push((tag, index as u32));
+        }
+        txs.push((n, tag));
+        blocks.push(c.block(n as u64, 0, vec![tx]));
+    };
+    // (tag, index, by_binary, owner) of each token cell; class cells (tag, index).
+    let mut token: Vec<((u16, i16), u8, bool)> = Vec::new();
+    let mut classes: Vec<(u16, u32)> = Vec::new();
+    let mut tag = || {
+        let t = next_tag;
+        next_tag += 0x0100;
+        t
+    };
+    if route_b {
+        for _ in 0..2 {
+            let t = tag();
+            let f = c.input(GENESIS_CELLBASE, funding);
+            funding += 1;
+            let tx = c.tx(
+                t,
+                vec![f],
+                vec![
+                    typed(500, 0x02, class_type(issuer), &class_data(0)),
+                    plain(FUND - 501, 0x20),
+                ],
+            );
+            push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+            classes.push((t, 0));
+        }
+        for (which, owner) in owners.iter().enumerate() {
+            let t = tag();
+            let class_in = c.input(classes[which].0, classes[which].1);
+            let f = c.input(GENESIS_CELLBASE, funding);
+            funding += 1;
+            let tx = c.tx(
+                t,
+                vec![class_in, f],
+                vec![
+                    typed(500, 0x02, class_type(issuer), &class_data(1)),
+                    typed(500, *owner, token_type(issuer, false), &token_data()),
+                    plain(FUND - 501, 0x22),
+                ],
+            );
+            push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+            classes[which] = (t, 0);
+            token.push(((t, 1), *owner, false));
+        }
+    } else {
+        let t = tag();
+        let f = c.input(GENESIS_CELLBASE, funding);
+        funding += 1;
+        let tx = c.tx(
+            t,
+            vec![f],
+            vec![
+                typed(500, 0x02, class_type(issuer), &class_data(0)),
+                plain(FUND - 501, 0x20),
+            ],
+        );
+        push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+        let class_tag = t;
+        let t = tag();
+        let class_in = c.input(class_tag, 0);
+        let f = c.input(GENESIS_CELLBASE, funding);
+        let tx = c.tx(
+            t,
+            vec![class_in, f],
+            vec![
+                typed(500, 0x02, class_type(issuer), &class_data(1)),
+                typed(500, owners[0], token_type(issuer, false), &token_data()),
+                typed(500, owners[1], token_type(issuer, true), &token_data()),
+                plain(FUND - 1_501, 0x21),
+            ],
+        );
+        push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+        token.push(((t, 1), owners[0], false));
+        token.push(((t, 2), owners[1], true));
+    }
+    let mut all_owners: Vec<u8> = owners.to_vec();
+    for step in steps {
+        let t = tag();
+        let tx = match *step {
+            Step::Spend(cells) => {
+                let inputs = cells
+                    .iter()
+                    .map(|i| c.input(token[*i].0 .0, token[*i].0 .1 as u32))
+                    .collect();
+                let outs = cells.iter().map(|i| plain(499, token[*i].1)).collect();
+                c.tx(t, inputs, outs)
+            }
+            Step::Transfer(i, owner) => {
+                let input = c.input(token[i].0 .0, token[i].0 .1 as u32);
+                let by_binary = token[i].2;
+                let tx = c.tx(
+                    t,
+                    vec![input],
+                    vec![typed(
+                        499,
+                        owner,
+                        token_type(issuer, by_binary),
+                        &token_data(),
+                    )],
+                );
+                token.push(((t, 0), owner, by_binary));
+                if !all_owners.contains(&owner) {
+                    all_owners.push(owner);
+                }
+                tx
+            }
+            Step::SpendClass(which) => {
+                let input = c.input(classes[which].0, classes[which].1);
+                c.tx(t, vec![input], vec![plain(499, 0x02)])
+            }
+            Step::TouchBothClasses => {
+                let inputs = classes
+                    .iter()
+                    .map(|(tag, index)| c.input(*tag, *index))
+                    .collect();
+                let tx = c.tx(
+                    t,
+                    inputs,
+                    vec![
+                        typed(499, 0x02, class_type(issuer), &class_data(1)),
+                        typed(499, 0x02, class_type(issuer), &class_data(1)),
+                    ],
+                );
+                classes = vec![(t, 0), (t, 1)];
+                tx
+            }
+        };
+        push(&mut c, &mut blocks, &mut txs, &mut outputs, t, tx);
+    }
+    SweepChain {
+        blocks,
+        chain: c,
+        token: token
+            .iter()
+            .map(|(cell, owner, _)| (*cell, *owner))
+            .collect(),
+        txs,
+        outputs,
+        owners: all_owners,
+    }
+}
+
+/// Every swept route of `sweep` at `block` answers 200; the token's routes
+/// 404 before its first cell (route (b)'s first two blocks). The token's
+/// detail and its class's list row name ONE cell, the last created, and its
+/// lock is the owner each states (`assert_one_cell_and_its_owner`).
+async fn sweep_routes(
+    app: &axum::Router,
+    issuer: u8,
+    sweep: &SweepChain,
+    block: usize,
+    when: &str,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let token_exists = sweep
+        .token
+        .iter()
+        .any(|(cell, _)| created_in(&sweep.blocks, &sweep.chain, *cell, block).is_some());
+    let token = format!("0x{}", hex::encode(token_id_n(issuer, 0)));
+    let class = format!("0x{}", hex::encode(class_id(issuer)));
+    for (route, swept) in SWEPT_ROUTES {
+        let values: Vec<String> = match swept {
+            Swept::Token => vec![route.replace("{object_id}", &token)],
+            Swept::Class => vec![route.replace("{collection_id}", &class)],
+            Swept::Address => sweep
+                .owners
+                .iter()
+                .map(|owner| route.replace("{addr}", &lock_hash(*owner)))
+                .collect(),
+            Swept::LockHash => sweep
+                .owners
+                .iter()
+                .map(|owner| route.replace("{lock_hash}", &lock_hash(*owner)))
+                .collect(),
+            Swept::Transaction => sweep
+                .txs
+                .iter()
+                .filter(|(n, _)| *n <= block)
+                .map(|(_, tag)| route.replace("{hash}", &hex32(sweep.chain.tx_hash(*tag))))
+                .collect(),
+            Swept::Cell => sweep
+                .outputs
+                .iter()
+                .filter(|(tag, _)| sweep.txs.iter().any(|(n, t)| t == tag && *n <= block))
+                .map(|(tag, index)| {
+                    route
+                        .replace("{tx_hash}", &hex32(sweep.chain.tx_hash(*tag)))
+                        .replace("{output_index}", &index.to_string())
+                })
+                .collect(),
+        };
+        for path in values {
+            let expected = if *swept == Swept::Token && !token_exists {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            let (status, body) = get_json(app, &path).await;
+            if status != expected {
+                wrong.push(format!(
+                    "{when}: {path}: {status}, not {expected}: {}",
+                    body.to_string().chars().take(300).collect::<String>()
+                ));
+            }
+        }
+    }
+    wrong.extend(
+        assert_one_cell_and_its_owner(
+            app,
+            issuer,
+            &sweep.blocks,
+            &sweep.chain,
+            std::slice::from_ref(&sweep.token),
+            block,
+            when,
+        )
+        .await,
+    );
+    // Each holder's holdings: its live cells of the token, each counted in
+    // `classes.object.cellCount`, the token once in `holdings.object`.
+    for owner in &sweep.owners {
+        let live_cells = sweep
+            .token
+            .iter()
+            .filter(|(cell, holder)| {
+                holder == owner
+                    && created_in(&sweep.blocks, &sweep.chain, *cell, block).is_some()
+                    && spent_in(&sweep.blocks, &sweep.chain, *cell, block).is_none()
+            })
+            .count() as i64;
+        let path = format!("/addresses/{}/holdings", lock_hash(*owner));
+        let (status, body) = get_json(app, &path).await;
+        if status == StatusCode::OK {
+            let stated = (
+                body["holdings"]["object"].as_i64(),
+                body["classes"]["object"]["cellCount"].as_i64(),
+            );
+            if stated != (Some(live_cells.min(1)), Some(live_cells)) {
+                wrong.push(format!(
+                    "{when}: {path}: (items, cells) {stated:?}, not ({}, {live_cells})",
+                    live_cells.min(1)
+                ));
+            }
+        }
+    }
+    // The token's feeds: a transaction that created cells of the id names
+    // ONE created cell, the one created last (the highest output index of
+    // the transaction).
+    if token_exists {
+        for feed in ["activity-feed", "transactions"] {
+            let path = format!("/assets/objects/items/{token}/{feed}?limit=50");
+            let (_, page) = get_json(app, &path).await;
+            for row in page["data"].as_array().into_iter().flatten() {
+                let hash = row["txHash"]
+                    .as_str()
+                    .or(row["hash"].as_str())
+                    .unwrap_or_default();
+                let last = sweep
+                    .token
+                    .iter()
+                    .filter(|((tag, _), _)| hex32(sweep.chain.tx_hash(*tag)) == hash)
+                    .map(|((_, index), _)| *index)
+                    .max();
+                let named = row["itemContext"]["createdCell"]["outputIndex"].as_i64();
+                if named != last.map(i64::from) {
+                    wrong.push(format!(
+                        "{when}: {path}: the row of {hash} names created output {named:?}, not {last:?}"
+                    ));
+                }
+            }
+        }
+    }
+    wrong
+}
+
+/// The sweep over the live path a block a batch (after every block) and the
+/// bulk sync (at the tip).
+async fn sweep_every_block(
+    route_b: bool,
+    owners: [u8; 2],
+    steps: &[Step],
+    name: &str,
+) -> Vec<String> {
+    let issuer = if route_b { 0x76 } else { 0x75 };
+    let sweep = sweep_chain(route_b, owners, steps);
+    let node = seed_ckb_chain(&sweep.blocks.iter().map(node_block).collect::<Vec<_>>());
+    let mut wrong = Vec::new();
+    let (domain, append, _dirs) = stores();
+    let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+    for (number, block) in sweep.blocks.iter().enumerate() {
+        write_live_batch(&indexer, vec![block.clone()])
+            .await
+            .unwrap_or_else(|e| panic!("{name}: live block {number}: {e:#}"));
+        if number == 0 {
+            continue;
+        }
+        let app = create_router(test_config_with_ckb_db_path(
+            domain.clone(),
+            append.clone(),
+            node.path.clone(),
+            Some(node.cleanup.clone()),
+        ))
+        .await;
+        wrong.extend(
+            sweep_routes(
+                &app,
+                issuer,
+                &sweep,
+                number,
+                &format!("{name}, live, block {number}"),
+            )
+            .await,
+        );
+    }
+    let (bulk_domain, bulk_append, _bulk_dirs) = stores();
+    ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+        &bulk_domain,
+        &bulk_append,
+        &sweep.blocks,
+    )
+    .unwrap_or_else(|e| panic!("{name}: bulk build: {e:#}"));
+    let app = create_router(test_config_with_ckb_db_path(
+        bulk_domain,
+        bulk_append,
+        node.path.clone(),
+        Some(node.cleanup.clone()),
+    ))
+    .await;
+    let tip = sweep.blocks.len() - 1;
+    wrong.extend(sweep_routes(&app, issuer, &sweep, tip, &format!("{name}, bulk, tip")).await);
+    wrong
+}
+
+/// Re-sync round E, round 4, J1 (rule M): every GET route of the router that
+/// takes the token's id, the class's id, a holder's address or lock hash, a
+/// transaction's hash or a cell's out point of the chain answers 200 (the
+/// token's routes 404 before its first cell), on R1's two routes and five
+/// chain shapes, over the live path after every block and the bulk sync at
+/// the tip; the token's detail and its row in the class's list name ONE
+/// cell, the last created, beside its lock as the owner.
+#[tokio::test]
+async fn every_route_answers_on_the_chains_of_one_token_id_with_several_cells() {
+    let mut wrong = Vec::new();
+    for route_b in [false, true] {
+        let r = if route_b { "route (b)" } else { "route (a)" };
+        for (shape, owners, steps) in [
+            (
+                "two holders, each spent",
+                [0x03u8, 0x04],
+                &[Step::Spend(&[0]), Step::Spend(&[1])][..],
+            ),
+            (
+                "one lock, then one spent",
+                [0x03, 0x03],
+                &[Step::Spend(&[0])][..],
+            ),
+            (
+                "both spent in one transaction, two owners",
+                [0x03, 0x04],
+                &[Step::Spend(&[0, 1])][..],
+            ),
+            (
+                "both spent in one transaction, one owner",
+                [0x03, 0x03],
+                &[Step::Spend(&[0, 1])][..],
+            ),
+            (
+                "one transferred while the other lives",
+                [0x03, 0x04],
+                &[Step::Transfer(0, 0x05)][..],
+            ),
+        ] {
+            wrong.extend(sweep_every_block(route_b, owners, steps, &format!("{r}, {shape}")).await);
+        }
+    }
+    for (shape, steps) in [
+        (
+            "both class cells live, then one spent",
+            &[Step::SpendClass(0)][..],
+        ),
+        (
+            "a transaction touches both class cells",
+            &[Step::TouchBothClasses][..],
+        ),
+    ] {
+        wrong.extend(
+            sweep_every_block(true, [0x03, 0x04], steps, &format!("route (b), {shape}")).await,
+        );
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }

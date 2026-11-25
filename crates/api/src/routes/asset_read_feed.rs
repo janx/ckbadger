@@ -94,12 +94,32 @@ fn item_feed(
             .iter()
             .filter(|v| v.response.consumed_by_tx.as_deref() == Some(hash))
             .collect();
-        if created.len() > 1 || consumed.len() > 1 {
+        // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
+        // several cells (round C, round 2, R1), so one transaction can create
+        // or consume more than one of its versions; the row names ONE, the
+        // one created last (block, transaction index, output index), the cell
+        // the id's row was last written from. Every other item has one cell
+        // an id: a second version is the store contradicting itself.
+        let several = standard == super::assets::NftLifecycleStandard::MnftToken;
+        if !several && (created.len() > 1 || consumed.len() > 1) {
             return Err(ApiError::internal(format!(
                 "item=0x{} transaction={hash} has multiple item cell versions",
                 hex::encode(&id)
             )));
         }
+        fn last_created<'a>(
+            versions: &[&'a asset_history::CanonicalCellVersion],
+        ) -> Option<&'a asset_history::CanonicalCellVersion> {
+            versions.iter().copied().max_by_key(|v| {
+                (
+                    v.response.block_number,
+                    v.response.tx_index,
+                    v.response.output_index,
+                )
+            })
+        }
+        let created: Vec<_> = last_created(&created).into_iter().collect();
+        let consumed: Vec<_> = last_created(&consumed).into_iter().collect();
         // The row's meaning for this item is the lifecycle computation's,
         // never re-derived: `protocolActions` (the item's own actions, in
         // protocol order: bare `.cell` action names, `dotbit:<action>` for

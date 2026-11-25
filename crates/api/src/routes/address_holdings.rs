@@ -791,8 +791,18 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
             tokens.insert(evidence.type_hash.context("token lacks type hash")?);
         }
         if let Some((id, item)) = evidence.item {
+            // Rule M (re-sync round E, round 4, J1): an m-NFT token id can
+            // have several cells (round C, round 2, R1), so an address can
+            // hold one item in two cells: the cell counts count every cell,
+            // the collection's item count the id once. Every other item has
+            // one cell an id: a second is the store contradicting itself.
+            let several = matches!(
+                &item,
+                Item::Object(entry) if entry.standard == ObjectStandard::MnftToken
+            );
+            let first_cell = items.insert((evidence.class, id.clone()));
             ensure!(
-                items.insert((evidence.class, id.clone())),
+                first_cell || several,
                 "item has multiple current cells: 0x{}",
                 hex::encode(id)
             );
@@ -811,8 +821,10 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
                     item_count: 0,
                     composition_counts: Composition::default(),
                 });
-                group.item_count += 1;
-                group.composition_counts.add(tier)?;
+                if first_cell {
+                    group.item_count += 1;
+                    group.composition_counts.add(tier)?;
+                }
             }
         }
         if let Some((_, entry)) = evidence.dao {
@@ -882,11 +894,19 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
     // the three parts make the balance by their definition (the balance is the classes' capacity,
     // summed): no check of it here (the third read's N1: it could not fail); each cell's capacity
     // is checked against its occupied bytes in the scan
+    // `object` and `identity` count current items, each id once (rule M:
+    // an address can hold one m-NFT token in two cells); `classes` count
+    // cells.
+    let items_of = |class: Class| -> Result<i64> {
+        Ok(i64::try_from(
+            items.iter().filter(|(c, _)| *c == class).count(),
+        )?)
+    };
     let holdings = BTreeMap::from([
         (Class::Dao, classes[&Class::Dao].cell_count),
         (Class::Token, i64::try_from(tokens.len())?),
-        (Class::Object, classes[&Class::Object].cell_count),
-        (Class::Identity, classes[&Class::Identity].cell_count),
+        (Class::Object, items_of(Class::Object)?),
+        (Class::Identity, items_of(Class::Identity)?),
     ]);
     let estimated_apc = dao_tip
         .map(|_| dao::estimated_apc_from_state(state).map_err(|(_, e)| anyhow!(e.0.message)))

@@ -2760,7 +2760,15 @@ pub(super) fn collect_nft_item_lifecycle_actions(
         if let Some(meta) = consumed_meta.get(&(tx_hash.clone(), output_index)) {
             consumer_positions.push(meta.consumer_position());
         }
-        created_outputs.insert(tx_hash, output_index);
+        // Rule M (re-sync round E, round 4, J1): a transaction can create
+        // two cells of one m-NFT token id (round C, round 2, R1); its created
+        // cell is the one created last, the higher output index (it was
+        // whichever the out-point order put last). Every other item has one
+        // cell an id, so it has one output here.
+        created_outputs
+            .entry(tx_hash)
+            .and_modify(|first| *first = (*first).max(output_index))
+            .or_insert(output_index);
     }
     for consumer in state
         .store

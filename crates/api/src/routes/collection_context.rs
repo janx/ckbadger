@@ -237,16 +237,28 @@ pub(super) fn collection_context(
             }
         }
     }
+    // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
+    // several cells (round C, round 2, R1), so one transaction can create,
+    // or consume, more than one cell of it: its created cell is the one
+    // created last (the highest output index of the transaction), it arrived
+    // if any holder gained a cell of it and departed if any holder lost one.
+    // Every other item has one cell an id: a second is the store
+    // contradicting itself.
+    let several = matches!(members, CollectionMembers::MnftClass(_));
     for (output, id) in members
         .created_items(store, &actions.tx_hash, outputs_count)
         .map_err(|e| internal(format!("{e:#}")))?
     {
         let item = facts.entry(id.clone()).or_default();
-        if let Some(first) = item.created_output.replace(output) {
-            return Err(internal(format!(
-                "item 0x{} created at outputs {first} and {output}",
-                hex::encode(&id)
-            )));
+        match item.created_output {
+            Some(first) if !several => {
+                return Err(internal(format!(
+                    "item 0x{} created at outputs {first} and {output}",
+                    hex::encode(&id)
+                )))
+            }
+            Some(first) => item.created_output = Some(first.max(output)),
+            None => item.created_output = Some(output),
         }
     }
     let member_ids: HashMap<Vec<u8>, ()> = members
@@ -268,6 +280,11 @@ pub(super) fn collection_context(
     for (id, item) in facts {
         if !member_ids.contains_key(&id) {
             continue;
+        }
+        let mut item = item;
+        if several {
+            item.arrived = item.arrived.min(1);
+            item.departed = item.departed.min(1);
         }
         if item.arrived > 1 || item.departed > 1 {
             return Err(internal(format!(
