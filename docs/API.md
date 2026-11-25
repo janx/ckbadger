@@ -318,8 +318,8 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   `transfer`, `burn`, `recycle`, `renew` or `update`): the rows whose stored actions hold that
   action, by its stored name. `burn` lists the rows holding a Burn and `recycle` those holding a
   Recycle, while the collection's calendar (its daily counts) counts both as burned: a `.bit`
-  collection's burns are its `recycle` rows, a did:ckb or `.bit Cell` collection's its `burn`
-  rows
+  or `.cell` collection's burns are its `recycle` rows, a did:ckb or `.bit Cell` collection's
+  its `burn` rows
 - `ObjectItemsParams` (from assets.rs) — `limit`, `cursor`, `search`, `status`
 
 **Responses**

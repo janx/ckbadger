@@ -3105,12 +3105,14 @@ pub enum AssetAction {
     /// `.bit Cell`, a `.cell` name's `renew`). Counts in no daily count.
     Renew,
     /// An identity item rewritten under the same lock with no later expiry
-    /// (`.bit`, did:ckb, `.bit Cell`: records, manager, marketplace state …;
-    /// the lock hash changed is a Transfer, whatever the DAS action, an
-    /// `edit_manager` included), a `.cell` name's own edit, listing,
-    /// cancelled listing or touch, or a `.cell` ring neighbour rewritten
-    /// (named by a registration or recycle, or an unattributed
-    /// `ring_relink`). Counts in no daily count.
+    /// (`.bit`, did:ckb, `.bit Cell`: records, marketplace state …; a lock
+    /// hash that changed is a Transfer whatever the DAS action, and a `.bit`
+    /// AccountCell's lock, the das-lock, holds its manager beside its owner,
+    /// so an `edit_manager` that changes the manager is a Transfer), a
+    /// `.cell` name's own edit (its manager included), listing, cancelled
+    /// listing or touch, or a `.cell` ring neighbour rewritten (named by a
+    /// registration or recycle, or an unattributed `ring_relink`). Counts in
+    /// no daily count.
     Update,
 }
 

@@ -8823,17 +8823,24 @@ mod tests {
     /// block header the same history rows wrote. It holds the rows and their
     /// completion, not the engine's join: deleting that join
     /// (`history.add_identity_collection_rows(..)` in `apply_blocks`) turns
-    /// red `sync::batch`'s
-    /// `live_dotbit_feed_keeps_the_consumed_accounts_of_a_tx_that_also_creates_one`,
-    /// 27 integration tests (the parity tests of every identity item,
-    /// `an_identity_collection_row_holds_its_items_actions_on_both_sync_paths`
-    /// among them, and `bulk_build_materializes_bit_cell_as_independent_collection_history`)
-    /// and the API's
-    /// `an_identity_collection_rows_actions_are_what_its_feed_row_says_over_either_sync_path`,
-    /// not this one. Renamed by round 3, U8 of lane "the `.bit`
+    /// red 34 tests, counted by a run at the
+    /// head of round 4 of lane "the `.bit` collection row says what its
+    /// items' cells did" (the join replaced by dropping the rows, the indexer's
+    /// and the API's whole runs): `sync::batch`'s
+    /// `live_dotbit_feed_keeps_the_consumed_accounts_of_a_tx_that_also_creates_one`;
+    /// 29 integration tests, every parity test with an identity item
+    /// (`an_identity_collection_row_holds_its_items_actions_on_both_sync_paths`,
+    /// `an_identity_collection_row_is_handed_over_at_every_block` and
+    /// `identity_rows_of_two_days_in_one_bulk_batch_are_sealed_and_counted_once`
+    /// among them) and `bulk_build_materializes_bit_cell_as_independent_collection_history`;
+    /// and 4 of the API's,
+    /// `an_identity_collection_rows_actions_are_what_its_feed_row_says_over_either_sync_path`
+    /// and three of `api_identity_one_id`, not this one. Renamed by round 3, U8 of lane "the `.bit`
     /// collection row says what its items' cells did" (it was
     /// `build_history_rows_materializes_spore_and_bit_cell_identity_activities`:
-    /// since round 2 the history builder makes no identity row).
+    /// since round 2 the history builder builds no `.bit`, did:ckb or `.bit
+    /// Cell` row; of the identity collections it builds the `.cell` row
+    /// alone, from the transaction's `dotcell:*` actions).
     #[test]
     fn a_batchs_cluster_rows_and_its_reduced_bit_cell_rows_are_written_and_completed() {
         let blocks = bulk_build_object_activity_fixture();
@@ -8871,7 +8878,8 @@ mod tests {
         // items' cells did" the `.bit Cell` rows are the object reducer's, as
         // the engine adds them after the overlap (`apply_blocks`): this test
         // reduces the batch and joins its rows by hand (the history builder
-        // builds the object collections' rows alone).
+        // builds the object collections' rows and the `.cell` row, no `.bit`,
+        // did:ckb or `.bit Cell` row).
         {
             use owners::BulkReducer;
             let ctx = owners::ReducerContext::new(&frozen);
