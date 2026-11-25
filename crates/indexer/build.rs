@@ -276,6 +276,93 @@ struct ProtocolMetadata {
     scripts: Vec<String>,
 }
 
+/// The slugs a `fn …(slug: &str)` of the registry's source names in its
+/// match arms (`"slug" =>`).
+fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
+    let start = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("registry.rs has no `{signature}`"));
+    let body = &source[start..];
+    let end = body.find("\n}\n").unwrap_or(body.len());
+    let mut slugs = Vec::new();
+    let mut rest = &body[..end];
+    while let Some(at) = rest.find('"') {
+        let after = &rest[at + 1..];
+        let close = after.find('"').unwrap_or(after.len());
+        if after[close..]
+            .trim_start_matches('"')
+            .trim_start()
+            .starts_with("=>")
+        {
+            slugs.push(after[..close].to_string());
+        }
+        rest = &after[(close + 1).min(after.len())..];
+    }
+    slugs
+}
+
+/// Re-sync round E, round 5, K4: every version of a script the registry
+/// reads states its `binary_pairs` (the registry's protocols, standard locks
+/// and Unique Cell, by the slugs `registry.rs` matches; every `udt`-category
+/// entry; every entry with a lock-args or CoBuild layout), and every version
+/// of one binary, wherever it is listed, states the same value. The registry
+/// refuses a missing value too (`registered_pairs_by_network`), at its first
+/// reading; here the bundled metadata is refused where it is built.
+fn validate_binary_pairs(registry_rs: &Path, scripts: &[ScriptMetadata]) {
+    println!("cargo:rerun-if-changed={}", registry_rs.display());
+    let source = fs::read_to_string(registry_rs)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", registry_rs.display()));
+    let mut registered: HashSet<String> = slugs_in_fn(&source, "fn slug_to_protocol(")
+        .into_iter()
+        .chain(slugs_in_fn(&source, "fn slug_to_standard_lock("))
+        .collect();
+    let unique = source
+        .split("const UNIQUE_CELL_SLUG: &str = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("registry.rs names UNIQUE_CELL_SLUG");
+    registered.insert(unique.to_string());
+    let mut by_binary: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for script in scripts {
+        let slug = script.metadata_slug.as_deref().expect("slug set above");
+        let read = registered.contains(slug)
+            || script.category.as_deref() == Some("udt")
+            || script.lock_args.is_some()
+            || script.cobuild.is_some();
+        for (network, deployments) in [("mainnet", &script.mainnet), ("testnet", &script.testnet)] {
+            let Some(deployments) = deployments else {
+                continue;
+            };
+            for version in &deployments.versions {
+                let Some(value) = &version.binary_pairs else {
+                    if read {
+                        panic!(
+                            "docs/metadata/scripts/{slug}.toml: {network} version {} states no \
+                             `binary_pairs`, which every version of a script the registry reads \
+                             states (validated, not_validated or unread)",
+                            version.version_hash
+                        );
+                    }
+                    continue;
+                };
+                let at = format!("{slug} ({network})");
+                if let Some((other, other_at)) = by_binary.insert(
+                    version.version_hash.to_ascii_lowercase(),
+                    (value.clone(), at.clone()),
+                ) {
+                    if other != *value {
+                        panic!(
+                            "binary {}: {other_at} states binary_pairs `{other}`, {at} states \
+                             `{value}`: one binary, one value",
+                            version.version_hash
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let out_dir = env::var("OUT_DIR").unwrap();
@@ -332,6 +419,10 @@ fn main() {
             script_entries.push(script);
         }
     }
+    validate_binary_pairs(
+        &PathBuf::from(&manifest_dir).join("src/parser/registry.rs"),
+        &script_entries,
+    );
     let script_json =
         serde_json::to_string(&script_entries).expect("failed to serialize script labels");
     fs::write(
