@@ -12112,8 +12112,9 @@ fn das_action_without_an_account_cell_chain() -> Vec<BlockResponseWithCycles> {
 /// Re-sync round E, round 7, N1: a transaction with a mapped DAS action and
 /// no AccountCell among its inputs and outputs has no `.bit` collection
 /// activity row, no daily count and no activity count, on either path: the
-/// bulk sync wrote all three, the live path none (the bed: 18,076 of 653,283
-/// rows of mainnet's `.bit` feed). The two paths write the same store at
+/// bulk sync wrote the row and the count for each, and the daily count for
+/// the mapped Transfer (an Update adds nothing to a day); the live path none
+/// (the bed: 18,076 of 653,283 rows of mainnet's `.bit` feed). The two paths write the same store at
 /// every tip and every cut, and roll back byte for byte.
 #[tokio::test]
 async fn a_das_action_without_an_account_cell_has_no_dotbit_collection_row_on_either_path() {

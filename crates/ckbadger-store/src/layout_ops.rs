@@ -410,12 +410,14 @@ use rocksdb::DB;
 ///   counts them under its family, as mainnet's (the registry read the
 ///   reference on both networks already: a data-hash reference is a binary
 ///   pair; no registered pair changes, the pin below keeps its 271 rows).
-///   A `.bit` collection activity row exists exactly for a transaction that
+///   A `.bit` collection activity row exists only for a transaction that
 ///   consumed or created an AccountCell the index holds, on both sync paths
-///   (round 7, N1): a store a bulk sync wrote before holds a row, a daily
-///   count and an activity count for every transaction with a mapped DAS
-///   action and no AccountCell (mainnet at block 21,102,944: 18,076 rows of
-///   653,283), which the live path never wrote. A
+///   (round 7, N1; S2): a store a bulk sync wrote before holds a row and an
+///   activity count for every mapped Transfer, Renew or Update with no cell
+///   the one read gives `.bit` facts, and a daily count for a mapped Transfer
+///   alone (mainnet at block 21,102,944: 18,076 rows of 653,283; 2 of them
+///   `transfer_account`, one transfer each on their days), which the live
+///   path never wrote. A
 ///   layout-12 store read the other network's `type` pairs as the protocol's
 ///   and these binaries' pairs as the items': a `.bit Cell` under its binary
 ///   was an identity (two of one id spent stopped both sync paths). Every

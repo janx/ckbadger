@@ -272,6 +272,10 @@ pub(crate) fn parse_block_to_facts(
         let cycles = parse_binary_tx_cycles(raw, tx_position, block_number, &tx_hash)?;
 
         // -- Witness handling (for DotBit) -----------------------------------
+        // The bulk sync reads a cellbase's witnesses too; the live path does
+        // not (`sync/batch.rs`, `!tx_data.is_cellbase`). A cellbase holds no
+        // AccountCell, so since N1 nothing is written from its DAS action on
+        // either path (re-sync round E, round 7, S2).
 
         let witnesses = tx_data.witnesses();
         let witness_bundle = parse_binary_dotbit_witnesses(&witnesses);

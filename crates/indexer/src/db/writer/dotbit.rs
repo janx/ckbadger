@@ -315,16 +315,20 @@ pub(crate) fn das_action_to_asset_action(action: &str) -> Option<AssetAction> {
 
 /// Resolve .bit collection activity for a single transaction.
 ///
-/// A `.bit` collection activity row exists exactly for a transaction that
+/// A `.bit` collection activity row exists ONLY for a transaction that
 /// consumed or created an AccountCell the index holds (re-sync round E,
-/// round 7, N1): with both id sets empty there is no entry, decided here
-/// before the action is looked at, so both sync paths give one answer (the
-/// live path reaches this builder only for such a transaction; the bulk sync
-/// asks it for every transaction, and wrote a row, a daily count and an
-/// activity count for a mapped DAS action that touched no AccountCell:
-/// mainnet's `edit_account_sale` on an AccountSaleCell alone, and actions of
-/// an earlier AccountCell type the registry does not hold). The DAS action
-/// says what the row's action IS, never whether there is a row.
+/// round 7, N1; S2: "only for", not "exactly"): with both id sets empty there
+/// is no entry, decided here before the action is looked at, so both sync
+/// paths give one answer (the live path reaches this builder only for such a
+/// transaction; the bulk sync asks it for every transaction). Before N1 the
+/// bulk sync wrote a row and an activity count for a mapped Transfer, Renew
+/// or Update with no AccountCell, and a daily count for a mapped Transfer
+/// alone: mainnet's `edit_account_sale` on an AccountSaleCell alone, and
+/// actions of an earlier AccountCell type the registry does not hold. With
+/// an AccountCell there is still no row for an unknown DAS action, for a
+/// mapped Mint with no id that is new, or a mapped Recycle with no id
+/// removed; and for a Suppressed action, or none, the row's action is the
+/// generic resolution, not the DAS action's.
 ///
 /// Uses the parsed DAS action to determine the correct `AssetAction`, with
 /// neighbor suppression: for `confirm_proposal`, only new accounts (in
@@ -2021,8 +2025,8 @@ mod tests {
     }
 
     /// Re-sync round E, round 7, N1: a `.bit` collection activity row exists
-    /// exactly for a transaction that consumed or created an AccountCell the
-    /// index holds. A mapped action (`edit_account_sale`, an Update) with no
+    /// only for a transaction that consumed or created an AccountCell the
+    /// index holds (S2). A mapped action (`edit_account_sale`, an Update) with no
     /// AccountCell on either side has no row (mainnet: 18,069 such
     /// transactions touch only an AccountSaleCell); the same action with an
     /// account consumed and created keeps the row it gives.
