@@ -421,7 +421,7 @@ local node, tip 21,102,845): none but the Shadow Lock's own data1 reference (2,4
 1,074,080 CKB); testnet (a public node, tip 23,175,306): two, the Nervos DAO binary `0x32064a14…` by
 data as a type (1 live cell, 1,000 CKB, its first transaction at block 2,891,126: `not_validated`,
 an ordinary cell) and the Shadow Lock's binary by data1 as a lock (440 live cells, 168,960 CKB, since
-block 15,294,616), the Shadow Lock's testnet deployment, which its metadata lists since round 6
+block 15,002,682), the Shadow Lock's testnet deployment, which its metadata lists since round 6
 (M1): a testnet store imports, names and counts it as mainnet's. The pairs K1 drops change no row
 of either network's history.
 

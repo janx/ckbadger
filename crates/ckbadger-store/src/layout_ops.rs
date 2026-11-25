@@ -405,7 +405,7 @@ use rocksdb::DB;
 ///   reference (by type, or a canonical data-hash reference) is not a
 ///   version's binary pair and stays. The Nervape Shadow Lock's testnet
 ///   deployment, the same binary under the same data1 reference as
-///   mainnet's (440 live cells since block 15,294,616), is listed and so
+///   mainnet's (440 live cells since block 15,002,682), is listed and so
 ///   imported on testnet (round 6, M1): a testnet store names its cells and
 ///   counts them under its family, as mainnet's (the registry read the
 ///   reference on both networks already: a data-hash reference is a binary

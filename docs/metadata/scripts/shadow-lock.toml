@@ -29,7 +29,7 @@ binary_pairs = "unread"
 
 # Re-sync round E, round 6, M1: the testnet deployment the chain shows. The same binary under the
 # same `data1` reference as mainnet's: on a public testnet node at tip 23,175,306, 440 live cells
-# hold this lock (168,960 CKB), the first transaction at block 15,294,616 (the lead's census of
+# hold this lock (168,960 CKB), the first transaction at block 15,002,682 (the lead's census of
 # every binary whose pairs are not registered, `e13_pair_census.py`).
 [testnet]
 [[testnet.versions]]
