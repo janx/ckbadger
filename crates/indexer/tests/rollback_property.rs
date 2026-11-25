@@ -11776,15 +11776,26 @@ async fn an_account_cell_is_the_account_its_data_names_whatever_its_type_args() 
 }
 
 /// A `.cell` cell of mainnet's namespace with `next`: the ring root when
-/// `label` is empty (owner zero), else a name owned by `owner`.
+/// `label` is empty (owner zero), else a name owned and managed by `owner`.
 fn dotcell_ring_cell(label: &str, next: [u8; 20], owner: [u8; 20]) -> (CellOutput, String) {
+    dotcell_ring_cell_managed(label, next, owner, owner)
+}
+
+/// [`dotcell_ring_cell`] with a manager of its own (a name listed under a
+/// Sale Lock keeps its manager).
+fn dotcell_ring_cell_managed(
+    label: &str,
+    next: [u8; 20],
+    owner: [u8; 20],
+    manager: [u8; 20],
+) -> (CellOutput, String) {
     let (cell, _) = dotcell_name(1_000, label, owner);
     let mut bytes = vec![3u8];
     bytes.extend_from_slice(&DotCellParser::records_hash(&[0, 0]));
     bytes.extend_from_slice(&next);
     bytes.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
     bytes.extend_from_slice(&owner);
-    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(&manager);
     bytes.extend_from_slice(label.as_bytes());
     (cell, data(&bytes))
 }
@@ -12149,6 +12160,22 @@ fn row_action_account(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, Stri
     typed(capacity_ckb, owner, dotbit_type(), &dotbit_data([id; 20]))
 }
 
+/// [`row_action_account`] renewed: its `expired_at` (data bytes 72..80) a
+/// year later than [`dotbit_data`]'s.
+fn row_action_account_renewed(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, String) {
+    let mut data = dotbit_data([id; 20]);
+    data[72..80].copy_from_slice(&(4_102_444_800u64 + 31_536_000).to_le_bytes());
+    typed(capacity_ckb, owner, dotbit_type(), &data)
+}
+
+/// The mainnet `.cell` Sale Lock instance of `seller` at a price: its args
+/// the seller's 32 bytes `[seller; 32]` and the price (u64 LE).
+fn row_action_sale_lock(seller: u8) -> Script {
+    let mut args = [seller; 32].to_vec();
+    args.extend(1_000_000_000_000u64.to_le_bytes());
+    by_type(DOTCELL_SALE_LOCK_MAINNET, &args)
+}
+
 /// The did:ckb item of [`identity_row_actions_chain`] (type args `[0x5d;
 /// 32]`) under `owner`'s lock.
 fn row_action_did(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
@@ -12191,7 +12218,14 @@ fn row_action_bit_cell(capacity_ckb: u64, owner: u8, renewed: bool) -> (CellOutp
 /// `.cell` (round 2): block 4 creates the ring root (tx 2, no row); block 5
 /// registers `alpha.cell` after it (tx 3); block 6 registers `beta.cell`
 /// after `alpha.cell`, rewriting its `next` (tx 3); block 7 moves
-/// `beta.cell` to another owner (tx 3).
+/// `beta.cell` to another owner (tx 3). Round 3, U6, on the second day:
+/// block 9 recycles `beta.cell`, rewriting its predecessor `alpha.cell`'s
+/// `next` (tx 1), and renews `.bit` account A under its lock
+/// (`renew_account`, tx 2); block 10 rewrites `alpha.cell`'s `next` alone,
+/// with no registration or recycle (an unattributed `ring_relink`, tx 1);
+/// block 11 lists `alpha.cell` under a Sale Lock instance (tx 1); block 12
+/// buys it and lists it again under the buyer's instance in one
+/// transaction (tx 1).
 fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
     let alpha = ckbadger_store::types::derive_dotcell_id(ROW_ACTION_ALPHA);
     let beta = ckbadger_store::types::derive_dotcell_id(ROW_ACTION_BETA);
@@ -12199,7 +12233,7 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
-        (0..7).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+        (0..9).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
     );
     let mut registered: Vec<_> = ROW_ACTION_ACCOUNTS
         .iter()
@@ -12385,6 +12419,75 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
             vec![],
         )],
     );
+    let records = witness_with_records(&[0, 0]);
+    let alpha_owner = [0x55; 20];
+    let (sale_a, sale_b) = (row_action_sale_lock(0x55), row_action_sale_lock(0x57));
+    chain.push(
+        T_EVENING + 130 * MINUTE,
+        vec![
+            tx(
+                0x0901,
+                vec![input(tx_hash(0x0603), 0), input(tx_hash(0x0703), 0)],
+                vec![dotcell_ring_cell(ROW_ACTION_ALPHA, [0; 20], alpha_owner)],
+                vec![records.clone(), "0x".to_string()],
+            ),
+            tx(
+                0x0902,
+                vec![input(tx_hash(0x0201), 0)],
+                vec![row_action_account_renewed(998, 0x91, 0x01)],
+                vec![das_action_witness("renew_account")],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 140 * MINUTE,
+        vec![tx(
+            0x0a01,
+            vec![input(tx_hash(0x0901), 0)],
+            vec![dotcell_ring_cell(ROW_ACTION_ALPHA, [0x77; 20], alpha_owner)],
+            vec![records.clone()],
+        )],
+    );
+    chain.push(
+        T_EVENING + 150 * MINUTE,
+        vec![tx(
+            0x0b01,
+            vec![input(tx_hash(0x0a01), 0), funding(7)],
+            vec![
+                dotcell_ring_cell_managed(
+                    ROW_ACTION_ALPHA,
+                    [0x77; 20],
+                    hash20(&sale_a),
+                    alpha_owner,
+                ),
+                (output(100, sale_a, None), "0x".to_string()),
+                plain(FUND - 101, 0x27),
+            ],
+            vec![records.clone(), "0x".to_string(), "0x".to_string()],
+        )],
+    );
+    chain.push(
+        T_EVENING + 160 * MINUTE,
+        vec![tx(
+            0x0c01,
+            vec![
+                input(tx_hash(0x0b01), 0),
+                input(tx_hash(0x0b01), 1),
+                funding(8),
+            ],
+            vec![
+                dotcell_ring_cell_managed(
+                    ROW_ACTION_ALPHA,
+                    [0x77; 20],
+                    hash20(&sale_b),
+                    alpha_owner,
+                ),
+                (output(100, sale_b, None), "0x".to_string()),
+                plain(FUND - 1, 0x28),
+            ],
+            vec![records, "0x".to_string(), "0x".to_string()],
+        )],
+    );
     chain.blocks
 }
 
@@ -12442,9 +12545,9 @@ fn identity_row_actions_expected() -> [(&'static str, [u8; 32], IdentityCollecti
         "block 3 is on the next UTC+8 day"
     );
     assert_eq!(
-        day(T_EVENING + 120 * MINUTE),
+        day(T_EVENING + 160 * MINUTE),
         second_day,
-        "blocks 3 to 8 are on one day"
+        "blocks 3 to 12 are on one day"
     );
     [
         (
@@ -12460,12 +12563,13 @@ fn identity_row_actions_expected() -> [(&'static str, [u8; 32], IdentityCollecti
                     ((3, 2), vec![Update]),
                     ((3, 3), vec![Recycle, Update]),
                     ((3, 4), vec![Update]),
+                    ((9, 2), vec![Renew]),
                 ],
                 vec![
                     (day(T_EVENING), counts(1, 1, 0)),
                     (second_day, counts(1, 0, 1)),
                 ],
-                8,
+                9,
             ),
         ),
         (
@@ -12505,9 +12609,13 @@ fn identity_row_actions_expected() -> [(&'static str, [u8; 32], IdentityCollecti
                     ((5, 3), vec![Mint]),
                     ((6, 3), vec![Mint, Update]),
                     ((7, 3), vec![Transfer]),
+                    ((9, 1), vec![Recycle, Update]),
+                    ((10, 1), vec![Update]),
+                    ((11, 1), vec![Update]),
+                    ((12, 1), vec![Transfer]),
                 ],
-                vec![(second_day, counts(2, 1, 0))],
-                3,
+                vec![(second_day, counts(2, 2, 1))],
+                7,
             ),
         ),
     ]
