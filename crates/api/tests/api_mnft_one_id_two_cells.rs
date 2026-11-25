@@ -732,6 +732,13 @@ enum Swept {
     Transaction,
     /// `{tx_hash}/{output_index}`: an output of the chain.
     Cell,
+    /// No parameter: a list or a count over the whole chain, which holds the
+    /// token's rows or counts it (re-sync round E, round 6, L4).
+    Plain,
+    /// `{id}` of `/blocks`: each block of the chain by its number.
+    Block,
+    /// `/search?q=`: the token's id and the class's id.
+    Search,
 }
 
 /// Every GET route of the router whose path takes a token's or a class's
@@ -788,9 +795,46 @@ const SWEPT_ROUTES: &[(&str, Swept)] = &[
     ("/graph/transaction/{hash}", Swept::Transaction),
     ("/cells/{tx_hash}/{output_index}", Swept::Cell),
     ("/graph/cell/{tx_hash}/{output_index}", Swept::Cell),
+    ("/activities", Swept::Plain),
+    ("/activities/latest", Swept::Plain),
+    ("/assets", Swept::Plain),
+    ("/assets/summary", Swept::Plain),
+    ("/transactions", Swept::Plain),
+    ("/blocks", Swept::Plain),
+    ("/statistics/asset-ecosystem", Swept::Plain),
+    ("/cells/live-summary", Swept::Plain),
+    ("/blocks/{id}", Swept::Block),
+    ("/search", Swept::Search),
 ];
 
-/// Routes with a swept parameter's name that the sweep does not ask, and why.
+// Why a route is not swept (re-sync round E, round 6, L4): each reason says
+// what the route answers and why no m-NFT token id with several cells reaches
+// it, or what it takes that the sweep's chains do not make.
+const IDENTITY: &str =
+    "an identity's route (did:ckb, .bit, .bit Cell, .cell): no m-NFT id reaches it";
+const SPORE: &str = "a Spore's or a Cluster's route: no m-NFT id reaches it";
+const UDT: &str = "a UDT's route: an m-NFT cell is no token cell";
+const CHART: &str =
+    "a chart: figures by day (or by asset or script) the indexer derives, no item row";
+const DAO: &str = "the Nervos DAO's figures and deposits: no item row";
+const NETWORK: &str = "the network store's p2p observations: no chain row";
+const FIBER: &str = "Fiber channels and their network: no m-NFT row";
+const FORK: &str = "a fork's or a hard fork's record: no item row";
+const POOL: &str = "the node's pool or the pipeline to it, read by RPC: no committed item row";
+const SCRIPT: &str = "a script's deployments, code cells or usage figures: by script, no item row";
+const STATS: &str =
+    "a chain-wide total, a recent-block list or activity counts: counts, no item row";
+const VERIFY: &str = "the verifier's raw export of stored rows: no answer built from them";
+const ADDRESS_LIST: &str = "a list of addresses by balance or activity (warmup cache): no item row";
+const PREFIX: &str =
+    "takes a 20-byte lock-hash prefix a protocol named without a cell; the sweep's \
+     holders hold cells (their transactions are `/addresses/{addr}/transactions`, swept)";
+const BLOCK_FIGURES: &str =
+    "a block's fee, proposal or uncle figures, or a day's block list: no item row";
+const CELL_LIST: &str = "a cell list that takes a lock or type script the sweep does not name: \
+     cells, each once, no item row";
+
+/// Every other declared route, and why the sweep does not ask it.
 const NOT_SWEPT: &[(&str, &str)] = &[
     (
         "/assets/identities/{collection_id}",
@@ -824,11 +868,225 @@ const NOT_SWEPT: &[(&str, &str)] = &[
         "/transactions/{hash}/calculate-cycles",
         "POST: asks the indexer, writes",
     ),
+    ("/addresses/active", ADDRESS_LIST),
+    ("/addresses/prefix/{prefix}/transactions", PREFIX),
+    ("/addresses/top", ADDRESS_LIST),
+    ("/assets/identities/bit-cell/items/{identity_id}", IDENTITY),
+    (
+        "/assets/identities/bit-cell/items/{identity_id}/activities",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/bit-cell/items/{identity_id}/activity-feed",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/bit-cell/items/{identity_id}/cell-versions",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/bit-cell/items/{identity_id}/protocol",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/bit-cell/items/{identity_id}/transactions",
+        IDENTITY,
+    ),
+    ("/assets/identities/did/items/{identity_id}", IDENTITY),
+    (
+        "/assets/identities/did/items/{identity_id}/activities",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/did/items/{identity_id}/activity-feed",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/did/items/{identity_id}/cell-versions",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/did/items/{identity_id}/protocol",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/did/items/{identity_id}/transactions",
+        IDENTITY,
+    ),
+    ("/assets/identities/did/pds", IDENTITY),
+    ("/assets/identities/dotbit/items/{identity_id}", IDENTITY),
+    (
+        "/assets/identities/dotbit/items/{identity_id}/activities",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotbit/items/{identity_id}/activity-feed",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotbit/items/{identity_id}/cell-versions",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotbit/items/{identity_id}/protocol",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotbit/items/{identity_id}/transactions",
+        IDENTITY,
+    ),
+    ("/assets/identities/dotcell/items/{id_or_name}", IDENTITY),
+    (
+        "/assets/identities/dotcell/items/{id_or_name}/activities",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotcell/items/{id_or_name}/activity-feed",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotcell/items/{id_or_name}/cell-versions",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotcell/items/{id_or_name}/children",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotcell/items/{id_or_name}/protocol",
+        IDENTITY,
+    ),
+    (
+        "/assets/identities/dotcell/items/{id_or_name}/transactions",
+        IDENTITY,
+    ),
+    ("/assets/identities/dotcell/ring", IDENTITY),
+    ("/blocks/by-day/{date}", BLOCK_FIGURES),
+    ("/blocks/{id}/fee-stats", BLOCK_FIGURES),
+    ("/blocks/{id}/proposal-fees", BLOCK_FIGURES),
+    ("/blocks/{id}/proposals", BLOCK_FIGURES),
+    ("/blocks/{id}/uncles/{index}", BLOCK_FIGURES),
+    ("/cells/by-script", CELL_LIST),
+    ("/cells/live", CELL_LIST),
+    ("/charts/address-cohort-retention", CHART),
+    ("/charts/average-block-time", CHART),
+    ("/charts/block-time-distribution", CHART),
+    ("/charts/capacity-turnover-ratio", CHART),
+    ("/charts/cell-count", CHART),
+    ("/charts/cell-size-distribution", CHART),
+    ("/charts/common-knowledge-composition", CHART),
+    ("/charts/difficulty", CHART),
+    ("/charts/epoch-time-distribution", CHART),
+    ("/charts/epoch-time-length", CHART),
+    ("/charts/hash-rate", CHART),
+    ("/charts/hodl-wave", CHART),
+    ("/charts/inflation-rate", CHART),
+    ("/charts/knowledge-size", CHART),
+    ("/charts/miner-address-distribution", CHART),
+    ("/charts/most-utilized-assets", CHART),
+    ("/charts/most-utilized-scripts", CHART),
+    ("/charts/nominal-apc", CHART),
+    ("/charts/secondary-issuance", CHART),
+    ("/charts/total-supply", CHART),
+    ("/charts/transaction-count", CHART),
+    ("/charts/uncle-rate", CHART),
+    ("/dao/ar-history", DAO),
+    ("/dao/calculator", DAO),
+    ("/dao/charts/circulation-ratio", CHART),
+    ("/dao/charts/daily-deposit", CHART),
+    ("/dao/charts/daily-depositors", CHART),
+    ("/dao/charts/ever-depositors", CHART),
+    ("/dao/charts/total-deposit", CHART),
+    ("/dao/depositors", DAO),
+    ("/dao/deposits", DAO),
+    ("/dao/evidence", DAO),
+    ("/dao/statistics", DAO),
+    ("/dao/top-depositors", DAO),
+    ("/fiber/channels", FIBER),
+    ("/fiber/channels/{channel_id}", FIBER),
+    ("/fiber/channels/{channel_id}/evidence", FIBER),
+    ("/fiber/network", FIBER),
+    ("/fiber/stats", FIBER),
+    ("/forks", FORK),
+    ("/forks/overview", FORK),
+    ("/forks/recent", FORK),
+    ("/forks/{fork_point}/{orphan}", FORK),
+    ("/graph/proposals/{block_number}", BLOCK_FIGURES),
+    ("/hardforks", FORK),
+    ("/mempool/blocks", POOL),
+    ("/mempool/info", POOL),
+    ("/mempool/pending-proposals", POOL),
+    ("/mempool/transactions", POOL),
+    ("/network/advertisements", NETWORK),
+    ("/network/distributions", NETWORK),
+    ("/network/history", NETWORK),
+    ("/network/map", NETWORK),
+    ("/network/peers", NETWORK),
+    ("/network/peers/{peer_id}", NETWORK),
+    ("/network/summary", NETWORK),
+    ("/pipeline", POOL),
+    ("/scripts", SCRIPT),
+    ("/scripts/charts/capacity-history", SCRIPT),
+    ("/scripts/code-cell", SCRIPT),
+    ("/scripts/code-cells", SCRIPT),
+    ("/scripts/lookup", SCRIPT),
+    ("/scripts/{name}", SCRIPT),
+    ("/scripts/{name}/charts/capacity-history", SCRIPT),
+    ("/scripts/{name}/usage", SCRIPT),
+    ("/spore/clusters", SPORE),
+    ("/spore/clusters/{cluster_id}", SPORE),
+    ("/spore/clusters/{cluster_id}/activities", SPORE),
+    ("/spore/clusters/{cluster_id}/activity-feed", SPORE),
+    (
+        "/spore/clusters/{cluster_id}/charts/capacity-history",
+        SPORE,
+    ),
+    ("/spore/clusters/{cluster_id}/gallery", SPORE),
+    ("/spore/clusters/{cluster_id}/holders", SPORE),
+    ("/spore/clusters/{cluster_id}/insights", SPORE),
+    ("/spore/clusters/{cluster_id}/protocol", SPORE),
+    ("/spore/clusters/{cluster_id}/spores", SPORE),
+    ("/spore/clusters/{cluster_id}/transactions", SPORE),
+    ("/spore/objects", SPORE),
+    ("/spore/objects/{spore_id}", SPORE),
+    ("/spore/objects/{spore_id}/activities", SPORE),
+    ("/spore/objects/{spore_id}/activity-feed", SPORE),
+    ("/spore/objects/{spore_id}/cell-versions", SPORE),
+    ("/spore/objects/{spore_id}/charts/capacity-history", SPORE),
+    ("/spore/objects/{spore_id}/decode", SPORE),
+    ("/spore/objects/{spore_id}/genetics", SPORE),
+    ("/spore/objects/{spore_id}/protocol", SPORE),
+    ("/spore/objects/{spore_id}/render", SPORE),
+    ("/spore/objects/{spore_id}/transactions", SPORE),
+    ("/statistics/ckbytes-allocation", STATS),
+    ("/statistics/network", STATS),
+    ("/statistics/recent-blocks", STATS),
+    ("/statistics/tx-stats", STATS),
+    ("/stats/activity-summary-24h", STATS),
+    ("/stats/daily-activities", STATS),
+    ("/tokens", UDT),
+    ("/tokens/{type_hash}", UDT),
+    ("/tokens/{type_hash}/activities", UDT),
+    ("/tokens/{type_hash}/activity-feed", UDT),
+    ("/tokens/{type_hash}/charts/capacity-history", UDT),
+    ("/tokens/{type_hash}/distribution", UDT),
+    ("/tokens/{type_hash}/history", UDT),
+    ("/tokens/{type_hash}/holders", UDT),
+    ("/tokens/{type_hash}/supply-events", UDT),
+    ("/tokens/{type_hash}/transactions", UDT),
+    ("/tokens/{type_hash}/transfers", UDT),
+    ("/transactions/pool", POOL),
+    ("/verify/code-cells", VERIFY),
+    ("/verify/data-hash-rows", VERIFY),
+    ("/verify/entity-statistics", VERIFY),
+    ("/verify/live-code-cells", VERIFY),
 ];
 
 /// The router's routes: every path a `.route("…", …)` in `src/routes`
-/// declares (the router is built from these declarations alone).
-fn declared_routes() -> std::collections::BTreeSet<String> {
+/// declares (the router is built from these declarations alone), and each
+/// `.route(` whose path is not a string literal, by file and line (re-sync
+/// round E, round 6, L4: the guard cannot read it, so it fails).
+fn declared_routes() -> (std::collections::BTreeSet<String>, Vec<String>) {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -845,41 +1103,47 @@ fn declared_routes() -> std::collections::BTreeSet<String> {
         &mut files,
     );
     let mut routes = std::collections::BTreeSet::new();
+    let mut unread = Vec::new();
     for file in files {
         let source = std::fs::read_to_string(&file).unwrap();
-        let mut rest = source.as_str();
-        while let Some(at) = rest.find(".route(") {
-            rest = &rest[at + ".route(".len()..];
-            let trimmed = rest.trim_start();
-            if let Some(quoted) = trimmed.strip_prefix('"') {
-                let end = quoted.find('"').unwrap();
-                routes.insert(quoted[..end].to_string());
+        let mut from = 0;
+        while let Some(at) = source[from..].find(".route(") {
+            let start = from + at + ".route(".len();
+            from = start;
+            let trimmed = source[start..].trim_start();
+            match trimmed.strip_prefix('"') {
+                Some(quoted) => {
+                    let end = quoted.find('"').unwrap();
+                    routes.insert(quoted[..end].to_string());
+                }
+                None => unread.push(format!(
+                    "{}:{}: a .route( whose path is not a string literal",
+                    file.display(),
+                    source[..start].lines().count()
+                )),
             }
         }
     }
-    routes
+    (routes, unread)
 }
 
-/// The sweep's table is the router's: every declared route with one of the
-/// swept parameters is swept or named with why it is not.
+/// The sweep's tables are a partition of the router's routes (re-sync round
+/// E, round 6, L4): every declared route, whatever its parameters are
+/// called, is in `SWEPT_ROUTES` or in `NOT_SWEPT` with why, and in one
+/// only; every entry is a declared route; a `.route(` the guard cannot read
+/// fails. A new route fails this test until it is classified.
 #[test]
-fn every_route_with_a_swept_parameter_is_in_the_sweep() {
-    let declared = declared_routes();
-    let params = [
-        "{object_id}",
-        "{collection_id}",
-        "{addr}",
-        "{lock_hash}",
-        "{hash}",
-        "{tx_hash}",
-    ];
-    let mut missing = Vec::new();
+fn every_declared_route_is_in_the_sweep_or_named_with_why_not() {
+    let (declared, unread) = declared_routes();
+    assert!(unread.is_empty(), "{}", unread.join("\n"));
+    let mut wrong = Vec::new();
     for route in &declared {
-        if params.iter().any(|param| route.contains(param))
-            && !SWEPT_ROUTES.iter().any(|(swept, _)| swept == route)
-            && !NOT_SWEPT.iter().any(|(not, _)| not == route)
-        {
-            missing.push(route.clone());
+        let swept = SWEPT_ROUTES.iter().filter(|(r, _)| r == route).count();
+        let not = NOT_SWEPT.iter().filter(|(r, _)| r == route).count();
+        if swept + not != 1 {
+            wrong.push(format!(
+                "{route}: {swept} time(s) in SWEPT_ROUTES, {not} in NOT_SWEPT"
+            ));
         }
     }
     for route in SWEPT_ROUTES
@@ -887,9 +1151,16 @@ fn every_route_with_a_swept_parameter_is_in_the_sweep() {
         .map(|(route, _)| route)
         .chain(NOT_SWEPT.iter().map(|(route, _)| route))
     {
-        assert!(declared.contains(*route), "{route} is no declared route");
+        if !declared.contains(*route) {
+            wrong.push(format!("{route} is no declared route"));
+        }
     }
-    assert!(missing.is_empty(), "routes not in the sweep: {missing:?}");
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 /// One step of a sweep chain, a block of its own.
@@ -1142,6 +1413,11 @@ async fn sweep_routes(
                         .replace("{output_index}", &index.to_string())
                 })
                 .collect(),
+            Swept::Plain => vec![route.to_string()],
+            Swept::Block => (0..=block)
+                .map(|number| route.replace("{id}", &number.to_string()))
+                .collect(),
+            Swept::Search => vec![format!("{route}?q={token}"), format!("{route}?q={class}")],
         };
         for path in values {
             let expected = if *swept == Swept::Token && !token_exists {
@@ -1253,13 +1529,54 @@ async fn sweep_routes(
                     ));
                 }
             }
+            // Re-sync round E, round 6, L4: the feed's first row is the id's
+            // last event; where it created a cell and the detail states a
+            // live cell, that cell's lock is the detail's owner.
+            let (_, detail) = get_json(app, &format!("/assets/objects/items/{token}")).await;
+            let first = &page["data"][0];
+            let created_lock = first["itemContext"]["createdCell"]["ownerLockHash"].as_str();
+            if detail["isLive"] == true
+                && created_lock.is_some()
+                && created_lock != detail["ownerLockHash"].as_str()
+            {
+                wrong.push(format!(
+                    "{when}: {path}: the last event's created cell is under {created_lock:?}, the detail's owner {}",
+                    detail["ownerLockHash"]
+                ));
+            }
+        }
+    }
+    // Re-sync round E, round 6, L4: the class's detail counts its live items
+    // and their holders as the rows of its item list do.
+    let (status, detail) = get_json(app, &format!("/assets/objects/{class}")).await;
+    let (_, items) = get_json(app, &format!("/assets/objects/{class}/items?limit=100")).await;
+    if status == StatusCode::OK {
+        let live: Vec<&serde_json::Value> = items["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["isLive"] == true)
+            .collect();
+        let holders: std::collections::BTreeSet<&str> = live
+            .iter()
+            .filter_map(|row| row["ownerAddress"].as_str())
+            .collect();
+        let stated = (
+            detail["liveCount"].as_i64(),
+            detail["holdersCount"].as_i64(),
+        );
+        let rows = (Some(live.len() as i64), Some(holders.len() as i64));
+        if stated != rows {
+            wrong.push(format!(
+                "{when}: /assets/objects/{class}: (liveCount, holdersCount) {stated:?}, its item list's live rows and their owners {rows:?}"
+            ));
         }
     }
     wrong
 }
 
 /// The sweep over the live path a block a batch (after every block) and the
-/// bulk sync (at the tip).
+/// bulk sync to every block.
 async fn sweep_every_block(
     route_b: bool,
     owners: [u8; 2],
@@ -1297,22 +1614,34 @@ async fn sweep_every_block(
             .await,
         );
     }
-    let (bulk_domain, bulk_append, _bulk_dirs) = stores();
-    ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
-        &bulk_domain,
-        &bulk_append,
-        &sweep.blocks,
-    )
-    .unwrap_or_else(|e| panic!("{name}: bulk build: {e:#}"));
-    let app = create_router(test_config_with_ckb_db_path(
-        bulk_domain,
-        bulk_append,
-        node.path.clone(),
-        Some(node.cleanup.clone()),
-    ))
-    .await;
-    let tip = sweep.blocks.len() - 1;
-    wrong.extend(sweep_routes(&app, issuer, &sweep, tip, &format!("{name}, bulk, tip")).await);
+    // Re-sync round E, round 6, L4: the bulk store at EVERY block (bulk to
+    // block N for each N), so while one lock holds both live cells too.
+    for number in 1..sweep.blocks.len() {
+        let (bulk_domain, bulk_append, _bulk_dirs) = stores();
+        ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+            &bulk_domain,
+            &bulk_append,
+            &sweep.blocks[..=number],
+        )
+        .unwrap_or_else(|e| panic!("{name}: bulk build to block {number}: {e:#}"));
+        let app = create_router(test_config_with_ckb_db_path(
+            bulk_domain,
+            bulk_append,
+            node.path.clone(),
+            Some(node.cleanup.clone()),
+        ))
+        .await;
+        wrong.extend(
+            sweep_routes(
+                &app,
+                issuer,
+                &sweep,
+                number,
+                &format!("{name}, bulk, block {number}"),
+            )
+            .await,
+        );
+    }
     wrong
 }
 
@@ -1458,5 +1787,154 @@ async fn the_token_pages_fixtures_are_the_apis_answers() {
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Re-sync round E, round 6, L4: every other kind keeps every refusal that
+/// rule M lifts for an m-NFT id. One Spore id, held by a store that
+/// contradicts itself (no Spore contract admits it: the test chain is not
+/// validated, and two rows are seeded): a transaction creates two Spore cells
+/// of the id into a cluster (0x03 and 0x04), 0x04's moves to 0x03, then
+/// 0x03 spends the first. Each kept refusal still refuses: a later change
+/// that widens the exemption past the m-NFT turns this test red.
+#[tokio::test]
+async fn every_other_kind_keeps_every_refusal() {
+    use crate::api_layout_pins::{molecule_bytes, molecule_table};
+    let cluster_id = [0x61u8; 32];
+    let spore_id = [0x62u8; 32];
+    let cluster_type = Script {
+        code_hash: ckbadger_indexer::parser::spore::CLUSTER_CODE_HASH_MAINNET_V2.to_string(),
+        hash_type: "data1".to_string(),
+        args: hex32(cluster_id),
+    };
+    let spore_type = Script {
+        code_hash: ckbadger_indexer::parser::spore::SPORE_CODE_HASH_MAINNET_V2.to_string(),
+        hash_type: "data1".to_string(),
+        args: hex32(spore_id),
+    };
+    let cluster_data =
+        molecule_table(&[molecule_bytes(b"Kept"), molecule_bytes(b"{}"), Vec::new()]);
+    let spore_data = molecule_table(&[
+        molecule_bytes(b"text/plain"),
+        molecule_bytes(b"kept"),
+        molecule_bytes(&cluster_id),
+    ]);
+    let mut c = Chain::default();
+    let mut blocks = vec![c.block(0, 0, vec![])];
+    let tx = c.tx(
+        0x0101,
+        vec![c.input(GENESIS_CELLBASE, 0)],
+        vec![
+            typed(1_000, 0x01, cluster_type, &cluster_data),
+            plain(FUND - 1_001, 0x20),
+        ],
+    );
+    blocks.push(c.block(1, 0, vec![tx]));
+    let tx = c.tx(
+        0x0201,
+        vec![c.input(GENESIS_CELLBASE, 1)],
+        vec![
+            typed(1_000, 0x03, spore_type.clone(), &spore_data),
+            typed(1_000, 0x04, spore_type.clone(), &spore_data),
+            plain(FUND - 2_001, 0x21),
+        ],
+    );
+    blocks.push(c.block(2, 0, vec![tx]));
+    let tx = c.tx(
+        0x0301,
+        vec![c.input(0x0201, 1)],
+        vec![typed(999, 0x03, spore_type, &spore_data)],
+    );
+    blocks.push(c.block(3, 0, vec![tx]));
+    let tx = c.tx(0x0401, vec![c.input(0x0201, 0)], vec![plain(999, 0x05)]);
+    blocks.push(c.block(4, 0, vec![tx]));
+    let node = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
+    let (domain, append, _dirs) = stores();
+    let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
+    let app = |domain: &Arc<CkbadgerStore>, append: &Arc<CkbadgerStore>| {
+        create_router(test_config_with_ckb_db_path(
+            domain.clone(),
+            append.clone(),
+            node.path.clone(),
+            Some(node.cleanup.clone()),
+        ))
+    };
+    let refuses = |status: StatusCode, body: &serde_json::Value, path: &str, words: &str| {
+        let message = body["message"].as_str().unwrap_or_default();
+        (status != StatusCode::INTERNAL_SERVER_ERROR || !message.contains(words))
+            .then(|| format!("{path}: {status} {message:?}, not a refusal saying {words:?}"))
+    };
+    let mut wrong = Vec::new();
+    for block in &blocks[..=3] {
+        write_live_batch(&indexer, vec![block.clone()])
+            .await
+            .unwrap();
+    }
+    // Block 3: 0x03 holds both cells; the cluster's feed meets the creation.
+    let router = app(&domain, &append).await;
+    for (path, words) in [
+        (
+            format!("/addresses/{}/holdings", lock_hash(0x03)),
+            "item has multiple current cells",
+        ),
+        (
+            format!("/spore/clusters/{}/activity-feed", hex32(cluster_id)),
+            "created at outputs 0 and 1",
+        ),
+    ] {
+        let (status, body) = get_json(&router, &path).await;
+        wrong.extend(refuses(status, &body, &path, words));
+    }
+    // Block 4: one cell of the id is live, though the spend of the other
+    // made the Spore's row not live; seeded: the row live again, owned as the
+    // live cell is, so the Spore's feed meets the transaction that created
+    // two of its versions.
+    write_live_batch(&indexer, vec![blocks[4].clone()])
+        .await
+        .unwrap();
+    let mut entry = domain.get_spore(&spore_id).unwrap().unwrap();
+    entry.is_live = true;
+    entry.owner_lock_hash = Some(hex::decode(&lock_hash(0x03)[2..]).unwrap());
+    ckbadger_store::commit_journaled_block(domain.as_ref(), 4, |batch| {
+        batch.put_spore(&spore_id, &entry);
+    })
+    .unwrap();
+    let router = app(&domain, &append).await;
+    let path = format!("/spore/objects/{}/activity-feed", hex32(spore_id));
+    let (status, body) = get_json(&router, &path).await;
+    wrong.extend(refuses(
+        status,
+        &body,
+        &path,
+        "has multiple item cell versions",
+    ));
+    // Seeded: block 4's spend departs the Spore twice.
+    let spend = c.tx_hash(0x0401);
+    let (number, index) = domain.get_tx_location(&spend).unwrap().unwrap();
+    let mut actions = domain
+        .get_tx_actions(number, index, &spend)
+        .unwrap()
+        .unwrap();
+    let departure = actions
+        .participants
+        .iter()
+        .flat_map(|p| p.item_deltas.iter())
+        .find(|delta| delta.item_id == spore_id && delta.negative)
+        .cloned()
+        .expect("block 4's spend departs the Spore");
+    actions.participants[0].item_deltas.push(departure);
+    ckbadger_store::commit_journaled_block(domain.as_ref(), number, |batch| {
+        batch.put_tx_actions(&actions);
+    })
+    .unwrap();
+    let router = app(&domain, &append).await;
+    let path = format!("/spore/clusters/{}/activity-feed", hex32(cluster_id));
+    let (status, body) = get_json(&router, &path).await;
+    wrong.extend(refuses(
+        status,
+        &body,
+        &path,
+        "arrived 0 and departed 2 times",
+    ));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
