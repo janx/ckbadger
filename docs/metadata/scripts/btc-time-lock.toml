@@ -18,7 +18,7 @@ codec = "btc_time_lock"
 canonical_ref_hash = "0x70d64497a075bd651e98ac030455ea200637ee325a12ad08aff03f1a117e5a62"
 version_hash = "0xfac2c0484baf71419420c6abcbd4a54c4f6061eb34fe703e8f254dbeb0439699"
 canonical_hash_type = "type"
-# utxostack/rgbpp@4abd216d contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-61,92-107: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
+# utxostack/rgbpp@31dcb746 (the build of this binary: its checksums.txt:1 states the binary's sha256, 2a119c09…) contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-58,60-79,88-104: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
 binary_pairs = "not_validated"
 
 # The testnet deployments (BTC Signet and BTC Testnet3) are independent

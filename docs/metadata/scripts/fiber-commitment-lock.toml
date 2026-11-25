@@ -22,7 +22,7 @@ codec = "fiber_commitment"
 canonical_ref_hash = "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c"
 version_hash = "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df"
 canonical_hash_type = "type"
-# nervosnetwork/fiber-scripts@6bfcebfb contracts/commitment-lock/src/main.rs:212-224,523-524 checks its own group (GroupInput) against its own code hash and hash type
+# nervosnetwork/fiber-scripts@ea844108 (the build of this binary: its checksums.txt:1 states the binary's sha256, 43f69879…; deployment/mainnet/migrations/2026-01-14-030304.json:20-24 at 47811378 names this data hash) contracts/commitment-lock/src/main.rs:163-177,473-474 checks its own group (GroupInput) against its own code hash and hash type
 binary_pairs = "validated"
 
 [testnet]
@@ -32,5 +32,5 @@ binary_pairs = "validated"
 canonical_ref_hash = "0x740dee83f87c6f309824d8fd3fbdd3c8380ee6fc9acc90b1a748438afcdf81d8"
 version_hash = "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df"
 canonical_hash_type = "type"
-# nervosnetwork/fiber-scripts@6bfcebfb contracts/commitment-lock/src/main.rs:212-224,523-524 checks its own group (GroupInput) against its own code hash and hash type
+# nervosnetwork/fiber-scripts@ea844108 (the build of this binary: its checksums.txt:1 states the binary's sha256, 43f69879…) contracts/commitment-lock/src/main.rs:163-177,473-474 checks its own group (GroupInput) against its own code hash and hash type
 binary_pairs = "validated"

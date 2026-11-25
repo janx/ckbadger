@@ -20,7 +20,7 @@ codec = "rgbpp"
 canonical_ref_hash = "0xbc6c568a1a0d0a09f6844dc9d74ddb4343c32143ff25f727c59edf4fb72d6936"
 version_hash = "0x1c629e18b5b072b44c8befe045ce78ea662bac8dafe614e89629e6b688601324"
 canonical_hash_type = "type"
-# utxostack/rgbpp@4abd216d crates/core/src/on_chain/utils.rs:34-61,92-107 reads its config from output 1 of the transaction holding the code cell its own (code hash, hash type) names: under a data hash type anyone deploys the binary beside a config of their choosing (a BTC light client of their own), so the cell is not bound to its BTC UTXO
+# utxostack/rgbpp@31dcb746 (the build of this binary: its checksums.txt:2 states the binary's sha256, e1ad0fdf…) crates/core/src/on_chain/utils.rs:34-58,60-79,88-104 reads its config from output 1 of the transaction holding the code cell its own (code hash, hash type) names: under a data hash type anyone deploys the binary beside a config of their choosing (a BTC light client of their own), so the cell is not bound to its BTC UTXO
 binary_pairs = "not_validated"
 
 # The two testnet deployments (BTC Signet and BTC Testnet3) are independent

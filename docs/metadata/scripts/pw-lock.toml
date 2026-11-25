@@ -14,7 +14,7 @@ description = "Forked from CKB's system scripts, and currently supports signatur
 canonical_ref_hash = "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc"
 version_hash = "0xd6a5a0edb152e88e8bbc702e164441cb3890fae35da672b408d28ca9a1bde3ee"
 canonical_hash_type = "type"
-# lay2dev/pw-lock@9445db0a c/common.h:110, c/anyone_can_pay_lock.h:44-73 check its own group (CKB_SOURCE_GROUP_INPUT)
+# lay2dev/pw-lock@98f5821d (the build of this binary: README.md:52 at b681c0a0 names 98f5821 the source of code cell 0x1d60cb8f…:0) c/common.h:110, c/anyone_can_pay_lock.h:44-73 check its own group (CKB_SOURCE_GROUP_INPUT)
 binary_pairs = "validated"
 deprecated = true
 
