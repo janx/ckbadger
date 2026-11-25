@@ -243,9 +243,12 @@ activity rows (`object_collection_activities` / `identity_collection_activities`
   and a day whose rows add nothing has no row. Before layout 14 a Recycle added nothing, so the
   `.bit` collection's calendar showed no burn (252,391 mainnet rows carry one) and a `.cell`
   recycle (`dotcell:recycle`, the one other writer of a Recycle) none either. The `action` filter
-  of a collection's `…/activities` list matches the stored action by its name, not this
-  vocabulary: `burn` lists the rows holding a Burn, `recycle` those holding a Recycle, while the
-  calendar's burns count both (a `.bit` collection's burns are its `recycle` rows).
+  of an identity collection's list (`/assets/identities/{id}/activities`) matches the stored
+  action by its name, not this vocabulary: `burn` lists the rows holding a Burn, `recycle` those
+  holding a Recycle, while the calendar's burns count both (a `.bit` or `.cell` collection's
+  burns are its `recycle` rows, a did:ckb or `.bit Cell` collection's its `burn` rows). The
+  object collections' and Spore clusters' lists take `mint`, `transfer` and `burn` alone
+  (`normalize_activity_action_filter`; `recycle` there is refused), whose rows hold no Recycle.
   `CollectionActivityDailyDeltas::add_row` folds a row into its `(collection, day)`; both sync paths
   and the API test fixtures call it.
 - **Write.** Live: every site that writes a collection activity row folds it in the same place

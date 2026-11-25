@@ -546,6 +546,21 @@ fn changes_of(context: &serde_json::Value) -> BTreeSet<&'static str> {
     .collect()
 }
 
+/// Each identity collection's activity count at the fixture's tip, as
+/// `/assets/identities/{id}` serves it (`activitiesCount`): one a row of
+/// [`expected_rows`], so the `.cell` collection's 7 holds the lone
+/// `ring_relink` transaction's row of block 10 (round 4, V2: round 3's "the
+/// activity count +1" was held by the indexer's parity test alone).
+fn expected_activities_count(collection: &str) -> i64 {
+    match collection {
+        "dotbit" => 9,
+        "did_ckb" => 4,
+        "bit_cell" => 5,
+        "dotcell" => 7,
+        other => panic!("no identity collection {other:?}"),
+    }
+}
+
 /// The rows of each identity collection's activity list at the fixture's
 /// tip, `(block, tx index, actions)` in position order: what each row holds,
 /// stated (round 3, U7: the test compared a row with its feed row alone, and
@@ -589,8 +604,10 @@ fn expected_rows(collection: &str) -> Vec<(i64, i64, Vec<&'static str>)> {
     }
 }
 
-/// Every row of each identity collection's activity list holds the actions
-/// [`expected_rows`] states, and they, mapped through the one collection
+/// Each identity collection serves the activity count
+/// [`expected_activities_count`] states, and every row of its activity list
+/// holds the actions [`expected_rows`] states, and they, mapped through the
+/// one collection
 /// vocabulary, are the changes the row's `collectionContext` counts on the
 /// feed (minted, burned, transferred, updated each present or absent alike),
 /// over a store the bulk sync wrote and one the live path wrote. Which
@@ -611,6 +628,16 @@ async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_eit
     for written in [Written::Bulk, Written::Live] {
         let app = app_over(written, fixture(), 12).await;
         for collection in ["dotbit", "did_ckb", "bit_cell", "dotcell"] {
+            let (status, detail) =
+                get_json(&app.app, &format!("/assets/identities/{collection}")).await;
+            assert_eq!(status, StatusCode::OK, "{written:?} {collection}: {detail}");
+            if detail["activitiesCount"] != expected_activities_count(collection) {
+                wrong.push(format!(
+                    "{written:?} {collection}: the collection serves activitiesCount {}, not {}",
+                    detail["activitiesCount"],
+                    expected_activities_count(collection)
+                ));
+            }
             let (status, rows) = get_json(
                 &app.app,
                 &format!("/assets/identities/{collection}/activities?limit=50"),
