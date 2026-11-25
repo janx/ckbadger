@@ -1,9 +1,16 @@
 name = ".bit Income Cell"
-description = ".bit income aggregation type script."
+description = ".bit IncomeCell type script: income records of DAS registrations and renewals; the cell's data is the hash of its IncomeCellData witness."
 website = "https://d.id/id-protocol/bit"
 
+# Re-sync round E, round 7, S6. Source: dotbitHQ/did-contracts 5186304b,
+# libs/das-types/schemas/cell.mol `TypeIdTable` (23-40): the fourth type id is `income_cell`;
+# contracts/income-cell-type reads each cell's IncomeCellData witness. Node (mainnet): the
+# ConfigCellMain witness's type-id table holds this reference fourth; its live cells carry 32 bytes
+# of data (the witness's hash); a `renew_account` creates one; its current code cell
+# 0x0266b5a13edddd62f6954a6ee40b94eda76d7d5b9466ee9c5059817958dfd8e8:0 holds the binary below. A
+# label only: no protocol, no item.
 [mainnet]
 [[mainnet.versions]]
-canonical_ref_hash = "0xebafc1ebe95b88cac426f984ed5fce998089ecad0cd2f8b17755c9de4cb02162"
-version_hash = "0xd55d4d4a00bc77ae60808851ab2a3ead7dc364336658f64bd5a16ec75f2b1f37"
+canonical_ref_hash = "0x6c1d69a358954fc471a2ffa82a98aed5a4912e6002a5e761524f2304ab53bf39"
+version_hash = "0x4c14e91789cdaebba45388f422ec687cdf22ad895b769d1c1ad37ff0ce029354"
 canonical_hash_type = "type"

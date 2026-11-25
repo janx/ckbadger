@@ -477,6 +477,11 @@ pub(crate) mod tests {
                     "a .bit collection activity row only for a transaction that consumed or \
                      created an AccountCell on both sync paths"
                 )
+                // Round 7 (S6): the DAS balance and income cell labels.
+                && words.contains(
+                    "the DAS balance cells labelled .bit Balance Cell and the income cells .bit \
+                     Income Cell"
+                )
                 && words.contains("delete RocksDB and re-sync from genesis"),
             "{words}"
         );

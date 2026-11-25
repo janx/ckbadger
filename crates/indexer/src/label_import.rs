@@ -2631,6 +2631,48 @@ canonical_hash_type = "data1"
         );
     }
 
+    /// Re-sync round E, round 7, S6: the DAS config's type-id table names
+    /// `0xebafc1eb…` the BalanceCell type and `0x6c1d69a3…` the IncomeCell
+    /// type (did-contracts 5186304b, `TypeIdTable`: third `balance_cell`,
+    /// fourth `income_cell`; mainnet's ConfigCellMain witness holds them in
+    /// that order). The bundled import names each for what it is, label-only,
+    /// with its current code cell's binary (the balance type was named
+    /// ".bit Income Cell").
+    #[test]
+    fn the_das_balance_and_income_cell_types_are_named_for_what_they_are() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path().to_str().unwrap()).unwrap();
+        super::run_label_import_bundled(&store, "mainnet").unwrap();
+        for (family, name, reference, binary) in [
+            (
+                "bit-balance-cell",
+                ".bit Balance Cell",
+                "ebafc1ebe95b88cac426f984ed5fce998089ecad0cd2f8b17755c9de4cb02162",
+                "d55d4d4a00bc77ae60808851ab2a3ead7dc364336658f64bd5a16ec75f2b1f37",
+            ),
+            (
+                "bit-income-cell",
+                ".bit Income Cell",
+                "6c1d69a358954fc471a2ffa82a98aed5a4912e6002a5e761524f2304ab53bf39",
+                "4c14e91789cdaebba45388f422ec687cdf22ad895b769d1c1ad37ff0ce029354",
+            ),
+        ] {
+            let binary = hex::decode(binary).unwrap();
+            assert_eq!(
+                store.list_script_version_hashes_by_family(family).unwrap(),
+                vec![binary.clone()],
+                "{family}"
+            );
+            let version = store.get_script_version(&binary).unwrap().expect(family);
+            assert_eq!(version.name.as_deref(), Some(name), "{family}");
+            assert_eq!(
+                version.registered_references,
+                vec![(hex::decode(reference).unwrap(), 1)],
+                "{family}"
+            );
+        }
+    }
+
     /// Re-sync round E, round 6, M1: the Shadow Lock's testnet deployment,
     /// as the chain shows it (the same binary under the same `data1`
     /// reference as mainnet's: 440 live cells since block 15,002,682, the

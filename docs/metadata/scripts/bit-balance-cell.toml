@@ -1,0 +1,15 @@
+name = ".bit Balance Cell"
+description = ".bit BalanceCell type script: a DAS account holder's CKB balance under the das-lock (the cell's data is empty)."
+website = "https://d.id/id-protocol/bit"
+
+# Re-sync round E, round 7, S6: the BALANCE cell type (it was named ".bit Income Cell"). Source:
+# dotbitHQ/did-contracts 5186304b, libs/das-types/schemas/cell.mol `TypeIdTable` (23-40): the
+# third type id is `balance_cell`, the fourth `income_cell`. Node (mainnet): the ConfigCellMain
+# witness's type-id table holds this reference third; its live cells carry empty data under the
+# das-lock; its current code cell 0xd421384c0f6ed1a5fcf603493fb2450f9cb0e071f7ff80e0bc05ae375d33446d:0
+# holds the binary below. A label only: no protocol, no item.
+[mainnet]
+[[mainnet.versions]]
+canonical_ref_hash = "0xebafc1ebe95b88cac426f984ed5fce998089ecad0cd2f8b17755c9de4cb02162"
+version_hash = "0xd55d4d4a00bc77ae60808851ab2a3ead7dc364336658f64bd5a16ec75f2b1f37"
+canonical_hash_type = "type"

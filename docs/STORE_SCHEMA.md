@@ -291,6 +291,13 @@ carries this binary" is one prefix seek; `live_code_cells_by_type`: a type refer
 cells with their binary, lock and Type ID flag), reading no cell (lane "scripts list"); a
 version's code cell instances are listed from `cell_by_data_hash` with their cells.
 
+The DAS config's type-id table (did-contracts `TypeIdTable`: `balance_cell` third, `income_cell`
+fourth, as mainnet's ConfigCellMain witness holds them) names `0xebafc1eb…` the BalanceCell type
+(".bit Balance Cell", `bit-balance-cell`) and `0x6c1d69a3…` the IncomeCell type (".bit Income Cell",
+`bit-income-cell`), each a label only (no protocol, no item) with its current code cell's binary
+(re-sync round E, round 7, S6). A store written before named the balance type ".bit Income Cell"
+and counted its cells under that family, and held no family of the income type.
+
 A script is its pair `(code_hash, hash_type)`: the same 32 bytes by `type` and by `data` are two
 scripts (by `type` the hash of a type script, a Type ID; by `data` / `data1` / `data2` the hash of
 the code's data, run in three VMs). Both script rows are keyed by the pair, and neither is read by

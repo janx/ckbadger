@@ -417,7 +417,11 @@ use rocksdb::DB;
 ///   the one read gives `.bit` facts, and a daily count for a mapped Transfer
 ///   alone (mainnet at block 21,102,944: 18,076 rows of 653,283; 2 of them
 ///   `transfer_account`, one transfer each on their days), which the live
-///   path never wrote. A
+///   path never wrote. The DAS BalanceCell type `0xebafc1eb…` is ".bit
+///   Balance Cell" (`bit-balance-cell`) and the IncomeCell type `0x6c1d69a3…`
+///   ".bit Income Cell" (`bit-income-cell`), labels only (round 7, S6): a
+///   store written before named the balance cells ".bit Income Cell" and
+///   counted them under that family. A
 ///   layout-12 store read the other network's `type` pairs as the protocol's
 ///   and these binaries' pairs as the items': a `.bit Cell` under its binary
 ///   was an identity (two of one id spent stopped both sync paths). Every
@@ -470,7 +474,8 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      AccountCell, RGB++ lock and BTC time lock binaries, and every build no source is shown to \
      be), the Nervape Shadow Lock's testnet deployment imported, named and counted (its data1 \
      reference, as on mainnet), a .bit collection activity row only for a transaction that \
-     consumed or created an AccountCell on both sync paths";
+     consumed or created an AccountCell on both sync paths, the DAS balance cells labelled .bit \
+     Balance Cell and the income cells .bit Income Cell";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
