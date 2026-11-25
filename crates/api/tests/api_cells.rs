@@ -3972,3 +3972,87 @@ async fn by_pair_address_lock_info_names_only_the_registered_pair() {
         "the default lock's label does not reach the lock by data: {json}"
     );
 }
+
+/// Registry 14 (R18): a cell under the first `.bit` account type deployment, a retired Type ID
+/// the registry declares as a script of its own, is named by the declared family from block
+/// 4,919,802 on, with nothing beside the name; on a store synced below that block, where the
+/// reference is still bound to `.bit Account`'s binary of block 4,872,142, it is named by that
+/// code, by `type` (the old rule).
+#[tokio::test]
+async fn test_cells_by_script_name_a_declared_retired_type_id_by_its_family_from_its_block() {
+    let reference =
+        hex::decode("e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2").unwrap();
+    let account_binary =
+        hex::decode("1c2884360ad0a0e25867c841985aa6761a6685c6a197f5195c4f2e1ab09cf083").unwrap();
+    for (synced, name, by) in [
+        (
+            4_919_802,
+            ".bit Account (first deployment)",
+            serde_json::Value::Null,
+        ),
+        (4_919_801, ".bit Account", serde_json::json!("type")),
+    ] {
+        let store = test_store();
+        seed_genesis_baseline(&store);
+        run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+        observe_default_lock_deployment(store.as_ref());
+        // `.bit Account`'s binary, deployed under the first deployment's Type ID at block
+        // 4,872,142 and under `.bit Account`'s own at 4,872,287 (its lineage)
+        let account_type_id =
+            hex::decode("4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918")
+                .unwrap();
+        store
+            .put_script_version(
+                &account_binary,
+                &ScriptVersionInfo {
+                    version_hash: account_binary.clone(),
+                    family_id: Some("bit-account".into()),
+                    name: Some(".bit Account".into()),
+                    type_id_deployments: vec![
+                        (reference.clone(), 4_872_142),
+                        (account_type_id, 4_872_287),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .put_script_version_by_family_direct("bit-account", &account_binary)
+            .unwrap();
+        if synced < 4_919_802 {
+            store
+                .put_script_reference_to_version_direct(1, &reference, &account_binary)
+                .unwrap();
+        }
+        insert_by_script_cell(
+            &store,
+            &[0x43; 32],
+            4_900_000,
+            &default_lock_code_hash(),
+            1,
+            Some(&reference),
+            Some(1),
+        );
+        // the reference's own counter holds that cell
+        store
+            .put_script_reference_info_direct(
+                1,
+                &reference,
+                &ScriptReferenceInfo {
+                    reference_hash: reference.clone(),
+                    hash_type: 1,
+                    type_cells_count: 1,
+                    type_live_cells_count: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store.update_sync_tip(synced, &[0x5a; 32], 0).unwrap();
+        let app = create_router(test_config(store)).await;
+        let (status, json) = fetch_by_script(&app, &reference, "type", "type", 10, None).await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        let row = &json["data"][0];
+        assert_eq!(row["typeScriptName"], name, "synced at {synced}: {json}");
+        assert_eq!(row["typeScriptNameBy"], by, "synced at {synced}: {json}");
+    }
+}

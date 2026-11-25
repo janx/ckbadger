@@ -1128,13 +1128,17 @@ impl ScriptSearch {
     ) -> bool {
         match self {
             ScriptSearch::Name(pattern) => info.name.to_lowercase().contains(pattern),
-            ScriptSearch::CodeHashPrefix(prefix) => versions.iter().any(|(hash, version)| {
-                hex::encode(hash).starts_with(prefix)
-                    || version
-                        .registered_references
-                        .iter()
-                        .any(|(reference, _)| hex::encode(reference).starts_with(prefix))
-            }),
+            ScriptSearch::CodeHashPrefix(prefix) => {
+                versions.iter().any(|(hash, version)| {
+                    hex::encode(hash).starts_with(prefix)
+                        || version
+                            .registered_references
+                            .iter()
+                            .any(|(reference, _)| hex::encode(reference).starts_with(prefix))
+                }) || info.retired_type_id.as_ref().is_some_and(|declared| {
+                    hex::encode(&declared.reference_hash).starts_with(prefix)
+                })
+            }
         }
     }
 }
@@ -1246,10 +1250,14 @@ fn family_classes_for_list(
     versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
     included_families: &HashSet<String>,
 ) -> Result<HashMap<String, Vec<ScriptCodeClassTotalResponse>>, ApiRouteError> {
-    let membership = ScriptFamilyMembershipIndex::new(
-        versions.iter().map(|(_, info)| info),
-        std::iter::empty(),
-        0,
+    let families = state
+        .store
+        .list_script_families()
+        .map_err(|e| ApiError::internal(format!("list script families for membership: {e}")))?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        versions,
+        families.iter().map(|(_, family)| family),
     )
     .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
     let allowed_versions: HashSet<Vec<u8>> =
@@ -1681,10 +1689,14 @@ fn family_member_reference_forms(
         .store
         .list_script_versions()
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let membership = ScriptFamilyMembershipIndex::new(
-        versions.iter().map(|(_, info)| info),
-        std::iter::empty(),
-        0,
+    let families = state
+        .store
+        .list_script_families()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        &versions,
+        families.iter().map(|(_, family)| family),
     )
     .map_err(|e| ApiError::internal(e.to_string()))?;
     let observed_type_ids = observed_type_id_references_from_versions(&versions);
@@ -2748,9 +2760,12 @@ async fn list_scripts(
     let mut filtered: Vec<_> = all_families
         .into_iter()
         .filter(|(family_id, info)| {
-            // Exclude families with zero versions (e.g. other-network-only scripts
-            // that leaked through a prior label import).
-            if info.versions_count <= 0 {
+            // A family with no version and no declared retired Type ID
+            // reference is not listed: the pseudo deployments (Type ID, Zero
+            // Lock: no code cell, no usage of their own) and other-network-only
+            // scripts that leaked through a prior label import. A family that
+            // declares a retired reference has its cells (registry 14, D3).
+            if info.versions_count <= 0 && info.retired_type_id.is_none() {
                 return false;
             }
             if let Some(search) = &search {

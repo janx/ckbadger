@@ -130,14 +130,26 @@ pub struct ScriptRegistry {
     pseudo: HashMap<(Vec<u8>, u8), ScriptInfo>,
 }
 
+/// THE family membership the API reads by, one construction for every site:
+/// the registry's versions and families (a family's declared retired Type ID
+/// reference, registry 14) at the store's synced block, all from the
+/// request's pinned view: the block the indexer's rollup last wrote the family
+/// rows at.
+pub fn script_membership<'f>(
+    store: &CkbadgerStore,
+    versions: &[(Vec<u8>, ScriptVersionInfo)],
+    families: impl IntoIterator<Item = &'f ScriptFamilyInfo>,
+) -> anyhow::Result<ScriptFamilyMembershipIndex> {
+    let (synced, _) = store.get_sync_tip()?;
+    ScriptFamilyMembershipIndex::new(versions.iter().map(|(_, info)| info), families, synced)
+}
+
 impl ScriptRegistry {
     pub fn load(store: &CkbadgerStore) -> anyhow::Result<Self> {
         let versions = store.list_script_versions()?;
-        let membership = ScriptFamilyMembershipIndex::new(
-            versions.iter().map(|(_, info)| info),
-            std::iter::empty(),
-            0,
-        )?;
+        let families: HashMap<String, ScriptFamilyInfo> =
+            store.list_script_families()?.into_iter().collect();
+        let membership = script_membership(store, &versions, families.values())?;
         let observed_type_ids = observed_type_id_references_from_versions(&versions);
         let registered = versions
             .iter()
@@ -151,7 +163,7 @@ impl ScriptRegistry {
             versions: versions.into_iter().collect(),
             membership,
             observed_type_ids,
-            families: store.list_script_families()?.into_iter().collect(),
+            families,
             registered,
             pseudo: store.list_script_infos()?.into_iter().collect(),
         })
@@ -251,7 +263,12 @@ impl ScriptRegistry {
                     Some(version) => version.deprecated,
                     None => family.deprecated,
                 };
-                let registered = self.registered.contains(&(hash_type, code_hash.to_vec()));
+                // The registry's own reference for this script: a version's
+                // registered reference, or the retired Type ID it declares as
+                // this script (registry 14); nothing is written beside its name.
+                let registered = self.registered.contains(&(hash_type, code_hash.to_vec()))
+                    || (hash_type == 1
+                        && self.membership.declared_family(code_hash) == Some(family_id));
                 Ok(Some(ScriptName {
                     name: family.name.trim().to_string(),
                     by: (!registered).then_some(hash_type_label),
@@ -453,5 +470,59 @@ mod tests {
             error.contains("is the pseudo deployment") && error.contains("family fam"),
             "{error}"
         );
+    }
+
+    /// Registry 14 (R16): a retired Type ID the registry declares as a script of its own is
+    /// named, at a synced block at or past its declared block, by its declaring family, with
+    /// nothing beside the name (it is the registry's own reference for that script); its data
+    /// forms are not named by it; below the block it is named by the code it ran, by `type`.
+    #[test]
+    fn a_declared_retired_type_id_is_named_by_its_family_from_its_block() {
+        let type_id = [0x9b; 32];
+        let binary = [0x70; 32];
+        let copy = [0xe3; 32];
+        for (synced, expected) in [
+            (30, Some(("First", None, "first"))),
+            (29, Some(("Fam", Some("type"), "fam"))),
+        ] {
+            let (_dir, store) = seeded(type_id, binary);
+            let mut version = store.get_script_version(&binary).unwrap().unwrap();
+            version.type_id_deployments = vec![(type_id.to_vec(), 5), (copy.to_vec(), 12)];
+            store.put_script_version(&binary, &version).unwrap();
+            store
+                .put_script_family_direct(
+                    "first",
+                    &ScriptFamilyInfo {
+                        family_id: "first".into(),
+                        name: "First".into(),
+                        retired_type_id: Some(ckbadger_store::types::RetiredTypeId {
+                            reference_hash: copy.to_vec(),
+                            retired_at_block: 30,
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            if synced < 30 {
+                // below the block the copy still runs the code it ran
+                store
+                    .put_script_reference_to_version_direct(1, &copy, &binary)
+                    .unwrap();
+            }
+            store.update_sync_tip(synced, &[0x5a; 32], 0).unwrap();
+            let mut names = ScriptNamer::new(&store);
+            assert_eq!(
+                names.name(&copy, 1).unwrap().map(|name| (
+                    name.name,
+                    name.by,
+                    name.family_id.unwrap()
+                )),
+                expected.map(|(name, by, family)| (name.to_string(), by, family.to_string())),
+                "synced at {synced}"
+            );
+            for hash_type in [0u8, 2, 4] {
+                assert_eq!(names.name(&copy, hash_type).unwrap(), None);
+            }
+        }
     }
 }

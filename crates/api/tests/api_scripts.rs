@@ -7002,3 +7002,291 @@ async fn a_code_cells_creation_place_and_time_are_its_code_index_rows() {
         "{detail}"
     );
 }
+
+/// The first `.bit` account type deployment's Type ID (registry 14).
+const FIRST_BIT_ACCOUNT: &str = "e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2";
+
+/// A mainnet store as the indexer leaves it past block 4,919,802, the block whose transaction
+/// consumed the first `.bit` account deployment's code cell with no successor: the bundled
+/// registry imported, the reference's 138 type cells (65 live), no binding (it runs nothing),
+/// and the declaring family's row holding what the rollup counts.
+fn first_bit_account_store() -> Arc<CkbadgerStore> {
+    let store = test_store();
+    run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+    let reference = hex::decode(FIRST_BIT_ACCOUNT).unwrap();
+    store
+        .put_script_reference_info_direct(
+            1,
+            &reference,
+            &ScriptReferenceInfo {
+                reference_hash: reference.clone(),
+                hash_type: 1,
+                type_cells_count: 138,
+                type_live_cells_count: 65,
+                type_capacity_sum: 1_775_499_940_000,
+                type_owned_capacity_sum: 1_775_499_940_000,
+                type_used_capacity_sum: 1_702_100_000_000,
+                type_owned_knowledge_sum: 1_702_100_000_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut family = store
+        .get_script_family("bit-account-first-deployment")
+        .unwrap()
+        .expect("the bundled registry declares the family");
+    family.cells_count = 138;
+    family.live_cells_count = 65;
+    family.type_cells_count = 138;
+    family.owned_capacity_sum = 1_775_499_940_000;
+    family.owned_knowledge_sum = 1_702_100_000_000;
+    store
+        .put_script_family_direct("bit-account-first-deployment", &family)
+        .unwrap();
+    store.update_sync_tip(21_107_598, &[0x5a; 32], 0).unwrap();
+    store
+}
+
+async fn get_ok(app: &axum::Router, uri: &str) -> serde_json::Value {
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{uri}: {json}");
+    json
+}
+
+/// Registry 14 (R17, D3): the first `.bit` account type deployment, a retired Type ID the
+/// registry declares as a script of its own, is a script page and a row of the scripts list.
+/// Its page answers with its reference (retired, its 65 live cells) and no version, its usage
+/// with what the rollup counted; the list holds it (no version, a type script, its reference
+/// retired) beside the families with versions, and still hides the two pseudo families, Type
+/// ID and Zero Lock; a search by its reference's prefix finds it.
+#[tokio::test]
+async fn a_declared_retired_type_id_is_a_script_page_and_a_list_row() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let page = get_ok(
+        &app,
+        "/api/v1/scripts/.bit%20Account%20(first%20deployment)",
+    )
+    .await;
+    assert_eq!(page["familyId"], "bit-account-first-deployment", "{page}");
+    assert_eq!(page["versionsCount"], 0, "{page}");
+    assert_eq!(page["versions"], serde_json::json!([]), "{page}");
+    assert_eq!(page["liveCellsCount"], 65, "{page}");
+    assert_eq!(page["cellsCount"], 138, "{page}");
+    assert_eq!(page["scriptKind"], "type", "{page}");
+    let references = page["references"].as_array().unwrap();
+    assert_eq!(references.len(), 1, "{page}");
+    assert_eq!(
+        references[0]["referenceHash"],
+        format!("0x{FIRST_BIT_ACCOUNT}")
+    );
+    assert_eq!(references[0]["hashType"], "type");
+    assert_eq!(references[0]["liveCellsCount"], 65);
+    assert!(references[0]["currentVersionHash"].is_null(), "{page}");
+    assert_eq!(references[0]["custody"]["class"], "retired", "{page}");
+    let usage = get_ok(
+        &app,
+        "/api/v1/scripts/.bit%20Account%20(first%20deployment)/usage",
+    )
+    .await;
+    assert_eq!(usage["liveCellsCount"], 65, "{usage}");
+    assert_eq!(usage["byDeployment"], serde_json::json!([]), "{usage}");
+    let list = get_ok(&app, "/api/v1/scripts?limit=100").await;
+    let rows = list["data"].as_array().unwrap();
+    let ids: Vec<&str> = rows
+        .iter()
+        .map(|row| row["familyId"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"bit-account-first-deployment"), "{ids:?}");
+    assert!(ids.contains(&"bit-account"), "{ids:?}");
+    assert!(
+        !ids.contains(&"type-id") && !ids.contains(&"zero-lock"),
+        "the pseudo families stay out: {ids:?}"
+    );
+    let row = rows
+        .iter()
+        .find(|row| row["familyId"] == "bit-account-first-deployment")
+        .unwrap();
+    assert_eq!(row["versionsCount"], 0, "{row}");
+    assert_eq!(row["scriptKind"], "type", "{row}");
+    assert_eq!(row["liveCellsCount"], 65, "{row}");
+    let classes: Vec<&str> = row["codeClasses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|class| class["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(classes, ["retired"], "{row}");
+    let found = get_ok(
+        &app,
+        &format!("/api/v1/scripts?search=0x{}", &FIRST_BIT_ACCOUNT[..8]),
+    )
+    .await;
+    let found: Vec<&str> = found["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["familyId"].as_str().unwrap())
+        .collect();
+    assert_eq!(found, ["bit-account-first-deployment"]);
+}
+
+/// Registry 14 (R17): from the declared block on, a declared retired Type ID's history is its
+/// family's: the family's capacity chart, and its bucket of the most-utilized chart; family a,
+/// whose binary the copy's code cell held, does not list the reference. Each reads the family
+/// membership at the store's synced block.
+#[tokio::test]
+async fn a_declared_retired_type_ids_history_is_its_familys_chart() {
+    let store = test_store();
+    seed_block_headers_at(
+        &store,
+        &(0..=40)
+            .map(|number| {
+                let timestamp = if number == 40 {
+                    utc_ms("2024-01-17T02:00:00Z")
+                } else if number >= 31 {
+                    utc_ms("2024-01-16T02:00:00Z") + (number - 31) * 1000
+                } else {
+                    utc_ms("2024-01-15T02:00:00Z") + number * 1000
+                };
+                (number, timestamp)
+            })
+            .collect::<Vec<_>>(),
+    );
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[0x34; 32]);
+    // family a: its binary, registered by a's own Type ID, once deployed under the copy too
+    let binary = vec![0x81; 32];
+    store
+        .put_script_version(
+            &binary,
+            &ScriptVersionInfo {
+                version_hash: binary.clone(),
+                family_id: Some("a".into()),
+                name: Some("A".into()),
+                registered_references: vec![(vec![0x51; 32], 1)],
+                canonical_reference_hash: Some(vec![0x51; 32]),
+                canonical_hash_type: Some(1),
+                type_id_deployments: vec![(vec![0x51; 32], 5), (reference.clone(), 10)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version_by_family_direct("a", &binary)
+        .unwrap();
+    store
+        .put_script_family_direct(
+            "a",
+            &ScriptFamilyInfo {
+                family_id: "a".into(),
+                name: "A".into(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.put_script_family_name_direct("A", "a").unwrap();
+    store
+        .put_script_family_direct(
+            "first",
+            &ScriptFamilyInfo {
+                family_id: "first".into(),
+                name: "First".into(),
+                retired_type_id: Some(ckbadger_store::types::RetiredTypeId {
+                    reference_hash: reference.clone(),
+                    retired_at_block: 30,
+                }),
+                cells_count: 4,
+                type_cells_count: 4,
+                live_cells_count: 2,
+                owned_capacity_sum: 800,
+                owned_knowledge_sum: 500,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_family_name_direct("First", "first")
+        .unwrap();
+    store
+        .put_script_reference_info_direct(
+            1,
+            &reference,
+            &ScriptReferenceInfo {
+                reference_hash: reference.clone(),
+                hash_type: 1,
+                type_cells_count: 4,
+                type_live_cells_count: 2,
+                type_capacity_sum: 1000,
+                type_owned_capacity_sum: 800,
+                type_used_capacity_sum: 600,
+                type_owned_knowledge_sum: 500,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (date, capacity, knowledge) in [(20240115, 1000, 600), (20240116, -200, -100)] {
+        store
+            .put_script_daily_delta(
+                &reference,
+                1,
+                true,
+                date,
+                &ScriptDailyDelta {
+                    owned_capacity_delta: capacity,
+                    owned_knowledge_delta: knowledge,
+                },
+            )
+            .unwrap();
+    }
+    store.update_sync_tip(40, &[0x5a; 32], 0).unwrap();
+    let app = create_router(test_config(store)).await;
+    let chart = get_ok(
+        &app,
+        "/api/v1/scripts/First/charts/capacity-history?from=2024-01-15&to=2024-01-16",
+    )
+    .await;
+    assert_eq!(
+        chart["data"],
+        serde_json::json!([
+            {"date": "2024-01-15", "values": {"occupiedCapacity": "600", "freeCapacity": "400", "capacity": "1000"}},
+            {"date": "2024-01-16", "values": {"occupiedCapacity": "500", "freeCapacity": "300", "capacity": "800"}},
+        ]),
+        "{chart}"
+    );
+    let chart = get_ok(&app, "/api/v1/charts/most-utilized-scripts").await;
+    for (name, expected) in [
+        ("capacityShare", ["1000", "800"]),
+        ("usedShare", ["600", "500"]),
+    ] {
+        let share = &chart[name];
+        let series = share["series"].as_array().unwrap();
+        let first = series
+            .iter()
+            .find(|series| series["label"] == "First")
+            .unwrap_or_else(|| panic!("no bucket of the declared family: {chart}"));
+        let key = first["key"].as_str().unwrap();
+        assert_eq!(share["data"][0]["values"][key], expected[0], "{chart}");
+        assert_eq!(share["data"][1]["values"][key], expected[1], "{chart}");
+        assert!(
+            series.iter().all(|series| series["label"] != "A"),
+            "{chart}"
+        );
+    }
+    let a = get_ok(&app, "/api/v1/scripts/A").await;
+    let hash = format!("0x{}", hex::encode(&reference));
+    assert!(
+        a["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["referenceHash"] != hash),
+        "{a}"
+    );
+}
