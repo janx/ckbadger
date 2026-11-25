@@ -79,8 +79,13 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// 0x07, `.cell` 0x08; round 2), and changes what a `.bit` account's row
 /// says of its witness-stated fields; the codecs are pinned by the store's
 /// `keys` tests, the rows below unchanged by it (no identity row or by-id
-/// row is among the picks).
-const EXPECTED_STORE_LAYOUT: u32 = 13;
+/// row is among the picks). Layout 14 (lane "the `.bit` collection row says
+/// what its items' cells did") changes which actions a `.bit` collection
+/// activity row holds and how a collection's daily rows count a recycle, not
+/// a row format; re-pinned on purpose from 13, the rows below unchanged (the
+/// `identity_collection_activities` row picked is the `.bit Cell`
+/// collection's, and no daily row is among the picks).
+const EXPECTED_STORE_LAYOUT: u32 = 14;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

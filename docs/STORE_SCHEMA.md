@@ -957,11 +957,17 @@ namespace includes:
   the protocol's, so a forged `.bit Cell` took a real one's row and two of one id spent stopped
   both sync paths; and it took a `.bit` account's id from 20 non-zero bytes of type args, which no
   DAS contract reads (the id is `data[32..52]`). Round E changes no row format and no column
-  family. A store stamped 2,
-  3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 is refused. The stamp names the whole re-sync set, not a
-  round: the set is merged as one change, so no store of an intermediate build of it exists
-  outside its development, and a store written by such a build would carry 13 too and not be
-  refused.
+  family. The stamp names the whole re-sync set, not a round: the set is merged as one change, so
+  no store of an intermediate build of it exists outside its development, and a store written by
+  such a build would carry 13 too. Layout 14 (lane "the `.bit` collection row says what its items'
+  cells did") makes a `.bit` collection activity row's actions its AccountCells' on both sync
+  paths (stated under `identity_collection_activities` above) and counts a recycle as a burn in a
+  collection's daily counts (stated under `collection_activity_daily` above): a layout-13 store
+  holds the rows of the transactions' DAS action names (12,134 of 635,208 mainnet rows said
+  transfer where the feed said update or the other way round), no row for a transaction under an
+  unknown DAS name, and days that count no recycle (the `.bit` collection's and the `.cell`
+  collection's). Layout 14 changes no row format and no column family. A store stamped 2, 3, 4,
+  5, 6, 7, 8, 9, 10, 11, 12 or 13 is refused.
 - exact economics: `genesis_baseline` (`GenesisBaseline { total_issuance, burnt,
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and

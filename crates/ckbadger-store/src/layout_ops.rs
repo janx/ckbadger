@@ -433,12 +433,39 @@ use rocksdb::DB;
 ///   first round wrote no by-id kind but 0x01) exists outside its
 ///   development, and a store written by such a build would carry 13 too and
 ///   not be refused.
+/// - 14: lane "the `.bit` collection row says what its items' cells did".
+///   A `.bit` collection activity row's actions are the actions of the
+///   AccountCells its transaction created or consumed, on both sync paths
+///   (`db::writer::dotbit::DotbitTxItems` in the indexer): for each
+///   AccountCell created, the action recorded on its out point by the same
+///   call (no previous cell mint, the lock hash changed transfer,
+///   `expired_at` later renew, else update), and recycle for each account
+///   consumed and not created again, each once, in the enum's order; a row
+///   exists exactly when the transaction created or consumed an AccountCell
+///   the index holds. A layout-13 row was the transaction's DAS action
+///   name's action (`transfer_account` a transfer, `edit_manager` an
+///   update, …), for a sub-account action or none "the same account id on
+///   both sides is a transfer" whatever the lock, and an unknown name had no
+///   row: mainnet (block 21,105,057) held 12,134 of 635,208 rows that said
+///   transfer where the feed and the item pages said update or the other
+///   way round, registrations without their rewritten neighbour's update,
+///   recycles without theirs. And a collection's daily counts count a row's
+///   actions by the one collection vocabulary
+///   ([`crate::types::AssetAction::collection_change`]), so a recycle is a
+///   burn transaction, as the feed calls it burned: a layout-13 store
+///   counted none (252,391 `.bit` rows carry a recycle; a `.cell` recycle
+///   row, the one other writer of a recycle, none either). Both change the
+///   `.bit` collection's `identity_collection_activities` rows, its
+///   `collection_activity_daily` rows and its activity count, and the
+///   `.cell` collection's daily rows on a day with a recycle; no row format
+///   and no column family change, so nothing in a row tells which build
+///   wrote it.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 13;
+pub const STORE_LAYOUT: u32 = 14;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -475,7 +502,10 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      be), the Nervape Shadow Lock's testnet deployment imported, named and counted (its data1 \
      reference, as on mainnet), a .bit collection activity row only for a transaction that \
      consumed or created an AccountCell on both sync paths, the DAS balance cells labelled .bit \
-     Balance Cell and the income cells .bit Income Cell";
+     Balance Cell and the income cells .bit Income Cell, a .bit collection activity row's \
+     actions those of the AccountCells its transaction created (the action recorded on each out \
+     point) or consumed and did not create again (recycle) on both sync paths, the DAS action \
+     name deciding neither, and a recycle counted as a burn in a collection's daily counts";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
