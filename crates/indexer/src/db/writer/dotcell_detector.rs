@@ -224,19 +224,24 @@ pub(crate) fn is_expired_takeover(
 /// - the ring root as P is infrastructure and is never named.
 ///
 /// Each pairing is the exact pointer change, a lookup and never a guess. The
-/// Cells contracts' source was read for mainnet's current builds
-/// (LusoCryptoLabs/cells-contracts ac4780e, the build of account type
-/// f86bdba9 and sale lock f1160f64; 6d29dab2 for the account lock and price
-/// type): their account type relinks one predecessor a transaction (a
-/// registration spends one AccountCell and makes two, a recycle spends two
-/// and makes one, every other action is one in, one out; account-cell-type
-/// main.rs 238-277, 834-893). No public commit is the source of the mainnet
-/// deploy build (8b800e1c) or of the testnet builds (spec 2026-09-23 §0 and
-/// Non-Goals spoke of all of them as closed source; re-sync round E). So for
-/// those builds that one transaction cannot relink two neighbours to (or
-/// away from) the same successor is observed, not a guarantee: such a
-/// successor is left unattributed rather than stopping the sync, and its
-/// neighbours become [`DotCellTransitionKind::UnattributedRingLink`].
+/// Cells contracts' source (LusoCryptoLabs/cells-contracts) was read for each
+/// mainnet account-type build after the deploy build (re-sync round E, round
+/// 6, M7, by the node and the repo's `docs/SECURITY.md`): `f86bdba9` from
+/// block 20,515,964 (source ac4780e, whose CI builds it), `99ea60a4` from
+/// 20,583,638 (31e5a89), `e44bd566` from 20,943,808, the live build (6d29dab2,
+/// README 36-39). In each the account type relinks one predecessor a
+/// transaction: the cells under its own script hash are counted
+/// (main.rs 72-74 / 73-75 / 73-75), a registration spends one AccountCell and
+/// makes two (239 / 240 / 240), a recycle spends two and makes one (835 / 854
+/// / 861), every other action is one in, one out (`one_in_one_out`). No
+/// public commit is the source of the deploy build (8b800e1c, blocks
+/// 20,515,861 to 20,515,963: it validated one transaction, the namespace's
+/// genesis) or of the testnet builds (spec 2026-09-23 §0 and Non-Goals spoke
+/// of all of them as closed source; re-sync round E). So for those builds
+/// that one transaction cannot relink two neighbours to (or away from) the
+/// same successor is observed, not a guarantee: such a successor is left
+/// unattributed rather than stopping the sync, and its neighbours become
+/// [`DotCellTransitionKind::UnattributedRingLink`].
 struct RingRelinks {
     /// New `next` → the neighbour that now points there.
     into_new_next: HashMap<[u8; 20], [u8; 20]>,
