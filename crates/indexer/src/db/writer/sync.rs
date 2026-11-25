@@ -349,13 +349,8 @@ impl BatchWriter {
             .store
             .get_cell_dist_cursor()?
             .map(|cursor| cursor.last_processed_block);
-        if hodl_last.is_some_and(|last| last > start_block)
-            || cell_dist_last.is_some_and(|last| last > start_block)
-        {
-            return Ok(true);
-        }
-
-        Ok(false)
+        Ok(hodl_last.is_some_and(|last| last > start_block)
+            || cell_dist_last.is_some_and(|last| last > start_block))
     }
 
     fn tx_index_boundary_block(&self, mode: rocksdb::IteratorMode) -> Option<i64> {
@@ -375,8 +370,8 @@ mod tests {
     use std::sync::Arc;
 
     use ckbadger_store::{
-        keys::sync_meta_keys, AddressBalance, CachedBlockHeader, CkbadgerStore, StoreBatch,
-        SyncStatus, TxIndexEntry,
+        keys::sync_meta_keys, AddressBalance, CachedBlockHeader, CellDistTrackerCursor,
+        CkbadgerStore, HodlTrackerCursor, StoreBatch, SyncStatus, TxIndexEntry,
     };
     use tempfile::TempDir;
 
@@ -1003,6 +998,41 @@ mod tests {
 
         assert!(writer.needs_startup_cleanup(0).unwrap());
         assert!(!writer.needs_startup_cleanup(2).unwrap());
+    }
+
+    #[test]
+    fn test_needs_startup_cleanup_reports_a_tracker_cursor_past_the_start() {
+        // No header, tx row or journal row anywhere: only the tracker cursors speak. A cursor
+        // past start_block means rows of an unfinished tail survived; one at it does not.
+        let (_dir, store, _append_store, writer) = setup();
+        assert!(!writer.needs_startup_cleanup(0).unwrap());
+
+        let mut batch = StoreBatch::new(&store);
+        batch
+            .put_hodl_cursor(&HodlTrackerCursor {
+                holder_count: 1,
+                last_snapshot_date: "20231114".to_string(),
+                last_processed_block: 5,
+            })
+            .unwrap();
+        batch.commit().unwrap();
+        assert!(writer.needs_startup_cleanup(4).unwrap());
+        assert!(!writer.needs_startup_cleanup(5).unwrap());
+
+        // The cell-distribution cursor past start_block with the HODL cursor not past it.
+        let mut batch = StoreBatch::new(&store);
+        batch
+            .put_cell_dist_cursor(&CellDistTrackerCursor {
+                count_by_bucket: [1, 0, 0, 0, 0, 0],
+                total_capacity_by_bucket: [6_100_000_000, 0, 0, 0, 0, 0],
+                last_snapshot_date: "20231114".to_string(),
+                last_processed_block: 7,
+            })
+            .unwrap();
+        batch.commit().unwrap();
+        assert!(writer.needs_startup_cleanup(5).unwrap());
+        assert!(writer.needs_startup_cleanup(6).unwrap());
+        assert!(!writer.needs_startup_cleanup(7).unwrap());
     }
 
     #[test]
