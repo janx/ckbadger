@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use anyhow::{Context, Result};
 use ckbadger_common::{LabelImportConfig, LabelImportResult};
 use ckbadger_store::CkbadgerStore;
@@ -398,9 +399,10 @@ pub fn run_label_import(
 
     // Same role/slug validation the API applies at router build — fail import
     // before writing so overlay mistakes cannot diverge API vs indexer.
-    let _ = collect_script_roles(&scripts, &config.network)?;
+    let network = Network::from_name(&config.network)?;
+    let _ = collect_script_roles(&scripts, network)?;
 
-    import_all(store, &config.network, &tokens, &scripts)
+    import_on(store, network, &tokens, &scripts)
 }
 
 /// Run label import using compile-time bundled data.
@@ -412,15 +414,16 @@ pub fn run_label_import_bundled(store: &CkbadgerStore, network: &str) -> Result<
     );
     let tokens = bundled::udt_labels();
     let scripts = bundled::script_labels();
+    let network = Network::from_name(network)?;
     let _ = collect_script_roles(&scripts, network)?;
-    import_all(store, network, &tokens, &scripts)
+    import_on(store, network, &tokens, &scripts)
 }
 
 /// Collect declared script roles from already-loaded metadata (bundled and/or
 /// workdir overlay). Invalid role strings or a role without a slug fail fast.
 fn collect_script_roles(
     scripts: &[ScriptMetadata],
-    network: &str,
+    network: Network,
 ) -> Result<std::collections::HashMap<String, (String, String)>> {
     let mut roles = std::collections::HashMap::new();
     for script in scripts {
@@ -428,9 +431,8 @@ fn collect_script_roles(
             continue;
         }
         let active = match network {
-            "mainnet" => script.mainnet.is_some(),
-            "testnet" => script.testnet.is_some(),
-            _ => script.mainnet.is_some() || script.testnet.is_some(),
+            Network::Mainnet => script.mainnet.is_some(),
+            Network::Testnet => script.testnet.is_some(),
         };
         if !active {
             continue;
@@ -461,15 +463,30 @@ pub fn effective_script_roles(
 ) -> Result<std::collections::HashMap<String, (String, String)>> {
     let mut tokens = bundled::udt_labels();
     let mut scripts = bundled::script_labels();
+    let network = Network::from_name(network)?;
     if let Some(path) = metadata_path {
         overlay_from_dir(path, &mut tokens, &mut scripts)?;
     }
     collect_script_roles(&scripts, network)
 }
 
+/// [`import_on`] the network `network` names (`Network::from_name`, the one
+/// reader of a network's name: re-sync round E, round 6, M3); the tests'.
+#[cfg(test)]
 pub(crate) fn import_all(
     store: &CkbadgerStore,
     network: &str,
+    tokens: &[TokenMetadata],
+    scripts: &[ScriptMetadata],
+) -> Result<LabelImportResult> {
+    import_on(store, Network::from_name(network)?, tokens, scripts)
+}
+
+/// Import `network`'s labels, roles and deployments (each match on the
+/// network exhaustive: one network's alone, re-sync round E, round 6, M3).
+fn import_on(
+    store: &CkbadgerStore,
+    network: Network,
     tokens: &[TokenMetadata],
     scripts: &[ScriptMetadata],
 ) -> Result<LabelImportResult> {
@@ -498,9 +515,8 @@ pub(crate) fn import_all(
             continue;
         }
         let deployment = match network {
-            "mainnet" => token.mainnet.as_ref(),
-            "testnet" => token.testnet.as_ref(),
-            _ => token.mainnet.as_ref().or(token.testnet.as_ref()),
+            Network::Mainnet => token.mainnet.as_ref(),
+            Network::Testnet => token.testnet.as_ref(),
         };
         if let Some(deployment) = deployment {
             // A malformed metadata entry is collected and skipped; a store
@@ -771,7 +787,7 @@ fn write_token_label(
 
 fn selected_script_deployments(
     script: &ScriptMetadata,
-    network: &str,
+    network: Network,
 ) -> (Vec<ImportDeployment>, Vec<ImportDeployment>) {
     let mainnet = script
         .mainnet
@@ -784,9 +800,8 @@ fn selected_script_deployments(
         .map(ScriptNetworkMetadata::import_deployments)
         .unwrap_or_default();
     match network {
-        "mainnet" => (mainnet, testnet),
-        "testnet" => (testnet, mainnet),
-        _ => (mainnet.into_iter().chain(testnet).collect(), Vec::new()),
+        Network::Mainnet => (mainnet, testnet),
+        Network::Testnet => (testnet, mainnet),
     }
 }
 
@@ -934,7 +949,7 @@ fn deployment_pair(deployment: &ImportDeployment) -> Result<(Vec<u8>, u8)> {
 fn validate_script_registrations(
     store: &CkbadgerStore,
     scripts: &[ScriptMetadata],
-    network: &str,
+    network: Network,
 ) -> Result<ScriptRegistrations> {
     anyhow::ensure!(
         store.cf_handle_exists(ckbadger_store::CF_SCRIPT_VERSIONS),
@@ -1112,6 +1127,7 @@ fn upsert_script_label(
     script: &ScriptMetadata,
     network: &str,
 ) -> Result<()> {
+    let network = Network::from_name(network)?;
     let registrations =
         validate_script_registrations(store, std::slice::from_ref(script), network)?;
     upsert_script_label_validated(store, script, network, &registrations)?;
@@ -1121,7 +1137,7 @@ fn upsert_script_label(
 fn upsert_script_label_validated(
     store: &CkbadgerStore,
     script: &ScriptMetadata,
-    network: &str,
+    network: Network,
     active_registrations: &ScriptRegistrations,
 ) -> Result<()> {
     let family_id = script_family_id(script)?;
@@ -2551,6 +2567,66 @@ canonical_hash_type = "data1"
         );
     }
 
+    /// Re-sync round E, round 6, M3: the import reads the configured name by
+    /// the one carrier (`Network::from_name`). An indexer `Config` with
+    /// `network = "ckb"` passes `validate` (mainnet, by the network guard's
+    /// alias) and hands that name to the startup import, which then imported
+    /// BOTH networks' labels (each `_ =>` arm); now mainnet's alone, and a
+    /// name no network has is refused before anything is written.
+    #[test]
+    fn a_network_alias_imports_its_networks_labels_alone() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path().to_str().unwrap()).unwrap();
+        // The name `Config::validate` accepts and `Config::network` reads as
+        // mainnet, handed as it is to the startup import (`entry.rs`).
+        assert_eq!(
+            crate::parser::registry::Network::from_name("ckb").unwrap(),
+            crate::parser::registry::Network::Mainnet
+        );
+        super::run_label_import(
+            &store,
+            &LabelImportConfig {
+                network: "ckb".to_string(),
+                metadata_path: None,
+            },
+        )
+        .unwrap();
+        let labelled: std::collections::HashSet<Vec<u8>> = store
+            .list_token_label_hashes()
+            .unwrap()
+            .into_iter()
+            .collect();
+        let testnet_only: Vec<Vec<u8>> = bundled::udt_labels()
+            .iter()
+            .filter(|token| !token.disabled && token.mainnet.is_none())
+            .filter_map(|token| token.testnet.as_ref())
+            .map(|deployment| compute_type_hash(deployment).unwrap())
+            .collect();
+        assert!(!testnet_only.is_empty());
+        let imported: Vec<String> = testnet_only
+            .iter()
+            .filter(|hash| labelled.contains(*hash))
+            .map(hex::encode)
+            .collect();
+        assert!(
+            imported.is_empty(),
+            "a mainnet store holds {} testnet-only labels: {imported:?}",
+            imported.len()
+        );
+        let refused = super::run_label_import(
+            &store,
+            &LabelImportConfig {
+                network: "devnet".to_string(),
+                metadata_path: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("unknown CKB network name \"devnet\""),
+            "{refused:#}"
+        );
+    }
+
     /// Re-sync round E, round 6, M1: the Shadow Lock's testnet deployment,
     /// as the chain shows it (the same binary under the same `data1`
     /// reference as mainnet's: 440 live cells since block 15,294,616, the
@@ -3451,7 +3527,7 @@ mod bundled_label_chain_consistency_tests {
                     continue;
                 };
                 let registry_network =
-                    crate::parser::registry::Network::from_is_mainnet(network == "mainnet");
+                    crate::parser::registry::Network::from_name(network).unwrap();
                 let runs = crate::parser::UdtParser::is_udt_code_hash_bytes(
                     registry_network,
                     &crate::rpc::parse_hex_to_bytes(&deployment.code_hash),
@@ -3603,7 +3679,7 @@ mod bundled_label_chain_consistency_tests {
         type_hash: &[u8],
         symbol: &str,
     ) -> TokenInfo {
-        let network = crate::parser::registry::Network::from_is_mainnet(network == "mainnet");
+        let network = crate::parser::registry::Network::from_name(network).unwrap();
         assert!(
             store.get_token(type_hash).unwrap().is_none(),
             "label import writes no token row for {symbol} (0x{})",

@@ -179,20 +179,23 @@ impl Network {
         }
     }
 
-    pub fn from_is_mainnet(is_mainnet: bool) -> Self {
-        if is_mainnet {
-            Self::Mainnet
-        } else {
-            Self::Testnet
-        }
-    }
-
     /// This network's bit in a [`RegisteredPair`]'s network set.
     const fn bit(self) -> u8 {
         match self {
             Self::Mainnet => 0b01,
             Self::Testnet => 0b10,
         }
+    }
+}
+
+/// The network's canonical name ("mainnet", "testnet"), as the configuration
+/// and the metadata files spell it.
+impl std::fmt::Display for Network {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Mainnet => ckbadger_common::NETWORK_MAINNET,
+            Self::Testnet => ckbadger_common::NETWORK_TESTNET,
+        })
     }
 }
 
