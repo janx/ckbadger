@@ -888,11 +888,12 @@ pub(crate) fn coarse_asset_action(actions: &[AssetAction]) -> Option<AssetAction
 ///   points at), or the indexer recorded the rewrite as an unattributed
 ///   `ring_relink` naming it in `metadata.id`.
 ///
-/// A contradiction is an error naming the name and the transaction: own
-/// actions together with a `ring_relink` (which the indexer writes only for
-/// a next-only rewrite), a relink reference from an action that cannot
-/// relink, a relinking action with no id, a `dotcell` action naming no name,
-/// an action no mapping knows.
+/// A contradiction is an error naming the name and the transaction: a
+/// `dotcell` action whose metadata is not JSON, own actions together with a
+/// `ring_relink` (which the indexer writes only for a next-only rewrite), a
+/// relink reference from an action that cannot relink, a relinking action
+/// with no id, a `dotcell` action naming no name, an action no mapping
+/// knows.
 ///
 /// Both sync paths ask it for every transaction of the chain, cellbases
 /// included, and nearly none has a `dotcell` action: such a transaction is
@@ -3005,6 +3006,28 @@ mod tests {
             )]),
             format!(
                 ".cell action \"transfer\" in 0x{} names no name (no metadata.id)",
+                "aa".repeat(32)
+            )
+        );
+    }
+
+    /// Round 4, V3: a `dotcell` action whose stored metadata is not JSON is
+    /// refused in its own words, the parser's error with them (the detector
+    /// writes the metadata with `ProtocolMetadata::from_value`, always JSON;
+    /// a row built without it would read no name).
+    #[test]
+    fn a_dotcell_action_whose_metadata_is_not_json_is_refused() {
+        let action: ProtocolAction = serde_json::from_value(serde_json::json!({
+            "protocol": "dotcell",
+            "action": "transfer",
+            "metadata": "not json",
+        }))
+        .unwrap();
+        let parse_error = serde_json::from_str::<serde_json::Value>("not json").unwrap_err();
+        assert_eq!(
+            dotcell_refusal(&[action]),
+            format!(
+                ".cell action \"transfer\" in 0x{}: metadata: {parse_error}",
                 "aa".repeat(32)
             )
         );
