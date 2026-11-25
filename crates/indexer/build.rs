@@ -277,11 +277,14 @@ struct ProtocolMetadata {
 }
 
 /// The slugs a `fn …(slug: &str)` of the registry's source names in its
-/// match arms (`"slug" =>`). Fails closed (re-sync round E, round 6, M5): the
-/// function not found, a body with no `match slug {`, a match with no slug
-/// arm, or an arm that is neither `"slug" =>` nor the default `_ =>` (an
-/// or-pattern, a guard, a constant, a table) fails the build, naming the line,
-/// so no slug drops out of the set unseen.
+/// match arms (`"slug" =>`), read inside that function's body alone (from its
+/// signature to the line `}` that ends it; round 7, Q3: it read on into the
+/// next function, so a `slug_to_protocol` with no `match slug {` was read by
+/// `slug_to_standard_lock`'s match and its 25 slugs dropped unseen). Fails
+/// closed (round 6, M5): the function not found, a body with no end or no
+/// `match slug {`, a match with no slug arm or no default arm, or an arm that
+/// is neither `"slug" =>` nor `_ =>` (an or-pattern, a guard, a constant, a
+/// table) fails the build, naming the function and the line.
 fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
     let start = source
         .find(signature)
@@ -289,7 +292,10 @@ fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
     // The signature's line, 1-based.
     let first_line = source[..start].lines().count() + 1;
     let lines: Vec<&str> = source[start..].lines().collect();
-    let open = lines
+    let body_end = lines.iter().position(|line| *line == "}").unwrap_or_else(|| {
+        panic!("registry.rs:{first_line}: `{signature}` has no end (a line `}}`) the build can read")
+    });
+    let open = lines[..body_end]
         .iter()
         .position(|line| line.trim_end().ends_with("match slug {"))
         .unwrap_or_else(|| {
