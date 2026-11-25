@@ -468,7 +468,12 @@ use rocksdb::DB;
 ///   four identity collections' `identity_collection_activities` rows, their
 ///   `collection_activity_daily` rows and (`.bit`, `.cell`) their activity
 ///   counts; no row format and no column family change, so nothing in a row
-///   tells which build wrote it.
+///   tells which build wrote it. Registry 14 adds a field to every
+///   `script_families` row (`retired_type_id`, the retired Type ID reference
+///   the registry declares as the family's script, `None` for every other
+///   family): every row's bytes change, and a row written before it lacks
+///   the field and is refused when read, so a layout-14 store written before
+///   registry 14 is rebuilt from genesis.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
@@ -515,8 +520,9 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      row's actions those of its items on both sync paths: a .bit, did:ckb or .bit Cell row the \
      action recorded on each item cell its transaction created and, for one it consumed and did \
      not create again, recycle (.bit) or burn, a .cell row what its transaction did to every name \
-     it touched, the relinked ring neighbour included, the DAS action name deciding none, and a \
-     recycle counted as a burn in a collection's daily counts";
+     it touched, the relinked ring neighbour included, the DAS action name deciding none, a \
+     recycle counted as a burn in a collection's daily counts, and a script family row that holds \
+     the retired Type ID reference the registry declares as its script";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

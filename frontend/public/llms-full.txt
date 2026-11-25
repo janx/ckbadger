@@ -77,8 +77,12 @@ API:
   verifiable. The endpoint is a fixed-size point read and returns 503 until a canonical snapshot
   is published.
 - Script families and references: `/scripts?role=lock|type` filters before pagination and returns
-  full-filter lock-cell code-class totals. `/scripts/{name}` returns registered references,
-  observed versions, deployment chronology and custody evidence, and the family's `category`
+  full-filter lock-cell code-class totals. It lists every family with a version or a retired Type
+  ID reference the registry declares as a script of its own (no version; its reference's code
+  class `retired`: its code cell is gone, nothing can run its code, it follows no upgrade; the
+  family's page answers that reference among its `references`); the pseudo families Type ID and
+  Zero Lock are not listed. `/scripts/{name}` returns registered references, observed versions,
+  deployment chronology and custody evidence, and the family's `category`
   label as the store holds it (`null` for a family that has none): the bundled registry's, which
   labels its token families `udt` (sUDT, xUDT and the xUDT-compatible deployments it lists), or
   the operator's metadata overlay's. A family name, exact `code_hash`/`hash_type`

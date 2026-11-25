@@ -997,6 +997,16 @@ network store too), no re-sync:
   (`both`), `neither` the families with no role, so the four make the whole
   (`locks + types - both + neither = all`, checked in the route; the list's
   first sentence says each).
+- `GET /scripts` — the list holds every family with a version or a declared
+  retired Type ID reference (registry 14: `[<network>.retired]` in the registry,
+  a script whose Type ID code cell is gone, such as `.bit Account (first
+deployment)`): a declaring family has no version (`versionsCount` 0) and its
+  reference's code class is `retired`. The pseudo deployments' families (Type
+  ID, Zero Lock), which have no version and no cell, stay out of it. Its
+  `GET /scripts/{name}` answers no version and, in `references`, its declared
+  reference (hash type `type`, `currentVersionHash` null, custody class
+  `retired`), from the declared block on; a cell under that reference is named
+  by the family, with no `…By` beside the name.
 - `GET /dao/statistics` — `depositCellsCount` (deposits),
   `withdrawalRequestCellsCount` (withdrawal requests) and `liveCellsCount`
   (their total, the live DAO cells); `secondaryIssuance` (shannons): the

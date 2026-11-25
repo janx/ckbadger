@@ -49,8 +49,8 @@ impl ReferenceCode {
 /// Metadata-backed family membership is independent of current executable
 /// resolution. Build once per rollup/request, then resolve each reference form.
 ///
-/// It reads the state at one block, `at_block` (the rollup's block, the bulk
-/// finalize's last block, the API's and label import's synced block): a Type
+/// It reads the state at one block, `at_block` (the live rollup's block, bulk
+/// finalize's last block, the API's synced block): a Type
 /// ID reference the registry declares retired (registry 14, a family row's
 /// [`crate::RetiredTypeId`]) has the declaring family at or past its declared
 /// block, and the old rule below it.
