@@ -6,7 +6,8 @@
 //! by the live path block by block, and over a store the bulk sync built.
 
 use crate::api_layout_pins::{
-    node_block, plain, typed, Chain, FUND, GENESIS_C, GENESIS_CELLBASE, SECONDARY_EPOCH_REWARD,
+    lock_hash, node_block, plain, typed, Chain, FUND, GENESIS_C, GENESIS_CELLBASE,
+    SECONDARY_EPOCH_REWARD,
 };
 use crate::common::*;
 use ckbadger_indexer::rpc::{BlockResponseWithCycles, Script};
@@ -195,6 +196,17 @@ async fn assert_routes_answer(app: &axum::Router, issuer: u8, token_exists: bool
             format!("/assets/objects/items/{token}/cell-versions"),
         ]);
     }
+    // Re-sync round E, round 2, G1: each holder's cells and holdings. An
+    // address's routes describe the CELL (live, its lock the owner) and take
+    // from the id's row only what is the id's: the holder of the cell the
+    // row was not last written from is answered too.
+    for owner in TOKEN_HOLDERS {
+        let address = lock_hash(owner);
+        paths.extend([
+            format!("/addresses/{address}/cells"),
+            format!("/addresses/{address}/holdings"),
+        ]);
+    }
     let mut refused = Vec::new();
     for path in paths {
         let (status, json) = get_json(app, &path).await;
@@ -204,6 +216,9 @@ async fn assert_routes_answer(app: &axum::Router, issuer: u8, token_exists: bool
     }
     assert!(refused.is_empty(), "{when}:\n{}", refused.join("\n"));
 }
+
+/// The locks of the two token cells of both routes.
+const TOKEN_HOLDERS: [u8; 2] = [0x03, 0x04];
 
 /// The live path writes the chain block by block; after each block the API
 /// over the store answers the token's and the class's routes.

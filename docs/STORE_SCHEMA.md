@@ -560,7 +560,12 @@ not live changes nothing of the row or of what its state counts (owner counts, t
 aggregate's live and tier counts). So while a second cell of the id lives, the row says what its
 last event did: live with the last creation's owner, or not live after a spend of either cell. Each
 cell keeps its own out-point row and its own capacity in the class's day and its transaction in the
-class's activity, created and spent. The API lists both cells as live versions of a token. No
+class's activity, created and spent. The API lists both cells as live versions of a token
+(`cell-versions`), and an address's cells and holdings describe each cell (live, its lock the
+owner) beside the id's row (re-sync round E, round 2, G1). The token's detail and the class's item
+list still resolve the live out point by a scan of the m-NFT token out-point rows
+(`get_live_mnft_token_outpoints_by_token_ids`), which refuses a second live out point: an m-NFT
+token has no by-id rows to read its last created cell from (not changed in round E). No
 identity standard's id has two live cells by a chain whose contract's source was read: under its
 validated pair each id is a Type ID (did:ckb, `.bit Cell`) or a place in its ring (`.bit` account,
 `.cell` name), and the binary pairs of the `.bit Cell` and `.bit` AccountCell are no item pairs

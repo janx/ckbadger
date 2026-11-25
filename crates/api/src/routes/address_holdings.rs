@@ -650,11 +650,25 @@ fn classify(
         _ => return Ok(result),
     };
     match &item {
+        // An address's routes describe the CELL (it is live, its lock is its
+        // owner) and take from the id's row only what is the id's (re-sync
+        // round E, round 2, G1). Where one id has one live cell, the row is
+        // that cell's: a row not live, or another owner, is the store
+        // contradicting itself. A Spore's id is its creation's Type ID, one
+        // cell a side (`ObjectOwner::consume_spore` quotes the contracts);
+        // did:ckb's and the `.bit Cell`'s are Type IDs, a `.bit` account's and
+        // a `.cell` name's places in their rings (re-sync round E, rule 3).
+        // An m-NFT token id can have two live cells (re-sync round C, round
+        // 2, R1: the token binary beside the `type` pair, two class cells of
+        // one id) and keeps ONE row, its last event's: what must hold there
+        // is that the row exists (read above).
         Item::Object(entry) => {
-            ensure!(
-                entry.is_live && entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
-                "indexed object liveness/owner contradicts current cell"
-            );
+            if entry.standard != ObjectStandard::MnftToken {
+                ensure!(
+                    entry.is_live && entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
+                    "indexed object liveness/owner contradicts current cell"
+                );
+            }
             result.class = Class::Object;
         }
         Item::Identity(entry) => {
