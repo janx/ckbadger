@@ -107,10 +107,12 @@ impl DotbitWitnessBundle {
     /// runs at `edit_records` and pre-registration only; the Dutch-auction bid
     /// and `transfer_account`'s upgrade branch change records with no key
     /// check): the evidence answers 200 with `witnessUnreadable` saying why
-    /// for an entity the index reads (`routes/asset_protocol.rs`). A census of mainnet at block 21,102,944
-    /// found neither seam on any version of any `.bit` account (991,312
-    /// versions of 250,043 accounts; `docs/STORE_SCHEMA.md`): one network at
-    /// one block, not a guarantee. Not established: the cells earlier
+    /// for an entity the index reads (`routes/asset_protocol.rs`). On mainnet
+    /// at block 21,102,944 the evidence of every version of every `.bit`
+    /// account reads whole (991,312 versions of 250,043 accounts;
+    /// `docs/STORE_SCHEMA.md`), so neither seam has an instance there; the
+    /// census compared no value with the index: one network at one block, not
+    /// a guarantee. Not established: the cells earlier
     /// deployments validated.
     ///
     /// Per AccountCell output: one map lookup by the id and a blake2b of each
