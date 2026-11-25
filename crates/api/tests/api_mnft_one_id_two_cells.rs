@@ -904,7 +904,7 @@ enum Step {
     /// Route (b): the class cell (0 or 1) spent to a plain cell.
     SpendClass(usize),
     /// Route (b): one transaction spends both class cells and re-creates
-    /// them.
+    /// them, and issues the token again (to 0x05).
     TouchBothClasses,
 }
 
@@ -1055,6 +1055,9 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
                 c.tx(t, vec![input], vec![plain(499, 0x02)])
             }
             Step::TouchBothClasses => {
+                // Re-sync round E, round 6, L2: it also issues the token
+                // again (to 0x05), so a mint row of the token's feeds stands
+                // beside two class outputs of the id.
                 let inputs = classes
                     .iter()
                     .map(|(tag, index)| c.input(*tag, *index))
@@ -1063,11 +1066,16 @@ fn sweep_chain(route_b: bool, owners: [u8; 2], steps: &[Step]) -> SweepChain {
                     t,
                     inputs,
                     vec![
-                        typed(499, 0x02, class_type(issuer), &class_data(1)),
-                        typed(499, 0x02, class_type(issuer), &class_data(1)),
+                        typed(330, 0x02, class_type(issuer), &class_data(1)),
+                        typed(330, 0x02, class_type(issuer), &class_data(1)),
+                        typed(330, 0x05, token_type(issuer, false), &token_data()),
                     ],
                 );
                 classes = vec![(t, 0), (t, 1)];
+                token.push(((t, 2), 0x05, false));
+                if !all_owners.contains(&0x05) {
+                    all_owners.push(0x05);
+                }
                 tx
             }
         };

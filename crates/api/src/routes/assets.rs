@@ -2219,14 +2219,12 @@ pub(crate) fn mnft_class_cell_of_tx(
         .filter(|(_, id)| id.as_slice() == class_id)
         .map(|(index, _)| index)
         .collect();
-    let output_index = match outputs.as_slice() {
-        [] => return Ok(None),
-        [index] => *index,
-        many => anyhow::bail!(
-            "transaction outputs {} cells of one class: {}",
-            many.len(),
-            context()
-        ),
+    // Rule M (re-sync round E, round 6, L2): an m-NFT class id can have
+    // several cells (round C, round 2, R1), so a transaction can output more
+    // than one of them; the class cell it names is the one created last, the
+    // highest output index.
+    let Some(output_index) = outputs.into_iter().max() else {
+        return Ok(None);
     };
     let key = ckbadger_store::keys::encode_outpoint(tx_hash, output_index);
     let cell = state

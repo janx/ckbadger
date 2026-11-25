@@ -589,7 +589,8 @@ E, round 4, J1), for an m-NFT token id and an m-NFT class id alike: wherever an 
 cell of the id out of several (live now, created by one transaction, consumed by one transaction),
 it names the one created last (block, transaction index, output index), the cell the row was last
 written from (the token's detail, its row in the class's item list, its feeds' created and consumed
-cell, the lifecycle's created output; `get_live_mnft_token_outpoints_by_token_ids` reads the token
+cell, the lifecycle's created output, the class cell a token's mint row names;
+`get_live_mnft_token_outpoints_by_token_ids` reads the token
 out-point rows to their end and the creating transaction's location only for an id with more than
 one live cell); a count of cells counts every cell and a count of items counts the id once (an
 address holding both cells holds one item in two cells); and a transaction's effect on the id is
