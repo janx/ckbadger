@@ -3130,6 +3130,43 @@ impl AssetAction {
             ),
         }
     }
+
+    /// What this action is from its collection's side: the ONE mapping of an
+    /// item's action to the collection vocabulary. A collection's feed names
+    /// each item's change by it (the API's `collectionContext`) and its daily
+    /// counts count a row's transactions by it
+    /// ([`CollectionActivityDailyCounts::of_actions`]), so the calendar and the
+    /// feed say the same of one row: a Recycle (an expired `.bit` account or
+    /// `.cell` name removed) is burned in both.
+    pub fn collection_change(self) -> CollectionChange {
+        match self {
+            Self::Mint => CollectionChange::Minted,
+            Self::Burn | Self::Recycle => CollectionChange::Burned,
+            Self::Transfer => CollectionChange::Transferred,
+            Self::Renew | Self::Update => CollectionChange::Updated,
+        }
+    }
+}
+
+/// An item's change from its collection's side ([`AssetAction::collection_change`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollectionChange {
+    Minted,
+    Burned,
+    Transferred,
+    Updated,
+}
+
+impl CollectionChange {
+    /// The word a collection feed's item change carries.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minted => "minted",
+            Self::Burned => "burned",
+            Self::Transferred => "transferred",
+            Self::Updated => "updated",
+        }
+    }
 }
 
 // ============================================
@@ -3578,16 +3615,25 @@ pub struct CollectionActivityDailyCounts {
 }
 
 impl CollectionActivityDailyCounts {
-    /// What ONE collection activity row contributes: 1 to each of Mint /
-    /// Transfer / Burn its `actions` contain (a row can add to several);
-    /// Recycle / Renew / Update add nothing. The only rule — both sync paths,
-    /// rollback and verify fold rows through it.
+    /// What ONE collection activity row contributes, by the collection
+    /// vocabulary ([`AssetAction::collection_change`], the words its feed
+    /// shows): 1 to each of minted / transferred / burned its `actions` carry
+    /// (a row can add to several; a Burn and a Recycle in one row are one
+    /// burn transaction); an updated item (a Renew, an Update) adds nothing.
+    /// The only rule — both sync paths, rollback and verify fold rows
+    /// through it.
     pub fn of_actions(actions: &[AssetAction]) -> Self {
-        let has = |action: AssetAction| u64::from(actions.contains(&action));
+        let has = |change: CollectionChange| {
+            u64::from(
+                actions
+                    .iter()
+                    .any(|action| action.collection_change() == change),
+            )
+        };
         Self {
-            mint_transactions: has(AssetAction::Mint),
-            transfer_transactions: has(AssetAction::Transfer),
-            burn_transactions: has(AssetAction::Burn),
+            mint_transactions: has(CollectionChange::Minted),
+            transfer_transactions: has(CollectionChange::Transferred),
+            burn_transactions: has(CollectionChange::Burned),
         }
     }
 
@@ -3785,6 +3831,63 @@ mod tests {
     /// The secp256k1/blake160 code hash: every hex digit class, `0`-`9` and
     /// `a`-`f`, is in it.
     const SECP_CODE_HASH: &str = "9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+
+    /// Lane "the `.bit` collection row says what its items' cells did"
+    /// (layout 14): a collection's feed calls a Recycle "burned"
+    /// (`collectionContext`), so its daily counts count one burn transaction
+    /// for a row that carries one. The row of a `recycle_expired_account`
+    /// that removes one account and rewrites its neighbour counted none: the
+    /// `.bit` collection's calendar showed no burn at all (252,391 mainnet
+    /// rows carry a Recycle).
+    #[test]
+    fn a_row_with_a_recycle_counts_one_burn_transaction_as_its_feed_calls_it_burned() {
+        assert_eq!(
+            CollectionActivityDailyCounts::of_actions(&[AssetAction::Recycle, AssetAction::Update]),
+            CollectionActivityDailyCounts {
+                mint_transactions: 0,
+                transfer_transactions: 0,
+                burn_transactions: 1,
+            }
+        );
+    }
+
+    /// The one collection vocabulary: every item action's change and its
+    /// word, and the daily counts count a row's actions by that change and
+    /// by nothing else (an updated item adds nothing; a Burn and a Recycle in
+    /// one row are one burn transaction).
+    #[test]
+    fn every_item_action_has_one_collection_change_and_the_daily_counts_count_by_it() {
+        use AssetAction::*;
+        for (action, change, word) in [
+            (Mint, CollectionChange::Minted, "minted"),
+            (Transfer, CollectionChange::Transferred, "transferred"),
+            (Burn, CollectionChange::Burned, "burned"),
+            (Recycle, CollectionChange::Burned, "burned"),
+            (Renew, CollectionChange::Updated, "updated"),
+            (Update, CollectionChange::Updated, "updated"),
+        ] {
+            assert_eq!(action.collection_change(), change, "{action:?}");
+            assert_eq!(change.as_str(), word, "{action:?}");
+            let counts = CollectionActivityDailyCounts::of_actions(&[action]);
+            assert_eq!(
+                (
+                    counts.mint_transactions,
+                    counts.transfer_transactions,
+                    counts.burn_transactions
+                ),
+                (
+                    u64::from(change == CollectionChange::Minted),
+                    u64::from(change == CollectionChange::Transferred),
+                    u64::from(change == CollectionChange::Burned),
+                ),
+                "{action:?}"
+            );
+        }
+        assert_eq!(
+            CollectionActivityDailyCounts::of_actions(&[Burn, Recycle]).burn_transactions,
+            1
+        );
+    }
 
     /// resync fix round 4 (the lead's one-allocation key), pinned before the
     /// change: a day's script count key is the pair, byte for byte as the

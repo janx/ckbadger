@@ -235,10 +235,16 @@ activity rows (`object_collection_activities` / `identity_collection_activities`
 { mint_transactions, transfer_transactions, burn_transactions }` (bincode, 24 B). Spore clusters
 (and the sole-Spores sentinel), m-NFT classes and the four identity sentinels alike.
 
-- **Rule.** `CollectionActivityDailyCounts::of_actions`: each activity row adds 1 to each of Mint /
-  Transfer / Burn its `actions` contain (a row can add to more than one); Recycle / Renew / Update
-  add nothing, and a day whose rows add nothing has no row. `CollectionActivityDailyDeltas::add_row`
-  folds a row into its `(collection, day)`; both sync paths and the API test fixtures call it.
+- **Rule.** `CollectionActivityDailyCounts::of_actions`: each activity row adds 1 to each of
+  minted / transferred / burned its `actions` carry, by the one collection vocabulary
+  (`AssetAction::collection_change`, the mapping the API's `collectionContext` names each item's
+  change by): Mint is minted, Transfer transferred, Burn and Recycle burned (a row with both is one
+  burn transaction), Renew and Update updated, which adds nothing. A row can add to more than one,
+  and a day whose rows add nothing has no row. Layout 14: a Recycle added nothing, so the `.bit`
+  collection's calendar showed no burn (252,391 mainnet rows carry one) and a `.cell` recycle
+  (`dotcell:recycle`, the one other writer of a Recycle) none either.
+  `CollectionActivityDailyDeltas::add_row` folds a row into its `(collection, day)`; both sync paths
+  and the API test fixtures call it.
 - **Write.** Live: every site that writes a collection activity row folds it in the same place
   (`ObjectCollectionActivityAccumulator::flush` / `flush_identity`, `resolve_dotbit_tx_activity`,
   the `.cell` row in the activity loop), per block (`CollectionActivityDailyBlockDeltas`);

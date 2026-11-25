@@ -222,14 +222,10 @@ pub(super) struct CollectionContext {
 }
 
 /// An item's change from the collection's side: the item feed's action,
-/// in the collection vocabulary.
+/// in the collection vocabulary, the one mapping the collection's daily
+/// counts count by too (`AssetAction::collection_change`).
 fn change_of(action: AssetAction) -> &'static str {
-    match action {
-        AssetAction::Mint => "minted",
-        AssetAction::Burn | AssetAction::Recycle => "burned",
-        AssetAction::Transfer => "transferred",
-        AssetAction::Renew | AssetAction::Update => "updated",
-    }
+    action.collection_change().as_str()
 }
 
 #[derive(Default)]

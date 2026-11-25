@@ -331,10 +331,11 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
       ? `${formatCount(mints, 'mint')} · ${formatCount(transfers, 'transfer')} · ${formatCount(burns, 'burn')}`
       : undefined;
   // Lane A follow-up: the API's rule (CollectionActivityDailyCounts): a transaction adds one to each
-  // of mint, transfer and burn it carries and nothing for an update, renewal or recycle, over
-  // complete weeks — so the three overlap and are not a partition of the transactions.
+  // of mint, transfer and burn it carries (a recycle is a burn, as the feed calls it) and nothing
+  // for an update or renewal, over complete weeks — so the three overlap and are not a partition
+  // of the transactions.
   const weeklyRule = insights.data?.completeThrough
-    ? `Mints, transfers and burns are counted by complete week through ${insights.data.completeThrough}. A transaction counts once in each of them it carries, and one that only updates, renews or recycles counts in none, so they need not add up to the transactions.`
+    ? `Mints, transfers and burns are counted by complete week through ${insights.data.completeThrough}. A transaction counts once in each of them it carries (a recycle is a burn), and one that only updates or renews counts in none, so they need not add up to the transactions.`
     : undefined;
   const objectMetrics: AssetMetric[] = [
     {
