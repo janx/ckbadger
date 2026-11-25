@@ -946,12 +946,14 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        // The cluster_id comes out of the spore cell's molecule `Bytes` data, which
-        // carries no width guarantee of its own. Bulk sync validates it via
-        // `parse_optional_fixed_protocol_id::<32>`; the live path did not, so the
-        // two modes disagreed on the same cell — and once it reaches a key encoder
-        // a wrong width either panics without context or truncates into another
-        // cluster's key range. Same check, same context, both modes.
+        // A wrong-width cluster id would panic a key encoder without context or
+        // truncate into another cluster's key range. No sync reaches this
+        // refusal: both paths take the cluster id from the one read
+        // (`protocol_cell::read_spore`, `SporeProtocolFacts.cluster_id:
+        // Option<[u8; 32]>`), which refuses another width before either writer
+        // sees the cell (re-sync round E, round 2, G5: the comment named
+        // `parse_optional_fixed_protocol_id`, gone since round C). It guards a
+        // `ParsedSporeCell` built outside that read: this writer's own tests.
         if let Some(cluster_id) = spore.cluster_id.as_deref() {
             if cluster_id.len() != 32 {
                 bail!(
@@ -3122,10 +3124,11 @@ mod tests {
     }
 
     /// A spore's `cluster_id` is a molecule `Bytes` field with no intrinsic
-    /// width guarantee. Bulk sync rejects a wrong width with tx/output context
-    /// (`parse_optional_fixed_protocol_id::<32>`); the live path used to pass it
-    /// straight to the key encoders, where it either truncated into another
-    /// cluster's range or panicked without saying which cell caused it.
+    /// width guarantee. The one read refuses a wrong width before either
+    /// writer sees the cell (`protocol_cell::read_spore`); the writer refuses a
+    /// `ParsedSporeCell` built outside it with tx/output context, where the
+    /// key encoders would truncate into another cluster's range or panic
+    /// without saying which cell caused it.
     #[test]
     fn test_insert_spore_cell_rejects_cluster_id_of_the_wrong_width() {
         let dir = tempfile::tempdir().unwrap();

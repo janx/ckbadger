@@ -9,6 +9,7 @@ import type { FiberChannelDetail, FiberChannelEvidence } from '@/lib/api';
 import producerDetail from '../fixtures/fiber-open-detail.json';
 import producerEvidence from '../fixtures/fiber-evidence-open.json';
 import c07e from '../fixtures/fiber-channel-c07e.json';
+import twoParties from '../fixtures/fiber-open.json';
 import { fullText } from '@/__tests__/utils/full-text';
 import { MEASURE_CHARS } from '@/lib/type-metrics';
 
@@ -579,13 +580,42 @@ describe('FiberChannelBoard', () => {
     // re-pinned for lane exactness, part A (A5 iv): how the CKB divides between the two is not on chain while the
     // commitment is live (its lock holds only the settlement's 20-byte hash; the settlement's
     // witness and outputs show the amounts when it spends the cell), so the page says what the
-    // chain holds (it said the cell holds "the last split both signed")
+    // chain holds (it said the cell holds "the last split both signed").
+    // RE-PINNED (re-sync round E, round 2, G5): the fixture's channel has no observed party, so the
+    // page claims no signed split for it; with the two parties observed it says the two's split.
     expect(live).toHaveTextContent(
-      'The live commitment 0x55555555…555555:1 holds 1,000 CKB. How it divides between the two is not on chain: the lock holds only a 20-byte hash of the split both last signed, and the settlement that spends this cell shows the amounts. The payout waits 1 epoch after the commitment.'
+      'The live commitment 0x55555555…555555:1 holds 1,000 CKB. How it divides is not on chain: the lock holds only a 20-byte hash of a settlement, and the settlement that spends this cell shows the amounts. The payout waits 1 epoch after the commitment.'
     );
     expect(within(live).getByRole('link', { name: /^0x55555555…555555:1$/ })).toHaveAttribute(
       'href',
       `/mainnet/cell/${waitingEvidence.currentCommitment!.txHash}-1`
+    );
+    const { container: two } = render(
+      <FiberChannelBoard
+        channel={{
+          ...(forceClosed as FiberChannelDetail),
+          observedParties: (twoParties as FiberChannelDetail).observedParties,
+        }}
+        evidence={waitingEvidence}
+      />
+    );
+    expect(within(two).getByTestId('live-commitment')).toHaveTextContent(
+      'How it divides between the two is not on chain: the lock holds only a 20-byte hash of the split both last signed, and the settlement that spends this cell shows the amounts.'
+    );
+  });
+
+  it('claims no payments and no signed split for a channel with no observed party (re-sync round E, round 2, G5)', () => {
+    // R6 conditioned the lede, the summary, the step captions and the timeline label on
+    // `saysWhoActed`; the open step's box and the live commitment's split were left: they claimed
+    // payments and a signed split for a cell anyone made or a miner's cellbase.
+    const channel = { ...(forceClosed as FiberChannelDetail), observedParties: [] };
+    render(<FiberChannelBoard channel={channel} evidence={waitingEvidence} />);
+    expect(document.body.textContent).not.toMatch(
+      /pay each other|paid each other|both last signed/
+    );
+    expect(screen.getByTestId('step-1')).toHaveTextContent('the funding cell held the channel');
+    expect(screen.getByTestId('live-commitment')).toHaveTextContent(
+      'How it divides is not on chain: the lock holds only a 20-byte hash of a settlement, and the settlement that spends this cell shows the amounts.'
     );
   });
 

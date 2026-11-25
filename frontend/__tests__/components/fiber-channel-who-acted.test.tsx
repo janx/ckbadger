@@ -19,8 +19,12 @@ import twoParties from '@/__tests__/fixtures/fiber-open.json';
  * owner's change) and for a funding cell spent inside another channel's force close, it states
  * what happened to the funding cell and no more. The channels are the API's own (exported by
  * `api_fiber::every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store`).
+ * Re-sync round E, round 2, G5: also the open step's box ("while the two pay each other off
+ * chain") and the live commitment's "the split both last signed", which claim payments and a signed
+ * split for a cell anyone made or a miner's cellbase.
  */
-const WHO_ACTED = /together|one side|joint signature|Both signed|The parties put|both had signed/;
+const WHO_ACTED =
+  /together|one side|joint signature|Both signed|The parties put|both had signed|pay each other|paid each other|both last signed/;
 /**
  * The page's sentences, without the state's name: "closed together" is the name of the
  * `cooperativelyClosed` state (the hero's state, the timeline's point, the list's filter), not a

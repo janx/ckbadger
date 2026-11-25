@@ -334,11 +334,11 @@ use rocksdb::DB;
 ///     version reads with `from_compatible_slice` and ignores) was put in
 ///     the cluster that field named; the read now takes the fields as the
 ///     contracts do, and the cluster id is field 2 alone;
-///   - (round 2) its live path decided the consumed side of the item
-///     collections' days in the parser stage, ahead of the writer, from
-///     store rows a batch not yet committed writes (the marker, and the
-///     Spore type index row for a consumed Spore's cluster); the writer now
-///     decides it from the item's own row.
+///   - (round 2) its live path decided a consumed Spore's cluster day in the
+///     parser stage, ahead of the writer, from a store row a batch not yet
+///     committed writes (the Spore type index row; an object collection's
+///     consumed side it decided by the pair, with no store read); the writer
+///     now decides it from the item's own row.
 ///
 ///   Round C changes no row format and no column family (round B changes
 ///   the commitment index's key): the marker's key and value are the `.bit`

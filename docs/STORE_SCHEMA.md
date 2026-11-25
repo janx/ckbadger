@@ -816,9 +816,10 @@ namespace includes:
   "Protocol history" above); both read a Spore's cluster id as whatever lay at that field's offset
   up to the table's total size, so a Spore whose `SporeData` has a fourth field was put in the
   cluster that field named (the read now takes the fields as the Spore contracts'
-  `from_compatible_slice` does); and the live path decided the consumed side of the item
-  collections' days in the parser stage from rows a batch not yet committed writes (now the
-  writer, from the item's row, `stats_spore` below). Round C changes no row format and no column
+  `from_compatible_slice` does); and the live path decided a consumed Spore's cluster day in the
+  parser stage from a row a batch not yet committed writes, the Spore type index row (an object
+  collection's consumed side by the pair, with no store read; now the writer, from the item's
+  row, `stats_spore` below). Round C changes no row format and no column
   family. Round D keys `identity_data` by the standard and the id (stated under the row above): a
   layout-12 store keyed every identity by its bare id, so the `.cell` sub-name `alice` under `bit`
   and the `.bit` account `alice.bit` were one row and the second of the two stopped both sync

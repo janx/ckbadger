@@ -390,9 +390,16 @@ function LiveCommitment({
         <ShortId value={commitment.txHash} kind="hash" size="row" />
         <OutpointIndex index={commitment.outputIndex} />
       </Link>{' '}
-      holds {summary(commitment.capacity)}. How it divides between the two is not on chain:{' '}
+      holds {summary(commitment.capacity)}.{' '}
+      {/* Re-sync round E, round 2, G5: the signed split is said only where the row shows the two
+          (`saysWhoActed`, as R6 conditioned the rest). */}
+      {saysWhoActed(channel)
+        ? 'How it divides between the two is not on chain:'
+        : 'How it divides is not on chain:'}{' '}
       {commitment.settlementHash
-        ? 'the lock holds only a 20-byte hash of the split both last signed, and the settlement that spends this cell shows the amounts.'
+        ? saysWhoActed(channel)
+          ? 'the lock holds only a 20-byte hash of the split both last signed, and the settlement that spends this cell shows the amounts.'
+          : 'the lock holds only a 20-byte hash of a settlement, and the settlement that spends this cell shows the amounts.'
         : 'the settlement that spends this cell shows the amounts.'}{' '}
       {commitment.readyEpoch
         ? `The payout can be spent from epoch ${stageEpoch(commitment.readyEpoch, commitment.blockNumber)}.`
@@ -462,21 +469,21 @@ function channelSteps(
         ? `The parties put CKB${channel.udtTypeHash ? ' and the token' : ''} into one cell under Fiber Funding Lock, which only the two of them together can unlock.`
         : `CKB${channel.udtTypeHash ? ' and the token' : ''} went into one cell under Fiber Funding Lock, which only its two key holders together can unlock.`,
       carries: { index: channel.fundingOutputIndex, role: 'Fiber funding' },
+      // Re-sync round E, round 2, G5: payments off chain are said only where the row shows the
+      // two (`saysWhoActed`); otherwise what the funding cell did.
       box:
         channel.state === 'open'
           ? {
               head: `Still open after ${lifetime}`,
-              lines: [
-                'the funding cell holds the channel',
-                'while the two pay each other off chain',
-              ],
+              lines: saysWhoActed(channel)
+                ? ['the funding cell holds the channel', 'while the two pay each other off chain']
+                : ['the funding cell holds the channel'],
             }
           : {
               head: `→ step 2, ${lifetime} later`,
-              lines: [
-                'the funding cell held the channel',
-                'while the two paid each other off chain',
-              ],
+              lines: saysWhoActed(channel)
+                ? ['the funding cell held the channel', 'while the two paid each other off chain']
+                : ['the funding cell held the channel'],
             },
     },
   ];

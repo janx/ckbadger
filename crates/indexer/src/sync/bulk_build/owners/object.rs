@@ -2264,14 +2264,17 @@ impl ObjectOwner {
 
     /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
     /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
-    /// cells are counted by the whole script (`type_.as_slice() ==
-    /// issuer_type.as_slice()`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
+    /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
+    /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
+    /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
+    /// args[..])`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
     /// Ok(Action::Update)`, `(1, 0) => Ok(Action::Destroy)`, `_ =>
-    /// Err(Error::IssuerCellsCountError)`, and a creation's args are its Type ID
-    /// (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN] { return
-    /// Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
-    /// first_output_index)`). The issuer id is the first 20 bytes of the script's
-    /// hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
+    /// Err(Error::IssuerCellsCountError)`, and in every version a creation's
+    /// args are its Type ID (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN]
+    /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
+    /// first_output_index)`): one creation an args, which holds the conclusion
+    /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
+    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
     /// more (token) bytes, so no id names two standards. The checks below are the
     /// store contradicting itself (re-sync round C, round 2, R1).
     fn consume_mnft_issuer(&mut self, issuer_id: &[u8; 20]) -> Result<()> {
