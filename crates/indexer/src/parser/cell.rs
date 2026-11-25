@@ -73,7 +73,18 @@ impl ParsedCell {
 pub struct CellParser;
 
 impl CellParser {
+    /// Every output of `tx`, with its data. Outputs and outputs data of
+    /// different lengths are refused (re-sync round E, round 2, F4: the
+    /// lists were zipped, so an output with no data was dropped silently).
     pub fn parse_outputs(tx: &TransactionView) -> Result<Vec<ParsedCell>> {
+        if tx.outputs.len() != tx.outputs_data.len() {
+            anyhow::bail!(
+                "transaction outputs mismatch: tx_hash={}, outputs={}, outputs_data={}",
+                tx.hash,
+                tx.outputs.len(),
+                tx.outputs_data.len()
+            );
+        }
         tx.outputs
             .iter()
             .zip(tx.outputs_data.iter())

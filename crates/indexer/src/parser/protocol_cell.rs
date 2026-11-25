@@ -709,7 +709,8 @@ pub(crate) fn log_protocol_cell_read(
             // account, so it is a `.bit` identity like any other, indexed
             // under its id, and the writer's merge keeps the name its row
             // holds, if any (re-sync round D, rule 3). The one line both
-            // paths log (`parser/dotbit.rs`).
+            // paths log: both call this function (the live
+            // `live_protocol_outputs`, the bulk `parse_protocol_facts`).
             warn!(
                 network = network_name(network),
                 block = block_number,

@@ -24,6 +24,8 @@ pub(crate) mod token_helpers;
 pub mod types;
 pub(crate) mod undo;
 
+#[cfg(test)]
+pub(crate) use batch::live_protocol_outputs;
 #[doc(hidden)]
 pub use batch::stage_entity_stats_undo_retention;
 #[doc(hidden)]
