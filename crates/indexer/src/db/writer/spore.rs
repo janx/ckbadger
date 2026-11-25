@@ -26,6 +26,26 @@ use crate::sync::types::{EntityDailyChanges, EntityDateKey};
 use super::BatchWriter;
 use crate::sync::dob_decode_worker::{merge_media_sources, DobOutcome};
 
+/// The one error of a consumed Spore cell whose Spore `spore_data` holds no
+/// row of, on both sync paths (re-sync round E, round 2, F3, the Spore's twin
+/// of round D's R1). The consumed cell names the id: on the live path its
+/// out-point row, on the bulk sync its kept facts. No chain reaches it on a
+/// store one build wrote: the Spore's row and its out-point rows are written
+/// together where the cell is created (live `insert_spore`, one call in the
+/// creating block's scope; bulk `ObjectOwner::insert_spore` from the cell's
+/// own facts, the facts its consumption reads), no writer deletes a Spore row
+/// (a consume keeps it, not live), and a rollback restores both from the same
+/// block's journal. The caller names the consumed cell
+/// ([`super::dotbit::consumed_cell`]).
+pub(crate) fn missing_spore_at_consume(spore_id: &[u8]) -> anyhow::Error {
+    anyhow::anyhow!(
+        "missing spore during consume: spore_id=0x{}: the consumed cell names it (live: its \
+         out-point row; bulk: its kept facts) and spore_data holds no row of it, though the two \
+         are written together where the cell is created: the store contradicts itself",
+        hex::encode(spore_id)
+    )
+}
+
 /// How a collection's per-owner counter key encodes its owner.
 ///
 /// Every identity standard but `.cell` stores a full 32-byte lock hash. `.cell`
@@ -1351,8 +1371,9 @@ impl BatchWriter {
     /// row of the id is [`super::dotbit::missing_identity_at_consume`] (the
     /// caller names the cell).
     ///
-    /// For a Spore: returns the `collection_id` (cluster_id or sentinel)
-    /// if consumed, or `None` if entry not found.
+    /// For a Spore: returns the `collection_id` (cluster_id or sentinel), or
+    /// `None` for a Spore in no cluster; a Spore with no row of the id is
+    /// [`missing_spore_at_consume`] (the caller names the cell).
     /// Bails on double-consume (identity or spore already consumed).
     pub(crate) fn consume_spore(
         &self,
@@ -1485,7 +1506,7 @@ impl BatchWriter {
             }
             return Ok(cluster_id);
         }
-        Ok(None)
+        Err(missing_spore_at_consume(spore_id))
     }
 
     pub fn update_spore_type_index_batch(
@@ -3700,6 +3721,32 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// Re-sync round E, round 2, F3 (the Spore's twin of round D's R1): a
+    /// consumed Spore cell whose out-point row names a Spore `spore_data`
+    /// holds no row of is the store contradicting itself: an error naming the
+    /// id (the caller names the consumed cell), as the bulk sync's.
+    #[test]
+    fn a_consumed_spore_cell_whose_spore_has_no_row_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let mut batch = StoreBatch::new(writer.store());
+        let mut state = writer
+            .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
+        let error = writer
+            .consume_spore(None, &[0x74; 32], 7, &[0x73; 32], &mut batch, &mut state)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(&format!(
+                "missing spore during consume: spore_id=0x{}: the consumed cell names it",
+                hex::encode([0x74; 32])
+            )),
+            "{error}"
+        );
     }
 
     #[test]

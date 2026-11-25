@@ -734,7 +734,9 @@ impl ObjectOwner {
             CellProtocolFacts::DidCkb(did) => self
                 .consume_did(did.did_id.as_slice())
                 .with_context(consumed),
-            CellProtocolFacts::Spore(spore) => self.consume_spore(spore.spore_id.as_slice()),
+            CellProtocolFacts::Spore(spore) => self
+                .consume_spore(spore.spore_id.as_slice())
+                .with_context(consumed),
             CellProtocolFacts::MnftIssuer(issuer) => self.consume_mnft_issuer(&issuer.issuer_id),
             CellProtocolFacts::MnftClass(class) => self.consume_mnft_class(&class.class_id),
             CellProtocolFacts::MnftToken(token) => self.consume_mnft_token(&token.token_id),
@@ -2164,12 +2166,10 @@ impl ObjectOwner {
     /// cluster's. The checks below are the store contradicting itself (re-sync
     /// round C, round 2, R1).
     fn consume_spore(&mut self, spore_id: &[u8]) -> Result<()> {
-        let entry = self.spore_entries.get_mut(spore_id).ok_or_else(|| {
-            anyhow!(
-                "missing spore during consume: spore_id=0x{}",
-                hex::encode(spore_id)
-            )
-        })?;
+        let entry = self
+            .spore_entries
+            .get_mut(spore_id)
+            .ok_or_else(|| crate::db::writer::missing_spore_at_consume(spore_id))?;
         if entry.standard != ObjectStandard::Spore {
             bail!(
                 "consume_spore expected spore entry, found {:?}: spore_id=0x{}",
@@ -3457,6 +3457,23 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// Re-sync round E, round 2, F3: the bulk sync's consume of a Spore its
+    /// map holds no entry of is the live path's error, word for word
+    /// (`missing_spore_at_consume`; `apply_input` names the consumed cell as
+    /// the live path's caller does).
+    #[test]
+    fn a_consume_of_a_spore_with_no_row_is_the_live_paths_error() {
+        let mut owner = ObjectOwner::default();
+        let error = owner.consume_spore(&[0x61; 32]).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!(
+                "missing spore during consume: spore_id=0x{}: the consumed cell names it",
+                hex::encode([0x61; 32])
+            )),
+            "{error}"
+        );
     }
 
     /// Identity holder / activity counters that leave their range name the
