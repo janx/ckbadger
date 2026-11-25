@@ -285,8 +285,14 @@ pub struct FiberActionCell {
 /// reader: an error, never a guess.
 ///
 /// The channel is named only when its row exists in `store` (the request's
-/// view). A `committed` transaction's funding cell always has one, and an
-/// index row always names an existing channel: a missing row is an error. A
+/// view). A `committed` transaction's funding cell always has one in a store
+/// whose bulk build has finished (the bulk sync streams `tx_actions` with its
+/// blocks and writes the Fiber families at finalize), and an index row always
+/// names an existing channel: a missing row is an error. During a bulk
+/// session the transaction's page already refuses for its own missing final
+/// rows (`routes/transactions.rs`, "missing canonical output state" for an
+/// output with neither a live marker, written at finalize, nor a consumed
+/// row; re-sync round E, round 2, G2), so the error stays. A
 /// tx-pool row (`committed` false) resolves against the committed store: a
 /// pending open's funding cell has no channel row until the block, so it
 /// names none; and it never says a cell belongs to no channel (`no_channel`).

@@ -224,11 +224,19 @@ pub(crate) fn is_expired_takeover(
 /// - the ring root as P is infrastructure and is never named.
 ///
 /// Each pairing is the exact pointer change, a lookup and never a guess. The
-/// Cells contracts are closed source (spec 2026-09-23 §0 and Non-Goals), so
-/// that one transaction cannot relink two neighbours to (or away from) the
-/// same successor is observed, not a guarantee: such a successor is left
-/// unattributed rather than stopping the sync, and its neighbours become
-/// [`DotCellTransitionKind::UnattributedRingLink`].
+/// Cells contracts' source was read for mainnet's current builds
+/// (LusoCryptoLabs/cells-contracts ac4780e, the build of account type
+/// f86bdba9 and sale lock f1160f64; 6d29dab2 for the account lock and price
+/// type): their account type relinks one predecessor a transaction (a
+/// registration spends one AccountCell and makes two, a recycle spends two
+/// and makes one, every other action is one in, one out; account-cell-type
+/// main.rs 238-277, 834-893). No public commit is the source of the mainnet
+/// deploy build (8b800e1c) or of the testnet builds (spec 2026-09-23 §0 and
+/// Non-Goals spoke of all of them as closed source; re-sync round E). So for
+/// those builds that one transaction cannot relink two neighbours to (or
+/// away from) the same successor is observed, not a guarantee: such a
+/// successor is left unattributed rather than stopping the sync, and its
+/// neighbours become [`DotCellTransitionKind::UnattributedRingLink`].
 struct RingRelinks {
     /// New `next` → the neighbour that now points there.
     into_new_next: HashMap<[u8; 20], [u8; 20]>,
