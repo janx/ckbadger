@@ -1232,10 +1232,15 @@ async fn default_run_reads_the_token_directory_envelope() {
     let dir = tempfile::tempdir().unwrap();
     let declaration_path = declaration(dir.path(), NODE_VERSION);
 
-    // A network with no incident selectors: the directory is the only source
-    // of candidates, so a directory that cannot be read leaves nothing.
+    // RE-PINNED (re-sync round E, round 6, M3): it ran on a network named
+    // "devnet", which had no incident selectors only through the default arm
+    // M3 removed (`incident_selectors` takes the network's carrier now, and a
+    // name no network has is refused). On testnet the one incident selector
+    // is a candidate beside the directory's token; the fixture's export does
+    // not hold it, so the run is not complete, and the directory's token is
+    // still read from the envelope and matched: the subject held.
     let wiring = Wiring {
-        network: "devnet",
+        network: "testnet",
         entities: vec![],
         ..wiring(&api, &node, &declaration_path, &type_hash)
     };
@@ -1243,13 +1248,22 @@ async fn default_run_reads_the_token_directory_envelope() {
 
     assert_eq!(
         result.status,
-        CheckStatus::Pass,
+        CheckStatus::Inconclusive,
         "detail: {:?}, findings: {:?}",
         result.detail,
         result.findings
     );
-    assert_eq!(result.items_checked, 1);
     let detail = result.detail.clone().unwrap_or_default();
+    assert!(
+        detail.starts_with("1 entity/entities matched chain-derived amounts"),
+        "the directory's token was read and matched: {detail}"
+    );
+    let incident = "token:0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a: \
+                    the export did not return this entity";
+    assert!(
+        detail.ends_with(incident) && !detail.contains(&type_hash),
+        "only the incident selector is not complete: {detail}"
+    );
     assert!(
         !detail.contains("token directory could not be listed"),
         "no candidate gap may be reported: {detail}"
