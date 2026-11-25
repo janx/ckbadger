@@ -64,8 +64,11 @@ const detail: MnftItemDetail = {
   permissions: protocol.decoded.permissions,
   claimed: protocol.decoded.claimed,
   locked: protocol.decoded.locked,
-  txHash: protocol.cell.txHash,
-  outputIndex: protocol.cell.outputIndex,
+  // Re-pinned (re-sync round E, round 6, L3): the detail names its live cell, and the page finds
+  // that cell among the versions it is served (it named the producer's first version, which the
+  // board's three owners below do not hold): the third owner's, the live one.
+  txHash: threeOwners().versions[2].cell.txHash,
+  outputIndex: threeOwners().versions[2].cell.outputIndex,
   class: {
     classId: id.slice(0, 50),
     issuerId: id.slice(0, 42),

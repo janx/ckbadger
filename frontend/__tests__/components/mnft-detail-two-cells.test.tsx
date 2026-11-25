@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { server } from '@/__tests__/msw/server';
 import { textRunPx } from '@/__tests__/utils/tailwind-box';
+import { pagedRead } from '@/__tests__/utils/paged-read';
 import { MnftDetail } from '@/components/asset/mnft-detail';
 import bothLive from '@/__tests__/fixtures/mnft-two-cells/both-live.json';
 import oneSpentRowLive from '@/__tests__/fixtures/mnft-two-cells/one-spent-row-live.json';
@@ -24,7 +25,7 @@ interface Answers {
   collection: Record<string, unknown>;
 }
 
-const EMPTY_PAGE = { data: [], total: 0, limit: 20, nextCursor: null, hasMore: false };
+const EMPTY_PAGE = pagedRead({ data: [], total: 0, limit: 20, nextCursor: null, hasMore: false });
 
 function serve(answers: Answers) {
   server.use(
