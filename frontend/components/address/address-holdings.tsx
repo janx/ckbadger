@@ -584,7 +584,9 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
   )
     throw new Error('Address class occupied capacities do not equal total');
   // The Address board's class headers: "5 cells · X CKB held", "9 kinds in 15 cells · X CKB held",
-  // "14 in 7 collections · X CKB held" (an object is its own cell).
+  // "14 in 7 collections · X CKB held" (the cells; an object is its own cell but for an m-NFT
+  // token id with two cells, one object in two: the counts of objects count it once, the cells
+  // twice; re-sync round E, round 6, L1).
   const held_ = (kind: AddressCellClass) => (
     <>
       <CkbAmount

@@ -1177,6 +1177,37 @@ async fn sweep_routes(
         let path = format!("/addresses/{}/holdings", lock_hash(*owner));
         let (status, body) = get_json(app, &path).await;
         if status == StatusCode::OK {
+            // Re-sync round E, round 6, L1: one answer counts items one way:
+            // `holdings.object` = the sum of `objectComposition` = the sum of
+            // the object groups' `itemCount` = the sum of each group's
+            // `compositionCounts`.
+            let sum = |value: &serde_json::Value| -> i64 {
+                value
+                    .as_object()
+                    .map(|counts| counts.values().filter_map(|v| v.as_i64()).sum())
+                    .unwrap_or(0)
+            };
+            let groups = body["objectCollections"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let counts = (
+                body["holdings"]["object"].as_i64().unwrap_or(-1),
+                sum(&body["objectComposition"]),
+                groups
+                    .iter()
+                    .filter_map(|g| g["itemCount"].as_i64())
+                    .sum::<i64>(),
+                groups
+                    .iter()
+                    .map(|g| sum(&g["compositionCounts"]))
+                    .sum::<i64>(),
+            );
+            if !(counts.0 == counts.1 && counts.1 == counts.2 && counts.2 == counts.3) {
+                wrong.push(format!(
+                    "{when}: {path}: (holdings.object, objectComposition, itemCount, compositionCounts) {counts:?}"
+                ));
+            }
             let stated = (
                 body["holdings"]["object"].as_i64(),
                 body["classes"]["object"]["cellCount"].as_i64(),

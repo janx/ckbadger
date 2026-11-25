@@ -665,7 +665,9 @@ index in one pinned read view. It returns:
 - `depositCellsCount`, `withdrawalRequestCellsCount`, `daoUnclaimedCompensation`,
   `estimatedApc` (string, or null without current DAO cells).
 - `objectComposition`: fixed counters `pureCkb`, `btcCkb`,
-  `decentralizedMixture`, `centralizedMixture`, `unknown`, `decodePending`.
+  `decentralizedMixture`, `centralizedMixture`, `unknown`, `decodePending`, of the
+  objects held, each id once: they sum to `holdings.object` (an m-NFT token id held in
+  two cells counts once; re-sync round E, round 6, L1).
 - `objectCollections`: `{id: string|null, standard: string, name: string|null,
 itemCount: number, compositionCounts: <the same six counters>}`. These are
   whole-owner totals, independent of the currently displayed item page.

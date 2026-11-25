@@ -808,7 +808,11 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
             );
             if let Item::Object(entry) = item {
                 let (name, tier) = object_collection(&state.store, &entry)?;
-                composition.add(tier)?;
+                // `objectComposition` counts items, each id once, as
+                // `holdings.object` (re-sync round E, round 6, L1).
+                if first_cell {
+                    composition.add(tier)?;
+                }
                 let standard = entry.standard.asset_standard().to_string();
                 let key = (
                     standard.clone(),

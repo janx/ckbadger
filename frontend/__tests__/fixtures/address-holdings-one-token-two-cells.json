@@ -1,0 +1,75 @@
+{
+  "balance": "100000000000",
+  "classes": {
+    "dao": {
+      "capacity": "0",
+      "cellCount": 0,
+      "occupiedCapacity": "0"
+    },
+    "identity": {
+      "capacity": "0",
+      "cellCount": 0,
+      "occupiedCapacity": "0"
+    },
+    "object": {
+      "capacity": "100000000000",
+      "cellCount": 2,
+      "occupiedCapacity": "26600000000"
+    },
+    "plain": {
+      "capacity": "0",
+      "cellCount": 0,
+      "occupiedCapacity": "0"
+    },
+    "script": {
+      "capacity": "0",
+      "cellCount": 0,
+      "occupiedCapacity": "0"
+    },
+    "token": {
+      "capacity": "0",
+      "cellCount": 0,
+      "occupiedCapacity": "0"
+    }
+  },
+  "daoCellsCapacity": "0",
+  "daoUnclaimedCompensation": "0",
+  "depositCellsCount": 0,
+  "estimatedApc": null,
+  "holdings": {
+    "dao": 0,
+    "identity": 0,
+    "object": 1,
+    "token": 0
+  },
+  "liveCellsCount": 2,
+  "lockScriptHash": "0xad316c44980df4736e26a0dd6efe24118a928655a25c297553f5113645934388",
+  "objectCollections": [
+    {
+      "compositionCounts": {
+        "btcCkb": 0,
+        "centralizedMixture": 0,
+        "decentralizedMixture": 0,
+        "decodePending": 0,
+        "pureCkb": 1,
+        "unknown": 0
+      },
+      "id": "0x757575757575757575757575757575757575757500000000",
+      "itemCount": 1,
+      "name": "Twice",
+      "standard": "m-nft"
+    }
+  ],
+  "objectComposition": {
+    "btcCkb": 0,
+    "centralizedMixture": 0,
+    "decentralizedMixture": 0,
+    "decodePending": 0,
+    "pureCkb": 1,
+    "unknown": 0
+  },
+  "occupiedCapacity": "26600000000",
+  "otherCellsFreeCapacity": "73400000000",
+  "otherCellsOccupiedCapacity": "26600000000",
+  "withdrawalRequestCellsCount": 0
+}
