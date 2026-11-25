@@ -40,8 +40,10 @@ describe('the held lines of the asset lists (logic SHOULD 4): where the right pa
   const names = registryNames();
   it('reads the registry', () => {
     expect(names.length).toBeGreaterThan(50);
-    // the longest name today; a longer one moves the arithmetic below and fails it
-    expect(longest(names)).toBe('Godwoken ETH Account Lock');
+    // the longest name today; a longer one moves the arithmetic below and fails it (re-pinned,
+    // registry 14: the 31 glyphs of ".bit Account (first deployment)" passed the 25 of
+    // "Godwoken ETH Account Lock"; it still fits a 360 px phone's line of its own, below)
+    expect(longest(names)).toBe('.bit Account (first deployment)');
   });
 
   // Re-pinned on purpose (the ink and size roles round): the share is a value, at 13 px, and its
@@ -60,7 +62,7 @@ describe('the held lines of the asset lists (logic SHOULD 4): where the right pa
     // phone's tight size
     const name = small(longest(names).length);
     const byHash = small('lock '.length + shortChars(SHORT_FORMS.tight.hash));
-    expect(name).toBeCloseTo(195, 10);
+    expect(name).toBeCloseTo(241.8, 10);
     expect(byHash).toBeCloseTo(124.8, 10);
     // under the bar at both widths for the longest name; by its hash, under at 360, beside at 390
     expect(together(left, name)).toBeGreaterThan(PHONE_LINE_PX[390]);
