@@ -585,7 +585,13 @@ the key namespace at `edit_records`; its label is read by no line of `contracts/
 `libs/das-core`): the protocol evidence then says `witnessUnreadable` for an entity the index reads
 (`routes/asset_protocol.rs`, the record's `from_utf8`). Not established: the cells earlier
 deployments of the account type validated (v1 entities among them); the source read covers the
-current contracts alone. Measured on mainnet to block 21,099,256 (a store
+current contracts alone. A census of mainnet at block 21,102,944 (round 6, M2: every version of
+every `.bit` account the store holds, asked of the protocol evidence): 250,043 accounts, 991,312
+versions, the entities read whole v2 212,545, v3 555,545, v4 223,222 (no v1), and the evidence
+reads every one (`witnessUnreadable` none): at that block the index's read and the evidence's
+whole read agree on every version of every `.bit` account, and neither seam has an instance there.
+It is a census of one network at one block, not a guarantee of the contracts, and says nothing of
+the testnet. Measured on mainnet to block 21,099,256 (a store
 synced by 4535d291): 250,043 `.bit` accounts, 5,859 live; none named by its id in hex, none whose
 name does not end in `.bit`, none without `registered_at` or `status` (status values seen: 0, 1,
 3, 153). So at that tip the merge's "else the row's" and "else none" shapes have no instance; the

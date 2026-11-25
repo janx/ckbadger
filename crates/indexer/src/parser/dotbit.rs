@@ -102,7 +102,10 @@ impl DotbitWitnessBundle {
     /// re-read the same way (proposal-cell-type 735-743). (2) A record's
     /// `label` that is not UTF-8, which no line of the source checks: the
     /// evidence then says `witnessUnreadable` for an entity the index reads
-    /// (`routes/asset_protocol.rs`). Not established: the cells earlier
+    /// (`routes/asset_protocol.rs`). A census of mainnet at block 21,102,944
+    /// found neither seam on any version of any `.bit` account (991,312
+    /// versions of 250,043 accounts; `docs/STORE_SCHEMA.md`): one network at
+    /// one block, not a guarantee. Not established: the cells earlier
     /// deployments validated.
     ///
     /// Per AccountCell output: one map lookup by the id and a blake2b of each
