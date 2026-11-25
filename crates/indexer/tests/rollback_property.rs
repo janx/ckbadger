@@ -464,7 +464,9 @@ async fn rollback_property_with_derive(
 }
 
 /// [`rollback_property_with_derive`] on the stores of `network` (re-sync
-/// round B, round 2: the testnet P2WSH chain).
+/// round B, round 2: the testnet P2WSH chain): [`rolled_back_on`], then the
+/// replay of `fork+1..=tip` under the same plan equals the store before the
+/// rollback, the journal included.
 async fn rollback_property_with_derive_on(
     network: &str,
     chain: &[BlockResponseWithCycles],
@@ -473,6 +475,37 @@ async fn rollback_property_with_derive_on(
     fork: usize,
     derive: Option<Derive>,
 ) -> Result<(), String> {
+    let Some((rolled, at_tip)) = rolled_back_on(network, chain, plan, tip, fork, derive).await?
+    else {
+        // A reset aggregate is derived again by the scheduler; the replay
+        // check below needs the store as it was, so it is skipped.
+        return Ok(());
+    };
+    sync_prefix(&rolled, chain, plan, fork + 1, tip).await;
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &at_tip,
+        &format!("replay {} ..= {tip} after rollback to {fork}", fork + 1),
+    )
+}
+
+/// The rollback half of the property: `chain` synced to `tip` under `plan`
+/// and rolled back to `fork` equals, byte for byte (the journal included), a
+/// store that synced only to `fork` with the same batch boundaries. The
+/// rolled-back stores and the dump of the store at `tip`, for the replay;
+/// `None` when the rollback reset a derived aggregate (the replay is then
+/// skipped). Split out of [`rollback_property_with_derive_on`] by lane "the
+/// `.bit` collection row says what its items' cells did", round 4, V1, so a
+/// replay that cuts a two-day batch can be compared in its own way
+/// ([`rollback_property_across_a_day_inside_a_batch`]).
+async fn rolled_back_on(
+    network: &str,
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+    fork: usize,
+    derive: Option<Derive>,
+) -> Result<Option<(Stores, Dump)>, String> {
     let rolled = open_stores_on(network);
     sync_with_derive(&rolled, chain, plan, tip, derive).await;
     let at_tip = dump_domain(&rolled.domain);
@@ -489,22 +522,137 @@ async fn rollback_property_with_derive_on(
             &without_aggregates(dump_domain(&reference.domain)),
             &format!("rollback {tip} -> {fork} (aggregates reset)"),
         )?;
-        // A reset aggregate is derived again by the scheduler; the replay
-        // check below needs the store as it was, so it is skipped.
-        return Ok(());
+        return Ok(None);
     }
     compare_dumps(
         &dump_domain(&rolled.domain),
         &dump_domain(&reference.domain),
         &format!("rollback {tip} -> {fork}"),
     )?;
+    Ok(Some((rolled, at_tip)))
+}
 
+/// The UTC+8 day of `block` (its header's timestamp; the chains of this file
+/// keep their timestamps rising, so it is the block's chain-time day).
+fn block_day(block: &BlockResponseWithCycles) -> u32 {
+    let time =
+        u64::from_str_radix(block.block.header.timestamp.trim_start_matches("0x"), 16).unwrap();
+    keys::stats_day_yyyymmdd(time as i64).unwrap()
+}
+
+/// The sealer block of the two-day batch of `plan` that a replay from
+/// `fork + 1` cuts: the batch holds `fork` and `fork + 1` and blocks of two
+/// UTC+8 days, and its sealer is its first block of the later day. `None`
+/// when the replay cuts no batch, or cuts a batch of one day.
+fn sealer_of_the_cut_two_day_batch(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    fork: usize,
+) -> Option<usize> {
+    let batch = plan
+        .iter()
+        .find(|batch| batch.contains(&fork) && batch.contains(&(fork + 1)))?;
+    let first_day = block_day(&chain[*batch.start()]);
+    batch
+        .clone()
+        .find(|&block| block_day(&chain[block]) != first_day)
+}
+
+/// The rollback property for a plan whose live batches may hold two UTC+8
+/// days, for a fork at every block of `forks` (lane "the `.bit` collection
+/// row says what its items' cells did", round 4, V1), with what holds of it
+/// by design:
+/// - the parser ahead of the writer writes the store the writer writes in
+///   turn, and the rollback half ([`rolled_back_on`]) byte for byte, the
+///   journal included;
+/// - the replay: for a fork whose replay cuts no two-day batch, the whole
+///   dump equals the store before the rollback, as in
+///   [`rollback_property_with_derive_on`]; for a fork whose replay cuts one
+///   (the fork the batch's last block of the earlier day), every domain row
+///   outside `reorg_undo_log_by_block` equals it, and every journal row that
+///   differs is a row of the batch's sealer block.
+///
+/// The sealer's journal may differ by design (`docs/prompts/REORG_HANDLING.md`,
+/// "Numbered by key", and "Tip summaries and the counters journaled per
+/// block"): a batch that holds blocks of a day and of a later one writes the
+/// sealed day's DAO snapshot row (`stats_dao` `0x08 ‖ day`) in the sealer
+/// block's scope, journaled; the replayed batch that starts at the sealer
+/// holds one day and writes no sealed row, the row standing as the tip
+/// summary left it (`write_dao_daily_snapshots`,
+/// `refresh_latest_dao_statistics`). Held on its own by
+/// `protocol_chain_journal_is_one_byte_string_every_time_the_live_path_writes_it`
+/// and `the_open_day_dao_snapshot_is_a_function_of_the_tip`.
+async fn assert_rollback_properties_across_days_inside_batches(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+    forks: &[usize],
+) {
+    let mut failures = Vec::new();
+    if let Err(report) = parsed_ahead_property(NETWORK, chain, plan, tip).await {
+        failures.push(report);
+    }
+    for &fork in forks {
+        if let Err(report) =
+            rollback_property_across_a_day_inside_a_batch(chain, plan, tip, fork).await
+        {
+            failures.push(report);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// One fork of [`assert_rollback_properties_across_days_inside_batches`].
+async fn rollback_property_across_a_day_inside_a_batch(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+    fork: usize,
+) -> Result<(), String> {
+    let (rolled, at_tip) = rolled_back_on(NETWORK, chain, plan, tip, fork, None)
+        .await?
+        .expect("no derivation runs, so no aggregate is reset");
     sync_prefix(&rolled, chain, plan, fork + 1, tip).await;
+    let replayed = dump_domain(&rolled.domain);
+    let context = format!("replay {} ..= {tip} after rollback to {fork}", fork + 1);
+    let Some(sealer) = sealer_of_the_cut_two_day_batch(chain, plan, fork) else {
+        return compare_dumps(&replayed, &at_tip, &context);
+    };
+    let journal = |cf: &str| cf == ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK;
+    let outside_journal = |dump: &Dump| -> Dump {
+        dump.iter()
+            .filter(|((cf, _), _)| !journal(cf))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
     compare_dumps(
-        &dump_domain(&rolled.domain),
-        &at_tip,
-        &format!("replay {} ..= {tip} after rollback to {fork}", fork + 1),
-    )
+        &outside_journal(&replayed),
+        &outside_journal(&at_tip),
+        &format!("{context} (the cut two-day batch's sealer {sealer}), outside the journal"),
+    )?;
+    let journal_keys: std::collections::BTreeSet<&Vec<u8>> = replayed
+        .keys()
+        .chain(at_tip.keys())
+        .filter(|(cf, _)| journal(cf))
+        .map(|(_, key)| key)
+        .collect();
+    let elsewhere: Vec<String> = journal_keys
+        .into_iter()
+        .filter(|key| {
+            let row = (ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK, (*key).clone());
+            replayed.get(&row) != at_tip.get(&row)
+        })
+        .filter(|key| keys::decode_reorg_undo_log_key(key).0 != sealer as i64)
+        .map(|key| format!("0x{}", hex::encode(key)))
+        .collect();
+    if elsewhere.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{context}: journal rows outside the cut batch's sealer block {sealer} differ: {}",
+            elsewhere.join(", ")
+        ))
+    }
 }
 
 async fn assert_rollback_property(
@@ -12682,22 +12830,26 @@ async fn an_identity_collection_row_is_handed_over_at_every_block() {
 /// Round 3, U2: the chain's rows rolled back into multi-block live batches,
 /// byte for byte, and replayed (a fork at every block; the parser ahead of
 /// the writer): three blocks a batch, and the first day in one batch with
-/// the second day's blocks (every identity row but `.bit`'s first three) two
-/// a batch, so a fork lands inside a batch on either day.
+/// the second day's blocks (every identity row but `.bit`'s first four, the
+/// first day's) two a batch, so a fork lands inside a batch on either day.
 /// `assert_written_alike_everywhere` rolls back under one block a batch
-/// alone.
+/// alone. Neither plan has a batch holding both UTC+8 days (blocks 2 and 3),
+/// so the whole property holds for them.
 ///
-/// Neither plan has a batch holding both UTC+8 days (blocks 2 and 3): two
-/// blocks a batch from genesis does ([2, 3]), and its fork at block 2
-/// replays block 3 alone into an undo log that differs from the two-day
-/// batch's. That batch seals the DAO day of block 2 (`stats_dao`, its
-/// `DaoDailySnapshot`) in block 3's scope; the replayed one-day batch seals
-/// no day, so block 3's undo log holds no `stats_dao` row (22
-/// `reorg_undo_log_by_block` rows of block 3 differ, every other domain row
-/// equal). That is the live DAO snapshot writer's journal
-/// (`write_dao_daily_snapshots`, a day sealed only by a batch holding the
-/// next day), not an identity row: reported in the lane's hand-back, not
-/// changed here.
+/// Round 4, V1: and two blocks a batch from genesis, whose batch `[2, 3]`
+/// holds both days, under [`assert_rollback_properties_across_days_inside_batches`]:
+/// a live writer that journaled an identity row, a `collection_activity_daily`
+/// row or an identity count in another block's scope when its batch crosses
+/// a day fails it. Its fork at block 2 replays block 3 alone, and block 3's
+/// journal differs from the two-day batch's BY DESIGN
+/// (`docs/prompts/REORG_HANDLING.md`, "Numbered by key": a batch writes a
+/// sealed day's DAO snapshot row, `stats_dao` `0x08 ‖ day`, in the sealer
+/// block's scope only when it holds blocks of that day and of a later one;
+/// "Tip summaries …": the open day's row is recomputed after every tip
+/// change, a rollback included). Round 3 called this a finding for the
+/// owner; it is the written design, held by
+/// `protocol_chain_journal_is_one_byte_string_every_time_the_live_path_writes_it`
+/// and `the_open_day_dao_snapshot_is_a_function_of_the_tip`.
 #[tokio::test]
 async fn an_identity_collection_row_rolls_back_into_a_multi_block_batch() {
     let chain = identity_row_actions_chain();
@@ -12718,13 +12870,25 @@ async fn an_identity_collection_row_rolls_back_into_a_multi_block_batch() {
         );
         assert_rollback_properties(&chain, &plan, last, &forks).await;
     }
+    let two_a_batch = chunked_plan(chain.len(), 2);
+    assert!(
+        two_a_batch.contains(&(2..=3)) && block_day(&chain[2]) != block_day(&chain[3]),
+        "two blocks a batch holds both days in [2, 3]: {two_a_batch:?}"
+    );
+    assert_eq!(
+        sealer_of_the_cut_two_day_batch(&chain, &two_a_batch, 2),
+        Some(3),
+        "the fork at block 2 cuts the two-day batch; block 3 seals the first day"
+    );
+    assert_rollback_properties_across_days_inside_batches(&chain, &two_a_batch, last, &forks).await;
 }
 
 /// Round 3, U2: the chain's identity rows of two UTC+8 days inside ONE bulk
-/// batch (the chain in batches of 2 and 3 blocks, and the whole chain in one
-/// batch, against one block a batch): every day row sealed once, every row
-/// counted once, the whole store and `CF_CELLS` the one-block-a-batch bulk
-/// sync's. The case commit `1926d8cb` moved the collection days' seal for
+/// batch (two blocks a batch, whose `[2, 3]` holds both days, and the whole
+/// chain in one batch; three blocks a batch puts the day's turn on a batch
+/// boundary, `[0..=2]` then `[3..=5]`, a day sealed at a batch's end; each
+/// against one block a batch): every day row sealed once, every row counted
+/// once, the whole store and `CF_CELLS` the one-block-a-batch bulk sync's. The case commit `1926d8cb` moved the collection days' seal for
 /// (after the object reducer's identity rows join the batch); the parity
 /// seam fed one block a batch, so no test fed it.
 #[tokio::test]
