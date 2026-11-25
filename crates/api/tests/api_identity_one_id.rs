@@ -2119,9 +2119,10 @@ fn das_action_without_an_account_cell_fixture() -> (Chain, Vec<BlockResponseWith
 }
 
 /// Re-sync round E, round 7, N1: over a store each sync path wrote, every
-/// page of the `.bit` collection's two feeds answers 200 and `total` is the
-/// rows the pages list (the transaction with a DAS action and no AccountCell
-/// has no row). The bulk-written store listed it, and its page answered 500
+/// page of the `.bit` collection's two feeds answers 200, `total` is the rows
+/// the pages list (the transaction with a DAS action and no AccountCell has
+/// no row), and the ordinary rows (kept.bit registered and moved) are listed
+/// (S4: an empty feed does not pass). The bulk-written store listed it, and its page answered 500
 /// ("the collection's activity index lists it, but it touched no item of the
 /// collection"), a refusal that stays.
 #[tokio::test]
@@ -2129,9 +2130,10 @@ async fn the_dotbit_feeds_list_no_transaction_that_touched_no_account_cell() {
     let mut wrong = Vec::new();
     for written in [Written::Bulk, Written::Live] {
         let app = app_over(written, das_action_without_an_account_cell_fixture(), 2).await;
-        for route in ["activity-feed", "transactions"] {
+        for (route, key) in [("activity-feed", "txHash"), ("transactions", "hash")] {
             let mut rows = 0u64;
             let mut total = None;
+            let mut listed: Vec<String> = Vec::new();
             let mut cursor: Option<String> = None;
             loop {
                 let path = match &cursor {
@@ -2146,6 +2148,13 @@ async fn the_dotbit_feeds_list_no_transaction_that_touched_no_account_cell() {
                     break;
                 }
                 rows += page["data"].as_array().map_or(0, |data| data.len() as u64);
+                listed.extend(
+                    page["data"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|row| row[key].as_str().map(str::to_string)),
+                );
                 total = page["total"].as_u64();
                 match page["nextCursor"].as_str() {
                     Some(next) if page["hasMore"] == true => cursor = Some(next.to_string()),
@@ -2156,6 +2165,14 @@ async fn the_dotbit_feeds_list_no_transaction_that_touched_no_account_cell() {
                 wrong.push(format!(
                     "{written:?}: {route}: total {total:?}, the pages list {rows} rows"
                 ));
+            }
+            // Round 7, S4: the ordinary `.bit` rows are listed (kept.bit
+            // registered and moved), so an empty feed cannot pass.
+            for tag in [KEPT_CREATED, KEPT_MOVED] {
+                let hash = hex32(app.chain.tx_hash(tag));
+                if !listed.contains(&hash) {
+                    wrong.push(format!("{written:?}: {route}: {hash} is not listed"));
+                }
             }
         }
     }
