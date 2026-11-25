@@ -542,7 +542,20 @@ above says: this entity's value, else the row's, else none. On mainnet the read 
 beside the earlier "last entity stating the id" reading on 10,259 AccountCells (5,859 live, 400
 of their predecessors, the 2,000 earliest on chain and 200 from each of ten block ranges up to
 block 20,500,000): the two give the same name, `registered_at` and `status` for 10,251 of them;
-the other 8 are DAS root AccountCells, which neither reading reads (they name no account). Measured on mainnet to block 21,099,256 (a store
+the other 8 are DAS root AccountCells, which neither reading reads (they name no account). The
+stricter read of round E (an entity's name must read and hash, F5) was checked after it on 7,690
+account cells of the 400 newest and 400 oldest AccountCell transactions, asked of the node by an
+independent reader (7,284 commit to a v2 entity, 406 to a v4): none changes. Where the index and the
+protocol evidence could still differ (an entity whose name reads and hashes while another of its
+fields has the wrong width, or a v2 entity under the label 1), the current DAS contracts admit no
+such cell: dotbitHQ/did-contracts 5186304b decodes the entity of every AccountCell an action
+creates or updates (account-cell-type entry.rs 66-68, 117-119, 307; proposal-cell-type 197,
+682-686) by `util::parse_account_cell_witness` (libs/das-core/src/util.rs 988-1043: v1 refused,
+1006-1009; v2, v3, v4 each by its own layout), which checks the entity's hash and decodes it with
+`from_compatible_slice` (libs/witness-parser/src/parsers/v1/witness_parser.rs 368-389: every field
+of the version's layout read at its width, extra trailing fields allowed). That rests on the source
+read; the cells earlier deployments of the account type validated (v1 entities among them) are not
+covered by it (re-sync round E, round 4, J2: a STOP for the lead). Measured on mainnet to block 21,099,256 (a store
 synced by 4535d291): 250,043 `.bit` accounts, 5,859 live; none named by its id in hex, none whose
 name does not end in `.bit`, none without `registered_at` or `status` (status values seen: 0, 1,
 3, 153). So at that tip the merge's "else the row's" and "else none" shapes have no instance; the

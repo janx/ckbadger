@@ -84,6 +84,16 @@ impl DotbitWitnessBundle {
     /// ([`Self::committed_entity_refusal`] says why), so the witnesses state
     /// nothing of THIS cell, even when another entity states its id.
     ///
+    /// The index and the protocol evidence ([`read_dotbit_account_cell_data`])
+    /// take one entity by this read; they could differ only on an entity whose
+    /// name reads and hashes while another field has the wrong width, which
+    /// the current DAS contracts admit for no AccountCell they create or
+    /// update (did-contracts 5186304b: `parse_account_cell_witness`,
+    /// libs/das-core/src/util.rs 988-1043, decodes the committed entity with
+    /// `from_compatible_slice`, witness_parser.rs 368-389; v1 refused). Cells
+    /// earlier deployments validated are not covered by that source
+    /// (`docs/STORE_SCHEMA.md`; re-sync round E, round 4, J2).
+    ///
     /// Per AccountCell output: one map lookup by the id and a blake2b of each
     /// entity of that id until one hashes to the commitment (mainnet's carry
     /// one or two distinct), then one field read and the name's blake2b.
