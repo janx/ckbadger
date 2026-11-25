@@ -10,6 +10,7 @@ import spentIntoDetail from '@/__tests__/fixtures/fiber-spent-into-commitment-de
 import oneForceClosed from '@/__tests__/fixtures/fiber-one-party-force-closed-detail.json';
 import oneSettled from '@/__tests__/fixtures/fiber-one-party-settled-detail.json';
 import twoParties from '@/__tests__/fixtures/fiber-open.json';
+import openOne from '@/__tests__/fixtures/fiber-open-detail.json';
 
 /**
  * Re-sync round B, round 2 (R6): the channel page says who acted ("the two closed it together",
@@ -21,10 +22,13 @@ import twoParties from '@/__tests__/fixtures/fiber-open.json';
  * `api_fiber::every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store`).
  * Re-sync round E, round 2, G5: also the open step's box ("while the two pay each other off
  * chain") and the live commitment's "the split both last signed", which claim payments and a signed
- * split for a cell anyone made or a miner's cellbase.
+ * split for a cell anyone made or a miner's cellbase. Round 4, J6: the open channel's lede and
+ * summary ("its payments never touch the chain") and the Settle step's caption ("the last agreed
+ * split paid out") too; a sentence about what the lock's mechanism allows ("so the other side can
+ * answer with a newer state") stays.
  */
 const WHO_ACTED =
-  /together|one side|joint signature|Both signed|The parties put|both had signed|pay each other|paid each other|both last signed/;
+  /together|one side|joint signature|Both signed|The parties put|both had signed|pay each other|paid each other|both last signed|payments|agreed split/;
 /**
  * The page's sentences, without the state's name: "closed together" is the name of the
  * `cooperativelyClosed` state (the hero's state, the timeline's point, the list's filter), not a
@@ -127,5 +131,16 @@ describe('the channel page says who acted only where the row shows it (round 2, 
       /10m later its funding cell was spent into a commitment cell, and the settlement spent that cell\.$/
     );
     expect(summary().textContent).not.toMatch(WHO_ACTED);
+    // Re-sync round E, round 4, J6: the whole page, the Settle step's caption among it.
+    expect(sentences()).not.toMatch(WHO_ACTED);
+  });
+
+  it('one observed party, open: its funding cell holds the channel, no payments claimed (round 4, J6)', () => {
+    const channel = openOne as FiberChannelDetail;
+    expect([channel.state, channel.observedParties.length]).toEqual(['open', 1]);
+    render(<FiberChannelBoard channel={channel} />);
+    expect(lede(/^Open for /)).toHaveTextContent(/; its funding cell holds the channel\.$/);
+    expect(summary()).toHaveTextContent(/; its funding cell holds the channel\.$/);
+    expect(sentences()).not.toMatch(WHO_ACTED);
   });
 });

@@ -182,7 +182,9 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
           fill={FIBER_COLORS.open}
         >
           open {lifetime}
-          {channel.state === 'open' ? ' so far' : ''} · payments off chain
+          {channel.state === 'open' ? ' so far' : ''}
+          {/* Re-sync round E, round 4, J6: payments only where the row shows the two. */}
+          {saysWhoActed(channel) ? ' · payments off chain' : ''}
         </text>
         {third && (
           <line

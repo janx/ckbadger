@@ -547,9 +547,12 @@ fn entity_u8(fields: &[&[u8]], index: usize) -> Option<u8> {
 /// read, so a `.bit` item's page shows one reading of its witness (re-sync
 /// round D, rounds 2 and 3). `Ok(None)`: no entity of the witnesses is the
 /// one the cell commits to (or it names another account). An error: the
-/// entity has a field the evidence decodes and it cannot (a Uint64 of the
-/// version's layout not 8 bytes, the status not one byte, a record not five
-/// fields), where the index takes none of that field.
+/// entity the cell commits to names no account (its account characters are
+/// empty, or do not decode: re-sync round E, round 2, F5; the index takes
+/// nothing of it either), or it has a field the evidence decodes and it
+/// cannot (a Uint64 of the version's layout not 8 bytes, the status not one
+/// byte, a record not five fields), where the index takes none of that
+/// field.
 pub fn read_dotbit_account_cell_data(
     witnesses: &[String],
     account_id: &[u8],

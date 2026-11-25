@@ -1389,9 +1389,13 @@ impl BatchWriter {
     /// row of the id is [`super::dotbit::missing_identity_at_consume`] (the
     /// caller names the cell).
     ///
-    /// For a Spore: returns the `collection_id` (cluster_id or sentinel), or
-    /// `None` for a Spore in no cluster; a Spore with no row of the id is
-    /// [`missing_spore_at_consume`] (the caller names the cell).
+    /// For a Spore: returns the row's `collection_id`, its cluster or, for a
+    /// Spore in no cluster, the Sole Spores sentinel; `None` is a row with no
+    /// collection, which no writer writes (the caller then records no
+    /// activity, where the bulk sync stops: "live spore missing collection_id
+    /// during consume"). A Spore with no row of the id is
+    /// [`missing_spore_at_consume`], one of another standard
+    /// [`spore_id_of_another_standard`] (the caller names the cell).
     /// Bails on double-consume (identity or spore already consumed).
     pub(crate) fn consume_spore(
         &self,

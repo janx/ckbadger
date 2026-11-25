@@ -314,26 +314,6 @@ pub(crate) struct ConsumedItemDailies {
     pub(crate) object: EntityDailyChanges<super::types::UndatedEntityKey>,
 }
 
-/// The consumed side of the item dailies, decided where the consumption is
-/// applied: in the writer, after the batch before this one is committed
-/// (re-sync round C, R2). The parser stage runs ahead of the writer, so a
-/// store read there does not see the batches it parsed before; it took a
-/// cell created by such a batch for one the index never held (no marker in
-/// the store: a debit from a day that never counted the cell) and a Spore
-/// created by one for no Spore (no type index row: no debit).
-///
-/// A consumed cell is an item exactly when its creation's one read read it
-/// as one: this batch's own output verdicts (`protocol_outputs`) for a cell
-/// created here, else the store, which holds the item's out-point row for a
-/// cell read as an item and the unindexed-protocol marker for one that was
-/// not. The day it leaves is its item's own row's collection: a Spore's
-/// cluster is its `spore_data` row's (the cluster its creation named, or the
-/// Sole Spores sentinel), not the Spore type index row's by type script
-/// hash; an m-NFT token's class its `mnft_data` row's; an identity's
-/// collection its standard's sentinel. A cell under an item protocol's type
-/// script with neither its out-point row nor the marker is the store
-/// contradicting itself: an error naming the out point. Cluster, m-NFT
-/// issuer and class cells are in no day.
 /// An item whose consumed cell the item dailies debit: the live consumed
 /// side's ONE table (re-sync round E, round 2, G4), exhaustive over the
 /// consumed cell's semantic tag (no wildcard arm), beside the bulk sync's
@@ -399,6 +379,26 @@ impl ConsumedDailyItem {
     }
 }
 
+/// The consumed side of the item dailies, decided where the consumption is
+/// applied: in the writer, after the batch before this one is committed
+/// (re-sync round C, R2). The parser stage runs ahead of the writer, so a
+/// store read there does not see the batches it parsed before; it took a
+/// cell created by such a batch for one the index never held (no marker in
+/// the store: a debit from a day that never counted the cell) and a Spore
+/// created by one for no Spore (no type index row: no debit).
+///
+/// A consumed cell is an item exactly when its creation's one read read it
+/// as one: this batch's own output verdicts (`protocol_outputs`) for a cell
+/// created here, else the store, which holds the item's out-point row for a
+/// cell read as an item and the unindexed-protocol marker for one that was
+/// not. The day it leaves is its item's own row's collection: a Spore's
+/// cluster is its `spore_data` row's (the cluster its creation named, or the
+/// Sole Spores sentinel), not the Spore type index row's by type script
+/// hash; an m-NFT token's class its `mnft_data` row's; an identity's
+/// collection its standard's sentinel. A cell under an item protocol's type
+/// script with neither its out-point row nor the marker is the store
+/// contradicting itself: an error naming the out point. Cluster, m-NFT
+/// issuer and class cells are in no day.
 pub(crate) fn consumed_item_dailies(
     network: crate::parser::registry::Network,
     store: &CkbadgerStore,

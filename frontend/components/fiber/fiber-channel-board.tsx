@@ -190,7 +190,12 @@ function Summary({
   const other = channel.closeCommitmentChannelId;
   const story: ReactNode =
     channel.state === 'open' ? (
-      `It has been open for ${lifetime}; the payments inside it never touch the chain.`
+      // Re-sync round E, round 4, J6: payments are said only where the row shows the two.
+      saysWhoActed(channel) ? (
+        `It has been open for ${lifetime}; the payments inside it never touch the chain.`
+      ) : (
+        `It has been open for ${lifetime}; its funding cell holds the channel.`
+      )
     ) : !saysWhoActed(channel) ? (
       // R6: what happened to the funding cell, and no more
       channel.state === 'cooperativelyClosed' ? (
@@ -256,7 +261,10 @@ function ledeSentence(channel: FiberChannelDetail): string {
   const delay = () => commitmentDelay(channel, `Fiber channel ${id}`);
   switch (channel.state) {
     case 'open':
-      return `Open for ${lifetime}; its payments never touch the chain.`;
+      // Re-sync round E, round 4, J6: payments are said only where the row shows the two.
+      return saysWhoActed(channel)
+        ? `Open for ${lifetime}; its payments never touch the chain.`
+        : `Open for ${lifetime}; its funding cell holds the channel.`;
     case 'cooperativelyClosed':
       // R6: "together" only where the row shows both
       if (saysWhoActed(channel))
@@ -559,8 +567,10 @@ function channelSteps(
       txHash: channel.settlementTxHash,
       blockNumber: required(channel.settlementBlock, 'a settlement block', id),
       timestamp: required(channel.settlementTimestamp, 'a settlement time', id),
-      description:
-        'After the wait, the commitment cell was spent and the last agreed split paid out.',
+      // Re-sync round E, round 4, J6: an agreed split only where the row shows the two.
+      description: saysWhoActed(channel)
+        ? 'After the wait, the commitment cell was spent and the last agreed split paid out.'
+        : 'After the wait, the commitment cell was spent.',
       consumes: tracked
         ? { txHash: tracked.txHash, index: tracked.outputIndex, role: 'Fiber commitment' }
         : undefined,
