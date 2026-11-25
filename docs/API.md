@@ -314,7 +314,12 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   name id, as returned in `nextCursor` / `childrenNextCursor`)
 - `IdentityCollectionHoldersParams` — `limit`, `cursor`
 - `MnftItemActivitiesParams` (re-used from assets.rs) — `limit`, `cursor`, `action`
-- `CollectionActivitiesParams` (from assets.rs) — `limit`, `cursor`, `action`
+- `CollectionActivitiesParams` (from assets.rs) — `limit`, `cursor`, `action` (`mint`,
+  `transfer`, `burn`, `recycle`, `renew` or `update`): the rows whose stored actions hold that
+  action, by its stored name. `burn` lists the rows holding a Burn and `recycle` those holding a
+  Recycle, while the collection's calendar (its daily counts) counts both as burned: a `.bit`
+  collection's burns are its `recycle` rows, a did:ckb or `.bit Cell` collection's its `burn`
+  rows
 - `ObjectItemsParams` (from assets.rs) — `limit`, `cursor`, `search`, `status`
 
 **Responses**
@@ -328,9 +333,14 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   point (`mint`: no previous cell; `transfer`: the lock hash changed; `renew`: the expiry later;
   else `update`), and for each item consumed and not created again `recycle` (`.bit`) or `burn`
   (did:ckb, `.bit Cell`); a `.cell` row's: what the transaction did to every name it touched (a
-  name's own actions' coarse action, or `update` for a ring neighbour a registration or recycle
-  rewrote); each once, in the order `mint`, `transfer`, `burn`, `recycle`, `renew`, `update` (the
-  enum's). A `.bit` transaction's DAS action name decides neither the row nor its actions. Mapped
+  name's own `dotcell` actions' coarse action, by the precedence `mint` > `recycle` > `burn` >
+  `transfer` > `renew` > `update`: `register`, `register_subname` and `takeover` are `mint`,
+  `transfer` and `buy` `transfer`, `renew` `renew`, `recycle` `recycle`, `list`, `cancel_sale`,
+  `edit_records`, `edit_manager` and `touch` `update`; or `update` for a ring neighbour the
+  transaction rewrote, named by a registration or recycle or recorded as an unattributed
+  `ring_relink`, which is a row of its own when it is the transaction's only `dotcell` action);
+  each once, in the order `mint`, `transfer`, `burn`, `recycle`, `renew`, `update` (the enum's).
+  A `.bit` transaction's DAS action name decides neither the row nor its actions. Mapped
   through the one collection vocabulary (`AssetAction::collection_change`: `recycle` is burned,
   `renew` updated) they are the changes the same transaction's `collectionContext` counts on
   `…/activity-feed`, and what the collection's daily counts count

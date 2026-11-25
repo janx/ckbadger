@@ -143,9 +143,10 @@ impl BulkReducer for ObjectOwner {
             })
             .collect::<BTreeSet<_>>();
         let mut consumed_for_actions = BTreeMap::new();
-        // The AccountCells the transaction consumed and created, each created
-        // one with the action `insert_dotbit` records on its out point: its
-        // `.bit` collection activity row.
+        // The identity items (`.bit` AccountCells, did:ckb items, `.bit
+        // Cell`s) the transaction consumed and created, by standard, each
+        // created one with the action its insert records on its out point:
+        // each standard's collection activity row.
         let mut identity_items: BTreeMap<ItemCellStandard, IdentityTxItems> = BTreeMap::new();
         for input in &tx.resolved_inputs {
             let id: Option<(IdentityStandard, ItemCellStandard, &[u8])> =

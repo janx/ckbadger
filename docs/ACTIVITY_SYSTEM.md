@@ -476,8 +476,10 @@ so the two sync paths cannot disagree about what a transaction meant.
 | `edit_manager`     | Update                   | new manager, role `manager_to`, NO item delta                                                                                   | `managerFrom`, `managerTo`                    |
 | `touch`            | Update                   | none                                                                                                                            | —                                             |
 | `recycle`          | Recycle                  | owner `-1`                                                                                                                      | `from`                                        |
+| `takeover`         | Mint                     | previous owner `-1`, new owner `+1`                                                                                             | `from`, `to`                                  |
+| `ring_relink`      | Update (the neighbour)   | none                                                                                                                            | — (a neighbour nothing in the tx names)       |
 | (ring root)        | — suppressed             | none                                                                                                                            | no action at all                              |
-| (ring relink)      | Update (the neighbour)   | none                                                                                                                            | no action at all                              |
+| (ring relink)      | Update (the neighbour)   | none                                                                                                                            | none: named in its relinker's `relinked`      |
 
 Layer-2 deltas follow `owner20` uniformly, with no special case for the Sale
 Lock: while a name is listed the chain says a Sale Lock script instance owns
@@ -489,9 +491,11 @@ written to `CF_TX_ACTIONS`, by `build_dotcell_tx_activity_entry`, in both sync
 paths — never from a create/consume pair, which would read a re-created name as
 a Transfer. Its actions are what the transaction did to every name it touched
 (`dotcell_name_changes`, the one reading the API's item and collection feeds
-take: a name's own actions' coarse action, or an Update for a ring neighbour a
-registration or recycle rewrote), each once, in the enum's order (store layout
-14).
+take: a name's own actions' coarse action, or an Update for a ring neighbour
+the transaction rewrote, named by a registration or recycle or recorded as an
+unattributed `ring_relink`), each once, in the enum's order (store layout 14).
+A transaction whose only `dotcell` action is a `ring_relink` has a row of its
+own, the neighbour's Update.
 
 ### UDT Amount Parsing
 

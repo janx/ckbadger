@@ -1756,7 +1756,8 @@ struct ActivityStatsAccumulator {
     /// watermark; a day is written once, when its UTC+8 end is sealed (the
     /// same rule as `ACTIVITY_DAILY`), or at finalize. Sealed by
     /// [`Self::seal_collection_daily`], after the batch's reducers have run
-    /// (the object reducer builds the `.bit` collection's rows).
+    /// (the object reducer builds the `.bit`, did:ckb and `.bit Cell`
+    /// collections' rows).
     collection_daily: ckbadger_store::CollectionActivityDailyDeltas,
     /// The chain-time watermark the collection days were last sealed at: the
     /// previous batch's, while a batch is being applied.
@@ -2106,7 +2107,8 @@ impl ActivityStatsAccumulator {
     }
 
     /// Fold one batch's collection activity rows (its history rows' and the
-    /// `.bit` rows the object reducer built) into their open days, then seal
+    /// `.bit`, did:ckb and `.bit Cell` rows the object reducer built) into
+    /// their open days, then seal
     /// every day complete at the batch's watermark, which [`Self::apply_batch`]
     /// of the same batch advanced: a day is complete once the watermark
     /// reaches the next day. Called once a batch, after the batch's reducers
@@ -3062,7 +3064,8 @@ impl BulkBuildRuntimeState {
                 let history_elapsed = history_started.elapsed();
 
                 // activity_stats depends only on history.tx_actions_list, not on any reducer state.
-                // Its collection days wait for the object reducer's `.bit` rows (post-overlap).
+                // Its collection days wait for the object reducer's `.bit`, did:ckb and `.bit Cell`
+                // rows (post-overlap).
                 let activity_stats_started = Instant::now();
                 let activity_sealed_rows =
                     activity_stats.apply_batch(&arena.blocks, &history.tx_actions_list)?;
@@ -5223,8 +5226,9 @@ thread_local! {
 /// Fold one collection activity row into its block's
 /// `collection_activity_daily` day (`CollectionActivityDailyDeltas::add_row`,
 /// the rule live sync uses). A row is one (collection, transaction): the
-/// object / identity accumulators group a transaction's item deltas first, and
-/// `.bit` / `.cell` write one row per transaction, so a transaction reaches a
+/// object accumulator groups a transaction's item deltas first, the object
+/// reducer builds one `.bit`, did:ckb or `.bit Cell` row per transaction and
+/// standard, and `.cell` one row per transaction, so a transaction reaches a
 /// collection's day once however many of its items it moves.
 fn fold_collection_activity_row(
     daily: &mut ckbadger_store::CollectionActivityDailyDeltas,

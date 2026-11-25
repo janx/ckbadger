@@ -3096,11 +3096,21 @@ pub enum AssetAction {
     Mint,
     Transfer,
     Burn,
-    /// .bit: expired account removed from chain (capacity refunded).
+    /// An identity item removed by a recycle: a `.bit` AccountCell consumed
+    /// and not created again (an expired account; did:ckb and `.bit Cell`
+    /// remove with a Burn), a `.cell` name's `recycle`. Burned in a
+    /// collection's daily counts.
     Recycle,
-    /// .bit: account expiry extended (no ownership change).
+    /// An identity item's expiry extended under the same lock (`.bit`,
+    /// `.bit Cell`, a `.cell` name's `renew`). Counts in no daily count.
     Renew,
-    /// .bit: metadata changed (edit_records, edit_manager, marketplace state, etc.).
+    /// An identity item rewritten under the same lock with no later expiry
+    /// (`.bit`, did:ckb, `.bit Cell`: records, manager, marketplace state …;
+    /// the lock hash changed is a Transfer, whatever the DAS action, an
+    /// `edit_manager` included), a `.cell` name's own edit, listing,
+    /// cancelled listing or touch, or a `.cell` ring neighbour rewritten
+    /// (named by a registration or recycle, or an unattributed
+    /// `ring_relink`). Counts in no daily count.
     Update,
 }
 

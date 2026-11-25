@@ -2781,8 +2781,10 @@ mod tests {
         // not a transaction to file with one feed entry missing.
         let err = dotcell_asset_action("not_a_dotcell_action").unwrap_err();
         assert!(err.to_string().contains("not_a_dotcell_action"), "{err}");
-        // A ring relink is no collection event at all; its readers handle it
-        // before asking for a collection action.
+        // A ring relink is no name's own action, so it has no mapping: the
+        // reading (`dotcell_name_changes`) takes it as the relinked name's
+        // Update before it maps the own actions (since round 2 the name's
+        // change in the collection row).
         assert!(dotcell_asset_action(DOTCELL_RING_RELINK_ACTION).is_err());
     }
 
