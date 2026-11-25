@@ -99,6 +99,33 @@ fn is_hex_of_len(value: &str, bytes: usize) -> bool {
         .is_some_and(|hex| hex.len() == bytes * 2 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Fail the build on a reference that is not a 32-byte hash (re-sync round E,
+/// round 7, Q4): every version's `canonical_ref_hash` and `version_hash`, and
+/// a pseudo deployment's `code_hash`, of each network the file lists, as
+/// `0x`-hex of 32 bytes; the file, the network and the field named. The
+/// registry keys a reference by `[u8; 32]` and says this check is made here.
+fn validate_references(path: &Path, script: &ScriptMetadata) {
+    let at = path.display();
+    for (network, listed) in [("mainnet", &script.mainnet), ("testnet", &script.testnet)] {
+        let Some(listed) = listed else {
+            continue;
+        };
+        let mut references: Vec<(&str, &str)> = Vec::new();
+        for version in &listed.versions {
+            references.push(("canonical_ref_hash", &version.canonical_ref_hash));
+            references.push(("version_hash", &version.version_hash));
+        }
+        if let Some(pseudo) = &listed.pseudo {
+            references.push(("pseudo code_hash", &pseudo.code_hash));
+        }
+        for (field, value) in references {
+            if !is_hex_of_len(value, 32) {
+                panic!("{at}: {network} `{field}` = {value} is not 0x-hex of 32 bytes");
+            }
+        }
+    }
+}
+
 /// Fail the build on a `[lock_args]` / `[cobuild]` table the decoders could
 /// not read exactly.
 fn validate_layouts(path: &Path, script: &ScriptMetadata) {
@@ -467,6 +494,7 @@ fn main() {
             let mut script = toml::from_str::<ScriptMetadata>(&content)
                 .unwrap_or_else(|e| panic!("failed to parse {}: {}", path.display(), e));
             validate_layouts(&path, &script);
+            validate_references(&path, &script);
             script.metadata_slug = Some(
                 path.file_stem()
                     .unwrap_or_else(|| panic!("missing file stem for {}", path.display()))
