@@ -627,8 +627,10 @@ const UDT_CATEGORY: &str = "udt";
 /// The xUDT-compatible deployments' pairs (resync fix round, logic NOTE N3):
 /// every registry entry of category `udt` other than sUDT and xUDT (which the
 /// registry recognises as those protocols), at the pairs of THE pair rule
-/// ([`registered_pairs`]: its reference by its hash type and its version's
-/// binary by every data hash type), deprecated or not (a deprecated
+/// ([`registered_pairs`]: its reference by its hash type, and its version's
+/// binary by every data hash type only where its `binary_pairs` is
+/// `validated`; no compatible version is, so today the six `type` references
+/// alone: re-sync round E, round 5, K1), deprecated or not (a deprecated
 /// deployment's cells still run its code), each with the networks it runs on
 /// ([`Network::bit`]s). It was a narrower rule bundled by build.rs (references
 /// only, deprecated skipped), so a compatible deployment's binary by data1 was
@@ -888,8 +890,9 @@ mod tests {
     fn every_pair_of_the_stablepp_asset_is_a_udt_pair_of_the_amount_rule() {
         use crate::parser::{UdtParser, UdtStandard};
 
-        // Each network's reference by type, and each binary by the three data
-        // hash types (re-sync round E, rule 1: the pairs of each network).
+        // Each network's reference by type (re-sync round E, rule 1: the pairs
+        // of each network); the asset's binaries are `unread` (round 5, K1),
+        // so no pair by a data hash type is the asset's.
         for (network, reference) in [
             (
                 Network::Mainnet,
@@ -1256,7 +1259,9 @@ mod tests {
     }
 
     /// R-8: the JoyID and Nervape Shadow Lock entries declare their args
-    /// field layouts, reachable from every code hash their files list.
+    /// field layouts, reachable from every pair the registry registers of
+    /// them (JoyID's references by `type`; its binaries are `unread`, round 5,
+    /// K1, and reach none; the Shadow Lock's data1 reference).
     #[test]
     fn script_layouts_read_lock_args_fields_from_the_registry() {
         let joyid = SCRIPT_LAYOUTS

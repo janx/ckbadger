@@ -275,8 +275,11 @@ mod tests {
     /// that path did; the production read makes a `.bit Cell` its data does
     /// not read an ordinary cell with the unindexed-protocol marker (re-sync
     /// round C), so the live read gives it no item and marks its output.
+    /// RENAMED (round 6, M6): it was
+    /// `malformed_recognized_cell_fails_live_parser_with_context`; the live
+    /// read does not fail.
     #[test]
-    fn malformed_recognized_cell_fails_live_parser_with_context() {
+    fn a_bit_cell_whose_data_does_not_read_is_marked_not_an_item() {
         let network = crate::parser::registry::Network::Testnet;
         let tx = TransactionView {
             hash: format!("0x{}", "dd".repeat(32)),

@@ -708,8 +708,11 @@ mod tests {
     /// data2 is no token code here (it pinned the binary as xUDT-compatible);
     /// the deployment's `type` reference still is; the binary by `type` runs
     /// no registered code.
+    /// RENAMED (round 6, M6): it was
+    /// `test_an_xudt_compatible_binary_is_a_udt_by_the_one_pair_rule`, which
+    /// it no longer holds.
     #[test]
-    fn test_an_xudt_compatible_binary_is_a_udt_by_the_one_pair_rule() {
+    fn test_an_unread_xudt_compatible_binary_is_no_udt_and_its_reference_is() {
         let network = crate::parser::registry::Network::Mainnet;
         let binary = parse_hex_to_bytes(
             "0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945",

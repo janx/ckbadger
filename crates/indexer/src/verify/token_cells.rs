@@ -1615,9 +1615,10 @@ mod tests {
         standard: "sudt",
     };
 
-    /// USDI Asset's binary by `data1`: a deployment the registry holds on
-    /// testnet only. Its code is a token's on any network it is deployed to
-    /// under a data hash type.
+    /// USDI Asset's binary by `data1`, of a deployment the metadata lists on
+    /// testnet only, whose version is `unread` (re-sync round E, round 5,
+    /// K1): no pair of it is registered, on either network, so a cell under
+    /// it is no token's.
     const ELSEWHERE: Pair = Pair {
         code_hash: "0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8",
         hash_type: "data1",

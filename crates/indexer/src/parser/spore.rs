@@ -1024,10 +1024,12 @@ mod tests {
     /// RE-POINTED (re-sync round E, round 4, J4): it asked the dead
     /// `parse_spores`, which panicked; the production parse of a
     /// transaction's outputs (`CellParser::parse_outputs`, which both sync
-    /// paths' reads take) refuses the mismatch by an error.
+    /// paths' reads take) refuses the mismatch by an error. RENAMED (round
+    /// 6, M6; it was `test_parse_spores_panics_on_outputs_data_length_mismatch`:
+    /// nothing panics): its output is a Spore cell again, whose data the
+    /// transaction does not carry.
     #[test]
-    fn test_parse_spores_panics_on_outputs_data_length_mismatch() {
-        let network = crate::parser::registry::Network::Mainnet;
+    fn test_a_spore_cell_without_its_data_is_an_outputs_mismatch() {
         let tx = TransactionView {
             hash: "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_string(),
             version: "0x0".to_string(),
@@ -1037,12 +1039,11 @@ mod tests {
             outputs: vec![CellOutput {
                 capacity: "0x174876e800".to_string(),
                 lock: create_lock_script(),
-                type_: None,
+                type_: Some(create_spore_type_script(&format!("0x{}", "12".repeat(32)))),
             }],
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = network;
         let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
         assert!(
             err.to_string().contains("transaction outputs mismatch"),
@@ -1051,9 +1052,11 @@ mod tests {
     }
 
     /// RE-POINTED (re-sync round E, round 4, J4): as the Spore twin above.
+    /// RENAMED (round 6, M6; it was
+    /// `test_parse_clusters_panics_on_outputs_data_length_mismatch`): its
+    /// output is a Cluster cell again.
     #[test]
-    fn test_parse_clusters_panics_on_outputs_data_length_mismatch() {
-        let network = crate::parser::registry::Network::Mainnet;
+    fn test_a_cluster_cell_without_its_data_is_an_outputs_mismatch() {
         let tx = TransactionView {
             hash: "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".to_string(),
             version: "0x0".to_string(),
@@ -1063,12 +1066,14 @@ mod tests {
             outputs: vec![CellOutput {
                 capacity: "0x174876e800".to_string(),
                 lock: create_lock_script(),
-                type_: None,
+                type_: Some(create_cluster_type_script(&format!(
+                    "0x{}",
+                    "13".repeat(32)
+                ))),
             }],
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = network;
         let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
         assert!(
             err.to_string().contains("transaction outputs mismatch"),

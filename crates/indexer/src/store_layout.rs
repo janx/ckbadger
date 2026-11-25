@@ -562,8 +562,9 @@ pub(crate) mod tests {
         /// reference by `type` is its own network's alone (re-sync round E,
         /// rule 1: the set was both networks' union, re-pinned at layout 13).
         /// RE-PINNED (round 5, K1): the xUDT-compatible versions are `unread`,
-        /// so their binaries by data, data1, data2 are no pair (ccBTC,
-        /// Stable++ Asset, USDI, wCKB: 30 lines left); their references stay.
+        /// so their binaries by data, data1, data2 are no pair: 64 lines to
+        /// 28 (36 leave: ccBTC 12, Stable++ Asset 12, USDI 6, wCKB 6); their
+        /// references stay.
         const PINNED_UDT_PAIRS: &str = "\
 mainnet ccbtc-asset 0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3 type
 mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data

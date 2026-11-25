@@ -953,19 +953,19 @@ mod tests {
 
     /// RE-POINTED (re-sync round E, round 4, J4): it asked the dead
     /// `parse_issuers`, which panicked; the production parse of a
-    /// transaction's outputs refuses the mismatch by an error.
+    /// transaction's outputs refuses the mismatch by an error. RENAMED (round
+    /// 6, M6; it was `test_parse_issuers_panics_on_outputs_data_length_mismatch`:
+    /// nothing panics): its output is an m-NFT issuer cell again.
     #[test]
-    fn test_parse_issuers_panics_on_outputs_data_length_mismatch() {
-        let network = crate::parser::registry::Network::Mainnet;
+    fn test_an_mnft_issuer_cell_without_its_data_is_an_outputs_mismatch() {
         let tx = create_dummy_tx(
             vec![CellOutput {
                 capacity: "0x174876e800".to_string(),
                 lock: create_lock_script(),
-                type_: None,
+                type_: Some(create_issuer_type_script(&format!("0x{}", "14".repeat(32)))),
             }],
             vec![],
         );
-        let _ = network;
         let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
         assert!(
             err.to_string().contains("transaction outputs mismatch"),

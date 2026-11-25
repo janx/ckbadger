@@ -524,11 +524,38 @@ mod tests {
         }
     }
 
+    /// Each Fiber lock reference of the metadata is a 32-byte hash, read
+    /// where the metadata's string is read (the bundled files the registry is
+    /// built from), on each network that lists the lock. Re-sync round E,
+    /// round 6, M6: it read the registry's keys, `[u8; 32]`, so it could not
+    /// fail.
     #[test]
     fn test_fiber_lock_references_are_32_bytes_on_each_network() {
-        for network in [Network::Mainnet, Network::Testnet] {
-            for (hash, _) in fiber_type_references(network) {
-                assert_eq!(hash.len(), 32, "each code hash should be 32 bytes");
+        let mut read = Vec::new();
+        for script in crate::label_import::bundled::script_labels() {
+            let slug = script.metadata_slug.clone().unwrap_or_default();
+            if slug != "fiber-funding-lock" && slug != "fiber-commitment-lock" {
+                continue;
+            }
+            for (network, listed) in [("mainnet", &script.mainnet), ("testnet", &script.testnet)] {
+                for version in listed.iter().flat_map(|listed| &listed.versions) {
+                    let reference = parse_hex_to_bytes(&version.canonical_ref_hash);
+                    assert_eq!(
+                        reference.len(),
+                        32,
+                        "{slug} {network}: reference {} is not a 32-byte hash",
+                        version.canonical_ref_hash
+                    );
+                    read.push((slug.clone(), network));
+                }
+            }
+        }
+        for lock in ["fiber-funding-lock", "fiber-commitment-lock"] {
+            for network in ["mainnet", "testnet"] {
+                assert!(
+                    read.iter().any(|(slug, at)| slug == lock && *at == network),
+                    "no {lock} reference listed on {network}"
+                );
             }
         }
     }
