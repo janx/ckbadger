@@ -146,7 +146,11 @@ impl CkbadgerStore {
     /// the creating transaction's location is read only for an id with more
     /// than one live out point (one live cell an id costs no extra read). A
     /// live out point whose transaction has no location is the store
-    /// contradicting itself: an error naming the out point and the id.
+    /// contradicting itself: an error naming the out point and the id. During
+    /// a bulk build's finalize a reader may meet that error for an id with two
+    /// live cells, as it meets other final rows missing (the families land as
+    /// their flushes do); a finished store has both (re-sync round E, round 6,
+    /// L7).
     pub fn get_live_mnft_token_outpoints_by_token_ids(
         &self,
         token_ids: &[Vec<u8>],
@@ -159,7 +163,10 @@ impl CkbadgerStore {
 
         let prefix = [keys::object_outpoint_kind::MNFT_TOKEN];
         let iter = self.prefix_iterator_cf(self.cf_object_outpoints(), &prefix);
-        let mut live: HashMap<Vec<u8>, Vec<MnftLiveOutpoint>> =
+        // Each id's first live out point, then any others: an id is in the
+        // map only with one out point at least (re-sync round E, round 6, L7:
+        // the type holds it).
+        let mut live: HashMap<Vec<u8>, (MnftLiveOutpoint, Vec<MnftLiveOutpoint>)> =
             HashMap::with_capacity(targets.len());
 
         for item in iter {
@@ -190,41 +197,42 @@ impl CkbadgerStore {
             {
                 continue;
             }
-            live.entry(value.to_vec())
-                .or_default()
-                .push((tx_hash, output_index));
+            let outpoint = (tx_hash, output_index);
+            match live.entry(value.to_vec()) {
+                std::collections::hash_map::Entry::Occupied(mut found) => {
+                    found.get_mut().1.push(outpoint)
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert((outpoint, Vec::new()));
+                }
+            }
         }
 
         let mut resolved: MnftLiveOutpointMap = HashMap::with_capacity(live.len());
-        for (token_id, outpoints) in live {
-            let last = match outpoints.as_slice() {
-                [only] => only.clone(),
-                _ => {
-                    let mut last: Option<((i64, i32, i16), MnftLiveOutpoint)> = None;
-                    for (tx_hash, output_index) in outpoints {
-                        let (block, tx_index) =
-                            self.get_tx_location(&tx_hash)?.ok_or_else(|| {
-                                anyhow::anyhow!(
-                                    "live mnft token out point 0x{}:{} of token_id=0x{} has no transaction location: the store contradicts itself",
-                                    bytes_to_hex(&tx_hash),
-                                    output_index,
-                                    bytes_to_hex(&token_id)
-                                )
-                            })?;
-                        let at = (block, tx_index, output_index);
-                        if last.as_ref().is_none_or(|(latest, _)| at > *latest) {
-                            last = Some((at, (tx_hash, output_index)));
-                        }
-                    }
-                    last.map(|(_, outpoint)| outpoint).ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "token_id=0x{}: no live out point among those collected",
-                            bytes_to_hex(&token_id)
-                        )
-                    })?
-                }
+        for (token_id, (first, others)) in live {
+            if others.is_empty() {
+                resolved.insert(token_id, first);
+                continue;
+            }
+            let at = |(tx_hash, output_index): &MnftLiveOutpoint| {
+                let (block, tx_index) = self.get_tx_location(tx_hash)?.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "live mnft token out point 0x{}:{} of token_id=0x{} has no transaction location: the store contradicts itself",
+                        bytes_to_hex(tx_hash),
+                        output_index,
+                        bytes_to_hex(&token_id)
+                    )
+                })?;
+                anyhow::Ok((block, tx_index, *output_index))
             };
-            resolved.insert(token_id, last);
+            let mut last = (at(&first)?, first);
+            for outpoint in others {
+                let place = at(&outpoint)?;
+                if place > last.0 {
+                    last = (place, outpoint);
+                }
+            }
+            resolved.insert(token_id, last.1);
         }
 
         Ok(resolved)

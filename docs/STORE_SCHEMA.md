@@ -594,7 +594,11 @@ cell, the lifecycle's created output, the class cell a token's mint row names;
 out-point rows to their end and the creating transaction's location only for an id with more than
 one live cell); a count of cells counts every cell and a count of items counts the id once (an
 address holding both cells holds one item in two cells); and a transaction's effect on the id is
-that it arrived if any holder gained a cell of it and departed if any holder lost one. No answer
+read from its item deltas, which are by presence, not by count: a holder with a cell of the id
+among the transaction's outputs and none among its inputs has an arrival (a delta a cell), one with
+a cell among its inputs and none among its outputs a departure, and one on both sides none,
+whatever the counts (a holder who spends one cell of the id and receives two has no arrival); the
+id arrived if any holder has an arrival and departed if any has a departure, each once. No answer
 refuses a second arrival, departure, created output or version of these two kinds; every other
 kind keeps its refusals, which only a store contradicting itself reaches. `cell-versions` lists
 every cell, both live ones as live versions. No

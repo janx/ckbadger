@@ -96,10 +96,11 @@ fn item_feed(
             .collect();
         // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
         // several cells (round C, round 2, R1), so one transaction can create
-        // or consume more than one of its versions; the row names ONE, the
-        // one created last (block, transaction index, output index), the cell
-        // the id's row was last written from. Every other item has one cell
-        // an id: a second version is the store contradicting itself.
+        // or consume more than one of its versions; the row names ONE created
+        // and ONE consumed, each the one created last (block, transaction
+        // index, output index): of the created, the cell the id's row was
+        // last written from. Every other item has one cell an id: a second
+        // version is the store contradicting itself.
         let several = standard == super::assets::NftLifecycleStandard::MnftToken;
         if !several && (created.len() > 1 || consumed.len() > 1) {
             return Err(ApiError::internal(format!(

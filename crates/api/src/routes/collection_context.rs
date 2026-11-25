@@ -261,10 +261,15 @@ pub(super) fn collection_context(
     // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
     // several cells (round C, round 2, R1), so one transaction can create,
     // or consume, more than one cell of it: its created cell is the one
-    // created last (the highest output index of the transaction), it arrived
-    // if any holder gained a cell of it and departed if any holder lost one.
-    // Every other item has one cell an id: a second is the store
-    // contradicting itself.
+    // created last (the highest output index of the transaction). Its item
+    // deltas are by presence, not by count (`emit_object_item_deltas`): a
+    // holder with cells of the id among the outputs and none among the
+    // inputs has an arrival a cell, one with cells among the inputs and none
+    // among the outputs a departure a cell, one on both sides none whatever
+    // the counts (spends one cell, receives two: no arrival); the id arrived
+    // if any holder has an arrival and departed if any has a departure, each
+    // once (round 6, L7). Every other item has one cell an id: a second is
+    // the store contradicting itself.
     let several = matches!(members, CollectionMembers::MnftClass(_));
     for (output, id) in members
         .created_items(store, &actions.tx_hash, outputs_count)
