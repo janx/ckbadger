@@ -572,18 +572,25 @@ dotbitHQ/did-contracts 5186304b closes it for the current contracts, though not 
 first decode: `util::parse_account_cell_witness` (libs/das-core/src/util.rs 988-1043: v1 refused,
 1006-1009) checks the entity's hash and decodes it with `from_compatible_slice`
 (libs/witness-parser/src/parsers/v1/witness_parser.rs 368-389), the compatible mode, which admits
-more fields than the layout (a record of six fields, an entity of twelve). What closes it is
-`verify_account_witness_consistent` (libs/das-core/src/verifiers/account_cell.rs 303-446; called
-by account-cell-type 130, 140, 313, 551, 740, 907, 1081, 1092, 1130, 1141, 1174, 1192, 1251, 1276,
-1300, 1325, proposal-cell-type 689, offer-cell-type 294, account-sale-cell-type 426, 436,
-sub-account-cell-type 106): every path that updates an AccountCell requires the output to be
-version 4 and re-reads it by `try_into_latest()`, which is `AccountCellDataReader::from_slice`, the
-STRICT verify (libs/das-types/rust/src/mixer.rs 337: every field at its width, each record five
-fields); a new AccountCell is re-read the same way (proposal-cell-type 735-743). (2) A record's
-`label` that is not UTF-8, which no line of the source checks (a record's type and key are bound to
-the key namespace at `edit_records`; its label is read by no line of `contracts/` or
-`libs/das-core`): the protocol evidence then says `witnessUnreadable` for an entity the index reads
-(`routes/asset_protocol.rs`, the record's `from_utf8`). Not established: the cells earlier
+more fields than the layout (a record of six fields, an entity of twelve). What closes it, on the
+paths the source shows, is `verify_account_witness_consistent`
+(libs/das-core/src/verifiers/account_cell.rs 304-454), which most callers reach through the wrapper
+`verify_account_cell_consistent_with_exception` (643-665) (account-cell-type 130, 140, 313, 551,
+740, 907, 1081, 1092, 1130, 1141, 1174, 1192, 1251, 1276, 1300, 1325, proposal-cell-type 689,
+offer-cell-type 294, account-sale-cell-type 426, 436, sub-account-cell-type 106): an updated
+AccountCell's output must be version 4 and is re-read by `try_into_latest()`, which is
+`AccountCellDataReader::from_slice`, the STRICT verify (libs/das-types/rust/src/mixer.rs 337: every
+field at its width, each record five fields); a new AccountCell of a confirmation is re-read the
+same way (proposal-cell-type 735-743). The one path the source does not show closed: an output
+AccountCell of `confirm_proposal` beyond the proposal's slices' items (proposal-cell-type 578-865
+compares no count; account-cell-type 286-292 only requires the ProposalCell). (2) A record's
+`type`, `key` or `label` that is not UTF-8: `verify_records_keys` binds type and key to the key
+namespace at `edit_records` and at pre-registration only, while `bid_expired_account_dutch_auction`
+(account-cell-type `entry.rs` 907-930) and the upgrade branch of `transfer_account` (1079-1089) let
+records change with no key check, and no line of `contracts/` or `libs/das-core` reads a label: the
+protocol evidence then answers 200 with `witnessUnreadable` saying why, for an entity the index
+reads (`routes/asset_protocol.rs`, the record's `from_utf8`). No measurement of ours is cited for
+either seam beyond the census below. Not established: the cells earlier
 deployments of the account type validated (v1 entities among them); the source read covers the
 current contracts alone. A census of mainnet at block 21,102,944 (round 6, M2: every version of
 every `.bit` account the store holds, asked of the protocol evidence): 250,043 accounts, 991,312

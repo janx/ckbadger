@@ -93,16 +93,21 @@ impl DotbitWitnessBundle {
     /// current DAS contracts (did-contracts 5186304b) not by the first decode,
     /// `parse_account_cell_witness` (libs/das-core/src/util.rs 988-1043; v1
     /// refused), whose `from_compatible_slice` (witness_parser.rs 368-389) is
-    /// the compatible mode and admits more fields than the layout, but by
-    /// `verify_account_witness_consistent` (libs/das-core/src/verifiers/
-    /// account_cell.rs 303-446), which every path that updates an AccountCell
-    /// calls: the output must be version 4 and is re-read by
+    /// the compatible mode and admits more fields than the layout, but, on the
+    /// paths the source shows, by `verify_account_witness_consistent`
+    /// (libs/das-core/src/verifiers/account_cell.rs 304-454; most callers
+    /// through `verify_account_cell_consistent_with_exception`, 643-665): an
+    /// updated AccountCell's output must be version 4 and is re-read by
     /// `try_into_latest()` = `AccountCellDataReader::from_slice`, the strict
-    /// verify (libs/das-types/rust/src/mixer.rs 337); a new AccountCell is
-    /// re-read the same way (proposal-cell-type 735-743). (2) A record's
-    /// `label` that is not UTF-8, which no line of the source checks: the
-    /// evidence then says `witnessUnreadable` for an entity the index reads
-    /// (`routes/asset_protocol.rs`). A census of mainnet at block 21,102,944
+    /// verify (libs/das-types/rust/src/mixer.rs 337); a confirmation's new
+    /// AccountCell is re-read the same way (proposal-cell-type 735-743). Not
+    /// shown closed: an output AccountCell of `confirm_proposal` beyond the
+    /// slices' items (proposal-cell-type 578-865 compares no count). (2) A
+    /// record's `type`, `key` or `label` that is not UTF-8 (`verify_records_keys`
+    /// runs at `edit_records` and pre-registration only; the Dutch-auction bid
+    /// and `transfer_account`'s upgrade branch change records with no key
+    /// check): the evidence answers 200 with `witnessUnreadable` saying why
+    /// for an entity the index reads (`routes/asset_protocol.rs`). A census of mainnet at block 21,102,944
     /// found neither seam on any version of any `.bit` account (991,312
     /// versions of 250,043 accounts; `docs/STORE_SCHEMA.md`): one network at
     /// one block, not a guarantee. Not established: the cells earlier
