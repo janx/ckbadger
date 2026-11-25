@@ -1884,8 +1884,9 @@ const PAGE_STATES: &[PageState] = &[
 
 /// The frontend's fixtures of the token page are the API's answers: for each
 /// state, `{detail, protocol, collection}` as the API answers them over the
-/// live path at that block. With `CKBADGER_MNFT_PAGE_FIXTURE_DIR` set the test
-/// writes them there; otherwise it fails on a difference from the files in
+/// live path at that block. With `CKBADGER_MNFT_PAGE_FIXTURE_DIR` set a run
+/// WRITES every state's file into that directory and compares none; unset, it
+/// writes nothing and fails on a difference from the files in
 /// `frontend/__tests__/fixtures/mnft-two-cells/`.
 #[tokio::test]
 async fn the_token_pages_fixtures_are_the_apis_answers() {
@@ -2116,8 +2117,9 @@ async fn every_other_kind_keeps_every_refusal() {
 /// and held as the token page's are: route (a), one lock (0x03), block 2, its
 /// holdings and its one object collection's opened list (`/cells?class=object
 /// &collection=…`, the page's first page of ten). With
-/// `CKBADGER_HOLDINGS_FIXTURE_DIR` set the test writes them there; otherwise
-/// it fails on a difference from the files in `frontend/__tests__/fixtures/`.
+/// `CKBADGER_HOLDINGS_FIXTURE_DIR` set a run WRITES both files into that
+/// directory and compares neither; unset, it writes nothing and fails on a
+/// difference from the files in `frontend/__tests__/fixtures/`.
 #[tokio::test]
 async fn the_holdings_fixtures_are_the_apis_answers() {
     let dir =

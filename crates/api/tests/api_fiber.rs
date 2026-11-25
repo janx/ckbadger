@@ -2,7 +2,8 @@ use crate::common::*;
 
 use ckbadger_store::types::{FiberChannel, FiberChannelState};
 
-/// The frontend fixtures this file HOLDS (re-sync round E, round 7, P4): with
+/// The frontend fixtures this file HOLDS (re-sync round E, round 7, P4; round
+/// 8, T2: the four `-detail` / cellbase companions too): with
 /// `D7_FIXTURE_DIR` unset, each is compared with its file in
 /// `frontend/__tests__/fixtures/`, and a difference fails the test that
 /// exports it. The rest are only written under the switch.
@@ -11,8 +12,16 @@ const HELD_FIBER_FIXTURES: &[&str] = &[
     "fiber-one-party-force-closed-evidence",
     "fiber-one-party-settled-evidence",
     "fiber-closed-together-detail",
+    "fiber-cellbase-detail",
+    "fiber-spent-into-commitment-detail",
+    "fiber-one-party-force-closed-detail",
+    "fiber-one-party-settled-detail",
 ];
 
+/// Write a frontend fixture, or hold it. With `D7_FIXTURE_DIR` set, a run
+/// WRITES every exported fixture into that directory (held or not) and
+/// compares none; unset, it writes nothing and compares the held ones
+/// (`HELD_FIBER_FIXTURES`) with their files.
 fn export_fiber_fixture(name: &str, body: &serde_json::Value) {
     if let Ok(dir) = std::env::var("D7_FIXTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
