@@ -25,11 +25,12 @@ pub(crate) enum ReorgAction {
     DeepForkPaused,
 }
 
-/// Per-tx .bit activity data for direct collection activity writes.
+/// Per-tx .bit activity data for direct collection activity writes: the
+/// AccountCells the transaction consumed and created, each created one with
+/// the action the writer recorded on its out point.
 pub(crate) struct DotbitTxActivityData {
     pub(crate) das_action: Option<String>,
-    pub(crate) created_account_ids: HashSet<Vec<u8>>,
-    pub(crate) consumed_account_ids: HashSet<Vec<u8>>,
+    pub(crate) items: crate::db::writer::dotbit::DotbitTxItems,
     pub(crate) block_number: i64,
     pub(crate) block_hash: Vec<u8>,
     pub(crate) tx_idx: i32,

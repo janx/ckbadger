@@ -12124,3 +12124,199 @@ async fn a_das_action_without_an_account_cell_has_no_dotbit_collection_row_on_ei
     )
     .await;
 }
+
+// ---------------------------------------------------------------------------
+// Lane "the `.bit` collection row says what its items' cells did" (layout
+// 14): a `.bit` collection activity row's actions are its AccountCells'
+// actions, on both sync paths
+// ---------------------------------------------------------------------------
+
+/// The accounts block 1 of [`dotbit_row_actions_chain`] registers, `(id
+/// byte, owner)`, by registered output index.
+const ROW_ACTION_ACCOUNTS: [(u8, u8); 8] = [
+    (0x91, 0x01), // A: a sub-account action rewrites it under its own lock
+    (0x92, 0x02), // B: `transfer_account` rewrites it under its own lock
+    (0x93, 0x03), // C: `edit_manager` moves it to another lock
+    (0x94, 0x04), // D: `confirm_proposal` rewrites it beside a new account
+    (0x95, 0x05), // E: `confirm_proposal` rewrites it alone
+    (0x96, 0x06), // F: `recycle_expired_account` removes it
+    (0x97, 0x07), // H: … and rewrites F's neighbour
+    (0x98, 0x08), // I: a DAS action no catalogue names rewrites it
+];
+
+/// An AccountCell of the account `[id; 20]` under `owner`'s lock.
+fn row_action_account(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, String) {
+    typed(capacity_ckb, owner, dotbit_type(), &dotbit_data([id; 20]))
+}
+
+/// The cases of the lane, each a transaction carrying its DAS action
+/// witness: block 1 registers the eight accounts of [`ROW_ACTION_ACCOUNTS`]
+/// (`confirm_proposal`); block 2: case 1 (A, `create_sub_account`, its own
+/// lock), case 2 (B, `transfer_account`, its own lock), case 3 (C,
+/// `edit_manager`, another lock); block 3, on the next UTC+8 day: case 4
+/// (`confirm_proposal` registering G beside D, and rewriting E alone), case
+/// 5 (`recycle_expired_account` removing F and rewriting H), case 6 (I,
+/// under a DAS action no catalogue names).
+fn dotbit_row_actions_chain() -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let mut registered: Vec<_> = ROW_ACTION_ACCOUNTS
+        .iter()
+        .map(|&(id, owner)| row_action_account(1_000, id, owner))
+        .collect();
+    registered.push(plain(FUND - 8_001, 0x20));
+    chain.push(
+        T_EVENING,
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            registered,
+            vec![das_action_witness("confirm_proposal")],
+        )],
+    );
+    let registered_cell = |index: u32| input(tx_hash(0x0101), index);
+    chain.push(
+        T_EVENING + 10 * MINUTE,
+        vec![
+            tx(
+                0x0201,
+                vec![registered_cell(0)],
+                vec![row_action_account(999, 0x91, 0x01)],
+                vec![das_action_witness("create_sub_account")],
+            ),
+            tx(
+                0x0202,
+                vec![registered_cell(1)],
+                vec![row_action_account(999, 0x92, 0x02)],
+                vec![das_action_witness("transfer_account")],
+            ),
+            tx(
+                0x0203,
+                vec![registered_cell(2)],
+                vec![row_action_account(999, 0x93, 0x13)],
+                vec![das_action_witness("edit_manager")],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 70 * MINUTE,
+        vec![
+            tx(
+                0x0301,
+                vec![registered_cell(3), funding(1)],
+                vec![
+                    row_action_account(999, 0x94, 0x04),
+                    row_action_account(1_000, 0x99, 0x09),
+                    plain(FUND - 1_000, 0x21),
+                ],
+                vec![das_action_witness("confirm_proposal")],
+            ),
+            tx(
+                0x0302,
+                vec![registered_cell(4)],
+                vec![row_action_account(999, 0x95, 0x05)],
+                vec![das_action_witness("confirm_proposal")],
+            ),
+            tx(
+                0x0303,
+                vec![registered_cell(5), registered_cell(6)],
+                vec![row_action_account(999, 0x97, 0x07), plain(999, 0x06)],
+                vec![das_action_witness("recycle_expired_account")],
+            ),
+            tx(
+                0x0304,
+                vec![registered_cell(7)],
+                vec![row_action_account(999, 0x98, 0x08)],
+                vec![das_action_witness("invented_future_action")],
+            ),
+        ],
+    );
+    chain.blocks
+}
+
+/// What `store` holds of the `.bit` collection: its activity rows' actions
+/// by `(block, tx index)`, its daily rows by day, its activity count.
+type DotbitCollectionView = (
+    Vec<((i64, i32), Vec<ckbadger_store::AssetAction>)>,
+    Vec<(u32, ckbadger_store::CollectionActivityDailyCounts)>,
+    i64,
+);
+
+fn dotbit_collection_view(store: &CkbadgerStore) -> DotbitCollectionView {
+    use ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION;
+    let mut rows: Vec<_> = store
+        .list_identity_collection_activities(&DOTBIT_SENTINEL_COLLECTION, 100, None, None)
+        .unwrap()
+        .into_iter()
+        .map(|(block, tx_index, entry)| ((block, tx_index), entry.actions))
+        .collect();
+    rows.sort_by_key(|(position, _)| *position);
+    let days = store
+        .list_collection_activity_daily(&DOTBIT_SENTINEL_COLLECTION)
+        .unwrap();
+    let count = store
+        .get_identity_collection_aggregate(&DOTBIT_SENTINEL_COLLECTION)
+        .unwrap()
+        .expect("the .bit collection has its aggregate")
+        .activities_count;
+    (rows, days, count)
+}
+
+/// Lane "the `.bit` collection row says what its items' cells did": the
+/// cases' rows hold the actions of the AccountCells their transactions
+/// created or consumed, the actions recorded on the out points (no previous
+/// cell: mint; the lock hash changed: transfer; else update) and recycle for
+/// an account removed, whatever the DAS action named; the daily rows count
+/// a recycle as a burn; on the bulk sync and the live path alike (a block a
+/// batch, the chain in one batch), and the two paths write one store at
+/// every tip and cut and roll back byte for byte. Before: case 1 and 2 were
+/// transfers, case 3 an update, case 4's registration a mint alone and its
+/// lone rewrite no row, case 5 a recycle alone counting no burn, case 6 no
+/// row.
+#[tokio::test]
+async fn a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths() {
+    use ckbadger_store::{AssetAction::*, CollectionActivityDailyCounts};
+    let chain = dotbit_row_actions_chain();
+    let day = |chain_time: u64| keys::stats_day_yyyymmdd(chain_time as i64).unwrap();
+    let counts = |mint, transfer, burn| CollectionActivityDailyCounts {
+        mint_transactions: mint,
+        transfer_transactions: transfer,
+        burn_transactions: burn,
+    };
+    let expected: DotbitCollectionView = (
+        vec![
+            ((1, 1), vec![Mint]),
+            ((2, 1), vec![Update]),
+            ((2, 2), vec![Update]),
+            ((2, 3), vec![Transfer]),
+            ((3, 1), vec![Mint, Update]),
+            ((3, 2), vec![Update]),
+            ((3, 3), vec![Recycle, Update]),
+            ((3, 4), vec![Update]),
+        ],
+        vec![
+            (day(T_EVENING), counts(1, 1, 0)),
+            (day(T_EVENING + 70 * MINUTE), counts(1, 0, 1)),
+        ],
+        8,
+    );
+    assert_ne!(
+        expected.1[0].0, expected.1[1].0,
+        "block 3 is on the next UTC+8 day"
+    );
+    let tip = chain.len() - 1;
+    let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block a batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        assert_eq!(dotbit_collection_view(store), expected, "{path}");
+    }
+    assert_written_alike_everywhere("a .bit row of its AccountCells' actions", &chain).await;
+}

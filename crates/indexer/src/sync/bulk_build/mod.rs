@@ -5162,7 +5162,8 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
                 timestamp: tx.timestamp_ms,
                 is_cellbase: tx.is_cellbase,
                 // Parsed once from the witnesses into the tx's facts, the same
-                // value the bulk `.bit` collection feed reads.
+                // value the object reducer's `.bit` collection row logs when
+                // no catalogue names it.
                 dotbit_action: resolved_tx.dotbit_action.as_deref(),
                 inputs,
                 outputs,

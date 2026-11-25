@@ -1,5 +1,5 @@
 use crate::parser::registry::Network;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustc_hash::FxHashMap;
 
@@ -25,7 +25,7 @@ use ckbadger_store::{
 use rocksdb::IteratorMode;
 
 use super::{BulkReducer, ReducerContext};
-use crate::db::writer::dotbit::IdentityActionState;
+use crate::db::writer::dotbit::{DotbitTxItems, IdentityActionState};
 use crate::parser::analyze_spore_media_profile;
 use crate::rpc::BlockResponseWithCycles;
 use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
@@ -35,6 +35,7 @@ use crate::sync::bulk_build::facts::{
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 use crate::sync::bulk_build::sequencer::BulkSequencer;
+use ckbadger_store::types::AssetAction;
 
 #[derive(Debug, Default)]
 pub(crate) struct ObjectOwner {
@@ -140,14 +141,14 @@ impl BulkReducer for ObjectOwner {
             })
             .collect::<BTreeSet<_>>();
         let mut consumed_for_actions = BTreeMap::new();
-        // The `.bit` accounts whose AccountCells the transaction consumed and
-        // created: its `.bit` collection activity row.
-        let mut dotbit_consumed_account_ids: HashSet<Vec<u8>> = HashSet::new();
-        let mut dotbit_created_account_ids: HashSet<Vec<u8>> = HashSet::new();
+        // The AccountCells the transaction consumed and created, each created
+        // one with the action `insert_dotbit` records on its out point: its
+        // `.bit` collection activity row.
+        let mut dotbit_items = DotbitTxItems::default();
         for input in &tx.resolved_inputs {
             let id: Option<(IdentityStandard, &[u8])> = match &input.protocol_facts {
                 Some(CellProtocolFacts::Dotbit(item)) => {
-                    dotbit_consumed_account_ids.insert(item.account_id.to_vec());
+                    dotbit_items.record_consumed(&item.account_id);
                     Some((IdentityStandard::DotBit, &item.account_id))
                 }
                 Some(CellProtocolFacts::DidCkb(item)) => {
@@ -251,9 +252,6 @@ impl BulkReducer for ObjectOwner {
                     i128::from(cell.occupied_capacity),
                 );
             }
-            if let Some(CellProtocolFacts::Dotbit(dotbit)) = cell.protocol_facts.as_ref() {
-                dotbit_created_account_ids.insert(dotbit.account_id.to_vec());
-            }
             self.apply_output(
                 cell,
                 ctx,
@@ -263,13 +261,13 @@ impl BulkReducer for ObjectOwner {
                     mnft_tokens: &mnft_tokens_consumed_in_tx,
                     identities: &consumed_for_actions,
                 },
+                &mut dotbit_items,
             )?;
         }
 
         if let Some(entry) = crate::db::writer::dotbit::build_dotbit_tx_activity_entry(
             tx.dotbit_action.as_deref(),
-            &dotbit_created_account_ids,
-            &dotbit_consumed_account_ids,
+            &dotbit_items,
             &tx.tx_hash,
             &tx.block_hash,
             tx.timestamp_ms,
@@ -812,12 +810,16 @@ impl ObjectOwner {
         }
     }
 
+    /// Reduce one output of `tx`. A `.bit` AccountCell's action, the one
+    /// [`Self::insert_dotbit`] records on its out point, goes to
+    /// `dotbit_items`, the transaction's `.bit` collection activity row.
     fn apply_output(
         &mut self,
         cell: &CellFacts,
         ctx: &ReducerContext<'_>,
         tx: &ResolvedTxFacts<'_>,
         consumed: &ConsumedObjectActions<'_>,
+        dotbit_items: &mut DotbitTxItems,
     ) -> Result<()> {
         let Some(protocol) = cell.protocol_facts.as_ref() else {
             if cell.semantic_tag.is_item_protocol() {
@@ -870,20 +872,24 @@ impl ObjectOwner {
                 tx,
                 consumed.mnft_tokens.contains(token.token_id.as_slice()),
             ),
-            CellProtocolFacts::Dotbit(dotbit) => self.insert_dotbit(
-                dotbit,
-                cell,
-                ctx,
-                tx,
-                consumed
-                    .identities
-                    .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
-                    .and_then(|input| input.dotbit_input_owner),
-                consumed
-                    .identities
-                    .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
-                    .map(|input| input.state),
-            ),
+            CellProtocolFacts::Dotbit(dotbit) => {
+                let action = self.insert_dotbit(
+                    dotbit,
+                    cell,
+                    ctx,
+                    tx,
+                    consumed
+                        .identities
+                        .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
+                        .and_then(|input| input.dotbit_input_owner),
+                    consumed
+                        .identities
+                        .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
+                        .map(|input| input.state),
+                )?;
+                dotbit_items.record_created(&dotbit.account_id, action);
+                Ok(())
+            }
             CellProtocolFacts::BitCell(bit_cell) => self.insert_bit_cell(
                 bit_cell,
                 cell,
@@ -1889,6 +1895,9 @@ impl ObjectOwner {
         Ok(())
     }
 
+    /// Reduce a `.bit` AccountCell `tx` created. Returns the account's action
+    /// it records on the out point, which the transaction's `.bit`
+    /// collection activity row takes.
     fn insert_dotbit(
         &mut self,
         dotbit: &crate::sync::bulk_build::facts::DotbitProtocolFacts,
@@ -1897,7 +1906,7 @@ impl ObjectOwner {
         tx: &ResolvedTxFacts<'_>,
         consumed_in_same_tx_owner: Option<&[u8]>,
         consumed_for_action: Option<IdentityActionState>,
-    ) -> Result<()> {
+    ) -> Result<AssetAction> {
         let account_id = dotbit.account_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::DotBit, &dotbit.account_id);
@@ -2035,7 +2044,7 @@ impl ObjectOwner {
             self.increment_dotbit_hourly_transfer(&account_id, tx.chain_time_ms, tx.block_number)?;
         }
         self.insert_dotbit_outpoint_rows(&account_id, cell, item_action)?;
-        Ok(())
+        Ok(item_action)
     }
 
     fn insert_bit_cell(
@@ -3486,7 +3495,6 @@ mod tests {
     use crate::sync::bulk_build::unique_temp_test_dir;
     use crate::sync::types::InternId;
     use crate::sync::TEST_CELLBASE_WITNESS;
-    use ckbadger_store::types::AssetAction;
 
     /// Re-sync round D, round 2, R1: the bulk sync's consume of an identity
     /// item its map holds no row of is the live path's error, word for word
@@ -5468,6 +5476,10 @@ mod tests {
             owner.apply_tx(tx, &ctx).expect("apply .bit transaction");
         }
         let rows = dotbit_rows_by_position(&mut owner);
+        // Lane "the `.bit` collection row says what its items' cells did",
+        // ruling 1: each row holds its AccountCells' actions. The fourth
+        // transaction (block 303) rewrites `bob.bit` under its own lock: an
+        // Update row (it had none: "a mapped Mint with no new account").
         assert_eq!(
             rows,
             BTreeMap::from([
@@ -5475,10 +5487,31 @@ mod tests {
                 ((300, 0), vec![AssetAction::Mint]),
                 ((301, 0), vec![AssetAction::Transfer]),
                 ((302, 0), vec![AssetAction::Recycle]),
+                ((303, 0), vec![AssetAction::Update]),
             ]),
-            "the three transactions of blocks 300 to 302 have their rows, the fourth (block \
-             303: a mapped Mint with no new account) none"
+            "each transaction's row holds its AccountCells' actions"
         );
+        // The actions are the ones recorded on the out points.
+        for (tx_byte, account) in [
+            (0x40, account_b),
+            (0x31, account_a),
+            (0x32, account_a),
+            (0x34, account_b),
+        ] {
+            let key = keys::encode_dotbit_outpoint_by_account_id_key(&account, &[tx_byte; 32], 0)
+                .to_vec();
+            let recorded = AssetAction::from_compact(&[
+                owner.object_outpoint_by_id[&key].expect("a .bit out point records its action")
+            ])
+            .unwrap();
+            let block = match tx_byte {
+                0x40 => 299,
+                0x31 => 300,
+                0x32 => 301,
+                _ => 303,
+            };
+            assert_eq!(rows[&(block, 0)], vec![recorded], "tx 0x{tx_byte:02x}");
+        }
         assert!(
             owner.take_dotbit_collection_rows().is_empty(),
             "taken rows leave none behind"

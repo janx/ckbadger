@@ -1,6 +1,5 @@
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher;
 use tracing::warn;
 
 use ckbadger_store::batch::StoreBatch;
@@ -18,39 +17,36 @@ use super::BatchWriter;
 
 use ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION;
 
-/// Classification of a DAS action: mapped to an AssetAction, known but
-/// suppressed (no collection activity), or truly unknown.
-#[derive(Debug)]
-pub(crate) enum DasActionKind {
-    Mapped(AssetAction),
-    Suppressed,
-    Unknown,
-}
-
-/// Classify a DAS action string.
+/// Whether `action` is a DAS action this indexer knows. It decides nothing a
+/// `.bit` collection activity row holds (the row's actions are its
+/// AccountCells' own: [`DotbitTxItems`]): a transaction that created or
+/// consumed an AccountCell under a name this catalogue lacks still has its
+/// row, and the name is logged once ([`build_dotbit_tx_activity_entry`]), so
+/// a new DAS action is seen.
 ///
 /// Full DAS action catalogue sourced from:
 /// - `dotbitHQ/did-contracts` libs/das-types/rust/src/constants.rs (Action enum)
 /// - `dotbitHQ/das-lib` common/action.go (includes legacy actions)
-pub(crate) fn classify_das_action(action: &str) -> DasActionKind {
-    match action {
+pub(crate) fn is_known_das_action(action: &str) -> bool {
+    matches!(
+        action,
         // Registration
-        "confirm_proposal" => DasActionKind::Mapped(AssetAction::Mint),
-        // Transfers
-        "transfer_account"
+        "confirm_proposal"
+        // Ownership and sales
+        | "transfer_account"
         | "buy_account"
         | "accept_offer"
         | "fulfill_approval"
         | "bid_expired_account_dutch_auction"
         // Pre-rename spelling of the above, still present in testnet history.
         | "bid_expired_account_auction"
-        | "sell_account" => DasActionKind::Mapped(AssetAction::Transfer),
+        | "sell_account"
         // Recycle
-        "recycle_expired_account" => DasActionKind::Mapped(AssetAction::Recycle),
+        | "recycle_expired_account"
         // Renew
-        "renew_account" => DasActionKind::Mapped(AssetAction::Renew),
-        // Account updates
-        "edit_records"
+        | "renew_account"
+        // Account edits
+        | "edit_records"
         | "edit_manager"
         | "start_account_sale"
         | "cancel_account_sale"
@@ -62,9 +58,9 @@ pub(crate) fn classify_das_action(action: &str) -> DasActionKind {
         | "delay_approval"
         | "revoke_approval"
         | "upgrade_did"
-        | "account_cell_upgrade" => DasActionKind::Mapped(AssetAction::Update),
-        // Sub-account infrastructure — suppress collection activity
-        "enable_sub_account"
+        | "account_cell_upgrade"
+        // Sub-accounts
+        | "enable_sub_account"
         | "create_sub_account"
         | "edit_sub_account"
         | "renew_sub_account"
@@ -75,9 +71,9 @@ pub(crate) fn classify_das_action(action: &str) -> DasActionKind {
         | "collect_sub_account_profit"
         | "collect_sub_account_channel_profit"
         | "lock_sub_account_for_cross_chain"
-        | "unlock_sub_account_for_cross_chain" => DasActionKind::Suppressed,
+        | "unlock_sub_account_for_cross_chain"
         // Registration infrastructure
-        "apply_register"
+        | "apply_register"
         | "refund_apply"
         | "refund_pay"
         | "pre_register"
@@ -87,38 +83,43 @@ pub(crate) fn classify_das_action(action: &str) -> DasActionKind {
         | "recycle_proposal"
         | "config"
         | "deploy"
-        | "init_account_chain" => DasActionKind::Suppressed,
+        | "init_account_chain"
         // Order / payment refunds
-        "order_refund" | "cross_refund" => DasActionKind::Suppressed,
+        | "order_refund"
+        | "cross_refund"
         // Offers — OfferCell, not AccountCell
-        "make_offer" | "edit_offer" | "cancel_offer" => DasActionKind::Suppressed,
+        | "make_offer"
+        | "edit_offer"
+        | "cancel_offer"
         // Income / Balance
-        "create_income"
+        | "create_income"
         | "consolidate_income"
         | "transfer"
         | "transfer_balance"
-        | "withdraw_from_wallet" => DasActionKind::Suppressed,
+        | "withdraw_from_wallet"
         // DPoint
-        "mint_dp" | "transfer_dp" | "burn_dp" => DasActionKind::Suppressed,
+        | "mint_dp"
+        | "transfer_dp"
+        | "burn_dp"
         // Reverse records
-        "retract_reverse_record"
+        | "retract_reverse_record"
         | "create_reverse_record_root"
         | "update_reverse_record_root"
         | "declare_reverse_record"
-        | "redeclare_reverse_record" => DasActionKind::Suppressed,
+        | "redeclare_reverse_record"
         // Device key list
-        "create_device_key_list" | "update_device_key_list" | "destroy_device_key_list" => {
-            DasActionKind::Suppressed
-        }
+        | "create_device_key_list"
+        | "update_device_key_list"
+        | "destroy_device_key_list"
         // Legacy actions from testnet-only contract versions that predate the
         // catalogues above. None carries an AccountCell on any output —
         // `quote_price_for_ckb` updates the CKB price oracle (QuoteCell),
         // `create_wallet` creates the WalletCell that `withdraw_from_wallet`
-        // later drains, and `balance_deposit` funds a BalanceCell — so none
-        // produces .bit collection activity.
-        "quote_price_for_ckb" | "create_wallet" | "balance_deposit" => DasActionKind::Suppressed,
-        _ => DasActionKind::Unknown,
-    }
+        // later drains, and `balance_deposit` funds a BalanceCell.
+        | "quote_price_for_ckb"
+        | "create_wallet"
+        | "balance_deposit"
+    )
 }
 
 /// Only the pre-consumption fields needed for an item's output action. This
@@ -275,8 +276,9 @@ pub(crate) fn consumed_cell(tx_hash: &[u8], index: impl std::fmt::Display) -> St
 
 /// Per-item action, shared by bulk and live. Transaction-wide ActionData
 /// cannot turn an unchanged neighbour into a mint, transfer or recycle;
-/// classify from owner/expiry chain facts only. Collection activity handles
-/// Unknown DAS ActionData separately (warn + no invented Mint/Recycle).
+/// classify from owner/expiry chain facts only. The action is recorded on
+/// the item's new out point, and a `.bit` collection activity row takes its
+/// AccountCells' actions from that same call ([`DotbitTxItems`]).
 pub(crate) fn classify_identity_output_action(
     previous: Option<&IdentityActionState>,
     next_owner: &[u8],
@@ -305,91 +307,86 @@ pub(crate) fn classify_identity_output_action(
     Ok(AssetAction::Update)
 }
 
-/// Convenience: extract the mapped AssetAction (if any).
-pub(crate) fn das_action_to_asset_action(action: &str) -> Option<AssetAction> {
-    match classify_das_action(action) {
-        DasActionKind::Mapped(a) => Some(a),
-        _ => None,
+/// The AccountCells one transaction created and consumed: what its `.bit`
+/// collection activity row is made of, on both sync paths. A created one is
+/// recorded with the action recorded on its out point, the one per-item rule
+/// the item pages and the collection feed read
+/// ([`classify_identity_output_action`], decided where the out point row is
+/// written: live `BatchWriter::insert_dotbit_account_with_action`, bulk
+/// `ObjectOwner::insert_dotbit`); a consumed one by its account id.
+#[derive(Debug, Default)]
+pub(crate) struct DotbitTxItems {
+    created: Vec<(Vec<u8>, AssetAction)>,
+    consumed: HashSet<Vec<u8>>,
+}
+
+impl DotbitTxItems {
+    /// An AccountCell of `account_id` the transaction created, and the
+    /// action recorded on its out point.
+    pub(crate) fn record_created(&mut self, account_id: &[u8], action: AssetAction) {
+        self.created.push((account_id.to_vec(), action));
+    }
+
+    /// An AccountCell of `account_id` the transaction consumed.
+    pub(crate) fn record_consumed(&mut self, account_id: &[u8]) {
+        self.consumed.insert(account_id.to_vec());
+    }
+
+    /// The row's actions: the action of each AccountCell the transaction
+    /// created, and Recycle for each account it consumed and did not create
+    /// again (what `nft_item_tx_meaning` answers for such a `.bit` account),
+    /// each once, in the enum's order (`AssetAction::compact`). None when
+    /// the transaction created and consumed no AccountCell: such a
+    /// transaction has no row (re-sync round E, round 7, N1).
+    pub(crate) fn row_actions(&self) -> Option<Vec<AssetAction>> {
+        if self.created.is_empty() && self.consumed.is_empty() {
+            return None;
+        }
+        let mut actions: Vec<AssetAction> =
+            self.created.iter().map(|(_, action)| *action).collect();
+        if self
+            .consumed
+            .iter()
+            .any(|id| !self.created.iter().any(|(created, _)| created == id))
+        {
+            actions.push(AssetAction::Recycle);
+        }
+        actions.sort_by_key(|action| action.compact());
+        actions.dedup();
+        Some(actions)
     }
 }
 
-/// Resolve .bit collection activity for a single transaction.
+/// The `.bit` collection activity row of one transaction, on both sync
+/// paths: its actions are its AccountCells' ([`DotbitTxItems::row_actions`]),
+/// and there is a row exactly when it created or consumed an AccountCell the
+/// index holds (re-sync round E, round 7, N1, the only rule now).
 ///
-/// A `.bit` collection activity row exists ONLY for a transaction that
-/// consumed or created an AccountCell the index holds (re-sync round E,
-/// round 7, N1; S2: "only for", not "exactly"): with both id sets empty there
-/// is no entry, decided here before the action is looked at, so both sync
-/// paths give one answer (the live path reaches this builder only for such a
-/// transaction; the bulk sync asks it for every transaction). Before N1 the
-/// bulk sync wrote a row and an activity count for a mapped Transfer, Renew
-/// or Update with no AccountCell, and a daily count for a mapped Transfer
-/// alone: mainnet's `edit_account_sale` on an AccountSaleCell alone, and
-/// actions of an earlier AccountCell type the registry does not hold. With
-/// an AccountCell there is still no row for an unknown DAS action, for a
-/// mapped Mint with no id that is new, or a mapped Recycle with no id
-/// removed; and for a Suppressed action, or none, the row's action is the
-/// generic resolution, not the DAS action's.
-///
-/// Uses the parsed DAS action to determine the correct `AssetAction`, with
-/// neighbor suppression: for `confirm_proposal`, only new accounts (in
-/// outputs but NOT inputs) get Mint; for `recycle_expired_account`, only
-/// removed accounts (in inputs but NOT outputs) get Recycle.
-pub(crate) fn build_dotbit_tx_activity_entry<S: BuildHasher>(
+/// The transaction's DAS action NAME decides neither (lane "the `.bit`
+/// collection row says what its items' cells did", layout 14): the row was
+/// the name's action (`transfer_account` a Transfer, `edit_manager` an
+/// Update, …), and for a sub-account action or none "the same account id on
+/// both sides is a Transfer", whatever the lock, and an unknown name had no
+/// row; 12,134 of 635,208 mainnet rows said transfer where the feed and the
+/// item pages said update, or the other way round. The name stays the
+/// transaction's `dotbit:*` protocol actions; here an unknown one is logged,
+/// naming the transaction whose row is written.
+pub(crate) fn build_dotbit_tx_activity_entry(
     das_action: Option<&str>,
-    created_account_ids: &HashSet<Vec<u8>, S>,
-    consumed_account_ids: &HashSet<Vec<u8>, S>,
+    items: &DotbitTxItems,
     tx_hash: &[u8],
     block_hash: &[u8],
     timestamp_ms: i64,
 ) -> Option<ObjectCollectionActivityEntry> {
-    if created_account_ids.is_empty() && consumed_account_ids.is_empty() {
-        return None;
+    let actions = items.row_actions()?;
+    if let Some(action) = das_action.filter(|action| !is_known_das_action(action)) {
+        warn!(
+            action,
+            tx_hash = %format!("0x{}", hex::encode(tx_hash)),
+            "unknown DAS action on a transaction that created or consumed an AccountCell; its \
+             .bit collection row holds its AccountCells' actions"
+        );
     }
-    let actions = match das_action.and_then(das_action_to_asset_action) {
-        Some(asset_action) => match asset_action {
-            AssetAction::Mint => {
-                let new_only: Vec<_> = created_account_ids
-                    .iter()
-                    .filter(|id| !consumed_account_ids.contains(*id))
-                    .collect();
-                if new_only.is_empty() {
-                    return None;
-                }
-                vec![AssetAction::Mint]
-            }
-            AssetAction::Recycle => {
-                let removed_only: Vec<_> = consumed_account_ids
-                    .iter()
-                    .filter(|id| !created_account_ids.contains(*id))
-                    .collect();
-                if removed_only.is_empty() {
-                    return None;
-                }
-                vec![AssetAction::Recycle]
-            }
-            action => vec![action],
-        },
-        None if das_action.is_some() => {
-            let action_str = das_action.unwrap_or("");
-            if matches!(classify_das_action(action_str), DasActionKind::Unknown)
-                && !action_str.is_empty()
-            {
-                warn!(
-                    action = action_str,
-                    tx_hash = %format!("0x{}", hex::encode(tx_hash)),
-                    "unknown DAS action; skipping .bit collection activity"
-                );
-                return None;
-            }
-            resolve_generic_dotbit_actions(created_account_ids, consumed_account_ids)
-        }
-        None => resolve_generic_dotbit_actions(created_account_ids, consumed_account_ids),
-    };
-
-    if actions.is_empty() {
-        return None;
-    }
-
     Some(ObjectCollectionActivityEntry {
         tx_hash: tx_hash.to_vec(),
         block_hash: block_hash.to_vec(),
@@ -404,8 +401,7 @@ pub(crate) fn build_dotbit_tx_activity_entry<S: BuildHasher>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_dotbit_tx_activity(
     das_action: Option<&str>,
-    created_account_ids: &HashSet<Vec<u8>>,
-    consumed_account_ids: &HashSet<Vec<u8>>,
+    items: &DotbitTxItems,
     tx_hash: &[u8],
     block_hash: &[u8],
     block_number: i64,
@@ -415,14 +411,9 @@ pub(crate) fn resolve_dotbit_tx_activity(
     batch: &mut StoreBatch,
     daily: &mut ckbadger_store::CollectionActivityDailyBlockDeltas,
 ) -> anyhow::Result<bool> {
-    let Some(entry) = build_dotbit_tx_activity_entry(
-        das_action,
-        created_account_ids,
-        consumed_account_ids,
-        tx_hash,
-        block_hash,
-        timestamp_ms,
-    ) else {
+    let Some(entry) =
+        build_dotbit_tx_activity_entry(das_action, items, tx_hash, block_hash, timestamp_ms)
+    else {
         return Ok(false);
     };
 
@@ -439,41 +430,6 @@ pub(crate) fn resolve_dotbit_tx_activity(
         &entry.actions,
     )?;
     Ok(true)
-}
-
-/// Generic fallback: same-account in both → Transfer, output-only → Mint, input-only → Burn.
-fn resolve_generic_dotbit_actions<S: BuildHasher>(
-    created: &HashSet<Vec<u8>, S>,
-    consumed: &HashSet<Vec<u8>, S>,
-) -> Vec<AssetAction> {
-    let mut has_mint = false;
-    let mut has_transfer = false;
-    let mut has_burn = false;
-
-    for id in created {
-        if consumed.contains(id) {
-            has_transfer = true;
-        } else {
-            has_mint = true;
-        }
-    }
-    for id in consumed {
-        if !created.contains(id) {
-            has_burn = true;
-        }
-    }
-
-    let mut actions = Vec::new();
-    if has_mint {
-        actions.push(AssetAction::Mint);
-    }
-    if has_transfer {
-        actions.push(AssetAction::Transfer);
-    }
-    if has_burn {
-        actions.push(AssetAction::Burn);
-    }
-    actions
 }
 
 /// Diagnostic context for dotbit identity owner transitions.
@@ -738,7 +694,7 @@ impl BatchWriter {
         timestamp_ms: i64,
         batch: &mut StoreBatch,
         state: &mut DotbitBatchState,
-    ) -> Result<()> {
+    ) -> Result<AssetAction> {
         self.insert_dotbit_account_with_action(
             account,
             tx_hash,
@@ -749,6 +705,11 @@ impl BatchWriter {
         )
     }
 
+    /// Write a `.bit` AccountCell the transaction `tx_hash` created: the
+    /// account's row, its collection's counts and the out-point rows, the
+    /// account's action ([`classify_identity_output_action`]) recorded on
+    /// the out point. Returns that action, which the transaction's `.bit`
+    /// collection activity row takes ([`DotbitTxItems::record_created`]).
     pub(crate) fn insert_dotbit_account_with_action(
         &self,
         account_output: &ParsedDotbitAccountOutput,
@@ -757,7 +718,7 @@ impl BatchWriter {
         timestamp_ms: i64,
         batch: &mut StoreBatch,
         state: &mut DotbitBatchState,
-    ) -> Result<()> {
+    ) -> Result<AssetAction> {
         let account = &account_output.account;
         let existing = state.get_account(self.store.as_ref(), &account.account_id)?;
         let consumed = state
@@ -940,7 +901,7 @@ impl BatchWriter {
             account_output.output_index,
             action,
         );
-        Ok(())
+        Ok(action)
     }
 
     /// Record an AccountCell-typed output that names no indexable account, so
@@ -1219,7 +1180,7 @@ mod tests {
         block_number: i64,
         timestamp_ms: i64,
         batch: &mut StoreBatch,
-    ) -> Result<()> {
+    ) -> Result<AssetAction> {
         in_one_batch(writer, batch, |batch, state| {
             writer.insert_dotbit_account_with_state(
                 account_output,
@@ -1987,41 +1948,293 @@ mod tests {
             .contains("invalid entity hourly transfer value length"));
     }
 
-    #[test]
-    fn test_das_action_to_asset_action_approval_actions() {
-        assert!(matches!(
-            das_action_to_asset_action("create_approval"),
-            Some(AssetAction::Update)
-        ));
-        assert!(matches!(
-            das_action_to_asset_action("delay_approval"),
-            Some(AssetAction::Update)
-        ));
-        assert!(matches!(
-            das_action_to_asset_action("revoke_approval"),
-            Some(AssetAction::Update)
-        ));
-        // fulfill_approval is a transfer (existing mapping)
-        assert!(matches!(
-            das_action_to_asset_action("fulfill_approval"),
-            Some(AssetAction::Transfer)
-        ));
+    /// The row of a transaction under each of `names` that consumes the
+    /// account `0xb1` (under lock `0x01`) and creates it again under
+    /// `new_owner`.
+    fn rows_of_a_rewrite(names: &[&str], new_owner: u8) -> Vec<Option<Vec<AssetAction>>> {
+        names
+            .iter()
+            .map(|name| {
+                row_of_transaction(&[(0xb1, 0x01)], Some(name), &[0xb1], &[(0xb1, new_owner)])
+            })
+            .collect()
     }
 
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did" (was `test_das_action_to_asset_action_approval_actions`:
+    /// `create_approval`, `delay_approval` and `revoke_approval` an Update,
+    /// `fulfill_approval` a Transfer, by the name): the row of an approval
+    /// action is its AccountCell's action, whatever the name: kept under its
+    /// lock an Update, moved to another lock a Transfer.
     #[test]
-    fn test_das_action_to_asset_action_new_mappings() {
-        assert!(matches!(
-            das_action_to_asset_action("upgrade_did"),
-            Some(AssetAction::Update)
-        ));
-        assert!(matches!(
-            das_action_to_asset_action("account_cell_upgrade"),
-            Some(AssetAction::Update)
-        ));
-        assert!(matches!(
-            das_action_to_asset_action("sell_account"),
-            Some(AssetAction::Transfer)
-        ));
+    fn approval_actions_rows_are_their_accounts_actions() {
+        let names = [
+            "create_approval",
+            "delay_approval",
+            "revoke_approval",
+            "fulfill_approval",
+        ];
+        assert_eq!(
+            rows_of_a_rewrite(&names, 0x01),
+            vec![Some(vec![AssetAction::Update]); 4]
+        );
+        assert_eq!(
+            rows_of_a_rewrite(&names, 0x02),
+            vec![Some(vec![AssetAction::Transfer]); 4]
+        );
+    }
+
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did" (was `test_das_action_to_asset_action_new_mappings`:
+    /// `upgrade_did` and `account_cell_upgrade` an Update, `sell_account` a
+    /// Transfer, by the name): each one's row is its AccountCell's action.
+    #[test]
+    fn upgrade_and_sale_actions_rows_are_their_accounts_actions() {
+        let names = ["upgrade_did", "account_cell_upgrade", "sell_account"];
+        assert_eq!(
+            rows_of_a_rewrite(&names, 0x01),
+            vec![Some(vec![AssetAction::Update]); 3]
+        );
+        assert_eq!(
+            rows_of_a_rewrite(&names, 0x02),
+            vec![Some(vec![AssetAction::Transfer]); 3]
+        );
+    }
+
+    /// The `.bit` collection activity row of one transaction, as the live
+    /// writer reduces it: block 1 registers each account of `before`
+    /// (`(id byte, owner byte)`: the account `[id; 20]` under the lock hash
+    /// `[owner; 32]`), then the case's transaction (block 2) consumes the
+    /// AccountCells of `consumed` and creates those of `created`, under the
+    /// DAS action `das_action`. The accounts' states before the transaction
+    /// are the writer's own rows (`IdentityActionState`s it snapshots at
+    /// the consume). Its row's actions; none when it has no row. Each
+    /// created AccountCell's action is the one the writer recorded on its
+    /// out point (read back from the store).
+    fn row_of_transaction(
+        before: &[(u8, u8)],
+        das_action: Option<&str>,
+        consumed: &[u8],
+        created: &[(u8, u8)],
+    ) -> Option<Vec<AssetAction>> {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let account = |id: u8, owner: u8, output_index: usize| ParsedDotbitAccountOutput {
+            output_index: output_index as i16,
+            ..make_test_account(&[id; 20], &[owner; 32], "case.bit")
+        };
+        let mut batch = StoreBatch::new(writer.store());
+        in_one_batch(&writer, &mut batch, |batch, state| {
+            for (index, &(id, owner)) in before.iter().enumerate() {
+                writer.insert_dotbit_account_with_state(
+                    &account(id, owner, index),
+                    &[0x41; 32],
+                    1,
+                    0,
+                    batch,
+                    state,
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        batch.commit().unwrap();
+
+        let tx_hash = [0x42u8; 32];
+        let mut batch = StoreBatch::new(writer.store());
+        let (row, recorded) = in_one_batch(&writer, &mut batch, |batch, state| {
+            let mut items = DotbitTxItems::default();
+            for &id in consumed {
+                let owner = before
+                    .iter()
+                    .find(|(account, _)| *account == id)
+                    .map(|(_, owner)| *owner)
+                    .expect("a consumed account is registered first");
+                writer.consume_dotbit_account_with_state(
+                    &[id; 20],
+                    &[owner; 32],
+                    2,
+                    &tx_hash,
+                    batch,
+                    state,
+                )?;
+                items.record_consumed(&[id; 20]);
+            }
+            let mut recorded = Vec::new();
+            for (index, &(id, owner)) in created.iter().enumerate() {
+                let action = writer.insert_dotbit_account_with_state(
+                    &account(id, owner, index),
+                    &tx_hash,
+                    2,
+                    0,
+                    batch,
+                    state,
+                )?;
+                items.record_created(&[id; 20], action);
+                recorded.push((id, index as i16, action));
+            }
+            Ok((
+                build_dotbit_tx_activity_entry(
+                    das_action,
+                    &items,
+                    &tx_hash,
+                    &[0xbb; 32],
+                    1_700_000_000_000,
+                )
+                .map(|entry| entry.actions),
+                recorded,
+            ))
+        })
+        .unwrap();
+        batch.commit().unwrap();
+        for (id, output_index, action) in recorded {
+            assert_eq!(
+                store
+                    .get_dotbit_item_action(&[id; 20], &tx_hash, output_index)
+                    .unwrap(),
+                action,
+                "the action on the out point is the one the row took"
+            );
+            assert!(row.as_ref().is_some_and(|row| row.contains(&action)));
+        }
+        row
+    }
+
+    /// Lane "the `.bit` collection row says what its items' cells did",
+    /// case 1: a sub-account action (`create_sub_account`, which named no
+    /// action of its own: the generic "same id on both sides is a Transfer")
+    /// that consumes the parent AccountCell and creates it again under the
+    /// same lock is an Update of the parent, as its item page says.
+    #[test]
+    fn a_sub_account_action_rewriting_its_parent_under_its_lock_is_an_update() {
+        assert_eq!(
+            row_of_transaction(
+                &[(0xa1, 0x01)],
+                Some("create_sub_account"),
+                &[0xa1],
+                &[(0xa1, 0x01)]
+            ),
+            Some(vec![AssetAction::Update])
+        );
+    }
+
+    /// Case 2: `transfer_account` whose AccountCell keeps its lock (a
+    /// transfer to oneself) moved nothing: an Update.
+    #[test]
+    fn a_transfer_account_to_the_same_lock_is_an_update() {
+        assert_eq!(
+            row_of_transaction(
+                &[(0xa2, 0x02)],
+                Some("transfer_account"),
+                &[0xa2],
+                &[(0xa2, 0x02)]
+            ),
+            Some(vec![AssetAction::Update])
+        );
+    }
+
+    /// Case 3: `edit_manager` whose AccountCell's lock hash changed (the
+    /// manager half of the das-lock args) moved the cell to another lock: a
+    /// Transfer, as the item page, the feed and both address pages show it.
+    #[test]
+    fn an_edit_manager_that_changes_the_lock_is_a_transfer() {
+        assert_eq!(
+            row_of_transaction(
+                &[(0xa3, 0x03)],
+                Some("edit_manager"),
+                &[0xa3],
+                &[(0xa3, 0x13)]
+            ),
+            Some(vec![AssetAction::Transfer])
+        );
+    }
+
+    /// Case 4: `confirm_proposal` registers one account and rewrites its
+    /// neighbour (the `next` it points to): a Mint and an Update; rewriting
+    /// a neighbour alone, registering none, is an Update row (there was no
+    /// row: "a mapped Mint with no id that is new").
+    #[test]
+    fn a_registration_is_its_new_accounts_mint_and_its_neighbours_update() {
+        assert_eq!(
+            row_of_transaction(
+                &[(0xa4, 0x04)],
+                Some("confirm_proposal"),
+                &[0xa4],
+                &[(0xa4, 0x04), (0xa5, 0x05)]
+            ),
+            Some(vec![AssetAction::Mint, AssetAction::Update])
+        );
+        assert_eq!(
+            row_of_transaction(
+                &[(0xa4, 0x04)],
+                Some("confirm_proposal"),
+                &[0xa4],
+                &[(0xa4, 0x04)]
+            ),
+            Some(vec![AssetAction::Update])
+        );
+    }
+
+    /// Case 5: `recycle_expired_account` removes one account and rewrites
+    /// its neighbour: a Recycle and an Update, in the enum's order; the row
+    /// counts one burn transaction on its day (the feed's "burned").
+    #[test]
+    fn a_recycle_is_its_removed_accounts_recycle_and_its_neighbours_update() {
+        let actions = row_of_transaction(
+            &[(0xa6, 0x06), (0xa7, 0x07)],
+            Some("recycle_expired_account"),
+            &[0xa6, 0xa7],
+            &[(0xa7, 0x07)],
+        );
+        assert_eq!(
+            actions,
+            Some(vec![AssetAction::Recycle, AssetAction::Update])
+        );
+        assert_eq!(
+            ckbadger_store::CollectionActivityDailyCounts::of_actions(&actions.unwrap()),
+            ckbadger_store::CollectionActivityDailyCounts {
+                mint_transactions: 0,
+                transfer_transactions: 0,
+                burn_transactions: 1,
+            }
+        );
+    }
+
+    /// Case 6: a DAS action no catalogue names, on a transaction that
+    /// rewrites an AccountCell: the row of its account's action (there was
+    /// no row).
+    #[test]
+    fn an_unknown_das_action_has_the_row_of_its_accounts_action() {
+        assert_eq!(
+            row_of_transaction(
+                &[(0xa8, 0x08)],
+                Some("invented_future_action"),
+                &[0xa8],
+                &[(0xa8, 0x08)]
+            ),
+            Some(vec![AssetAction::Update])
+        );
+    }
+
+    /// Case 7 (N1's rule, the only one): a transaction that creates and
+    /// consumes no AccountCell has no row, whatever its DAS action.
+    #[test]
+    fn a_transaction_without_an_account_cell_has_no_row_whatever_its_das_action() {
+        for das_action in [
+            None,
+            Some("confirm_proposal"),
+            Some("transfer_account"),
+            Some("edit_account_sale"),
+            Some("recycle_expired_account"),
+            Some("invented_future_action"),
+        ] {
+            assert_eq!(
+                row_of_transaction(&[(0xa9, 0x09)], das_action, &[], &[]),
+                None,
+                "{das_action:?}"
+            );
+        }
     }
 
     /// Re-sync round E, round 7, N1: a `.bit` collection activity row exists
@@ -2029,14 +2242,14 @@ mod tests {
     /// index holds (S2). A mapped action (`edit_account_sale`, an Update) with no
     /// AccountCell on either side has no row (mainnet: 18,069 such
     /// transactions touch only an AccountSaleCell); the same action with an
-    /// account consumed and created keeps the row it gives.
+    /// account consumed and created keeps the row it gives (since lane "the
+    /// `.bit` collection row says what its items' cells did": the row of its
+    /// AccountCell's action, here an Update).
     #[test]
     fn a_mapped_das_action_without_an_account_cell_has_no_collection_activity_row() {
-        let none: HashSet<Vec<u8>> = HashSet::new();
         let entry = build_dotbit_tx_activity_entry(
             Some("edit_account_sale"),
-            &none,
-            &none,
+            &DotbitTxItems::default(),
             &[0xAAu8; 32],
             &[0xBBu8; 32],
             1_700_000_000_000,
@@ -2046,10 +2259,11 @@ mod tests {
             "no AccountCell, no row: {:?}",
             entry.map(|entry| entry.actions)
         );
-        let one: HashSet<Vec<u8>> = HashSet::from([vec![0x11; 20]]);
+        let mut one = DotbitTxItems::default();
+        one.record_consumed(&[0x11; 20]);
+        one.record_created(&[0x11; 20], AssetAction::Update);
         let entry = build_dotbit_tx_activity_entry(
             Some("edit_account_sale"),
-            &one,
             &one,
             &[0xAAu8; 32],
             &[0xBBu8; 32],
@@ -2060,39 +2274,31 @@ mod tests {
         assert_eq!(entry.tx_hash, vec![0xAA; 32]);
     }
 
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did" (was `unknown_das_action_does_not_invent_collection_mint`:
+    /// an unknown DAS action creating an account had no row, none had the
+    /// generic Mint): an account created where none was is a Mint, recorded
+    /// on its out point, and the transaction's row is that Mint whatever its
+    /// DAS action, an unknown one (logged) or none.
     #[test]
-    fn unknown_das_action_does_not_invent_collection_mint() {
-        let created: HashSet<Vec<u8>> = HashSet::from([vec![0x11; 20]]);
-        let consumed: HashSet<Vec<u8>> = HashSet::new();
-        let entry = build_dotbit_tx_activity_entry(
-            Some("invented_future_action"),
-            &created,
-            &consumed,
-            &[0xAAu8; 32],
-            &[0xBBu8; 32],
-            1_700_000_000_000,
-        );
-        assert!(
-            entry.is_none(),
-            "unknown DAS action must not invent collection Mint via generic fallback"
-        );
-        // No ActionData still uses generic detection (created-only → Mint).
-        let legacy = build_dotbit_tx_activity_entry(
-            None,
-            &created,
-            &consumed,
-            &[0xAAu8; 32],
-            &[0xBBu8; 32],
-            1_700_000_000_000,
-        )
-        .expect("missing ActionData still resolves generically");
-        assert_eq!(legacy.actions, vec![AssetAction::Mint]);
+    fn an_unknown_das_action_or_none_has_the_row_of_its_new_accounts_mint() {
+        for das_action in [Some("invented_future_action"), None] {
+            assert_eq!(
+                row_of_transaction(&[], das_action, &[], &[(0x11, 0x01)]),
+                Some(vec![AssetAction::Mint]),
+                "{das_action:?}"
+            );
+        }
     }
 
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did" (was `test_classify_das_action_suppressed_vs_unknown`:
+    /// these names Suppressed, which also took their row's action from the
+    /// generic fallback): known names, which the row's logging does not
+    /// name; a name no catalogue lists is unknown.
     #[test]
-    fn test_classify_das_action_suppressed_vs_unknown() {
-        // Suppressed actions (known, no activity) must NOT trigger warning
-        let suppressed = [
+    fn test_known_das_actions_vs_unknown() {
+        let known = [
             "update_sub_account",
             "lock_sub_account_for_cross_chain",
             "unlock_sub_account_for_cross_chain",
@@ -2112,47 +2318,53 @@ mod tests {
             "order_refund",
             "cross_refund",
         ];
-        for action in &suppressed {
-            assert!(
-                matches!(classify_das_action(action), DasActionKind::Suppressed),
-                "{action} should be Suppressed"
-            );
+        for action in &known {
+            assert!(is_known_das_action(action), "{action} is a known action");
         }
-        // Unknown action triggers warning
-        assert!(matches!(
-            classify_das_action("some_future_action"),
-            DasActionKind::Unknown
-        ));
+        // An unknown action is logged where a row is written.
+        assert!(!is_known_das_action("some_future_action"));
     }
 
     /// Legacy testnet actions from contract versions that predate the current
     /// upstream catalogue. Classified from the transactions themselves: none
     /// of the three below carries an AccountCell (`0x1106d9ea…`) type script
-    /// on any output, so they produce no .bit collection activity.
+    /// on any output, so they produce no .bit collection activity (no
+    /// AccountCell, no row). Rewritten by lane "the `.bit` collection row
+    /// says what its items' cells did" (was
+    /// `test_classify_das_action_legacy_non_account_cell_actions`, which
+    /// asserted them Suppressed): known names.
     #[test]
-    fn test_classify_das_action_legacy_non_account_cell_actions() {
+    fn test_legacy_non_account_cell_actions_are_known() {
         for action in ["quote_price_for_ckb", "create_wallet", "balance_deposit"] {
-            assert!(
-                matches!(classify_das_action(action), DasActionKind::Suppressed),
-                "{action} touches no AccountCell and should be Suppressed"
-            );
+            assert!(is_known_das_action(action), "{action} is a known action");
         }
     }
 
     /// `bid_expired_account_auction` is the pre-rename spelling of
-    /// `bid_expired_account_dutch_auction`: its outputs do carry an AccountCell,
-    /// and the winning bid moves the expired account to a new owner.
+    /// `bid_expired_account_dutch_auction`: its outputs do carry an AccountCell.
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did" (was `test_classify_das_action_legacy_expired_account_
+    /// auction_is_transfer`: both spellings a Transfer by the name): both are
+    /// known, and a bid's row is its AccountCell's action: a winning bid
+    /// that moves the account to a new lock a Transfer, the owner's own bid
+    /// (mainnet: 12 rows, the lock unchanged) an Update.
     #[test]
-    fn test_classify_das_action_legacy_expired_account_auction_is_transfer() {
-        // Both spellings name the same on-chain action.
-        assert!(matches!(
-            das_action_to_asset_action("bid_expired_account_auction"),
-            Some(AssetAction::Transfer)
-        ));
-        assert!(matches!(
-            das_action_to_asset_action("bid_expired_account_dutch_auction"),
-            Some(AssetAction::Transfer)
-        ));
+    fn an_expired_account_auction_bid_row_is_its_accounts_action() {
+        let names = [
+            "bid_expired_account_auction",
+            "bid_expired_account_dutch_auction",
+        ];
+        for name in names {
+            assert!(is_known_das_action(name), "{name}");
+        }
+        assert_eq!(
+            rows_of_a_rewrite(&names, 0x02),
+            vec![Some(vec![AssetAction::Transfer]); 2]
+        );
+        assert_eq!(
+            rows_of_a_rewrite(&names, 0x01),
+            vec![Some(vec![AssetAction::Update]); 2]
+        );
     }
 
     fn make_test_account(

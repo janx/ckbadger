@@ -14,6 +14,7 @@ mod api_cells;
 mod api_charts;
 mod api_collection_feed;
 mod api_dao;
+mod api_dotbit_collection_rows;
 mod api_fiber;
 mod api_forks;
 mod api_frontend_formats;

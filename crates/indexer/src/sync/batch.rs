@@ -22,7 +22,7 @@ use ckbadger_store::types::{
 };
 use ckbadger_store::CkbadgerStore;
 
-use crate::db::writer::dotbit::resolve_dotbit_tx_activity;
+use crate::db::writer::dotbit::{resolve_dotbit_tx_activity, DotbitTxItems};
 use crate::db::writer::object_activity_acc::{
     BlockCollectionActivityCounts, ObjectCollectionActivityAccumulator,
 };
@@ -3007,8 +3007,9 @@ impl Indexer {
         let mut prefix_tx_counts: BTreeMap<i64, BTreeMap<[u8; 20], i64>> = BTreeMap::new();
 
         // DAS ActionData actions of every non-cellbase tx in the batch, parsed
-        // once from its witnesses: the `.bit` collection feed below and the
-        // activity builder's `dotbit:*` actions both read them from here.
+        // once from its witnesses: the activity builder's `dotbit:*` actions
+        // read them from here, and the `.bit` collection feed below logs one
+        // no catalogue names (its rows hold their AccountCells' actions).
         let mut das_action_cache: HashMap<[u8; 32], String> = HashMap::new();
         // The item id each consumed protocol cell was indexed under, resolved
         // by the consume pass from the item rows: the activity builder's
@@ -3626,15 +3627,14 @@ impl Indexer {
                                         .entry(tx_key)
                                         .or_insert_with(|| DotbitTxActivityData {
                                             das_action: das_action_cache.get(&tx_key).cloned(),
-                                            created_account_ids: HashSet::new(),
-                                            consumed_account_ids: HashSet::new(),
+                                            items: DotbitTxItems::default(),
                                             block_number: parsed.number,
                                             block_hash: parsed.hash.clone(),
                                             tx_idx: checked_usize_to_i32(tx_idx, "tx_idx")
                                                 .expect("tx_idx overflow"),
                                             timestamp_ms: ts_ms,
                                         });
-                                    activity.consumed_account_ids.insert(account_id.clone());
+                                    activity.items.record_consumed(account_id);
                                 }
                             }
                         }
@@ -3897,10 +3897,25 @@ impl Indexer {
                         );
                     }
                     if !dotbit_accounts.is_empty() {
-                        let das_action = das_action_cache.get(&tx_data.hash).cloned();
-                        let mut created_ids = HashSet::new();
+                        // The consume path may already have started this
+                        // transaction's entry with the accounts it spent: the
+                        // feed row needs both, so add to it, never replace it.
+                        let tx_idx_i32 = checked_usize_to_i32(tx_idx, "tx_idx")?;
+                        let activity =
+                            dotbit_tx_activity_data
+                                .entry(tx_data.hash)
+                                .or_insert_with(|| DotbitTxActivityData {
+                                    das_action: das_action_cache.get(&tx_data.hash).cloned(),
+                                    items: DotbitTxItems::default(),
+                                    block_number: parsed.number,
+                                    block_hash: parsed.hash.clone(),
+                                    tx_idx: tx_idx_i32,
+                                    timestamp_ms: ts_ms,
+                                });
                         for account in &dotbit_accounts {
-                            self.writer.insert_dotbit_account_with_action(
+                            // The action recorded on the account's new out
+                            // point is the one its row takes: one call.
+                            let action = self.writer.insert_dotbit_account_with_action(
                                 account,
                                 &tx_data.hash,
                                 parsed.number,
@@ -3921,26 +3936,8 @@ impl Indexer {
                                     }
                                 })
                                 .or_insert(dotbit_create_order);
-                            created_ids.insert(account_id);
+                            activity.items.record_created(&account_id, action);
                         }
-                        // The consume path may already have started this
-                        // transaction's entry with the accounts it spent: the
-                        // feed row needs both sets, so add to it, never
-                        // replace it.
-                        let tx_idx_i32 = checked_usize_to_i32(tx_idx, "tx_idx")?;
-                        dotbit_tx_activity_data
-                            .entry(tx_data.hash)
-                            .or_insert_with(|| DotbitTxActivityData {
-                                das_action,
-                                created_account_ids: HashSet::new(),
-                                consumed_account_ids: HashSet::new(),
-                                block_number: parsed.number,
-                                block_hash: parsed.hash.clone(),
-                                tx_idx: tx_idx_i32,
-                                timestamp_ms: ts_ms,
-                            })
-                            .created_account_ids
-                            .extend(created_ids);
                     }
                 }
                 if let Some(changes) = cluster_capacity_by_block.get(&parsed.number) {
@@ -3961,8 +3958,7 @@ impl Indexer {
                     for (tx_hash, activity) in &dotbit_tx_activity_data {
                         let inserted = resolve_dotbit_tx_activity(
                             activity.das_action.as_deref(),
-                            &activity.created_account_ids,
-                            &activity.consumed_account_ids,
+                            &activity.items,
                             tx_hash,
                             &activity.block_hash,
                             activity.block_number,
@@ -16598,7 +16594,12 @@ mod tests {
         /// create path replaced the entry its consume path had started for
         /// the same transaction, dropping the consumed accounts, so live
         /// wrote no Recycle row and its `.bit` collection days differed from
-        /// bulk build's (lane B record, bug fixes found in B-3).
+        /// bulk build's (lane B record, bug fixes found in B-3). Re-asserted
+        /// by lane "the `.bit` collection row says what its items' cells
+        /// did" for the same blocks: the row holds its AccountCells' actions,
+        /// the neighbour's Recycle and valar's Update (its cell created again
+        /// under the lock it was consumed under); it held the DAS action's
+        /// Recycle alone.
         #[tokio::test]
         async fn live_dotbit_feed_keeps_the_consumed_accounts_of_a_tx_that_also_creates_one() {
             let _guard =
@@ -16623,7 +16624,10 @@ mod tests {
                 .collect();
             assert_eq!(
                 feed.get(&vec![0xb5; 32]),
-                Some(&vec![ckbadger_store::types::AssetAction::Recycle]),
+                Some(&vec![
+                    ckbadger_store::types::AssetAction::Recycle,
+                    ckbadger_store::types::AssetAction::Update,
+                ]),
                 "the recycle keeps its consumed accounts: {feed:?}"
             );
 
