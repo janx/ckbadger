@@ -422,8 +422,10 @@ local node, tip 21,102,845): none but the Shadow Lock's own data1 reference (2,4
 data as a type (1 live cell, 1,000 CKB, its first transaction at block 2,891,126: `not_validated`,
 an ordinary cell) and the Shadow Lock's binary by data1 as a lock (440 live cells, 168,960 CKB, since
 block 15,002,682), the Shadow Lock's testnet deployment, which its metadata lists since round 6
-(M1): a testnet store imports, names and counts it as mainnet's. The pairs K1 drops change no row
-of either network's history.
+(M1): a testnet store imports, names and counts it as mainnet's. Its args layout was scanned on
+mainnet (33 bytes, prefixes 0x00, 0x01, 0x07); on testnet three live cells hold 65-byte args, whose
+calls answer a stated error naming the layout, as before M1 (round 7, Q5). The pairs K1 drops change
+no row of either network's history.
 
 The pair is not yet a version: `type` references are current-state dependent and may resolve
 differently across upgrades, and exact version attribution for historical execution must come from
@@ -648,15 +650,19 @@ commit is its source: unread); `f86bdba9…` from 20,515,964 (source ac4780e, wh
 `.github/workflows/test.yml` 57-60); `99ea60a4…` from 20,583,638 (source 31e5a89, the CI of
 92bc69d builds it); `e44bd566…` from 20,943,808, the live build (source 6d29dab2, `README.md`
 36-39, `test.yml` 61); the sale lock likewise `f1160f64…`, `57cdfaa4…` from 20,583,642,
-`00744b0f…` from 20,943,808; the account lock and the price type unchanged. Only `f86bdba9…` and
-`f1160f64…` are listed versions (the later builds run under the `type` reference with no binary
-pair of their own). Each `.cell` stop rests on a guarantee read in the source of the three
+`00744b0f…` from 20,943,808; the account lock and the price type unchanged. Of these builds the
+metadata lists `f86bdba9…` and `f1160f64…` (`validated`) and the deploy build `8b800e1c…`
+(`unread`); the later builds run under the `type` reference with no version listed (registering
+them is the owner's decision). Each `.cell` stop rests on a guarantee read in the source of the three
 commits alike (`contracts/account-cell-type/src/main.rs`, lines at ac4780e / 31e5a89 / 6d29dab2):
 "created twice", "consumed twice" and "identity already consumed" (one live cell a name id) on
 the ring's uniqueness: a new id only strictly inside its predecessor's range (`between`, 271 /
 272 / 272), removed only as covered (`covers`, 873 / 892 / 899), and the ring begun once, by
 consuming the namespace's one genesis token (`validate_genesis`, 207-209 / 208-210 / 208-210;
-`require_genesis_token`, 1064 / 1145 / 1152); the one relink a transaction on the counts of the
+`require_genesis_token`, 1064 / 1145 / 1152), which rests on that token being a Type ID cell (the
+node: input 0 of the genesis `0x219d1540…`, block 20,515,882, is under the Type ID script, so it
+exists once); "expiry decreased" (a name's expiry never goes down) on renew requiring it to grow
+(786 / 805 / 812) and every other one-in-one-out action keeping it; the one relink a transaction on the counts of the
 cells under its own script hash (`collect` by `load_script_hash`, 72-74 / 73-75 / 73-75): a
 registration one in and two out (239 / 240 / 240), a recycle two in and one out (835 / 854 / 861),
 every other action one in and one out (`one_in_one_out`, 675-775 / 694-794 / 701-801). Under the
