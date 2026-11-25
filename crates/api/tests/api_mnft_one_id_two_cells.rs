@@ -1688,6 +1688,10 @@ async fn sweep_every_block(
     let issuer = if route_b { 0x76 } else { 0x75 };
     let sweep = sweep_chain(route_b, owners, steps);
     let node = seed_ckb_chain(&sweep.blocks.iter().map(node_block).collect::<Vec<_>>());
+    // Block pages ask the node for the block's economic state; it has not
+    // finalized any of these blocks.
+    let rpc = MockServer::start().await;
+    mount_block_economic_state_not_finalized(&rpc).await;
     let mut wrong = Vec::new();
     let (domain, append, _dirs) = stores();
     let indexer = restart(domain.clone(), append.clone(), "mainnet").unwrap();
@@ -1698,12 +1702,15 @@ async fn sweep_every_block(
         if number == 0 {
             continue;
         }
-        let app = create_router(test_config_with_ckb_db_path(
-            domain.clone(),
-            append.clone(),
-            node.path.clone(),
-            Some(node.cleanup.clone()),
-        ))
+        let app = create_router(AppConfig {
+            ckb_rpc_url: rpc.uri(),
+            ..test_config_with_ckb_db_path(
+                domain.clone(),
+                append.clone(),
+                node.path.clone(),
+                Some(node.cleanup.clone()),
+            )
+        })
         .await;
         wrong.extend(
             sweep_routes(
@@ -1726,12 +1733,15 @@ async fn sweep_every_block(
             &sweep.blocks[..=number],
         )
         .unwrap_or_else(|e| panic!("{name}: bulk build to block {number}: {e:#}"));
-        let app = create_router(test_config_with_ckb_db_path(
-            bulk_domain,
-            bulk_append,
-            node.path.clone(),
-            Some(node.cleanup.clone()),
-        ))
+        let app = create_router(AppConfig {
+            ckb_rpc_url: rpc.uri(),
+            ..test_config_with_ckb_db_path(
+                bulk_domain,
+                bulk_append,
+                node.path.clone(),
+                Some(node.cleanup.clone()),
+            )
+        })
         .await;
         wrong.extend(
             sweep_routes(
