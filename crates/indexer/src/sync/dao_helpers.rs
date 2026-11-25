@@ -14,10 +14,6 @@ use ckbadger_common::dao::calculate_miner_secondary_issuance;
 
 use ckbadger_store::types::{AddressBalance, PositionedCellInfo};
 
-pub(crate) use ckbadger_store::types::{
-    BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
-};
-
 use crate::parser::DaoParser;
 
 use super::helpers::{checked_usize_to_i16, parsed_input_outpoint_index_i16};

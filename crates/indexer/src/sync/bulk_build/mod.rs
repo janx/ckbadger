@@ -3239,10 +3239,11 @@ impl BulkBuildRuntimeState {
         mid_result?;
         let (hodl_sealed_rows, cell_dist_sealed_rows, address_elapsed) = right_result?;
 
-        // Post-overlap: the `.bit` collection rows the object reducer built
-        // join the batch's history rows, days and counts; then the batch's
+        // Post-overlap: the `.bit`, did:ckb and `.bit Cell` collection rows
+        // the object reducer built join the batch's history rows, days and
+        // counts; then the batch's
         // collection days are sealed at the watermark `apply_batch` advanced.
-        history.add_dotbit_collection_rows(owners.object.take_dotbit_collection_rows())?;
+        history.add_identity_collection_rows(owners.object.take_identity_collection_rows())?;
         let collection_sealed_started = Instant::now();
         let collection_sealed_rows =
             activity_stats.seal_collection_daily(&history.collection_activity_daily)?;
@@ -3584,25 +3585,27 @@ struct HistoryBuildResult {
 }
 
 impl HistoryBuildResult {
-    /// Add the batch's `.bit` collection activity rows, which the object
-    /// reducer built where it reduced their transactions' AccountCells
-    /// (`ObjectOwner::take_dotbit_collection_rows`), to the batch's history:
-    /// each row written (one chunk of them), folded into its block's day as
-    /// every other collection row is ([`fold_collection_activity_row`]) and
-    /// counted in the `.bit` collection's activity count.
-    fn add_dotbit_collection_rows(
+    /// Add the batch's `.bit`, did:ckb and `.bit Cell` collection activity
+    /// rows, which the object reducer built where it reduced their
+    /// transactions' item cells (`ObjectOwner::take_identity_collection_rows`),
+    /// to the batch's history: each row written under its collection (one
+    /// chunk of them), folded into its block's day as every other collection
+    /// row is ([`fold_collection_activity_row`]) and counted once in its
+    /// collection's activity count.
+    fn add_identity_collection_rows(
         &mut self,
-        dotbit_rows: Vec<owners::object::DotbitCollectionRow>,
+        identity_rows: Vec<owners::object::IdentityCollectionRow>,
     ) -> Result<()> {
-        if dotbit_rows.is_empty() {
+        if identity_rows.is_empty() {
             return Ok(());
         }
-        let mut chunk = materialize::EncodedHistoryChunk::with_capacity(dotbit_rows.len(), 0);
-        for row in &dotbit_rows {
+        let mut chunk = materialize::EncodedHistoryChunk::with_capacity(identity_rows.len(), 0);
+        for row in &identity_rows {
+            let collection_id = row.standard.collection_id();
             chunk.push_serialized(
                 CF_IDENTITY_COLLECTION_ACTIVITIES,
                 &keys::encode_object_collection_activity_key(
-                    &DOTBIT_SENTINEL_COLLECTION,
+                    collection_id,
                     row.block_number,
                     row.tx_index,
                 ),
@@ -3610,27 +3613,23 @@ impl HistoryBuildResult {
             )?;
             fold_collection_activity_row(
                 &mut self.collection_activity_daily,
-                &DOTBIT_SENTINEL_COLLECTION,
+                collection_id,
                 row.day,
                 &row.entry.actions,
             )?;
+            let delta = self
+                .identity_activity_count_deltas
+                .entry(collection_id.to_vec())
+                .or_insert(0);
+            *delta = delta.checked_add(1).ok_or_else(|| {
+                anyhow!(
+                    "identity collection activity delta overflow in bulk build: collection_id=0x{} block={} tx_index={}",
+                    hex::encode(collection_id),
+                    row.block_number,
+                    row.tx_index
+                )
+            })?;
         }
-        let rows = i64::try_from(dotbit_rows.len()).map_err(|_| {
-            anyhow!(
-                ".bit collection activity row count exceeds i64: rows={}",
-                dotbit_rows.len()
-            )
-        })?;
-        let delta = self
-            .identity_activity_count_deltas
-            .entry(DOTBIT_SENTINEL_COLLECTION.to_vec())
-            .or_insert(0);
-        let current = *delta;
-        *delta = current.checked_add(rows).ok_or_else(|| {
-            anyhow!(
-                "dotbit identity activity delta overflow in bulk build: current={current} rows={rows}"
-            )
-        })?;
         self.rows.push(chunk);
         Ok(())
     }
@@ -5501,16 +5500,17 @@ fn build_history_rows_for_block(
         }
     }
 
-    // Object/identity collection activities for this block's txs. The `.bit`
-    // collection's rows are not built here: the object reducer builds them
-    // where it reduces the transaction's AccountCells
-    // (`ObjectOwner::take_dotbit_collection_rows`), and the engine adds them
-    // to the batch's history rows after both have run
-    // (`HistoryBuildResult::add_dotbit_collection_rows`).
+    // Object collection activities for this block's txs (Spore clusters,
+    // m-NFT classes): the create/consume rule is their items' own meaning. The
+    // identity collections' rows are not built here: `.bit`, did:ckb and
+    // `.bit Cell` rows are the object reducer's, built where it reduces the
+    // transaction's item cells and takes their recorded actions
+    // (`ObjectOwner::take_identity_collection_rows`; the engine adds them to
+    // the batch's history after both have run,
+    // `HistoryBuildResult::add_identity_collection_rows`); the `.cell` row is
+    // above, from the transaction's `dotcell:*` actions.
     {
         let mut object_activity_acc =
-            crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
-        let mut identity_activity_acc =
             crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
 
         for tx in block_resolved {
@@ -5535,18 +5535,6 @@ fn build_history_rows_for_block(
                             false,
                         );
                     }
-                    facts::CellProtocolFacts::DidCkb(did) => {
-                        identity_activity_acc.record(
-                            &DID_CKB_SENTINEL_COLLECTION,
-                            &tx.tx_hash,
-                            &did.did_id,
-                            &tx.block_hash,
-                            tx.block_number,
-                            tx.tx_index,
-                            tx.timestamp_ms,
-                            false,
-                        );
-                    }
                     facts::CellProtocolFacts::MnftToken(token) => {
                         object_activity_acc.record(
                             &token.class_id,
@@ -5559,25 +5547,12 @@ fn build_history_rows_for_block(
                             false,
                         );
                     }
-                    facts::CellProtocolFacts::BitCell(bit_cell) => {
-                        identity_activity_acc.record(
-                            &BIT_CELL_SENTINEL_COLLECTION,
-                            &tx.tx_hash,
-                            &bit_cell.identity_id,
-                            &tx.block_hash,
-                            tx.block_number,
-                            tx.tx_index,
-                            tx.timestamp_ms,
-                            false,
-                        );
-                    }
-                    // `.cell` does NOT go through the create/consume
-                    // accumulator: it would read a re-created name as a
-                    // Transfer. Its feed entry is derived from the `dotcell:*`
-                    // actions below, by the same function live sync uses.
-                    facts::CellProtocolFacts::DotCell(_) => {}
-                    // `.bit`: the object reducer's (see above).
+                    // Identity items: the object reducer's (`.bit`, did:ckb,
+                    // `.bit Cell`) or the protocol actions' (`.cell`).
                     facts::CellProtocolFacts::Dotbit(_)
+                    | facts::CellProtocolFacts::DidCkb(_)
+                    | facts::CellProtocolFacts::BitCell(_)
+                    | facts::CellProtocolFacts::DotCell(_)
                     | facts::CellProtocolFacts::Cluster(_)
                     | facts::CellProtocolFacts::MnftIssuer(_)
                     | facts::CellProtocolFacts::MnftClass(_)
@@ -5590,18 +5565,6 @@ fn build_history_rows_for_block(
                     continue;
                 };
                 match protocol {
-                    facts::CellProtocolFacts::DidCkb(did) => {
-                        identity_activity_acc.record(
-                            &DID_CKB_SENTINEL_COLLECTION,
-                            &tx.tx_hash,
-                            &did.did_id,
-                            &tx.block_hash,
-                            tx.block_number,
-                            tx.tx_index,
-                            tx.timestamp_ms,
-                            true,
-                        );
-                    }
                     facts::CellProtocolFacts::Spore(spore) => {
                         let collection_id = spore
                             .cluster_id
@@ -5630,23 +5593,11 @@ fn build_history_rows_for_block(
                             true,
                         );
                     }
-                    facts::CellProtocolFacts::BitCell(bit_cell) => {
-                        identity_activity_acc.record(
-                            &BIT_CELL_SENTINEL_COLLECTION,
-                            &tx.tx_hash,
-                            &bit_cell.identity_id,
-                            &tx.block_hash,
-                            tx.block_number,
-                            tx.tx_index,
-                            tx.timestamp_ms,
-                            true,
-                        );
-                    }
-                    // See the input side: the `.cell` feed is derived from the
-                    // protocol actions, not from create/consume pairs.
-                    facts::CellProtocolFacts::DotCell(_) => {}
-                    // `.bit`: the object reducer's (see above).
+                    // See the input side.
                     facts::CellProtocolFacts::Dotbit(_)
+                    | facts::CellProtocolFacts::DidCkb(_)
+                    | facts::CellProtocolFacts::BitCell(_)
+                    | facts::CellProtocolFacts::DotCell(_)
                     | facts::CellProtocolFacts::Cluster(_)
                     | facts::CellProtocolFacts::MnftIssuer(_)
                     | facts::CellProtocolFacts::MnftClass(_)
@@ -5672,34 +5623,6 @@ fn build_history_rows_for_block(
             );
             rows.push_serialized(
                 CF_OBJECT_COLLECTION_ACTIVITIES,
-                &activity_key,
-                resolved_entry.entry.stored(),
-            )?;
-            fold_collection_activity_row(
-                &mut collection_activity_daily,
-                &resolved_entry.collection_id,
-                collection_day,
-                &resolved_entry.entry.actions,
-            )?;
-        }
-
-        for resolved_entry in identity_activity_acc.into_resolved_entries() {
-            let delta = identity_activity_count_deltas
-                .entry(resolved_entry.collection_id.clone())
-                .or_insert(0);
-            *delta = delta.checked_add(1).ok_or_else(|| {
-                anyhow!(
-                    "identity collection activity delta overflow in bulk build history rows: collection_id=0x{}",
-                    hex::encode(&resolved_entry.collection_id)
-                )
-            })?;
-            let activity_key = keys::encode_object_collection_activity_key(
-                &resolved_entry.collection_id,
-                resolved_entry.block_number,
-                resolved_entry.tx_idx,
-            );
-            rows.push_serialized(
-                CF_IDENTITY_COLLECTION_ACTIVITIES,
                 &activity_key,
                 resolved_entry.entry.stored(),
             )?;
@@ -5795,17 +5718,16 @@ fn build_history_rows_for_block(
 fn build_object_collection_activity_rows(
     resolved: &[facts::ResolvedTxFacts<'_>],
     object_activity_count_deltas: &mut FxHashMap<Vec<u8>, i64>,
-    identity_activity_count_deltas: &mut FxHashMap<Vec<u8>, i64>,
 ) -> Result<Vec<materialize::MaterializedRow>> {
     let mut object_activity_acc =
         crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
-    let mut identity_activity_acc =
-        crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
     let mut rows = Vec::new();
 
-    // The `.bit` collection's rows are the object reducer's
-    // (`ObjectOwner::take_dotbit_collection_rows`), as in the production
-    // history builder.
+    // The object collections' rows, as the production history builder
+    // builds them. The identity collections' rows are not this helper's:
+    // `.bit`, did:ckb and `.bit Cell` rows are the object reducer's
+    // (`ObjectOwner::take_identity_collection_rows`), the `.cell` row the
+    // protocol actions'.
     for tx in resolved {
         for input in &tx.resolved_inputs {
             let Some(protocol) = input.protocol_facts.as_ref() else {
@@ -5828,35 +5750,11 @@ fn build_object_collection_activity_rows(
                         false,
                     );
                 }
-                facts::CellProtocolFacts::DidCkb(did) => {
-                    identity_activity_acc.record(
-                        &DID_CKB_SENTINEL_COLLECTION,
-                        &tx.tx_hash,
-                        &did.did_id,
-                        &tx.block_hash,
-                        tx.block_number,
-                        tx.tx_index,
-                        tx.timestamp_ms,
-                        false,
-                    );
-                }
                 facts::CellProtocolFacts::MnftToken(token) => {
                     object_activity_acc.record(
                         &token.class_id,
                         &tx.tx_hash,
                         &token.token_id,
-                        &tx.block_hash,
-                        tx.block_number,
-                        tx.tx_index,
-                        tx.timestamp_ms,
-                        false,
-                    );
-                }
-                facts::CellProtocolFacts::BitCell(bit_cell) => {
-                    identity_activity_acc.record(
-                        &BIT_CELL_SENTINEL_COLLECTION,
-                        &tx.tx_hash,
-                        &bit_cell.identity_id,
                         &tx.block_hash,
                         tx.block_number,
                         tx.tx_index,
@@ -5873,18 +5771,6 @@ fn build_object_collection_activity_rows(
                 continue;
             };
             match protocol {
-                facts::CellProtocolFacts::DidCkb(did) => {
-                    identity_activity_acc.record(
-                        &DID_CKB_SENTINEL_COLLECTION,
-                        &tx.tx_hash,
-                        &did.did_id,
-                        &tx.block_hash,
-                        tx.block_number,
-                        tx.tx_index,
-                        tx.timestamp_ms,
-                        true,
-                    );
-                }
                 facts::CellProtocolFacts::Spore(spore) => {
                     let collection_id = spore
                         .cluster_id
@@ -5906,18 +5792,6 @@ fn build_object_collection_activity_rows(
                         &token.class_id,
                         &tx.tx_hash,
                         &token.token_id,
-                        &tx.block_hash,
-                        tx.block_number,
-                        tx.tx_index,
-                        tx.timestamp_ms,
-                        true,
-                    );
-                }
-                facts::CellProtocolFacts::BitCell(bit_cell) => {
-                    identity_activity_acc.record(
-                        &BIT_CELL_SENTINEL_COLLECTION,
-                        &tx.tx_hash,
-                        &bit_cell.identity_id,
                         &tx.block_hash,
                         tx.block_number,
                         tx.tx_index,
@@ -5942,28 +5816,6 @@ fn build_object_collection_activity_rows(
         })?;
         rows.push(materialize::MaterializedRow::new(
             CF_OBJECT_COLLECTION_ACTIVITIES,
-            keys::encode_object_collection_activity_key(
-                &resolved_entry.collection_id,
-                resolved_entry.block_number,
-                resolved_entry.tx_idx,
-            )
-            .to_vec(),
-            resolved_entry.entry.encode_stored(),
-        ));
-    }
-
-    for resolved_entry in identity_activity_acc.into_resolved_entries() {
-        let delta = identity_activity_count_deltas
-            .entry(resolved_entry.collection_id.clone())
-            .or_insert(0);
-        *delta = delta.checked_add(1).ok_or_else(|| {
-            anyhow!(
-                "identity collection activity delta overflow in bulk build history rows: collection_id=0x{}",
-                hex::encode(&resolved_entry.collection_id)
-            )
-        })?;
-        rows.push(materialize::MaterializedRow::new(
-            CF_IDENTITY_COLLECTION_ACTIVITIES,
             keys::encode_object_collection_activity_key(
                 &resolved_entry.collection_id,
                 resolved_entry.block_number,
@@ -8966,9 +8818,25 @@ mod tests {
         let domain_store = CkbadgerStore::open_domain(&domain_path).expect("open domain");
         let append_store = CkbadgerStore::open_append_only(&append_path).expect("open append");
 
-        let history =
+        let mut history =
             build_history_batches(&arena, &resolved, &frozen, &interner, Network::Mainnet)
                 .expect("history batches");
+        // Since round 2 of lane "the `.bit` collection row says what its
+        // items' cells did" the `.bit Cell` rows are the object reducer's, as
+        // the engine adds them after the overlap (`apply_blocks`): this test
+        // reduces the batch as it does (it read them from the history
+        // builder, which builds the object collections' rows alone now).
+        {
+            use owners::BulkReducer;
+            let ctx = owners::ReducerContext::new(&frozen);
+            let mut object = owners::object::ObjectOwner::default();
+            for tx in &resolved {
+                object.apply_tx(tx, &ctx).expect("reduce the batch");
+            }
+            history
+                .add_identity_collection_rows(object.take_identity_collection_rows())
+                .expect("identity rows");
+        }
         let prepared =
             materialize::prepare_flush(&domain_store, &append_store, history.rows, Vec::new())
                 .expect("prepare flush");
@@ -9089,30 +8957,35 @@ mod tests {
         assert!(matches!(bit_cell_burn[0], AssetAction::Burn));
     }
 
-    /// The `.bit` collection rows the object reducer built join the batch's
-    /// history as the history builder's own rows do: each written under its
-    /// position, folded into its block's day once, and counted once in the
+    /// The identity collection rows the object reducer built (`.bit`,
+    /// did:ckb, `.bit Cell`) join the batch's history as the history
+    /// builder's own rows do: each written under its collection and
+    /// position, folded into its block's day once, and counted once in its
     /// collection's activity count (the assertions on the identity rows and
     /// the delta of the test this replaced,
     /// `build_object_collection_activity_rows_materializes_dotbit_identity_
     /// activities`, whose reduction is now
     /// `ObjectOwner`'s `object_owner_builds_the_dotbit_collection_rows_of_
-    /// its_transactions`).
+    /// its_transactions`). Round 2 adds a did:ckb row (renamed: it was
+    /// `the_object_reducers_dotbit_rows_join_the_batch_history`).
     #[test]
-    fn the_object_reducers_dotbit_rows_join_the_batch_history() {
-        let row = |block_number: i64, day: u32, actions: Vec<AssetAction>| {
-            owners::object::DotbitCollectionRow {
-                block_number,
-                tx_index: 1,
-                day,
-                entry: ckbadger_store::types::ObjectCollectionActivityEntry {
-                    tx_hash: vec![block_number as u8; 32],
-                    block_hash: vec![0xb0; 32],
-                    timestamp_ms: 0,
-                    actions,
-                },
-            }
-        };
+    fn the_object_reducers_identity_rows_join_the_batch_history() {
+        use crate::db::writer::dotbit::ItemCellStandard;
+        let row =
+            |standard: ItemCellStandard, block_number: i64, day: u32, actions: Vec<AssetAction>| {
+                owners::object::IdentityCollectionRow {
+                    standard,
+                    block_number,
+                    tx_index: 1,
+                    day,
+                    entry: ckbadger_store::types::ObjectCollectionActivityEntry {
+                        tx_hash: vec![block_number as u8; 32],
+                        block_hash: vec![0xb0; 32],
+                        timestamp_ms: 0,
+                        actions,
+                    },
+                }
+            };
         let mut history = HistoryBuildResult {
             rows: Vec::new(),
             collection_activity_daily: ckbadger_store::CollectionActivityDailyDeltas::new(),
@@ -9124,13 +8997,34 @@ mod tests {
             prefix_tx_count_deltas: FxHashMap::default(),
             tx_actions_list: Vec::new(),
         };
-        history.add_dotbit_collection_rows(Vec::new()).unwrap();
+        history.add_identity_collection_rows(Vec::new()).unwrap();
         assert!(history.rows.is_empty(), "no row, no chunk");
         history
-            .add_dotbit_collection_rows(vec![
-                row(300, 20231116, vec![AssetAction::Mint]),
-                row(301, 20231116, vec![AssetAction::Transfer]),
-                row(302, 20231117, vec![AssetAction::Recycle]),
+            .add_identity_collection_rows(vec![
+                row(
+                    ItemCellStandard::DotBit,
+                    300,
+                    20231116,
+                    vec![AssetAction::Mint],
+                ),
+                row(
+                    ItemCellStandard::DotBit,
+                    301,
+                    20231116,
+                    vec![AssetAction::Transfer],
+                ),
+                row(
+                    ItemCellStandard::DotBit,
+                    302,
+                    20231117,
+                    vec![AssetAction::Recycle],
+                ),
+                row(
+                    ItemCellStandard::DidCkb,
+                    302,
+                    20231117,
+                    vec![AssetAction::Update],
+                ),
             ])
             .unwrap();
 
@@ -9150,33 +9044,53 @@ mod tests {
         assert_eq!(
             written,
             [
-                (300, AssetAction::Mint),
-                (301, AssetAction::Transfer),
-                (302, AssetAction::Recycle)
+                (DOTBIT_SENTINEL_COLLECTION, 300, AssetAction::Mint),
+                (DOTBIT_SENTINEL_COLLECTION, 301, AssetAction::Transfer),
+                (DOTBIT_SENTINEL_COLLECTION, 302, AssetAction::Recycle),
+                (DID_CKB_SENTINEL_COLLECTION, 302, AssetAction::Update),
             ]
-            .map(|(block, action)| (
+            .map(|(collection, block, action)| (
                 CF_IDENTITY_COLLECTION_ACTIVITIES,
-                keys::encode_object_collection_activity_key(&DOTBIT_SENTINEL_COLLECTION, block, 1)
-                    .to_vec(),
+                keys::encode_object_collection_activity_key(&collection, block, 1).to_vec(),
                 vec![action],
             ))
             .to_vec()
         );
         let mut expected_days = ckbadger_store::CollectionActivityDailyDeltas::new();
-        for (day, actions) in [
-            (20231116, &[AssetAction::Mint][..]),
-            (20231116, &[AssetAction::Transfer][..]),
-            (20231117, &[AssetAction::Recycle][..]),
+        for (collection, day, actions) in [
+            (
+                DOTBIT_SENTINEL_COLLECTION,
+                20231116,
+                &[AssetAction::Mint][..],
+            ),
+            (
+                DOTBIT_SENTINEL_COLLECTION,
+                20231116,
+                &[AssetAction::Transfer][..],
+            ),
+            (
+                DOTBIT_SENTINEL_COLLECTION,
+                20231117,
+                &[AssetAction::Recycle][..],
+            ),
+            (
+                DID_CKB_SENTINEL_COLLECTION,
+                20231117,
+                &[AssetAction::Update][..],
+            ),
         ] {
-            expected_days
-                .add_row(&DOTBIT_SENTINEL_COLLECTION, day, actions)
-                .unwrap();
+            expected_days.add_row(&collection, day, actions).unwrap();
         }
         assert_eq!(history.collection_activity_daily, expected_days);
         assert_eq!(
             history.identity_activity_count_deltas[DOTBIT_SENTINEL_COLLECTION.as_slice()],
             4,
             "three rows on top of the history's one"
+        );
+        assert_eq!(
+            history.identity_activity_count_deltas[DID_CKB_SENTINEL_COLLECTION.as_slice()],
+            1,
+            "the did:ckb row counted under its own collection"
         );
     }
 
@@ -9331,13 +9245,9 @@ mod tests {
         ];
 
         let mut object_activity_count_deltas = FxHashMap::default();
-        let mut identity_activity_count_deltas = FxHashMap::default();
-        let rows = build_object_collection_activity_rows(
-            &resolved,
-            &mut object_activity_count_deltas,
-            &mut identity_activity_count_deltas,
-        )
-        .expect("mnft collection activity rows");
+        let rows =
+            build_object_collection_activity_rows(&resolved, &mut object_activity_count_deltas)
+                .expect("mnft collection activity rows");
 
         // Should produce object rows, not identity rows
         let object_rows: HashMap<Vec<u8>, Vec<AssetAction>> = rows
@@ -9387,10 +9297,9 @@ mod tests {
             Some(&3),
             "3 mNFT activity entries should produce delta of 3"
         );
-        assert!(
-            identity_activity_count_deltas.is_empty(),
-            "no identity deltas for mNFT"
-        );
+        // (The helper builds object rows alone since round 2 of lane "the
+        // `.bit` collection row says what its items' cells did"; "no identity
+        // deltas for mNFT" is the identity-row count asserted zero above.)
     }
 
     /// Regression: bulk build must include genesis block 0 in the first batch.

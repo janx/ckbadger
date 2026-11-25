@@ -19,9 +19,9 @@ use ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION;
 
 /// Whether `action` is a DAS action this indexer knows. It decides nothing a
 /// `.bit` collection activity row holds (the row's actions are its
-/// AccountCells' own: [`DotbitTxItems`]): a transaction that created or
+/// AccountCells' own: [`IdentityTxItems`]): a transaction that created or
 /// consumed an AccountCell under a name this catalogue lacks still has its
-/// row, and the name is logged once ([`build_dotbit_tx_activity_entry`]), so
+/// row, and the name is logged once ([`build_identity_tx_activity_entry`]), so
 /// a new DAS action is seen.
 ///
 /// Full DAS action catalogue sourced from:
@@ -277,8 +277,8 @@ pub(crate) fn consumed_cell(tx_hash: &[u8], index: impl std::fmt::Display) -> St
 /// Per-item action, shared by bulk and live. Transaction-wide ActionData
 /// cannot turn an unchanged neighbour into a mint, transfer or recycle;
 /// classify from owner/expiry chain facts only. The action is recorded on
-/// the item's new out point, and a `.bit` collection activity row takes its
-/// AccountCells' actions from that same call ([`DotbitTxItems`]).
+/// the item's new out point, and its collection activity row (`.bit`, did:ckb,
+/// `.bit Cell`) takes the action from that same call ([`IdentityTxItems`]).
 pub(crate) fn classify_identity_output_action(
     previous: Option<&IdentityActionState>,
     next_owner: &[u8],
@@ -307,37 +307,84 @@ pub(crate) fn classify_identity_output_action(
     Ok(AssetAction::Update)
 }
 
-/// The AccountCells one transaction created and consumed: what its `.bit`
-/// collection activity row is made of, on both sync paths. A created one is
-/// recorded with the action recorded on its out point, the one per-item rule
-/// the item pages and the collection feed read
+/// The identity standards whose collection activity row is made of their
+/// item cells: a `.bit` AccountCell, a did:ckb item, a `.bit Cell`. (A
+/// `.cell` collection row is made of what the transaction did to each name
+/// its `dotcell` actions touch: `dotcell_detector::dotcell_name_changes`.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ItemCellStandard {
+    DotBit,
+    DidCkb,
+    BitCell,
+}
+
+impl ItemCellStandard {
+    /// The identity collection the standard's rows are written under.
+    pub(crate) fn collection_id(self) -> &'static [u8; 32] {
+        match self {
+            Self::DotBit => IdentityStandard::DotBit,
+            Self::DidCkb => IdentityStandard::DidCkb,
+            Self::BitCell => IdentityStandard::BitCell,
+        }
+        .sentinel_collection_id()
+    }
+
+    /// The action of an item a transaction consumed and did not create
+    /// again, what the item feed answers for it (`nft_item_tx_meaning`): a
+    /// `.bit` account is recycled, a did:ckb item or a `.bit Cell` burned.
+    fn removed_action(self) -> AssetAction {
+        match self {
+            Self::DotBit => AssetAction::Recycle,
+            Self::DidCkb | Self::BitCell => AssetAction::Burn,
+        }
+    }
+}
+
+/// The item cells of one standard one transaction created and consumed:
+/// what its collection activity row is made of, on both sync paths. A
+/// created one is recorded with the action recorded on its out point, the
+/// one per-item rule the item pages and the collection feed read
 /// ([`classify_identity_output_action`], decided where the out point row is
-/// written: live `BatchWriter::insert_dotbit_account_with_action`, bulk
-/// `ObjectOwner::insert_dotbit`); a consumed one by its account id.
-#[derive(Debug, Default)]
-pub(crate) struct DotbitTxItems {
+/// written: live `BatchWriter::insert_dotbit_account_with_action`,
+/// `insert_did_ckb_cell`, `insert_bit_cell`; bulk `ObjectOwner::insert_dotbit`,
+/// `insert_did`, `insert_bit_cell`); a consumed one by its item id.
+#[derive(Debug)]
+pub(crate) struct IdentityTxItems {
+    standard: ItemCellStandard,
     created: Vec<(Vec<u8>, AssetAction)>,
     consumed: HashSet<Vec<u8>>,
 }
 
-impl DotbitTxItems {
-    /// An AccountCell of `account_id` the transaction created, and the
-    /// action recorded on its out point.
-    pub(crate) fn record_created(&mut self, account_id: &[u8], action: AssetAction) {
-        self.created.push((account_id.to_vec(), action));
+impl IdentityTxItems {
+    pub(crate) fn new(standard: ItemCellStandard) -> Self {
+        Self {
+            standard,
+            created: Vec::new(),
+            consumed: HashSet::new(),
+        }
     }
 
-    /// An AccountCell of `account_id` the transaction consumed.
-    pub(crate) fn record_consumed(&mut self, account_id: &[u8]) {
-        self.consumed.insert(account_id.to_vec());
+    pub(crate) fn standard(&self) -> ItemCellStandard {
+        self.standard
     }
 
-    /// The row's actions: the action of each AccountCell the transaction
-    /// created, and Recycle for each account it consumed and did not create
-    /// again (what `nft_item_tx_meaning` answers for such a `.bit` account),
-    /// each once, in the enum's order (`AssetAction::compact`). None when
-    /// the transaction created and consumed no AccountCell: such a
-    /// transaction has no row (re-sync round E, round 7, N1).
+    /// An item cell of `item_id` the transaction created, and the action
+    /// recorded on its out point.
+    pub(crate) fn record_created(&mut self, item_id: &[u8], action: AssetAction) {
+        self.created.push((item_id.to_vec(), action));
+    }
+
+    /// An item cell of `item_id` the transaction consumed.
+    pub(crate) fn record_consumed(&mut self, item_id: &[u8]) {
+        self.consumed.insert(item_id.to_vec());
+    }
+
+    /// The row's actions: the action of each item cell the transaction
+    /// created, and the standard's removal (`.bit` Recycle, did:ckb and `.bit
+    /// Cell` Burn) for each item it consumed and did not create again, each
+    /// once, in the enum's order (`AssetAction::compact`). None when the
+    /// transaction created and consumed no item cell: such a transaction has
+    /// no row (re-sync round E, round 7, N1).
     pub(crate) fn row_actions(&self) -> Option<Vec<AssetAction>> {
         if self.created.is_empty() && self.consumed.is_empty() {
             return None;
@@ -349,7 +396,7 @@ impl DotbitTxItems {
             .iter()
             .any(|id| !self.created.iter().any(|(created, _)| created == id))
         {
-            actions.push(AssetAction::Recycle);
+            actions.push(self.standard.removed_action());
         }
         actions.sort_by_key(|action| action.compact());
         actions.dedup();
@@ -357,23 +404,29 @@ impl DotbitTxItems {
     }
 }
 
-/// The `.bit` collection activity row of one transaction, on both sync
-/// paths: its actions are its AccountCells' ([`DotbitTxItems::row_actions`]),
-/// and there is a row exactly when it created or consumed an AccountCell the
-/// index holds (re-sync round E, round 7, N1, the only rule now).
+/// The collection activity row of one transaction in the collection of
+/// `items`' standard, on both sync paths: its actions are its items'
+/// ([`IdentityTxItems::row_actions`]), and there is a row exactly when it
+/// created or consumed an item cell the index holds (re-sync round E, round
+/// 7, N1, the only rule now).
 ///
-/// The transaction's DAS action NAME decides neither (lane "the `.bit`
-/// collection row says what its items' cells did", layout 14): the row was
-/// the name's action (`transfer_account` a Transfer, `edit_manager` an
-/// Update, …), and for a sub-account action or none "the same account id on
+/// Nothing else decides (lane "the `.bit` collection row says what its
+/// items' cells did", layout 14). A `.bit` row was the transaction's DAS
+/// action NAME's action (`transfer_account` a Transfer, `edit_manager` an
+/// Update, …), for a sub-account action or none "the same account id on
 /// both sides is a Transfer", whatever the lock, and an unknown name had no
-/// row; 12,134 of 635,208 mainnet rows said transfer where the feed and the
-/// item pages said update, or the other way round. The name stays the
-/// transaction's `dotbit:*` protocol actions; here an unknown one is logged,
-/// naming the transaction whose row is written.
-pub(crate) fn build_dotbit_tx_activity_entry(
+/// row (round 1; 12,134 of 635,208 mainnet rows said transfer where the feed
+/// and the item pages said update, or the other way round). A did:ckb or
+/// `.bit Cell` row was "created and consumed is a Transfer", whatever the
+/// lock (`object_activity_acc`'s rule; round 2: 1 of 115 did:ckb and 351 of
+/// 5,981 `.bit Cell` mainnet rows said transfer where the feed said
+/// updated). The DAS action name stays the transaction's `dotbit:*` protocol
+/// actions; `das_action` is the `.bit` transaction's (none for the other
+/// standards), an unknown one logged, naming the transaction whose row is
+/// written.
+pub(crate) fn build_identity_tx_activity_entry(
     das_action: Option<&str>,
-    items: &DotbitTxItems,
+    items: &IdentityTxItems,
     tx_hash: &[u8],
     block_hash: &[u8],
     timestamp_ms: i64,
@@ -395,13 +448,13 @@ pub(crate) fn build_dotbit_tx_activity_entry(
     })
 }
 
-/// Write the `.bit` collection activity row of one transaction (if it has
-/// one) and fold it into its `collection_activity_daily` day `day` under its
-/// block.
+/// Write the collection activity row of one transaction in the collection
+/// of `items`' standard (if it has one) and fold it into its
+/// `collection_activity_daily` day `day` under its block.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_dotbit_tx_activity(
+pub(crate) fn resolve_identity_tx_activity(
     das_action: Option<&str>,
-    items: &DotbitTxItems,
+    items: &IdentityTxItems,
     tx_hash: &[u8],
     block_hash: &[u8],
     block_number: i64,
@@ -412,23 +465,13 @@ pub(crate) fn resolve_dotbit_tx_activity(
     daily: &mut ckbadger_store::CollectionActivityDailyBlockDeltas,
 ) -> anyhow::Result<bool> {
     let Some(entry) =
-        build_dotbit_tx_activity_entry(das_action, items, tx_hash, block_hash, timestamp_ms)
+        build_identity_tx_activity_entry(das_action, items, tx_hash, block_hash, timestamp_ms)
     else {
         return Ok(false);
     };
-
-    batch.put_identity_collection_activity(
-        &DOTBIT_SENTINEL_COLLECTION,
-        block_number,
-        tx_idx,
-        &entry,
-    );
-    daily.add_row(
-        block_number,
-        &DOTBIT_SENTINEL_COLLECTION,
-        day,
-        &entry.actions,
-    )?;
+    let collection_id = items.standard().collection_id();
+    batch.put_identity_collection_activity(collection_id, block_number, tx_idx, &entry);
+    daily.add_row(block_number, collection_id, day, &entry.actions)?;
     Ok(true)
 }
 
@@ -709,7 +752,7 @@ impl BatchWriter {
     /// account's row, its collection's counts and the out-point rows, the
     /// account's action ([`classify_identity_output_action`]) recorded on
     /// the out point. Returns that action, which the transaction's `.bit`
-    /// collection activity row takes ([`DotbitTxItems::record_created`]).
+    /// collection activity row takes ([`IdentityTxItems::record_created`]).
     pub(crate) fn insert_dotbit_account_with_action(
         &self,
         account_output: &ParsedDotbitAccountOutput,
@@ -2044,7 +2087,7 @@ mod tests {
         let tx_hash = [0x42u8; 32];
         let mut batch = StoreBatch::new(writer.store());
         let (row, recorded) = in_one_batch(&writer, &mut batch, |batch, state| {
-            let mut items = DotbitTxItems::default();
+            let mut items = IdentityTxItems::new(ItemCellStandard::DotBit);
             for &id in consumed {
                 let owner = before
                     .iter()
@@ -2075,7 +2118,7 @@ mod tests {
                 recorded.push((id, index as i16, action));
             }
             Ok((
-                build_dotbit_tx_activity_entry(
+                build_identity_tx_activity_entry(
                     das_action,
                     &items,
                     &tx_hash,
@@ -2247,9 +2290,9 @@ mod tests {
     /// AccountCell's action, here an Update).
     #[test]
     fn a_mapped_das_action_without_an_account_cell_has_no_collection_activity_row() {
-        let entry = build_dotbit_tx_activity_entry(
+        let entry = build_identity_tx_activity_entry(
             Some("edit_account_sale"),
-            &DotbitTxItems::default(),
+            &IdentityTxItems::new(ItemCellStandard::DotBit),
             &[0xAAu8; 32],
             &[0xBBu8; 32],
             1_700_000_000_000,
@@ -2259,10 +2302,10 @@ mod tests {
             "no AccountCell, no row: {:?}",
             entry.map(|entry| entry.actions)
         );
-        let mut one = DotbitTxItems::default();
+        let mut one = IdentityTxItems::new(ItemCellStandard::DotBit);
         one.record_consumed(&[0x11; 20]);
         one.record_created(&[0x11; 20], AssetAction::Update);
-        let entry = build_dotbit_tx_activity_entry(
+        let entry = build_identity_tx_activity_entry(
             Some("edit_account_sale"),
             &one,
             &[0xAAu8; 32],

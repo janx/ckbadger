@@ -12127,11 +12127,11 @@ async fn a_das_action_without_an_account_cell_has_no_dotbit_collection_row_on_ei
 
 // ---------------------------------------------------------------------------
 // Lane "the `.bit` collection row says what its items' cells did" (layout
-// 14): a `.bit` collection activity row's actions are its AccountCells'
-// actions, on both sync paths
+// 14): an identity collection activity row's actions are its items' actions,
+// on both sync paths (round 1: `.bit`; round 2: did:ckb, `.bit Cell`)
 // ---------------------------------------------------------------------------
 
-/// The accounts block 1 of [`dotbit_row_actions_chain`] registers, `(id
+/// The accounts block 1 of [`identity_row_actions_chain`] registers, `(id
 /// byte, owner)`, by registered output index.
 const ROW_ACTION_ACCOUNTS: [(u8, u8); 8] = [
     (0x91, 0x01), // A: a sub-account action rewrites it under its own lock
@@ -12149,19 +12149,50 @@ fn row_action_account(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, Stri
     typed(capacity_ckb, owner, dotbit_type(), &dotbit_data([id; 20]))
 }
 
-/// The cases of the lane, each a transaction carrying its DAS action
-/// witness: block 1 registers the eight accounts of [`ROW_ACTION_ACCOUNTS`]
-/// (`confirm_proposal`); block 2: case 1 (A, `create_sub_account`, its own
-/// lock), case 2 (B, `transfer_account`, its own lock), case 3 (C,
-/// `edit_manager`, another lock); block 3, on the next UTC+8 day: case 4
-/// (`confirm_proposal` registering G beside D, and rewriting E alone), case
-/// 5 (`recycle_expired_account` removing F and rewriting H), case 6 (I,
-/// under a DAS action no catalogue names).
-fn dotbit_row_actions_chain() -> Vec<BlockResponseWithCycles> {
+/// The did:ckb item of [`identity_row_actions_chain`] (type args `[0x5d;
+/// 32]`) under `owner`'s lock.
+fn row_action_did(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+    typed(capacity_ckb, owner, did_type(0x5d), b"did")
+}
+
+/// The `.bit Cell` of [`identity_row_actions_chain`] ([`BIT_CELL_DATA`],
+/// "20240507.bit") under `owner`'s lock, expiring at 1,778,140,699 or, with
+/// `renewed`, at 2,046,576,155 (the expiry's fourth byte 0x69 -> 0x79).
+fn row_action_bit_cell(capacity_ckb: u64, owner: u8, renewed: bool) -> (CellOutput, String) {
+    let data = if renewed {
+        BIT_CELL_DATA.replace("1b46fc6900000000", "1b46fc7900000000")
+    } else {
+        BIT_CELL_DATA.to_string()
+    };
+    assert_ne!(renewed, data == BIT_CELL_DATA, "the expiry is in the data");
+    (
+        output(
+            capacity_ckb,
+            lock(owner),
+            Some(create_bit_cell_type_script()),
+        ),
+        data,
+    )
+}
+
+/// The cases of the lane, each a transaction: `.bit` (round 1, each carrying
+/// its DAS action witness): block 1 registers the eight accounts of
+/// [`ROW_ACTION_ACCOUNTS`] (`confirm_proposal`); block 2: case 1 (A,
+/// `create_sub_account`, its own lock), case 2 (B, `transfer_account`, its
+/// own lock), case 3 (C, `edit_manager`, another lock); block 3, on the next
+/// UTC+8 day: case 4 (`confirm_proposal` registering G beside D, and
+/// rewriting E alone), case 5 (`recycle_expired_account` removing F and
+/// rewriting H), case 6 (I, under a DAS action no catalogue names).
+/// did:ckb and `.bit Cell` (round 2), on the second day: block 4 mints one of
+/// each (tx 1); block 5 creates each again under its lock (txs 1, 2); block
+/// 6 moves the did:ckb item to another lock (tx 1) and renews the `.bit
+/// Cell` under its lock (tx 2); block 7 burns the did:ckb item (tx 1) and
+/// moves the `.bit Cell` (tx 2); block 8 burns the `.bit Cell` (tx 1).
+fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
-        (0..2).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+        (0..6).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
     );
     let mut registered: Vec<_> = ROW_ACTION_ACCOUNTS
         .iter()
@@ -12234,89 +12265,220 @@ fn dotbit_row_actions_chain() -> Vec<BlockResponseWithCycles> {
             ),
         ],
     );
+    chain.push(
+        T_EVENING + 80 * MINUTE,
+        vec![tx(
+            0x0401,
+            vec![funding(2)],
+            vec![
+                row_action_did(500, 0x31),
+                row_action_bit_cell(1_000, 0x32, false),
+                plain(FUND - 1_501, 0x22),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T_EVENING + 90 * MINUTE,
+        vec![
+            tx(
+                0x0501,
+                vec![input(tx_hash(0x0401), 0)],
+                vec![row_action_did(499, 0x31)],
+                vec![],
+            ),
+            tx(
+                0x0502,
+                vec![input(tx_hash(0x0401), 1)],
+                vec![row_action_bit_cell(999, 0x32, false)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 100 * MINUTE,
+        vec![
+            tx(
+                0x0601,
+                vec![input(tx_hash(0x0501), 0)],
+                vec![row_action_did(498, 0x33)],
+                vec![],
+            ),
+            tx(
+                0x0602,
+                vec![input(tx_hash(0x0502), 0)],
+                vec![row_action_bit_cell(998, 0x32, true)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 110 * MINUTE,
+        vec![
+            tx(
+                0x0701,
+                vec![input(tx_hash(0x0601), 0)],
+                vec![plain(497, 0x33)],
+                vec![],
+            ),
+            tx(
+                0x0702,
+                vec![input(tx_hash(0x0602), 0)],
+                vec![row_action_bit_cell(997, 0x34, true)],
+                vec![],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 120 * MINUTE,
+        vec![tx(
+            0x0801,
+            vec![input(tx_hash(0x0702), 0)],
+            vec![plain(996, 0x34)],
+            vec![],
+        )],
+    );
     chain.blocks
 }
 
-/// What `store` holds of the `.bit` collection: its activity rows' actions
-/// by `(block, tx index)`, its daily rows by day, its activity count.
-type DotbitCollectionView = (
+/// What `store` holds of one identity collection: its activity rows'
+/// actions by `(block, tx index)`, its daily rows by day, its activity
+/// count.
+type IdentityCollectionView = (
     Vec<((i64, i32), Vec<ckbadger_store::AssetAction>)>,
     Vec<(u32, ckbadger_store::CollectionActivityDailyCounts)>,
     i64,
 );
 
-fn dotbit_collection_view(store: &CkbadgerStore) -> DotbitCollectionView {
-    use ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION;
+fn identity_collection_view(
+    store: &CkbadgerStore,
+    collection: &[u8; 32],
+) -> IdentityCollectionView {
     let mut rows: Vec<_> = store
-        .list_identity_collection_activities(&DOTBIT_SENTINEL_COLLECTION, 100, None, None)
+        .list_identity_collection_activities(collection, 100, None, None)
         .unwrap()
         .into_iter()
         .map(|(block, tx_index, entry)| ((block, tx_index), entry.actions))
         .collect();
     rows.sort_by_key(|(position, _)| *position);
-    let days = store
-        .list_collection_activity_daily(&DOTBIT_SENTINEL_COLLECTION)
-        .unwrap();
+    let days = store.list_collection_activity_daily(collection).unwrap();
     let count = store
-        .get_identity_collection_aggregate(&DOTBIT_SENTINEL_COLLECTION)
+        .get_identity_collection_aggregate(collection)
         .unwrap()
-        .expect("the .bit collection has its aggregate")
+        .expect("the collection has its aggregate")
         .activities_count;
     (rows, days, count)
 }
 
 /// Lane "the `.bit` collection row says what its items' cells did": the
-/// cases' rows hold the actions of the AccountCells their transactions
-/// created or consumed, the actions recorded on the out points (no previous
-/// cell: mint; the lock hash changed: transfer; else update) and recycle for
-/// an account removed, whatever the DAS action named; the daily rows count
-/// a recycle as a burn; on the bulk sync and the live path alike (a block a
-/// batch, the chain in one batch), and the two paths write one store at
-/// every tip and cut and roll back byte for byte. Before: case 1 and 2 were
-/// transfers, case 3 an update, case 4's registration a mint alone and its
-/// lone rewrite no row, case 5 a recycle alone counting no burn, case 6 no
-/// row.
+/// cases' rows hold the actions of the items their transactions created or
+/// consumed, the actions recorded on the out points (no previous cell: mint;
+/// the lock hash changed: transfer; a later expiry: renew; else update) and,
+/// for an item removed, recycle (`.bit`) or burn (did:ckb, `.bit Cell`),
+/// whatever a DAS action named; the daily rows count a recycle as a burn; on
+/// the bulk sync and the live path alike (a block a batch, the chain in one
+/// batch), and the two paths write one store at every tip and cut and roll
+/// back byte for byte. Before round 1: `.bit` case 1 and 2 were transfers,
+/// case 3 an update, case 4's registration a mint alone and its lone rewrite
+/// no row, case 5 a recycle alone counting no burn, case 6 no row. Before
+/// round 2: the did:ckb and `.bit Cell` rewrites under their lock (and the
+/// renewal) were transfers. Renamed in round 2 (it was
+/// `a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths`).
 #[tokio::test]
-async fn a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths() {
+async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths() {
+    use ckbadger_store::types::{
+        BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+    };
     use ckbadger_store::{AssetAction::*, CollectionActivityDailyCounts};
-    let chain = dotbit_row_actions_chain();
+    let chain = identity_row_actions_chain();
     let day = |chain_time: u64| keys::stats_day_yyyymmdd(chain_time as i64).unwrap();
     let counts = |mint, transfer, burn| CollectionActivityDailyCounts {
         mint_transactions: mint,
         transfer_transactions: transfer,
         burn_transactions: burn,
     };
-    let expected: DotbitCollectionView = (
-        vec![
-            ((1, 1), vec![Mint]),
-            ((2, 1), vec![Update]),
-            ((2, 2), vec![Update]),
-            ((2, 3), vec![Transfer]),
-            ((3, 1), vec![Mint, Update]),
-            ((3, 2), vec![Update]),
-            ((3, 3), vec![Recycle, Update]),
-            ((3, 4), vec![Update]),
-        ],
-        vec![
-            (day(T_EVENING), counts(1, 1, 0)),
-            (day(T_EVENING + 70 * MINUTE), counts(1, 0, 1)),
-        ],
-        8,
-    );
+    let second_day = day(T_EVENING + 70 * MINUTE);
     assert_ne!(
-        expected.1[0].0, expected.1[1].0,
+        day(T_EVENING),
+        second_day,
         "block 3 is on the next UTC+8 day"
     );
+    assert_eq!(
+        day(T_EVENING + 120 * MINUTE),
+        second_day,
+        "blocks 3 to 8 are on one day"
+    );
+    let expected: [(&str, [u8; 32], IdentityCollectionView); 3] = [
+        (
+            ".bit",
+            DOTBIT_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((1, 1), vec![Mint]),
+                    ((2, 1), vec![Update]),
+                    ((2, 2), vec![Update]),
+                    ((2, 3), vec![Transfer]),
+                    ((3, 1), vec![Mint, Update]),
+                    ((3, 2), vec![Update]),
+                    ((3, 3), vec![Recycle, Update]),
+                    ((3, 4), vec![Update]),
+                ],
+                vec![
+                    (day(T_EVENING), counts(1, 1, 0)),
+                    (second_day, counts(1, 0, 1)),
+                ],
+                8,
+            ),
+        ),
+        (
+            "did:ckb",
+            DID_CKB_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((4, 1), vec![Mint]),
+                    ((5, 1), vec![Update]),
+                    ((6, 1), vec![Transfer]),
+                    ((7, 1), vec![Burn]),
+                ],
+                vec![(second_day, counts(1, 1, 1))],
+                4,
+            ),
+        ),
+        (
+            ".bit Cell",
+            BIT_CELL_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((4, 1), vec![Mint]),
+                    ((5, 2), vec![Update]),
+                    ((6, 2), vec![Renew]),
+                    ((7, 2), vec![Transfer]),
+                    ((8, 1), vec![Burn]),
+                ],
+                vec![(second_day, counts(1, 1, 1))],
+                5,
+            ),
+        ),
+    ];
     let tip = chain.len() - 1;
     let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
         .await
         .unwrap_or_else(|stops| panic!("{stops}"));
+    let mut wrong = Vec::new();
     for (path, store) in [
         ("bulk", &bulk.domain),
         ("live, a block a batch", &per_block.domain),
         ("live, one batch", &one_batch.domain),
     ] {
-        assert_eq!(dotbit_collection_view(store), expected, "{path}");
+        for (collection, id, expected) in &expected {
+            let held = identity_collection_view(store, id);
+            if held != *expected {
+                wrong.push(format!(
+                    "{path}, {collection}: holds {held:?}\n  expected {expected:?}"
+                ));
+            }
+        }
     }
-    assert_written_alike_everywhere("a .bit row of its AccountCells' actions", &chain).await;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_written_alike_everywhere("an identity row of its items' actions", &chain).await;
 }
