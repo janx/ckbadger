@@ -1123,6 +1123,20 @@ fn declared_routes() -> (std::collections::BTreeSet<String>, Vec<String>) {
                 )),
             }
         }
+        // Round 7, P6: a route declared another way passes no partition of
+        // `.route(` paths: the guard refuses it until it reads it.
+        for other in [".nest(", ".nest_service(", ".route_service("] {
+            let mut from = 0;
+            while let Some(at) = source[from..].find(other) {
+                let start = from + at;
+                from = start + other.len();
+                unread.push(format!(
+                    "{}:{}: a {other} the guard does not read as routes",
+                    file.display(),
+                    source[..start].lines().count() + 1
+                ));
+            }
+        }
     }
     (routes, unread)
 }
@@ -1131,7 +1145,21 @@ fn declared_routes() -> (std::collections::BTreeSet<String>, Vec<String>) {
 /// E, round 6, L4): every declared route, whatever its parameters are
 /// called, is in `SWEPT_ROUTES` or in `NOT_SWEPT` with why, and in one
 /// only; every entry is a declared route; a `.route(` the guard cannot read
-/// fails. A new route fails this test until it is classified.
+/// fails, and so does a `.nest(` / `.nest_service(` / `.route_service(`
+/// under `src/routes` (round 7, P6). A new route fails this test until it
+/// is classified.
+///
+/// What the guard does NOT see (round 7, P6): a route declared outside
+/// `src/routes` (`lib.rs`'s `/ws`, whose broadcast builds activity rows by the
+/// builder the swept routes use) or by `Router::route(r, …)` called as a
+/// function; the method (a path is classified once, GET or POST alike:
+/// `/scripts/lookup` and `/verify/entity-statistics` are POST). The sweep
+/// asks most answers for their status alone (the `Plain`, `Block` and
+/// `Search` kinds and every route beyond the agreements `sweep_routes`
+/// states), and it holds the live store and the bulk store each to the test's
+/// model, never to each other: the parity harness
+/// (`crates/indexer/tests/rollback_property.rs`) is where the two paths are
+/// held to one store.
 #[test]
 fn every_declared_route_is_in_the_sweep_or_named_with_why_not() {
     let (declared, unread) = declared_routes();
@@ -2006,6 +2034,12 @@ async fn every_other_kind_keeps_every_refusal() {
         (
             format!("/addresses/{}/holdings", lock_hash(0x03)),
             "item has multiple current cells",
+        ),
+        // round 7, P6: the fifth refusal rule M lifts for the token
+        // (`asset_history.rs`, the history's own check)
+        (
+            format!("/spore/objects/{}/activity-feed", hex32(spore_id)),
+            "multiple live item cells",
         ),
         (
             format!("/spore/clusters/{}/activity-feed", hex32(cluster_id)),
