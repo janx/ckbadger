@@ -104,6 +104,14 @@ fn is_hex_of_len(value: &str, bytes: usize) -> bool {
 /// a pseudo deployment's `code_hash`, of each network the file lists, as
 /// `0x`-hex of 32 bytes; the file, the network and the field named. The
 /// registry keys a reference by `[u8; 32]` and says this check is made here.
+///
+/// Stricter than the label import's own read, in two shapes no bundled file
+/// has (accepted as it is, round 8, T3 / the read's L4): hex with no `0x`
+/// prefix, which the import's `decode_hex` reads, and an all-zero
+/// `version_hash` of a length other than 32 bytes, which the import's
+/// `version_attachment` reads as "no version". Either fails the build here,
+/// naming the file, the network and the field. A workdir override is not
+/// read by the build; the import checks its references.
 fn validate_references(path: &Path, script: &ScriptMetadata) {
     let at = path.display();
     for (network, listed) in [("mainnet", &script.mainnet), ("testnet", &script.testnet)] {
@@ -305,13 +313,16 @@ struct ProtocolMetadata {
 
 /// The slugs a `fn …(slug: &str)` of the registry's source names in its
 /// match arms (`"slug" =>`), read inside that function's body alone (from its
-/// signature to the line `}` that ends it; round 7, Q3: it read on into the
-/// next function, so a `slug_to_protocol` with no `match slug {` was read by
-/// `slug_to_standard_lock`'s match and its 25 slugs dropped unseen). Fails
-/// closed (round 6, M5): the function not found, a body with no end or no
-/// `match slug {`, a match with no slug arm or no default arm, or an arm that
-/// is neither `"slug" =>` nor `_ =>` (an or-pattern, a guard, a constant, a
-/// table) fails the build, naming the function and the line.
+/// signature to its own closing brace, the first line after it that begins
+/// with `}` at column 0, whatever follows the brace; round 7, Q3: it read on
+/// into the next function, so a `slug_to_protocol` with no `match slug {` was
+/// read by `slug_to_standard_lock`'s match and its 25 slugs dropped unseen;
+/// round 8, T3: a closing line `} // …` was not an end, and the read ran on
+/// in the same way). Fails closed (round 6, M5): the function not found, a
+/// body with no end or no `match slug {`, a match with no slug arm or no
+/// default arm, or an arm that is neither `"slug" =>` nor `_ =>` (an
+/// or-pattern, a guard, a constant, a table) fails the build, naming the
+/// function and the line.
 fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
     let start = source
         .find(signature)
@@ -319,9 +330,15 @@ fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
     // The signature's line, 1-based.
     let first_line = source[..start].lines().count() + 1;
     let lines: Vec<&str> = source[start..].lines().collect();
-    let body_end = lines.iter().position(|line| *line == "}").unwrap_or_else(|| {
-        panic!("registry.rs:{first_line}: `{signature}` has no end (a line `}}`) the build can read")
-    });
+    let body_end = lines
+        .iter()
+        .position(|line| line.starts_with('}'))
+        .unwrap_or_else(|| {
+            panic!(
+                "registry.rs:{first_line}: `{signature}` has no end (a line that begins with `}}`) \
+                 the build can read"
+            )
+        });
     let open = lines[..body_end]
         .iter()
         .position(|line| line.trim_end().ends_with("match slug {"))
