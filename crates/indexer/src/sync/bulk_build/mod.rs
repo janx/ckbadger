@@ -1754,8 +1754,13 @@ struct ActivityStatsAccumulator {
     hourly_addrs: FxHashMap<String, FxHashSet<[u8; 32]>>,
     /// `collection_activity_daily` days not yet complete at the chain-time
     /// watermark; a day is written once, when its UTC+8 end is sealed (the
-    /// same rule as `ACTIVITY_DAILY`), or at finalize.
+    /// same rule as `ACTIVITY_DAILY`), or at finalize. Sealed by
+    /// [`Self::seal_collection_daily`], after the batch's reducers have run
+    /// (the object reducer builds the `.bit` collection's rows).
     collection_daily: ckbadger_store::CollectionActivityDailyDeltas,
+    /// The chain-time watermark the collection days were last sealed at: the
+    /// previous batch's, while a batch is being applied.
+    collection_sealed_through_ms: Option<i64>,
     sealed_through_ms: Option<i64>,
     last_block_number: Option<i64>,
     /// Test-only: lookups into each bucket map (`daily_stats`, `hourly_stats`,
@@ -2100,16 +2105,19 @@ impl ActivityStatsAccumulator {
         self.accumulate_tx_actions(tx_actions_list, |number| times.get(&number).copied())
     }
 
-    /// Fold one batch's collection activity rows into their open days
-    /// (before [`Self::apply_batch`] advances the watermark and seals). A row
-    /// on a day an earlier batch already sealed is an ordering bug, never a
-    /// second write of that day.
-    fn apply_collection_daily(
+    /// Fold one batch's collection activity rows (its history rows' and the
+    /// `.bit` rows the object reducer built) into their open days, then seal
+    /// every day complete at the batch's watermark, which [`Self::apply_batch`]
+    /// of the same batch advanced: a day is complete once the watermark
+    /// reaches the next day. Called once a batch, after the batch's reducers
+    /// and `apply_batch`. A row on a day an earlier batch already sealed is an
+    /// ordering bug, never a second write of that day.
+    fn seal_collection_daily(
         &mut self,
         batch: &ckbadger_store::CollectionActivityDailyDeltas,
-    ) -> Result<()> {
-        if let Some(watermark) = self.sealed_through_ms {
-            let first_open_day = ckbadger_store::keys::stats_day_yyyymmdd(watermark)?;
+    ) -> Result<Vec<materialize::MaterializedRow>> {
+        if let Some(sealed) = self.collection_sealed_through_ms {
+            let first_open_day = ckbadger_store::keys::stats_day_yyyymmdd(sealed)?;
             if let Some(((collection_id, day), _)) =
                 batch.iter().find(|((_, day), _)| *day < first_open_day)
             {
@@ -2117,11 +2125,20 @@ impl ActivityStatsAccumulator {
                     "already sealed collection activity day received a late row: collection=0x{} day={} chain_watermark_ms={}",
                     hex::encode(collection_id),
                     day,
-                    watermark
+                    sealed
                 );
             }
         }
-        self.collection_daily.merge(batch)
+        let watermark = self.sealed_through_ms.ok_or_else(|| {
+            anyhow!(
+                "collection activity days sealed before the batch's activity buckets: no chain-time watermark"
+            )
+        })?;
+        self.collection_daily.merge(batch)?;
+        let first_open_day = ckbadger_store::keys::stats_day_yyyymmdd(watermark)?;
+        let rows = collection_daily_rows(self.collection_daily.split_before(first_open_day))?;
+        self.collection_sealed_through_ms = Some(watermark);
+        Ok(rows)
     }
 
     fn drain_sealed_rows(
@@ -2139,12 +2156,6 @@ impl ActivityStatsAccumulator {
             &mut self.daily_addrs,
             watermark_ms,
             false,
-        )?);
-        // A collection day is complete once the watermark reaches the next
-        // day: every day before the watermark's own.
-        let first_open_day = ckbadger_store::keys::stats_day_yyyymmdd(watermark_ms)?;
-        rows.extend(collection_daily_rows(
-            self.collection_daily.split_before(first_open_day),
         )?);
         Ok(rows)
     }
@@ -3051,8 +3062,8 @@ impl BulkBuildRuntimeState {
                 let history_elapsed = history_started.elapsed();
 
                 // activity_stats depends only on history.tx_actions_list, not on any reducer state.
+                // Its collection days wait for the object reducer's `.bit` rows (post-overlap).
                 let activity_stats_started = Instant::now();
-                activity_stats.apply_collection_daily(&history.collection_activity_daily)?;
                 let activity_sealed_rows =
                     activity_stats.apply_batch(&arena.blocks, &history.tx_actions_list)?;
                 let activity_stats_elapsed = activity_stats_started.elapsed();
@@ -3223,9 +3234,19 @@ impl BulkBuildRuntimeState {
                 )
             },
         );
-        let (history, history_elapsed, activity_stats_elapsed, activity_sealed_rows) = left_result?;
+        let (mut history, history_elapsed, activity_stats_elapsed, activity_sealed_rows) =
+            left_result?;
         mid_result?;
         let (hodl_sealed_rows, cell_dist_sealed_rows, address_elapsed) = right_result?;
+
+        // Post-overlap: the `.bit` collection rows the object reducer built
+        // join the batch's history rows, days and counts; then the batch's
+        // collection days are sealed at the watermark `apply_batch` advanced.
+        history.add_dotbit_collection_rows(owners.object.take_dotbit_collection_rows())?;
+        let collection_sealed_started = Instant::now();
+        let collection_sealed_rows =
+            activity_stats.seal_collection_daily(&history.collection_activity_daily)?;
+        let activity_stats_elapsed = activity_stats_elapsed + collection_sealed_started.elapsed();
 
         // Post-overlap: activity deltas need both history + object reducer done.
         owners
@@ -3243,6 +3264,7 @@ impl BulkBuildRuntimeState {
         let mut sealed_rows = hodl_sealed_rows;
         sealed_rows.extend(cell_dist_sealed_rows);
         sealed_rows.extend(activity_sealed_rows);
+        sealed_rows.extend(collection_sealed_rows);
 
         let pending = PendingFlush {
             history_chunks: history.rows,
@@ -3559,6 +3581,59 @@ struct HistoryBuildResult {
     identity_activity_count_deltas: FxHashMap<Vec<u8>, i64>,
     prefix_tx_count_deltas: FxHashMap<[u8; 20], i64>,
     tx_actions_list: Vec<ckbadger_store::ClassifiedTxActions>,
+}
+
+impl HistoryBuildResult {
+    /// Add the batch's `.bit` collection activity rows, which the object
+    /// reducer built where it reduced their transactions' AccountCells
+    /// (`ObjectOwner::take_dotbit_collection_rows`), to the batch's history:
+    /// each row written (one chunk of them), folded into its block's day as
+    /// every other collection row is ([`fold_collection_activity_row`]) and
+    /// counted in the `.bit` collection's activity count.
+    fn add_dotbit_collection_rows(
+        &mut self,
+        dotbit_rows: Vec<owners::object::DotbitCollectionRow>,
+    ) -> Result<()> {
+        if dotbit_rows.is_empty() {
+            return Ok(());
+        }
+        let mut chunk = materialize::EncodedHistoryChunk::with_capacity(dotbit_rows.len(), 0);
+        for row in &dotbit_rows {
+            chunk.push_serialized(
+                CF_IDENTITY_COLLECTION_ACTIVITIES,
+                &keys::encode_object_collection_activity_key(
+                    &DOTBIT_SENTINEL_COLLECTION,
+                    row.block_number,
+                    row.tx_index,
+                ),
+                row.entry.stored(),
+            )?;
+            fold_collection_activity_row(
+                &mut self.collection_activity_daily,
+                &DOTBIT_SENTINEL_COLLECTION,
+                row.day,
+                &row.entry.actions,
+            )?;
+        }
+        let rows = i64::try_from(dotbit_rows.len()).map_err(|_| {
+            anyhow!(
+                ".bit collection activity row count exceeds i64: rows={}",
+                dotbit_rows.len()
+            )
+        })?;
+        let delta = self
+            .identity_activity_count_deltas
+            .entry(DOTBIT_SENTINEL_COLLECTION.to_vec())
+            .or_insert(0);
+        let current = *delta;
+        *delta = current.checked_add(rows).ok_or_else(|| {
+            anyhow!(
+                "dotbit identity activity delta overflow in bulk build: current={current} rows={rows}"
+            )
+        })?;
+        self.rows.push(chunk);
+        Ok(())
+    }
 }
 
 /// Pure-data payload sent to the flush channel. Contains materialized rows
@@ -5425,7 +5500,12 @@ fn build_history_rows_for_block(
         }
     }
 
-    // Object/identity collection activities for this block's txs.
+    // Object/identity collection activities for this block's txs. The `.bit`
+    // collection's rows are not built here: the object reducer builds them
+    // where it reduces the transaction's AccountCells
+    // (`ObjectOwner::take_dotbit_collection_rows`), and the engine adds them
+    // to the batch's history rows after both have run
+    // (`HistoryBuildResult::add_dotbit_collection_rows`).
     {
         let mut object_activity_acc =
             crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
@@ -5433,9 +5513,6 @@ fn build_history_rows_for_block(
             crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
 
         for tx in block_resolved {
-            let mut dotbit_created_account_ids = FxHashSet::default();
-            let mut dotbit_consumed_account_ids = FxHashSet::default();
-
             for input in &tx.resolved_inputs {
                 let Some(protocol) = input.protocol_facts.as_ref() else {
                     continue;
@@ -5481,9 +5558,6 @@ fn build_history_rows_for_block(
                             false,
                         );
                     }
-                    facts::CellProtocolFacts::Dotbit(dotbit) => {
-                        dotbit_consumed_account_ids.insert(dotbit.account_id.to_vec());
-                    }
                     facts::CellProtocolFacts::BitCell(bit_cell) => {
                         identity_activity_acc.record(
                             &BIT_CELL_SENTINEL_COLLECTION,
@@ -5501,7 +5575,9 @@ fn build_history_rows_for_block(
                     // Transfer. Its feed entry is derived from the `dotcell:*`
                     // actions below, by the same function live sync uses.
                     facts::CellProtocolFacts::DotCell(_) => {}
-                    facts::CellProtocolFacts::Cluster(_)
+                    // `.bit`: the object reducer's (see above).
+                    facts::CellProtocolFacts::Dotbit(_)
+                    | facts::CellProtocolFacts::Cluster(_)
                     | facts::CellProtocolFacts::MnftIssuer(_)
                     | facts::CellProtocolFacts::MnftClass(_)
                     | facts::CellProtocolFacts::XudtExtensions(_) => {}
@@ -5553,9 +5629,6 @@ fn build_history_rows_for_block(
                             true,
                         );
                     }
-                    facts::CellProtocolFacts::Dotbit(dotbit) => {
-                        dotbit_created_account_ids.insert(dotbit.account_id.to_vec());
-                    }
                     facts::CellProtocolFacts::BitCell(bit_cell) => {
                         identity_activity_acc.record(
                             &BIT_CELL_SENTINEL_COLLECTION,
@@ -5571,47 +5644,13 @@ fn build_history_rows_for_block(
                     // See the input side: the `.cell` feed is derived from the
                     // protocol actions, not from create/consume pairs.
                     facts::CellProtocolFacts::DotCell(_) => {}
-                    facts::CellProtocolFacts::Cluster(_)
+                    // `.bit`: the object reducer's (see above).
+                    facts::CellProtocolFacts::Dotbit(_)
+                    | facts::CellProtocolFacts::Cluster(_)
                     | facts::CellProtocolFacts::MnftIssuer(_)
                     | facts::CellProtocolFacts::MnftClass(_)
                     | facts::CellProtocolFacts::XudtExtensions(_) => {}
                 }
-            }
-
-            if let Some(entry) = crate::db::writer::dotbit::build_dotbit_tx_activity_entry(
-                tx.dotbit_action.as_deref(),
-                &dotbit_created_account_ids,
-                &dotbit_consumed_account_ids,
-                &tx.tx_hash,
-                &tx.block_hash,
-                tx.timestamp_ms,
-            ) {
-                let activity_key = keys::encode_object_collection_activity_key(
-                    &DOTBIT_SENTINEL_COLLECTION,
-                    tx.block_number,
-                    tx.tx_index,
-                );
-                rows.push_serialized(
-                    CF_IDENTITY_COLLECTION_ACTIVITIES,
-                    &activity_key,
-                    entry.stored(),
-                )?;
-                fold_collection_activity_row(
-                    &mut collection_activity_daily,
-                    &DOTBIT_SENTINEL_COLLECTION,
-                    collection_day,
-                    &entry.actions,
-                )?;
-                let delta = identity_activity_count_deltas
-                    .entry(DOTBIT_SENTINEL_COLLECTION.to_vec())
-                    .or_insert(0);
-                *delta = delta.checked_add(1).ok_or_else(|| {
-                    anyhow!(
-                        "dotbit identity activity delta overflow in bulk build: block={} tx=0x{}",
-                        tx.block_number,
-                        hex::encode(tx.tx_hash)
-                    )
-                })?;
             }
         }
 
@@ -5763,10 +5802,10 @@ fn build_object_collection_activity_rows(
         crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
     let mut rows = Vec::new();
 
+    // The `.bit` collection's rows are the object reducer's
+    // (`ObjectOwner::take_dotbit_collection_rows`), as in the production
+    // history builder.
     for tx in resolved {
-        let mut dotbit_created_account_ids = FxHashSet::default();
-        let mut dotbit_consumed_account_ids = FxHashSet::default();
-
         for input in &tx.resolved_inputs {
             let Some(protocol) = input.protocol_facts.as_ref() else {
                 continue;
@@ -5811,9 +5850,6 @@ fn build_object_collection_activity_rows(
                         tx.timestamp_ms,
                         false,
                     );
-                }
-                facts::CellProtocolFacts::Dotbit(dotbit) => {
-                    dotbit_consumed_account_ids.insert(dotbit.account_id.to_vec());
                 }
                 facts::CellProtocolFacts::BitCell(bit_cell) => {
                     identity_activity_acc.record(
@@ -5876,9 +5912,6 @@ fn build_object_collection_activity_rows(
                         true,
                     );
                 }
-                facts::CellProtocolFacts::Dotbit(dotbit) => {
-                    dotbit_created_account_ids.insert(dotbit.account_id.to_vec());
-                }
                 facts::CellProtocolFacts::BitCell(bit_cell) => {
                     identity_activity_acc.record(
                         &BIT_CELL_SENTINEL_COLLECTION,
@@ -5893,36 +5926,6 @@ fn build_object_collection_activity_rows(
                 }
                 _ => {}
             }
-        }
-
-        if let Some(entry) = crate::db::writer::dotbit::build_dotbit_tx_activity_entry(
-            tx.dotbit_action.as_deref(),
-            &dotbit_created_account_ids,
-            &dotbit_consumed_account_ids,
-            &tx.tx_hash,
-            &tx.block_hash,
-            tx.timestamp_ms,
-        ) {
-            rows.push(materialize::MaterializedRow::new(
-                CF_IDENTITY_COLLECTION_ACTIVITIES,
-                keys::encode_object_collection_activity_key(
-                    &DOTBIT_SENTINEL_COLLECTION,
-                    tx.block_number,
-                    tx.tx_index,
-                )
-                .to_vec(),
-                entry.encode_stored(),
-            ));
-            let delta = identity_activity_count_deltas
-                .entry(DOTBIT_SENTINEL_COLLECTION.to_vec())
-                .or_insert(0);
-            *delta = delta.checked_add(1).ok_or_else(|| {
-                anyhow!(
-                    "dotbit identity activity delta overflow in bulk build: block={} tx=0x{}",
-                    tx.block_number,
-                    hex::encode(tx.tx_hash)
-                )
-            })?;
         }
     }
 
@@ -7158,8 +7161,8 @@ mod tests {
         TransactionView,
     };
     use crate::sync::bulk_build::facts::{
-        CellFacts, CellProtocolFacts, CellSemanticTag, DotbitProtocolFacts, MnftTokenProtocolFacts,
-        OutPointKey, ResolvedInputFacts, ResolvedTxFacts,
+        CellFacts, CellProtocolFacts, CellSemanticTag, MnftTokenProtocolFacts, OutPointKey,
+        ResolvedInputFacts, ResolvedTxFacts,
     };
     use crate::sync::types::InternId;
     use crate::sync::TEST_CELLBASE_WITNESS;
@@ -9085,187 +9088,95 @@ mod tests {
         assert!(matches!(bit_cell_burn[0], AssetAction::Burn));
     }
 
+    /// The `.bit` collection rows the object reducer built join the batch's
+    /// history as the history builder's own rows do: each written under its
+    /// position, folded into its block's day once, and counted once in the
+    /// collection's activity count (the assertions on the identity rows and
+    /// the delta of the test this replaced,
+    /// `build_object_collection_activity_rows_materializes_dotbit_identity_
+    /// activities`, whose reduction is now
+    /// `ObjectOwner`'s `object_owner_builds_the_dotbit_collection_rows_of_
+    /// its_transactions`).
     #[test]
-    fn build_object_collection_activity_rows_materializes_dotbit_identity_activities() {
-        fn dotbit_output(
-            tx_hash_byte: u8,
-            lock_hash_id: InternId,
-            account_id: [u8; 20],
-            account: &str,
-        ) -> CellFacts {
-            CellFacts {
-                outpoint: OutPointKey::new([tx_hash_byte; 32], 0),
-                created_at_block: 0,
-                created_by_block_dao_ar: 0,
-                capacity: 200_00000000,
-                lock_script_hash_id: lock_hash_id,
-                lock_code_hash_id: InternId::new(401),
-                lock_hash_type: 1,
-                lock_args_id: InternId::new(402),
-                type_script_hash_id: Some(InternId::new(403)),
-                type_code_hash_id: Some(InternId::new(404)),
-                type_hash_type: Some(1),
-                type_args_id: Some(InternId::new(405)),
-                occupied_capacity: 61_00000000,
-                data_size: 0,
-                data: Vec::new(),
-                data_hash: None,
-                udt_amount: None,
-                semantic_tag: CellSemanticTag::Dotbit,
-                dao_state: None,
-                protocol_facts: Some(CellProtocolFacts::Dotbit(DotbitProtocolFacts {
-                    account_id,
-                    account: Some(account.to_string()),
-                    next_account_id: None,
-                    expired_at: Some(1_800_000_000),
-                    registered_at: Some(1_700_000_000),
-                    status: Some(0),
-                })),
+    fn the_object_reducers_dotbit_rows_join_the_batch_history() {
+        let row = |block_number: i64, day: u32, actions: Vec<AssetAction>| {
+            owners::object::DotbitCollectionRow {
+                block_number,
+                tx_index: 1,
+                day,
+                entry: ckbadger_store::types::ObjectCollectionActivityEntry {
+                    tx_hash: vec![block_number as u8; 32],
+                    block_hash: vec![0xb0; 32],
+                    timestamp_ms: 0,
+                    actions,
+                },
             }
+        };
+        let mut history = HistoryBuildResult {
+            rows: Vec::new(),
+            collection_activity_daily: ckbadger_store::CollectionActivityDailyDeltas::new(),
+            object_activity_count_deltas: FxHashMap::default(),
+            identity_activity_count_deltas: FxHashMap::from_iter([(
+                DOTBIT_SENTINEL_COLLECTION.to_vec(),
+                1,
+            )]),
+            prefix_tx_count_deltas: FxHashMap::default(),
+            tx_actions_list: Vec::new(),
+        };
+        history.add_dotbit_collection_rows(Vec::new()).unwrap();
+        assert!(history.rows.is_empty(), "no row, no chunk");
+        history
+            .add_dotbit_collection_rows(vec![
+                row(300, 20231116, vec![AssetAction::Mint]),
+                row(301, 20231116, vec![AssetAction::Transfer]),
+                row(302, 20231117, vec![AssetAction::Recycle]),
+            ])
+            .unwrap();
+
+        let mut written = Vec::new();
+        for chunk in std::mem::take(&mut history.rows) {
+            chunk
+                .consume(|cf_name, key, value| {
+                    written.push((
+                        cf_name,
+                        key.to_vec(),
+                        ckbadger_store::decode_stored_collection_activity(value).unwrap(),
+                    ));
+                    Ok(())
+                })
+                .unwrap();
         }
-
-        fn dotbit_input(
-            tx_hash_byte: u8,
-            lock_hash_id: InternId,
-            account_id: [u8; 20],
-            account: &str,
-        ) -> ResolvedInputFacts {
-            ResolvedInputFacts {
-                outpoint: OutPointKey::new([tx_hash_byte; 32], 0),
-                created_at_block: 0,
-                created_by_block_dao_ar: 0,
-                capacity: 200_00000000,
-                occupied_capacity: 61_00000000,
-                data_size: 0,
-                data_hash: None,
-                udt_amount: None,
-                lock_script_hash_id: lock_hash_id,
-                lock_code_hash_id: InternId::new(401),
-                lock_hash_type: 1,
-                lock_args_id: InternId::new(402),
-                type_script_hash_id: Some(InternId::new(403)),
-                type_code_hash_id: Some(InternId::new(404)),
-                type_hash_type: Some(1),
-                type_args_id: Some(InternId::new(405)),
-                semantic_tag: CellSemanticTag::Dotbit,
-                dao_state: None,
-                dao_compensation_ars: None,
-                protocol_facts: Some(CellProtocolFacts::Dotbit(DotbitProtocolFacts {
-                    account_id,
-                    account: Some(account.to_string()),
-                    next_account_id: None,
-                    expired_at: Some(1_800_000_000),
-                    registered_at: Some(1_700_000_000),
-                    status: Some(0),
-                })),
-            }
-        }
-
-        let account_a = [0x51; 20];
-        let account_b = [0x61; 20];
-        let owner_a = InternId::new(501);
-        let owner_b = InternId::new(502);
-
-        let resolved = vec![
-            ResolvedTxFacts {
-                tx_hash: [0x31; 32],
-                block_number: 300,
-                block_hash: [0xa0; 32],
-                timestamp_ms: 1_700_100_000_000,
-                chain_time_ms: 1_700_100_000_000,
-                block_dao_ar: 0,
-                tx_index: 0,
-                dotbit_action: Some("confirm_proposal".to_string()),
-                resolved_inputs: Vec::new(),
-                cells: vec![dotbit_output(0x31, owner_a, account_a, "alice.bit")].into(),
-            },
-            ResolvedTxFacts {
-                tx_hash: [0x32; 32],
-                block_number: 301,
-                block_hash: [0xa1; 32],
-                timestamp_ms: 1_700_100_360_000,
-                chain_time_ms: 1_700_100_360_000,
-                block_dao_ar: 0,
-                tx_index: 0,
-                dotbit_action: Some("transfer_account".to_string()),
-                resolved_inputs: vec![dotbit_input(0x31, owner_a, account_a, "alice.bit")],
-                cells: vec![dotbit_output(0x32, owner_b, account_a, "alice.bit")].into(),
-            },
-            ResolvedTxFacts {
-                tx_hash: [0x33; 32],
-                block_number: 302,
-                block_hash: [0xa2; 32],
-                timestamp_ms: 1_700_100_720_000,
-                chain_time_ms: 1_700_100_720_000,
-                block_dao_ar: 0,
-                tx_index: 0,
-                dotbit_action: Some("recycle_expired_account".to_string()),
-                resolved_inputs: vec![dotbit_input(0x32, owner_b, account_a, "alice.bit")],
-                cells: Vec::new().into(),
-            },
-            ResolvedTxFacts {
-                tx_hash: [0x34; 32],
-                block_number: 303,
-                block_hash: [0xa3; 32],
-                timestamp_ms: 1_700_101_080_000,
-                chain_time_ms: 1_700_101_080_000,
-                block_dao_ar: 0,
-                tx_index: 0,
-                dotbit_action: Some("confirm_proposal".to_string()),
-                resolved_inputs: vec![dotbit_input(0x40, owner_a, account_b, "bob.bit")],
-                cells: vec![dotbit_output(0x34, owner_a, account_b, "bob.bit")].into(),
-            },
-        ];
-
-        let mut object_activity_count_deltas = FxHashMap::default();
-        let mut identity_activity_count_deltas = FxHashMap::default();
-        let rows = build_object_collection_activity_rows(
-            &resolved,
-            &mut object_activity_count_deltas,
-            &mut identity_activity_count_deltas,
-        )
-        .expect("dotbit collection activity rows");
-
-        let identity_rows: HashMap<Vec<u8>, Vec<AssetAction>> = rows
-            .iter()
-            .filter(|row| row.cf_name == CF_IDENTITY_COLLECTION_ACTIVITIES)
-            .map(|row| {
-                (
-                    row.key.clone(),
-                    ckbadger_store::decode_stored_collection_activity(&row.value)
-                        .expect("deserialize identity collection activity"),
-                )
-            })
-            .collect();
-
-        let mint_key =
-            keys::encode_object_collection_activity_key(&DOTBIT_SENTINEL_COLLECTION, 300, 0);
-        let transfer_key =
-            keys::encode_object_collection_activity_key(&DOTBIT_SENTINEL_COLLECTION, 301, 0);
-        let recycle_key =
-            keys::encode_object_collection_activity_key(&DOTBIT_SENTINEL_COLLECTION, 302, 0);
-
-        assert_eq!(identity_rows.len(), 3);
         assert_eq!(
-            identity_activity_count_deltas.get(DOTBIT_SENTINEL_COLLECTION.as_slice()),
-            Some(&3_i64)
+            written,
+            [
+                (300, AssetAction::Mint),
+                (301, AssetAction::Transfer),
+                (302, AssetAction::Recycle)
+            ]
+            .map(|(block, action)| (
+                CF_IDENTITY_COLLECTION_ACTIVITIES,
+                keys::encode_object_collection_activity_key(&DOTBIT_SENTINEL_COLLECTION, block, 1)
+                    .to_vec(),
+                vec![action],
+            ))
+            .to_vec()
         );
-
-        let mint = identity_rows.get(mint_key.as_slice()).expect("dotbit mint");
-        assert_eq!(mint.len(), 1);
-        assert!(matches!(mint[0], AssetAction::Mint));
-
-        let transfer = identity_rows
-            .get(transfer_key.as_slice())
-            .expect("dotbit transfer");
-        assert_eq!(transfer.len(), 1);
-        assert!(matches!(transfer[0], AssetAction::Transfer));
-
-        let recycle = identity_rows
-            .get(recycle_key.as_slice())
-            .expect("dotbit recycle");
-        assert_eq!(recycle.len(), 1);
-        assert!(matches!(recycle[0], AssetAction::Recycle));
+        let mut expected_days = ckbadger_store::CollectionActivityDailyDeltas::new();
+        for (day, actions) in [
+            (20231116, &[AssetAction::Mint][..]),
+            (20231116, &[AssetAction::Transfer][..]),
+            (20231117, &[AssetAction::Recycle][..]),
+        ] {
+            expected_days
+                .add_row(&DOTBIT_SENTINEL_COLLECTION, day, actions)
+                .unwrap();
+        }
+        assert_eq!(history.collection_activity_daily, expected_days);
+        assert_eq!(
+            history.identity_activity_count_deltas[DOTBIT_SENTINEL_COLLECTION.as_slice()],
+            4,
+            "three rows on top of the history's one"
+        );
     }
 
     /// Regression: mNFT token collection activities must be recorded during
