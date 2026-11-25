@@ -1896,6 +1896,8 @@ mod tests {
             );
             let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
                 versions.iter().map(|(_, info)| info),
+                std::iter::empty(),
+                0,
             )
             .unwrap();
             let form = crate::utils::reference_form_family(

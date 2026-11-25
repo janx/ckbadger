@@ -610,7 +610,11 @@ pub(crate) fn build_script_reference_rollup_state_over(
     // Family membership is stable provenance; a current binary mapping may be
     // absent after retirement. Sum each canonical reference form once instead
     // of summing version counters, which describe current binary resolution.
-    let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(version_map.values())?;
+    let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
+        version_map.values(),
+        std::iter::empty(),
+        0,
+    )?;
     let mut family_usage: HashMap<String, ckbadger_store::ScriptFamilyUsage> = HashMap::new();
     for (key, info) in reference_info_map {
         let (reference, hash_type) = key;
@@ -2550,6 +2554,8 @@ mod tests {
             );
             let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
                 versions.iter().map(|(_, version)| version),
+                std::iter::empty(),
+                0,
             )
             .unwrap();
             assert_eq!(
@@ -2600,8 +2606,12 @@ mod tests {
         )
         .unwrap();
         let versions: HashMap<_, _> = rollup.versions.into_iter().collect();
-        let membership =
-            ckbadger_store::ScriptFamilyMembershipIndex::new(versions.values()).unwrap();
+        let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
+            versions.values(),
+            std::iter::empty(),
+            0,
+        )
+        .unwrap();
         let copy = hex::decode("e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2")
             .unwrap();
         assert!(versions.values().all(|version| !version

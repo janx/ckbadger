@@ -1246,8 +1246,12 @@ fn family_classes_for_list(
     versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
     included_families: &HashSet<String>,
 ) -> Result<HashMap<String, Vec<ScriptCodeClassTotalResponse>>, ApiRouteError> {
-    let membership = ScriptFamilyMembershipIndex::new(versions.iter().map(|(_, info)| info))
-        .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
+    let membership = ScriptFamilyMembershipIndex::new(
+        versions.iter().map(|(_, info)| info),
+        std::iter::empty(),
+        0,
+    )
+    .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
     let allowed_versions: HashSet<Vec<u8>> =
         versions.iter().map(|(hash, _)| hash.clone()).collect();
     let registered = registered_reference_set(versions);
@@ -1677,8 +1681,12 @@ fn family_member_reference_forms(
         .store
         .list_script_versions()
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let membership = ScriptFamilyMembershipIndex::new(versions.iter().map(|(_, info)| info))
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let membership = ScriptFamilyMembershipIndex::new(
+        versions.iter().map(|(_, info)| info),
+        std::iter::empty(),
+        0,
+    )
+    .map_err(|e| ApiError::internal(e.to_string()))?;
     let observed_type_ids = observed_type_id_references_from_versions(&versions);
     let mut members = Vec::new();
     for ((reference_hash, hash_type), info) in state

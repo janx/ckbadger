@@ -964,6 +964,8 @@ fn validate_script_registrations(
         .with_context(|| format!("label import preflight: network={network}"))?;
     ckbadger_store::ScriptFamilyMembershipIndex::new(
         existing_versions.iter().map(|(_, version)| version),
+        std::iter::empty(),
+        0,
     ).with_context(|| format!("label import persisted membership is invalid: network={network}; verify the owning writer and rebuild the damaged store"))?;
     let mut active_registrations = ScriptRegistrations::default();
     for script in scripts.iter().filter(|script| !script.disabled) {
@@ -2009,6 +2011,8 @@ disabled = true
                     let versions = store.list_script_versions().unwrap();
                     let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
                         versions.iter().map(|(_, version)| version),
+                        std::iter::empty(),
+                        0,
                     )
                     .unwrap();
                     assert_eq!(

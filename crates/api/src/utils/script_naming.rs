@@ -133,7 +133,11 @@ pub struct ScriptRegistry {
 impl ScriptRegistry {
     pub fn load(store: &CkbadgerStore) -> anyhow::Result<Self> {
         let versions = store.list_script_versions()?;
-        let membership = ScriptFamilyMembershipIndex::new(versions.iter().map(|(_, info)| info))?;
+        let membership = ScriptFamilyMembershipIndex::new(
+            versions.iter().map(|(_, info)| info),
+            std::iter::empty(),
+            0,
+        )?;
         let observed_type_ids = observed_type_id_references_from_versions(&versions);
         let registered = versions
             .iter()
