@@ -46,6 +46,22 @@ pub(crate) fn missing_spore_at_consume(spore_id: &[u8]) -> anyhow::Error {
     )
 }
 
+/// The one error of a consumed Spore cell whose id names another standard's
+/// entry (a Cluster's), on both sync paths (re-sync round E, round 4, J5).
+/// No chain reaches it: a Spore's and a Cluster's ids are each their
+/// creation's Type ID (`ObjectOwner::consume_spore` quotes the contracts).
+pub(crate) fn spore_id_of_another_standard(
+    standard: ObjectStandard,
+    spore_id: &[u8],
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "consume_spore expected spore entry, found {standard:?}: spore_id=0x{}: a consumed Spore \
+         cell's id names another standard's entry, though a Spore's and a Cluster's ids are each \
+         their creation's Type ID: the store contradicts itself",
+        hex::encode(spore_id)
+    )
+}
+
 /// How a collection's per-owner counter key encodes its owner.
 ///
 /// Every identity standard but `.cell` stores a full 32-byte lock hash. `.cell`
@@ -1461,6 +1477,11 @@ impl BatchWriter {
         // contract's lines: one Type ID, one live cell): the refusal below is
         // the store contradicting itself.
         if let Some(mut entry) = state.get_spore(self.store.as_ref(), spore_id)? {
+            // The bulk sync's check, one function (re-sync round E, round 4,
+            // J5): a Cluster's entry under a Spore's id is refused.
+            if entry.standard != ObjectStandard::Spore {
+                return Err(spore_id_of_another_standard(entry.standard, spore_id));
+            }
             if !entry.is_live {
                 bail!(
                     "consume_spore: spore already consumed: spore_id=0x{}",
@@ -3724,6 +3745,48 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// Re-sync round E, round 4, J5: a consumed Spore cell whose id names a
+    /// Cluster's entry is the store contradicting itself, the bulk sync's
+    /// refusal on the live path too (one check). No chain reaches it: a
+    /// Spore's and a Cluster's ids are each their creation's Type ID.
+    #[test]
+    fn a_consumed_spore_cell_whose_id_names_a_cluster_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let cluster_id = vec![0x75; 32];
+        let mut batch = StoreBatch::new(writer.store());
+        let mut state = writer
+            .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
+        writer
+            .insert_spore_cluster(
+                &ParsedClusterCell {
+                    cluster_id: cluster_id.clone(),
+                    type_script_hash: vec![0x76; 32],
+                    name: Some("c".to_string()),
+                    description: None,
+                    owner_lock_hash: vec![0x77; 32],
+                },
+                7,
+                &[0x78; 32],
+                &mut batch,
+                &mut state,
+            )
+            .unwrap();
+        let error = writer
+            .consume_spore(None, &cluster_id, 8, &[0x79; 32], &mut batch, &mut state)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(&format!(
+                "consume_spore expected spore entry, found SporeCluster: spore_id=0x{}",
+                hex::encode(&cluster_id)
+            )),
+            "{error}"
+        );
     }
 
     /// Re-sync round E, round 2, F3 (the Spore's twin of round D's R1): a

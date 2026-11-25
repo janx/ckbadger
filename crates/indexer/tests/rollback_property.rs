@@ -9105,7 +9105,8 @@ fn class_order_chain(order: &[ClassEvent]) -> Vec<BlockResponseWithCycles> {
 /// R6: the two class cells of one class id in every order of create,
 /// create, hand-over, burn, burn: the two paths write the same store at the
 /// tip and the parser ahead of the writer changes nothing; every block of the
-/// order rolls back byte for byte.
+/// order rolls back byte for byte, from block 0 (re-sync round E, round 4,
+/// J5: the forks started at 1).
 #[tokio::test]
 async fn two_class_cells_of_one_id_in_every_order_are_written_alike() {
     let orders = class_event_orders();
@@ -9127,7 +9128,7 @@ async fn two_class_cells_of_one_id_in_every_order_are_written_alike() {
             )
             .unwrap_or_else(|report| panic!("{report}"));
         }
-        let forks: Vec<usize> = (1..last).collect();
+        let forks: Vec<usize> = (0..last).collect();
         assert_rollback_properties(&chain, &single_block_plan(chain.len()), last, &forks).await;
     }
 }
@@ -10554,7 +10555,8 @@ fn shared_id_chain_of(blocks: &[Vec<Vec<SharedEvent>>]) -> Vec<BlockResponseWith
 
 /// The hand-over: the bulk sync builds `chain` to block `cut` and completes,
 /// the live path takes the store over (the startup steps) and writes the rest
-/// a block a batch. At every cut the store equals, whole (every row both
+/// a block a batch; every cut from 0 (the bulk sync of the genesis block
+/// alone, taken over at block 1; re-sync round E, round 4, J5). At every cut the store equals, whole (every row both
 /// paths write, and `CF_CELLS`), the one the live path writes from genesis
 /// and the one the bulk sync builds of the whole chain.
 async fn assert_handed_over_at_every_block(name: &str, chain: &[BlockResponseWithCycles]) {
@@ -10572,7 +10574,7 @@ async fn assert_handed_over_at_every_block(name: &str, chain: &[BlockResponseWit
     )
     .unwrap_or_else(|e| panic!("{name}: bulk build of the whole chain: {e:#}"));
     let mut failures = Vec::new();
-    for cut in 1..tip {
+    for cut in 0..tip {
         let FixtureStores {
             domain,
             _append: append,

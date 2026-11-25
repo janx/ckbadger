@@ -288,8 +288,8 @@ pub(crate) use cells::is_cross_store_inconsistency;
 pub use dao::DaoTransition;
 pub(crate) use dao::LiveDaoBatch;
 pub use reorg::ReorgResult;
-pub(crate) use spore::missing_spore_at_consume;
 pub use spore::IdentityTransition;
+pub(crate) use spore::{missing_spore_at_consume, spore_id_of_another_standard};
 pub use statistics::calculate_knowledge_size;
 pub(crate) use statistics::DaoSnapshotBoundary;
 

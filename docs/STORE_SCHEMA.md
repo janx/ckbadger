@@ -1097,6 +1097,9 @@ inline as Class C sealed aggregates:
   still write alike) and did not charge a Spore created by a batch the writer had not committed.
   A cell the Spore read cannot read is in no daily row; the `.bit` collection's daily rows (`stats_mnft` `0x15`) count only AccountCells the
   read reads as accounts (layout 12's live path counted the DAS root AccountCell by its pair).
+  The `.cell` ring root's cell, created and consumed, is in the `.cell` collection's days on both
+  paths (a cell of the protocol: both sides go by the cell's own facts or tag), though it is no
+  item of the collection (re-sync round E, round 2, F1; left as it is, round 4, J5).
 - `stats_spore` and `stats_mnft` hold the hourly transfer buckets of a Spore cluster (`0x0D`, by
   the cluster id or the sole-Spores sentinel) and of an m-NFT class or the `.bit` collection
   (`0x0E`): an i64 count per UTC hour. An item counts one transfer when one transaction consumes

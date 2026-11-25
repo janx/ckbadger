@@ -1655,6 +1655,8 @@ fn rollback_paths() -> Vec<String> {
         }
         paths.push(format!("/assets/identities/{standard}/items?limit=50"));
         paths.push(format!("/assets/identities/{standard}/activity-feed"));
+        // Re-sync round E, round 4, J5: the collection's transactions feed too.
+        paths.push(format!("/assets/identities/{standard}/transactions"));
     }
     for owner in [DOTBIT_OWNER, DOTCELL_OWNER, NEW_DOTCELL_OWNER] {
         paths.push(format!(

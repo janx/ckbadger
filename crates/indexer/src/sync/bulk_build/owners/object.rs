@@ -2172,11 +2172,10 @@ impl ObjectOwner {
             .get_mut(spore_id)
             .ok_or_else(|| crate::db::writer::missing_spore_at_consume(spore_id))?;
         if entry.standard != ObjectStandard::Spore {
-            bail!(
-                "consume_spore expected spore entry, found {:?}: spore_id=0x{}",
+            return Err(crate::db::writer::spore_id_of_another_standard(
                 entry.standard,
-                hex::encode(spore_id)
-            );
+                spore_id,
+            ));
         }
         if !entry.is_live {
             bail!(
