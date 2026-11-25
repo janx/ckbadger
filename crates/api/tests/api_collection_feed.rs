@@ -535,6 +535,74 @@ async fn collection_feed_object_deltas_name_their_own_cluster() {
     }
 }
 
+/// Re-sync round E, round 4, J3: an id an item delta of the standard names
+/// and that has no `identity_data` row is the store contradicting itself:
+/// the feed answers an error naming the transaction and the id (the skip is
+/// for an output no delta names, the `.cell` ring root). Seeded: two
+/// accounts registered by one transaction, the second without its row.
+#[tokio::test]
+async fn an_identity_a_delta_names_with_no_row_is_an_error_naming_it() {
+    let store = test_store();
+    seed_block_headers_at(
+        store.as_ref(),
+        &[(0, 1_700_000_000_000), (7, 1_700_000_007_000)],
+    );
+    let (kept, lost) = ([0x2E; 20], [0x2F; 20]);
+    let hash = [0xE8; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    let tx = FeedTx {
+        block: 7,
+        tx_idx: 1,
+        hash,
+        outputs: 2,
+        participants: vec![participant(
+            0x11,
+            vec![
+                identity_delta(&kept, IdentityStandard::DotBit, 1),
+                identity_delta(&lost, IdentityStandard::DotBit, 1),
+            ],
+        )],
+        protocol_actions: vec![],
+        recognized_type_codes: vec![],
+    };
+    put_feed_tx(&mut batch, &tx);
+    for (index, account) in [(0i16, &kept), (1, &lost)] {
+        batch.put_dotbit_account_outpoint(&hash, index, account);
+        batch.put_dotbit_outpoint_by_account_id(account, &hash, index, AssetAction::Mint);
+    }
+    put_dotbit_account_row(&mut batch, &kept, 7, &hash);
+    batch.put_identity_collection_activity(
+        &DOTBIT_SENTINEL_COLLECTION,
+        7,
+        1,
+        &collection_activity(&tx, vec![AssetAction::Mint]),
+    );
+    batch.put_identity_collection_aggregate(
+        &DOTBIT_SENTINEL_COLLECTION,
+        &IdentityCollectionAggregate {
+            name: Some(".bit".to_string()),
+            standard: IdentityStandard::DotBit,
+            total_count: 2,
+            live_count: 2,
+            holders_count: 1,
+            activities_count: 1,
+        },
+    );
+    batch.commit().unwrap();
+    let app = quiet_router(store);
+    for route in ["activity-feed", "transactions"] {
+        let (status, body) = get_json(&app, &format!("/assets/identities/dotbit/{route}")).await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            status == StatusCode::INTERNAL_SERVER_ERROR
+                && message.contains(&hex::encode(hash))
+                && message.contains(&hex::encode(lost))
+                && message.contains("no identity row"),
+            "{route}: {status} {body}"
+        );
+    }
+}
+
 /// A `.bit` renewal keeps the account with its owner (no item delta); from
 /// the collection's side the account was updated.
 #[tokio::test]

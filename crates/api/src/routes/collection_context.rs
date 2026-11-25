@@ -126,11 +126,13 @@ impl CollectionMembers {
             .collect()
     }
 
-    /// The subset of `candidates` that are items of this collection.
+    /// The subset of `candidates` that are items of this collection;
+    /// `named_by_delta` are the candidates an item delta names.
     fn members(
         &self,
         store: &CkbadgerStore,
         candidates: Vec<Vec<u8>>,
+        named_by_delta: &std::collections::HashSet<Vec<u8>>,
     ) -> anyhow::Result<Vec<Vec<u8>>> {
         match self {
             Self::SporeCluster(cluster) => Ok(store
@@ -156,11 +158,22 @@ impl CollectionMembers {
             // is an item: the `.cell` ring root has out-point rows under the
             // `.cell` kind and no identity row, so a registration or recycle
             // that re-creates it touches the name alone.
+            // One multi-get a row (re-sync round E, round 4, J3). The skip is
+            // for what the chain makes, an output no item delta names (the
+            // ring root); an id an item delta of the standard names with no
+            // row is the store contradicting itself.
             Self::Identity(standard) => {
+                let rows = store.get_identities(*standard, &candidates)?;
                 let mut items = Vec::with_capacity(candidates.len());
-                for id in candidates {
-                    if store.get_identity(*standard, &id)?.is_some() {
-                        items.push(id);
+                for (id, row) in candidates.into_iter().zip(rows) {
+                    match row {
+                        Some(_) => items.push(id),
+                        None if named_by_delta.contains(&id) => anyhow::bail!(
+                            "{} item 0x{} that an item delta names has no identity row",
+                            standard.as_str(),
+                            hex::encode(&id)
+                        ),
+                        None => {}
                     }
                 }
                 Ok(items)
@@ -262,7 +275,15 @@ pub(super) fn collection_context(
         }
     }
     let member_ids: HashMap<Vec<u8>, ()> = members
-        .members(store, facts.keys().cloned().collect())
+        .members(
+            store,
+            facts.keys().cloned().collect(),
+            &facts
+                .iter()
+                .filter(|(_, item)| item.arrived > 0 || item.departed > 0)
+                .map(|(id, _)| id.clone())
+                .collect(),
+        )
         .map_err(|e| internal(format!("{e:#}")))?
         .into_iter()
         .map(|id| (id, ()))
