@@ -28,6 +28,24 @@ version_hash = "0x8b800e1c5bd79129745939a1b5a8f382d55fe83ef41a9202f64d29287585b1
 canonical_hash_type = "type"
 # the deploy version's source is in no commit of LusoCryptoLabs/cells-contracts (its history starts 2026-09-23, 5e90484); every commit read finds its cells by its own script hash
 binary_pairs = "unread"
+[[mainnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0x3072417e797a39a6ead341947dae3350b47a1b7d6571b326d3d7f8fe7677bf0b:0, blocks 20,583,638 to
+# 20,943,807 (node-verified 2026-11-25).
+canonical_ref_hash = "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54"
+version_hash = "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088"
+canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@31e5a89 (the build of this data hash: the CI of 92bc69d, whose contracts are 31e5a89's, builds it, .github/workflows/test.yml:60) contracts/account-cell-type/src/main.rs:72-75,135-152 finds its cells by its own script hash (load_script_hash); a ring starts only by spending its namespace's one genesis token (:208-209)
+binary_pairs = "validated"
+[[mainnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0x0d48aa833f97aa1c10f803c03a58e32b4184556f0ddba3137b014aa48df55109:0, from block 20,943,808
+# (node-verified 2026-11-25).
+canonical_ref_hash = "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54"
+version_hash = "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98"
+canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@6d29dab2 (the build of this data hash: README.md:36 and .github/workflows/test.yml:61) contracts/account-cell-type/src/main.rs:72-75,135-152 finds its cells by its own script hash (load_script_hash); a ring starts only by spending its namespace's one genesis token (:208-209)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]

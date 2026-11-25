@@ -4563,6 +4563,69 @@ async fn test_deprecated_script_labels_resolve_by_name_and_api_flag() {
     assert_eq!(items[0]["deprecated"], true);
 }
 
+/// Registry 14, P1: PW Lock's mainnet build of block 20,961,351 (`0x48e13371…`, a maintenance
+/// build) is a version of a deprecated script, so a PW Lock cell that runs it is named
+/// deprecated. The namer reads the running version's flag: before the registry registered that
+/// build, the version the Type ID lineage discovered carried `false`, and every PW Lock cell from
+/// that block on was named not deprecated.
+#[tokio::test]
+async fn the_pw_lock_live_build_is_named_deprecated() {
+    let store = test_store();
+    run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+    let pw_lock =
+        hex::decode("bf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc").unwrap();
+    let live =
+        hex::decode("48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84").unwrap();
+    // The live code cell observed under PW Lock's Type ID, as the lineage records it: on the
+    // version row label import left for the binary, else on the row the lineage discovers
+    // (the registered family's identity, no flag of its own).
+    let mut version =
+        store
+            .get_script_version(&live)
+            .unwrap()
+            .unwrap_or_else(|| ScriptVersionInfo {
+                version_hash: live.clone(),
+                name: Some("PW Lock".into()),
+                family_id: Some("pw-lock".into()),
+                canonical_reference_hash: Some(pw_lock.clone()),
+                canonical_hash_type: Some(1),
+                ..Default::default()
+            });
+    version
+        .type_id_deployments
+        .push((pw_lock.clone(), 20_961_351));
+    store.put_script_version(&live, &version).unwrap();
+    store
+        .put_script_version_by_family_direct("pw-lock", &live)
+        .unwrap();
+    store
+        .put_script_reference_to_version_direct(1, &pw_lock, &live)
+        .unwrap();
+
+    let app = create_router(test_config(store)).await;
+    let pair = format!("0x{}", hex::encode(&pw_lock));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/scripts/lookup")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"scripts":[{{"codeHash":"{pair}","hashType":"type"}}]}}"#
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let by_type = &json[&format!("{pair}:type")];
+    assert_eq!(by_type["name"], "PW Lock", "{json}");
+    assert_eq!(
+        by_type["codeHash"],
+        format!("0x{}", hex::encode(&live)),
+        "{json}"
+    );
+    assert_eq!(by_type["deprecated"], true, "{json}");
+}
+
 #[tokio::test]
 async fn test_lookup_scripts_accepts_tx_hash_parameter() {
     let store = test_store();

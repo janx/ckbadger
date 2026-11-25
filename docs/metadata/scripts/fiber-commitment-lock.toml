@@ -25,6 +25,33 @@ canonical_hash_type = "type"
 # nervosnetwork/fiber-scripts@ea844108 (the build of this binary: its checksums.txt:1 states the binary's sha256, 43f69879…; deployment/mainnet/migrations/2026-01-14-030304.json:20-24 at 47811378 names this data hash) contracts/commitment-lock/src/main.rs:163-177,473-474 checks its own group (GroupInput) against its own code hash and hash type
 binary_pairs = "validated"
 
+[[mainnet.versions]]
+# Code cell 0x22ccb3018ca1aa7acd7b0ef7f5b01048be2525bb7364eafc8af04fd4d7279384:2, blocks
+# 15,514,335 to 15,903,908 (node-verified 2026-11-25).
+canonical_ref_hash = "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c"
+version_hash = "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920"
+canonical_hash_type = "type"
+# nervosnetwork/fiber-scripts@a71e0997 (the build of this binary: its checksums.txt:1 states the binary's sha256, cd8236ee…; deployment/mainnet/migrations/2025-02-28-114908.json:20-24 at 12113907 names this data hash) contracts/commitment-lock/src/main.rs:135-148,386-387 checks its own group (GroupInput) against its own code hash and hash type
+binary_pairs = "validated"
+
+[[mainnet.versions]]
+# Code cell 0xee02e7c7ea2ef1b78bfdf53bc28a45a575202859067f836e9cda198a021bed6e:1, blocks
+# 15,903,909 to 18,372,566 (node-verified 2026-11-25).
+canonical_ref_hash = "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c"
+version_hash = "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e"
+canonical_hash_type = "type"
+# nervosnetwork/fiber-scripts@1afdf80d (the build of this binary: its checksums.txt:1 states the binary's sha256, 80d0b47a…; deployment/mainnet/migrations/2025-04-14-021754.json:20-24 at 55b34ce2 names this data hash) contracts/commitment-lock/src/main.rs:135-148,393-394 checks its own group (GroupInput) against its own code hash and hash type
+binary_pairs = "validated"
+
+[[mainnet.versions]]
+# Code cell 0x4396de69818bd88b7fce64797ccec25d1294912d56846432f29fd192120992ee:0, from block
+# 20,965,430 (node-verified 2026-11-25).
+canonical_ref_hash = "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c"
+version_hash = "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1"
+canonical_hash_type = "type"
+# nervosnetwork/fiber-scripts@6bfcebfb (the build of this binary: its checksums.txt:1 states the binary's sha256, cd442655…, as e7e1c9ba set it; deployment/mainnet/migrations/2026-11-09-031528.json:20-24 names this data hash) contracts/commitment-lock/src/main.rs:212-224,523-524 checks its own group (GroupInput) against its own code hash and hash type
+binary_pairs = "validated"
+
 [testnet]
 [[testnet.versions]]
 # Code cell 0x12c569a258dd9c5bd99f632bb8314b1263b90921ba31496467580d6b79dd14a7:2

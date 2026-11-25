@@ -19,6 +19,24 @@ version_hash = "0xf1160f64a82e3509211b2903fc54f9f15cbdc4758d058f107608d30727072a
 canonical_hash_type = "type"
 # LusoCryptoLabs/cells-contracts@ac4780e (the build of this data hash, .github/workflows/test.yml) contracts/sale-lock/src/main.rs:74-130 checks the payment of its own group by its own code hash and hash type
 binary_pairs = "validated"
+[[mainnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0x020f7f9e5607a8e7d1e94d4c1f3d5c52c204d2f53fb097f43ce7f524d2edcabb:0, blocks 20,583,642 to
+# 20,943,807 (node-verified 2026-11-25).
+canonical_ref_hash = "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879"
+version_hash = "0x57cdfaa46bc62012315f7c64719f01b43accb66bfc091183a751d59309da3068"
+canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@31e5a89 (the build of this data hash: the CI of 92bc69d, whose contracts are 31e5a89's, builds it, .github/workflows/test.yml:62) contracts/sale-lock/src/main.rs:111-119 refuses a payment under any hash type but type (NotByTypeId: under a data hash type the lock opens only for its seller), and contracts/account-cell-type/src/main.rs:490-494 counts an offer only under the type pair: a cell under this binary by a data hash type is no offer
+binary_pairs = "not_validated"
+[[mainnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0xe72ac6421e9b9cd582dda77383ca0f100d7e05f1f08ae191d1f3b569f35ab7da:0, from block 20,943,808
+# (node-verified 2026-11-25).
+canonical_ref_hash = "0x086c8f4e9d4272e3dfbaca399792f730e6604591e87931ee6d67047a3c900879"
+version_hash = "0x00744b0fbf48cf261c0263843f38099ce0d66c57695f9e7330b80299fe20be61"
+canonical_hash_type = "type"
+# LusoCryptoLabs/cells-contracts@6d29dab2 (the build of this data hash: README.md:38 and .github/workflows/test.yml:63) contracts/sale-lock/src/main.rs:112-120 refuses a payment under any hash type but type (NotByTypeId: under a data hash type the lock opens only for its seller), and contracts/account-cell-type/src/main.rs:497-501 counts an offer only under the type pair: a cell under this binary by a data hash type is no offer
+binary_pairs = "not_validated"
 
 [testnet]
 [[testnet.versions]]

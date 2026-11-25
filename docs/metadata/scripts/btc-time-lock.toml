@@ -21,6 +21,15 @@ canonical_hash_type = "type"
 # utxostack/rgbpp@31dcb746 (the build of this binary: its checksums.txt:1 states the binary's sha256, 2a119c09…) contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-58,60-79,88-104: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
 binary_pairs = "not_validated"
 
+[[mainnet.versions]]
+# Code cell 0x8b0458225443dcbdb1329f742ba7f7d4cef19ba073235bb59422aa4a808eec18:0, from block
+# 21,102,256 (node-verified 2026-11-25).
+canonical_ref_hash = "0x70d64497a075bd651e98ac030455ea200637ee325a12ad08aff03f1a117e5a62"
+version_hash = "0xacf2601837ce5f47b1c465e5d3326b0f6c09c30d9213f45490fc1868ecf2decc"
+canonical_hash_type = "type"
+# RGBPlusPlus/rgbpp@590a2caf (the build of this binary: its checksums.txt:1 states the binary's sha256, 136334ed…) contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-61,63-83,92-108: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
+binary_pairs = "not_validated"
+
 # The testnet deployments (BTC Signet and BTC Testnet3) are independent
 # type-id references carrying the SAME bytecode, so both entries share one
 # version_hash (node-verified 2026-08-03: testnet3 code cell
