@@ -64,8 +64,14 @@ const detail: MnftItemDetail = {
   permissions: protocol.decoded.permissions,
   claimed: protocol.decoded.claimed,
   locked: protocol.decoded.locked,
-  txHash: protocol.cell.txHash,
-  outputIndex: protocol.cell.outputIndex,
+  // Re-pinned (re-sync round E, round 6, L3): the detail names its live cell (it named the
+  // producer's first version, which the board's three owners below do not hold): the third
+  // owner's, the live one. Since round 7, P1 the page does not look this out point up among the
+  // versions (L3's lookup withdrawn): every cell-level fact is the versions answer's own last live
+  // version, and the API holds that the detail's cell is that version; the field stays the API's
+  // answer.
+  txHash: threeOwners().versions[2].cell.txHash,
+  outputIndex: threeOwners().versions[2].cell.outputIndex,
   class: {
     classId: id.slice(0, 50),
     issuerId: id.slice(0, 42),

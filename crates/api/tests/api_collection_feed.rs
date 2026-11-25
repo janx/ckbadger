@@ -20,6 +20,28 @@ fn seeded_hash(tag: u8, seed: u32) -> [u8; 32] {
     hash
 }
 
+/// The `.bit` account row the indexer writes with every account (re-sync
+/// round E, round 2, F1: an identity collection's items are the ids its
+/// standard has a row of, so a seeded feed writes it as a sync does).
+fn put_dotbit_account_row(batch: &mut StoreBatch, account: &[u8], block: i64, tx_hash: &[u8]) {
+    batch.put_identity(
+        account,
+        &ckbadger_store::types::IdentityEntry {
+            standard: IdentityStandard::DotBit,
+            owner_lock_hash: Some(vec![0x11; 32]),
+            name: None,
+            is_live: true,
+            created_at_block: block,
+            created_at_tx: tx_hash.to_vec(),
+            extra: ckbadger_store::types::IdentityExtra::DotBit {
+                expired_at: None,
+                registered_at: None,
+                status: None,
+            },
+        },
+    );
+}
+
 fn identity_delta(id: &[u8], standard: IdentityStandard, delta: i8) -> ItemDelta {
     ItemDelta {
         item_id: id.to_vec(),
@@ -151,6 +173,7 @@ fn seed_dotbit_registrations(store: &Arc<CkbadgerStore>, n: u32) -> Vec<(i64, i3
         put_feed_tx(&mut batch, &tx);
         batch.put_dotbit_account_outpoint(&tx.hash, 0, account);
         batch.put_dotbit_outpoint_by_account_id(account, &tx.hash, 0, AssetAction::Mint);
+        put_dotbit_account_row(&mut batch, account, tx.block, &tx.hash);
         batch.put_identity_collection_activity(
             &DOTBIT_SENTINEL_COLLECTION,
             tx.block,
@@ -378,12 +401,17 @@ fn seed_two_cluster_transaction(store: &Arc<CkbadgerStore>) {
         // Spores 0..12 move to the receiver; spore 12 is burned.
         if n < 12 {
             receiver.push(object_delta(&id, 1));
-            batch.put_spore_outpoint(&MIXED_TX, i16::from(n), &id);
+            batch.put_item_outpoint(
+                ckbadger_store::ItemById::Spore,
+                &MIXED_TX,
+                i16::from(n),
+                &id,
+            );
         }
     }
     batch.put_spore(&OTHER_SPORE, &spore_entry(&OTHER_CLUSTER));
     batch.put_spore_by_cluster(&OTHER_CLUSTER, &OTHER_SPORE);
-    batch.put_spore_outpoint(&MIXED_TX, 12, &OTHER_SPORE);
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &MIXED_TX, 12, &OTHER_SPORE);
     let tx = FeedTx {
         block: 5,
         tx_idx: 3,
@@ -507,6 +535,139 @@ async fn collection_feed_object_deltas_name_their_own_cluster() {
     }
 }
 
+/// Re-sync round E, round 4, J3: an id an item delta of the standard names
+/// and that has no `identity_data` row is the store contradicting itself:
+/// the feed answers an error naming the transaction and the id (the skip is
+/// the `.cell` ring root's alone, by its id: round 6, L5). Seeded: two
+/// accounts registered by one transaction, the second without its row.
+#[tokio::test]
+async fn an_identity_a_delta_names_with_no_row_is_an_error_naming_it() {
+    let store = test_store();
+    seed_block_headers_at(
+        store.as_ref(),
+        &[(0, 1_700_000_000_000), (7, 1_700_000_007_000)],
+    );
+    let (kept, lost) = ([0x2E; 20], [0x2F; 20]);
+    let hash = [0xE8; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    let tx = FeedTx {
+        block: 7,
+        tx_idx: 1,
+        hash,
+        outputs: 2,
+        participants: vec![participant(
+            0x11,
+            vec![
+                identity_delta(&kept, IdentityStandard::DotBit, 1),
+                identity_delta(&lost, IdentityStandard::DotBit, 1),
+            ],
+        )],
+        protocol_actions: vec![],
+        recognized_type_codes: vec![],
+    };
+    put_feed_tx(&mut batch, &tx);
+    for (index, account) in [(0i16, &kept), (1, &lost)] {
+        batch.put_dotbit_account_outpoint(&hash, index, account);
+        batch.put_dotbit_outpoint_by_account_id(account, &hash, index, AssetAction::Mint);
+    }
+    put_dotbit_account_row(&mut batch, &kept, 7, &hash);
+    batch.put_identity_collection_activity(
+        &DOTBIT_SENTINEL_COLLECTION,
+        7,
+        1,
+        &collection_activity(&tx, vec![AssetAction::Mint]),
+    );
+    batch.put_identity_collection_aggregate(
+        &DOTBIT_SENTINEL_COLLECTION,
+        &IdentityCollectionAggregate {
+            name: Some(".bit".to_string()),
+            standard: IdentityStandard::DotBit,
+            total_count: 2,
+            live_count: 2,
+            holders_count: 1,
+            activities_count: 1,
+        },
+    );
+    batch.commit().unwrap();
+    let app = quiet_router(store);
+    for route in ["activity-feed", "transactions"] {
+        let (status, body) = get_json(&app, &format!("/assets/identities/dotbit/{route}")).await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            status == StatusCode::INTERNAL_SERVER_ERROR
+                && message.contains(&hex::encode(hash))
+                && message.contains(&hex::encode(lost))
+                && message.contains("no identity row"),
+            "{route}: {status} {body}"
+        );
+    }
+}
+
+/// Re-sync round E, round 6, L5: the skip is what the chain makes, by name.
+/// An output whose by-id out-point row names an id with no `identity_data`
+/// row is, by the writers, only the `.cell` ring root; any other is the store
+/// contradicting itself, though no item delta names it: a renewal's account
+/// whose row is lost answers an error naming the transaction and the id (it
+/// answered 200 without the item, beside the other account the transaction
+/// renewed). Seeded: one transaction renews two accounts (no item delta), the
+/// second without its row.
+#[tokio::test]
+async fn a_renewal_whose_account_has_no_row_is_an_error_naming_it() {
+    let store = test_store();
+    seed_block_headers_at(
+        store.as_ref(),
+        &[(0, 1_700_000_000_000), (7, 1_700_000_007_000)],
+    );
+    let (kept, account) = ([0x2B; 20], [0x2C; 20]);
+    let renew_tx = [0xE9; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    let tx = FeedTx {
+        block: 7,
+        tx_idx: 1,
+        hash: renew_tx,
+        outputs: 2,
+        participants: vec![participant(0x11, vec![])],
+        protocol_actions: vec![],
+        recognized_type_codes: vec![],
+    };
+    put_feed_tx(&mut batch, &tx);
+    for (index, id) in [(0i16, &kept), (1, &account)] {
+        batch.put_dotbit_account_outpoint(&renew_tx, index, id);
+        batch.put_dotbit_outpoint_by_account_id(id, &renew_tx, index, AssetAction::Renew);
+    }
+    put_dotbit_account_row(&mut batch, &kept, 0, &[0xE6; 32]);
+    batch.put_identity_collection_activity(
+        &DOTBIT_SENTINEL_COLLECTION,
+        7,
+        1,
+        &collection_activity(&tx, vec![AssetAction::Renew, AssetAction::Renew]),
+    );
+    batch.put_identity_collection_aggregate(
+        &DOTBIT_SENTINEL_COLLECTION,
+        &IdentityCollectionAggregate {
+            name: Some(".bit".to_string()),
+            standard: IdentityStandard::DotBit,
+            total_count: 2,
+            live_count: 2,
+            holders_count: 1,
+            activities_count: 1,
+        },
+    );
+    batch.commit().unwrap();
+    let app = quiet_router(store);
+    for route in ["activity-feed", "transactions"] {
+        let (status, body) = get_json(&app, &format!("/assets/identities/dotbit/{route}")).await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            status == StatusCode::INTERNAL_SERVER_ERROR
+                && message.contains(&hex::encode(renew_tx))
+                && message.contains(&hex::encode(account))
+                && message.contains("no identity row"),
+            "{route}: {status} {body}"
+        );
+    }
+}
+
 /// A `.bit` renewal keeps the account with its owner (no item delta); from
 /// the collection's side the account was updated.
 #[tokio::test]
@@ -531,6 +692,7 @@ async fn identity_collection_renewal_is_an_update() {
     put_feed_tx(&mut batch, &tx);
     batch.put_dotbit_account_outpoint(&renew_tx, 0, &account);
     batch.put_dotbit_outpoint_by_account_id(&account, &renew_tx, 0, AssetAction::Renew);
+    put_dotbit_account_row(&mut batch, &account, 0, &[0xE6; 32]);
     batch.put_identity_collection_activity(
         &DOTBIT_SENTINEL_COLLECTION,
         7,

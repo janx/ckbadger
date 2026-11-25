@@ -35,8 +35,9 @@ fn seed_tx_at_time(
 /// hash the registry does not know (resync/protocol-pairs: Spore and Cluster
 /// deployments are data1 deployments).
 fn registered_type(code: &[u8]) -> u8 {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|((hash, _), _)| *hash == code)
         .map(|((_, hash_type), _)| hash_type)
         .min()
@@ -84,8 +85,8 @@ fn history_fixture_with_corrupt_script(corrupt: Option<&str>) -> (Arc<CkbadgerSt
             extra: IdentityExtra::DidCkb,
         },
     );
-    batch.put_spore_outpoint(&mint, 0, &id);
-    batch.put_spore_outpoint(&transfer, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &mint, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &transfer, 0, &id);
     // Consumed by `transfer`, indexed at (100, 2) below.
     batch.put_consumed_cell(&mint, 0, &cell(&id, 307_00000000, 1), 100, 100, 2);
     let mut current = cell(&id, 320_00000000, 2);
@@ -204,7 +205,7 @@ async fn did_detail_has_current_canonical_outpoint() {
 async fn cell_versions_reject_dangling_reverse_index() {
     let (store, id) = history_fixture();
     let mut batch = StoreBatch::new(&store);
-    batch.put_spore_outpoint(&[0x61; 32], 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &[0x61; 32], 0, &id);
     batch.commit().unwrap();
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
@@ -285,7 +286,7 @@ async fn did_protocol_reads_original_local_cbor_and_rejects_missing_node() {
             extra: IdentityExtra::DidCkb,
         },
     );
-    batch.put_spore_outpoint(&hash, 0, &id);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &hash, 0, &id);
     batch.put_cell(&hash, 0, &payload, 100);
     seed_tx(&mut batch, &hash, 100, 0);
     batch.commit().unwrap();
@@ -485,7 +486,7 @@ async fn spore_genetics_fixture_described(
             },
         );
         batch.put_spore_by_cluster(&cluster, &id);
-        batch.put_spore_outpoint(&hash, 0, &id);
+        batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &hash, 0, &id);
         batch.put_cell(&hash, 0, &payload, 100);
         store
             .put_spore_daily_delta(
@@ -942,7 +943,12 @@ async fn item_full_feeds_share_canonical_cursor_and_exact_item_capacity_context(
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &id,
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -1256,7 +1262,7 @@ async fn dotcell_item_feed_rows_carry_protocol_action_or_ring_relink() {
         );
         tx_actions.protocol_actions = actions.clone();
         batch.put_tx_actions(&tx_actions);
-        batch.put_spore_outpoint(hash, 0, &id);
+        batch.put_item_outpoint(ckbadger_store::ItemById::DotCell, hash, 0, &id);
         match txs.get(position + 1) {
             // The next transaction, indexed at (100, index + 1).
             Some(_) => batch.put_consumed_cell(hash, 0, &version, 100, 100, index + 1),
@@ -1395,7 +1401,12 @@ async fn non_dotcell_item_feed_rows_have_null_protocol_action_and_ring_relink() 
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &id,
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -1515,7 +1526,9 @@ async fn protocol_fixture(
                 )
                 .unwrap()
         } else {
-            batch.put_spore_outpoint(&hash, 0, &id)
+            let item = ckbadger_store::ItemById::of_identity(standard)
+                .expect("every identity standard but .bit is an item by id");
+            batch.put_item_outpoint(item, &hash, 0, &id)
         }
     } else {
         batch.put_mnft(
@@ -1571,11 +1584,12 @@ struct ItemVersion {
 /// node chain and the version transaction hashes.
 fn seed_item_versions(
     store: &Arc<CkbadgerStore>,
+    item: ckbadger_store::ItemById,
     id: &[u8],
     type_code: [u8; 32],
     versions: &[ItemVersion],
 ) -> (TestCkbChain, Vec<Vec<u8>>) {
-    let (chain, mut hashes) = seed_items_versions(store, &[(id, type_code, versions)]);
+    let (chain, mut hashes) = seed_items_versions(store, item, &[(id, type_code, versions)]);
     (chain, hashes.remove(0))
 }
 
@@ -1585,6 +1599,7 @@ fn seed_item_versions(
 /// item, its version transaction hashes.
 fn seed_items_versions(
     store: &Arc<CkbadgerStore>,
+    item: ckbadger_store::ItemById,
     items: &[(&[u8], [u8; 32], &[ItemVersion])],
 ) -> (TestCkbChain, Vec<Vec<Vec<u8>>>) {
     use ckb_types::{
@@ -1670,12 +1685,12 @@ fn seed_items_versions(
             );
             actions.protocol_actions = version.protocol_actions.clone();
             batch.put_tx_actions(&actions);
-            batch.put_spore_outpoint(hash, 0, id);
+            batch.put_item_outpoint(item, hash, 0, id);
             if let Some(action) = version.item_action {
                 batch
                     .put_raw_cf_by_name(
                         ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                        &ckbadger_store::keys::encode_spore_outpoint_by_id_key(id, hash, 0),
+                        &ckbadger_store::keys::encode_item_outpoint_by_id_key(item, id, hash, 0),
                         &[action.compact()],
                     )
                     .unwrap();
@@ -1749,7 +1764,13 @@ async fn dotcell_protocol_names_who_made_the_last_record_edits() {
         version("d@x", second_manager, "edit_records", &["records"]),
     ];
     let store = test_store();
-    let (chain, hashes) = seed_item_versions(&store, &id, [0x41; 32], &versions);
+    let (chain, hashes) = seed_item_versions(
+        &store,
+        ckbadger_store::ItemById::DotCell,
+        &id,
+        [0x41; 32],
+        &versions,
+    );
     let last = versions.last().unwrap();
     let mut batch = StoreBatch::new(&store);
     batch.put_identity(
@@ -1840,7 +1861,13 @@ async fn did_two_version_app(
         },
     ];
     let store = test_store();
-    let (chain, hashes) = seed_item_versions(&store, &id, [0x42; 32], &versions);
+    let (chain, hashes) = seed_item_versions(
+        &store,
+        ckbadger_store::ItemById::DidCkb,
+        &id,
+        [0x42; 32],
+        &versions,
+    );
     let mut batch = StoreBatch::new(&store);
     batch.put_identity(
         &id,
@@ -1930,7 +1957,12 @@ async fn did_feed_row_with_unchanged_data_has_an_unchanged_handle() {
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&id, &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &id,
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -2042,6 +2074,14 @@ async fn bit_cell_protocol_decodes_both_chain_layouts_without_merging_account_id
         assert_eq!(d["expiredAt"], "1900000000");
         assert!(d["linkedAccount"].is_null());
     }
+}
+
+/// `alice.bit`'s DAS id (`blake2b("alice.bit")[..20]`), the account
+/// [`dotbit_witness`] names: an AccountCellData entity whose name does not
+/// hash to its id names no account (re-sync round D, round 2, R2 (a); these
+/// fixtures named `alice.bit` the id `0x3333…`).
+fn alice_dotbit_id() -> Vec<u8> {
+    ckb_hash::blake2b_256(b"alice.bit")[..20].to_vec()
 }
 
 fn dotbit_witness(version: u32, id: &[u8], index: u32) -> (Vec<u8>, Vec<u8>) {
@@ -2245,7 +2285,9 @@ async fn seed_dotbit_account_versions(
 /// `alice.bit` registered with its AccountCellData witness (block 100), then
 /// its AccountCell re-created under `recreated_lock_args` by a transaction
 /// that carries no DAS witness (block 101). Main's indexer keeps such a cell
-/// as the account (`indexing DotBit account without a name`).
+/// as the account ("DotBit AccountCell whose transaction's DAS witnesses
+/// carry no AccountCellData entity it commits to that the read takes …:
+/// indexed under its id, keeping the name its row holds, if any").
 async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8>) -> axum::Router {
     let (entity, witness) = dotbit_witness(3, id, 0);
     let (app, _) = seed_dotbit_account_versions(
@@ -2278,7 +2320,7 @@ async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8
 /// decoded witness.
 #[tokio::test]
 async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() {
-    let id = vec![0x33; 20];
+    let id = alice_dotbit_id();
     let app = dotbit_recreated_without_witness(&id, das_lock_args(3, 0x66)).await;
     let alice = format!("0x{}", hex::encode(&id));
     let path = format!("/assets/identities/dotbit/items/{alice}/protocol");
@@ -2293,8 +2335,13 @@ async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() 
     let reason = second["witnessUnreadable"]
         .as_str()
         .unwrap_or_else(|| panic!("the version without a witness says why: {protocol}"));
+    // Re-pinned (re-sync round D, rounds 2 and 3): the evidence is the
+    // index's one read, the entity the cell commits to, wherever it sits; the
+    // reason names the commitment no entity of the transaction hashes to.
     assert!(
-        reason.contains("no AccountCellData witness for output 0"),
+        reason.contains(
+            "carry no AccountCellData entity this cell commits to (account data hash 0x9999"
+        ),
         "{reason}"
     );
     assert_eq!(second["accountId"], alice, "{protocol}");
@@ -2341,7 +2388,7 @@ async fn a_dotbit_version_without_its_account_witness_states_the_cell_and_why() 
 /// (`ownerChanged` null): the item feed answered 500 before.
 #[tokio::test]
 async fn a_dotbit_version_whose_lock_args_name_no_owner_states_why() {
-    let id = vec![0x33; 20];
+    let id = alice_dotbit_id();
     let app = dotbit_recreated_without_witness(&id, das_lock_args(9, 0x66)).await;
     let alice = format!("0x{}", hex::encode(&id));
     let path = format!("/assets/identities/dotbit/items/{alice}/protocol");
@@ -2388,7 +2435,7 @@ async fn dotbit_protocol_states_lock_args_that_name_no_das_lock_owner() {
     // does not check; args that name an algorithm the reader does not know
     // made the item's /protocol 500. The version now states the account data
     // and says why its owner and manager are not read.
-    let id = vec![0x33; 20];
+    let id = alice_dotbit_id();
     let (entity, witness) = dotbit_witness(3, &id, 0);
     let mut raw = ckb_hash::blake2b_256(&entity).to_vec();
     raw.extend(&id);
@@ -2433,7 +2480,7 @@ async fn dotbit_protocol_states_lock_args_that_name_no_das_lock_owner() {
 #[tokio::test]
 async fn dotbit_protocol_reads_committed_records_and_parties_for_each_witness_version() {
     for version in 1..=4 {
-        let id = vec![0x33; 20];
+        let id = alice_dotbit_id();
         let (entity, witness) = dotbit_witness(version, &id, 0);
         let mut raw = ckb_hash::blake2b_256(&entity).to_vec();
         raw.extend(&id);
@@ -2733,6 +2780,7 @@ async fn did_documents_the_api_cannot_fully_read_are_stated_not_500s() {
     let store = test_store();
     let (chain, hashes) = seed_items_versions(
         &store,
+        ckbadger_store::ItemById::DidCkb,
         &ids.iter()
             .zip(items)
             .map(|(id, versions)| (id.as_slice(), [0x42; 32], versions))
@@ -2931,7 +2979,12 @@ async fn collection_full_feeds_fail_on_an_orphan_activity_row_and_share_paginati
         batch
             .put_raw_cf_by_name(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &ckbadger_store::keys::encode_spore_outpoint_by_id_key(&[0x44; 20], &hash, 0),
+                &ckbadger_store::keys::encode_item_outpoint_by_id_key(
+                    ckbadger_store::ItemById::DidCkb,
+                    &[0x44; 20],
+                    &hash,
+                    0,
+                ),
                 &[action.compact()],
             )
             .unwrap();
@@ -3029,7 +3082,12 @@ async fn ordinary_spores_are_not_pending_dob_decodes_or_trait_filter_members() {
 async fn item_history_rejects_reverse_forward_identity_mismatch() {
     let (store, id) = history_fixture();
     let mut batch = StoreBatch::new(&store);
-    batch.put_spore_outpoint(&[0x52; 32], 0, &[0x99; 20]);
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::DidCkb,
+        &[0x52; 32],
+        0,
+        &[0x99; 20],
+    );
     batch.commit().unwrap();
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
@@ -3092,7 +3150,10 @@ async fn burned_item_cannot_report_empty_canonical_history() {
 #[tokio::test]
 async fn item_history_rejects_current_owner_metadata_disagreement() {
     let (store, id) = history_fixture();
-    let mut entry = store.get_identity(&id).unwrap().unwrap();
+    let mut entry = store
+        .get_identity(IdentityStandard::DidCkb, &id)
+        .unwrap()
+        .unwrap();
     entry.owner_lock_hash = Some(vec![0xaa; 32]);
     let mut batch = StoreBatch::new(&store);
     batch.put_identity(&id, &entry);

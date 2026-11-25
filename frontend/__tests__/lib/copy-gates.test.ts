@@ -211,6 +211,10 @@ describe('copy gates (U-15)', () => {
     'No live owner',
     // an m-NFT's CKB field
     'No live cell',
+    // an m-NFT's owner and CKB fields when the token's row is gone beside a live cell of its id
+    // (re-sync round E, round 6, L3)
+    'No current owner',
+    'No current cell',
     // a cluster's or an item's cell field
     'No current cluster cell',
     'No resulting item cell',

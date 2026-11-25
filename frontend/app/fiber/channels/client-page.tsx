@@ -22,7 +22,7 @@ import { usePageSize } from '@/hooks/usePageSize';
 import { countNoun } from '@/lib/format-count';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
-import { FIBER_STATE_WORDS, fiberDuration } from '@/lib/fiber-format';
+import { FIBER_STATE_WORDS, NO_OBSERVED_PARTY, fiberDuration } from '@/lib/fiber-format';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
@@ -302,6 +302,9 @@ function ChannelPhoneRow({
           tone: 'body',
           left: (
             <span className="flex min-w-0 flex-wrap gap-x-1.5">
+              {channel.observedParties.length === 0 && (
+                <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
+              )}
               {channel.observedParties.map((party, index) => (
                 <span key={party.lockScriptHash}>
                   {index > 0 && <span className="text-text-dim">↔ </span>}
@@ -488,6 +491,9 @@ export default function FiberChannelsPage() {
                           className="flex min-w-0 flex-wrap"
                           style={{ columnGap: PARTY_GAP_PX }}
                         >
+                          {channel.observedParties.length === 0 && (
+                            <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
+                          )}
                           {channel.observedParties.map((party, index) => (
                             <span key={party.lockScriptHash}>
                               {index > 0 && (

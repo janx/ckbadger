@@ -177,6 +177,102 @@ impl IdentityActionState {
     }
 }
 
+/// The fields of a `.bit` account that only a DAS witness states (the
+/// account's name, `registered_at`, `status`); `None` is unknown. The cell's
+/// own data and args state the rest (the account id, `expired_at`, the next
+/// account id), always from the cell at hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DotbitWitnessFields {
+    pub(crate) name: Option<String>,
+    pub(crate) registered_at: Option<u64>,
+    pub(crate) status: Option<u8>,
+}
+
+impl DotbitWitnessFields {
+    /// The witness-stated fields a `.bit` row holds. Its extra is `.bit`'s:
+    /// every writer of a `.bit` row writes `.bit`'s extra, and the store's
+    /// read refuses a row whose extra is another standard's (re-sync round
+    /// D, round 2, R4), so any other extra here is the indexer contradicting
+    /// itself: an error naming the account.
+    pub(crate) fn of_row(row: &IdentityEntry, account_id: &[u8]) -> Result<Self> {
+        match &row.extra {
+            IdentityExtra::DotBit {
+                registered_at,
+                status,
+                ..
+            } => Ok(Self {
+                name: row.name.clone(),
+                registered_at: *registered_at,
+                status: *status,
+            }),
+            other => Err(anyhow!(
+                ".bit account 0x{} has a row with the {} standard's extra: the indexer \
+                 contradicts itself",
+                hex::encode(account_id),
+                other.standard().as_str()
+            )),
+        }
+    }
+}
+
+/// The one rule both sync paths apply to [`DotbitWitnessFields`] (re-sync
+/// round D, rule 3), field by field: the value the one read takes for the
+/// cell (`parser::dotbit::DotbitWitnessBundle::account_cell_data`: the
+/// AccountCellData entity of the transaction's DAS witnesses whose bytes hash
+/// to the cell's `data[..32]`, stating its account id under a name that
+/// hashes to it, wherever it sits), else the value the account's row already
+/// has, else unknown. Never a placeholder (the name of
+/// an account no witness has named is none, never its id in hex), and a
+/// later AccountCell whose transaction carries no entity it commits to
+/// erases nothing.
+///
+/// `row` is what the account's own `.bit` row holds
+/// ([`DotbitWitnessFields::of_row`]): both paths read it under
+/// `(DotBit, account id)` (`identity_data` is keyed by the standard and the
+/// id), so another identity standard's item of the same id bytes (the `.cell`
+/// sub-name `alice` under `bit`, a did:ckb whose args are the account id) is
+/// another row and never reaches this merge.
+pub(crate) fn merge_dotbit_witness_fields(
+    witness: DotbitWitnessFields,
+    row: Option<DotbitWitnessFields>,
+) -> DotbitWitnessFields {
+    let Some(row) = row else {
+        return witness;
+    };
+    DotbitWitnessFields {
+        name: witness.name.or(row.name),
+        registered_at: witness.registered_at.or(row.registered_at),
+        status: witness.status.or(row.status),
+    }
+}
+
+/// The one error of a consumed identity cell (did:ckb, `.bit` AccountCell,
+/// `.bit Cell`, `.cell` name) that names an item `identity_data` holds no row
+/// of, on both sync paths (re-sync round D, round 2, R1): on the live path by
+/// its out-point row, on the bulk sync by its kept facts (re-sync round E,
+/// round 2, F5: the words said "out-point row" of both). No chain reaches it
+/// on a store one build wrote: the item row
+/// and the out-point rows are written together where the cell is created
+/// (live: in one call, in the creating block's scope; bulk: in one insert,
+/// materialized together), no writer deletes an item row (a consume keeps it,
+/// not live), and a rollback restores both from the same block's journal. The
+/// caller names the consumed cell ([`consumed_cell`]), and the bulk sync the
+/// block and the consuming transaction.
+pub(crate) fn missing_identity_at_consume(standard: IdentityStandard, id: &[u8]) -> anyhow::Error {
+    anyhow!(
+        "missing {} identity during consume: id=0x{}: the consumed cell names it (live: its \
+         out-point row; bulk: its kept facts) and identity_data holds no row of it, though the \
+         two are written together where the cell is created: the store contradicts itself",
+        standard.as_str(),
+        hex::encode(id)
+    )
+}
+
+/// The consumed cell an error of a consume names, on both sync paths.
+pub(crate) fn consumed_cell(tx_hash: &[u8], index: impl std::fmt::Display) -> String {
+    format!("consumed cell 0x{}:{index}", hex::encode(tx_hash))
+}
+
 /// Per-item action, shared by bulk and live. Transaction-wide ActionData
 /// cannot turn an unchanged neighbour into a mint, transfer or recycle;
 /// classify from owner/expiry chain facts only. Collection activity handles
@@ -219,6 +315,21 @@ pub(crate) fn das_action_to_asset_action(action: &str) -> Option<AssetAction> {
 
 /// Resolve .bit collection activity for a single transaction.
 ///
+/// A `.bit` collection activity row exists ONLY for a transaction that
+/// consumed or created an AccountCell the index holds (re-sync round E,
+/// round 7, N1; S2: "only for", not "exactly"): with both id sets empty there
+/// is no entry, decided here before the action is looked at, so both sync
+/// paths give one answer (the live path reaches this builder only for such a
+/// transaction; the bulk sync asks it for every transaction). Before N1 the
+/// bulk sync wrote a row and an activity count for a mapped Transfer, Renew
+/// or Update with no AccountCell, and a daily count for a mapped Transfer
+/// alone: mainnet's `edit_account_sale` on an AccountSaleCell alone, and
+/// actions of an earlier AccountCell type the registry does not hold. With
+/// an AccountCell there is still no row for an unknown DAS action, for a
+/// mapped Mint with no id that is new, or a mapped Recycle with no id
+/// removed; and for a Suppressed action, or none, the row's action is the
+/// generic resolution, not the DAS action's.
+///
 /// Uses the parsed DAS action to determine the correct `AssetAction`, with
 /// neighbor suppression: for `confirm_proposal`, only new accounts (in
 /// outputs but NOT inputs) get Mint; for `recycle_expired_account`, only
@@ -231,6 +342,9 @@ pub(crate) fn build_dotbit_tx_activity_entry<S: BuildHasher>(
     block_hash: &[u8],
     timestamp_ms: i64,
 ) -> Option<ObjectCollectionActivityEntry> {
+    if created_account_ids.is_empty() && consumed_account_ids.is_empty() {
+        return None;
+    }
     let actions = match das_action.and_then(das_action_to_asset_action) {
         Some(asset_action) => match asset_action {
             AssetAction::Mint => {
@@ -385,9 +499,13 @@ struct ConsumedDotbitAccount {
 }
 
 pub(crate) struct DotbitBatchState {
+    /// The batch's `.bit` rows (`identity_data` under `(DotBit, account id)`),
+    /// by account id: this cache holds no other standard's row.
     accounts: HashMap<Vec<u8>, Option<IdentityEntry>>,
     /// The accounts consumed by a transaction, by (account id, tx hash),
-    /// taken by the account's re-creation in that transaction.
+    /// read by EVERY re-creation of the account in that transaction: each
+    /// output's action is decided against the item as the transaction found
+    /// it, as the bulk sync decides it (re-sync round D, round 2, R3).
     consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), ConsumedDotbitAccount>,
     stats: SharedEntityStatsOverlay,
     identity_aggs: HashMap<Vec<u8>, IdentityCollectionAggregate>,
@@ -403,7 +521,7 @@ impl DotbitBatchState {
         if let Some(cached) = self.accounts.get(account_id) {
             return Ok(cached.clone());
         }
-        let loaded = store.get_identity(account_id)?;
+        let loaded = store.get_identity(IdentityStandard::DotBit, account_id)?;
         self.accounts.insert(account_id.to_vec(), loaded.clone());
         Ok(loaded)
     }
@@ -641,14 +759,11 @@ impl BatchWriter {
         state: &mut DotbitBatchState,
     ) -> Result<()> {
         let account = &account_output.account;
-        let account_name = account
-            .account
-            .clone()
-            .unwrap_or_else(|| format!("0x{}", hex::encode(&account.account_id)));
         let existing = state.get_account(self.store.as_ref(), &account.account_id)?;
         let consumed = state
             .consumed_for_actions
-            .remove(&(account.account_id.clone(), tx_hash.to_vec()));
+            .get(&(account.account_id.clone(), tx_hash.to_vec()))
+            .copied();
         let consumed_in_same_tx_owner = consumed.map(|consumed| consumed.input_owner);
         let previous = IdentityActionState::for_output(
             consumed.map(|consumed| consumed.action),
@@ -682,10 +797,23 @@ impl BatchWriter {
             None
         };
 
+        // The witness-stated fields: this witness's, else the row's (the
+        // `.bit` row of the id, read above), else none (rule 3).
+        let witnessed = merge_dotbit_witness_fields(
+            DotbitWitnessFields {
+                name: account.account.clone(),
+                registered_at: account.registered_at,
+                status: account.status,
+            },
+            existing
+                .as_ref()
+                .map(|row| DotbitWitnessFields::of_row(row, &account.account_id))
+                .transpose()?,
+        );
         let entry = IdentityEntry {
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(account.owner_lock_hash.clone()),
-            name: Some(account_name),
+            name: witnessed.name,
             is_live: true,
             created_at_block: existing
                 .as_ref()
@@ -697,8 +825,8 @@ impl BatchWriter {
                 .unwrap_or_else(|| tx_hash.to_vec()),
             extra: IdentityExtra::DotBit {
                 expired_at: account.expired_at,
-                registered_at: account.registered_at,
-                status: account.status,
+                registered_at: witnessed.registered_at,
+                status: witnessed.status,
             },
         };
         batch.put_identity(&account.account_id, &entry);
@@ -820,17 +948,19 @@ impl BatchWriter {
     /// failing as a lost `CF_DOTBIT_OUTPOINT` row. Domain store
     /// (`stats_mnft`), in the writing block's scope like the account outpoint
     /// rows (the block journal records its creation).
-    pub(crate) fn insert_dotbit_unindexed_outpoint(
+    pub(crate) fn insert_unindexed_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
         batch: &mut StoreBatch,
     ) -> Result<()> {
-        batch.put_dotbit_unindexed_outpoint(tx_hash, output_index);
+        batch.put_unindexed_protocol_outpoint(tx_hash, output_index);
         Ok(())
     }
 
-    /// Consume a .bit account. Returns `Some(DOTBIT_SENTINEL_COLLECTION)` if consumed.
+    /// Consume a .bit account. Returns `Some(DOTBIT_SENTINEL_COLLECTION)`.
+    /// An account `identity_data` holds no row of is
+    /// [`missing_identity_at_consume`] (the caller names the cell).
     ///
     /// `input_owner` is the consumed AccountCell's own lock hash: the
     /// previous owner of the account's re-creation in this transaction, if
@@ -924,7 +1054,10 @@ impl BatchWriter {
 
             return Ok(Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
         }
-        Ok(None)
+        Err(missing_identity_at_consume(
+            IdentityStandard::DotBit,
+            account_id,
+        ))
     }
 
     pub fn get_dotbit_account_id_by_outpoint(
@@ -959,6 +1092,111 @@ mod tests {
     use ckbadger_store::store::CkbadgerStore;
     use ckbadger_store::{CachedBlockHeader, LiveCellInfo, ScriptReferenceInfo, TxIndexEntry};
     use std::sync::Arc;
+
+    fn dotbit_row(
+        name: Option<&str>,
+        registered_at: Option<u64>,
+        status: Option<u8>,
+    ) -> IdentityEntry {
+        IdentityEntry {
+            standard: IdentityStandard::DotBit,
+            owner_lock_hash: Some(vec![0x11; 32]),
+            name: name.map(str::to_string),
+            is_live: true,
+            created_at_block: 1,
+            created_at_tx: vec![0x22; 32],
+            extra: IdentityExtra::DotBit {
+                expired_at: Some(4_102_444_800),
+                registered_at,
+                status,
+            },
+        }
+    }
+
+    fn fields(
+        name: Option<&str>,
+        registered_at: Option<u64>,
+        status: Option<u8>,
+    ) -> DotbitWitnessFields {
+        DotbitWitnessFields {
+            name: name.map(str::to_string),
+            registered_at,
+            status,
+        }
+    }
+
+    /// Re-sync round D, rule 3: field by field, this witness's value, else
+    /// the row's, else none; never a placeholder (the account's id in hex was
+    /// the name of an account no witness named, and a later witness-less
+    /// AccountCell erased what an earlier one stated).
+    #[test]
+    fn a_dotbit_accounts_witness_fields_are_this_witness_else_its_row_else_none() {
+        // No row, no witness: nothing is known, and nothing is made up.
+        assert_eq!(
+            merge_dotbit_witness_fields(fields(None, None, None), None),
+            fields(None, None, None)
+        );
+        // No row: the witness's.
+        assert_eq!(
+            merge_dotbit_witness_fields(
+                fields(Some("alice.bit"), Some(1_700_000_000), Some(1)),
+                None
+            ),
+            fields(Some("alice.bit"), Some(1_700_000_000), Some(1))
+        );
+        let row = dotbit_row(Some("alice.bit"), Some(1_700_000_000), Some(1));
+        // A witness that states nothing of the account: the row's, all three.
+        assert_eq!(
+            merge_dotbit_witness_fields(
+                fields(None, None, None),
+                Some(DotbitWitnessFields::of_row(&row, &[0x11; 20]).unwrap())
+            ),
+            fields(Some("alice.bit"), Some(1_700_000_000), Some(1))
+        );
+        // Field by field: what this witness states wins, the rest is the row's.
+        assert_eq!(
+            merge_dotbit_witness_fields(
+                fields(None, Some(1_800_000_000), None),
+                Some(DotbitWitnessFields::of_row(&row, &[0x11; 20]).unwrap())
+            ),
+            fields(Some("alice.bit"), Some(1_800_000_000), Some(1))
+        );
+        assert_eq!(
+            merge_dotbit_witness_fields(
+                fields(Some("bob.bit"), None, Some(2)),
+                Some(DotbitWitnessFields::of_row(&row, &[0x11; 20]).unwrap())
+            ),
+            fields(Some("bob.bit"), Some(1_700_000_000), Some(2))
+        );
+        // A row no witness has named stays nameless.
+        let nameless = dotbit_row(None, None, None);
+        assert_eq!(
+            merge_dotbit_witness_fields(
+                fields(None, None, None),
+                Some(DotbitWitnessFields::of_row(&nameless, &[0x11; 20]).unwrap())
+            ),
+            fields(None, None, None)
+        );
+    }
+
+    /// Re-sync round D, round 2, R4: a `.bit` row's witness-stated fields
+    /// are read from `.bit`'s extra; a row with another standard's extra is
+    /// the indexer contradicting itself (the merge took the witness alone and
+    /// dropped the row's name in silence).
+    #[test]
+    fn a_dotbit_row_with_another_standards_extra_is_an_error() {
+        let row = IdentityEntry {
+            extra: IdentityExtra::DidCkb,
+            ..dotbit_row(Some("alice.bit"), None, None)
+        };
+        let error = DotbitWitnessFields::of_row(&row, &[0x11; 20])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(".bit account 0x1111111111111111111111111111111111111111 has a row with the did_ckb standard's extra"),
+            "{error}"
+        );
+    }
 
     /// One batch's .bit writer state, built the way `write_parsed_batch`
     /// builds it (one entity stats overlay), around a single write.
@@ -1071,6 +1309,35 @@ mod tests {
             udt_amount: None,
             data_hash: None,
         }
+    }
+
+    /// Re-sync round D, round 2, R1: a consumed AccountCell whose out-point
+    /// row names an account `identity_data` holds no row of is the store
+    /// contradicting itself (the two rows are written together where the
+    /// cell is created, and only a rollback removes either, both together):
+    /// an error naming the out point, the standard and the id, as the bulk
+    /// sync's. RED at bb079dc5: `Ok(None)`, nothing written.
+    #[test]
+    fn a_consumed_account_cell_whose_account_has_no_row_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let mut batch = StoreBatch::new(writer.store());
+        let error = consume_account(
+            &writer,
+            &[0x6d; 20],
+            &[0x6e; 32],
+            7,
+            &[0x6f; 32],
+            &mut batch,
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("missing dotbit identity during consume: id=0x6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d"),
+            "{error}"
+        );
     }
 
     /// Finding 13: the `.bit` owner-transition underflows are
@@ -1408,7 +1675,7 @@ mod tests {
 
         let entry = writer
             .store()
-            .get_identity(&account.account.account_id)
+            .get_identity(IdentityStandard::DotBit, &account.account.account_id)
             .unwrap()
             .expect("dotbit identity exists");
         assert_eq!(entry.name.as_deref(), Some("alice.bit"));
@@ -1548,7 +1815,7 @@ mod tests {
 
         let entry = writer
             .store()
-            .get_identity(&account.account.account_id)
+            .get_identity(IdentityStandard::DotBit, &account.account.account_id)
             .unwrap()
             .unwrap();
         assert!(entry.is_live);
@@ -1691,7 +1958,7 @@ mod tests {
 
         let entry = writer
             .store()
-            .get_identity(&account.account.account_id)
+            .get_identity(IdentityStandard::DotBit, &account.account.account_id)
             .unwrap()
             .unwrap();
         assert!(!entry.is_live);
@@ -1755,6 +2022,42 @@ mod tests {
             das_action_to_asset_action("sell_account"),
             Some(AssetAction::Transfer)
         ));
+    }
+
+    /// Re-sync round E, round 7, N1: a `.bit` collection activity row exists
+    /// only for a transaction that consumed or created an AccountCell the
+    /// index holds (S2). A mapped action (`edit_account_sale`, an Update) with no
+    /// AccountCell on either side has no row (mainnet: 18,069 such
+    /// transactions touch only an AccountSaleCell); the same action with an
+    /// account consumed and created keeps the row it gives.
+    #[test]
+    fn a_mapped_das_action_without_an_account_cell_has_no_collection_activity_row() {
+        let none: HashSet<Vec<u8>> = HashSet::new();
+        let entry = build_dotbit_tx_activity_entry(
+            Some("edit_account_sale"),
+            &none,
+            &none,
+            &[0xAAu8; 32],
+            &[0xBBu8; 32],
+            1_700_000_000_000,
+        );
+        assert!(
+            entry.is_none(),
+            "no AccountCell, no row: {:?}",
+            entry.map(|entry| entry.actions)
+        );
+        let one: HashSet<Vec<u8>> = HashSet::from([vec![0x11; 20]]);
+        let entry = build_dotbit_tx_activity_entry(
+            Some("edit_account_sale"),
+            &one,
+            &one,
+            &[0xAAu8; 32],
+            &[0xBBu8; 32],
+            1_700_000_000_000,
+        )
+        .expect("an account consumed and created keeps its row");
+        assert_eq!(entry.actions, vec![AssetAction::Update]);
+        assert_eq!(entry.tx_hash, vec![0xAA; 32]);
     }
 
     #[test]
@@ -2026,34 +2329,34 @@ mod tests {
         crate::db::writer::journal_test_support::journaled_headers(&domain, 150..=200);
         ckbadger_store::commit_journaled_block(domain.as_ref(), 100, |batch| {
             writer
-                .insert_dotbit_unindexed_outpoint(&survivor_tx, 0, batch)
+                .insert_unindexed_protocol_outpoint(&survivor_tx, 0, batch)
                 .unwrap();
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 200, |batch| {
             writer
-                .insert_dotbit_unindexed_outpoint(&rolled_back_tx, 1, batch)
+                .insert_unindexed_protocol_outpoint(&rolled_back_tx, 1, batch)
                 .unwrap();
         })
         .unwrap();
         assert!(domain
-            .is_dotbit_unindexed_outpoint(&survivor_tx, 0)
+            .is_unindexed_protocol_outpoint(&survivor_tx, 0)
             .unwrap());
         assert!(domain
-            .is_dotbit_unindexed_outpoint(&rolled_back_tx, 1)
+            .is_unindexed_protocol_outpoint(&rolled_back_tx, 1)
             .unwrap());
 
         domain.rollback_to_block(150).unwrap();
 
         assert!(
             domain
-                .is_dotbit_unindexed_outpoint(&survivor_tx, 0)
+                .is_unindexed_protocol_outpoint(&survivor_tx, 0)
                 .unwrap(),
             "a marker at or below the fork point survives"
         );
         assert!(
             !domain
-                .is_dotbit_unindexed_outpoint(&rolled_back_tx, 1)
+                .is_unindexed_protocol_outpoint(&rolled_back_tx, 1)
                 .unwrap(),
             "a rolled-back marker is removed by its journal entry"
         );
@@ -2172,12 +2475,18 @@ mod tests {
         })
         .unwrap();
 
-        let before = domain.get_identity(&account_id).unwrap().unwrap();
+        let before = domain
+            .get_identity(IdentityStandard::DotBit, &account_id)
+            .unwrap()
+            .unwrap();
         assert!(before.is_live, "reactivation should make the account live");
 
         domain.rollback_to_block(150).unwrap();
 
-        let restored = domain.get_identity(&account_id).unwrap().unwrap();
+        let restored = domain
+            .get_identity(IdentityStandard::DotBit, &account_id)
+            .unwrap()
+            .unwrap();
         assert!(
             !restored.is_live,
             "rollback should restore the consumed state that existed at block 150"

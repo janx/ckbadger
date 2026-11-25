@@ -32,12 +32,14 @@ use crate::utils::{
 };
 use crate::warmup::{CachedAddressEntry, CACHE_KEY_ADDRESSES_ACTIVE, CACHE_KEY_ADDRESSES_TOP};
 use crate::AppState;
+use ckbadger_indexer::parser::protocol_cell::{CellProtocolFacts, ProtocolCellRead};
 use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::{keys, CkbadgerStore};
 
 // All protocol detection (DAO / sUDT / xUDT / .bit-account / mNFT issuer·class·token /
-// Spore NFT / Spore Cluster) is delegated to the shared network-agnostic
-// `ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY`, which covers mainnet + testnet.
+// Spore NFT / Spore Cluster) is delegated to the shared
+// `ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY`, read for the API's network
+// (`AppState::network`; re-sync round E: it read the mainnet + testnet union).
 // The string consts below survive only as TEST fixtures that construct cells whose
 // type_code_hash matches a known protocol; they are compiled under `cfg(test)` so the
 // library build carries no dead detection constants.
@@ -253,12 +255,15 @@ pub struct CellProtocolScript {
     pub type_script: Option<String>,
 }
 
-fn cell_protocol_script(info: &ckbadger_store::LiveCellInfo) -> CellProtocolScript {
+fn cell_protocol_script(
+    network: ckbadger_indexer::parser::registry::Network,
+    info: &ckbadger_store::LiveCellInfo,
+) -> CellProtocolScript {
     // The registry's protocol of each script's pair: a code hash by a hash
     // type no deployment registers is no protocol's (resync/protocol-pairs).
     let slug_of = |code_hash: &[u8], hash_type: i16| {
         PROTOCOL_REGISTRY
-            .protocol(code_hash, hash_type)
+            .protocol_on(network, code_hash, hash_type)
             .map(|protocol| protocol.slug().to_string())
     };
     CellProtocolScript {
@@ -307,197 +312,213 @@ pub(crate) fn parse_dep_group(data: &[u8]) -> DepGroupParseResult {
     }
 }
 
-fn is_spore_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::SporeNft)
+fn is_spore_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::SporeNft)
 }
 
-fn is_cluster_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::Cluster)
+fn is_cluster_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::Cluster)
 }
 
-fn is_dotbit_account_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DotbitAccount)
+fn is_dotbit_account_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::DotbitAccount)
 }
 
 /// The DAO by its consensus pair: the one function
 /// (`DaoParser::is_dao_code_hash`, resync fix round, logic NOTE N2).
-fn is_dao_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(code_hash, hash_type)
+fn is_dao_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(network, code_hash, hash_type)
 }
 
-fn is_mnft_issuer_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftIssuer)
+fn is_mnft_issuer_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::MnftIssuer)
 }
 
-fn is_mnft_class_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftClass)
+fn is_mnft_class_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::MnftClass)
 }
 
-fn is_mnft_token_type_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-    PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::MnftToken)
+fn is_mnft_token_type_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::MnftToken)
 }
 
-fn read_molecule_bytes_field(
-    data: &[u8],
-    start: usize,
-    end: usize,
-) -> Option<(usize, usize, Vec<u8>)> {
-    if start >= end || start + 4 > data.len() {
-        return None;
+/// Layer-0 decode of a Spore: the segments of the `SporeData` table where
+/// the Spore read reads it (`SporeParser::spore_data_layout`, the bytes of
+/// `parse_spore_data`), for a cell the one read reads as a Spore (re-sync
+/// round C, rule 7: the API, the bulk sync and the live path read a Spore's
+/// bytes one way; round 2, R3: the way the Spore contracts read it,
+/// `from_compatible_slice`). Its caller asks the read first, so a layout the
+/// read did not find is a code bug, not a cell.
+fn spore_decode(data: &[u8]) -> anyhow::Result<CellDeterministicDecode> {
+    use ckbadger_indexer::parser::spore::SporeParser;
+    let layout = SporeParser::spore_data_layout(data).ok_or_else(|| {
+        anyhow::anyhow!(
+            "the Spore read read this cell's {} bytes as a Spore and its layout finds no table",
+            data.len()
+        )
+    })?;
+    let mut segments = table_header_segments(
+        layout.total_size,
+        &layout.fields,
+        &[
+            "Offset to content_type bytes field",
+            "Offset to content bytes field",
+            "Offset to optional cluster_id bytes field",
+        ],
+        &["offset_content_type", "offset_content", "offset_cluster_id"],
+    );
+    let content_type_bytes = &data[layout.content_type.value.clone()];
+    segments.push(data_segment(
+        "content_type_length",
+        layout.content_type.start..layout.content_type.value.start,
+        "Molecule Bytes length word (u32 LE)",
+        content_type_bytes.len().to_string(),
+    ));
+    let content_type = String::from_utf8_lossy(content_type_bytes).replace('\0', "");
+    segments.push(data_segment(
+        "content_type",
+        layout.content_type.value.clone(),
+        "Spore content MIME type",
+        content_type.clone(),
+    ));
+    let content_bytes = &data[layout.content.value.clone()];
+    segments.push(data_segment(
+        "content_length",
+        layout.content.start..layout.content.value.start,
+        "Molecule Bytes length word (u32 LE)",
+        content_bytes.len().to_string(),
+    ));
+    segments.push(data_segment(
+        "content",
+        layout.content.value.clone(),
+        "Spore binary payload",
+        summarize_spore_content_human_value(&content_type, content_bytes),
+    ));
+    // An empty cluster id field is no cluster: it has no bytes to mark.
+    if let Some(field) = &layout.cluster_id {
+        let cluster = &data[field.value.clone()];
+        segments.push(data_segment(
+            "cluster_id_length",
+            field.start..field.value.start,
+            "Molecule optional Bytes length word (u32 LE)",
+            cluster.len().to_string(),
+        ));
+        segments.push(data_segment(
+            "cluster_id",
+            field.value.clone(),
+            "Cluster id bytes",
+            format!("0x{}", hex::encode(cluster)),
+        ));
     }
-    let len = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-    let value_start = start + 4;
-    let value_end = value_start.checked_add(len)?;
-    if value_end > data.len() || value_end > end {
-        return None;
-    }
-    Some((
-        value_start,
-        value_end,
-        data[value_start..value_end].to_vec(),
-    ))
-}
-
-fn maybe_parse_spore_decode(
-    info: &ckbadger_store::PositionedCellInfo,
-    data: &[u8],
-) -> Option<CellDeterministicDecode> {
-    let type_code_hash = info.type_code_hash.as_ref()?;
-    let type_hash_type = info.type_hash_type?;
-    if !is_spore_type_code_hash(type_code_hash, type_hash_type) {
-        return None;
-    }
-    if data.len() < 16 {
-        return None;
-    }
-
-    let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-    if total_size < 16 || data.len() < total_size {
-        return None;
-    }
-
-    let offset_content_type = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-    let offset_content = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-    let offset_cluster_id = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
-
-    if !(16 <= offset_content_type
-        && offset_content_type <= offset_content
-        && offset_content <= offset_cluster_id
-        && offset_cluster_id <= total_size)
-    {
-        return None;
-    }
-
-    let mut segments = vec![
-        CellDataSegment {
-            label: "total_size".to_string(),
-            start: 0,
-            end: 4,
-            meaning: "Molecule table total size (u32 LE)".to_string(),
-            human_value: total_size.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_content_type".to_string(),
-            start: 4,
-            end: 8,
-            meaning: "Offset to content_type bytes field".to_string(),
-            human_value: offset_content_type.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_content".to_string(),
-            start: 8,
-            end: 12,
-            meaning: "Offset to content bytes field".to_string(),
-            human_value: offset_content.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_cluster_id".to_string(),
-            start: 12,
-            end: 16,
-            meaning: "Offset to optional cluster_id bytes field".to_string(),
-            human_value: offset_cluster_id.to_string(),
-        },
-    ];
-
-    let (content_type_start, content_type_end, content_type_bytes) =
-        read_molecule_bytes_field(data, offset_content_type, offset_content)?;
-    segments.push(CellDataSegment {
-        label: "content_type_length".to_string(),
-        start: offset_content_type as i32,
-        end: content_type_start as i32,
-        meaning: "Molecule Bytes length word (u32 LE)".to_string(),
-        human_value: content_type_bytes.len().to_string(),
-    });
-    let content_type = String::from_utf8_lossy(&content_type_bytes).replace('\0', "");
-    segments.push(CellDataSegment {
-        label: "content_type".to_string(),
-        start: content_type_start as i32,
-        end: content_type_end as i32,
-        meaning: "Spore content MIME type".to_string(),
-        human_value: content_type.clone(),
-    });
-
-    let (content_start, content_end, content_bytes) =
-        read_molecule_bytes_field(data, offset_content, offset_cluster_id)?;
-    segments.push(CellDataSegment {
-        label: "content_length".to_string(),
-        start: offset_content as i32,
-        end: content_start as i32,
-        meaning: "Molecule Bytes length word (u32 LE)".to_string(),
-        human_value: content_bytes.len().to_string(),
-    });
-    let content_human_value = summarize_spore_content_human_value(&content_type, &content_bytes);
-    segments.push(CellDataSegment {
-        label: "content".to_string(),
-        start: content_start as i32,
-        end: content_end as i32,
-        meaning: "Spore binary payload".to_string(),
-        human_value: content_human_value,
-    });
-
-    if offset_cluster_id < total_size && offset_cluster_id + 4 <= data.len() {
-        let opt_header = u32::from_le_bytes(
-            data[offset_cluster_id..offset_cluster_id + 4]
-                .try_into()
-                .ok()?,
-        );
-        if opt_header == 0 {
-            segments.push(CellDataSegment {
-                label: "cluster_id".to_string(),
-                start: offset_cluster_id as i32,
-                end: (offset_cluster_id + 4) as i32,
-                meaning: "Optional cluster id marker".to_string(),
-                human_value: "none".to_string(),
-            });
-        } else if let Some((cluster_start, cluster_end, cluster_bytes)) =
-            read_molecule_bytes_field(data, offset_cluster_id, total_size)
-        {
-            segments.push(CellDataSegment {
-                label: "cluster_id_length".to_string(),
-                start: offset_cluster_id as i32,
-                end: cluster_start as i32,
-                meaning: "Molecule optional Bytes length word (u32 LE)".to_string(),
-                human_value: cluster_bytes.len().to_string(),
-            });
-            segments.push(CellDataSegment {
-                label: "cluster_id".to_string(),
-                start: cluster_start as i32,
-                end: cluster_end as i32,
-                meaning: "Cluster id bytes".to_string(),
-                human_value: format!("0x{}", hex::encode(cluster_bytes)),
-            });
-        }
-    }
-
-    Some(CellDeterministicDecode {
+    segments.extend(appended_field_segments(&layout.fields, 3));
+    Ok(CellDeterministicDecode {
         kind: "spore_cell".to_string(),
         summary: format!(
             "Spore molecule layout detected (content_type={}, content_bytes={})",
             content_type,
-            content_end.saturating_sub(content_start)
+            content_bytes.len()
         ),
         segments,
     })
+}
+
+fn data_segment(
+    label: &str,
+    range: std::ops::Range<usize>,
+    meaning: &str,
+    value: String,
+) -> CellDataSegment {
+    CellDataSegment {
+        label: label.to_string(),
+        start: range.start as i32,
+        end: range.end as i32,
+        meaning: meaning.to_string(),
+        human_value: value,
+    }
+}
+
+/// A molecule table's header as segments: its total size, then one offset
+/// per field (`labels` / `meanings` for the fields its schema names, a
+/// general label for a field a compatible table appends).
+fn table_header_segments(
+    total_size: usize,
+    fields: &[std::ops::Range<usize>],
+    meanings: &[&str],
+    labels: &[&str],
+) -> Vec<CellDataSegment> {
+    let mut segments = vec![data_segment(
+        "total_size",
+        0..4,
+        "Molecule table total size (u32 LE)",
+        total_size.to_string(),
+    )];
+    for (index, field) in fields.iter().enumerate() {
+        let at = 4 + 4 * index;
+        let (label, meaning) = match (labels.get(index), meanings.get(index)) {
+            (Some(label), Some(meaning)) => (label.to_string(), meaning.to_string()),
+            _ => (
+                format!("offset_field_{index}"),
+                format!("Offset to field {index}, appended to the table"),
+            ),
+        };
+        segments.push(data_segment(
+            &label,
+            at..at + 4,
+            &meaning,
+            field.start.to_string(),
+        ));
+    }
+    segments
+}
+
+/// The fields from `first` on of a compatible table: appended to the schema,
+/// read by no contract version. An empty one has no bytes to mark.
+fn appended_field_segments(
+    fields: &[std::ops::Range<usize>],
+    first: usize,
+) -> Vec<CellDataSegment> {
+    fields
+        .iter()
+        .enumerate()
+        .skip(first)
+        .filter(|(_, field)| !field.is_empty())
+        .map(|(index, field)| {
+            data_segment(
+                &format!("field_{index}"),
+                field.clone(),
+                "A field appended to the table; the contracts do not read it",
+                format!("{} bytes", field.len()),
+            )
+        })
+        .collect()
 }
 
 fn summarize_spore_content_human_value(content_type: &str, content: &[u8]) -> String {
@@ -525,88 +546,50 @@ fn summarize_spore_content_human_value(content_type: &str, content: &[u8]) -> St
 }
 
 fn maybe_parse_cluster_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
+    use ckbadger_indexer::parser::spore::SporeParser;
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    if !is_cluster_type_code_hash(type_code_hash, type_hash_type) {
+    if !is_cluster_type_code_hash(network, type_code_hash, type_hash_type) {
         return None;
     }
-    if data.len() < 12 {
-        return None;
+    // The fields where the one read reads a `ClusterData` (re-sync round C,
+    // round 2, R3: as the Cluster contracts read it).
+    let layout = SporeParser::cluster_data_layout(data)?;
+    let mut segments = table_header_segments(
+        layout.total_size,
+        &layout.fields,
+        &[
+            "Offset to cluster name bytes",
+            "Offset to cluster description bytes",
+            "Offset to optional mutant id bytes",
+        ],
+        &["offset_name", "offset_description", "offset_mutant_id"],
+    );
+    segments.push(data_segment(
+        "name",
+        layout.name.value.clone(),
+        "Cluster name",
+        String::from_utf8_lossy(&data[layout.name.value.clone()]).replace('\0', ""),
+    ));
+    segments.push(data_segment(
+        "description",
+        layout.description.value.clone(),
+        "Cluster description",
+        String::from_utf8_lossy(&data[layout.description.value.clone()]).replace('\0', ""),
+    ));
+    if let Some(mutant) = &layout.mutant_id {
+        segments.push(data_segment(
+            "mutant_id",
+            mutant.value.clone(),
+            "Mutant id bytes",
+            format!("0x{}", hex::encode(&data[mutant.value.clone()])),
+        ));
     }
-
-    let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-    if total_size < 12 || data.len() < total_size {
-        return None;
-    }
-
-    let offset_name = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-    let offset_description = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-    if !(12 <= offset_name && offset_name <= offset_description && offset_description <= total_size)
-    {
-        return None;
-    }
-
-    let mut segments = vec![
-        CellDataSegment {
-            label: "total_size".to_string(),
-            start: 0,
-            end: 4,
-            meaning: "Molecule table total size (u32 LE)".to_string(),
-            human_value: total_size.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_name".to_string(),
-            start: 4,
-            end: 8,
-            meaning: "Offset to cluster name bytes".to_string(),
-            human_value: offset_name.to_string(),
-        },
-        CellDataSegment {
-            label: "offset_description".to_string(),
-            start: 8,
-            end: 12,
-            meaning: "Offset to cluster description bytes".to_string(),
-            human_value: offset_description.to_string(),
-        },
-    ];
-
-    let desc_end = if data.len() >= 16 {
-        let candidate = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
-        if candidate >= offset_description && candidate <= total_size {
-            candidate
-        } else {
-            total_size
-        }
-    } else {
-        total_size
-    };
-
-    if let Some((name_start, name_end, name_bytes)) =
-        read_molecule_bytes_field(data, offset_name, offset_description)
-    {
-        segments.push(CellDataSegment {
-            label: "name".to_string(),
-            start: name_start as i32,
-            end: name_end as i32,
-            meaning: "Cluster name".to_string(),
-            human_value: String::from_utf8_lossy(&name_bytes).replace('\0', ""),
-        });
-    }
-    if let Some((desc_start, desc_end_offset, desc_bytes)) =
-        read_molecule_bytes_field(data, offset_description, desc_end)
-    {
-        segments.push(CellDataSegment {
-            label: "description".to_string(),
-            start: desc_start as i32,
-            end: desc_end_offset as i32,
-            meaning: "Cluster description".to_string(),
-            human_value: String::from_utf8_lossy(&desc_bytes).replace('\0', ""),
-        });
-    }
-
+    segments.extend(appended_field_segments(&layout.fields, 3));
     Some(CellDeterministicDecode {
         kind: "spore_cluster_cell".to_string(),
         summary: "Spore cluster molecule layout detected".to_string(),
@@ -629,13 +612,14 @@ fn read_u16_text_field(data: &[u8], offset: usize) -> Option<(usize, usize, Stri
 }
 
 fn maybe_parse_mnft_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
 
-    if is_mnft_issuer_type_code_hash(type_code_hash, type_hash_type) {
+    if is_mnft_issuer_type_code_hash(network, type_code_hash, type_hash_type) {
         if data.len() < 9 {
             return None;
         }
@@ -710,7 +694,7 @@ fn maybe_parse_mnft_decode(
         });
     }
 
-    if is_mnft_class_type_code_hash(type_code_hash, type_hash_type) {
+    if is_mnft_class_type_code_hash(network, type_code_hash, type_hash_type) {
         if data.len() < 10 {
             return None;
         }
@@ -813,7 +797,7 @@ fn maybe_parse_mnft_decode(
         });
     }
 
-    if is_mnft_token_type_code_hash(type_code_hash, type_hash_type) {
+    if is_mnft_token_type_code_hash(network, type_code_hash, type_hash_type) {
         if data.len() < 11 {
             return None;
         }
@@ -874,12 +858,13 @@ fn maybe_parse_mnft_decode(
 }
 
 fn maybe_parse_dao_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    if !is_dao_type_code_hash(type_code_hash, type_hash_type) {
+    if !is_dao_type_code_hash(network, type_code_hash, type_hash_type) {
         return None;
     }
     // The indexer's one rule (`DaoParser`): 8 zero bytes are a deposit, any
@@ -920,18 +905,23 @@ fn maybe_parse_dao_decode(
     }
 }
 
-fn detect_udt_standard_from_code_hash(code_hash: &[u8], hash_type: i16) -> Option<&'static str> {
-    ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(code_hash, hash_type)
+fn detect_udt_standard_from_code_hash(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> Option<&'static str> {
+    ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(network, code_hash, hash_type)
         .map(|standard| standard.as_str())
 }
 
 fn maybe_parse_udt_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    let standard = detect_udt_standard_from_code_hash(type_code_hash, type_hash_type)?;
+    let standard = detect_udt_standard_from_code_hash(network, type_code_hash, type_hash_type)?;
     // The one amount rule; data too short for it has no decode here and is
     // described as `dataAnalysis.token.noAmountReason` (lane B, B3).
     let amount = ckbadger_indexer::parser::udt::UdtParser::parse_amount(data)?;
@@ -978,21 +968,22 @@ fn maybe_parse_udt_decode(
 /// not UTF-8. Neither is an error: the indexer keeps both cells, the first
 /// as no account, the second as the account its id names.
 fn maybe_parse_dotbit_decode(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDeterministicDecode> {
     let type_code_hash = info.type_code_hash.as_ref()?;
     let type_hash_type = info.type_hash_type?;
-    if !is_dotbit_account_type_code_hash(type_code_hash, type_hash_type) {
+    if !is_dotbit_account_type_code_hash(network, type_code_hash, type_hash_type) {
         return None;
     }
     if data.len() < 52 {
         return None;
     }
     let names_account = ckbadger_indexer::parser::dotbit::DotbitParser::parse_account_id_from_data(
+        network,
         type_code_hash,
         type_hash_type,
-        info.type_args.as_deref(),
         data,
     )
     .is_some();
@@ -1089,35 +1080,21 @@ fn maybe_parse_dotbit_decode(
     })
 }
 
-/// Layer-0 decode of a `.cell` name cell or the ring root: the values come
-/// from the indexer's own `DotCellParser::parse_name_data` and the segment
-/// offsets from the parser's own field ranges — no second offset table here.
-///
-/// `Ok(None)`: not a Cells Account cell. `Err`: it is one and its data does
-/// not decode. The indexer refuses to store such a cell (live and bulk both
-/// bail), so meeting one here is a broken invariant, never a guess.
-fn maybe_parse_dotcell_decode(
+/// Layer-0 decode of a `.cell` name cell or the ring root the protocol's one
+/// read reads (re-sync round C): the values are the read's name and the
+/// segment offsets the parser's own field ranges — no second offset table
+/// here. A Cells Account cell the read cannot read is an ordinary cell and
+/// gets no `.cell` decode (its caller asks the read).
+fn dotcell_decode(
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
+    name: &ckbadger_store::types::DotCellNameData,
 ) -> anyhow::Result<Option<CellDeterministicDecode>> {
-    use anyhow::Context as _;
     use ckbadger_indexer::parser::dotcell::{
-        DotCellParser, DOTCELL_EXPIRY_RANGE, DOTCELL_HEADER_LEN, DOTCELL_LAYOUT_VERSION_RANGE,
+        DOTCELL_EXPIRY_RANGE, DOTCELL_HEADER_LEN, DOTCELL_LAYOUT_VERSION_RANGE,
         DOTCELL_MANAGER_RANGE, DOTCELL_NEXT_ID_RANGE, DOTCELL_OWNER_RANGE,
         DOTCELL_RECORDS_HASH_RANGE, DOTCELL_ZERO_ID,
     };
-
-    let (Some(type_code_hash), Some(type_hash_type)) = (
-        info.type_code_hash.as_ref().map(|hash| hash.as_slice()),
-        info.type_hash_type,
-    ) else {
-        return Ok(None);
-    };
-    if !DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {
-        return Ok(None);
-    }
-    let name =
-        DotCellParser::parse_name_data(data).context("dotcell name cell data does not decode")?;
 
     let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
     let segment = |label: &str,
@@ -1552,54 +1529,58 @@ fn build_heuristic_guesses(data: &[u8]) -> Vec<CellDataGuess> {
 }
 
 fn build_script_hint_guess(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDataGuess> {
     let (Some(type_code_hash), Some(type_hash_type)) =
         (info.type_code_hash.as_ref(), info.type_hash_type)
     else {
-        return build_lock_script_hint_guess(info, data);
+        return build_lock_script_hint_guess(network, info, data);
     };
 
-    let (label, expectation, confidence) = if is_dao_type_code_hash(type_code_hash, type_hash_type)
-    {
+    let (label, expectation, confidence) = if is_dao_type_code_hash(
+        network,
+        type_code_hash,
+        type_hash_type,
+    ) {
         (
             "DAO",
             "expected exactly 8 bytes (deposit marker or deposit block number)",
             "high",
         )
-    } else if is_spore_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_spore_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "Spore",
             "expected Molecule table layout: [total_size, offsets, content_type, content, optional cluster_id]",
             "high",
         )
-    } else if is_cluster_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_cluster_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "Spore Cluster",
             "expected Molecule table layout: [total_size, offsets, name, description, mutant_id]",
             "high",
         )
-    } else if is_mnft_issuer_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_mnft_issuer_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "mNFT Issuer",
             "expected binary layout: version(1) + class_count(4) + set_count(4) + optional info blob",
             "medium",
         )
-    } else if is_mnft_class_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_mnft_class_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "mNFT Class",
             "expected binary layout: version(1) + total(4) + issued(4) + configure(1) + vartext fields",
             "medium",
         )
-    } else if is_mnft_token_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_mnft_token_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "mNFT Token",
             "expected binary layout: version(1) + characteristic(8) + configure(1) + state(1)",
             "medium",
         )
     } else if let Some(standard) =
-        detect_udt_standard_from_code_hash(type_code_hash, type_hash_type)
+        detect_udt_standard_from_code_hash(network, type_code_hash, type_hash_type)
     {
         let upper = standard.to_uppercase();
         return Some(CellDataGuess {
@@ -1620,13 +1601,14 @@ fn build_script_hint_guess(
                 data.len()
             )),
         });
-    } else if is_dotbit_account_type_code_hash(type_code_hash, type_hash_type) {
+    } else if is_dotbit_account_type_code_hash(network, type_code_hash, type_hash_type) {
         (
             "dotbit account",
             "expected at least 52 bytes: account_hash(32) + account_id(20)",
             "high",
         )
-    } else if PROTOCOL_REGISTRY.is(
+    } else if PROTOCOL_REGISTRY.is_on(
+        network,
         type_code_hash,
         type_hash_type,
         ProtocolScript::DotCellAccount,
@@ -1639,7 +1621,12 @@ fn build_script_hint_guess(
             "expected 98-byte header (version, records hash, next id, u40 expiry, owner, manager) + UTF-8 label",
             "high",
         )
-    } else if PROTOCOL_REGISTRY.is(type_code_hash, type_hash_type, ProtocolScript::DotCellPrice) {
+    } else if PROTOCOL_REGISTRY.is_on(
+        network,
+        type_code_hash,
+        type_hash_type,
+        ProtocolScript::DotCellPrice,
+    ) {
         // A price cell is not decoded on this page; say what it is without
         // claiming its bytes are wrong.
         return Some(CellDataGuess {
@@ -1654,7 +1641,7 @@ fn build_script_hint_guess(
             )),
         });
     } else {
-        return build_lock_script_hint_guess(info, data);
+        return build_lock_script_hint_guess(network, info, data);
     };
 
     Some(CellDataGuess {
@@ -1677,10 +1664,11 @@ fn build_script_hint_guess(
 /// explain them: a Sale Lock offer cell, or an Account Lock cell that does
 /// not carry the Account type.
 fn build_lock_script_hint_guess(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
 ) -> Option<CellDataGuess> {
-    let (reason, expectation) = match PROTOCOL_REGISTRY.protocol(&info.lock_code_hash, info.lock_hash_type) {
+    let (reason, expectation) = match PROTOCOL_REGISTRY.protocol_on(network, &info.lock_code_hash, info.lock_hash_type) {
         Some(ProtocolScript::DotCellSaleLock) => (
             "Lock script indicates Cells Sale Lock (.cell offer cell); its payload is not decoded here",
             "lock args = seller_lock_hash(32) + price_shannons(u64 LE); data = molecule Script of the seller's payout lock",
@@ -1703,47 +1691,45 @@ fn build_lock_script_hint_guess(
     })
 }
 
-/// Layer-0 analysis of a cell's data. Fallible: a cell whose script says it
-/// is a protocol cell the indexer decodes (and would have refused to store
-/// had it not decoded) but whose bytes do not decode here is a broken
-/// invariant, reported with context rather than shown as a guess.
+/// Layer-0 analysis of a cell's data. `read` is the protocol's one read of
+/// the cell (`transaction_cells::read_cell`): a cell under an item
+/// protocol's type script gets that protocol's decode exactly when the read
+/// reads it as the item, and none when the read cannot (an ordinary cell, as
+/// both sync paths index it: never an error, re-sync round C). The `.bit`
+/// AccountCell decode is the exception: it states the bytes of an
+/// AccountCell that names no account too, and says so (5332a1fc).
 fn analyze_cell_data(
+    network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
     data: &[u8],
+    read: &ProtocolCellRead,
 ) -> anyhow::Result<CellDataAnalysis> {
-    // The fallible decoder comes first: it either decodes its protocol's
-    // cell, says it is not one, or reports the broken invariant.
-    // Every decoder gates on its own registry protocol, so their order only
-    // decides which kind of failure surfaces first, never which decode wins.
-    let deterministic = if let Some(decode) = maybe_parse_dotcell_decode(info, data)? {
-        Some(decode)
-    } else {
-        maybe_parse_dotbit_decode(info, data)
-            .or_else(|| maybe_parse_dao_decode(info, data))
-            .or_else(|| maybe_parse_spore_decode(info, data))
-            .or_else(|| maybe_parse_cluster_decode(info, data))
-            .or_else(|| maybe_parse_mnft_decode(info, data))
-            .or_else(|| maybe_parse_udt_decode(info, data))
+    let deterministic = match read {
+        ProtocolCellRead::Item(CellProtocolFacts::DotCell(facts)) => {
+            dotcell_decode(info, data, &facts.name)?
+        }
+        ProtocolCellRead::Item(CellProtocolFacts::Spore(_)) => Some(spore_decode(data)?),
+        ProtocolCellRead::Item(CellProtocolFacts::Cluster(_)) => {
+            maybe_parse_cluster_decode(network, info, data)
+        }
+        ProtocolCellRead::Item(
+            CellProtocolFacts::MnftIssuer(_)
+            | CellProtocolFacts::MnftClass(_)
+            | CellProtocolFacts::MnftToken(_),
+        ) => maybe_parse_mnft_decode(network, info, data),
+        // The rest: no item protocol's decode but the `.bit` AccountCell's;
+        // a cell the read cannot read gets none of them.
+        _ => maybe_parse_dotbit_decode(network, info, data)
+            .or_else(|| maybe_parse_dao_decode(network, info, data))
+            .or_else(|| maybe_parse_udt_decode(network, info, data))
             .or_else(|| {
                 if info.type_code_hash.is_none() {
                     maybe_parse_dep_group_decode(data)
                 } else {
                     None
                 }
-            })
+            }),
     };
-
-    if info
-        .type_code_hash
-        .as_ref()
-        .zip(info.type_hash_type)
-        .is_some_and(|(hash, hash_type)| is_spore_type_code_hash(hash, hash_type))
-        && !deterministic
-            .as_ref()
-            .is_some_and(|decoded| decoded.kind == "spore_cell")
-    {
-        anyhow::bail!("recognized Spore cell has invalid Molecule payload");
-    }
 
     let mut heuristic_guesses = if deterministic.is_none() {
         build_heuristic_guesses(data)
@@ -1751,7 +1737,7 @@ fn analyze_cell_data(
         Vec::new()
     };
     if deterministic.is_none() {
-        if let Some(script_hint) = build_script_hint_guess(info, data) {
+        if let Some(script_hint) = build_script_hint_guess(network, info, data) {
             heuristic_guesses.insert(0, script_hint);
         }
     }
@@ -2106,7 +2092,8 @@ pub struct CellDetailResponse {
     /// `cellType` there is the burn marker served here as `cell_type`.
     /// Always present.
     pub type_cell_type: String,
-    /// The token / object / identity / file display of this cell, built by
+    /// The token / object / identity / collection / file display of this
+    /// cell, built by
     /// [`super::transaction_cells::from_parts`] as the transaction detail
     /// builds it for this cell; `null` when its type script has none.
     pub display: Option<super::transaction_cells::CellDisplay>,
@@ -2333,6 +2320,7 @@ fn cell_info_to_response(
     network: &str,
     virtual_occupied: i128,
 ) -> Result<CellResponse, ApiRouteError> {
+    let registry_network = crate::registry_network(network);
     let is_special_burn = info.created_at_block == 0
         && ckbadger_common::burn_policy::burn_policy(network)
             .is_some_and(|p| info.lock_args.as_slice() == p.lock_args);
@@ -2392,7 +2380,9 @@ fn cell_info_to_response(
             .type_code_hash
             .as_ref()
             .zip(info.type_hash_type)
-            .and_then(|(hash, hash_type)| PROTOCOL_REGISTRY.protocol(hash, hash_type))
+            .and_then(|(hash, hash_type)| {
+                PROTOCOL_REGISTRY.protocol_on(registry_network, hash, hash_type)
+            })
             .map(|protocol| protocol.slug().to_string()),
         data_size: info.data_size,
         created_at_block: info.created_at_block,
@@ -3845,6 +3835,7 @@ async fn get_cell(
     State(state): State<Arc<AppState>>,
     axum::extract::Path((tx_hash, output_index)): axum::extract::Path<(String, i32)>,
 ) -> ApiResult<CellDetailResponse> {
+    let network = state.network();
     let hash_bytes = parse_hash32(&tx_hash, "tx_hash")?;
 
     // The old `as i16` wrapped: output 65536 became output 0 and this handler
@@ -4091,9 +4082,27 @@ async fn get_cell(
         None
     };
 
+    // The protocol's one read of this cell (re-sync round C), made once for
+    // the data decode and the display; the witness at the cell's own output
+    // index in its creating transaction holds a `.cell` name's records.
+    let own_witness = node_tx
+        .as_ref()
+        .and_then(|tx| tx.witnesses().get(output_index as usize))
+        .map(|witness| witness.raw_data());
+    let protocol_read = match (type_script.as_ref(), cell_data.as_ref()) {
+        (Some(script), Some(data)) => super::transaction_cells::read_cell(
+            script,
+            data,
+            state.network(),
+            own_witness.as_deref(),
+        )
+        .map_err(|e| ApiError::internal(format!("cell {outpoint} protocol read: {e:#}")))?,
+        _ => ProtocolCellRead::NoItemProtocol,
+    };
+
     let mut data_analysis = cell_data
         .as_ref()
-        .map(|d| analyze_cell_data(&info, d))
+        .map(|d| analyze_cell_data(network, &info, d, &protocol_read))
         .transpose()
         .map_err(|e| {
             ApiError::internal(format!(
@@ -4106,7 +4115,9 @@ async fn get_cell(
         .as_ref()
         .zip(info.type_hash_type)
         .and_then(|(code_hash, hash_type)| {
-            ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(code_hash, hash_type)
+            ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(
+                network, code_hash, hash_type,
+            )
         });
     if let (Some(analysis), Some(type_hash), Some(standard), Some(data)) = (
         &mut data_analysis,
@@ -4319,8 +4330,8 @@ async fn get_cell(
     // The cell's class, from the transaction detail's own two functions over
     // the cell's verified bytes (the data matched its indexed hash above):
     // the `cellType` and `display` that endpoint serves for this cell.
-    let type_cell_type =
-        super::transaction_structure::cell_type(type_script.as_ref()).map_err(|(_, error)| {
+    let type_cell_type = super::transaction_structure::cell_type(network, type_script.as_ref())
+        .map_err(|(_, error)| {
             ApiError::internal(format!(
                 "cell {outpoint} type cell type: {}",
                 error.0.message
@@ -4328,10 +4339,13 @@ async fn get_cell(
         })?;
     let display = super::transaction_cells::from_parts(
         &state.store,
-        &info.capacity.to_string(),
-        &lock,
+        state.network(),
         type_script.as_ref(),
         cell_data.as_deref().expect("cell data is read above"),
+        super::transaction_cells::ProtocolRead::Item(match &protocol_read {
+            ProtocolCellRead::Item(facts) => Some(facts),
+            ProtocolCellRead::NoItemProtocol | ProtocolCellRead::Unreadable(_) => None,
+        }),
         true,
     )
     .map_err(|error| ApiError::internal(format!("cell {outpoint} display: {error:#}")))?;
@@ -4372,7 +4386,7 @@ async fn get_cell(
         live_age_at_block,
         lock,
         type_script,
-        protocol_script: cell_protocol_script(&info),
+        protocol_script: cell_protocol_script(network, &info),
         data: cell_data.map(|d| format!("0x{}", hex::encode(d))),
         data_analysis,
         is_dep_group: dep_group_result.is_dep_group,
@@ -4619,7 +4633,7 @@ async fn get_address_dotcell_names(
     for id in page {
         let entry = state
             .store
-            .get_identity(id)
+            .get_identity(ckbadger_store::types::IdentityStandard::DotCell, id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .ok_or_else(|| {
                 ApiError::internal(format!(
@@ -4984,6 +4998,68 @@ mod tests {
     use ckbadger_store::LiveCellInfo;
     use ckbadger_store::TxIndexEntry;
 
+    /// `analyze_cell_data` with the one read the cell page makes for it
+    /// (`get_cell`): mainnet, `own_witness` the witness at the cell's own
+    /// output index in its creating transaction.
+    fn analyze_with(
+        info: &ckbadger_store::PositionedCellInfo,
+        data: &[u8],
+        own_witness: Option<&[u8]>,
+    ) -> anyhow::Result<CellDataAnalysis> {
+        analyze_on_with(
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            info,
+            data,
+            own_witness,
+        )
+    }
+
+    /// [`analyze_with`] on `network`'s pairs (re-sync round E, rule 1: a
+    /// testnet capture is read as testnet's).
+    fn analyze_on_with(
+        network: ckbadger_indexer::parser::registry::Network,
+        info: &ckbadger_store::PositionedCellInfo,
+        data: &[u8],
+        own_witness: Option<&[u8]>,
+    ) -> anyhow::Result<CellDataAnalysis> {
+        let read = match (info.type_code_hash.as_ref(), info.type_hash_type) {
+            (Some(code_hash), Some(hash_type)) => super::super::transaction_cells::read_cell(
+                &ScriptResponse {
+                    code_hash: format!("0x{}", hex::encode(code_hash)),
+                    hash_type: hash_type_to_str(hash_type).unwrap().to_string(),
+                    args: format!(
+                        "0x{}",
+                        hex::encode(info.type_args.as_deref().unwrap_or_default())
+                    ),
+                },
+                data,
+                network,
+                own_witness,
+            )?,
+            _ => ProtocolCellRead::NoItemProtocol,
+        };
+        analyze_cell_data(network, info, data, &read)
+    }
+
+    fn analyze_testnet(
+        info: &ckbadger_store::PositionedCellInfo,
+        data: &[u8],
+    ) -> anyhow::Result<CellDataAnalysis> {
+        analyze_on_with(
+            ckbadger_indexer::parser::registry::Network::Testnet,
+            info,
+            data,
+            None,
+        )
+    }
+
+    fn analyze(
+        info: &ckbadger_store::PositionedCellInfo,
+        data: &[u8],
+    ) -> anyhow::Result<CellDataAnalysis> {
+        analyze_with(info, data, None)
+    }
+
     fn encode_molecule_bytes(input: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(4 + input.len());
         out.extend_from_slice(&(input.len() as u32).to_le_bytes());
@@ -5099,10 +5175,11 @@ mod tests {
     /// unless it sets a hash type: a type script is a pair
     /// (resync/protocol-pairs).
     fn positioned(mut cell: LiveCellInfo) -> ckbadger_store::PositionedCellInfo {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         if let (Some(code_hash), None) = (cell.type_code_hash, cell.type_hash_type) {
             cell.type_hash_type = Some(
                 PROTOCOL_REGISTRY
-                    .protocol_pairs()
+                    .protocol_pairs_on(network)
                     .filter(|((hash, _), _)| *hash == code_hash.as_slice())
                     .map(|((_, hash_type), _)| i16::from(hash_type))
                     .min()
@@ -5444,7 +5521,7 @@ mod tests {
             data_size: 16,
             ..make_payload()
         });
-        let analysis = analyze_cell_data(&info, &300_000_000u128.to_le_bytes()).unwrap();
+        let analysis = analyze_testnet(&info, &300_000_000u128.to_le_bytes()).unwrap();
         assert_eq!(analysis.deterministic.unwrap().kind, "udt_amount");
         assert!(analysis.heuristic_guesses.is_empty());
     }
@@ -5465,7 +5542,7 @@ mod tests {
         let mut data = vec![0u8; 16];
         data[0] = 0x2a;
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("deterministic decode");
         assert_eq!(deterministic.kind, "udt_amount");
         assert_eq!(deterministic.segments.len(), 1);
@@ -5477,7 +5554,8 @@ mod tests {
 
     // Testnet sUDT type-script code_hash. Distinct from the mainnet SUDT_CODE_HASH,
     // it is only classifiable because detection now flows through the shared
-    // network-agnostic PROTOCOL_REGISTRY instead of mainnet-only local consts.
+    // PROTOCOL_REGISTRY (testnet's pairs on a testnet store) instead of mainnet-only
+    // local consts.
     const TESTNET_SUDT_CODE_HASH: &str =
         "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4";
 
@@ -5497,7 +5575,7 @@ mod tests {
         let mut data = vec![0u8; 16];
         data[0] = 0x2a;
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze_testnet(&info, &data).expect("cell data analysis");
         let deterministic = analysis
             .deterministic
             .expect("testnet sUDT must classify as UDT via the registry");
@@ -5518,13 +5596,16 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 32]),
             ..make_payload()
         };
         let info = positioned(info);
         let cluster_id = vec![0xAA; 32];
         let data = make_spore_data("image/png", &[1, 2, 3, 4], Some(cluster_id.as_slice()));
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("spore decode");
         assert_eq!(deterministic.kind, "spore_cell");
         assert!(deterministic
@@ -5555,14 +5636,95 @@ mod tests {
         }
     }
 
+    /// Re-sync round C, round 2, R3: the decode places a Spore's and a
+    /// cluster's segments where the one read reads them, as the contracts
+    /// read the tables (`from_compatible_slice`): the read's 75-byte Spore
+    /// (four fields, the cluster id field empty) has no cluster id segment
+    /// and its fourth field is an appended field; the read's 30-byte cluster
+    /// is named `a`, its fourth field appended.
+    #[test]
+    fn test_analyze_cell_data_places_four_field_spore_and_cluster_as_the_contracts_read_them() {
+        let typed = |code_hash: &str| {
+            positioned(LiveCellInfo {
+                type_code_hash: Some(
+                    hex::decode(code_hash.trim_start_matches("0x"))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
+                ),
+                type_args: Some(vec![0x5a; 32]),
+                ..make_payload()
+            })
+        };
+        let mut spore = hex::decode(
+            "4b000000140000002200000027000000270000000a000000746578742f706c61696e010000007820000000",
+        )
+        .unwrap();
+        spore.extend_from_slice(&[0x59; 32]);
+        assert_eq!(spore.len(), 75);
+        let decode = analyze(&typed(SPORE_CODE_HASHES[0]), &spore)
+            .expect("cell data analysis")
+            .deterministic
+            .expect("spore decode");
+        assert!(
+            decode
+                .segments
+                .iter()
+                .all(|s| !s.label.starts_with("cluster_id")),
+            "{:?}",
+            decode.segments
+        );
+        let mut end = 0;
+        for segment in &decode.segments {
+            assert_eq!(
+                segment.start, end,
+                "Spore bytes must be completely partitioned"
+            );
+            end = segment.end;
+        }
+        assert_eq!(end as usize, spore.len());
+        let appended = decode
+            .segments
+            .iter()
+            .find(|s| s.label == "field_3")
+            .expect("the fourth field");
+        assert_eq!((appended.start, appended.end), (39, 75));
+        assert!(decode.segments.iter().any(|s| s.label == "offset_field_3"));
+
+        let cluster = hex::decode(
+            [
+                "1e000000", "14000000", "19000000", "1d000000", "1d000000", "01000000", "61",
+                "00000000", "ff",
+            ]
+            .concat(),
+        )
+        .unwrap();
+        let decode = analyze(&typed(CLUSTER_CODE_HASHES[0]), &cluster)
+            .expect("cell data analysis")
+            .deterministic
+            .expect("spore cluster decode");
+        assert!(decode
+            .segments
+            .iter()
+            .any(|s| s.label == "name" && s.human_value == "a"));
+        assert!(decode.segments.iter().all(|s| s.label != "mutant_id"));
+        let appended = decode
+            .segments
+            .iter()
+            .find(|s| s.label == "field_3")
+            .expect("the fourth field");
+        assert_eq!((appended.start, appended.end), (29, 30));
+    }
+
     #[test]
     fn test_bit_cell_is_not_classified_as_spore() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         for code_hash in [
             "0xcfba73b58b6f30e70caed8a999748781b164ef9a1e218424a6fb55ebf641cb33",
             "0x0b1f412fbae26853ff7d082d422c2bdd9e2ff94ee8aaec11240a5b34cc6e890f",
         ] {
             let bytes = hex::decode(code_hash.trim_start_matches("0x")).unwrap();
-            assert!(!is_spore_type_code_hash(&bytes, 1));
+            assert!(!is_spore_type_code_hash(network, &bytes, 1));
         }
     }
 
@@ -5575,12 +5737,15 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 32]),
             ..make_payload()
         };
         let info = positioned(info);
         let data = make_cluster_data("Genesis Collection", "Primary cluster");
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("spore cluster decode");
         assert_eq!(deterministic.kind, "spore_cluster_cell");
         assert!(deterministic
@@ -5614,7 +5779,7 @@ mod tests {
         data.extend_from_slice(&(info_blob.len() as u16).to_be_bytes());
         data.extend_from_slice(info_blob);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("mnft issuer decode");
         assert_eq!(deterministic.kind, "mnft_issuer_cell");
         assert!(deterministic
@@ -5640,6 +5805,9 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 24]),
             ..make_payload()
         };
         let info = positioned(info);
@@ -5652,7 +5820,7 @@ mod tests {
         data.extend_from_slice(&make_mnft_vartext("Main collection"));
         data.extend_from_slice(&make_mnft_vartext("renderer:v1"));
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("mnft class decode");
         assert_eq!(deterministic.kind, "mnft_class_cell");
         assert!(deterministic
@@ -5678,6 +5846,9 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 24]),
             ..make_payload()
         };
         let info = positioned(info);
@@ -5687,7 +5858,7 @@ mod tests {
         let data = hex::decode("000000001400000014c0000a466972737420537465700004646573630000")
             .expect("valid hex");
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("mnft class decode");
         assert_eq!(deterministic.kind, "mnft_class_cell");
         assert!(deterministic
@@ -5713,6 +5884,9 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 28]),
             ..make_payload()
         };
         let info = positioned(info);
@@ -5722,7 +5896,7 @@ mod tests {
         data.push(0x81); // configure
         data.push(0x04); // state
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("mnft token decode");
         assert_eq!(deterministic.kind, "mnft_token_cell");
         assert!(deterministic
@@ -5754,6 +5928,9 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 28]),
             ..make_payload()
         };
         let info = positioned(info);
@@ -5763,7 +5940,7 @@ mod tests {
         data.push(0x00); // configure
         data.push(0x00); // state
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze_testnet(&info, &data).expect("cell data analysis");
         let deterministic = analysis
             .deterministic
             .expect("testnet mNFT token must classify via the registry");
@@ -5788,7 +5965,7 @@ mod tests {
         let info = positioned(info);
         let data = vec![0u8; 8];
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("dao deposit decode");
         assert_eq!(deterministic.kind, "dao_deposit_cell");
         // The DAO data is one 8-byte field — the deposit block number a
@@ -5822,7 +5999,7 @@ mod tests {
         let block_number = 987654u64;
         let data = block_number.to_le_bytes().to_vec();
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("dao withdraw decode");
         assert_eq!(deterministic.kind, "dao_withdraw_request_cell");
         // Regression (mainnet 0xc0aee100…3f83ee:0): `dao_state` [0..8) and
@@ -5858,7 +6035,7 @@ mod tests {
             ..make_payload()
         });
         let data = hex::decode("39bd3e0100000000").unwrap();
-        let decode = analyze_cell_data(&info, &data)
+        let decode = analyze(&info, &data)
             .expect("cell data analysis")
             .deterministic
             .expect("dao withdraw decode");
@@ -5878,7 +6055,7 @@ mod tests {
         data.extend_from_slice(&[0xAB; 32]);
         data.extend_from_slice(&3u32.to_le_bytes());
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("dep group decode");
         assert_eq!(deterministic.kind, "dep_group_out_point_vec");
         assert_eq!(deterministic.segments[0].label, "count");
@@ -5898,7 +6075,7 @@ mod tests {
         let info = make_info();
         let data = b"\x89PNG\r\n\x1a\nhello".to_vec();
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
         assert!(analysis
             .heuristic_guesses
@@ -5911,7 +6088,7 @@ mod tests {
         let info = make_info();
         let data = b"\0asm\x01\0\0\0".to_vec();
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis
             .heuristic_guesses
             .iter()
@@ -5923,7 +6100,7 @@ mod tests {
         let info = make_info();
         let data = vec![0x50, 0x4B, 0x03, 0x04, 0x14, 0x00];
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis
             .heuristic_guesses
             .iter()
@@ -5935,7 +6112,7 @@ mod tests {
         let info = make_info();
         let data = vec![0x1F, 0x8B, 0x08, 0x00];
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis
             .heuristic_guesses
             .iter()
@@ -5951,12 +6128,15 @@ mod tests {
                     .try_into()
                     .unwrap(),
             ),
+            // The type args an item of the protocol has (re-sync round C:
+            // the one read decides whether the cell is one).
+            type_args: Some(vec![0x5a; 32]),
             ..make_payload()
         };
         let info = positioned(info);
         let data = make_spore_data("text/plain", b"hello spore text", None);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let deterministic = analysis.deterministic.expect("spore decode");
         let content_segment = deterministic
             .segments
@@ -5976,7 +6156,7 @@ mod tests {
         data.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
         data.extend_from_slice(&[0x55, 0x66, 0x77, 0x88]);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.heuristic_guesses.iter().any(|g| {
             g.mime_type.as_deref() == Some("application/x-molecule-table")
                 && g.human_value
@@ -5990,7 +6170,7 @@ mod tests {
         let info = make_info();
         let data = br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#.to_vec();
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis
             .heuristic_guesses
             .iter()
@@ -6002,7 +6182,7 @@ mod tests {
         let info = make_info();
         let data = b"ipfs://bafybeigdyrztm".to_vec();
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis
             .heuristic_guesses
             .iter()
@@ -6014,14 +6194,14 @@ mod tests {
         let info = make_info();
 
         let u32_data = 12345u32.to_le_bytes().to_vec();
-        let u32_analysis = analyze_cell_data(&info, &u32_data).expect("cell data analysis");
+        let u32_analysis = analyze(&info, &u32_data).expect("cell data analysis");
         assert!(u32_analysis
             .heuristic_guesses
             .iter()
             .any(|g| g.kind == "numeric_pattern" && g.human_value.as_deref() == Some("12345")));
 
         let u64_data = 0u64.to_le_bytes().to_vec();
-        let u64_analysis = analyze_cell_data(&info, &u64_data).expect("cell data analysis");
+        let u64_analysis = analyze(&info, &u64_data).expect("cell data analysis");
         assert!(u64_analysis
             .heuristic_guesses
             .iter()
@@ -6046,7 +6226,7 @@ mod tests {
         let info = positioned(info);
         let data = vec![0u8; 4];
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
         assert!(analysis.heuristic_guesses.iter().any(|g| {
             g.kind == "script_hint"
@@ -6071,7 +6251,7 @@ mod tests {
         let info = positioned(info);
         let data = vec![0u8; 20];
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
         assert!(analysis.heuristic_guesses.iter().any(|g| {
             g.kind == "script_hint"
@@ -6111,7 +6291,7 @@ mod tests {
         let (info, data) = dotbit_account_cell(b"casinox.bit");
         assert_eq!(data.len(), 91);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         let decode = analysis.deterministic.expect("dotbit decode");
         assert_eq!(decode.kind, "dotbit_account");
         let account = decode
@@ -6177,7 +6357,7 @@ mod tests {
     fn test_analyze_cell_data_dotbit_non_utf8_tail_is_not_read_as_a_name() {
         let (info, data) = dotbit_account_cell(&[0xff, 0xfe]);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.heuristic_guesses.is_empty(), "{analysis:?}");
         let decode = analysis.deterministic.expect("dotbit decode");
         assert_eq!(decode.kind, "dotbit_account");
@@ -6205,7 +6385,7 @@ mod tests {
             let (info, mut data) = dotbit_account_cell(tail);
             data[32..52].copy_from_slice(&[0; 20]);
 
-            let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+            let analysis = analyze(&info, &data).expect("cell data analysis");
             let decode = analysis.deterministic.expect("dotbit decode");
             assert_eq!(decode.kind, "dotbit_account");
             assert_eq!(
@@ -6224,7 +6404,7 @@ mod tests {
         // with nothing after `expired_at`, nothing more is said
         let (info, mut data) = dotbit_account_cell(&[]);
         data[32..52].copy_from_slice(&[0; 20]);
-        let decode = analyze_cell_data(&info, &data)
+        let decode = analyze(&info, &data)
             .expect("cell data analysis")
             .deterministic
             .expect("dotbit decode");
@@ -6249,7 +6429,7 @@ mod tests {
         let info = positioned(info);
         let data = vec![0u8; 8];
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
         assert!(analysis.heuristic_guesses.iter().any(|g| {
             g.kind == "script_hint"
@@ -6272,7 +6452,7 @@ mod tests {
         data.extend_from_slice(&[0xAB; 32]);
         data.extend_from_slice(&3u32.to_le_bytes());
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis = analyze(&info, &data).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
     }
 
@@ -6294,6 +6474,7 @@ mod tests {
 
     #[test]
     fn test_cell_protocol_script_uses_registry_slugs() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let name_cell = LiveCellInfo {
             lock_code_hash: hex_bytes(DOTCELL_ACCOUNT_LOCK_MAINNET).try_into().unwrap(),
             lock_args: vec![],
@@ -6302,14 +6483,14 @@ mod tests {
             type_args: Some(hex_bytes("0xb4f4302965b7d6421481a520ee7eb5971a5e808c")),
             ..make_payload()
         };
-        let protocol = cell_protocol_script(&name_cell);
+        let protocol = cell_protocol_script(network, &name_cell);
         assert_eq!(protocol.lock.as_deref(), Some("dotcell-account-lock"));
         assert_eq!(protocol.type_script.as_deref(), Some("dotcell-account"));
 
         // A plain lock with no type script names no protocol on either side;
         // `{lock: null, type: null}` is itself an answer, not an absence.
         let plain = make_payload();
-        let protocol = cell_protocol_script(&plain);
+        let protocol = cell_protocol_script(network, &plain);
         assert_eq!(protocol.lock, None);
         assert_eq!(protocol.type_script, None);
         let json = serde_json::to_value(&protocol).unwrap();
@@ -6341,6 +6522,25 @@ mod tests {
         })
     }
 
+    /// `support.cell`'s records witness, at its own output index (1) of its
+    /// registration (`M2_REGISTER_SUPPORT`, mainnet tx
+    /// 0xf20d2e9662dd0078a04ca929e4cf35191e939a8ea7f22536003ff5a70e17663e; the
+    /// indexer's `dotcell_fixtures::M2_WITNESS_1`, chain data): the one read
+    /// reads a `.cell` name with its records.
+    const DOTCELL_SUPPORT_WITNESS: &str = "0x7f00000010000000550000007900000041000000ed734597ab6870f7b776f2a8027ff177955199ed326d8b9f87cf746459a90bb12a1bae3b6cf42d8099d6415562f9130513ae3200ce29175aeb395eec71e81f2f01200000007a3f3bc54d2f38c95ee986d87a0d3b4d2b1265a150bb56d82ea281397247490d020000000000";
+    /// The mainnet ring root's records witness (`M1_RING_ROOT`, tx
+    /// 0x219d1540e4dc06fd877a5094b93c5d5d302221b31fb972a4ff3d04f320f315ed,
+    /// output 0).
+    const DOTCELL_RING_ROOT_WITNESS: &str = "0x5b00000010000000550000005500000041000000fee51268d7edab7259e6f1fb460d2d523859de3e132f0910daa784ae288bc6295b666e226cca500c490e193bf5a412d68f3b5d1dbe9c7695c5934d2954420db500020000000000";
+
+    fn support_witness() -> Vec<u8> {
+        hex_bytes(DOTCELL_SUPPORT_WITNESS)
+    }
+
+    fn ring_root_witness() -> Vec<u8> {
+        hex_bytes(DOTCELL_RING_ROOT_WITNESS)
+    }
+
     fn dotcell_segment<'a>(
         decode: &'a CellDeterministicDecode,
         label: &str,
@@ -6357,7 +6557,8 @@ mod tests {
         let data = hex_bytes(DOTCELL_SUPPORT_DATA);
         let info = dotcell_name_info(&data);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis =
+            analyze_with(&info, &data, Some(&support_witness())).expect("cell data analysis");
         let decode = analysis.deterministic.expect("dotcell name decode");
         assert_eq!(decode.kind, "dotcell_name");
         assert!(
@@ -6430,7 +6631,8 @@ mod tests {
         data.extend_from_slice(b"shop.support");
         let info = dotcell_name_info(&data);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis =
+            analyze_with(&info, &data, Some(&support_witness())).expect("cell data analysis");
         let decode = analysis.deterministic.expect("dotcell sub-name decode");
         assert_eq!(decode.kind, "dotcell_name");
         let label = dotcell_segment(&decode, "label");
@@ -6452,7 +6654,8 @@ mod tests {
         let data = hex_bytes(DOTCELL_RING_ROOT_DATA);
         let info = dotcell_name_info(&data);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis =
+            analyze_with(&info, &data, Some(&ring_root_witness())).expect("cell data analysis");
         let decode = analysis.deterministic.expect("dotcell ring root decode");
         assert_eq!(decode.kind, "dotcell_ring_root");
         assert!(decode.summary.contains("ring root"), "{}", decode.summary);
@@ -6471,7 +6674,8 @@ mod tests {
         data[78..98].copy_from_slice(&[0xab; 20]);
         let info = dotcell_name_info(&data);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis =
+            analyze_with(&info, &data, Some(&support_witness())).expect("cell data analysis");
         let decode = analysis.deterministic.expect("dotcell name decode");
         let manager = dotcell_segment(&decode, "manager_hash20");
         assert!(
@@ -6486,17 +6690,31 @@ mod tests {
         );
     }
 
+    /// Re-pinned in re-sync round C (rule 7: a Cells Account cell the one
+    /// read cannot read is an ordinary cell in the API as on both sync
+    /// paths). It was `test_analyze_cell_data_dotcell_undecodable_is_an_error`,
+    /// which pinned an error ("dotcell", "need>=98") for an Account-typed
+    /// cell of 97 bytes: the cell page answered 500. Now it has no `.cell`
+    /// decode and no error; nor has a name whose own-index witness is
+    /// missing, while the same name with its witness is decoded.
     #[test]
-    fn test_analyze_cell_data_dotcell_undecodable_is_an_error() {
-        let mut data = hex_bytes(DOTCELL_SUPPORT_DATA);
-        data.truncate(97);
-        let info = dotcell_name_info(&data);
+    fn test_analyze_cell_data_dotcell_the_read_cannot_read_has_no_decode() {
+        let mut short = hex_bytes(DOTCELL_SUPPORT_DATA);
+        short.truncate(97);
+        let info = dotcell_name_info(&short);
+        let analysis = analyze_with(&info, &short, Some(&support_witness()))
+            .expect("an ordinary cell is no error");
+        assert!(analysis.deterministic.is_none(), "{analysis:?}");
 
-        let err = analyze_cell_data(&info, &data)
-            .expect_err("an Account-typed cell whose data does not decode is an invariant break");
-        let text = format!("{err:#}");
-        assert!(text.contains("dotcell"), "{text}");
-        assert!(text.contains("need>=98"), "{text}");
+        let data = hex_bytes(DOTCELL_SUPPORT_DATA);
+        let info = dotcell_name_info(&data);
+        let without_witness = analyze(&info, &data).expect("an ordinary cell is no error");
+        assert!(
+            without_witness.deterministic.is_none(),
+            "{without_witness:?}"
+        );
+        let with_witness = analyze_with(&info, &data, Some(&support_witness())).unwrap();
+        assert_eq!(with_witness.deterministic.unwrap().kind, "dotcell_name");
     }
 
     #[test]
@@ -6504,7 +6722,8 @@ mod tests {
         let data = hex_bytes(DOTCELL_SUPPORT_DATA);
         let info = dotcell_name_info(&data);
 
-        let analysis = analyze_cell_data(&info, &data).expect("cell data analysis");
+        let analysis =
+            analyze_with(&info, &data, Some(&support_witness())).expect("cell data analysis");
         assert!(analysis.deterministic.is_some());
         assert!(analysis.heuristic_guesses.is_empty());
         assert!(
@@ -6527,7 +6746,7 @@ mod tests {
             ..make_payload()
         });
         let data = vec![0x01, 0x9f, 0x24];
-        let analysis = analyze_cell_data(&price, &data).expect("cell data analysis");
+        let analysis = analyze(&price, &data).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
         assert_eq!(analysis.heuristic_guesses[0].kind, "script_hint");
         assert!(
@@ -6542,7 +6761,7 @@ mod tests {
             lock_args: vec![0x11; 40],
             ..make_payload()
         });
-        let analysis = analyze_cell_data(&sale, &[]).expect("cell data analysis");
+        let analysis = analyze(&sale, &[]).expect("cell data analysis");
         assert!(analysis.deterministic.is_none());
         assert_eq!(analysis.heuristic_guesses[0].kind, "script_hint");
         assert!(

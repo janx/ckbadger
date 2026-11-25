@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Default Lock"
 description = "SECP256K1/blake160 is the default lock script to verify CKB transaction signature."
 
@@ -10,9 +18,13 @@ codec = "secp256k1_blake160"
 canonical_ref_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
 version_hash = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_sighash_all.c:113,174 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
 version_hash = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_sighash_all.c:113,174 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"

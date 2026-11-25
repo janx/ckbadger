@@ -67,6 +67,7 @@ describe('renderMarkdownPage', () => {
       commitmentTxHash: null,
       delayEpoch: null,
       delayEpochDecoded: null,
+      delaySince: null,
       settlementBlock: null,
       settlementTimestamp: null,
       settlementTxHash: null,
@@ -77,6 +78,7 @@ describe('renderMarkdownPage', () => {
       timeline: [
         { event: 'open', blockNumber: 42, txHash: '0xfunding', timestamp: '2026-09-08T00:00:00Z' },
       ],
+      closeCommitmentChannelId: null,
     };
     vi.mocked(api.getFiberChannels).mockResolvedValue(
       pagedRead({
@@ -1120,6 +1122,50 @@ describe('renderMarkdownPage', () => {
       cursor: undefined,
       action: undefined,
     });
+  });
+
+  // Re-sync round C, round 2, R1: a class issued from a cell this index reads as no m-NFT issuer
+  // has `issuer: null`; the page says so and names the issuer id (it read `item.issuer.issuerId`).
+  it('renders mnft item detail markdown whose class has no issuer cell this index reads', async () => {
+    vi.mocked(api.getMnftItemDetail).mockResolvedValue({
+      nftId: '0xmnft',
+      standard: 'm-nft',
+      isLive: true,
+      ownerLockHash: '0xowner',
+      createdAtBlock: 123,
+      tokenIndex: 9,
+      characteristicHex: '0x0102',
+      configure: 1,
+      state: 0,
+      txHash: '0xtx',
+      outputIndex: 3,
+      class: {
+        classId: '0xclass',
+        issuerId: '0xissuer',
+        name: 'Class A',
+        description: 'desc',
+        renderer: 'renderer:v1',
+        total: 100,
+        issued: 9,
+        configure: 1,
+      },
+      issuer: null,
+      lifecycle: [],
+    } as any);
+    vi.mocked(api.getMnftItemActivities).mockResolvedValue(
+      pagedRead({ data: [], limit: 20, hasMore: false, nextCursor: null }) as any
+    );
+
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath('/objects/mnft/0xmnft'),
+      searchParams: new URLSearchParams(),
+      origin: 'http://localhost:3000',
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.body).toContain(
+      '## Issuer\n\nNo m-NFT issuer cell this index reads; issuer id 0xissuer.'
+    );
   });
 
   it('fails fast on invalid mnft activity action query param', async () => {

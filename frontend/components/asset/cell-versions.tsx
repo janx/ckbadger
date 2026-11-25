@@ -35,6 +35,12 @@ export interface CellVersionsProps {
   /** The first cell's label in `life` mode ("At minting"; "Issued" for an m-NFT token). */
   firstLabel?: string;
   /**
+   * In `life` mode, versions that are not one cell handed on (an m-NFT token id issued more than
+   * once; re-sync round E, round 7, P2): each is labelled by its own state alone, the first
+   * `firstLabel`, any other "Created", each "· live" or "· spent", and no "Now" / "Moved".
+   */
+  eachByItsState?: boolean;
+  /**
    * F2 identities (round 2): what the cell's lock address is to this item. A `.cell` name is held
    * under a lock every name shares; its owner is in the data, so the line says "Lock" there.
    */
@@ -48,6 +54,7 @@ export function CellVersions({
   intro,
   life = false,
   firstLabel = 'At minting',
+  eachByItsState = false,
   lockAddressLabel = 'Owner',
 }: CellVersionsProps) {
   const [active, setActive] = useState<string | null>(null);
@@ -88,13 +95,15 @@ export function CellVersions({
       ? '0%'
       : `${Number(((BigInt(capacity) * BigInt(200000)) / largest + BigInt(1)) / BigInt(2)) / 1000}%`;
   const label = (v: ItemCellVersion, i: number) =>
-    life
-      ? i === 0
-        ? firstLabel
-        : v.isLive
-          ? 'Now'
-          : 'Moved'
-      : `${i === 0 ? 'Minted cell' : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
+    life && eachByItsState
+      ? `${i === 0 ? firstLabel : 'Created'} · ${v.isLive ? 'live' : 'spent'}`
+      : life
+        ? i === 0
+          ? firstLabel
+          : v.isLive
+            ? 'Now'
+            : 'Moved'
+        : `${i === 0 ? 'Minted cell' : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
   const row = (v: ItemCellVersion, i: number) => {
     const key = `${v.txHash}:${v.outputIndex}`;
     // the version's free part, the route's (lane exactness, part B5: it was capacity − occupied, here)

@@ -536,3 +536,51 @@ describe('FiberChannelsPage while its read is paused', () => {
     expect(screen.queryByText('Loading channels…')).toBeNull();
   });
 });
+
+// Re-sync round B, rule 2 (old lane C5): a channel's parties are the opening transaction's cells
+// with no Fiber role, so a channel can have none (a splice of two funding cells, a cellbase that
+// opens one); the list says so instead of an empty cell. The channel is the API's own: the
+// force-closed fixture `crates/api/tests/api_fiber.rs` exports has no party outside the Fiber locks.
+describe('a channel with no observed party (re-sync round B)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const serve = () =>
+    server.use(
+      http.get('/api/:network/v1/fiber/network', () => HttpResponse.json(network)),
+      http.get('/api/:network/v1/fiber/channels', ({ request }) => {
+        const state = new URL(request.url).searchParams.get('state');
+        return HttpResponse.json(page([state === 'forceClosed' ? closedChannel : channel]));
+      })
+    );
+
+  it('says so in the table’s Parties cell', async () => {
+    expect(closedChannel.observedParties).toEqual([]);
+    serve();
+    render(<FiberChannelsPage />);
+    expect(await screen.findByTitle(channel.channelId)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /^force-closed, not settled/ }));
+    const table = await screen.findByRole('table', { name: 'Force-closed, not settled channels' });
+    const row = within(table).getAllByRole('row')[1];
+    expect(within(row).getAllByRole('cell')[1]).toHaveTextContent(/^no observed party$/);
+  });
+
+  it('says so on the phone row’s parties line', async () => {
+    atContainerWidth(358);
+    atViewportWidth(390);
+    serve();
+    render(<FiberChannelsPage />);
+    await screen.findAllByTestId('fiber-channel-row-mobile');
+    fireEvent.change(screen.getByRole('combobox', { name: 'state' }), {
+      target: { value: 'forceClosed' },
+    });
+    await waitFor(() =>
+      expect(
+        phoneLines(screen.getAllByTestId('fiber-channel-row-mobile')[0]).find(
+          (line) => line.key === 'parties'
+        )!.left
+      ).toBe('no observed party')
+    );
+  });
+});

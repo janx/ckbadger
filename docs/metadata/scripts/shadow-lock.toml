@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Nervape Shadow Lock"
 description = "Generic ownership delegate/proxy lock used by Nervape composing flows."
 
@@ -16,3 +24,20 @@ fields = [
 canonical_ref_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24"
 version_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24"
 canonical_hash_type = "data1"
+# no public source of the Nervape Shadow Lock was found (its args layout above says so too)
+binary_pairs = "unread"
+
+# Re-sync round E, round 6, M1: the testnet deployment the chain shows. The same binary under the
+# same `data1` reference as mainnet's: on a public testnet node at tip 23,176,817, 440 live cells
+# hold this lock (168,960 CKB), the first transaction at block 15,002,682 (the lead's census of
+# every binary whose pairs are not registered, `e13_pair_census.py`). The args layout above was
+# scanned on mainnet: testnet's cells carry the prefixes 0x00, 0x01, 0x02, 0x06, 0x07 and 0x08, and
+# three live cells hold 65-byte args, which the layout does not fit: their calls answer a stated
+# error naming the layout, as before this listing (round 7, Q5).
+[testnet]
+[[testnet.versions]]
+canonical_ref_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24"
+version_hash = "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24"
+canonical_hash_type = "data1"
+# no public source of the Nervape Shadow Lock was found, as on mainnet
+binary_pairs = "unread"

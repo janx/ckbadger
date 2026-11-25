@@ -2,6 +2,7 @@ import Link from '@/components/ui/link';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { formatStandard } from '@/components/activity-event-row';
+import { isItemDisplay } from '@/components/transaction/transaction-cell-content';
 import {
   kindOf,
   registeredName,
@@ -154,7 +155,9 @@ export function scriptGroupRows(
     i: number,
     cell: NonNullable<TransactionDetail['inputs']>[number]
   ): MatrixColumn => {
-    const display = cell.display;
+    // A collection display (a readable cluster / class cell) heads its column as the typed cell it
+    // always was: only an item display names its standard here.
+    const display = isItemDisplay(cell.display) ? cell.display : null;
     const kind = kindOf(cell);
     const top = display
       ? display.kind === 'file'

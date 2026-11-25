@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity)]
 
+use crate::parser::registry::Network;
 use std::collections::HashMap;
 
 /// Bounded channel capacity for the live sync pipeline (Fetcher → Parser → Writer).
@@ -92,6 +93,7 @@ pub(crate) fn resolve_parsed_input<'a>(
 }
 
 pub(crate) fn compute_parser_input_capacities_and_fees(
+    network: crate::parser::registry::Network,
     all_tx_data: &mut [TxData],
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
@@ -118,7 +120,7 @@ pub(crate) fn compute_parser_input_capacities_and_fees(
                 .as_ref()
                 .zip(info.type_hash_type)
                 .is_some_and(|(hash, hash_type)| {
-                    DaoParser::is_dao_code_hash(hash.as_slice(), hash_type)
+                    DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
                 })
             {
                 has_dao_input = true;
@@ -222,11 +224,12 @@ impl BatchFailureTracker {
 /// `classify_type_script_semantic_tag` derives from the same
 /// `UdtParser::is_udt_code_hash_bytes` test.
 pub(crate) fn token_daily_member<'a>(
+    network: crate::parser::registry::Network,
     type_script_hash: Option<&'a [u8]>,
     type_code_hash: Option<&[u8]>,
     type_hash_type: Option<i16>,
 ) -> Option<&'a [u8]> {
-    UdtParser::is_udt_code_hash_bytes(type_code_hash?, type_hash_type?)?;
+    UdtParser::is_udt_code_hash_bytes(network, type_code_hash?, type_hash_type?)?;
     type_script_hash
 }
 
@@ -327,6 +330,7 @@ pub(crate) fn add_token_daily_tx(
 /// sync's `binary_facts::cell_semantic_tag` tags it (lane "rvom harvest",
 /// P2d). A type script's args come with its pair from every caller.
 pub fn classify_type_script_semantic_tag(
+    network: crate::parser::registry::Network,
     type_code_hash: Option<&[u8]>,
     type_hash_type: Option<i16>,
     type_args: Option<&[u8]>,
@@ -340,36 +344,38 @@ pub fn classify_type_script_semantic_tag(
         return CellSemanticTag::Plain;
     };
 
-    if DaoParser::is_dao_code_hash(type_code_hash, type_hash_type) {
+    if DaoParser::is_dao_code_hash(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Dao;
     }
 
     {
-        if let Some(standard) = UdtParser::is_udt_code_hash_bytes(type_code_hash, type_hash_type) {
+        if let Some(standard) =
+            UdtParser::is_udt_code_hash_bytes(network, type_code_hash, type_hash_type)
+        {
             return CellSemanticTag::of_udt(standard);
         }
     }
 
-    if DotbitParser::is_account_cell_type_script(type_code_hash, type_hash_type) {
+    if DotbitParser::is_account_cell_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Dotbit;
     }
 
-    if BitCellParser::is_type_script(type_code_hash, type_hash_type) {
+    if BitCellParser::is_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::BitCell;
     }
 
-    if MnftParser::is_issuer_type_script(type_code_hash, type_hash_type)
-        || MnftParser::is_class_type_script(type_code_hash, type_hash_type)
-        || MnftParser::is_token_type_script(type_code_hash, type_hash_type)
+    if MnftParser::is_issuer_type_script(network, type_code_hash, type_hash_type)
+        || MnftParser::is_class_type_script(network, type_code_hash, type_hash_type)
+        || MnftParser::is_token_type_script(network, type_code_hash, type_hash_type)
     {
         return CellSemanticTag::Mnft;
     }
 
-    if SporeParser::is_cluster_type_script(type_code_hash, type_hash_type) {
+    if SporeParser::is_cluster_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Cluster;
     }
 
-    if DidCkbParser::is_type_script(type_code_hash, type_hash_type) {
+    if DidCkbParser::is_type_script(network, type_code_hash, type_hash_type) {
         return if type_args.is_some_and(DidCkbParser::is_item_id) {
             CellSemanticTag::DidCkb
         } else {
@@ -377,19 +383,23 @@ pub fn classify_type_script_semantic_tag(
         };
     }
 
-    if DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {
+    if DotCellParser::is_account_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::DotCell;
     }
 
-    if SporeParser::is_spore_nft_type_script(type_code_hash, type_hash_type) {
+    if SporeParser::is_spore_nft_type_script(network, type_code_hash, type_hash_type) {
         return CellSemanticTag::Spore;
     }
 
     CellSemanticTag::Plain
 }
 
-pub(crate) fn classify_bulk_cell_semantic_tag(cell: &ParsedCell) -> CellSemanticTag {
+pub(crate) fn classify_bulk_cell_semantic_tag(
+    network: crate::parser::registry::Network,
+    cell: &ParsedCell,
+) -> CellSemanticTag {
     classify_type_script_semantic_tag(
+        network,
         cell.type_code_hash.as_deref(),
         cell.type_hash_type,
         cell.type_args.as_deref(),
@@ -397,8 +407,12 @@ pub(crate) fn classify_bulk_cell_semantic_tag(cell: &ParsedCell) -> CellSemantic
 }
 
 /// Classify a resolved input cell (from the store) into a semantic tag.
-pub(crate) fn classify_live_cell_semantic_tag(cell: &LiveCellInfo) -> CellSemanticTag {
+pub(crate) fn classify_live_cell_semantic_tag(
+    network: crate::parser::registry::Network,
+    cell: &LiveCellInfo,
+) -> CellSemanticTag {
     classify_type_script_semantic_tag(
+        network,
         cell.type_code_hash.as_ref().map(|hash| hash.as_slice()),
         cell.type_hash_type,
         cell.type_args.as_deref(),
@@ -429,33 +443,6 @@ fn parse_script_reference_hash_type(
     }
 }
 
-/// Collection id for a **consumed** object cell — the input side of the object
-/// daily deltas.
-///
-/// This must agree, protocol for protocol, with the two other classifiers:
-/// `dao_helpers::classify_object_collection_id` (the output/creation side) and
-/// `bulk_build::owners::object::classify_nft_collection_from_protocol` (bulk
-/// build). A protocol classified on creation but not on consumption leaves its
-/// collection's daily row permanently inflated by the consumed cell.
-pub(crate) fn consumed_object_collection_id(
-    type_code_hash: &[u8],
-    type_hash_type: i16,
-    type_args: Option<&[u8]>,
-) -> Option<Vec<u8>> {
-    // ONE classifier for all three sides. The consume side used to carry its
-    // own predicate list that omitted `.bit Cell`, so every consumed `.bit Cell`
-    // left its capacity in the sentinel collection's daily row forever
-    // (mainnet: +45,699,990,586 shannons by 2026-09-23).
-    //
-    // It also resolved the mNFT collection through `mnft_type_index` rather
-    // than the type args. Both yield `type_args[..24]` — the index is written
-    // as `token.class_id`, which `MnftParser` parses from exactly those bytes
-    // (`parser/mnft.rs:201`) — but the lookup answers `None` for a cell the
-    // index never captured while creation still counted it. Pinned by
-    // `consumed_mnft_collection_matches_the_type_index`.
-    classify_object_collection_id(type_code_hash, type_hash_type, type_args.unwrap_or(&[]))
-}
-
 /// Everything the parser stage precomputes for one live batch from the parsed
 /// transactions and their resolved inputs: the batch's own cell infos (Pass 1),
 /// input capacities and fees (Pass 2), the parser cell cache, and every
@@ -475,16 +462,24 @@ pub(crate) struct LiveBatchPrecompute {
     pub(crate) cluster_daily_changes: EntityDailyChanges<UndatedEntityKey>,
     pub(crate) object_type_index_changes: BlockIndexChanges<MnftTypeIndex>,
     pub(crate) object_daily_changes: EntityDailyChanges<UndatedEntityKey>,
+    /// The one protocol read of every transaction's outputs, in
+    /// `all_tx_data` order (`batch::live_protocol_outputs`): the precompute's
+    /// type indexes and dailies go by it, and the writer creates the items
+    /// it read and marks the cells it could not, without reading again.
+    pub(crate) protocol_outputs: Vec<LiveProtocolOutputs>,
     phase_metrics: ParserPrecomputePhaseMetrics,
 }
 
+/// `network` is the indexer's network (`Config::network`), which the one
+/// protocol read names the `.cell` namespace by.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn precompute_live_batch(
-    store: &ckbadger_store::CkbadgerStore,
     cell_cache: &dashmap::DashMap<([u8; 32], i16), CachedCellInfo>,
     all_tx_data: &mut [TxData],
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     start_block: u64,
     end_block: u64,
+    network: Network,
 ) -> Result<LiveBatchPrecompute> {
     let mut precompute_phase_metrics = ParserPrecomputePhaseMetrics::default();
 
@@ -516,6 +511,7 @@ pub(crate) fn precompute_live_batch(
                 }
             };
             let udt_amount = match parse_parsed_cell_udt_amount(
+                network,
                 cell,
                 &tx_data.hash,
                 output_index_i16,
@@ -558,9 +554,12 @@ pub(crate) fn precompute_live_batch(
 
     // Pass 2: Compute input capacity + fee
     let compute_fee_started = Instant::now();
-    if let Err(err) =
-        compute_parser_input_capacities_and_fees(all_tx_data, input_cell_info, &batch_cell_infos)
-    {
+    if let Err(err) = compute_parser_input_capacities_and_fees(
+        network,
+        all_tx_data,
+        input_cell_info,
+        &batch_cell_infos,
+    ) {
         error!(
             start_block,
             end_block, "Parser: invalid tx fee accounting: {}", err
@@ -591,6 +590,10 @@ pub(crate) fn precompute_live_batch(
     let mut object_daily_changes = EntityDailyChanges::<UndatedEntityKey>::new();
     let mut spore_type_index_cache: HashMap<Vec<u8>, Option<SporeTypeIndex>> = HashMap::new();
     let mut object_type_index_cache: HashMap<Vec<u8>, Option<MnftTypeIndex>> = HashMap::new();
+    // The one protocol read of each transaction's outputs: the created side
+    // of the item dailies goes by it, and the writer creates the items it
+    // read and marks the cells it could not.
+    let mut protocol_outputs: Vec<LiveProtocolOutputs> = Vec::with_capacity(all_tx_data.len());
 
     // `EntityDailyChanges::add` fails fast on out-of-order blocks
     // and on i128 overflow; the parser closure returns `()`, so it
@@ -659,12 +662,26 @@ pub(crate) fn precompute_live_batch(
             cell_cache.insert((tx_data.hash, output_index_i16), info.clone());
         }
 
+        // The one read of this transaction's outputs (re-sync round C,
+        // rule 1): the creation side below goes by its verdicts, and the
+        // writer takes them as they are.
+        let tx_outputs =
+            super::batch::live_protocol_outputs(tx_data, tx_data.block_number, network)
+                .map_err(|e| anyhow!("protocol read for range {start_block}-{end_block}: {e:#}"))?;
+
+        // The consumed side of the item dailies (a consumed Spore's and
+        // cluster's day, an object collection's) is the writer's, decided
+        // after the batch before is committed (`batch::consumed_item_dailies`,
+        // re-sync round C, R2): this stage runs ahead of the writer, and the
+        // store it could read here holds none of the batches it parsed
+        // before.
+
         // This tx's TOKEN_DAILY member cells, outputs then inputs;
         // `add_token_daily_tx` turns them into one contribution
         // (and one transaction) per token once both sides are seen.
         let mut tx_token_daily_members: Vec<TokenDailyMember> = Vec::new();
         // script reference usage - outputs, by each script's pair
-        for cell in &tx_data.cells {
+        for (output_index, cell) in tx_data.cells.iter().enumerate() {
             let lock_hash_type = match parse_script_reference_hash_type(
                 cell.lock_hash_type,
                 "lock",
@@ -750,6 +767,7 @@ pub(crate) fn precompute_live_batch(
                 );
             }
             if let Some(type_script_hash) = token_daily_member(
+                network,
                 cell.type_script_hash.as_deref(),
                 cell.type_code_hash.as_deref(),
                 cell.type_hash_type,
@@ -760,22 +778,17 @@ pub(crate) fn precompute_live_batch(
                     cell_occupied,
                 ));
             }
-            if let (
-                Some(type_script_hash),
-                Some(type_code_hash),
-                Some(type_hash_type),
-                Some(type_args),
-            ) = (
-                cell.type_script_hash.as_ref(),
-                cell.type_code_hash.as_ref(),
-                cell.type_hash_type,
-                cell.type_args.as_ref(),
-            ) {
-                if type_args.len() >= 32
-                    && SporeParser::is_spore_nft_type_script(type_code_hash, type_hash_type)
-                {
-                    let spore_id = type_args[..32].to_vec();
-                    let cluster_id = SporeParser::parse_spore_cluster_id_from_data(&cell.data);
+            // A created item's type index and dailies, by the one read's
+            // verdict (`tx_outputs`), as the bulk sync goes by the cell's
+            // facts: a cell the read could not read is in no collection's
+            // daily row and has no type index (re-sync round C, rules 2, 3;
+            // the DAS root AccountCell was counted in the `.bit` collection's
+            // day by its pair alone).
+            let item = tx_outputs.items.get(output_index).and_then(Option::as_ref);
+            if let (Some(type_script_hash), Some(item)) = (cell.type_script_hash.as_ref(), item) {
+                if let crate::parser::protocol_cell::CellProtocolFacts::Spore(spore) = item {
+                    let spore_id = spore.spore_id.to_vec();
+                    let cluster_id = spore.cluster_id.map(|id| id.to_vec());
                     let index = SporeTypeIndex {
                         spore_id: spore_id.clone(),
                         cluster_id: cluster_id.clone(),
@@ -794,33 +807,19 @@ pub(crate) fn precompute_live_batch(
                         i128::from(cell_occupied)
                     );
 
-                    {
-                        let effective_cluster_id =
-                            cluster_id.unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec());
-                        accumulate_daily!(
-                            cluster_daily_changes,
-                            tx_data.block_number,
-                            effective_cluster_id,
-                            i128::from(cell.capacity),
-                            i128::from(cell_occupied)
-                        );
-                    }
+                    let effective_cluster_id =
+                        cluster_id.unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec());
+                    accumulate_daily!(
+                        cluster_daily_changes,
+                        tx_data.block_number,
+                        effective_cluster_id,
+                        i128::from(cell.capacity),
+                        i128::from(cell_occupied)
+                    );
                 }
-            }
-            if let (
-                Some(type_script_hash),
-                Some(type_code_hash),
-                Some(type_hash_type),
-                Some(type_args),
-            ) = (
-                cell.type_script_hash.as_ref(),
-                cell.type_code_hash.as_ref(),
-                cell.type_hash_type,
-                cell.type_args.as_ref(),
-            ) {
-                let collection_id =
-                    classify_object_collection_id(type_code_hash, type_hash_type, type_args);
-                if let Some(collection_id) = collection_id {
+                if let Some(collection_id) =
+                    super::bulk_build::owners::object::nft_collection_of_item(item)
+                {
                     let index = MnftTypeIndex {
                         collection_id: collection_id.clone(),
                     };
@@ -968,6 +967,7 @@ pub(crate) fn precompute_live_batch(
                         );
                     }
                     if let Some(type_script_hash) = token_daily_member(
+                        network,
                         type_script_hash.as_ref().map(|hash| hash.as_slice()),
                         info.type_code_hash.as_ref().map(|hash| hash.as_slice()),
                         info.type_hash_type,
@@ -978,92 +978,10 @@ pub(crate) fn precompute_live_batch(
                             info.occupied_capacity(),
                         ));
                     }
-                    if let (Some(type_script_hash), Some(type_code_hash), Some(type_hash_type)) = (
-                        type_script_hash.as_ref(),
-                        info.type_code_hash.as_ref(),
-                        info.type_hash_type,
-                    ) {
-                        if SporeParser::is_spore_nft_type_script(type_code_hash, type_hash_type) {
-                            // KNOWN DIFFERENCE from the bulk sync, left for the
-                            // round that reworks this precompute: the consumed
-                            // Spore cell's cluster is read here through the
-                            // cache by its type script hash, which a Spore keeps
-                            // across its cells, AFTER this transaction's own
-                            // outputs filled that cache (above, the created
-                            // side). So the cell is charged to the cluster this
-                            // transaction's new cell of the Spore names; the
-                            // bulk sync charges it to the cluster the consumed
-                            // cell's own data names (`ObjectOwner`,
-                            // `record_spore_daily_delta`, by the input's facts).
-                            // The two differ only for a Spore whose data changes
-                            // inside one transaction (another cluster), which
-                            // the Spore contract's source refuses: a transfer
-                            // keeps the whole `SporeData`
-                            // (`ModifySporePermanentField`; that every deployed
-                            // binary is that source is not established). Seen
-                            // in lane "rvom harvest, re-sync set", round A,
-                            // part 3, on a chain the contract refuses.
-                            let spore_index = match load_optional_index_from_store(
-                                &mut spore_type_index_cache,
-                                type_script_hash,
-                                "spore_type",
-                                || store.get_spore_type_index(type_script_hash),
-                            ) {
-                                Ok(index) => index,
-                                Err(e) => {
-                                    error!(
-                                        start_block,
-                                        end_block, "Parser: failed to load spore type index: {}", e
-                                    );
-                                    return Err(anyhow!(
-                                        "failed to load spore type index for range {}-{}: {}",
-                                        start_block,
-                                        end_block,
-                                        e
-                                    ));
-                                }
-                            };
-                            if let Some(index) = spore_index {
-                                accumulate_daily!(
-                                    spore_daily_changes,
-                                    tx_data.block_number,
-                                    index.spore_id.clone(),
-                                    -i128::from(info.capacity),
-                                    -i128::from(info.occupied_capacity())
-                                );
-
-                                {
-                                    let effective_cluster_id =
-                                        index.cluster_id.unwrap_or_else(|| {
-                                            SOLE_SPORES_SENTINEL_COLLECTION.to_vec()
-                                        });
-                                    accumulate_daily!(
-                                        cluster_daily_changes,
-                                        tx_data.block_number,
-                                        effective_cluster_id,
-                                        -i128::from(info.capacity),
-                                        -i128::from(info.occupied_capacity())
-                                    );
-                                }
-                            }
-                        }
-                        if let Some(collection_id) = consumed_object_collection_id(
-                            type_code_hash,
-                            type_hash_type,
-                            info.type_args.as_deref(),
-                        ) {
-                            accumulate_daily!(
-                                object_daily_changes,
-                                tx_data.block_number,
-                                collection_id,
-                                -i128::from(info.capacity),
-                                -i128::from(info.occupied_capacity())
-                            );
-                        }
-                    }
                 }
             }
         }
+        protocol_outputs.push(tx_outputs);
 
         if let Err(e) = add_token_daily_tx(
             &mut token_daily_changes,
@@ -1124,6 +1042,7 @@ pub(crate) fn precompute_live_batch(
         cluster_daily_changes,
         object_type_index_changes,
         object_daily_changes,
+        protocol_outputs,
         phase_metrics: precompute_phase_metrics,
     })
 }
@@ -1381,6 +1300,7 @@ impl Indexer {
             cluster_daily_changes: EntityDailyChanges<UndatedEntityKey>,
             object_type_index_changes: BlockIndexChanges<MnftTypeIndex>,
             object_daily_changes: EntityDailyChanges<UndatedEntityKey>,
+            protocol_outputs: Vec<LiveProtocolOutputs>,
             parser_perf_sample: ParserBatchPerfSample,
         }
 
@@ -1418,6 +1338,7 @@ impl Indexer {
         let repo_for_parser = self.repo.clone();
         let reorg_check_request_for_parser = Arc::clone(&self.reorg_check_request);
         let run_id_for_parser = self.run_id.clone();
+        let network_for_parser = self.config.network();
         // Throttles the warnings of frozen-budget waits for the task's life.
         let frozen_budget_waits = RepeatedWarningTracker::default();
         let cell_lookup_stats_for_parser = Arc::clone(&self.parser_cell_lookup_stats);
@@ -1443,8 +1364,10 @@ impl Indexer {
 
                 let blocks_ref = Arc::clone(&blocks);
                 let (all_parsed_blocks, mut all_tx_data, all_input_outpoints) =
-                    match tokio::task::spawn_blocking(move || parse_blocks_parallel(&blocks_ref))
-                        .await
+                    match tokio::task::spawn_blocking(move || {
+                        parse_blocks_parallel(network_for_parser, &blocks_ref)
+                    })
+                    .await
                     {
                         Ok(Ok(parsed)) => parsed,
                         Ok(Err(e)) => {
@@ -1946,12 +1869,12 @@ impl Indexer {
                 // (moved from writer to overlap with pipeline buffering)
                 let t_precompute_parser = Instant::now();
                 let precomputed = match precompute_live_batch(
-                    writer_for_parser.store(),
                     cell_cache_for_parser.as_ref(),
                     &mut all_tx_data,
                     &input_cell_info,
                     start_block,
                     end_block,
+                    network_for_parser,
                 ) {
                     Ok(precomputed) => precomputed,
                     Err(e) => {
@@ -1975,6 +1898,7 @@ impl Indexer {
                     cluster_daily_changes,
                     object_type_index_changes,
                     object_daily_changes,
+                    protocol_outputs,
                     phase_metrics: mut precompute_phase_metrics,
                 } = precomputed;
                 let cache_evict_started = Instant::now();
@@ -2088,6 +2012,7 @@ impl Indexer {
                         cluster_daily_changes,
                         object_type_index_changes,
                         object_daily_changes,
+                        protocol_outputs,
                         parser_perf_sample,
                     })
                     .await
@@ -2200,6 +2125,7 @@ impl Indexer {
                     cluster_daily_changes,
                     object_type_index_changes,
                     object_daily_changes,
+                    protocol_outputs,
                     parser_perf_sample,
                 })) => {
                     let _batch_span = tracing::info_span!(
@@ -2526,6 +2452,7 @@ impl Indexer {
                             cluster_daily_changes,
                             object_type_index_changes,
                             object_daily_changes,
+                            protocol_outputs,
                             chain_tip,
                         )
                         .await
@@ -3335,6 +3262,7 @@ mod tests {
     /// of naming it.
     #[test]
     fn an_unresolvable_input_fails_the_parser_with_its_location() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx_hash = [0x5e; 32];
         let missing = [0x6f; 32];
         let mut all_tx_data = vec![TxData {
@@ -3360,6 +3288,7 @@ mod tests {
             semantic_tags: 0,
         }];
         let error = compute_parser_input_capacities_and_fees(
+            network,
             &mut all_tx_data,
             &HashMap::new(),
             &HashMap::new(),
@@ -3391,76 +3320,9 @@ mod tests {
     // Task 1.3 — `.bit Cell` create → consume classification symmetry
     // -----------------------------------------------------------------------
 
-    /// The live CONSUME call site must delegate to the shared classifier.
-    ///
-    /// It used to carry its own predicate list that omitted `.bit Cell`, so a
-    /// consumed `.bit Cell` was never withdrawn from the sentinel collection's
-    /// daily row. Bulk-vs-live agreement across all four sub-protocols is
-    /// covered by
-    /// `bulk_build::owners::object::tests::bulk_and_live_classify_every_object_protocol_identically`;
-    /// this pins that `pipeline.rs`'s consume path reaches that same answer.
-    #[test]
-    fn live_consume_classifies_bit_cell_like_creation() {
-        use crate::parser::bit_cell::{BIT_CELL_CODE_HASH_MAINNET, BIT_CELL_CODE_HASH_TESTNET};
-        use ckbadger_store::types::BIT_CELL_SENTINEL_COLLECTION;
-
-        for code_hash_hex in [BIT_CELL_CODE_HASH_MAINNET, BIT_CELL_CODE_HASH_TESTNET] {
-            let code_hash = hex::decode(code_hash_hex.trim_start_matches("0x")).unwrap();
-            let created = classify_object_collection_id(&code_hash, 1, &[]);
-            assert_eq!(
-                created,
-                Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
-                "the creation side already classifies `.bit Cell` ({code_hash_hex})"
-            );
-            let consumed = consumed_object_collection_id(&code_hash, 1, Some(&[]));
-            assert_eq!(
-                consumed, created,
-                "consume must classify `.bit Cell` exactly as creation does ({code_hash_hex})"
-            );
-        }
-    }
-
-    /// Create in block A, consume the same cell in block B on the same UTC+8
-    /// day: the object daily row for the `.bit Cell` sentinel must net to zero.
-    /// With the consume side blind to `.bit Cell`, the `+capacity/+occupied` of
-    /// the creation is never withdrawn.
-    #[test]
-    fn live_bit_cell_create_then_consume_nets_zero_object_daily() {
-        use crate::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
-        use ckbadger_store::types::BIT_CELL_SENTINEL_COLLECTION;
-
-        const DATE: u32 = 20_260_922;
-        const CAPACITY: i128 = 20_600_000_000;
-        const OCCUPIED: i128 = 14_100_000_000;
-
-        let code_hash = hex::decode(BIT_CELL_CODE_HASH_TESTNET.trim_start_matches("0x")).unwrap();
-
-        let mut object_daily: HashMap<(Vec<u8>, u32), (i128, i128)> = HashMap::new();
-
-        // Block A output — the live creation branch.
-        if let Some(collection_id) = classify_object_collection_id(&code_hash, 1, &[]) {
-            let entry = object_daily.entry((collection_id, DATE)).or_insert((0, 0));
-            entry.0 += CAPACITY;
-            entry.1 += OCCUPIED;
-        }
-        // Block B input — the live consume branch.
-        let consumed = consumed_object_collection_id(&code_hash, 1, Some(&[]));
-        if let Some(collection_id) = consumed {
-            let entry = object_daily.entry((collection_id, DATE)).or_insert((0, 0));
-            entry.0 -= CAPACITY;
-            entry.1 -= OCCUPIED;
-        }
-
-        assert_eq!(
-            object_daily.get(&(BIT_CELL_SENTINEL_COLLECTION.to_vec(), DATE)),
-            Some(&(0i128, 0i128)),
-            "a `.bit Cell` created and consumed on the same day must leave a net-zero \
-             object daily delta; a non-zero value is capacity that never comes back"
-        );
-    }
-
     #[test]
     fn bulk_semantic_tag_classifies_real_did_ckb_cells() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::parser::cell::CellParser;
         use crate::parser::dotbit::DotbitWitnessBundle;
         use crate::parser::test_helpers::real_did_ckb;
@@ -3475,7 +3337,7 @@ mod tests {
             (real_did_ckb::cell_20(), real_did_ckb::CELL_20_ARGS),
         ] {
             let cell = CellParser::parse_output(&output, data_hex).expect("parsed cell");
-            let tag = classify_bulk_cell_semantic_tag(&cell);
+            let tag = classify_bulk_cell_semantic_tag(network, &cell);
             assert_eq!(
                 tag,
                 CellSemanticTag::DidCkb,
@@ -3485,12 +3347,13 @@ mod tests {
             let facts = parse_protocol_facts(
                 &cell,
                 tag,
+                Network::Testnet,
                 &DotbitWitnessBundle::default(),
                 None,
                 &[0u8; 32],
                 0,
+                1,
             )
-            .expect("protocol facts")
             .expect("did:ckb cell must produce protocol facts");
             match facts {
                 CellProtocolFacts::DidCkb(did) => {
@@ -3601,6 +3464,18 @@ mod tests {
             hash_type: "type".to_string(),
             args: format!("0x{}", hex::encode(account_id)),
         }
+    }
+
+    /// [`create_dotbit_account_cell_data`] whose account data hash (its first
+    /// 32 bytes) commits to `witness`'s `new` AccountCellData entity.
+    fn dotbit_data_committing_to(account_id: &[u8; 20], witness: &str) -> Vec<u8> {
+        use crate::parser::molecule::{parse_bytes, parse_table_fields_at_least};
+        let bytes = crate::rpc::parse_hex_to_bytes(witness);
+        let data = parse_table_fields_at_least(&bytes[7..], 3).unwrap();
+        let entity = parse_table_fields_at_least(data[2], 3).unwrap();
+        let mut cell = create_dotbit_account_cell_data(account_id);
+        cell[..32].copy_from_slice(&ckb_hash::blake2b_256(parse_bytes(entity[2]).unwrap()));
+        cell
     }
 
     fn create_dotbit_account_cell_data(account_id: &[u8; 20]) -> Vec<u8> {
@@ -3854,7 +3729,8 @@ mod tests {
         let blocks = vec![create_facts_fixture_block_with_two_txs()];
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner).expect("facts");
+            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, Network::Mainnet)
+                .expect("facts");
         let frozen = interner.snapshot_for_reads();
         let sudt_cell = arena
             .cells
@@ -3895,7 +3771,12 @@ mod tests {
     fn build_facts_arena_captures_protocol_facts_and_tx_metadata_for_bulk_build() {
         let cluster_id = [0x31; 32];
         let spore_id = [0x41; 32];
-        let dotbit_account_id = [0x51; 20];
+        // The DAS id of the name the witness states (re-sync round D, round
+        // 2, R2 (a): a witness whose name does not hash to the id names no
+        // account).
+        let dotbit_account_id: [u8; 20] = ckb_hash::blake2b_256(b"alice.bit")[..20]
+            .try_into()
+            .unwrap();
         let block = BlockResponseWithCycles {
             block: BlockView {
                 header: HeaderView {
@@ -3977,7 +3858,16 @@ mod tests {
                             ),
                             format!(
                                 "0x{}",
-                                hex::encode(create_dotbit_account_cell_data(&dotbit_account_id))
+                                // The cell commits to its witness's entity
+                                // (round 3: the read is the entity a cell
+                                // commits to).
+                                hex::encode(dotbit_data_committing_to(
+                                    &dotbit_account_id,
+                                    &encode_dotbit_account_cell_witness(
+                                        &dotbit_account_id,
+                                        "alice.bit"
+                                    )
+                                ))
                             ),
                         ],
                         witnesses: vec![
@@ -3993,7 +3883,8 @@ mod tests {
 
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner).expect("facts");
+            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, Network::Mainnet)
+                .expect("facts");
         let cluster_cell = arena
             .cells
             .iter()
@@ -4123,7 +4014,8 @@ mod tests {
 
         let interner = IdentityInterner::default();
         let (arena, _breakdown) =
-            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner).expect("should not crash");
+            build_bulk_facts_arena_from_rpc_blocks(&[block], &interner, Network::Mainnet)
+                .expect("should not crash");
 
         let dotbit_cell = arena
             .cells
@@ -4146,6 +4038,7 @@ mod tests {
     /// drift a matter of time.
     #[test]
     fn test_semantic_tag_classification_agrees_across_entry_points() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::dao::DAO_CODE_HASH;
         use crate::rpc::parse_hex_to_bytes;
 
@@ -4206,17 +4099,22 @@ mod tests {
             };
 
             assert_eq!(
-                classify_bulk_cell_semantic_tag(&parsed),
+                classify_bulk_cell_semantic_tag(network, &parsed),
                 expected,
                 "bulk classifier disagrees for {label}"
             );
             assert_eq!(
-                classify_live_cell_semantic_tag(&live),
+                classify_live_cell_semantic_tag(network, &live),
                 expected,
                 "live classifier disagrees for {label}"
             );
             assert_eq!(
-                classify_type_script_semantic_tag(type_code_hash.as_deref(), hash_type, None),
+                classify_type_script_semantic_tag(
+                    network,
+                    type_code_hash.as_deref(),
+                    hash_type,
+                    None
+                ),
                 expected,
                 "shared classifier disagrees for {label}"
             );

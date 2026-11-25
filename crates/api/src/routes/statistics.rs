@@ -1849,7 +1849,8 @@ async fn get_knowledge_size_chart(State(state): State<Arc<AppState>>) -> ApiResu
 const SHANNONS_PER_CKB: i128 = 100_000_000;
 
 /// Knowledge-size composition bucket for a typed cell's `code_hash`, derived from the
-/// shared network-agnostic `PROTOCOL_REGISTRY` (mainnet + testnet union). This replaces
+/// shared `PROTOCOL_REGISTRY`'s pairs of the API's network (re-sync round E: it read the
+/// mainnet + testnet union, which gives a type script the same answer). This replaces
 /// the former mainnet-only `UDT_CODE_HASHES` / `NFT_SPORE_CODE_HASHES` const sets, which
 /// undercounted testnet assets because they enumerated only mainnet code_hashes.
 ///
@@ -1871,10 +1872,14 @@ enum KnowledgeBucket {
     OtherTyped,
 }
 
-fn classify_knowledge_bucket(code_hash: &[u8], hash_type: u8) -> KnowledgeBucket {
+fn classify_knowledge_bucket(
+    network: ckbadger_indexer::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: u8,
+) -> KnowledgeBucket {
     // Single registry lookup; precedence Dao -> Udt -> NftSpore -> OtherTyped is preserved
     // by match-arm order (registry variants are mutually exclusive, so no overlap anyway).
-    match PROTOCOL_REGISTRY.protocol(code_hash, i16::from(hash_type)) {
+    match PROTOCOL_REGISTRY.protocol_on(network, code_hash, i16::from(hash_type)) {
         Some(ProtocolScript::Dao) => KnowledgeBucket::Dao,
         Some(ProtocolScript::Sudt | ProtocolScript::Xudt) => KnowledgeBucket::Udt,
         Some(ProtocolScript::SporeNft | ProtocolScript::SporeDid | ProtocolScript::Cluster) => {
@@ -1943,6 +1948,7 @@ fn build_liquid_supply_by_date_map(
 async fn get_common_knowledge_composition_chart(
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<StackedAreaChartResponse> {
+    let network = state.network();
     let chain = load_chain_time(&state.store).await?;
     let cache_key = complete_days_cache_key("chart:common-knowledge-composition:v2", chain)?;
     let cache_key = cache_key.as_str();
@@ -2022,7 +2028,7 @@ async fn get_common_knowledge_composition_chart(
             let used_delta = delta.owned_knowledge_delta;
             *type_daily_delta.entry(date).or_insert(0) += used_delta;
 
-            match classify_knowledge_bucket(&code_hash, hash_type) {
+            match classify_knowledge_bucket(network, &code_hash, hash_type) {
                 KnowledgeBucket::Dao => *dao_daily_delta.entry(date).or_insert(0) += used_delta,
                 KnowledgeBucket::Udt => *udt_daily_delta.entry(date).or_insert(0) += used_delta,
                 KnowledgeBucket::NftSpore => {
@@ -5536,16 +5542,24 @@ mod tests {
 
     /// The bucket of a type script under its code hash's registered pair (the
     /// registry's first pair with that code hash; `type` for an unknown one):
-    /// a bucket is the pair's (resync/protocol-pairs).
+    /// a bucket is the pair's (resync/protocol-pairs), on the network whose
+    /// registry lists it, mainnet first (re-sync round E, rule 1: a reference
+    /// is its own network's alone).
     fn bucket(hex_str: &str) -> KnowledgeBucket {
+        use ckbadger_indexer::parser::registry::Network;
         let code_hash = code_hash_bytes(hex_str);
-        let hash_type = PROTOCOL_REGISTRY
-            .protocol_pairs()
-            .filter(|((hash, _), _)| *hash == code_hash.as_slice())
-            .map(|((_, hash_type), _)| hash_type)
-            .min()
-            .unwrap_or(1);
-        classify_knowledge_bucket(&code_hash, hash_type)
+        let (network, hash_type) = [Network::Mainnet, Network::Testnet]
+            .into_iter()
+            .find_map(|network| {
+                PROTOCOL_REGISTRY
+                    .protocol_pairs_on(network)
+                    .filter(|((hash, _), _)| *hash == code_hash.as_slice())
+                    .map(|((_, hash_type), _)| hash_type)
+                    .min()
+                    .map(|hash_type| (network, hash_type))
+            })
+            .unwrap_or((Network::Mainnet, 1));
+        classify_knowledge_bucket(network, &code_hash, hash_type)
     }
 
     #[test]

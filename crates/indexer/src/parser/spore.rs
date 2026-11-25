@@ -1,9 +1,10 @@
 use ckbadger_store::types::SporeMediaProfile;
 
-use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
+use crate::rpc::{parse_hex_to_bytes, CellOutput};
 
 use super::bytes_to_safe_string;
 use super::cell::ParsedCell;
+use super::molecule::{bytes_in, bytes_opt_in, table_field_ranges_at_least};
 use super::script::ScriptParser;
 
 // Mainnet Spore v2 (latest)
@@ -54,27 +55,42 @@ impl SporeParser {
     /// Spore NFT type scripts only. did:ckb is an independent identity
     /// protocol handled by `DidCkbParser`; it must never enter the Spore
     /// object pipeline.
-    pub fn is_spore_nft_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_spore_nft_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::SporeNft,
         )
     }
 
-    pub fn is_cluster_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_cluster_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::Cluster,
         )
     }
 
-    pub fn parse_spore_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedSporeCell> {
+    pub fn parse_spore_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedSporeCell> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_spore_nft_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -99,12 +115,15 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_spore_parsed_cell(cell: &ParsedCell) -> Option<ParsedSporeCell> {
+    pub fn parse_spore_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedSporeCell> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
         let type_args = cell.type_args.as_ref()?;
         let type_script_hash = cell.type_script_hash.as_ref()?;
 
-        if !Self::is_spore_nft_type_script(type_code_hash, cell.type_hash_type?) {
+        if !Self::is_spore_nft_type_script(network, type_code_hash, cell.type_hash_type?) {
             return None;
         }
 
@@ -124,11 +143,16 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_cluster_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedClusterCell> {
+    pub fn parse_cluster_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedClusterCell> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
 
         if !Self::is_cluster_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -151,11 +175,14 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_cluster_parsed_cell(cell: &ParsedCell) -> Option<ParsedClusterCell> {
+    pub fn parse_cluster_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedClusterCell> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
         let type_args = cell.type_args.as_ref()?;
         let type_script_hash = cell.type_script_hash.as_ref()?;
-        if !Self::is_cluster_type_script(type_code_hash, cell.type_hash_type?)
+        if !Self::is_cluster_type_script(network, type_code_hash, cell.type_hash_type?)
             || type_args.len() != 32
         {
             return None;
@@ -171,50 +198,6 @@ impl SporeParser {
         })
     }
 
-    pub fn parse_spores(tx: &TransactionView) -> Vec<ParsedSporeCell> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_spore_cell(output, data_hex))
-            .collect()
-    }
-
-    pub fn parse_spores_with_output_indices(tx: &TransactionView) -> Vec<(usize, ParsedSporeCell)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_spore_cell(output, data_hex).map(|spore| (output_index, spore))
-            })
-            .collect()
-    }
-
-    pub fn parse_clusters(tx: &TransactionView) -> Vec<ParsedClusterCell> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_cluster_cell(output, data_hex))
-            .collect()
-    }
-
-    pub fn parse_clusters_with_output_indices(
-        tx: &TransactionView,
-    ) -> Vec<(usize, ParsedClusterCell)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_cluster_cell(output, data_hex).map(|cluster| (output_index, cluster))
-            })
-            .collect()
-    }
-
     pub fn parse_spore_cluster_id_from_data(data: &[u8]) -> Option<Vec<u8>> {
         Self::parse_spore_data(data).and_then(|parsed| parsed.cluster_id)
     }
@@ -227,114 +210,137 @@ impl SporeParser {
         Self::parse_spore_data(data).map(|parsed| parsed.content)
     }
 
-    fn parse_spore_data(data: &[u8]) -> Option<SporeData> {
-        if data.len() < 16 {
-            return None;
-        }
-
-        let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-        if data.len() < total_size || total_size < 16 {
-            return None;
-        }
-
-        let offset_content_type = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-        let offset_content = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-        let offset_cluster_id = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
-
-        let content_type = Self::read_bytes_field(data, offset_content_type, offset_content)?;
-        let content_type_str = bytes_to_safe_string(&content_type);
-
-        let content = Self::read_bytes_field(data, offset_content, offset_cluster_id)?;
-
-        let cluster_id = if offset_cluster_id < total_size {
-            Self::read_bytes_opt_field(data, offset_cluster_id, total_size)
-        } else {
-            None
+    /// Where a `SporeData` table's fields lie in a cell's data, read as every
+    /// Spore contract version reads it (`SporeData::from_compatible_slice`,
+    /// spore-contract 0.1.0 to master): a molecule table whose total size is
+    /// the data's length, of at least three fields (a compatible table may
+    /// append more, which are not read), field `k` the bytes from offset `k`
+    /// to offset `k + 1`; `content_type` and `content` a `Bytes` filling its
+    /// field exactly, the cluster id field 2 and nothing else, a `BytesOpt`
+    /// (an empty field is no cluster). [`Self::parse_spore_data`] is this
+    /// layout's bytes and the API's cell data decode places its segments by
+    /// it, so the bytes of a Spore are read one way (re-sync round C, round
+    /// 2, R3). `None` exactly where the contract finds no `SporeData`.
+    pub fn spore_data_layout(data: &[u8]) -> Option<SporeDataLayout> {
+        let fields = table_field_ranges_at_least(data, 3)?;
+        let field = |index: usize| -> Option<SporeBytesField> {
+            let range = &fields[index];
+            Some(SporeBytesField {
+                start: range.start,
+                value: bytes_in(data, range)?,
+            })
         };
-
-        Some(SporeData {
-            content_type: content_type_str,
+        let content_type = field(0)?;
+        let content = field(1)?;
+        let cluster_id = bytes_opt_in(data, &fields[2])?.map(|value| SporeBytesField {
+            start: fields[2].start,
+            value,
+        });
+        Some(SporeDataLayout {
+            total_size: data.len(),
+            fields,
+            content_type,
             content,
             cluster_id,
         })
     }
 
-    fn parse_cluster_data(data: &[u8]) -> Option<ClusterData> {
-        if data.len() < 12 {
-            return None;
-        }
+    pub(crate) fn parse_spore_data(data: &[u8]) -> Option<SporeData> {
+        let layout = Self::spore_data_layout(data)?;
+        Some(SporeData {
+            content_type: bytes_to_safe_string(&data[layout.content_type.value.clone()]),
+            content: data[layout.content.value].to_vec(),
+            cluster_id: layout.cluster_id.map(|field| data[field.value].to_vec()),
+        })
+    }
 
-        let total_size = u32::from_le_bytes(data[0..4].try_into().ok()?) as usize;
-        if data.len() < total_size || total_size < 12 {
-            return None;
-        }
-
-        let offset_name = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
-        let offset_description = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-
-        // The first offset is the table-header size. V1 has two fields
-        // (12 bytes), so data[12..16] is the name's length, not an offset.
-        // V2 and compatible extended tables have a third field offset.
-        let end_of_description = match offset_name {
-            12 => total_size,
-            first_offset if first_offset >= 16 => {
-                u32::from_le_bytes(data.get(12..16)?.try_into().ok()?) as usize
-            }
-            _ => return None,
+    /// Where a `ClusterData` table's fields lie, read as the Cluster
+    /// contracts read it: 0.1.0 `ClusterData::from_slice` (two fields), 0.2.x
+    /// `ClusterDataV2::from_compatible_slice` (name, description, mutant id,
+    /// and any appended field, not read). A molecule table whose total size
+    /// is the data's length, of at least two fields, `name` and
+    /// `description` a `Bytes` filling its field exactly, a third field (V2's
+    /// `mutant_id`) a `BytesOpt` (re-sync round C, round 2, R3). [`Self::parse_cluster_data`] is this layout's bytes; the
+    /// API's per-item readers place their fields by it. `None` where no
+    /// contract version finds a `ClusterData`.
+    pub fn cluster_data_layout(data: &[u8]) -> Option<ClusterDataLayout> {
+        let fields = table_field_ranges_at_least(data, 2)?;
+        let field = |index: usize| -> Option<SporeBytesField> {
+            let range = &fields[index];
+            Some(SporeBytesField {
+                start: range.start,
+                value: bytes_in(data, range)?,
+            })
         };
-
-        let name = Self::read_bytes_field(data, offset_name, offset_description)
-            .map(|b| bytes_to_safe_string(&b));
-
-        let description = Self::read_bytes_field(data, offset_description, end_of_description)
-            .map(|b| bytes_to_safe_string(&b));
-
-        Some(ClusterData { name, description })
+        let name = field(0)?;
+        let description = field(1)?;
+        let mutant_id = match fields.get(2) {
+            Some(range) => bytes_opt_in(data, range)?.map(|value| SporeBytesField {
+                start: range.start,
+                value,
+            }),
+            None => None,
+        };
+        Some(ClusterDataLayout {
+            total_size: data.len(),
+            fields,
+            name,
+            description,
+            mutant_id,
+        })
     }
 
-    fn read_bytes_field(data: &[u8], start: usize, end: usize) -> Option<Vec<u8>> {
-        if start >= end || start + 4 > data.len() {
-            return None;
-        }
-
-        let content_len = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-        let content_start = start + 4;
-
-        if content_start + content_len > data.len() {
-            return None;
-        }
-
-        Some(data[content_start..content_start + content_len].to_vec())
-    }
-
-    fn read_bytes_opt_field(data: &[u8], start: usize, end: usize) -> Option<Vec<u8>> {
-        if start >= end || start >= data.len() {
-            return None;
-        }
-
-        if start + 4 > data.len() {
-            return None;
-        }
-
-        let opt_header = u32::from_le_bytes(data[start..start + 4].try_into().ok()?) as usize;
-
-        if opt_header == 0 {
-            return None;
-        }
-
-        Self::read_bytes_field(data, start, end)
+    pub(crate) fn parse_cluster_data(data: &[u8]) -> Option<ClusterData> {
+        let layout = Self::cluster_data_layout(data)?;
+        Some(ClusterData {
+            name: Some(bytes_to_safe_string(&data[layout.name.value])),
+            description: Some(bytes_to_safe_string(&data[layout.description.value])),
+        })
     }
 }
 
-struct SporeData {
-    content_type: String,
-    content: Vec<u8>,
-    cluster_id: Option<Vec<u8>>,
+/// Where a `SporeData` table's fields lie ([`SporeParser::spore_data_layout`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SporeDataLayout {
+    pub total_size: usize,
+    /// Every field's range, in order: three, or more in a compatible table.
+    pub fields: Vec<std::ops::Range<usize>>,
+    pub content_type: SporeBytesField,
+    pub content: SporeBytesField,
+    /// Field 2, a `BytesOpt`: `None` when the field is empty (no cluster).
+    pub cluster_id: Option<SporeBytesField>,
 }
 
-struct ClusterData {
-    name: Option<String>,
-    description: Option<String>,
+/// Where a `ClusterData` table's fields lie ([`SporeParser::cluster_data_layout`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterDataLayout {
+    pub total_size: usize,
+    /// Every field's range, in order: two, or more (V2's mutant id, appended
+    /// fields).
+    pub fields: Vec<std::ops::Range<usize>>,
+    pub name: SporeBytesField,
+    pub description: SporeBytesField,
+    /// Field 2 when the table has one (V2's `mutant_id`, a `BytesOpt`):
+    /// `None` when absent or empty.
+    pub mutant_id: Option<SporeBytesField>,
+}
+
+/// A Molecule `Bytes` field: its length word at `start`, its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SporeBytesField {
+    pub start: usize,
+    pub value: std::ops::Range<usize>,
+}
+
+pub(crate) struct SporeData {
+    pub(crate) content_type: String,
+    pub(crate) content: Vec<u8>,
+    pub(crate) cluster_id: Option<Vec<u8>>,
+}
+
+pub(crate) struct ClusterData {
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 #[cfg(test)]
@@ -421,14 +427,23 @@ mod tests {
 
     #[test]
     fn test_is_spore_nft_type_script_excludes_bit_cell_and_did_ckb() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         let spore_hash = parse_hex_to_bytes(SPORE_CODE_HASH_MAINNET_V2);
         // registered by data1
-        assert!(SporeParser::is_spore_nft_type_script(&spore_hash, 2));
+        assert!(SporeParser::is_spore_nft_type_script(
+            network,
+            &spore_hash,
+            2
+        ));
 
         let bit_cell_hash = parse_hex_to_bytes(BIT_CELL_CODE_HASH_MAINNET);
-        assert!(!SporeParser::is_spore_nft_type_script(&bit_cell_hash, 1));
+        assert!(!SporeParser::is_spore_nft_type_script(
+            network,
+            &bit_cell_hash,
+            1
+        ));
 
         // did:ckb is an independent identity protocol, never a Spore NFT.
         for did_hash in [
@@ -436,6 +451,7 @@ mod tests {
             real_did_ckb::TYPE_CODE_HASH_MAINNET,
         ] {
             assert!(!SporeParser::is_spore_nft_type_script(
+                network,
                 &parse_hex_to_bytes(did_hash),
                 1
             ));
@@ -444,45 +460,63 @@ mod tests {
         let other_hash = parse_hex_to_bytes(
             "0x0000000000000000000000000000000000000000000000000000000000000000",
         );
-        assert!(!SporeParser::is_spore_nft_type_script(&other_hash, 1));
+        assert!(!SporeParser::is_spore_nft_type_script(
+            network,
+            &other_hash,
+            1
+        ));
     }
 
     #[test]
     fn test_is_cluster_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let cluster_hash = parse_hex_to_bytes(CLUSTER_CODE_HASH_MAINNET_V2);
         // registered by data1
-        assert!(SporeParser::is_cluster_type_script(&cluster_hash, 2));
+        assert!(SporeParser::is_cluster_type_script(
+            network,
+            &cluster_hash,
+            2
+        ));
 
         let other_hash = parse_hex_to_bytes(
             "0x0000000000000000000000000000000000000000000000000000000000000000",
         );
-        assert!(!SporeParser::is_cluster_type_script(&other_hash, 1));
+        assert!(!SporeParser::is_cluster_type_script(
+            network,
+            &other_hash,
+            1
+        ));
     }
 
     #[test]
     fn test_real_did_ckb_cells_do_not_parse_as_spores() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         // did:ckb identity cells are handled by DidCkbParser; the Spore object
         // pipeline must reject them on both the live and bulk parse paths.
         for (output, data_hex) in [real_did_ckb::cell_32(), real_did_ckb::cell_20()] {
-            assert!(SporeParser::parse_spore_cell(&output, data_hex).is_none());
+            assert!(SporeParser::parse_spore_cell(network, &output, data_hex).is_none());
             let parsed_cell = CellParser::parse_output(&output, data_hex).expect("parsed cell");
-            assert!(SporeParser::parse_spore_parsed_cell(&parsed_cell).is_none());
+            assert!(SporeParser::parse_spore_parsed_cell(network, &parsed_cell).is_none());
         }
     }
 
     #[test]
     fn excludes_testnet_bit_cell_from_spore() {
+        let network = crate::parser::registry::Network::Mainnet;
         let t = parse_hex_to_bytes(
             "0x0b1f412fbae26853ff7d082d422c2bdd9e2ff94ee8aaec11240a5b34cc6e890f",
         );
-        assert!(!crate::parser::did_ckb::DidCkbParser::is_type_script(&t, 1));
-        assert!(!SporeParser::is_spore_nft_type_script(&t, 1));
+        assert!(!crate::parser::did_ckb::DidCkbParser::is_type_script(
+            network, &t, 1
+        ));
+        assert!(!SporeParser::is_spore_nft_type_script(network, &t, 1));
     }
 
     #[test]
     fn test_parse_spore_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -493,7 +527,7 @@ mod tests {
         let data = create_spore_data("image/png", b"fake png data", None);
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_spore_cell(&output, &data_hex);
+        let result = SporeParser::parse_spore_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -506,6 +540,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_cell_with_cluster() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let cluster_id = [0xab; 32];
         let output = CellOutput {
@@ -517,7 +552,7 @@ mod tests {
         let data = create_spore_data("text/plain", b"hello world", Some(&cluster_id));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_spore_cell(&output, &data_hex);
+        let result = SporeParser::parse_spore_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -527,6 +562,7 @@ mod tests {
 
     #[test]
     fn test_parse_bit_cell_is_not_spore() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_args = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -534,7 +570,7 @@ mod tests {
             type_: Some(create_bit_cell_type_script(type_args)),
         };
 
-        assert!(SporeParser::parse_spore_cell(&output, "0x0102030405").is_none());
+        assert!(SporeParser::parse_spore_cell(network, &output, "0x0102030405").is_none());
     }
 
     #[test]
@@ -548,6 +584,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_cell_non_spore_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -559,19 +596,20 @@ mod tests {
             }),
         };
 
-        let result = SporeParser::parse_spore_cell(&output, "0x");
+        let result = SporeParser::parse_spore_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_parse_spore_cell_no_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: None,
         };
 
-        let result = SporeParser::parse_spore_cell(&output, "0x");
+        let result = SporeParser::parse_spore_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
@@ -604,6 +642,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_v1_live_preserves_description() {
+        let network = crate::parser::registry::Network::Mainnet;
         for (name, description) in [
             ("Legacy", "A legacy collection"),
             ("", "描述 🦋"),
@@ -611,6 +650,7 @@ mod tests {
         ] {
             let raw = create_cluster_v1_data(name, description);
             let parsed = SporeParser::parse_cluster_cell(
+                network,
                 &cluster_v1_output(),
                 &format!("0x{}", hex::encode(&raw)),
             )
@@ -622,6 +662,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_v1_bulk_preserves_description() {
+        let network = crate::parser::registry::Network::Mainnet;
         for (name, description) in [
             ("Legacy", "A legacy collection"),
             ("", "描述 🦋"),
@@ -631,7 +672,7 @@ mod tests {
             let cell =
                 CellParser::parse_output(&cluster_v1_output(), &format!("0x{}", hex::encode(&raw)))
                     .unwrap();
-            let parsed = SporeParser::parse_cluster_parsed_cell(&cell).unwrap();
+            let parsed = SporeParser::parse_cluster_parsed_cell(network, &cell).unwrap();
             assert_eq!(parsed.name.as_deref(), Some(name));
             assert_eq!(parsed.description.as_deref(), Some(description));
             assert_eq!(
@@ -643,6 +684,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let cluster_id = "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -653,7 +695,7 @@ mod tests {
         let data = create_cluster_data("My Collection", "A collection of art");
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_cluster_cell(&output, &data_hex);
+        let result = SporeParser::parse_cluster_cell(network, &output, &data_hex);
         assert!(result.is_some());
 
         let parsed = result.unwrap();
@@ -665,6 +707,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_parsed_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -675,7 +718,8 @@ mod tests {
         let data_hex = format!("0x{}", hex::encode(&data));
         let parsed_cell = CellParser::parse_output(&output, &data_hex).expect("parsed cell");
 
-        let parsed = SporeParser::parse_spore_parsed_cell(&parsed_cell).expect("spore facts");
+        let parsed =
+            SporeParser::parse_spore_parsed_cell(network, &parsed_cell).expect("spore facts");
 
         assert_eq!(parsed.spore_id.len(), 32);
         assert_eq!(parsed.content_type, "image/png");
@@ -689,6 +733,7 @@ mod tests {
 
     #[test]
     fn test_parse_spore_parsed_cell_excludes_bit_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let type_args = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -697,11 +742,12 @@ mod tests {
         };
         let parsed_cell = CellParser::parse_output(&output, "0x0102030405").expect("parsed cell");
 
-        assert!(SporeParser::parse_spore_parsed_cell(&parsed_cell).is_none());
+        assert!(SporeParser::parse_spore_parsed_cell(network, &parsed_cell).is_none());
     }
 
     #[test]
     fn test_parse_cluster_parsed_cell_basic() {
+        let network = crate::parser::registry::Network::Mainnet;
         let cluster_id = "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -712,7 +758,8 @@ mod tests {
         let data_hex = format!("0x{}", hex::encode(&data));
         let parsed_cell = CellParser::parse_output(&output, &data_hex).expect("parsed cell");
 
-        let parsed = SporeParser::parse_cluster_parsed_cell(&parsed_cell).expect("cluster facts");
+        let parsed =
+            SporeParser::parse_cluster_parsed_cell(network, &parsed_cell).expect("cluster facts");
 
         assert_eq!(parsed.cluster_id.len(), 32);
         assert_eq!(parsed.name, Some("My Collection".to_string()));
@@ -725,6 +772,7 @@ mod tests {
 
     #[test]
     fn test_parse_cluster_cell_non_cluster_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -736,7 +784,7 @@ mod tests {
             }),
         };
 
-        let result = SporeParser::parse_cluster_cell(&output, "0x");
+        let result = SporeParser::parse_cluster_cell(network, &output, "0x");
         assert!(result.is_none());
     }
 
@@ -768,15 +816,178 @@ mod tests {
         assert!(result.is_none());
     }
 
+    /// A molecule table of `fields`, each a `Bytes` of the given content, or
+    /// a raw field when `None` is given for its Bytes (raw bytes as they are).
+    fn table(fields: &[Vec<u8>]) -> Vec<u8> {
+        let head = 4 * (fields.len() + 1);
+        let total = head + fields.iter().map(Vec::len).sum::<usize>();
+        let mut out = (total as u32).to_le_bytes().to_vec();
+        let mut offset = head;
+        for field in fields {
+            out.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += field.len();
+        }
+        for field in fields {
+            out.extend_from_slice(field);
+        }
+        out
+    }
+
+    /// Re-sync round C, round 2, R3: the layout is `SporeData` read as every
+    /// Spore contract reads it, `from_compatible_slice`: a table whose total
+    /// size is the data's length, three fields or more, field `k` from offset
+    /// `k` to offset `k + 1`; `content_type` and `content` a `Bytes` filling
+    /// its field; the cluster id field 2 alone, a `BytesOpt` (an empty field
+    /// is no cluster). Its bytes are what `parse_spore_data` reads.
+    ///
+    /// Re-pinned: it replaces `spore_data_layout_is_the_reads_bytes` (round
+    /// C, rule 7), whose "with the None marker" case held a zero length word
+    /// in the cluster id field as no cluster (the contract reads a cluster id
+    /// of no bytes, and refuses it) and whose "overlong content" case held a
+    /// `Bytes` that runs past its field as read (the contract refuses the
+    /// table): both are now the contract's answers (the zero-length cluster
+    /// id below; "overrun"). `test_read_bytes_field_invalid_range` went with
+    /// `read_bytes_field`, which nothing calls: the bounds it held are the
+    /// layout's (a field past the data, "short").
     #[test]
-    fn test_read_bytes_field_invalid_range() {
-        let data = [0u8; 16];
-        let result = SporeParser::read_bytes_field(&data, 20, 30);
-        assert!(result.is_none());
+    fn spore_data_layout_is_the_contracts_compatible_read() {
+        let with_cluster = create_spore_data("image/png", b"test", Some(&[0xab; 32]));
+        let without = create_spore_data("text/plain", b"hello", None);
+        for (name, data, cluster) in [
+            ("with a cluster", &with_cluster, Some(vec![0xab; 32])),
+            ("without", &without, None),
+        ] {
+            let layout = SporeParser::spore_data_layout(data).unwrap_or_else(|| panic!("{name}"));
+            let read = SporeParser::parse_spore_data(data).unwrap();
+            assert_eq!(
+                bytes_to_safe_string(&data[layout.content_type.value.clone()]),
+                read.content_type,
+                "{name}"
+            );
+            assert_eq!(
+                data[layout.content.value.clone()].to_vec(),
+                read.content,
+                "{name}"
+            );
+            assert_eq!(read.cluster_id, cluster, "{name}");
+            assert_eq!(layout.fields.len(), 3, "{name}");
+        }
+
+        // The read's 75 bytes: four fields, field 2 empty, field 3 a 32-byte
+        // Bytes. The contract holds it cluster-less (`cluster_id().to_opt()`
+        // is none); the read took field 3 for the cluster id.
+        let mut four = Vec::new();
+        four.extend_from_slice(&75u32.to_le_bytes());
+        for offset in [20u32, 34, 39, 39] {
+            four.extend_from_slice(&offset.to_le_bytes());
+        }
+        four.extend_from_slice(&10u32.to_le_bytes());
+        four.extend_from_slice(b"text/plain");
+        four.extend_from_slice(&1u32.to_le_bytes());
+        four.push(b'x');
+        four.extend_from_slice(&32u32.to_le_bytes());
+        four.extend_from_slice(&[0x59; 32]);
+        let layout = SporeParser::spore_data_layout(&four).unwrap();
+        assert_eq!(layout.fields.len(), 4);
+        assert_eq!(layout.cluster_id, None);
+        assert_eq!(
+            SporeParser::parse_spore_data(&four).unwrap().cluster_id,
+            None
+        );
+
+        // A cluster id field of a zero length word is a `Bytes` of no bytes,
+        // not "none": the read then refuses a cluster id of 0 bytes.
+        let empty_cluster = table(&[
+            encode_molecule_bytes(b"text/plain"),
+            encode_molecule_bytes(b"x"),
+            encode_molecule_bytes(b""),
+        ]);
+        assert_eq!(
+            SporeParser::parse_spore_data(&empty_cluster)
+                .unwrap()
+                .cluster_id,
+            Some(Vec::new())
+        );
+
+        // Not `SporeData` to the contract, nor to the read: a `Bytes` whose
+        // length word overruns its field; trailing bytes after the total
+        // size; two fields; a total size past the data.
+        let mut overrun = without.clone();
+        let content_at = u32::from_le_bytes(overrun[8..12].try_into().unwrap()) as usize;
+        let length = u32::from_le_bytes(overrun[content_at..content_at + 4].try_into().unwrap());
+        overrun[content_at..content_at + 4].copy_from_slice(&(length + 1).to_le_bytes());
+        let mut trailing = without.clone();
+        trailing.push(0);
+        let two = table(&[
+            encode_molecule_bytes(b"text/plain"),
+            encode_molecule_bytes(b"x"),
+        ]);
+        for (name, bad) in [
+            ("overrun", &overrun[..]),
+            ("trailing", &trailing[..]),
+            ("two fields", &two[..]),
+            ("short", &with_cluster[..with_cluster.len() - 1]),
+            ("zeros", &[0u8; 16][..]),
+        ] {
+            assert!(SporeParser::spore_data_layout(bad).is_none(), "{name}");
+            assert!(SporeParser::parse_spore_data(bad).is_none(), "{name}");
+        }
+    }
+
+    /// R3: `ClusterData` read as the Cluster contracts read it: two fields
+    /// (0.1.0) or more (0.2.x's `ClusterDataV2` and any appended field), name
+    /// and description `Bytes` filling their fields. The read's 30-byte
+    /// cluster, four fields (name `a`, description empty, mutant id none, a
+    /// fourth of one byte): name `a`.
+    #[test]
+    fn cluster_data_layout_is_the_contracts_compatible_read() {
+        let four = hex::decode(
+            [
+                "1e000000", "14000000", "19000000", "1d000000", "1d000000", "01000000", "61",
+                "00000000", "ff",
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(four.len(), 30);
+        let layout = SporeParser::cluster_data_layout(&four).unwrap();
+        assert_eq!(layout.fields.len(), 4);
+        let read = SporeParser::parse_cluster_data(&four).unwrap();
+        assert_eq!(read.name.as_deref(), Some("a"));
+        assert_eq!(read.description.as_deref(), Some(""));
+
+        let v1 = create_cluster_data("Name", "Description");
+        let read = SporeParser::parse_cluster_data(&v1).unwrap();
+        assert_eq!(read.name.as_deref(), Some("Name"));
+        assert_eq!(read.description.as_deref(), Some("Description"));
+
+        let mut trailing = v1.clone();
+        trailing.push(0);
+        assert!(SporeParser::cluster_data_layout(&trailing).is_none());
+        let one = table(&[encode_molecule_bytes(b"Name")]);
+        assert!(SporeParser::cluster_data_layout(&one).is_none());
+
+        // V2's third field is a `BytesOpt`: empty (no mutant), or a `Bytes`
+        // filling it. Two zero bytes are neither: the 0.2.x Cluster contract
+        // refuses the table, and so does the read.
+        let mutant = table(&[
+            encode_molecule_bytes(b"n"),
+            encode_molecule_bytes(b"d"),
+            encode_molecule_bytes(&[0x42; 32]),
+        ]);
+        let layout = SporeParser::cluster_data_layout(&mutant).unwrap();
+        assert_eq!(&mutant[layout.mutant_id.unwrap().value], &[0x42; 32]);
+        let not_bytes_opt = table(&[
+            encode_molecule_bytes(b"n"),
+            encode_molecule_bytes(b"d"),
+            vec![0, 0],
+        ]);
+        assert!(SporeParser::cluster_data_layout(&not_bytes_opt).is_none());
     }
 
     #[test]
     fn test_cluster_id_parsed_as_32_bytes_not_28() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let cluster_id_32_bytes = [0xab; 32];
         let output = CellOutput {
@@ -788,7 +999,7 @@ mod tests {
         let data = create_spore_data("image/png", b"test", Some(&cluster_id_32_bytes));
         let data_hex = format!("0x{}", hex::encode(&data));
 
-        let result = SporeParser::parse_spore_cell(&output, &data_hex);
+        let result = SporeParser::parse_spore_cell(network, &output, &data_hex);
         let parsed = result.expect("Should parse successfully");
 
         let cluster_id = parsed.cluster_id.expect("Should have cluster_id");
@@ -810,9 +1021,15 @@ mod tests {
         assert_eq!(&encoded[4..8], &content);
     }
 
+    /// RE-POINTED (re-sync round E, round 4, J4): it asked the dead
+    /// `parse_spores`, which panicked; the production parse of a
+    /// transaction's outputs (`CellParser::parse_outputs`, which both sync
+    /// paths' reads take) refuses the mismatch by an error. RENAMED (round
+    /// 6, M6; it was `test_parse_spores_panics_on_outputs_data_length_mismatch`:
+    /// nothing panics): its output is a Spore cell again, whose data the
+    /// transaction does not carry.
     #[test]
-    #[should_panic(expected = "outputs/outputs_data length mismatch")]
-    fn test_parse_spores_panics_on_outputs_data_length_mismatch() {
+    fn test_a_spore_cell_without_its_data_is_an_outputs_mismatch() {
         let tx = TransactionView {
             hash: "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_string(),
             version: "0x0".to_string(),
@@ -822,17 +1039,24 @@ mod tests {
             outputs: vec![CellOutput {
                 capacity: "0x174876e800".to_string(),
                 lock: create_lock_script(),
-                type_: None,
+                type_: Some(create_spore_type_script(&format!("0x{}", "12".repeat(32)))),
             }],
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = SporeParser::parse_spores(&tx);
+        let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
+        assert!(
+            err.to_string().contains("transaction outputs mismatch"),
+            "{err}"
+        );
     }
 
+    /// RE-POINTED (re-sync round E, round 4, J4): as the Spore twin above.
+    /// RENAMED (round 6, M6; it was
+    /// `test_parse_clusters_panics_on_outputs_data_length_mismatch`): its
+    /// output is a Cluster cell again.
     #[test]
-    #[should_panic(expected = "outputs/outputs_data length mismatch")]
-    fn test_parse_clusters_panics_on_outputs_data_length_mismatch() {
+    fn test_a_cluster_cell_without_its_data_is_an_outputs_mismatch() {
         let tx = TransactionView {
             hash: "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".to_string(),
             version: "0x0".to_string(),
@@ -842,16 +1066,24 @@ mod tests {
             outputs: vec![CellOutput {
                 capacity: "0x174876e800".to_string(),
                 lock: create_lock_script(),
-                type_: None,
+                type_: Some(create_cluster_type_script(&format!(
+                    "0x{}",
+                    "13".repeat(32)
+                ))),
             }],
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = SporeParser::parse_clusters(&tx);
+        let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
+        assert!(
+            err.to_string().contains("transaction outputs mismatch"),
+            "{err}"
+        );
     }
 
     #[test]
     fn test_parse_spores_with_output_indices_preserves_real_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let spore_id = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
         let non_spore_output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -877,11 +1109,18 @@ mod tests {
             witnesses: vec![],
         };
 
-        let parsed = SporeParser::parse_spores_with_output_indices(&tx);
+        // RE-POINTED (re-sync round E, round 4, J4): through the live path's
+        // read (it asked the dead `parse_spores_with_output_indices`).
+        let (parsed, unindexed) = crate::parser::test_helpers::live_protocol_read(&tx, network);
+        assert!(unindexed.is_empty());
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].0, 1,
             "spore at output index 1 must preserve real index, not filtered index 0"
         );
+        assert!(matches!(
+            parsed[0].1,
+            crate::parser::protocol_cell::CellProtocolFacts::Spore(_)
+        ));
     }
 }

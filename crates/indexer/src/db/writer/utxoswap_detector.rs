@@ -1,17 +1,21 @@
 //! UTXOSwap protocol detector: identifies intent lifecycle events
 //! (submitted / settled) by analyzing Intent Lock cell transitions.
 
+use crate::parser::registry::Network;
 use ckbadger_store::types::{ItemDelta, LockCallEntry, ProtocolAction, TypeCallEntry};
 
 use crate::parser::utxoswap::{is_intent_lock, parse_intent_args};
 
 use super::activities::{OwnerAccum, ProtocolDetector, TxView};
 
-pub(crate) struct UtxoSwapDetector;
+pub(crate) struct UtxoSwapDetector {
+    /// The network whose UTXOSwap intent lock the detector reads.
+    network: Network,
+}
 
 impl UtxoSwapDetector {
-    pub fn new(_is_mainnet: bool) -> Self {
-        Self
+    pub fn new(network: Network) -> Self {
+        Self { network }
     }
 }
 
@@ -31,18 +35,17 @@ impl ProtocolDetector for UtxoSwapDetector {
         lock_code_hashes.iter().any(|h| {
             crate::parser::registry::HASH_TYPES
                 .iter()
-                .any(|&ht| is_intent_lock(h, ht))
+                .any(|&ht| is_intent_lock(self.network, h, ht))
         })
     }
 
     fn might_apply(&self, tx: &TxView<'_>) -> bool {
         tx.inputs
             .iter()
-            .any(|input| is_intent_lock(input.lock_code_hash, input.lock_hash_type))
-            || tx
-                .outputs
-                .iter()
-                .any(|output| is_intent_lock(output.lock_code_hash, output.lock_hash_type))
+            .any(|input| is_intent_lock(self.network, input.lock_code_hash, input.lock_hash_type))
+            || tx.outputs.iter().any(|output| {
+                is_intent_lock(self.network, output.lock_code_hash, output.lock_hash_type)
+            })
     }
 
     /// One action per intent cell, not one per transaction: a single tx can
@@ -73,7 +76,7 @@ impl ProtocolDetector for UtxoSwapDetector {
         // Mainnet tx 0x8fa2c828… submits two intents and only one submitter has
         // a negative delta; the other (+8,799,994,175 shannons) was dropped.
         for output in &tx.outputs {
-            if !is_intent_lock(output.lock_code_hash, output.lock_hash_type) {
+            if !is_intent_lock(self.network, output.lock_code_hash, output.lock_hash_type) {
                 continue;
             }
             let parsed = match parse_intent_args(output.lock_args) {
@@ -97,7 +100,7 @@ impl ProtocolDetector for UtxoSwapDetector {
 
         // --- Settled: intent lock on inputs, owner_lock_hash prefix match ---
         for input in &tx.inputs {
-            if !is_intent_lock(input.lock_code_hash, input.lock_hash_type) {
+            if !is_intent_lock(self.network, input.lock_code_hash, input.lock_hash_type) {
                 continue;
             }
             let parsed = match parse_intent_args(input.lock_args) {
@@ -154,7 +157,7 @@ mod tests {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &self.data,
@@ -202,6 +205,7 @@ mod tests {
                 data_hash: &[],
                 data_size: 0,
                 data: &self.data,
+                item: None,
             }
         }
     }
@@ -272,7 +276,8 @@ mod tests {
             inputs: vec![input.view()],
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
         crate::db::writer::activities::assert_protocol_runs_only_its_pair(
             &tx,
             &detectors,
@@ -283,6 +288,7 @@ mod tests {
 
     #[test]
     fn test_no_intent_lock_returns_empty() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Standard locks only -> no actions
         let standard_lock = vec![0x11; 32];
         let alice: u8 = 0xAA;
@@ -308,8 +314,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         assert!(
@@ -320,6 +327,7 @@ mod tests {
 
     #[test]
     fn test_swap_submitted() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Alice sends CKB to an intent lock output (intent_type=3 SwapExactInputForOutput).
         // Alice has ckb_delta < 0, so she should get a "swap_exact_input_submitted" action.
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
@@ -353,8 +361,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -379,6 +388,7 @@ mod tests {
     /// real submissions (the other owner there was +8,799,994,175 shannons).
     #[test]
     fn test_swap_submitted_for_owner_with_non_negative_ckb_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
 
@@ -424,8 +434,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
         let actions = &actions_list[0];
 
         let submitted: Vec<_> = actions
@@ -458,6 +469,7 @@ mod tests {
     /// into one action. Per-cell detector output must not be deduped.
     #[test]
     fn test_batch_settle_keeps_one_action_per_intent_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
         let owners: [u8; 3] = [0xA1, 0xA2, 0xA3];
@@ -492,8 +504,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
         let settled = actions_list[0]
             .protocol_actions
             .iter()
@@ -508,6 +521,7 @@ mod tests {
 
     #[test]
     fn test_swap_settled() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Intent lock input consumed, alice receives output,
         // owner_lock_hash prefix matches alice -> "swap_exact_input_settled"
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
@@ -548,8 +562,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -572,6 +587,7 @@ mod tests {
     /// this is exactly the case the old catch-all decode turned into garbage.
     #[test]
     fn test_add_liquidity_submitted() {
+        let network = crate::parser::registry::Network::Mainnet;
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
 
@@ -602,8 +618,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -626,6 +643,7 @@ mod tests {
 
     #[test]
     fn test_settled_no_match_for_wrong_prefix() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Intent's owner_lock_hash doesn't match bob -> no settled action for bob
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -666,8 +684,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -734,6 +753,7 @@ mod tests {
     /// Run the detector over a submit-shaped tx (owner funds an intent output)
     /// and return the single utxoswap action's (action, metadata).
     fn detect_submitted(intent_args: &[u8]) -> (String, serde_json::Value) {
+        let network = crate::parser::registry::Network::Mainnet;
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
         let owner_hash = owner_hash_from_args_prefix(intent_args);
@@ -773,8 +793,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
         let utxoswap: Vec<_> = actions_list[0]
             .protocol_actions
             .iter()
@@ -825,6 +846,7 @@ mod tests {
 
     #[test]
     fn real_remove_liquidity_vector_decodes_three_u128_payload() {
+        let network = crate::parser::registry::Network::Mainnet;
         let args = parse_hex_to_bytes(REAL_REMOVE_LIQUIDITY_ARGS);
         assert_eq!(
             args.len(),
@@ -864,8 +886,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
         let utxoswap: Vec<_> = actions_list[0]
             .protocol_actions
             .iter()
@@ -914,6 +937,7 @@ mod tests {
 
     #[test]
     fn test_malformed_args_skipped() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Short args on intent lock -> no actions
         let intent_code_hash = parse_hex_to_bytes(INTENT_LOCK_CODE_HASH_MAINNET);
         let standard_lock = vec![0x11; 32];
@@ -949,8 +973,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(UtxoSwapDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(UtxoSwapDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
 

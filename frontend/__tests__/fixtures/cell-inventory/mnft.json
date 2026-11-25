@@ -60,5 +60,18 @@
       ]
     },
     "heuristicGuesses": []
+  },
+  "display": {
+    "kind": "object",
+    "standard": "m-nft",
+    "id": "0x8f67efedd50c61c9dd332defd4051f08a02d79770000001400000000",
+    "name": null,
+    "collectionId": "0x8f67efedd50c61c9dd332defd4051f08a02d797700000014",
+    "collectionName": null,
+    "symbol": null,
+    "decimals": null,
+    "amount": null,
+    "noAmountReason": null,
+    "compositionTier": null
   }
 }

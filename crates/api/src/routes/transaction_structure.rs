@@ -21,6 +21,7 @@ pub struct ScriptGroupResponse {
 /// Canonical protocol identity from the same registry as the indexer.
 /// Unrecognized type scripts stay typed; absence of a type stays plain.
 pub fn cell_type(
+    network: ckbadger_indexer::parser::registry::Network,
     script: Option<&ScriptResponse>,
 ) -> Result<String, crate::response::ApiRouteError> {
     let Some(script) = script else {
@@ -37,13 +38,13 @@ pub fn cell_type(
             ))
         })?,
     );
-    if let Some(standard) =
-        ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type)
-    {
+    if let Some(standard) = ckbadger_indexer::parser::udt::UdtParser::is_udt_code_hash_bytes(
+        network, &code_hash, hash_type,
+    ) {
         return Ok(standard.as_str().into());
     }
     Ok(ckbadger_indexer::parser::registry::PROTOCOL_REGISTRY
-        .protocol(&code_hash, hash_type)
+        .protocol_on(network, &code_hash, hash_type)
         .map(|protocol| protocol.slug())
         .unwrap_or("typed")
         .into())
@@ -198,6 +199,7 @@ pub fn apply_group_cycles(
 /// index is the attribution — never the order CKBFS witnesses appear in.
 /// `outputs_data` is the transaction's output data, aligned with its outputs.
 pub fn attach_content_witnesses<D: AsRef<[u8]>>(
+    network: ckbadger_indexer::parser::registry::Network,
     groups: &mut [ScriptGroupResponse],
     witnesses: &[String],
     outputs_data: &[D],
@@ -230,7 +232,7 @@ pub fn attach_content_witnesses<D: AsRef<[u8]>>(
         if group.kind != "type" {
             continue;
         }
-        let protocol = cell_type(Some(&group.script))
+        let protocol = cell_type(network, Some(&group.script))
             .map_err(|(_, error)| anyhow::anyhow!(error.0.message.clone()))?;
         if protocol != "ckbfs" {
             continue;
@@ -309,6 +311,7 @@ fn cobuild_action_name<'a>(
 /// schema's union. Every other action keeps `schema` / `name` null: its
 /// `scriptInfoHash` identifies the schema, which nothing here knows.
 pub fn name_cobuild_actions(
+    network: ckbadger_indexer::parser::registry::Network,
     witnesses: &mut [WitnessResponse],
     inputs: &[TransactionInputResponse],
     outputs: &[TransactionOutputResponse],
@@ -326,7 +329,7 @@ pub fn name_cobuild_actions(
         // By the pair the type runs (resync fix round S2): a code hash by a
         // hash type that runs no registered code has no schema.
         if let Some(schema) = SCRIPT_LAYOUTS
-            .get(&code_hash, i16::from(hash_type))
+            .get(network, &code_hash, i16::from(hash_type))
             .and_then(|layout| layout.cobuild.as_ref())
         {
             schemas.insert(script_hash(script)?, schema);
@@ -1065,21 +1068,21 @@ mod tests {
 
     #[test]
     fn spore_actions_decode_only_for_their_own_script_family() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         use ckbadger_indexer::parser::registry::{CobuildSchema, SCRIPT_LAYOUTS};
         let schema_of = |protocol: ProtocolScript| -> Option<&'static CobuildSchema> {
             // a registered pair of the protocol: the layouts are keyed by the
             // pairs the registry's rule registers (resync fix round S2)
-            let ((code_hash, hash_type), _) =
-                PROTOCOL_REGISTRY
-                    .protocol_pairs()
-                    .find(|((code_hash, hash_type), p)| {
-                        *p == protocol
-                            && SCRIPT_LAYOUTS
-                                .get(code_hash, i16::from(*hash_type))
-                                .is_some()
-                    })?;
+            let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY.protocol_pairs_on(network).find(
+                |((code_hash, hash_type), p)| {
+                    *p == protocol
+                        && SCRIPT_LAYOUTS
+                            .get(network, code_hash, i16::from(*hash_type))
+                            .is_some()
+                },
+            )?;
             SCRIPT_LAYOUTS
-                .get(code_hash, i16::from(hash_type))?
+                .get(network, code_hash, i16::from(hash_type))?
                 .cobuild
                 .as_ref()
         };
@@ -1148,6 +1151,7 @@ mod tests {
 
     #[test]
     fn cobuild_content_witness_overrides_type_group_first_input_index() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let spore_args = vec![0x55; 32];
         let spore = ScriptResponse {
             code_hash: format!("0x{}", "22".repeat(32)),
@@ -1191,7 +1195,7 @@ mod tests {
             "0x10000000100000001000000010000000".into(),
             format!("0x{}", hex::encode(cobuild)),
         ];
-        attach_content_witnesses(&mut groups, &witnesses, &[] as &[&[u8]]).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &[] as &[&[u8]]).unwrap();
         let type_group = groups.iter().find(|g| g.kind == "type").unwrap();
         assert_eq!(type_group.witness_index, Some(1));
         let lock_group = groups.iter().find(|g| g.kind == "lock").unwrap();
@@ -1213,6 +1217,7 @@ mod tests {
     }
     #[test]
     fn groups_keep_executed_and_output_locks_separate_and_coalesce_types() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let script = ScriptResponse {
             code_hash: format!("0x{}", "11".repeat(32)),
             hash_type: "type".into(),
@@ -1300,8 +1305,11 @@ mod tests {
         assert!(cellbase
             .iter()
             .all(|group| !group.ran && group.witness_index.is_none() && group.cycles.is_none()));
-        assert_eq!(cell_type(None).unwrap(), "plain");
-        assert_eq!(cell_type(Some(&groups[0].script)).unwrap(), "typed");
+        assert_eq!(cell_type(network, None).unwrap(), "plain");
+        assert_eq!(
+            cell_type(network, Some(&groups[0].script)).unwrap(),
+            "typed"
+        );
     }
 
     /// `cell_type` is the one class vocabulary the transaction detail
@@ -1314,7 +1322,8 @@ mod tests {
     /// `typed`.
     #[test]
     fn cell_type_names_the_class_vocabulary_by_the_pair() {
-        assert_eq!(cell_type(None).unwrap(), "plain");
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
+        assert_eq!(cell_type(network, None).unwrap(), "plain");
         for (protocol, expected) in [
             (ProtocolScript::Sudt, "sudt"),
             (ProtocolScript::Xudt, "xudt"),
@@ -1328,7 +1337,7 @@ mod tests {
             (ProtocolScript::Ckbfs, "ckbfs"),
         ] {
             let pairs: Vec<(&[u8], u8)> = PROTOCOL_REGISTRY
-                .protocol_pairs()
+                .protocol_pairs_on(network)
                 .filter(|(_, p)| *p == protocol)
                 .map(|(pair, _)| pair)
                 .collect();
@@ -1337,11 +1346,14 @@ mod tests {
                 let label = ckbadger_common::hash_type_label(*hash_type).unwrap();
                 for args in ["0x1234", "0x"] {
                     assert_eq!(
-                        cell_type(Some(&script(
-                            &format!("0x{}", hex::encode(code_hash)),
-                            label,
-                            args
-                        )))
+                        cell_type(
+                            network,
+                            Some(&script(
+                                &format!("0x{}", hex::encode(code_hash)),
+                                label,
+                                args
+                            ))
+                        )
                         .unwrap(),
                         expected,
                         "{protocol:?} {label}"
@@ -1352,11 +1364,14 @@ mod tests {
                         continue;
                     }
                     assert_eq!(
-                        cell_type(Some(&script(
-                            &format!("0x{}", hex::encode(code_hash)),
-                            ckbadger_common::hash_type_label(other).unwrap(),
-                            "0x"
-                        )))
+                        cell_type(
+                            network,
+                            Some(&script(
+                                &format!("0x{}", hex::encode(code_hash)),
+                                ckbadger_common::hash_type_label(other).unwrap(),
+                                "0x"
+                            ))
+                        )
                         .unwrap(),
                         "typed",
                         "{protocol:?}'s code hash by a hash type it does not register"
@@ -1366,16 +1381,15 @@ mod tests {
         }
         assert_ne!(ProtocolScript::Sudt.slug(), "sudt");
         assert_eq!(
-            cell_type(Some(&script(
-                &format!("0x{}", "99".repeat(32)),
-                "data1",
-                "0x"
-            )))
+            cell_type(
+                network,
+                Some(&script(&format!("0x{}", "99".repeat(32)), "data1", "0x"))
+            )
             .unwrap(),
             "typed"
         );
         // A code hash that is not hex is an error, never a class.
-        let (status, error) = cell_type(Some(&script("0xzz", "type", "0x"))).unwrap_err();
+        let (status, error) = cell_type(network, Some(&script("0xzz", "type", "0x"))).unwrap_err();
         assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         assert!(
             error.0.message.contains("invalid cell type code hash"),
@@ -1477,6 +1491,7 @@ mod tests {
     /// Pairing CKBFS groups with CKBFS witnesses by order swapped them.
     #[test]
     fn ckbfs_groups_read_the_witness_their_own_cell_data_names() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let lock = script(SECP, "type", &format!("0x{}", "11".repeat(20)));
         let first = script(CKBFS_V2, "data1", &format!("0x{}", "aa".repeat(32)));
         let second = script(CKBFS_V2, "data1", &format!("0x{}", "bb".repeat(32)));
@@ -1492,7 +1507,7 @@ mod tests {
             ckbfs_content_witness(b"first file"),
         ];
         let data = [ckbfs_v2_data(&[3]), ckbfs_v2_data(&[1])];
-        attach_content_witnesses(&mut groups, &witnesses, &data).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &data).unwrap();
         assert_eq!(type_group_witness(&groups, &first), Some(3));
         assert_eq!(type_group_witness(&groups, &second), Some(1));
         let lock_group = groups.iter().find(|g| g.kind == "lock").unwrap();
@@ -1504,6 +1519,7 @@ mod tests {
     /// the continuation is attributed to no group.
     #[test]
     fn ckbfs_attribution_ignores_witness_order_and_chain_links() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let lock = script(SECP, "type", &format!("0x{}", "11".repeat(20)));
         let transferred = script(CKBFS_V3, "data1", &format!("0x{}", "aa".repeat(32)));
         let published = script(CKBFS_V3, "data1", &format!("0x{}", "bb".repeat(32)));
@@ -1538,7 +1554,7 @@ mod tests {
             ])
         };
         let data = [v3_data(3), v3_data(1)];
-        attach_content_witnesses(&mut groups, &witnesses, &data).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &data).unwrap();
         assert_eq!(type_group_witness(&groups, &transferred), Some(3));
         assert_eq!(type_group_witness(&groups, &published), Some(1));
         assert!(groups.iter().all(|g| g.witness_index != Some(2)));
@@ -1546,6 +1562,7 @@ mod tests {
 
     #[test]
     fn ckbfs_attribution_rejects_unreadable_or_mismatched_indexes() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let lock = script(SECP, "type", &format!("0x{}", "11".repeat(20)));
         let file = script(CKBFS_V2, "data1", &format!("0x{}", "aa".repeat(32)));
         let groups = script_groups(&[input(&lock, None)], &[output(&lock, Some(&file))]).unwrap();
@@ -1554,7 +1571,7 @@ mod tests {
             ckbfs_content_witness(b"file"),
         ];
         let error = |data: Vec<u8>, witnesses: &[String]| {
-            attach_content_witnesses(&mut groups.clone(), witnesses, &[data])
+            attach_content_witnesses(network, &mut groups.clone(), witnesses, &[data])
                 .unwrap_err()
                 .to_string()
         };
@@ -1573,15 +1590,16 @@ mod tests {
 
     #[test]
     fn consumed_ckbfs_without_successor_keeps_its_first_input_witness_args() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let lock = script(SECP, "type", &format!("0x{}", "11".repeat(20)));
         let file = script(CKBFS_V3, "data1", &format!("0x{}", "aa".repeat(32)));
         let mut groups =
             script_groups(&[input(&lock, Some(&file))], &[output(&lock, None)]).unwrap();
         let witnesses = vec!["0x10000000100000001000000010000000".to_string()];
-        attach_content_witnesses(&mut groups, &witnesses, &[Vec::<u8>::new()]).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &[Vec::<u8>::new()]).unwrap();
         assert_eq!(type_group_witness(&groups, &file), Some(0));
         // Without witnesses the default WitnessArgs index is cleared.
-        attach_content_witnesses(&mut groups, &[], &[Vec::<u8>::new()]).unwrap();
+        attach_content_witnesses(network, &mut groups, &[], &[Vec::<u8>::new()]).unwrap();
         assert!(groups.iter().all(|g| g.witness_index.is_none()));
     }
 
@@ -1589,6 +1607,7 @@ mod tests {
     /// beside a Spore transfer whose CoBuild witness is 2.
     #[test]
     fn mainnet_ckbfs_v3_transfer_beside_cobuild_spore() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let secp = script(SECP, "type", "0x55c5d42e9d8b708f0d099a4139e361b4c273a0b9");
         let ckbfs = script(
             CKBFS_V3,
@@ -1633,7 +1652,7 @@ mod tests {
             "0x434b424653035c42e55ba7a52d5f2c4d1d3ca3d169c6ccd2bc5369dd322ffd955c8586548ebe01000000c9140b2f000000005452414e534645522c46524f4d3a30783033333633613136613464343733396430666339613564363766353837396163613738363235346237396466383632626235393862306531383063613238613737662c544f3a30783033323430663438303537326465326139323362373031653039363336646366306661653364666132616636636465303038646363366262356130323539373066340a434c41494d2c46524f4d3a30783033303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302c544f3a30783033353235343764633835363463383565306165656637653236346330346237313737383832643335656636656538353834633839383234623436363431383538340a".to_string(),
             "0x010000ff4f0100000c00000010000000000000003f0100000800000037010000080000002f01000010000000300000005000000023cde495cfd125019140ea933e76e3cbf16189483232ab5a05d88fb34d1023e1dd5179dc214b6d6c022bfd6e8e80bfe240ec4d5ac7c6228755302104a1927c73db00000001000000d700000010000000300000007d0000003b97fb30a0a5c02d6abc66d478ec33cdd864702282d7651ed9dc9c570336a24000000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8011400000055c5d42e9d8b708f0d099a4139e361b4c273a0b900000000560000001000000030000000310000006361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f240221000000012c785eac8e2e741828ecdcec3826f01b31260a12496e6e28af556e6ffbb15c15".to_string(),
         ];
-        attach_content_witnesses(&mut groups, &witnesses, &data).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &data).unwrap();
         assert_eq!(type_group_witness(&groups, &ckbfs), Some(1));
         assert_eq!(type_group_witness(&groups, &spore), Some(2));
         let rows = witness_details(&witnesses, false).unwrap();
@@ -1645,6 +1664,7 @@ mod tests {
     /// is a CKBFS head; the secp input's WitnessArgs is witness 1.
     #[test]
     fn mainnet_ckbfs_v3_content_at_witness_zero() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let owner = script(
             "0x43b292bb8345189a1eb3f80330fbc2c75c547ab0627ddd26e7ca27ce4925895d",
             "type",
@@ -1674,7 +1694,7 @@ mod tests {
             "0x434b42465303f843339d255f1c0c7f61a194998fe6621934324c87f8a291b8b68f63dd6d96a2010000002062cb1a00000000474956455f4e414d452c4e45575f4e414d453a58754368656e670a".to_string(),
             "0x55000000100000005500000055000000410000004e790b7253df7cfdd896e97575856258a74af758c3bf7b584bf1af9f045a05575d9c213df96ab9ac0f0d177d8dcaff2e17b1c7252f64185b05930c1850336dbb00".to_string(),
         ];
-        attach_content_witnesses(&mut groups, &witnesses, &data).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &data).unwrap();
         assert_eq!(type_group_witness(&groups, &ckbfs), Some(0));
         let payer_hash = script_hash(&payer).unwrap();
         let payer_group = groups
@@ -1687,6 +1707,7 @@ mod tests {
     /// Mainnet tx 0x1750e961…b63d6f3f: a 5-field CKBFS publish naming [1].
     #[test]
     fn mainnet_ckbfs_v2_publish_names_its_witness_in_a_fixvec() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let secp = script(SECP, "type", "0x9d938bb5eece35e6d9264edafb752c34304c4587");
         let ckbfs = script(
             CKBFS_V2,
@@ -1706,7 +1727,7 @@ mod tests {
             "0x550000001000000055000000550000004100000092e6256ddd5aa37d833d0f7fc4a2e40b4655924d87a1e4a447cc48a560048aeb4f2157ce6617ea664e9d83df4ecc5ebd4ec3cbd3ac895a2f727dd8a03e1e835301".to_string(),
             "0x434b4246530048656c6c6f20434b4246532066726f6d2064697265637420636f6e74656e7421".to_string(),
         ];
-        attach_content_witnesses(&mut groups, &witnesses, &data).unwrap();
+        attach_content_witnesses(network, &mut groups, &witnesses, &data).unwrap();
         assert_eq!(type_group_witness(&groups, &ckbfs), Some(1));
     }
 
@@ -1725,6 +1746,7 @@ mod tests {
     /// `Source::GroupOutput` — the witness at its first output index.
     #[test]
     fn output_only_type_groups_read_witness_args_at_their_first_output() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let lock = script(SECP, "type", &format!("0x{}", "11".repeat(20)));
         let minted = script(
             &format!("0x{}", "77".repeat(32)),
@@ -1748,11 +1770,11 @@ mod tests {
         ];
         let data = [Vec::<u8>::new(), Vec::new(), Vec::new()];
         let mut with_witness = groups.clone();
-        attach_content_witnesses(&mut with_witness, &witnesses, &data).unwrap();
+        attach_content_witnesses(network, &mut with_witness, &witnesses, &data).unwrap();
         assert_eq!(type_group_witness(&with_witness, &minted), Some(1));
         // No witness at the first output index: none is read.
         let mut without = groups;
-        attach_content_witnesses(&mut without, &witnesses[..1], &data).unwrap();
+        attach_content_witnesses(network, &mut without, &witnesses[..1], &data).unwrap();
         assert_eq!(type_group_witness(&without, &minted), None);
     }
 }

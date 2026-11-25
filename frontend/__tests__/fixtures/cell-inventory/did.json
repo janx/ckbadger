@@ -34,5 +34,18 @@
         "humanValue": "232 bytes"
       }
     ]
+  },
+  "display": {
+    "kind": "identity",
+    "standard": "did_ckb",
+    "id": "0x02d945cd1a3ea7fe8448d53d27b5b25d415dfa5fe8b873117133001ec9759a93",
+    "name": null,
+    "collectionId": null,
+    "collectionName": null,
+    "symbol": null,
+    "decimals": null,
+    "amount": null,
+    "noAmountReason": null,
+    "compositionTier": null
   }
 }

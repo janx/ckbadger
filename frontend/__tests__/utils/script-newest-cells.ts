@@ -50,8 +50,10 @@ export function byScript(
 
 /**
  * The cell detail (`GET /cells/{tx}/{i}`) a "Newest cells" row reads, for a fixture list row:
- * the row's own fields plus the detail's protocol slugs (none: the fixtures' cells are of no
- * registered protocol). Undefined when the outpoint is not one of `rows`.
+ * the row's own fields plus the detail's protocol slugs and display (none: the fixtures' cells are
+ * of no registered protocol, and the API gives such a cell `display: null`, which the detail always
+ * sends; re-sync round C, the line names an item from the display alone). Undefined when the
+ * outpoint is not one of `rows`.
  */
 export function rowDetail(
   rows: readonly Cell[],
@@ -59,5 +61,5 @@ export function rowDetail(
   outputIndex: number
 ): Cell | undefined {
   const row = rows.find((cell) => cell.txHash === txHash && cell.outputIndex === outputIndex);
-  return row && { ...row, protocolScript: { lock: null, type: null } };
+  return row && { ...row, protocolScript: { lock: null, type: null }, display: null };
 }

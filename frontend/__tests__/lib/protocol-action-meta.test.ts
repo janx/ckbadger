@@ -28,13 +28,14 @@ describe('protocolActionMeta', () => {
       protocol: 'fiber',
       protocolName: 'Fiber',
       action: 'channel_close',
-      metadata: { channelOutpoint: '0xabc:0' },
+      // the indexer's form (`0x` + the 36-byte out point key); it was an invented `0xabc:0`
+      metadata: { channelOutpoint: `0x${'ab'.repeat(32)}00000000` },
     });
     expect(meta).toEqual({
       capacity: null,
       compensation: null,
       depositBlock: null,
-      channelOutpoint: '0xabc:0',
+      channelOutpoint: `0x${'ab'.repeat(32)}00000000`,
       btcTxid: null,
       btcOutputIndex: null,
       owner: null,

@@ -1,0 +1,56 @@
+{
+  "capacity": "200000000000",
+  "channelId": "0x0202020202020202020202020202020202020202020202020202020202020202",
+  "closeBlock": 20,
+  "closeCommitmentChannelId": null,
+  "closeTimestamp": "1700000100000",
+  "closeTxHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+  "commitmentTxHash": null,
+  "delayEpoch": null,
+  "delayEpochDecoded": null,
+  "delaySince": null,
+  "fundingOutputIndex": 0,
+  "fundingTxHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+  "lifetimeAnchorBlock": 20,
+  "observedLifetimeMs": "100000",
+  "observedParties": [
+    {
+      "address": null,
+      "lockScriptHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lockScriptName": null,
+      "lockScriptNameBy": null
+    },
+    {
+      "address": null,
+      "lockScriptHash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "lockScriptName": null,
+      "lockScriptNameBy": null
+    }
+  ],
+  "openBlock": 10,
+  "openTimestamp": "1700000000000",
+  "participants": [
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  ],
+  "settlementBlock": null,
+  "settlementTimestamp": null,
+  "settlementTxHash": null,
+  "state": "cooperativelyClosed",
+  "timeline": [
+    {
+      "blockNumber": 10,
+      "event": "open",
+      "timestamp": "1700000000000",
+      "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "blockNumber": 20,
+      "event": "close",
+      "timestamp": "1700000100000",
+      "txHash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ],
+  "udtAmount": null,
+  "udtTypeHash": null
+}

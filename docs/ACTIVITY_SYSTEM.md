@@ -1209,7 +1209,7 @@ Protocol identification is handled by Layer 3 `ProtocolDetector` implementations
 Active detectors:
 
 - **RgbppDetector** — RGB++ leap/transfer actions via lock script transitions
-- **FiberDetector** — Fiber Network channel lifecycle (open/close/force_close/settlement)
+- **FiberDetector** — Fiber Network cells, statelessly: one action per Fiber-role input in input order (`force_close` / `channel_close` for a funding cell, `commitment_revocation` / `settlement` for a commitment cell; the first Fiber input owns the transaction's first commitment output) and one `channel_open` per funding output, each naming its cell's out point (`channelOutpoint`, `commitmentOutpoint`, `oldCommitmentOutpoint` / `newCommitmentOutpoint`); the API resolves the channel an action belongs to when it reads it (`fiberChannel`). The channel rows follow another rule, the first TRACKED Fiber input owns the output (`db::writer::fiber_tx`), and the channel row is the store's reading. Both rules are kept (re-sync round B, round 2, R1); they differ only when an untracked commitment-lock cell is spent ahead of a tracked Fiber input in a transaction with a commitment output: ahead of a funding cell, the row reads `commitment_revocation` (the untracked cell, no channel) and `channel_close` while the store holds that channel force closed into the output; ahead of a tracked commitment cell, the row reads `commitment_revocation` and `settlement` while the store rotates that channel to the output
 - **StableppDetector** — Stable++ CDP vault lifecycle (open_vault/borrow/repay/close_vault/liquidation/redemption)
 - **UtxoSwapDetector** — UTXOSwap intent lifecycle (`*_submitted` / `*_settled` for swap, add_liquidity, remove_liquidity) from Intent Lock cell transitions
 
@@ -1246,7 +1246,7 @@ Protocol identification comes from the shared `ProtocolRegistry` built from
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `crates/indexer/src/db/writer/activities.rs`        | build_tx_actions_for_block(), registry-derived CodeHashes, classify_input/output, emit object/identity changes, DAO protocol actions |
 | `crates/indexer/src/db/writer/rgbpp_detector.rs`    | RgbppDetector: ProtocolDetector impl (leap_to_ckb, leap_to_btc, transfer, btc_time_locked, receive)                                  |
-| `crates/indexer/src/db/writer/fiber_detector.rs`    | FiberDetector: ProtocolDetector impl (open, close, force_close, settlement)                                                          |
+| `crates/indexer/src/db/writer/fiber_detector.rs`    | FiberDetector: ProtocolDetector impl, one stateless action per Fiber cell (`fiber_tx::FiberTxShape`)                                 |
 | `crates/indexer/src/db/writer/stablepp_detector.rs` | StableppDetector: ProtocolDetector impl (open_vault, borrow, repay, close_vault, adjust, liquidation, redemption)                    |
 | `crates/indexer/src/db/writer/utxoswap_detector.rs` | UtxoSwapDetector: ProtocolDetector impl (swap/add_liquidity/remove_liquidity, each `_submitted` and `_settled`)                      |
 | `crates/indexer/src/parser/registry.rs`             | Fail-fast ProtocolRegistry built from bundled mainnet/testnet script metadata                                                        |

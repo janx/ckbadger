@@ -139,7 +139,25 @@ pub struct AppState {
     pub store_readiness: Arc<StoreReadiness>,
 }
 
+/// The registry's network of a configured CKB network name (`ckb_network`):
+/// [`AppState::network`]'s rule, for a reader that holds the name.
+pub(crate) fn registry_network(ckb_network: &str) -> ckbadger_indexer::parser::registry::Network {
+    // `try_create_app` refuses a name `Network::from_name` does not know,
+    // before the router serves anything (re-sync round E, round 5, K2).
+    ckbadger_indexer::parser::registry::Network::from_name(ckb_network)
+        .unwrap_or_else(|e| panic!("ckb_network: {e:#}"))
+}
+
 impl AppState {
+    /// The CKB network this API serves: its configured network
+    /// (`ckb_network`), the fact the indexer's `Config::network` reads. The
+    /// one value every decision by network asks (the protocol read's `.cell`
+    /// namespace, re-sync round C; a Fiber cell's role, round B; the join,
+    /// J1).
+    pub fn network(&self) -> ckbadger_indexer::parser::registry::Network {
+        registry_network(&self.ckb_network)
+    }
+
     /// How this network's miners are named (address encoding, pool names).
     pub fn miner_naming(&self) -> utils::miner::MinerNaming<'_> {
         utils::miner::MinerNaming {
@@ -355,6 +373,8 @@ pub async fn try_create_router(config: AppConfig) -> anyhow::Result<Router> {
 /// [`try_create_router`], also handing back the state the router serves, so a
 /// caller (a test) can observe its caches and background tasks.
 pub async fn try_create_app(config: AppConfig) -> anyhow::Result<(Arc<AppState>, Router)> {
+    ckbadger_indexer::parser::registry::Network::from_name(&config.ckb_network)
+        .context("ckb_network")?;
     let script_roles = ckbadger_indexer::label_import::effective_script_roles(
         config.metadata_path.as_deref(),
         &config.ckb_network,
@@ -599,6 +619,21 @@ pub async fn pin_read_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Re-sync round E, round 5, K2: the API's network carrier reads the
+    /// names the network guard reads (`normalize_network`): an alias of
+    /// mainnet is mainnet (it read every name but exactly "mainnet" as
+    /// testnet).
+    #[test]
+    fn the_registry_network_reads_the_guards_names() {
+        use ckbadger_indexer::parser::registry::Network;
+        for name in ["mainnet", "ckb", " CKB "] {
+            assert_eq!(registry_network(name), Network::Mainnet, "{name:?}");
+        }
+        for name in ["testnet", "pudge"] {
+            assert_eq!(registry_network(name), Network::Testnet, "{name:?}");
+        }
+    }
 
     /// The read view is process-wide, so these two must not overlap.
     static READ_VIEW_TEST_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

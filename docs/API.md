@@ -266,7 +266,12 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   binary whose data hash it is), and has no name where it resolves to none. Where the named pair
   is not the registry's reference for that code (another data hash type; a Type ID where the
   registry registers the data hash, or the reverse), `lockKindBy` is the pair's hash type, which a
-  page writes beside the name ("xUDT · by data2"); `null` otherwise. Every route that names a
+  page writes beside the name ("xUDT · by data2"); `null` otherwise. A name is not a role: a
+  pair named by its binary may run no protocol (re-sync round E: where a contract does not
+  validate a cell under its binary by a data hash type, as for the `.bit Cell`, `.bit`
+  AccountCell, RGB++ lock and BTC time lock binaries, or where a lock names the other network's
+  Type ID), and a cell under it is named so with no protocol slug (`protocolScript`), no
+  `display` and no action. Every route that names a
   script carries the same pair of fields: `lockKind`/`lockKindBy` (holders, owners, issuer, supply
   events, gallery rows, activity participants), `scriptName`/`scriptNameBy` (activity type calls
   and `recognizedTypes`), `lockScriptName`/`lockScriptNameBy` and `typeScriptName`/`typeScriptNameBy`
@@ -338,7 +343,20 @@ The parent→child index lists every sub-name ever registered under a parent, re
 included; liveness is decided on read, so `children` and `…/children` serve live sub-names only,
 in id order. The detail carries the first 50; `…/children?cursor=<childrenNextCursor>` pages
 through the rest with the same `nextCursor` contract as every list. A child row that is missing
-or not a `.cell` identity is a `500` naming the parent and the child.
+is a `500` naming the parent and the child.
+
+**One id, two standards**
+
+Each route reads the item of its own standard: `identity_data` is keyed by the standard and the
+id (re-sync round D), and the four standards' ids are not one id space (the `.cell` sub-name
+`alice` under `bit` has the label `alice.bit` and so the id of the `.bit` account `alice.bit`).
+Both items are served, each by its own routes, its cells' `display` and its collection's list; an
+id that only another standard holds is a `404` "… not found" under this one (item, activities,
+children, `cell-versions`, `protocol`). A `.bit` item's `name` is what the AccountCellData entity
+its latest cell commits to stated (the entity whose bytes hash to the cell's first 32 bytes,
+wherever its transaction's DAS witnesses carry it), else what an earlier cell's stated, `null`
+while none has named the account (never its id in hex); `registeredAt` and `status` likewise, and
+absent while none has stated them. Its `protocol` evidence decodes the same entity.
 
 ---
 
@@ -551,14 +569,23 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     input (save the genesis Satoshi output, whose `cellType` there is the burn marker). `cellType`
     on this endpoint stays the genesis burn marker: `genesis_special_burn` on that output, absent
     on every other cell.
-  - `display: TransactionCellDisplay | null` — the token / object / identity / file display the
-    transaction detail serves for this cell (`transaction_cells::from_parts`), `null` when its
-    type script has none, for a cell under the did:ckb type script whose type args are no
-    id (an id is 20 to 32 bytes): such a cell is no did:ckb item, on this endpoint, on the
-    transaction detail and among an address's cells (where its `class` is `script`); its
-    `typeCellType` / `cellType` stays `did-ckb`, the script it is under; and for a `.bit`
-    AccountCell whose data names no account (the DAS root AccountCell): the indexer gives such
-    a cell no identity, so it has no display.
+  - `display: TransactionCellDisplay | null` — the token / object / identity / collection / file
+    display the transaction detail serves for this cell (`transaction_cells::from_parts`): a
+    `collection` is a readable Spore cluster or m-NFT class cell (`standard` `spore` / `m-nft`,
+    its id, and the name its own data gives). Whether a cell under an item protocol's type
+    script (Spore, Spore cluster, m-NFT class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
+    `.cell` name) is that protocol's item is the indexer's one read of the cell
+    (`protocol_cell::read_classified_cell`, re-sync round C): `null` when its type script has
+    none, and for a cell the read does not read as an item, an ordinary cell on this endpoint,
+    on the transaction detail and among an address's cells (where its `class` is `script`),
+    never an error: a cell under the did:ckb type script whose type args are no id (an id is 20
+    to 32 bytes); a `.bit` AccountCell whose data names no account (the DAS root AccountCell); a
+    `.cell` name whose records witness is missing or does not hash to its records hash, or that
+    is under another network's namespace; any cell whose data the protocol does not read. Its
+    `typeCellType` / `cellType` stays the slug of the script it is under. A CKBFS-typed cell
+    whose data names no file has no display either. `dataAnalysis.deterministic` decodes such a
+    cell by no protocol (the `.bit` AccountCell's byte map excepted, which says the cell names
+    no account).
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,
@@ -613,12 +640,16 @@ index in one pinned read view. It returns:
 - `classes`: fixed keys `dao`, `token`, `object`, `identity`, `script`, `plain`;
   each contains `cellCount`, `capacity`, `occupiedCapacity`.
 - `holdings`: `dao` counts live DAO cells (both phases), `token` counts distinct
-  types with a positive balance, `object` and `identity` count current items.
+  types with a positive balance, `object` and `identity` count current items,
+  each id once: an address can hold one m-NFT token id in two cells (rule M, re-sync
+  round E, round 4, J1), counted once here and twice in `classes.object.cellCount`, and
+  its collection group's `itemCount` counts it once.
   A cell under a protocol's type script that the indexer records as no item (the
-  `.cell` ring root; a `.bit` AccountCell whose data names no account, the DAS
-  root AccountCell, by the indexer's marker) is a `script` cell with no display; a
-  `.bit` AccountCell with neither its account id nor that marker fails the request,
-  named (the index lost a row).
+  `.cell` ring root; a cell its protocol's one read could not read, by the
+  indexer's unindexed-protocol marker: the DAS root AccountCell, an unreadable
+  Spore, `.bit Cell` or `.cell` name, …) is a `script` cell with no display; a
+  cell under an item protocol's type script with neither its item's out-point row
+  nor that marker fails the request, named (the index lost a row).
   A zero-amount token cell contributes capacity and a token cell count, but no
   positive-balance token holding; this agrees with `/addresses/{addr}/tokens`.
   So does a cell under a token's type script whose data is too short to hold an
@@ -634,7 +665,9 @@ index in one pinned read view. It returns:
 - `depositCellsCount`, `withdrawalRequestCellsCount`, `daoUnclaimedCompensation`,
   `estimatedApc` (string, or null without current DAO cells).
 - `objectComposition`: fixed counters `pureCkb`, `btcCkb`,
-  `decentralizedMixture`, `centralizedMixture`, `unknown`, `decodePending`.
+  `decentralizedMixture`, `centralizedMixture`, `unknown`, `decodePending`, of the
+  objects held, each id once: they sum to `holdings.object` (an m-NFT token id held in
+  two cells counts once; re-sync round E, round 6, L1).
 - `objectCollections`: `{id: string|null, standard: string, name: string|null,
 itemCount: number, compositionCounts: <the same six counters>}`. These are
   whole-owner totals, independent of the currently displayed item page.
@@ -759,7 +792,7 @@ handler reads. Both are always present (the route answers 503 until the store ha
 
 `/statistics/network` also states `storeLayout: number | null`: the layout the domain store was built
 with (`sync_meta` `store_layout`, stamped by the indexer; `null` on a store not stamped yet). The
-API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 12 at this
+API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 13 at this
 writing), so a running API answers its own layout; the verify check `store_layout_matches_build`
 holds the field to the verifier's build, so a skipped re-sync or a mismatched API build is seen.
 
@@ -1161,7 +1194,12 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
 **Responses**
 
 - `CursorPaginatedResponse<FiberChannelResponse>` — channel_id, state, capacity, UDT info, participants, funding/closing tx info
-- `FiberChannelDetailResponse` — channel + `timeline: Vec<FiberTimelineEvent>`
+- `FiberChannelDetailResponse` — channel + `timeline: Vec<FiberTimelineEvent>` +
+  `closeCommitmentChannelId`: the channel, other than this one, that tracked a commitment cell this
+  channel's close transaction made (its funding cell was spent inside that channel's force close or
+  rotation); `null` for every other channel. Read by one prefix seek of
+  `fiber_channel_by_commitment` by the close transaction's hash. The page says who acted only for
+  a channel with two observed parties and this field `null`.
 - `Vec<FiberChannelResponse>` for address listing
 - `FiberStatsResponse` — totals
 
@@ -1174,12 +1212,61 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
   script hash identifying the token, and the token amount held by the funding cell (decimal string,
   `u128`). Both are `null` for plain-CKB channels. A UDT-funded channel still reports its CKB
   `capacity` alongside these.
-- `participants` — the funding transaction's non-fiber owners. The funding and commitment locks
-  that implement the channel are never listed as participants.
-- `delayEpoch` / `commitmentOutputIndex` — the revocation delay encoded in the commitment lock args
-  and the index of the commitment output, both taken from the commitment cell of the most recent
-  force-close or commitment-revocation event. `null` while a channel is open or cooperatively
-  closed (no commitment cell exists).
+- `participants` — the locks of the opening transaction's cells with no Fiber role (the indexer's
+  one role function, `parser::fiber::fiber_cell_role`). The funding and commitment cells that
+  implement the channel are never listed, and a channel can have none (an opening whose every
+  cell has a Fiber role, such as a splice's new channel): the list is then empty.
+- `commitmentTxHash` — the transaction that created the channel's ONE tracked commitment cell
+  (its output index is the evidence's `currentCommitment.outputIndex`): set by the force close,
+  moved by each rotation, kept by the settlement (the cell it spent). `null` while a channel is
+  open or cooperatively closed.
+- `delayEpoch` — that commitment cell's delay, the eight bytes `args[20..28]` read as a CKB `since`
+  value, an exact u64 decimal string; `null` with no commitment cell, and for the 2024 testnet
+  P2WSH commitment (20-byte args, the hash of the witness script that holds its delay and keys).
+  The lock accepts any eight bytes, so the API decodes them by a total decoder
+  (`routes/fiber/delay.rs`, CKB's own `since` layout): exactly one of the next two is set whenever
+  `delayEpoch` is.
+- `delayEpochDecoded: { epochs, index, length } | null` — `delayEpoch` when it is a valid
+  RELATIVE epoch `since` (`0/0` normalized to `0/1`): `epochs + index/length` epochs after the
+  commitment cell's block.
+- `delaySince: { raw, relative, metric, value, valid } | null` — `delayEpoch` when it is any other
+  value: `raw` the exact decimal, `relative` bit 63, `metric` `blockNumber` / `epoch` /
+  `timestamp` (bits 61–62; `null` for `11`, which names none), `value` bits 0–55 under the metric
+  (a block count or number, or seconds, as an exact decimal; an epoch as `number+index/length`;
+  `null` without a metric), `valid` whether CKB's since rules accept it (reserved bits clear, a
+  metric, a well-formed epoch fraction, a timestamp whose milliseconds fit a u64).
+- The evidence (`/fiber/channels/{channel_id}/evidence`) `currentCommitment`: `pubkeyHash`,
+  `delayEpoch`, `delayEpochDecoded`, `delaySince` and `version` as above (`null` for the P2WSH
+  layout), `witnessScriptHash` (the P2WSH layout's args; `null` otherwise), `lockFormat`
+  (`legacy36` / `legacy56` / `full57` / `full58` / `p2wsh20`) and `epochLock`, the delay rule:
+  `firstSettlementDelay` (a first settlement whose delay is a relative epoch: `readyEpoch` and
+  `epochLockMetAtTip` are set), `firstSettlementDelayNotRelativeEpoch` (any other delay),
+  `subsequentSettlementNoReappliedDelay`, `legacyFormatRuleUnverified` (the daric 36 / 56-byte
+  layouts) or `witnessScriptDelay` (P2WSH); only the first sets `readyEpoch` and
+  `epochLockMetAtTip`. A stage's `fee` is its transaction's one fee: the fee the indexer stored
+  for it, which the transaction's own page states (Σ inputs + the exact compensation of any
+  Nervos DAO withdrawal it completes − Σ outputs; so a stage that completes a withdrawal has
+  outputs larger than its inputs and a fee all the same). A cellbase's is `0`, and its
+  `feeSource` is `cellbase` (a miner's reward under a funding lock opens a channel: the stage
+  spends no cell). A stage's `partyFlows` are the capacities of the party's cells, not a fee: a
+  withdrawal's compensation is in no input cell, so a party that completes one in the stage
+  shows it in its `outputCapacity` and `netReceived`.
+- An activity's Fiber action (`protocolActions[]` of protocol `fiber`) is ONE Fiber cell of the
+  transaction (one per Fiber-role input, then one `channel_open` per funding output; a cellbase
+  carries none: a cellbase has no stored actions and its activity is built with no detector, so a
+  reward taken under a funding lock opens a channel, on both sync paths, whose opening activity
+  names no `channel_open`), its metadata
+  naming the cell's out point (`channelOutpoint`, `commitmentOutpoint`, `oldCommitmentOutpoint` /
+  `newCommitmentOutpoint`: `0x` + the 36-byte key, transaction hash then index little-endian).
+  It carries `fiberChannel: { channelId, noChannel, cell: { txHash, index } }`, resolved when the
+  API reads it: `cell` is the action's cell; `channelId` the channel it belongs to (a funding
+  cell's out point is its channel; a spent commitment cell's channel is the one that tracked it),
+  named only when that channel's row exists in the request's view; `noChannel` is `true` only for
+  a committed transaction's commitment-lock cell no channel tracked (an ordinary cell, part of no
+  channel). A tx-pool row resolves against the committed store and never says `noChannel`: a
+  pending open's funding cell has no channel row until the block, and a pending spend of a
+  commitment cell the store does not track (its force close pending too) names no channel; both
+  are `channelId: null, noChannel: false`. Absent on every other protocol's action.
 
 ---
 
@@ -1406,7 +1493,9 @@ disabled or empty state. A point lookup still returns not found.
   `ccbtc-asset`, `wckb-asset`, `usdi-asset`), and for those the label agrees with the API's token
   rule, which is built from the bundled registry alone; under an overlay the two can differ, and
   the field is the label the operator wrote. A page reads a family's label from it and compares
-  no deployment's name.
+  no deployment's name. An overlay file's `binary_pairs` is checked for its spelling and read by
+  nothing: the registry (which pairs are a protocol's) is compiled from the bundled files, so an
+  overlay's `validated` registers no pair.
 - `ScriptCustodyResponse` (`custody`, on each observed reference, each deployment
   and each history event) — who can change a code cell: `class` (`fixed`,
   `unspendable`, `one_key`, `multisig`, `unsupported`, `retired`, `mixed` or

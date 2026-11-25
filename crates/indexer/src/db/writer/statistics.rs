@@ -677,7 +677,7 @@ impl BatchWriter {
     }
 
     /// Accumulate activity stats from a TxActions into DailyActivityStats.
-    /// Call once per TxActions from build_tx_actions_for_block(), with the
+    /// Call once per TxActions from build_tx_actions_for_block(network, ), with the
     /// classification the transaction's bucket row is written from.
     pub fn accumulate_tx_activity_stats(
         tx_actions: ClassifiedTxActions<&TxActions>,
@@ -4333,15 +4333,18 @@ mod activity_stats_tests {
     /// one the global filter lists it under.
     #[test]
     fn a_ckb_only_action_of_every_known_protocol_lands_in_its_filter_kind() {
-        let mut protocols: Vec<&'static str> = [true, false]
-            .into_iter()
-            .flat_map(|mainnet| {
-                crate::db::writer::activities::production_detectors(mainnet)
-                    .iter()
-                    .map(|detector| detector.protocol())
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let mut protocols: Vec<&'static str> = [
+            crate::parser::registry::Network::Mainnet,
+            crate::parser::registry::Network::Testnet,
+        ]
+        .into_iter()
+        .flat_map(|network| {
+            crate::db::writer::activities::production_detectors(network)
+                .iter()
+                .map(|detector| detector.protocol())
+                .collect::<Vec<_>>()
+        })
+        .collect();
         protocols.push("dao");
         protocols.sort_unstable();
         protocols.dedup();

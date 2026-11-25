@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustc_hash::FxHashMap;
@@ -29,7 +30,7 @@ use crate::parser::analyze_spore_media_profile;
 use crate::rpc::BlockResponseWithCycles;
 use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
-    CellFacts, CellProtocolFacts, CellSemanticTag, ResolvedInputFacts, ResolvedTxFacts,
+    CellFacts, CellProtocolFacts, ResolvedInputFacts, ResolvedTxFacts,
 };
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
@@ -39,6 +40,10 @@ use crate::sync::bulk_build::sequencer::BulkSequencer;
 pub(crate) struct ObjectOwner {
     spore_entries: BTreeMap<Vec<u8>, ObjectEntry>,
     mnft_entries: BTreeMap<Vec<u8>, ObjectEntry>,
+    /// `CF_IDENTITY_DATA` rows, keyed by the row's key `standard ‖ id`
+    /// (`keys::encode_identity_data_key`), so iteration is the emitted key
+    /// order; looked up by a key built on the stack. Two standards' items of
+    /// one id are two entries (re-sync round D).
     identities: BTreeMap<Vec<u8>, IdentityEntry>,
     cluster_aggs: BTreeMap<Vec<u8>, ClusterAggregate>,
     object_collection_aggs: BTreeMap<Vec<u8>, MnftCollectionAggregate>,
@@ -68,8 +73,6 @@ pub(crate) struct ObjectOwner {
     /// `CF_DOTCELL_NAME_BY_OWNER` keys: owner_hash20 ‖ name_id.
     dotcell_name_by_owner: BTreeSet<Vec<u8>>,
     dotcell_rings: BTreeMap<Vec<u8>, DotCellRingRoot>,
-    /// Every `.cell` namespace seen. A network runs exactly one.
-    dotcell_namespaces: BTreeSet<Vec<u8>>,
     dotbit_owner_counts: BTreeMap<Vec<u8>, i64>,
     bit_cell_owner_counts: BTreeMap<Vec<u8>, i64>,
     dotbit_hourly_transfers: BTreeMap<Vec<u8>, i64>,
@@ -84,7 +87,7 @@ pub(crate) struct ObjectOwner {
 struct ConsumedObjectActions<'a> {
     spores: &'a BTreeSet<Vec<u8>>,
     mnft_tokens: &'a BTreeSet<Vec<u8>>,
-    identities: &'a BTreeMap<&'a [u8], ConsumedIdentityAction<'a>>,
+    identities: &'a BTreeMap<(IdentityStandard, &'a [u8]), ConsumedIdentityAction<'a>>,
 }
 
 struct ConsumedIdentityAction<'a> {
@@ -121,23 +124,37 @@ impl BulkReducer for ObjectOwner {
             .collect::<BTreeSet<_>>();
         let mut consumed_for_actions = BTreeMap::new();
         for input in &tx.resolved_inputs {
-            let id: Option<&[u8]> = match &input.protocol_facts {
-                Some(CellProtocolFacts::Dotbit(item)) => Some(&item.account_id),
-                Some(CellProtocolFacts::DidCkb(item)) => Some(&item.did_id),
-                Some(CellProtocolFacts::BitCell(item)) => Some(&item.identity_id),
+            let id: Option<(IdentityStandard, &[u8])> = match &input.protocol_facts {
+                Some(CellProtocolFacts::Dotbit(item)) => {
+                    Some((IdentityStandard::DotBit, &item.account_id))
+                }
+                Some(CellProtocolFacts::DidCkb(item)) => {
+                    Some((IdentityStandard::DidCkb, &item.did_id))
+                }
+                Some(CellProtocolFacts::BitCell(item)) => {
+                    Some((IdentityStandard::BitCell, &item.identity_id))
+                }
                 _ => None,
             };
-            if let Some(id) = id {
-                let previous = self.identities.get(id).ok_or_else(|| {
-                    anyhow!(
-                        "missing identity input for item action: item=0x{} block={} tx=0x{}",
-                        hex::encode(id),
-                        tx.block_number,
-                        hex::encode(tx.tx_hash)
-                    )
-                })?;
+            if let Some((standard, id)) = id {
+                // The consumed item's row, which its cell's facts name: the
+                // live path's error, naming the consumed cell (re-sync round
+                // D, round 2, R1).
+                let previous = self
+                    .identities
+                    .get(keys::encode_identity_data_key(standard, id).as_slice())
+                    .ok_or_else(|| {
+                        crate::db::writer::dotbit::missing_identity_at_consume(standard, id)
+                    })
+                    .with_context(|| {
+                        crate::db::writer::dotbit::consumed_cell(
+                            &input.outpoint.tx_hash,
+                            input.outpoint.index,
+                        )
+                    })
+                    .with_context(|| consuming_tx(tx))?;
                 consumed_for_actions.insert(
-                    id,
+                    (standard, id),
                     ConsumedIdentityAction {
                         state: IdentityActionState::from_entry(previous).with_context(|| {
                             format!(
@@ -174,7 +191,7 @@ impl BulkReducer for ObjectOwner {
                     -i128::from(input.occupied_capacity),
                 );
             }
-            self.apply_input(input)?;
+            self.apply_input(input).with_context(|| consuming_tx(tx))?;
         }
 
         for cell in tx.cells.iter() {
@@ -382,10 +399,10 @@ impl ObjectOwner {
                 Vec::new(),
             ))?;
         }
-        for (id, entry) in &self.identities {
+        for (key, entry) in &self.identities {
             emit(MaterializedRow::new(
                 CF_IDENTITY_DATA,
-                id.clone(),
+                key.clone(),
                 bincode::serialize(entry)?,
             ))?;
         }
@@ -544,9 +561,6 @@ impl ObjectOwner {
                 &self.dotcell_name_by_owner,
             )
             + crate::sync::bulk_build::accounting::btree_map_serialized_bytes(&self.dotcell_rings)
-            + crate::sync::bulk_build::accounting::btree_set_serialized_bytes(
-                &self.dotcell_namespaces,
-            )
             + crate::sync::bulk_build::accounting::btree_set_serialized_bytes(
                 &self.identity_by_collection,
             )
@@ -714,16 +728,29 @@ impl ObjectOwner {
             return Ok(());
         };
 
+        let consumed = || {
+            crate::db::writer::dotbit::consumed_cell(&input.outpoint.tx_hash, input.outpoint.index)
+        };
         match protocol {
-            CellProtocolFacts::DidCkb(did) => self.consume_did(did.did_id.as_slice()),
-            CellProtocolFacts::Spore(spore) => self.consume_spore(spore.spore_id.as_slice()),
+            CellProtocolFacts::DidCkb(did) => self
+                .consume_did(did.did_id.as_slice())
+                .with_context(consumed),
+            CellProtocolFacts::Spore(spore) => self
+                .consume_spore(spore.spore_id.as_slice())
+                .with_context(consumed),
             CellProtocolFacts::MnftIssuer(issuer) => self.consume_mnft_issuer(&issuer.issuer_id),
             CellProtocolFacts::MnftClass(class) => self.consume_mnft_class(&class.class_id),
             CellProtocolFacts::MnftToken(token) => self.consume_mnft_token(&token.token_id),
             CellProtocolFacts::Cluster(cluster) => self.consume_cluster(&cluster.cluster_id),
-            CellProtocolFacts::Dotbit(dotbit) => self.consume_dotbit(&dotbit.account_id),
-            CellProtocolFacts::BitCell(bit_cell) => self.consume_bit_cell(&bit_cell.identity_id),
-            CellProtocolFacts::DotCell(facts) => self.consume_dotcell(&facts.name.id),
+            CellProtocolFacts::Dotbit(dotbit) => self
+                .consume_dotbit(&dotbit.account_id)
+                .with_context(consumed),
+            CellProtocolFacts::BitCell(bit_cell) => self
+                .consume_bit_cell(&bit_cell.identity_id)
+                .with_context(consumed),
+            CellProtocolFacts::DotCell(facts) => {
+                self.consume_dotcell(&facts.name.id).with_context(consumed)
+            }
             // Token facts; never kept on a live cell (`kept_while_live`).
             CellProtocolFacts::XudtExtensions(_) => Ok(()),
         }
@@ -737,14 +764,18 @@ impl ObjectOwner {
         consumed: &ConsumedObjectActions<'_>,
     ) -> Result<()> {
         let Some(protocol) = cell.protocol_facts.as_ref() else {
-            if cell.semantic_tag == CellSemanticTag::Dotbit {
-                // An AccountCell-typed output whose facts name no account
-                // (the DAS root AccountCell, data too short to name one):
-                // live sync consumes these after the handoff and must find
-                // them recorded (`object_outpoints`, kind DOTBIT_UNINDEXED).
-                let output_index = Self::as_i16_outpoint_index(&cell.outpoint, ".bit")?;
+            if cell.semantic_tag.is_item_protocol() {
+                // An output under an item protocol's type script that has no
+                // facts: its protocol's one read could not read it
+                // (`facts::parse_protocol_facts`), so it is an ordinary cell.
+                // Live sync spends these after the handoff and must find
+                // them recorded (`object_outpoints`, kind
+                // UNINDEXED_PROTOCOL_OUTPUT). One test on the tag, where a
+                // factless output was compared with the `.bit` tag.
+                let output_index =
+                    Self::as_i16_outpoint_index(&cell.outpoint, "unindexed protocol output")?;
                 self.object_outpoints.insert(
-                    keys::encode_dotbit_unindexed_outpoint_key(
+                    keys::encode_unindexed_protocol_outpoint_key(
                         &cell.outpoint.tx_hash,
                         output_index,
                     )
@@ -764,7 +795,7 @@ impl ObjectOwner {
                 tx,
                 consumed
                     .identities
-                    .get(did.did_id.as_slice())
+                    .get(&(IdentityStandard::DidCkb, did.did_id.as_slice()))
                     .map(|input| input.state),
             ),
             CellProtocolFacts::Spore(spore) => self.insert_spore(
@@ -790,11 +821,11 @@ impl ObjectOwner {
                 tx,
                 consumed
                     .identities
-                    .get(dotbit.account_id.as_slice())
+                    .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
                     .and_then(|input| input.dotbit_input_owner),
                 consumed
                     .identities
-                    .get(dotbit.account_id.as_slice())
+                    .get(&(IdentityStandard::DotBit, dotbit.account_id.as_slice()))
                     .map(|input| input.state),
             ),
             CellProtocolFacts::BitCell(bit_cell) => self.insert_bit_cell(
@@ -804,7 +835,7 @@ impl ObjectOwner {
                 tx,
                 consumed
                     .identities
-                    .get(bit_cell.identity_id.as_slice())
+                    .get(&(IdentityStandard::BitCell, bit_cell.identity_id.as_slice()))
                     .map(|input| input.state),
             ),
             CellProtocolFacts::DotCell(facts) => self.insert_dotcell(facts, cell, tx),
@@ -900,7 +931,8 @@ impl ObjectOwner {
         })?;
         crate::db::writer::ensure_did_ckb_item_id(&did_id, &cell.outpoint.tx_hash, output_index)?;
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
-        let existing = self.identities.get(&did_id).cloned();
+        let key = keys::encode_identity_data_key(IdentityStandard::DidCkb, &did_id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -933,7 +965,7 @@ impl ObjectOwner {
         };
 
         self.identities.insert(
-            did_id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(owner_lock.clone()),
@@ -998,7 +1030,7 @@ impl ObjectOwner {
             Some(owner_lock.as_slice()),
             agg,
         )?;
-        self.insert_spore_outpoint_rows(&did_id, cell, Some(item_action))?;
+        self.insert_spore_outpoint_rows(keys::ItemById::DidCkb, &did_id, cell, Some(item_action))?;
         Ok(())
     }
 
@@ -1011,19 +1043,10 @@ impl ObjectOwner {
         cell: &CellFacts,
         tx: &ResolvedTxFacts<'_>,
     ) -> Result<()> {
+        // The facts were read under the network's namespace
+        // (`protocol_cell::read_dotcell`): a Cells Account cell under other
+        // args has none and never reaches here (re-sync round C, rule 4).
         let name = &facts.name;
-        let namespace = facts.namespace_args.to_vec();
-        for known in &self.dotcell_namespaces {
-            if *known != namespace {
-                bail!(
-                    "a second .cell namespace appeared: known=0x{}, new=0x{} — \
-                     bare 20-byte name ids would collide across namespaces",
-                    hex::encode(known),
-                    hex::encode(&namespace)
-                );
-            }
-        }
-        self.dotcell_namespaces.insert(namespace.clone());
 
         let output_index = Self::as_i16_outpoint_index(&cell.outpoint, "dotcell")?;
         crate::db::writer::ensure_outpoint_indexable_item_id(
@@ -1034,6 +1057,7 @@ impl ObjectOwner {
         )?;
 
         if name.is_root() {
+            let namespace = facts.namespace_args.to_vec();
             let created_at_block = self
                 .dotcell_rings
                 .get(&namespace)
@@ -1049,21 +1073,16 @@ impl ObjectOwner {
                 },
             );
             let root_id = crate::db::writer::dotcell::dotcell_root_id();
-            self.insert_spore_outpoint_rows(&root_id, cell, None)?;
+            self.insert_spore_outpoint_rows(keys::ItemById::DotCell, &root_id, cell, None)?;
             return Ok(());
         }
 
         let id = name.id.to_vec();
-        let existing = self.identities.get(&id).cloned();
-        if let Some(entry) = existing.as_ref() {
-            if entry.standard != IdentityStandard::DotCell {
-                bail!(
-                    "identity id 0x{} already used by standard {} — dotcell id collision",
-                    hex::encode(&id),
-                    entry.standard.as_str()
-                );
-            }
-        }
+        // The name's own row: another standard's item of the same id bytes
+        // (the `.bit` account `alice.bit` beside the sub-name `alice` under
+        // `bit`) is another row.
+        let key = keys::encode_identity_data_key(IdentityStandard::DotCell, &name.id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner20 = existing
             .as_ref()
@@ -1084,7 +1103,7 @@ impl ObjectOwner {
         )?;
 
         self.identities.insert(
-            id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DotCell,
                 owner_lock_hash: None,
@@ -1176,7 +1195,7 @@ impl ObjectOwner {
             Some(&name.owner_hash20[..]),
             agg,
         )?;
-        self.insert_spore_outpoint_rows(&name.id, cell, None)?;
+        self.insert_spore_outpoint_rows(keys::ItemById::DotCell, &name.id, cell, None)?;
         Ok(())
     }
 
@@ -1186,19 +1205,15 @@ impl ObjectOwner {
             // identity state.
             return Ok(());
         }
-        let entry = self.identities.get_mut(&id[..]).ok_or_else(|| {
-            anyhow!(
-                "missing dotcell identity during consume: id=0x{}",
-                hex::encode(id)
-            )
-        })?;
-        if entry.standard != IdentityStandard::DotCell {
-            bail!(
-                "identity id 0x{} is a {} identity, not a .cell name",
-                hex::encode(id),
-                entry.standard.as_str()
-            );
-        }
+        let entry = self
+            .identities
+            .get_mut(keys::encode_identity_data_key(IdentityStandard::DotCell, id).as_slice())
+            .ok_or_else(|| {
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::DotCell,
+                    id,
+                )
+            })?;
         if !entry.is_live {
             bail!(
                 "dotcell identity already consumed: id=0x{}",
@@ -1280,19 +1295,17 @@ impl ObjectOwner {
             .cluster_id
             .map(|value| value.to_vec())
             .unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec());
+        // The cluster's description when the Spore names a cluster that has
+        // its row, as the live writer takes it (`insert_spore_cell`). A
+        // cluster with no row is a cluster cell its read could not read (an
+        // ordinary cell, re-sync round C): the Spore is still read, with no
+        // description, where this stopped the bulk sync ("missing cluster
+        // entry before spore media analysis", P3c).
         let cluster_description = if spore.cluster_id.is_some() {
             self.spore_entries
                 .get(cluster_id.as_slice())
-                .ok_or_else(|| {
-                    anyhow!(
-                        "missing cluster entry before spore media analysis: cluster_id=0x{}, spore_id=0x{}, block={}",
-                        hex::encode(&cluster_id),
-                        hex::encode(&spore_id),
-                        tx.block_number
-                    )
-                })?
-                .description
-                .clone()
+                .filter(|entry| entry.standard == ObjectStandard::SporeCluster)
+                .and_then(|entry| entry.description.clone())
         } else {
             None
         };
@@ -1465,7 +1478,7 @@ impl ObjectOwner {
             )?;
         }
 
-        self.insert_spore_outpoint_rows(&spore_id, cell, None)?;
+        self.insert_spore_outpoint_rows(keys::ItemById::Spore, &spore_id, cell, None)?;
         let type_script_hash = cell
             .type_script_hash_id
             .map(|id| ctx.resolve_identity(id).to_vec())
@@ -1831,7 +1844,8 @@ impl ObjectOwner {
     ) -> Result<()> {
         let account_id = dotbit.account_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
-        let existing = self.identities.get(&account_id).cloned();
+        let key = keys::encode_identity_data_key(IdentityStandard::DotBit, &dotbit.account_id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -1854,17 +1868,6 @@ impl ObjectOwner {
                 hex::encode(tx.tx_hash)
             )
         })?;
-        if existing
-            .as_ref()
-            .is_some_and(|entry| entry.standard != IdentityStandard::DotBit)
-        {
-            bail!(
-                ".bit account id collides with non-dotbit identity entry: account_id=0x{} block={}",
-                hex::encode(&account_id),
-                tx.block_number
-            );
-        }
-
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner = if was_live {
             existing
@@ -1881,17 +1884,29 @@ impl ObjectOwner {
             );
         }
 
-        let account_name = dotbit
-            .account
-            .clone()
-            .unwrap_or_else(|| format!("0x{}", hex::encode(&account_id)));
+        // The witness-stated fields by the one rule both paths call (re-sync
+        // round D, rule 3): this witness's, else the `.bit` row's (`existing`,
+        // the entry the reducer already holds), else none.
+        let witnessed = crate::db::writer::dotbit::merge_dotbit_witness_fields(
+            crate::db::writer::dotbit::DotbitWitnessFields {
+                name: dotbit.account.clone(),
+                registered_at: dotbit.registered_at,
+                status: dotbit.status,
+            },
+            existing
+                .as_ref()
+                .map(|row| {
+                    crate::db::writer::dotbit::DotbitWitnessFields::of_row(row, &dotbit.account_id)
+                })
+                .transpose()?,
+        );
 
         self.identities.insert(
-            account_id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::DotBit,
                 owner_lock_hash: Some(owner_lock.clone()),
-                name: Some(account_name),
+                name: witnessed.name,
                 is_live: true,
                 created_at_block: existing
                     .as_ref()
@@ -1903,8 +1918,8 @@ impl ObjectOwner {
                     .unwrap_or_else(|| tx.tx_hash.to_vec()),
                 extra: IdentityExtra::DotBit {
                     expired_at: dotbit.expired_at,
-                    registered_at: dotbit.registered_at,
-                    status: dotbit.status,
+                    registered_at: witnessed.registered_at,
+                    status: witnessed.status,
                 },
             },
         );
@@ -1977,7 +1992,8 @@ impl ObjectOwner {
     ) -> Result<()> {
         let identity_id = bit_cell.identity_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
-        let existing = self.identities.get(&identity_id).cloned();
+        let key = keys::encode_identity_data_key(IdentityStandard::BitCell, &bit_cell.identity_id);
+        let existing = self.identities.get(key.as_slice()).cloned();
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -2000,17 +2016,6 @@ impl ObjectOwner {
                 hex::encode(tx.tx_hash)
             )
         })?;
-        if existing
-            .as_ref()
-            .is_some_and(|entry| entry.standard != IdentityStandard::BitCell)
-        {
-            bail!(
-                ".bit Cell identity ID collides with another identity standard: identity_id=0x{} block={}",
-                hex::encode(&identity_id),
-                tx.block_number
-            );
-        }
-
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner = if was_live {
             existing
@@ -2028,7 +2033,7 @@ impl ObjectOwner {
         }
 
         self.identities.insert(
-            identity_id.clone(),
+            key.to_vec(),
             IdentityEntry {
                 standard: IdentityStandard::BitCell,
                 owner_lock_hash: Some(owner_lock.clone()),
@@ -2099,17 +2104,25 @@ impl ObjectOwner {
             agg,
             ".bit Cell",
         )?;
-        self.insert_spore_outpoint_rows(&identity_id, cell, Some(item_action))?;
+        self.insert_spore_outpoint_rows(
+            keys::ItemById::BitCell,
+            &identity_id,
+            cell,
+            Some(item_action),
+        )?;
         Ok(())
     }
 
     fn consume_did(&mut self, did_id: &[u8]) -> Result<()> {
-        let entry = self.identities.get_mut(did_id).ok_or_else(|| {
-            anyhow!(
-                "missing did:ckb identity during consume: did_id=0x{}",
-                hex::encode(did_id)
-            )
-        })?;
+        let entry = self
+            .identities
+            .get_mut(keys::encode_identity_data_key(IdentityStandard::DidCkb, did_id).as_slice())
+            .ok_or_else(|| {
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::DidCkb,
+                    did_id,
+                )
+            })?;
         if !entry.is_live {
             bail!(
                 "did:ckb identity already consumed: did_id=0x{}",
@@ -2139,19 +2152,30 @@ impl ObjectOwner {
         )
     }
 
+    /// Why a consumed Spore's entry is a live Spore's, by the Spore contract
+    /// (spore-contract 0.1.0, 0.2.1, 0.2.2-beta.2, master; every registered Spore
+    /// pair runs one of these binaries): a Spore's id is its creation's Type ID,
+    /// checked at its creation (0.1.0 `verify_type_id(index, Output)`:
+    /// `type_id[..] == verify_id[..]`; 0.2.x `verify_type_id(index)`:
+    /// `type_id_args.as_ref()[..32] == expected_id`) over
+    /// `calc_type_id(first_input, output_index)` (`blake2b.update(prevout_hash);
+    /// blake2b.update(&(output_index as u64).to_le_bytes())`), and a group holds one
+    /// cell a side (`if spore_in_output.len() > 1 { return Err(…ConflictCreation) }`,
+    /// `if spore_in_input.len() > 1 { return Err(…MultipleSpend) }`). Two live
+    /// cells of one id would need one first input and one output index: one cell.
+    /// A Cluster's id is the same Type ID of its own cell, so no Spore id is a
+    /// cluster's. The checks below are the store contradicting itself (re-sync
+    /// round C, round 2, R1).
     fn consume_spore(&mut self, spore_id: &[u8]) -> Result<()> {
-        let entry = self.spore_entries.get_mut(spore_id).ok_or_else(|| {
-            anyhow!(
-                "missing spore during consume: spore_id=0x{}",
-                hex::encode(spore_id)
-            )
-        })?;
+        let entry = self
+            .spore_entries
+            .get_mut(spore_id)
+            .ok_or_else(|| crate::db::writer::missing_spore_at_consume(spore_id))?;
         if entry.standard != ObjectStandard::Spore {
-            bail!(
-                "consume_spore expected spore entry, found {:?}: spore_id=0x{}",
+            return Err(crate::db::writer::spore_id_of_another_standard(
                 entry.standard,
-                hex::encode(spore_id)
-            );
+                spore_id,
+            ));
         }
         if !entry.is_live {
             bail!(
@@ -2199,6 +2223,15 @@ impl ObjectOwner {
         )
     }
 
+    /// Why a consumed Cluster's entry is a live cluster's, by the Cluster contract
+    /// (spore-contract 0.1.0, 0.2.1, 0.2.2-beta.2, master): it is never destroyed
+    /// (`(1, 0) => { return Err(Error::InvalidClusterOperation); }` under "can not
+    /// destroy a cluster cell"; 0.1.0 `Error::InvalidOperation`), a group holds one
+    /// cell a side (`if cluster_in_output.len() > 1 { … // Conflict Creation`), and
+    /// its id is its creation's Type ID (`verify_type_id(index)`,
+    /// `type_id_args.as_ref()[..32] == expected_id`): one live cell an id, which
+    /// is no Spore's. The checks below are the store contradicting itself
+    /// (re-sync round C, round 2, R1).
     fn consume_cluster(&mut self, cluster_id: &[u8; 32]) -> Result<()> {
         let entry = self
             .spore_entries
@@ -2228,6 +2261,21 @@ impl ObjectOwner {
         Ok(())
     }
 
+    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
+    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
+    /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
+    /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
+    /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
+    /// args[..])`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
+    /// Ok(Action::Update)`, `(1, 0) => Ok(Action::Destroy)`, `_ =>
+    /// Err(Error::IssuerCellsCountError)`, and in every version a creation's
+    /// args are its Type ID (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN]
+    /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
+    /// first_output_index)`): one creation an args, which holds the conclusion
+    /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
+    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
+    /// more (token) bytes, so no id names two standards. The checks below are the
+    /// store contradicting itself (re-sync round C, round 2, R1).
     fn consume_mnft_issuer(&mut self, issuer_id: &[u8; 20]) -> Result<()> {
         let entry = self
             .mnft_entries
@@ -2270,12 +2318,15 @@ impl ObjectOwner {
                 hex::encode(class_id)
             );
         }
-        if !entry.is_live {
-            bail!(
-                "mNFT class already consumed: class_id=0x{}",
-                hex::encode(class_id)
-            );
-        }
+        // An entry already not live is a chain shape, not a contradiction:
+        // one class id can have two live cells, by two routes
+        // (`db/writer/mnft.rs` `consume_mnft_issuer_or_class` quotes the
+        // lines): (a) the class's `type` reference and its binary by a data
+        // hash type in one transaction, v0.2.0 to develop; (b) two class
+        // cells under the `type` reference issued from anyone's own
+        // "issuer" script, every version. The id keeps ONE row; consuming it
+        // while it is not live changes nothing (re-sync round C, rule 5;
+        // round 2, R1).
         entry.is_live = false;
         entry.owner_lock_hash = None;
         Ok(())
@@ -2295,11 +2346,12 @@ impl ObjectOwner {
                 hex::encode(token_id)
             );
         }
+        // An entry already not live is a chain shape: one token id can have
+        // two live cells (re-sync round C, round 2, R1; `db/writer/mnft.rs`
+        // `consume_mnft_token_with_state` names both routes). The id keeps
+        // ONE row; consuming it while it is not live changes nothing.
         if !entry.is_live {
-            bail!(
-                "mNFT token already consumed: token_id=0x{}",
-                hex::encode(token_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone().ok_or_else(|| {
             anyhow!(
@@ -2347,20 +2399,15 @@ impl ObjectOwner {
     fn consume_dotbit(&mut self, account_id: &[u8; 20]) -> Result<()> {
         let entry = self
             .identities
-            .get_mut(account_id.as_slice())
+            .get_mut(
+                keys::encode_identity_data_key(IdentityStandard::DotBit, account_id).as_slice(),
+            )
             .ok_or_else(|| {
-                anyhow!(
-                    "missing .bit account during consume: account_id=0x{}",
-                    hex::encode(account_id)
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::DotBit,
+                    account_id,
                 )
             })?;
-        if entry.standard != IdentityStandard::DotBit {
-            bail!(
-                "consume_dotbit expected dotbit identity entry, found {:?}: account_id=0x{}",
-                entry.standard,
-                hex::encode(account_id)
-            );
-        }
         if !entry.is_live {
             bail!(
                 ".bit account already consumed: account_id=0x{}",
@@ -2397,20 +2444,15 @@ impl ObjectOwner {
     fn consume_bit_cell(&mut self, identity_id: &[u8; 32]) -> Result<()> {
         let entry = self
             .identities
-            .get_mut(identity_id.as_slice())
+            .get_mut(
+                keys::encode_identity_data_key(IdentityStandard::BitCell, identity_id).as_slice(),
+            )
             .ok_or_else(|| {
-                anyhow!(
-                    "missing .bit Cell identity during consume: identity_id=0x{}",
-                    hex::encode(identity_id)
+                crate::db::writer::dotbit::missing_identity_at_consume(
+                    IdentityStandard::BitCell,
+                    identity_id,
                 )
             })?;
-        if entry.standard != IdentityStandard::BitCell {
-            bail!(
-                "consume_bit_cell expected BitCell identity entry, found {:?}: identity_id=0x{}",
-                entry.standard,
-                hex::encode(identity_id)
-            );
-        }
         if !entry.is_live {
             bail!(
                 ".bit Cell identity already consumed: identity_id=0x{}",
@@ -2789,8 +2831,12 @@ impl ObjectOwner {
         })
     }
 
+    /// An item's out-point rows: by out point under the shared kind, by id
+    /// under the item's own kind ([`keys::ItemById`]), as the live path's
+    /// `put_object_outpoint_rows`.
     fn insert_spore_outpoint_rows(
         &mut self,
+        item: keys::ItemById,
         spore_id: &[u8],
         cell: &CellFacts,
         action: Option<ckbadger_store::AssetAction>,
@@ -2807,7 +2853,12 @@ impl ObjectOwner {
             spore_id.to_vec(),
         );
         self.object_outpoint_by_id.insert(
-            keys::encode_spore_outpoint_by_id_key(spore_id, &cell.outpoint.tx_hash, output_index),
+            keys::encode_item_outpoint_by_id_key(
+                item,
+                spore_id,
+                &cell.outpoint.tx_hash,
+                output_index,
+            ),
             action.map(ckbadger_store::AssetAction::compact),
         );
         Ok(())
@@ -2936,16 +2987,29 @@ impl ObjectOwner {
     }
 }
 
-/// Classify a cell's protocol facts into an object collection ID for daily delta tracking.
-/// Mirrors `classify_object_collection_id` from `dao_helpers.rs` but operates on parsed protocol
-/// facts rather than raw code_hash/type_args.
+/// The consuming transaction a bulk consume error names as context, beside
+/// the consumed cell (re-sync round E, round 2, F5: the bulk words named the
+/// block and the transaction before round D's R1 made them the live path's).
+fn consuming_tx(tx: &ResolvedTxFacts<'_>) -> String {
+    format!("block={} tx=0x{}", tx.block_number, hex::encode(tx.tx_hash))
+}
+
+/// Classify a cell's protocol facts into an object collection ID for daily delta tracking
+/// ([`nft_collection_of_item`]).
 fn classify_nft_collection_from_protocol(
     protocol_facts: &Option<CellProtocolFacts>,
 ) -> Option<Vec<u8>> {
+    nft_collection_of_item(protocol_facts.as_ref()?)
+}
+
+/// The collection whose object type index and daily rows an item's cell
+/// counts in, from the one read's facts: the bulk sync's rule, which the live
+/// precompute takes too (re-sync round C, rule 3).
+pub(crate) fn nft_collection_of_item(item: &CellProtocolFacts) -> Option<Vec<u8>> {
     // Exhaustive on purpose: a protocol classified on one side but not the
     // other leaves its collection's daily row permanently wrong, and a
     // wildcard here would hide that at compile time.
-    match protocol_facts.as_ref()? {
+    match item {
         CellProtocolFacts::MnftToken(token) => Some(token.class_id.clone()),
         CellProtocolFacts::Dotbit(_) => Some(DOTBIT_SENTINEL_COLLECTION.to_vec()),
         CellProtocolFacts::BitCell(_) => Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
@@ -2996,7 +3060,8 @@ fn checked_next_i64(
 pub struct ObjectStateSnapshot {
     pub spores: HashMap<Vec<u8>, ObjectEntry>,
     pub objects: HashMap<Vec<u8>, ObjectEntry>,
-    pub identities: HashMap<Vec<u8>, IdentityEntry>,
+    /// By (standard, id): `identity_data`'s key.
+    pub identities: HashMap<(IdentityStandard, Vec<u8>), IdentityEntry>,
     pub cluster_aggs: HashMap<Vec<u8>, ClusterAggregate>,
     pub object_collection_aggs: HashMap<Vec<u8>, MnftCollectionAggregate>,
     pub did_agg: Option<IdentityCollectionAggregate>,
@@ -3025,7 +3090,8 @@ pub(crate) fn materialize_object_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<ObjectStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (mut arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
+    let (mut arena, _) =
+        build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, Network::Mainnet)?;
     let mut previous_chain_time_ms = None;
     super::super::assign_chain_times_to_facts(&mut arena, &mut previous_chain_time_ms)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
@@ -3193,7 +3259,8 @@ pub(crate) fn materialize_object_state_for_test(
             if entry.standard != ObjectStandard::Spore {
                 continue;
             }
-            let mut outpoints = domain_store.list_spore_outpoints_by_spore_id(spore_id)?;
+            let mut outpoints =
+                domain_store.list_item_outpoints_by_id(keys::ItemById::Spore, spore_id)?;
             outpoints.sort();
             spore_outpoints.insert(spore_id.clone(), outpoints);
         }
@@ -3355,14 +3422,69 @@ mod tests {
     };
     use crate::sync::bulk_build::build_object_collection_activity_rows;
     use crate::sync::bulk_build::facts::{
-        BitCellProtocolFacts, CellFacts, CellProtocolFacts, CellSemanticTag, ClusterProtocolFacts,
-        DidCkbProtocolFacts, DotbitProtocolFacts, MnftClassProtocolFacts, MnftIssuerProtocolFacts,
+        CellFacts, CellProtocolFacts, CellSemanticTag, ClusterProtocolFacts, DidCkbProtocolFacts,
+        DotbitProtocolFacts, MnftClassProtocolFacts, MnftIssuerProtocolFacts,
         MnftTokenProtocolFacts, OutPointKey, ResolvedInputFacts, ResolvedTxFacts,
         SporeProtocolFacts,
     };
     use crate::sync::bulk_build::unique_temp_test_dir;
     use crate::sync::types::InternId;
     use crate::sync::TEST_CELLBASE_WITNESS;
+
+    /// Re-sync round D, round 2, R1: the bulk sync's consume of an identity
+    /// item its map holds no row of is the live path's error, word for word
+    /// (`missing_identity_at_consume`; `apply_input` names the consumed cell
+    /// as the live path's caller does). RED at bb079dc5: the four messages
+    /// were the bulk sync's own ("missing .bit account during consume:
+    /// account_id=0x…", …).
+    #[test]
+    fn a_consume_of_an_identity_with_no_row_is_the_live_paths_error() {
+        let mut owner = ObjectOwner::default();
+        for (standard, error) in [
+            (
+                IdentityStandard::DidCkb,
+                owner.consume_did(&[0x61; 32]).unwrap_err(),
+            ),
+            (
+                IdentityStandard::DotBit,
+                owner.consume_dotbit(&[0x61; 20]).unwrap_err(),
+            ),
+            (
+                IdentityStandard::BitCell,
+                owner.consume_bit_cell(&[0x61; 32]).unwrap_err(),
+            ),
+            (
+                IdentityStandard::DotCell,
+                owner.consume_dotcell(&[0x61; 20]).unwrap_err(),
+            ),
+        ] {
+            let error = error.to_string();
+            assert!(
+                error.starts_with(&format!(
+                    "missing {} identity during consume: id=0x6161",
+                    standard.as_str()
+                )),
+                "{error}"
+            );
+        }
+    }
+
+    /// Re-sync round E, round 2, F3: the bulk sync's consume of a Spore its
+    /// map holds no entry of is the live path's error, word for word
+    /// (`missing_spore_at_consume`; `apply_input` names the consumed cell as
+    /// the live path's caller does).
+    #[test]
+    fn a_consume_of_a_spore_with_no_row_is_the_live_paths_error() {
+        let mut owner = ObjectOwner::default();
+        let error = owner.consume_spore(&[0x61; 32]).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!(
+                "missing spore during consume: spore_id=0x{}: the consumed cell names it",
+                hex::encode([0x61; 32])
+            )),
+            "{error}"
+        );
+    }
 
     /// Identity holder / activity counters that leave their range name the
     /// standard and counter, key, operands and block exactly as below. The
@@ -3478,159 +3600,6 @@ mod tests {
                 i64::MAX
             )
         );
-    }
-
-    /// Review m9: bulk build and live sync must classify the SAME cell into the
-    /// same object collection, for all four object sub-protocols.
-    ///
-    /// The previous test compared the shared helper with itself and never
-    /// touched bulk's classifier, so it could not have caught the `.bit Cell`
-    /// asymmetry it was written for. This one runs the real bulk path — the
-    /// cell's parsed `CellProtocolFacts` through
-    /// `classify_nft_collection_from_protocol` — against the helper the live
-    /// creation and consume sides use, on the same bytes.
-    #[test]
-    fn bulk_and_live_classify_every_object_protocol_identically_includes_dotcell() {
-        use crate::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
-        use crate::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID;
-        use crate::rpc::parse_hex_to_bytes;
-        use crate::sync::dao_helpers::classify_object_collection_id;
-        use ckbadger_store::types::{
-            BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
-            DOTCELL_SENTINEL_COLLECTION,
-        };
-
-        let mnft_class_id = vec![0x5A; 24];
-        let mut mnft_args = mnft_class_id.clone();
-        mnft_args.extend_from_slice(&42u32.to_be_bytes());
-
-        /// `(label, type code hash, type args, bulk facts, expected collection id)`
-        type ClassificationCase = (
-            &'static str,
-            Vec<u8>,
-            Vec<u8>,
-            Option<CellProtocolFacts>,
-            Vec<u8>,
-        );
-
-        let cases: Vec<ClassificationCase> = vec![
-            (
-                "mNFT token",
-                parse_hex_to_bytes(MNFT_TOKEN_CODE_HASH),
-                mnft_args.clone(),
-                Some(CellProtocolFacts::MnftToken(MnftTokenProtocolFacts {
-                    token_id: mnft_args.clone(),
-                    class_id: mnft_class_id.clone(),
-                    token_index: 42,
-                    characteristic: Vec::new(),
-                    configure: 0,
-                    state: 0,
-                })),
-                mnft_class_id.clone(),
-            ),
-            (
-                ".bit account",
-                parse_hex_to_bytes(DOTBIT_ACCOUNT_CELL_TYPE_ID),
-                Vec::new(),
-                Some(CellProtocolFacts::Dotbit(DotbitProtocolFacts {
-                    account_id: [0x11; 20],
-                    account: None,
-                    next_account_id: None,
-                    expired_at: None,
-                    registered_at: None,
-                    status: None,
-                })),
-                DOTBIT_SENTINEL_COLLECTION.to_vec(),
-            ),
-            (
-                ".bit Cell",
-                parse_hex_to_bytes(BIT_CELL_CODE_HASH_TESTNET),
-                Vec::new(),
-                Some(CellProtocolFacts::BitCell(BitCellProtocolFacts {
-                    identity_id: [0x33; 32],
-                    account_id: [0x44; 20],
-                    account: "example.bit".to_string(),
-                    expired_at: 0,
-                })),
-                BIT_CELL_SENTINEL_COLLECTION.to_vec(),
-            ),
-            (
-                "did:ckb",
-                {
-                    let (output, _) = crate::parser::test_helpers::real_did_ckb::cell_32();
-                    parse_hex_to_bytes(&output.type_.as_ref().unwrap().code_hash)
-                },
-                // A did:ckb item's id is its type args: the live classifier
-                // reads them (an item only with an id of 20 to 32 bytes).
-                vec![0x22; 32],
-                Some(CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
-                    did_id: vec![0x22; 32],
-                })),
-                DID_CKB_SENTINEL_COLLECTION.to_vec(),
-            ),
-            (
-                ".cell",
-                parse_hex_to_bytes(
-                    crate::parser::test_helpers::real_dotcell::ACCOUNT_TYPE_CODE_HASH_TESTNET,
-                ),
-                parse_hex_to_bytes(
-                    crate::parser::test_helpers::real_dotcell::NAMESPACE_ARGS_TESTNET,
-                ),
-                Some(CellProtocolFacts::DotCell(
-                    crate::sync::bulk_build::facts::DotCellProtocolFacts {
-                        name: crate::parser::DotCellParser::parse_name_data(&parse_hex_to_bytes(
-                            crate::parser::test_helpers::real_dotcell::T2_OUT1_DATA,
-                        ))
-                        .expect("real testnet name cell"),
-                        namespace_args: parse_hex_to_bytes(
-                            crate::parser::test_helpers::real_dotcell::NAMESPACE_ARGS_TESTNET,
-                        )
-                        .try_into()
-                        .unwrap(),
-                        records: Vec::new(),
-                    },
-                )),
-                DOTCELL_SENTINEL_COLLECTION.to_vec(),
-            ),
-        ];
-
-        for (label, code_hash, type_args, facts, expected) in cases {
-            let from_bulk = classify_nft_collection_from_protocol(&facts);
-            let from_live = classify_object_collection_id(&code_hash, 1, &type_args);
-            assert_eq!(
-                from_bulk,
-                Some(expected.clone()),
-                "{label}: bulk classification"
-            );
-            assert_eq!(
-                from_live,
-                Some(expected),
-                "{label}: live classification (creation and consume share this helper)"
-            );
-            assert_eq!(
-                from_bulk, from_live,
-                "{label}: a rebuilt database must agree with an incrementally synced one"
-            );
-        }
-
-        // And the negative: a plain cell classifies to no collection on both
-        // sides, so neither invents a row for it.
-        assert_eq!(classify_nft_collection_from_protocol(&None), None);
-        assert_eq!(classify_object_collection_id(&[0x77; 32], 1, &[]), None);
-        // Nor does a cell under the did:ckb type script whose type args are
-        // no id (lane "rvom harvest", P2d): the bulk sync gives it no facts
-        // (it is tagged `Plain`), the live classifier reads its args.
-        let did_code = {
-            let (output, _) = crate::parser::test_helpers::real_did_ckb::cell_32();
-            parse_hex_to_bytes(&output.type_.as_ref().unwrap().code_hash)
-        };
-        for (len, is_item) in [(0usize, false), (19, false), (20, true), (33, false)] {
-            assert_eq!(
-                classify_object_collection_id(&did_code, 1, &vec![0x22; len]),
-                is_item.then(|| DID_CKB_SENTINEL_COLLECTION.to_vec()),
-                "did:ckb type args of {len} bytes"
-            );
-        }
     }
 
     macro_rules! cell_facts {
@@ -3946,6 +3915,68 @@ mod tests {
         }
     }
 
+    /// Re-sync round E, round 2, F5: the bulk sync's consume error names the
+    /// block and the consuming transaction as context, beside the consumed
+    /// cell, as its words did before round D's R1 made them the live path's.
+    #[test]
+    fn a_consume_error_names_the_block_and_the_consuming_transaction() {
+        let interner = IdentityInterner::default();
+        let lock = interner.intern_bytes(vec![0xcc; 32]);
+        let type_hash = interner.intern_bytes(vec![0x18; 32]);
+        let frozen = interner.snapshot_for_reads();
+        let ctx = ReducerContext::new(&frozen);
+        let mut tx = did_ckb_tx_facts(vec![0x62; 32], [0x63; 32], lock, type_hash);
+        tx.cells = Vec::new().into();
+        for (semantic_tag, protocol_facts) in [
+            (
+                CellSemanticTag::DidCkb,
+                CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
+                    did_id: vec![0x61; 32],
+                }),
+            ),
+            (
+                CellSemanticTag::Spore,
+                CellProtocolFacts::Spore(crate::parser::protocol_cell::SporeProtocolFacts {
+                    spore_id: [0x64; 32],
+                    content_type: String::new(),
+                    content: Vec::new(),
+                    cluster_id: None,
+                }),
+            ),
+        ] {
+            tx.resolved_inputs = vec![resolved_input_facts! {
+                outpoint: OutPointKey::new([0x02; 32], 1),
+                created_at_block: 100,
+                capacity: 150_00000000,
+                occupied_capacity: 61_00000000,
+                udt_amount: None,
+                lock_script_hash_id: lock,
+                lock_code_hash_id: InternId::new(16),
+                lock_hash_type: 1,
+                lock_args_id: InternId::new(17),
+                type_script_hash_id: Some(type_hash),
+                type_code_hash_id: Some(InternId::new(18)),
+                type_hash_type: Some(1),
+                type_args_id: Some(InternId::new(19)),
+                semantic_tag,
+                dao_state: None,
+                protocol_facts: Some(protocol_facts),
+            }];
+            let error = format!(
+                "{:#}",
+                ObjectOwner::default().apply_tx(&tx, &ctx).unwrap_err()
+            );
+            assert!(
+                error.starts_with(&format!(
+                    "block=21080336 tx=0x{}: consumed cell 0x{}:1: missing",
+                    hex::encode([0x63; 32]),
+                    hex::encode([0x02; 32])
+                )),
+                "{error}"
+            );
+        }
+    }
+
     /// Live/bulk parity: a real-shaped 20-byte did:ckb item id indexes in the
     /// bulk reducer exactly as it does in the live writer, id kept verbatim.
     #[test]
@@ -3972,18 +4003,24 @@ mod tests {
 
         let entry = owner
             .identities
-            .get(&did_id)
-            .expect("identity entry keyed by the verbatim 20-byte id");
+            .get(keys::encode_identity_data_key(IdentityStandard::DidCkb, &did_id).as_slice())
+            .expect("identity entry keyed by did:ckb and the verbatim 20-byte id");
         assert_eq!(entry.standard, IdentityStandard::DidCkb);
         assert!(entry.is_live);
         assert_eq!(
             owner.did_agg.as_ref().expect("did aggregate").total_count,
             1
         );
-        // Outpoint rows are keyed by the same verbatim id.
+        // Outpoint rows are keyed by the same verbatim id, under did:ckb's
+        // by-id kind (R5).
         assert!(owner
             .object_outpoint_by_id
-            .contains_key(&keys::encode_spore_outpoint_by_id_key(&did_id, &tx_hash, 0)));
+            .contains_key(&keys::encode_item_outpoint_by_id_key(
+                keys::ItemById::DidCkb,
+                &did_id,
+                &tx_hash,
+                0
+            )));
     }
 
     /// Finding 23: the by-id map keeps the action byte (`Option<u8>`), not a
@@ -3999,10 +4036,11 @@ mod tests {
         let cell = &tx.cells[0];
         let mut owner = ObjectOwner::default();
         owner
-            .insert_spore_outpoint_rows(&[0x01; 32], cell, None)
+            .insert_spore_outpoint_rows(keys::ItemById::Spore, &[0x01; 32], cell, None)
             .unwrap();
         owner
             .insert_spore_outpoint_rows(
+                keys::ItemById::DidCkb,
                 &[0x02; 20],
                 cell,
                 Some(ckbadger_store::AssetAction::Transfer),
@@ -4012,8 +4050,18 @@ mod tests {
             .insert_dotbit_outpoint_rows(&[0x03; 20], cell, ckbadger_store::AssetAction::Renew)
             .unwrap();
 
-        let spore_key = keys::encode_spore_outpoint_by_id_key(&[0x01; 32], &[0x7B; 32], 0);
-        let identity_key = keys::encode_spore_outpoint_by_id_key(&[0x02; 20], &[0x7B; 32], 0);
+        let spore_key = keys::encode_item_outpoint_by_id_key(
+            keys::ItemById::Spore,
+            &[0x01; 32],
+            &[0x7B; 32],
+            0,
+        );
+        let identity_key = keys::encode_item_outpoint_by_id_key(
+            keys::ItemById::DidCkb,
+            &[0x02; 20],
+            &[0x7B; 32],
+            0,
+        );
         let dotbit_key =
             keys::encode_dotbit_outpoint_by_account_id_key(&[0x03; 20], &[0x7B; 32], 0).to_vec();
         let transfer = ckbadger_store::AssetAction::Transfer.compact();
@@ -4378,7 +4426,7 @@ mod tests {
         assert_eq!(type_index.cluster_id, Some(cluster_id.to_vec()));
 
         let did_entry = domain_store
-            .get_identity(&did_id)
+            .get_identity(IdentityStandard::DidCkb, &did_id)
             .expect("get did")
             .expect("did entry");
         assert!(!did_entry.is_live);
@@ -4413,7 +4461,8 @@ mod tests {
         let blocks = bulk_build_mnft_object_fixture();
         let interner = IdentityInterner::default();
         let (arena, _) =
-            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner).expect("build facts arena");
+            build_bulk_facts_arena_from_rpc_blocks(&blocks, &interner, Network::Mainnet)
+                .expect("build facts arena");
         let resolved = BulkSequencer::default()
             .resolve(&arena)
             .expect("resolve facts arena");
@@ -4875,7 +4924,7 @@ mod tests {
                 Ok(())
             })
             .expect("emit snapshot rows");
-        let marker = keys::encode_dotbit_unindexed_outpoint_key(&[0x35; 32], 1).to_vec();
+        let marker = keys::encode_unindexed_protocol_outpoint_key(&[0x35; 32], 1).to_vec();
         assert!(
             !rows.iter().any(|row| row.cf_name == CF_STATS_MNFT),
             "stats_mnft holds statistics only"
@@ -5079,7 +5128,7 @@ mod tests {
             .expect("materialize object owner");
 
         let entry = domain_store
-            .get_identity(&account_id)
+            .get_identity(IdentityStandard::DotBit, &account_id)
             .expect("get identity")
             .expect("identity exists");
         assert_eq!(entry.standard, IdentityStandard::DotBit);

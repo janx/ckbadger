@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Spore Cluster Proxy"
 
 # CoBuild actions this type script emits (R-7): `Action.data` is
@@ -16,3 +24,5 @@ actions = [
 canonical_ref_hash = "0x4349889bda064adab8f49f7dd8810d217917f7df28e9b2a1df0b74442399670a"
 version_hash = "0x4349889bda064adab8f49f7dd8810d217917f7df28e9b2a1df0b74442399670a"
 canonical_hash_type = "data1"
+# sporeprotocol/spore-contract@0.2.2-beta.2 (9e8663b3) contracts/cluster_proxy/src/entry.rs:25-87 reads its own script and group (load_script, GroupInput, GroupOutput)
+binary_pairs = "validated"

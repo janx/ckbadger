@@ -99,6 +99,41 @@ fn is_hex_of_len(value: &str, bytes: usize) -> bool {
         .is_some_and(|hex| hex.len() == bytes * 2 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Fail the build on a reference that is not a 32-byte hash (re-sync round E,
+/// round 7, Q4): every version's `canonical_ref_hash` and `version_hash`, and
+/// a pseudo deployment's `code_hash`, of each network the file lists, as
+/// `0x`-hex of 32 bytes; the file, the network and the field named. The
+/// registry keys a reference by `[u8; 32]` and says this check is made here.
+///
+/// Stricter than the label import's own read, in two shapes no bundled file
+/// has (accepted as it is, round 8, T3 / the read's L4): hex with no `0x`
+/// prefix, which the import's `decode_hex` reads, and an all-zero
+/// `version_hash` of a length other than 32 bytes, which the import's
+/// `version_attachment` reads as "no version". Either fails the build here,
+/// naming the file, the network and the field. A workdir override is not
+/// read by the build; the import checks its references.
+fn validate_references(path: &Path, script: &ScriptMetadata) {
+    let at = path.display();
+    for (network, listed) in [("mainnet", &script.mainnet), ("testnet", &script.testnet)] {
+        let Some(listed) = listed else {
+            continue;
+        };
+        let mut references: Vec<(&str, &str)> = Vec::new();
+        for version in &listed.versions {
+            references.push(("canonical_ref_hash", &version.canonical_ref_hash));
+            references.push(("version_hash", &version.version_hash));
+        }
+        if let Some(pseudo) = &listed.pseudo {
+            references.push(("pseudo code_hash", &pseudo.code_hash));
+        }
+        for (field, value) in references {
+            if !is_hex_of_len(value, 32) {
+                panic!("{at}: {network} `{field}` = {value} is not 0x-hex of 32 bytes");
+            }
+        }
+    }
+}
+
 /// Fail the build on a `[lock_args]` / `[cobuild]` table the decoders could
 /// not read exactly.
 fn validate_layouts(path: &Path, script: &ScriptMetadata) {
@@ -197,6 +232,13 @@ struct ScriptDeployment {
     canonical_hash_type: ValidatedHashType,
     #[serde(default)]
     deprecated: bool,
+    /// Whether the contract, run by this version's binary under a data hash
+    /// type, validates a cell of its own script as it does one under the
+    /// reference (re-sync round E, rule 2): `validated`, `not_validated` or
+    /// `unread`. The registry requires it of every version of a script it
+    /// reads (`parser::registry::registered_pairs_by_network`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binary_pairs: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -207,7 +249,12 @@ struct ScriptDeploymentRaw {
     canonical_hash_type: String,
     #[serde(default)]
     deprecated: bool,
+    #[serde(default)]
+    binary_pairs: Option<String>,
 }
+
+/// The values of a version's `binary_pairs`.
+const BINARY_PAIRS: [&str; 3] = ["validated", "not_validated", "unread"];
 
 impl TryFrom<ScriptDeploymentRaw> for ScriptDeployment {
     type Error = String;
@@ -221,6 +268,14 @@ impl TryFrom<ScriptDeploymentRaw> for ScriptDeployment {
                 "canonical_hash_type",
             )?,
             deprecated: raw.deprecated,
+            binary_pairs: match raw.binary_pairs {
+                Some(value) if !BINARY_PAIRS.contains(&value.as_str()) => {
+                    return Err(format!(
+                        "invalid binary_pairs `{value}`: one of {BINARY_PAIRS:?}"
+                    ))
+                }
+                value => value,
+            },
         })
     }
 }
@@ -254,6 +309,159 @@ impl<'de> Deserialize<'de> for ValidatedHashType {
 struct ProtocolMetadata {
     name: String,
     scripts: Vec<String>,
+}
+
+/// The slugs a `fn …(slug: &str)` of the registry's source names in its
+/// match arms (`"slug" =>`), read inside that function's body alone (from its
+/// signature to its own closing brace, the first line after it that begins
+/// with `}` at column 0, whatever follows the brace; round 7, Q3: it read on
+/// into the next function, so a `slug_to_protocol` with no `match slug {` was
+/// read by `slug_to_standard_lock`'s match and its 25 slugs dropped unseen;
+/// round 8, T3: a closing line `} // …` was not an end, and the read ran on
+/// in the same way). Fails closed (round 6, M5): the function not found, a
+/// body with no end or no `match slug {`, a match with no slug arm or no
+/// default arm, or an arm that is neither `"slug" =>` nor `_ =>` (an
+/// or-pattern, a guard, a constant, a table) fails the build, naming the
+/// function and the line.
+fn slugs_in_fn(source: &str, signature: &str) -> Vec<String> {
+    let start = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("registry.rs has no `{signature}`"));
+    // The signature's line, 1-based.
+    let first_line = source[..start].lines().count() + 1;
+    let lines: Vec<&str> = source[start..].lines().collect();
+    let body_end = lines
+        .iter()
+        .position(|line| line.starts_with('}'))
+        .unwrap_or_else(|| {
+            panic!(
+                "registry.rs:{first_line}: `{signature}` has no end (a line that begins with `}}`) \
+                 the build can read"
+            )
+        });
+    let open = lines[..body_end]
+        .iter()
+        .position(|line| line.trim_end().ends_with("match slug {"))
+        .unwrap_or_else(|| {
+            panic!(
+                "registry.rs:{first_line}: `{signature}` has no `match slug {{` the build can read"
+            )
+        });
+    let mut slugs = Vec::new();
+    let mut default_arm = false;
+    let mut depth = 1i32;
+    for (offset, line) in lines.iter().enumerate().skip(open + 1) {
+        let at_depth = depth;
+        depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        if depth <= 0 {
+            break;
+        }
+        let text = line.trim();
+        if at_depth != 1 || text.is_empty() || text.starts_with("//") {
+            continue;
+        }
+        let number = first_line + offset;
+        let unread = || {
+            panic!(
+                "registry.rs:{number}: an arm of `{signature}` the build cannot read: `{text}` \
+                 (an arm is `\"slug\" =>` or the default `_ =>`)"
+            )
+        };
+        if let Some(rest) = text.strip_prefix("_") {
+            if !rest.trim_start().starts_with("=>") {
+                unread();
+            }
+            default_arm = true;
+            continue;
+        }
+        let Some(quoted) = text.strip_prefix('"') else {
+            unread()
+        };
+        let Some(close) = quoted.find('"') else {
+            unread()
+        };
+        let slug = &quoted[..close];
+        if slug.is_empty()
+            || !slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            || !quoted[close + 1..].trim_start().starts_with("=>")
+        {
+            unread();
+        }
+        slugs.push(slug.to_string());
+    }
+    if slugs.is_empty() || !default_arm {
+        panic!(
+            "registry.rs:{first_line}: `{signature}`'s match has {} slug arm(s) and {} default arm: \
+             the build reads one or more `\"slug\" =>` arms and the default `_ =>`",
+            slugs.len(),
+            if default_arm { "a" } else { "no" }
+        );
+    }
+    slugs
+}
+
+/// Re-sync round E, round 5, K4: every version of a script the registry
+/// reads states its `binary_pairs` (the registry's protocols, standard locks
+/// and Unique Cell, by the slugs `registry.rs` matches; every `udt`-category
+/// entry; every entry with a lock-args or CoBuild layout), and every version
+/// of one binary, wherever it is listed, states the same value. The registry
+/// refuses a missing value too (`registered_pairs_by_network`), at its first
+/// reading; here the bundled metadata is refused where it is built.
+fn validate_binary_pairs(registry_rs: &Path, scripts: &[ScriptMetadata]) {
+    println!("cargo:rerun-if-changed={}", registry_rs.display());
+    let source = fs::read_to_string(registry_rs)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", registry_rs.display()));
+    let mut registered: HashSet<String> = slugs_in_fn(&source, "fn slug_to_protocol(")
+        .into_iter()
+        .chain(slugs_in_fn(&source, "fn slug_to_standard_lock("))
+        .collect();
+    let unique = source
+        .split("const UNIQUE_CELL_SLUG: &str = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("registry.rs names UNIQUE_CELL_SLUG");
+    registered.insert(unique.to_string());
+    let mut by_binary: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for script in scripts {
+        let slug = script.metadata_slug.as_deref().expect("slug set above");
+        let read = registered.contains(slug)
+            || script.category.as_deref() == Some("udt")
+            || script.lock_args.is_some()
+            || script.cobuild.is_some();
+        for (network, deployments) in [("mainnet", &script.mainnet), ("testnet", &script.testnet)] {
+            let Some(deployments) = deployments else {
+                continue;
+            };
+            for version in &deployments.versions {
+                let Some(value) = &version.binary_pairs else {
+                    if read {
+                        panic!(
+                            "docs/metadata/scripts/{slug}.toml: {network} version {} states no \
+                             `binary_pairs`, which every version of a script the registry reads \
+                             states (validated, not_validated or unread)",
+                            version.version_hash
+                        );
+                    }
+                    continue;
+                };
+                let at = format!("{slug} ({network})");
+                if let Some((other, other_at)) = by_binary.insert(
+                    version.version_hash.to_ascii_lowercase(),
+                    (value.clone(), at.clone()),
+                ) {
+                    if other != *value {
+                        panic!(
+                            "binary {}: {other_at} states binary_pairs `{other}`, {at} states \
+                             `{value}`: one binary, one value",
+                            version.version_hash
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn main() {
@@ -303,6 +511,7 @@ fn main() {
             let mut script = toml::from_str::<ScriptMetadata>(&content)
                 .unwrap_or_else(|e| panic!("failed to parse {}: {}", path.display(), e));
             validate_layouts(&path, &script);
+            validate_references(&path, &script);
             script.metadata_slug = Some(
                 path.file_stem()
                     .unwrap_or_else(|| panic!("missing file stem for {}", path.display()))
@@ -312,6 +521,10 @@ fn main() {
             script_entries.push(script);
         }
     }
+    validate_binary_pairs(
+        &PathBuf::from(&manifest_dir).join("src/parser/registry.rs"),
+        &script_entries,
+    );
     let script_json =
         serde_json::to_string(&script_entries).expect("failed to serialize script labels");
     fs::write(

@@ -414,7 +414,10 @@ export function identityFacts({
           size: 'body',
           value: d.linkedAccount ? (
             <AppLink look="key" href={`/identities/dotbit/${d.linkedAccount.id}`}>
-              {d.linkedAccount.name ?? d.linkedAccount.id}
+              {/* a .bit account no witness has named: shown by its id, as an id (re-sync round D) */}
+              {d.linkedAccount.name ?? (
+                <ShortId value={d.linkedAccount.id} kind="hash" size="row" />
+              )}
             </AppLink>
           ) : (
             <span className="text-text">not indexed</span>

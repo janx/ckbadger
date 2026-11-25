@@ -42,8 +42,10 @@ use std::future::Future;
 use ckb_store_reader::RpcTransactionView;
 use ckbadger_indexer::db::{InputCellView, OutputCellView, TxView};
 use ckbadger_indexer::parser::dao::{DaoParser, DaoState};
+use ckbadger_indexer::parser::protocol_cell::{
+    read_classified_cell, CellProtocolFacts, ProtocolCellBytes,
+};
 use ckbadger_indexer::parser::udt::UdtParser;
-use ckbadger_indexer::parser::DotCellParser;
 use ckbadger_store::types::DotCellNameData;
 use futures::StreamExt;
 
@@ -99,15 +101,18 @@ pub struct ResolvedCell {
     /// (code_hash, hash_type), then parse; a short payload yields no amount
     /// rather than a zero.
     pub udt_amount: Option<u128>,
-    /// The `.cell` name this cell carries, when its type script is the Cells
-    /// Account script.
-    ///
-    /// A `.cell` name's ownership lives in the cell's DATA, and the classifier
-    /// learns a consumed name's previous state only from
-    /// `InputCellView.dotcell`. The mirror has the node's resolved previous
-    /// output, data included, so it parses it here with the SAME parser the
-    /// indexer uses — leaving it empty would make every touch of an existing
-    /// name read as a brand-new registration.
+    /// The indexer's one read of this cell (`protocol_cell::read_classified_cell`,
+    /// re-sync round C, rule 1), made once here with the witness at the cell's
+    /// own output index in its creating transaction: the item it is, or
+    /// `None` (no item protocol's cell, or one the read cannot read, an
+    /// ordinary cell). The activity views take it (`OutputCellView::item`,
+    /// `InputCellView::item_id`), never the data.
+    pub protocol_item: Option<CellProtocolFacts>,
+    /// The `.cell` name this cell carries: the name of [`Self::protocol_item`]
+    /// when it is a `.cell` name. A `.cell` name's ownership lives in the
+    /// cell's DATA, and the classifier learns a consumed name's previous state
+    /// only from `InputCellView.dotcell`; leaving it empty would make every
+    /// touch of an existing name read as a brand-new registration.
     pub dotcell: Option<DotCellNameData>,
     /// For a Nervos DAO withdraw-request cell spent as an input: the exact
     /// compensation completing its withdrawal pays, from the deposit and
@@ -118,6 +123,11 @@ pub struct ResolvedCell {
 }
 
 impl ResolvedCell {
+    /// `network` is the API's network (`ckb_network`), by which the one read
+    /// names the `.cell` namespace; `own_witness` is the raw witness at the
+    /// cell's own output index in its creating transaction (a `.cell` name's
+    /// records), `None` when there is none.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         capacity: i64,
         lock_code_hash: Vec<u8>,
@@ -125,6 +135,8 @@ impl ResolvedCell {
         lock_args: Vec<u8>,
         type_script: Option<(Vec<u8>, i16, Vec<u8>)>,
         data: Vec<u8>,
+        network: ckbadger_indexer::parser::registry::Network,
+        own_witness: Option<&[u8]>,
     ) -> Result<Self, String> {
         let lock_script_hash =
             compute_script_hash(&lock_code_hash, lock_hash_type as u8, &lock_args);
@@ -135,34 +147,48 @@ impl ResolvedCell {
         )
         .map_err(|e| format!("occupied capacity for pool cell: {e}"))?;
 
-        let (type_code_hash, type_hash_type, type_args, type_script_hash, udt_amount, dotcell) =
-            match type_script {
-                Some((code_hash, hash_type, args)) => {
-                    let script_hash = compute_script_hash(&code_hash, hash_type as u8, &args);
-                    let udt_amount = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type)
-                        .and_then(|_| UdtParser::parse_amount(&data));
-                    // A Cells Account cell whose data does not decode is not a
-                    // cell to interpret loosely: say so rather than report the
-                    // transaction as if the name were absent.
-                    let dotcell = if DotCellParser::is_account_type_script(&code_hash, hash_type) {
-                        Some(
-                            DotCellParser::parse_name_data(&data)
-                                .map_err(|e| format!("pool .cell name cell: {e}"))?,
-                        )
-                    } else {
-                        None
-                    };
-                    (
-                        Some(code_hash),
-                        Some(hash_type),
-                        Some(args),
-                        Some(script_hash),
-                        udt_amount,
-                        dotcell,
-                    )
-                }
-                None => (None, None, None, None, None, None),
-            };
+        let (
+            type_code_hash,
+            type_hash_type,
+            type_args,
+            type_script_hash,
+            udt_amount,
+            protocol_item,
+        ) = match type_script {
+            Some((code_hash, hash_type, args)) => {
+                let script_hash = compute_script_hash(&code_hash, hash_type as u8, &args);
+                let udt_amount = UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type)
+                    .and_then(|_| UdtParser::parse_amount(&data));
+                // The one read: a cell under an item protocol's type script
+                // it cannot read is an ordinary cell here as on both sync
+                // paths, never an error.
+                let protocol_item = read_classified_cell(
+                    ProtocolCellBytes {
+                        type_code_hash: &code_hash,
+                        type_hash_type: hash_type,
+                        type_args: &args,
+                        type_script_hash: &script_hash,
+                        data: &data,
+                    },
+                    network,
+                    own_witness,
+                )
+                .into_item();
+                (
+                    Some(code_hash),
+                    Some(hash_type),
+                    Some(args),
+                    Some(script_hash),
+                    udt_amount,
+                    protocol_item,
+                )
+            }
+            None => (None, None, None, None, None, None),
+        };
+        let dotcell = match &protocol_item {
+            Some(CellProtocolFacts::DotCell(facts)) => Some(facts.name.clone()),
+            _ => None,
+        };
 
         Ok(Self {
             capacity,
@@ -177,6 +203,7 @@ impl ResolvedCell {
             data,
             occupied_capacity,
             udt_amount,
+            protocol_item,
             dotcell,
             dao_compensation: None,
         })
@@ -186,11 +213,16 @@ impl ResolvedCell {
     ///
     /// DAO cell data is the 8-byte deposit block number: all zero for a
     /// deposit, non-zero once a withdrawal has been requested.
-    pub fn is_dao_withdraw_request(&self) -> bool {
+    pub fn is_dao_withdraw_request(
+        &self,
+        network: ckbadger_indexer::parser::registry::Network,
+    ) -> bool {
         self.type_code_hash
             .as_deref()
             .zip(self.type_hash_type)
-            .is_some_and(|(code_hash, hash_type)| DaoParser::is_dao_code_hash(code_hash, hash_type))
+            .is_some_and(|(code_hash, hash_type)| {
+                DaoParser::is_dao_code_hash(network, code_hash, hash_type)
+            })
             && DaoParser::parse_dao_state(&self.data) == Some(DaoState::WithdrawRequest)
     }
 }
@@ -264,6 +296,7 @@ impl ResolvedPoolTx {
     /// positions.
     pub fn tx_view<'a>(
         &'a self,
+        network: ckbadger_indexer::parser::registry::Network,
         zero_block_hash: &'a [u8; 32],
         timestamp_ms: i64,
     ) -> Option<TxView<'a>> {
@@ -284,10 +317,13 @@ impl ResolvedPoolTx {
                 type_script_hash: cell.type_script_hash.as_deref(),
                 type_args: cell.type_args.as_deref(),
                 udt_amount: cell.udt_amount,
-                // The mirror holds the real input data (the parent transaction
-                // carries it in `outputs_data`), so `.bit Cell` identity IDs are parsed from it
-                // exactly as they are for outputs. No pre-parsed override.
-                bit_cell_identity_id: None,
+                // The id the one read gives the consumed cell (the mirror has
+                // its creating transaction), as the sync paths hand over the
+                // id its creation was indexed under.
+                item_id: cell
+                    .protocol_item
+                    .as_ref()
+                    .and_then(CellProtocolFacts::item_id),
                 // `.cell` is the exception: the classifier reads a consumed
                 // name's previous state from this field, never from the data.
                 dotcell: cell.dotcell.as_ref(),
@@ -301,7 +337,7 @@ impl ResolvedPoolTx {
                 // resolver priced every spent withdraw-request cell, so the
                 // builder emits `dao:withdraw_complete` with the exact
                 // compensation (and refuses a request cell without one).
-                is_dao_withdraw_request: cell.is_dao_withdraw_request(),
+                is_dao_withdraw_request: cell.is_dao_withdraw_request(network),
                 dao_compensation: cell.dao_compensation,
             });
         }
@@ -322,6 +358,7 @@ impl ResolvedPoolTx {
                 data_hash: &[],
                 data_size: cell.data.len() as i32,
                 data: &cell.data,
+                item: cell.protocol_item.as_ref(),
             })
             .collect();
 
@@ -341,7 +378,7 @@ impl ResolvedPoolTx {
     /// `semantic_tags` for this transaction, derived through the indexer's one
     /// shared classifier over every input and output type script — the same
     /// rule (outputs OR inputs) the live-sync tx_index writer applies.
-    pub fn semantic_tags(&self) -> u16 {
+    pub fn semantic_tags(&self, network: ckbadger_indexer::parser::registry::Network) -> u16 {
         if self.is_cellbase {
             return 0;
         }
@@ -352,6 +389,7 @@ impl ResolvedPoolTx {
             .chain(self.inputs.iter().filter_map(|input| input.cell.as_ref()))
         {
             tags |= ckbadger_indexer::sync::classify_type_script_semantic_tag(
+                network,
                 cell.type_code_hash.as_deref(),
                 cell.type_hash_type,
                 cell.type_args.as_deref(),
@@ -399,6 +437,7 @@ pub async fn resolve_previous_outputs(
     source: &dyn PoolSource,
     tx: &RpcTransactionView,
     pool_parents: &dyn PoolParentCells,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<HashMap<OutPointKey, ResolvedCell>, String> {
     let outpoints = input_outpoints(tx)?;
     let mut resolved: HashMap<OutPointKey, ResolvedCell> = HashMap::with_capacity(outpoints.len());
@@ -443,9 +482,9 @@ pub async fn resolve_previous_outputs(
             }
         };
         for index in &from_node[&parent_hash] {
-            let cell = output_cell(parent_tx, *index)
+            let cell = output_cell(parent_tx, *index, network)
                 .map_err(|e| format!("{}, output {index}: {e}", context()))?;
-            if cell.is_dao_withdraw_request() {
+            if cell.is_dao_withdraw_request(network) {
                 match (lookup.status, lookup.block_hash) {
                     (NodeTxStatus::Committed, Some(block_hash)) => {
                         request_blocks.insert((parent_hash, *index), block_hash);
@@ -463,7 +502,7 @@ pub async fn resolve_previous_outputs(
         }
     }
 
-    price_dao_withdrawals(source, &mut resolved, &request_blocks).await?;
+    price_dao_withdrawals(network, source, &mut resolved, &request_blocks).await?;
     Ok(resolved)
 }
 
@@ -474,13 +513,14 @@ pub async fn resolve_previous_outputs(
 /// capacity, `AR_deposit` from the block its data names, `AR_withdraw` from the
 /// block that committed the request.
 async fn price_dao_withdrawals(
+    network: ckbadger_indexer::parser::registry::Network,
     source: &dyn PoolSource,
     resolved: &mut HashMap<OutPointKey, ResolvedCell>,
     request_blocks: &HashMap<OutPointKey, [u8; 32]>,
 ) -> Result<(), String> {
     let mut withdrawals: Vec<(OutPointKey, [u8; 32], u64)> = Vec::new();
     for (outpoint, cell) in resolved.iter() {
-        if !cell.is_dao_withdraw_request() {
+        if !cell.is_dao_withdraw_request(network) {
             continue;
         }
         let describe = || {
@@ -568,7 +608,11 @@ fn accumulated_rate(
 /// `outputs[index]` of `tx`, with its data, as a resolved cell. The ONE parse of
 /// an RPC output: [`resolve_pool_tx`] builds a transaction's own outputs through
 /// it, and step 2 builds a parent's.
-fn output_cell(tx: &RpcTransactionView, index: u32) -> Result<ResolvedCell, String> {
+fn output_cell(
+    tx: &RpcTransactionView,
+    index: u32,
+    network: ckbadger_indexer::parser::registry::Network,
+) -> Result<ResolvedCell, String> {
     let position = index as usize;
     let (Some(output), Some(data_hex)) = (tx.outputs.get(position), tx.outputs_data.get(position))
     else {
@@ -592,6 +636,11 @@ fn output_cell(tx: &RpcTransactionView, index: u32) -> Result<ResolvedCell, Stri
             ))
         })
         .transpose()?;
+    let own_witness = tx
+        .witnesses
+        .get(position)
+        .map(|witness| parse_hex_bytes(witness, &format!("witness[{index}]")))
+        .transpose()?;
     ResolvedCell::new(
         capacity,
         parse_hex_hash32(&output.lock.code_hash, &context("lock.code_hash"))?.to_vec(),
@@ -599,6 +648,8 @@ fn output_cell(tx: &RpcTransactionView, index: u32) -> Result<ResolvedCell, Stri
         parse_hex_bytes(&output.lock.args, &context("lock.args"))?,
         type_script,
         parse_hex_bytes(data_hex, &context("data"))?,
+        network,
+        own_witness.as_deref(),
     )
 }
 
@@ -607,6 +658,7 @@ fn output_cell(tx: &RpcTransactionView, index: u32) -> Result<ResolvedCell, Stri
 pub fn resolve_pool_tx(
     tx: &RpcTransactionView,
     previous_outputs: &HashMap<OutPointKey, ResolvedCell>,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<ResolvedPoolTx, String> {
     if tx.outputs.len() != tx.outputs_data.len() {
         return Err(format!(
@@ -645,7 +697,7 @@ pub fn resolve_pool_tx(
         .map(|position| {
             let index = u32::try_from(position)
                 .map_err(|_| format!("transaction {} has more than u32::MAX outputs", tx.hash))?;
-            output_cell(tx, index)
+            output_cell(tx, index, network)
         })
         .collect::<Result<Vec<_>, String>>()?;
 

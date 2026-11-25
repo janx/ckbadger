@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "RGB++"
 description = "RGB++ Lock"
 
@@ -12,6 +20,8 @@ codec = "rgbpp"
 canonical_ref_hash = "0xbc6c568a1a0d0a09f6844dc9d74ddb4343c32143ff25f727c59edf4fb72d6936"
 version_hash = "0x1c629e18b5b072b44c8befe045ce78ea662bac8dafe614e89629e6b688601324"
 canonical_hash_type = "type"
+# utxostack/rgbpp@4abd216d crates/core/src/on_chain/utils.rs:34-61,92-107 reads its config from output 1 of the transaction holding the code cell its own (code hash, hash type) names: under a data hash type anyone deploys the binary beside a config of their choosing (a BTC light client of their own), so the cell is not bound to its BTC UTXO
+binary_pairs = "not_validated"
 
 # The two testnet deployments (BTC Signet and BTC Testnet3) are independent
 # type-id references carrying the SAME bytecode, so both entries share one
@@ -23,9 +33,13 @@ canonical_hash_type = "type"
 canonical_ref_hash = "0xd07598deec7ce7b5665310386b4abd06a6d48843e953c5cc2112ad0d5a220364"
 version_hash = "0x7e458568bc12ba00bfb10ec1805a485ee1c14b16f4a6930ce1498e2e36e6374a"
 canonical_hash_type = "type"
+# utxostack/rgbpp@4abd216d crates/core/src/on_chain/utils.rs:34-61,92-107 reads its config from output 1 of the transaction holding the code cell its own (code hash, hash type) names: under a data hash type anyone deploys the binary beside a config of their choosing (a BTC light client of their own), so the cell is not bound to its BTC UTXO
+binary_pairs = "not_validated"
 
 [[testnet.versions]]
 # BTC Testnet3 deployment (registry previously had only the Signet variant).
 canonical_ref_hash = "0x61ca7a4796a4eb19ca4f0d065cb9b10ddcf002f10f7cbb810c706cb6bb5c3248"
 version_hash = "0x7e458568bc12ba00bfb10ec1805a485ee1c14b16f4a6930ce1498e2e36e6374a"
 canonical_hash_type = "type"
+# utxostack/rgbpp@4abd216d crates/core/src/on_chain/utils.rs:34-61,92-107 reads its config from output 1 of the transaction holding the code cell its own (code hash, hash type) names: under a data hash type anyone deploys the binary beside a config of their choosing (a BTC light client of their own), so the cell is not bound to its BTC UTXO
+binary_pairs = "not_validated"

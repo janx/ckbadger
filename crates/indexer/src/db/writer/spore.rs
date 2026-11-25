@@ -26,6 +26,42 @@ use crate::sync::types::{EntityDailyChanges, EntityDateKey};
 use super::BatchWriter;
 use crate::sync::dob_decode_worker::{merge_media_sources, DobOutcome};
 
+/// The one error of a consumed Spore cell whose Spore `spore_data` holds no
+/// row of, on both sync paths (re-sync round E, round 2, F3, the Spore's twin
+/// of round D's R1). The consumed cell names the id: on the live path its
+/// out-point row, on the bulk sync its kept facts. No chain reaches it on a
+/// store one build wrote: the Spore's row and its out-point rows are written
+/// together where the cell is created (live `insert_spore`, one call in the
+/// creating block's scope; bulk `ObjectOwner::insert_spore` from the cell's
+/// own facts, the facts its consumption reads), no writer deletes a Spore row
+/// (a consume keeps it, not live), and a rollback restores both from the same
+/// block's journal. The caller names the consumed cell
+/// ([`super::dotbit::consumed_cell`]).
+pub(crate) fn missing_spore_at_consume(spore_id: &[u8]) -> anyhow::Error {
+    anyhow::anyhow!(
+        "missing spore during consume: spore_id=0x{}: the consumed cell names it (live: its \
+         out-point row; bulk: its kept facts) and spore_data holds no row of it, though the two \
+         are written together where the cell is created: the store contradicts itself",
+        hex::encode(spore_id)
+    )
+}
+
+/// The one error of a consumed Spore cell whose id names another standard's
+/// entry (a Cluster's), on both sync paths (re-sync round E, round 4, J5).
+/// No chain reaches it: a Spore's and a Cluster's ids are each their
+/// creation's Type ID (`ObjectOwner::consume_spore` quotes the contracts).
+pub(crate) fn spore_id_of_another_standard(
+    standard: ObjectStandard,
+    spore_id: &[u8],
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "consume_spore expected spore entry, found {standard:?}: spore_id=0x{}: a consumed Spore \
+         cell's id names another standard's entry, though a Spore's and a Cluster's ids are each \
+         their creation's Type ID: the store contradicts itself",
+        hex::encode(spore_id)
+    )
+}
+
 /// How a collection's per-owner counter key encodes its owner.
 ///
 /// Every identity standard but `.cell` stores a full 32-byte lock hash. `.cell`
@@ -44,19 +80,25 @@ pub(crate) struct SporeBatchState {
     /// bulk sync hands `ObjectOwner::insert_spore` as `consumed_in_same_tx`,
     /// read by the Spore's re-creation in that transaction.
     spores_consumed_in_tx: HashSet<(Vec<u8>, Vec<u8>)>,
-    identities: HashMap<Vec<u8>, Option<IdentityEntry>>,
-    consumed_for_actions: HashMap<(Vec<u8>, Vec<u8>), IdentityActionState>,
+    /// The batch's did:ckb, `.bit Cell` and `.cell` rows, by (standard, id):
+    /// `identity_data` is keyed by the standard and the id, so two
+    /// standards' items of one id are two entries here (re-sync round D).
+    identities: HashMap<(IdentityStandard, Vec<u8>), Option<IdentityEntry>>,
+    /// The did:ckb and `.bit Cell` items a transaction consumed, by
+    /// (standard, id, tx hash), read by EVERY re-creation of the item in that
+    /// transaction: each output's action is decided against the item as the
+    /// transaction found it, as the bulk sync decides it (re-sync round D,
+    /// round 2, R3).
+    consumed_for_actions: HashMap<(IdentityStandard, Vec<u8>, Vec<u8>), IdentityActionState>,
     cluster_aggs: HashMap<Vec<u8>, ClusterAggregate>,
     cluster_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
     identity_aggs: HashMap<Vec<u8>, IdentityCollectionAggregate>,
     identity_owner_counts: HashMap<(Vec<u8>, Vec<u8>), i64>,
     stats: SharedEntityStatsOverlay,
     spore_outpoints: HashMap<(Vec<u8>, i16), Vec<u8>>,
-    /// `.cell` namespaces seen in this batch, plus the ones already on disk.
-    /// A network runs exactly one.
-    dotcell_namespaces: HashSet<[u8; 20]>,
-    dotcell_namespaces_loaded: bool,
-    dotcell_rings: HashMap<[u8; 20], DotCellRingRoot>,
+    /// The `.cell` ring root rows this batch read or wrote, by namespace (a
+    /// point-read cache; `None`: the store holds none).
+    dotcell_rings: HashMap<[u8; 20], Option<DotCellRingRoot>>,
     /// `.bit Cell` identity entry transitions, in write order, for the derived
     /// `bit_cell_by_account` index.
     bit_cell_transitions: Vec<IdentityTransition>,
@@ -91,21 +133,27 @@ impl SporeBatchState {
         self.spores.insert(spore_id.to_vec(), Some(entry));
     }
 
+    /// The `standard` item `identity_id`'s row as this batch sees it.
     pub(super) fn get_identity(
         &mut self,
         store: &CkbadgerStore,
+        standard: IdentityStandard,
         identity_id: &[u8],
     ) -> Result<Option<IdentityEntry>> {
-        if let Some(cached) = self.identities.get(identity_id) {
+        let key = (standard, identity_id.to_vec());
+        if let Some(cached) = self.identities.get(&key) {
             return Ok(cached.clone());
         }
-        let loaded = store.get_identity(identity_id)?;
-        self.identities.insert(identity_id.to_vec(), loaded.clone());
+        let loaded = store.get_identity(standard, identity_id)?;
+        self.identities.insert(key, loaded.clone());
         Ok(loaded)
     }
 
+    /// Cache `entry` as the row this batch wrote for its own standard's item
+    /// `identity_id` (`StoreBatch::put_identity` keys it the same way).
     pub(super) fn put_identity(&mut self, identity_id: &[u8], entry: IdentityEntry) {
-        self.identities.insert(identity_id.to_vec(), Some(entry));
+        self.identities
+            .insert((entry.standard, identity_id.to_vec()), Some(entry));
     }
 
     fn get_cluster_aggregate(
@@ -330,38 +378,21 @@ impl SporeBatchState {
 
     /// Every `.cell` namespace this store knows: the committed ring rows plus
     /// anything this batch has already written.
-    pub(super) fn dotcell_known_namespaces(
-        &mut self,
-        store: &CkbadgerStore,
-    ) -> Result<Vec<[u8; 20]>> {
-        if !self.dotcell_namespaces_loaded {
-            for (namespace, root) in store.list_dotcell_rings()? {
-                self.dotcell_namespaces.insert(namespace);
-                self.dotcell_rings.insert(namespace, root);
-            }
-            self.dotcell_namespaces_loaded = true;
-        }
-        Ok(self.dotcell_namespaces.iter().copied().collect())
-    }
-
-    pub(super) fn remember_dotcell_namespace(&mut self, namespace: [u8; 20]) {
-        self.dotcell_namespaces.insert(namespace);
-    }
-
     pub(super) fn get_dotcell_ring(
         &mut self,
         store: &CkbadgerStore,
         namespace: &[u8; 20],
     ) -> Result<Option<DotCellRingRoot>> {
-        if !self.dotcell_namespaces_loaded {
-            self.dotcell_known_namespaces(store)?;
+        if let Some(root) = self.dotcell_rings.get(namespace) {
+            return Ok(root.clone());
         }
-        Ok(self.dotcell_rings.get(namespace).cloned())
+        let root = store.get_dotcell_ring(namespace)?;
+        self.dotcell_rings.insert(*namespace, root.clone());
+        Ok(root)
     }
 
     pub(super) fn put_dotcell_ring(&mut self, namespace: &[u8; 20], root: DotCellRingRoot) {
-        self.dotcell_namespaces.insert(*namespace);
-        self.dotcell_rings.insert(*namespace, root);
+        self.dotcell_rings.insert(*namespace, Some(root));
     }
 
     pub(crate) fn get_cached_spore_id_by_outpoint(
@@ -388,8 +419,6 @@ impl BatchWriter {
             identity_owner_counts: HashMap::new(),
             stats,
             spore_outpoints: HashMap::new(),
-            dotcell_namespaces: HashSet::new(),
-            dotcell_namespaces_loaded: false,
             dotcell_rings: HashMap::new(),
             bit_cell_transitions: Vec::new(),
         }
@@ -409,13 +438,14 @@ impl BatchWriter {
     /// block.
     pub(super) fn put_object_outpoint_rows(
         &self,
+        item: keys::ItemById,
         id: &[u8],
         tx_hash: &[u8],
         output_index: i16,
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        batch.put_spore_outpoint(tx_hash, output_index, id);
+        batch.put_item_outpoint(item, tx_hash, output_index, id);
         state.put_spore_outpoint(tx_hash, output_index, id);
         Ok(())
     }
@@ -737,13 +767,70 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// The consumption of a Cluster cell its creation read as a cluster
+    /// (re-sync round C, rule 5): its entry is no longer live and has no
+    /// owner, exactly the bulk sync's `ObjectOwner::consume_cluster`; a
+    /// transfer then writes it again from the transaction's output. Domain
+    /// store (`spore_data`), journaled in the block's scope.
+    ///
+    /// `Ok(false)` when the cluster has no entry: its caller, which found no
+    /// unindexed-protocol marker either, names the out point (the store
+    /// contradicting itself: a readable cluster's creation writes its entry,
+    /// an unreadable one's the marker). The entry must be a cluster's and be
+    /// live:
+    ///
+    /// Why a consumed Cluster's entry is a live cluster's, by the Cluster contract
+    /// (spore-contract 0.1.0, 0.2.1, 0.2.2-beta.2, master): it is never destroyed
+    /// (`(1, 0) => { return Err(Error::InvalidClusterOperation); }` under "can not
+    /// destroy a cluster cell"; 0.1.0 `Error::InvalidOperation`), a group holds one
+    /// cell a side (`if cluster_in_output.len() > 1 { … // Conflict Creation`), and
+    /// its id is its creation's Type ID (`verify_type_id(index)`,
+    /// `type_id_args.as_ref()[..32] == expected_id`): one live cell an id, which
+    /// is no Spore's. The checks below are the store contradicting itself
+    /// (re-sync round C, round 2, R1).
+    pub(crate) fn consume_spore_cluster(
+        &self,
+        cluster_id: &[u8],
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<bool> {
+        let Some(mut entry) = state.get_spore(self.store.as_ref(), cluster_id)? else {
+            return Ok(false);
+        };
+        if entry.standard != ObjectStandard::SporeCluster {
+            bail!(
+                "consume_spore_cluster expected a cluster entry, found {:?}: cluster_id=0x{}, block={}, tx=0x{}",
+                entry.standard,
+                hex::encode(cluster_id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        if !entry.is_live {
+            bail!(
+                "cluster already consumed: cluster_id=0x{}, block={}, tx=0x{}",
+                hex::encode(cluster_id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        entry.is_live = false;
+        entry.owner_lock_hash = None;
+        batch.put_spore(cluster_id, &entry);
+        state.put_spore(cluster_id, entry);
+        Ok(true)
+    }
+
     /// Insert a did:ckb item (live sync path).
     ///
     /// did:ckb entries are written to the identity store, not the spore/object
     /// store. The item id is the type-script args verbatim, of 20 to 32 bytes
     /// (`DidCkbParser::is_item_id`; live testnet holds both 32-byte and
     /// 20-byte ids). A cell under the did:ckb type script with other type
-    /// args is no item and never comes here (`parse_did_cell`).
+    /// args is no item and never comes here (it is tagged no protocol at
+    /// classification, `protocol_cell::read_did_ckb`).
     pub(crate) fn insert_did_ckb_cell(
         &self,
         did: &ParsedDidCkbCell,
@@ -758,10 +845,16 @@ impl BatchWriter {
         // no partial state. Same guard in bulk.
         super::ensure_did_ckb_item_id(&did.did_id, tx_hash, output_index)?;
 
-        let existing = state.get_identity(self.store.as_ref(), &did.did_id)?;
+        let existing =
+            state.get_identity(self.store.as_ref(), IdentityStandard::DidCkb, &did.did_id)?;
         let consumed = state
             .consumed_for_actions
-            .remove(&(did.did_id.to_vec(), tx_hash.to_vec()));
+            .get(&(
+                IdentityStandard::DidCkb,
+                did.did_id.to_vec(),
+                tx_hash.to_vec(),
+            ))
+            .copied();
         let previous =
             IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
                 format!(
@@ -798,8 +891,21 @@ impl BatchWriter {
         };
         batch.put_identity(&did.did_id, &identity);
         state.put_identity(&did.did_id, identity);
-        self.put_object_outpoint_rows(&did.did_id, tx_hash, output_index, batch, state)?;
-        batch.put_spore_item_action(&did.did_id, tx_hash, output_index, item_action);
+        self.put_object_outpoint_rows(
+            keys::ItemById::DidCkb,
+            &did.did_id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
+        batch.put_item_action(
+            keys::ItemById::DidCkb,
+            &did.did_id,
+            tx_hash,
+            output_index,
+            item_action,
+        );
 
         // Update identity collection aggregate
         let cid = &DID_CKB_SENTINEL_COLLECTION;
@@ -856,12 +962,14 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        // The cluster_id comes out of the spore cell's molecule `Bytes` data, which
-        // carries no width guarantee of its own. Bulk sync validates it via
-        // `parse_optional_fixed_protocol_id::<32>`; the live path did not, so the
-        // two modes disagreed on the same cell — and once it reaches a key encoder
-        // a wrong width either panics without context or truncates into another
-        // cluster's key range. Same check, same context, both modes.
+        // A wrong-width cluster id would panic a key encoder without context or
+        // truncate into another cluster's key range. No sync reaches this
+        // refusal: both paths take the cluster id from the one read
+        // (`protocol_cell::read_spore`, `SporeProtocolFacts.cluster_id:
+        // Option<[u8; 32]>`), which refuses another width before either writer
+        // sees the cell (re-sync round E, round 2, G5: the comment named
+        // `parse_optional_fixed_protocol_id`, gone since round C). It guards a
+        // `ParsedSporeCell` built outside that read: this writer's own tests.
         if let Some(cluster_id) = spore.cluster_id.as_deref() {
             if cluster_id.len() != 32 {
                 bail!(
@@ -953,7 +1061,14 @@ impl BatchWriter {
         };
         batch.put_spore(&spore.spore_id, &entry);
         state.put_spore(&spore.spore_id, entry);
-        self.put_object_outpoint_rows(&spore.spore_id, tx_hash, output_index, batch, state)?;
+        self.put_object_outpoint_rows(
+            keys::ItemById::Spore,
+            &spore.spore_id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
 
         if old_cluster != effective_cluster {
             if let Some(ref old_cluster_id) = old_cluster {
@@ -1144,20 +1259,19 @@ impl BatchWriter {
         state: &mut SporeBatchState,
     ) -> Result<()> {
         let identity_id = bit_cell.identity_id.as_slice();
-        let existing = state.get_identity(self.store.as_ref(), identity_id)?;
-        if let Some(existing) = existing.as_ref() {
-            if existing.standard != IdentityStandard::BitCell {
-                bail!(
-                    ".bit Cell identity ID collides with another identity standard: identity_id=0x{}, existing_standard={}",
-                    hex::encode(identity_id),
-                    existing.standard.as_str()
-                );
-            }
-        }
+        // The `.bit Cell` row of the id (`identity_data` under (BitCell, id)):
+        // another standard's item of the same id bytes is another row.
+        let existing =
+            state.get_identity(self.store.as_ref(), IdentityStandard::BitCell, identity_id)?;
 
         let consumed = state
             .consumed_for_actions
-            .remove(&(identity_id.to_vec(), tx_hash.to_vec()));
+            .get(&(
+                IdentityStandard::BitCell,
+                identity_id.to_vec(),
+                tx_hash.to_vec(),
+            ))
+            .copied();
         let previous =
             IdentityActionState::for_output(consumed, existing.as_ref()).with_context(|| {
                 format!(
@@ -1205,8 +1319,21 @@ impl BatchWriter {
             new: identity.clone(),
         });
         state.put_identity(identity_id, identity);
-        self.put_object_outpoint_rows(identity_id, tx_hash, output_index, batch, state)?;
-        batch.put_spore_item_action(identity_id, tx_hash, output_index, item_action);
+        self.put_object_outpoint_rows(
+            keys::ItemById::BitCell,
+            identity_id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
+        batch.put_item_action(
+            keys::ItemById::BitCell,
+            identity_id,
+            tx_hash,
+            output_index,
+            item_action,
+        );
 
         let collection_id = &BIT_CELL_SENTINEL_COLLECTION;
         let mut aggregate = state.get_identity_agg(self.store.as_ref(), collection_id)?;
@@ -1249,24 +1376,43 @@ impl BatchWriter {
         Ok(())
     }
 
-    /// Consume a spore/object or did:ckb identity.
+    /// Consume a Spore, or a did:ckb or `.bit Cell` identity.
     ///
-    /// For did:ckb entries: marks the identity as consumed in the identity store.
-    /// Returns `None` (identities have no collection hierarchy).
+    /// `identity` is the identity standard the consumed cell's type script
+    /// names (did:ckb, `.bit Cell`), `None` for a Spore: the row consumed is
+    /// that standard's item of the id (`identity_data` is keyed by the
+    /// standard and the id), never another standard's or a Spore of the same
+    /// id bytes.
     ///
-    /// For regular spores: returns the `collection_id` (cluster_id or sentinel)
-    /// if consumed, or `None` if entry not found.
+    /// For an identity: marks it consumed in the identity store and returns
+    /// `None` (identities have no collection hierarchy); a standard with no
+    /// row of the id is [`super::dotbit::missing_identity_at_consume`] (the
+    /// caller names the cell).
+    ///
+    /// For a Spore: returns the row's `collection_id`, its cluster or, for a
+    /// Spore in no cluster, the Sole Spores sentinel; `None` is a row with no
+    /// collection, which no writer writes (the caller then records no
+    /// activity, where the bulk sync stops: "live spore missing collection_id
+    /// during consume"). A Spore with no row of the id is
+    /// [`missing_spore_at_consume`], one of another standard
+    /// [`spore_id_of_another_standard`] (the caller names the cell).
     /// Bails on double-consume (identity or spore already consumed).
     pub(crate) fn consume_spore(
         &self,
+        identity: Option<IdentityStandard>,
         spore_id: &[u8],
         block_number: i64,
         tx_hash: &[u8],
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<Option<Vec<u8>>> {
-        // Check identity store first (`.bit Cell` or future did:ckb).
-        if let Some(mut identity) = state.get_identity(self.store.as_ref(), spore_id)? {
+        if let Some(standard) = identity {
+            let Some(mut identity) = state.get_identity(self.store.as_ref(), standard, spore_id)?
+            else {
+                return Err(super::dotbit::missing_identity_at_consume(
+                    standard, spore_id,
+                ));
+            };
             if !identity.is_live {
                 bail!(
                     "consume_spore: identity already consumed: spore_id=0x{}",
@@ -1274,7 +1420,7 @@ impl BatchWriter {
                 );
             }
             state.consumed_for_actions.insert(
-                (spore_id.to_vec(), tx_hash.to_vec()),
+                (standard, spore_id.to_vec(), tx_hash.to_vec()),
                 IdentityActionState::from_entry(&identity).with_context(|| {
                     format!(
                         "identity action snapshot: item=0x{} block={block_number} tx=0x{}",
@@ -1330,8 +1476,16 @@ impl BatchWriter {
             return Ok(None);
         }
 
-        // Check object store (regular spore)
+        // Check object store (regular spore). A consumed Spore's entry is a
+        // live Spore's (`ObjectOwner::consume_spore` quotes the Spore
+        // contract's lines: one Type ID, one live cell): the refusal below is
+        // the store contradicting itself.
         if let Some(mut entry) = state.get_spore(self.store.as_ref(), spore_id)? {
+            // The bulk sync's check, one function (re-sync round E, round 4,
+            // J5): a Cluster's entry under a Spore's id is refused.
+            if entry.standard != ObjectStandard::Spore {
+                return Err(spore_id_of_another_standard(entry.standard, spore_id));
+            }
             if !entry.is_live {
                 bail!(
                     "consume_spore: spore already consumed: spore_id=0x{}",
@@ -1379,7 +1533,7 @@ impl BatchWriter {
             }
             return Ok(cluster_id);
         }
-        Ok(None)
+        Err(missing_spore_at_consume(spore_id))
     }
 
     pub fn update_spore_type_index_batch(
@@ -1720,12 +1874,13 @@ mod tests {
         fn assert_no_outpoint_rows(
             store: &Arc<CkbadgerStore>,
             writer: &BatchWriter,
+            item: keys::ItemById,
             id: &[u8],
             tx_hash: &[u8],
             what: &str,
         ) {
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(id).unwrap(),
+                store.list_item_outpoints_by_id(item, id).unwrap(),
                 Vec::new(),
                 "{what}: a rolled-back item must leave no by_id reverse-index row"
             );
@@ -1756,13 +1911,25 @@ mod tests {
                 Ok(())
             });
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(&did_id).unwrap(),
+                store
+                    .list_item_outpoints_by_id(keys::ItemById::DidCkb, &did_id)
+                    .unwrap(),
                 vec![(tx_hash.clone(), 0i16)]
             );
 
             rollback_to(&store, 199);
-            assert!(store.get_identity(&did_id).unwrap().is_none());
-            assert_no_outpoint_rows(&store, &writer, &did_id, &tx_hash, "did:ckb");
+            assert!(store
+                .get_identity(IdentityStandard::DidCkb, &did_id)
+                .unwrap()
+                .is_none());
+            assert_no_outpoint_rows(
+                &store,
+                &writer,
+                keys::ItemById::DidCkb,
+                &did_id,
+                &tx_hash,
+                "did:ckb",
+            );
         }
 
         #[test]
@@ -1787,14 +1954,24 @@ mod tests {
             });
             assert_eq!(
                 store
-                    .list_spore_outpoints_by_spore_id(&identity_id)
+                    .list_item_outpoints_by_id(keys::ItemById::BitCell, &identity_id)
                     .unwrap(),
                 vec![(tx_hash.clone(), 0i16)]
             );
 
             rollback_to(&store, 199);
-            assert!(store.get_identity(&identity_id).unwrap().is_none());
-            assert_no_outpoint_rows(&store, &writer, &identity_id, &tx_hash, ".bit Cell");
+            assert!(store
+                .get_identity(IdentityStandard::BitCell, &identity_id)
+                .unwrap()
+                .is_none());
+            assert_no_outpoint_rows(
+                &store,
+                &writer,
+                keys::ItemById::BitCell,
+                &identity_id,
+                &tx_hash,
+                ".bit Cell",
+            );
         }
 
         fn bit_cell_index_rows(store: &CkbadgerStore) -> Vec<Vec<u8>> {
@@ -1892,14 +2069,28 @@ mod tests {
             assert_eq!(rebuilt(&store), vec![key(0xD4)], "mint at 200");
 
             write_bit_cell_block(&store, &writer, 201, |batch, state| {
-                writer.consume_spore(&identity_id, 201, &[0x93; 32], batch, state)?;
+                writer.consume_spore(
+                    Some(IdentityStandard::BitCell),
+                    &identity_id,
+                    201,
+                    &[0x93; 32],
+                    batch,
+                    state,
+                )?;
                 writer.insert_bit_cell(&parsed(0xD5), &[0x93; 32], 0, 201, batch, state)
             });
             assert_eq!(rebuilt(&store), vec![key(0xD5)], "re-pointed at 201");
 
             write_bit_cell_block(&store, &writer, 202, |batch, state| {
                 writer
-                    .consume_spore(&identity_id, 202, &[0x94; 32], batch, state)
+                    .consume_spore(
+                        Some(IdentityStandard::BitCell),
+                        &identity_id,
+                        202,
+                        &[0x94; 32],
+                        batch,
+                        state,
+                    )
                     .map(|_| ())
             });
             assert_eq!(rebuilt(&store), Vec::<Vec<u8>>::new(), "burnt at 202");
@@ -1938,13 +2129,22 @@ mod tests {
                 Ok(())
             });
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(&spore_id).unwrap(),
+                store
+                    .list_item_outpoints_by_id(keys::ItemById::Spore, &spore_id)
+                    .unwrap(),
                 vec![(tx_hash.clone(), 0i16)]
             );
 
             rollback_to(&store, 199);
             assert!(store.get_spore(&spore_id).unwrap().is_none());
-            assert_no_outpoint_rows(&store, &writer, &spore_id, &tx_hash, "spore mint");
+            assert_no_outpoint_rows(
+                &store,
+                &writer,
+                keys::ItemById::Spore,
+                &spore_id,
+                &tx_hash,
+                "spore mint",
+            );
         }
 
         /// The item SURVIVES the rollback, yet the transfer wrote a second
@@ -1976,7 +2176,7 @@ mod tests {
             // Block 201: the same spore is consumed and re-created elsewhere.
             journaled_block(&writer, 201, |batch, state| {
                 writer
-                    .consume_spore(&spore_id, 201, &transfer_tx, batch, state)
+                    .consume_spore(None, &spore_id, 201, &transfer_tx, batch, state)
                     .unwrap();
                 writer
                     .insert_spore_cell(
@@ -1992,7 +2192,9 @@ mod tests {
                 Ok(())
             });
 
-            let mut before = store.list_spore_outpoints_by_spore_id(&spore_id).unwrap();
+            let mut before = store
+                .list_item_outpoints_by_id(keys::ItemById::Spore, &spore_id)
+                .unwrap();
             before.sort();
             assert_eq!(
                 before,
@@ -2008,7 +2210,9 @@ mod tests {
             assert!(entry.is_live);
             assert_eq!(entry.owner_lock_hash.as_deref(), Some(owner_a.as_slice()));
             assert_eq!(
-                store.list_spore_outpoints_by_spore_id(&spore_id).unwrap(),
+                store
+                    .list_item_outpoints_by_id(keys::ItemById::Spore, &spore_id)
+                    .unwrap(),
                 vec![(mint_tx.clone(), 0i16)],
                 "the rolled-back transfer's outpoint row must be gone, the mint's must stay"
             );
@@ -2461,7 +2665,7 @@ mod tests {
             let stats = SharedEntityStatsOverlay::standalone(writer.store()).unwrap();
             let mut state = writer.new_spore_batch_state(stats.clone());
             writer
-                .consume_spore(&spore_id, 2, &consuming_tx, &mut batch, &mut state)
+                .consume_spore(None, &spore_id, 2, &consuming_tx, &mut batch, &mut state)
                 .unwrap();
             writer
                 .insert_spore_cell(
@@ -2791,7 +2995,7 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let err = writer
-            .consume_spore(&spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
+            .consume_spore(None, &spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
             .unwrap_err();
         assert!(crate::lifecycle::is_rebuild_required(&err), "{err:#}");
         let text = err.to_string();
@@ -2832,7 +3036,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let err = writer
-            .consume_spore(&did.did_id, 2, &[0x44; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &did.did_id,
+                2,
+                &[0x44; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap_err();
         assert!(crate::lifecycle::is_rebuild_required(&err), "{err:#}");
         let text = err.to_string();
@@ -2877,7 +3088,7 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let err = writer
-            .consume_spore(&spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
+            .consume_spore(None, &spore_id, 100, &[0xAA; 32], &mut batch, &mut state)
             .unwrap_err();
         assert!(err.to_string().contains("live_count underflow"));
     }
@@ -2938,10 +3149,11 @@ mod tests {
     }
 
     /// A spore's `cluster_id` is a molecule `Bytes` field with no intrinsic
-    /// width guarantee. Bulk sync rejects a wrong width with tx/output context
-    /// (`parse_optional_fixed_protocol_id::<32>`); the live path used to pass it
-    /// straight to the key encoders, where it either truncated into another
-    /// cluster's range or panicked without saying which cell caused it.
+    /// width guarantee. The one read refuses a wrong width before either
+    /// writer sees the cell (`protocol_cell::read_spore`); the writer refuses a
+    /// `ParsedSporeCell` built outside it with tx/output context, where the
+    /// key encoders would truncate into another cluster's range or panic
+    /// without saying which cell caused it.
     #[test]
     fn test_insert_spore_cell_rejects_cluster_id_of_the_wrong_width() {
         let dir = tempfile::tempdir().unwrap();
@@ -3036,13 +3248,25 @@ mod tests {
             .insert_did_ckb_cell(&did, &[0x33; 32], 0, 1, &mut batch, &mut state)
             .unwrap();
         writer
-            .consume_spore(&did.did_id, 2, &[0x44; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &did.did_id,
+                2,
+                &[0x44; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         writer
             .insert_did_ckb_cell(&did, &[0x44; 32], 0, 2, &mut batch, &mut state)
             .unwrap();
         batch.commit().unwrap();
-        let key = keys::encode_spore_outpoint_by_id_key(&did.did_id, &[0x44; 32], 0);
+        let key = keys::encode_item_outpoint_by_id_key(
+            keys::ItemById::DidCkb,
+            &did.did_id,
+            &[0x44; 32],
+            0,
+        );
         assert_eq!(
             store
                 .get_cf(store.cf_object_outpoint_by_id(), &key)
@@ -3053,13 +3277,13 @@ mod tests {
         );
         assert_eq!(
             store
-                .get_identity_item_action(&did.did_id, &[0x44; 32], 0)
+                .get_identity_item_action(keys::ItemById::DidCkb, &did.did_id, &[0x44; 32], 0)
                 .unwrap(),
             ckbadger_store::AssetAction::Update
         );
         assert_eq!(
             store
-                .get_identity_item_action(&did.did_id, &[0x33; 32], 0)
+                .get_identity_item_action(keys::ItemById::DidCkb, &did.did_id, &[0x33; 32], 0)
                 .unwrap(),
             ckbadger_store::AssetAction::Mint
         );
@@ -3091,7 +3315,7 @@ mod tests {
 
         // Verify identity was written to identity store
         let identity = store
-            .get_identity(&did_id)
+            .get_identity(IdentityStandard::DidCkb, &did_id)
             .unwrap()
             .expect("identity exists");
         assert_eq!(identity.standard, IdentityStandard::DidCkb);
@@ -3102,6 +3326,7 @@ mod tests {
 
     #[test]
     fn test_real_testnet_did_ckb_cell_roundtrips_identity_store() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         let dir = tempfile::tempdir().unwrap();
@@ -3110,7 +3335,7 @@ mod tests {
 
         // Real audited testnet cell 0x00290adc…:0 (block 18082860).
         let (output, _data_hex) = real_did_ckb::cell_32();
-        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(&output)
+        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(network, &output)
             .expect("real did:ckb output must be classified for the identity write path");
         let tx_hash = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_32_TX_HASH);
         let item_id = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_32_ARGS);
@@ -3126,7 +3351,7 @@ mod tests {
         // Read back exactly the way the API detail route does (get_identity by
         // the args item id).
         let identity = store
-            .get_identity(&item_id)
+            .get_identity(IdentityStandard::DidCkb, &item_id)
             .unwrap()
             .expect("identity entry must exist under the args item id");
         assert_eq!(identity.standard, IdentityStandard::DidCkb);
@@ -3168,6 +3393,7 @@ mod tests {
     /// reverse index that backs the item's `/activities` route.
     #[test]
     fn test_real_testnet_did_ckb_20_byte_item_id_roundtrips_identity_store() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::parser::test_helpers::real_did_ckb;
 
         let dir = tempfile::tempdir().unwrap();
@@ -3176,7 +3402,7 @@ mod tests {
 
         // Real testnet cell 0x1d43c10b…:0 with a 20-byte args item id.
         let (output, _data_hex) = real_did_ckb::cell_20();
-        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(&output)
+        let parsed = crate::parser::did_ckb::DidCkbParser::parse_did_cell(network, &output)
             .expect("real 20-byte-args did:ckb output must be classified");
         let tx_hash = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_20_TX_HASH);
         let item_id = crate::rpc::parse_hex_to_bytes(real_did_ckb::CELL_20_ARGS);
@@ -3191,7 +3417,7 @@ mod tests {
         batch.commit().unwrap();
 
         let identity = store
-            .get_identity(&item_id)
+            .get_identity(IdentityStandard::DidCkb, &item_id)
             .unwrap()
             .expect("20-byte item id must be persisted verbatim");
         assert_eq!(identity.standard, IdentityStandard::DidCkb);
@@ -3211,7 +3437,9 @@ mod tests {
         );
         // Reverse index backs `/assets/identities/did/items/{id}/activities`.
         assert_eq!(
-            store.list_spore_outpoints_by_spore_id(&item_id).unwrap(),
+            store
+                .list_item_outpoints_by_id(keys::ItemById::DidCkb, &item_id)
+                .unwrap(),
             vec![(tx_hash.clone(), 0)]
         );
     }
@@ -3256,8 +3484,11 @@ mod tests {
             );
             batch.commit().unwrap();
 
-            // Rejected before any write: no partial identity state.
-            assert!(store.get_identity(&bad_id).unwrap().is_none());
+            // Rejected before any write: no partial identity state. (An id of
+            // 0 or 33 bytes has no `identity_data` key to read it under — the
+            // encoder takes 1 to 32 — so "no partial identity state" is "no
+            // identity row at all", which says it for every width.)
+            assert!(store.list_identities(usize::MAX).unwrap().is_empty());
             assert!(store
                 .get_identity_collection_aggregate(&DID_CKB_SENTINEL_COLLECTION)
                 .unwrap()
@@ -3319,7 +3550,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let result = writer
-            .consume_spore(&did_id, 301, &[0x23; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &did_id,
+                301,
+                &[0x23; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         batch.commit().unwrap();
 
@@ -3327,7 +3565,7 @@ mod tests {
         assert!(result.is_none());
 
         let identity = store
-            .get_identity(&did_id)
+            .get_identity(IdentityStandard::DidCkb, &did_id)
             .unwrap()
             .expect("identity exists");
         assert!(!identity.is_live);
@@ -3480,6 +3718,107 @@ mod tests {
         assert_eq!(agg.standard, IdentityStandard::DidCkb);
     }
 
+    /// Re-sync round D, round 2, R1: a consumed did:ckb or `.bit Cell` cell
+    /// whose out-point row names an item `identity_data` holds no row of is
+    /// the store contradicting itself: an error naming the out point, the
+    /// standard and the id, as the bulk sync's. RED at bb079dc5: `Ok(None)`.
+    #[test]
+    fn a_consumed_identity_cell_whose_item_has_no_row_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        for (standard, id) in [
+            (IdentityStandard::DidCkb, vec![0x71; 32]),
+            (IdentityStandard::BitCell, vec![0x72; 32]),
+        ] {
+            let mut batch = StoreBatch::new(writer.store());
+            let mut state = writer.new_spore_batch_state(
+                SharedEntityStatsOverlay::standalone(writer.store()).unwrap(),
+            );
+            let error = writer
+                .consume_spore(Some(standard), &id, 7, &[0x73; 32], &mut batch, &mut state)
+                .map(|_| ())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!(
+                    "missing {} identity during consume: id=0x{}",
+                    standard.as_str(),
+                    hex::encode(&id)
+                )),
+                "{error}"
+            );
+        }
+    }
+
+    /// Re-sync round E, round 4, J5: a consumed Spore cell whose id names a
+    /// Cluster's entry is the store contradicting itself, the bulk sync's
+    /// refusal on the live path too (one check). No chain reaches it: a
+    /// Spore's and a Cluster's ids are each their creation's Type ID.
+    #[test]
+    fn a_consumed_spore_cell_whose_id_names_a_cluster_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let cluster_id = vec![0x75; 32];
+        let mut batch = StoreBatch::new(writer.store());
+        let mut state = writer
+            .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
+        writer
+            .insert_spore_cluster(
+                &ParsedClusterCell {
+                    cluster_id: cluster_id.clone(),
+                    type_script_hash: vec![0x76; 32],
+                    name: Some("c".to_string()),
+                    description: None,
+                    owner_lock_hash: vec![0x77; 32],
+                },
+                7,
+                &[0x78; 32],
+                &mut batch,
+                &mut state,
+            )
+            .unwrap();
+        let error = writer
+            .consume_spore(None, &cluster_id, 8, &[0x79; 32], &mut batch, &mut state)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(&format!(
+                "consume_spore expected spore entry, found SporeCluster: spore_id=0x{}",
+                hex::encode(&cluster_id)
+            )),
+            "{error}"
+        );
+    }
+
+    /// Re-sync round E, round 2, F3 (the Spore's twin of round D's R1): a
+    /// consumed Spore cell whose out-point row names a Spore `spore_data`
+    /// holds no row of is the store contradicting itself: an error naming the
+    /// id (the caller names the consumed cell), as the bulk sync's.
+    #[test]
+    fn a_consumed_spore_cell_whose_spore_has_no_row_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let mut batch = StoreBatch::new(writer.store());
+        let mut state = writer
+            .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
+        let error = writer
+            .consume_spore(None, &[0x74; 32], 7, &[0x73; 32], &mut batch, &mut state)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(&format!(
+                "missing spore during consume: spore_id=0x{}: the consumed cell names it",
+                hex::encode([0x74; 32])
+            )),
+            "{error}"
+        );
+    }
+
     #[test]
     fn test_consume_did_ckb_decrements_identity_aggregate() {
         let dir = tempfile::tempdir().unwrap();
@@ -3511,7 +3850,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         let result = writer
-            .consume_spore(&spore_id, 200, &[0xFF; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &spore_id,
+                200,
+                &[0xFF; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         batch.commit().unwrap();
 
@@ -3599,7 +3945,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         writer
-            .consume_spore(&spore_id, 200, &[0xFF; 32], &mut batch, &mut state)
+            .consume_spore(
+                Some(IdentityStandard::DidCkb),
+                &spore_id,
+                200,
+                &[0xFF; 32],
+                &mut batch,
+                &mut state,
+            )
             .unwrap();
         batch.commit().unwrap();
 
@@ -3697,7 +4050,7 @@ mod tests {
 
         // Consume it
         let result = writer
-            .consume_spore(&spore_id, 101, &[0x44u8; 32], &mut batch, &mut state)
+            .consume_spore(None, &spore_id, 101, &[0x44u8; 32], &mut batch, &mut state)
             .unwrap();
 
         // Should return the sentinel collection_id
@@ -3813,7 +4166,7 @@ mod tests {
         let tx_hash = [0xBB; 32];
 
         let mut seed = StoreBatch::new(writer.store());
-        seed.put_spore_outpoint(&tx_hash, 0, &item_id);
+        seed.put_item_outpoint(keys::ItemById::DidCkb, &tx_hash, 0, &item_id);
         seed.commit().unwrap();
         store.flush_all_memtables().unwrap();
         assert!(
@@ -3826,7 +4179,14 @@ mod tests {
         let mut state = writer
             .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
         writer
-            .put_object_outpoint_rows(&item_id, &tx_hash, 0, &mut batch.at(100), &mut state)
+            .put_object_outpoint_rows(
+                keys::ItemById::DidCkb,
+                &item_id,
+                &tx_hash,
+                0,
+                &mut batch.at(100),
+                &mut state,
+            )
             .unwrap();
         let mut counters = std::collections::HashMap::new();
         let err = batch
@@ -3846,7 +4206,12 @@ mod tests {
                 &keys::encode_spore_outpoint_key(&tx_hash, 0)
             ) || named(
                 ckbadger_store::CF_OBJECT_OUTPOINT_BY_ID,
-                &keys::encode_spore_outpoint_by_id_key(&item_id, &tx_hash, 0)
+                &keys::encode_item_outpoint_by_id_key(
+                    keys::ItemById::DidCkb,
+                    &item_id,
+                    &tx_hash,
+                    0
+                )
             ),
             "{message}"
         );

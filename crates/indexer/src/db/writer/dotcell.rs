@@ -45,29 +45,10 @@ fn checked_dec(current: i64, label: &str, id: &[u8]) -> Result<i64> {
 }
 
 impl BatchWriter {
-    /// A network runs exactly one `.cell` namespace. Two would make bare
-    /// 20-byte ids collide on identical labels, so a second one stops the sync
-    /// rather than silently merging two name spaces into one collection.
-    fn guard_dotcell_namespace(
-        &self,
-        namespace_args: &[u8; 20],
-        state: &mut SporeBatchState,
-    ) -> Result<()> {
-        for known in state.dotcell_known_namespaces(self.store.as_ref())? {
-            if known != *namespace_args {
-                bail!(
-                    "a second .cell namespace appeared: known=0x{}, new=0x{} — \
-                     bare 20-byte name ids would collide across namespaces",
-                    hex::encode(known),
-                    hex::encode(namespace_args)
-                );
-            }
-        }
-        state.remember_dotcell_namespace(*namespace_args);
-        Ok(())
-    }
-
-    /// Index one `.cell` name cell (or record the ring root it is).
+    /// Index one `.cell` name cell (or record the ring root it is). The name
+    /// was read under the network's namespace (`protocol_cell::read_dotcell`):
+    /// a Cells Account cell under other args has no name and never comes here
+    /// (re-sync round C, rule 4).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_dotcell_name(
         &self,
@@ -81,7 +62,6 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        self.guard_dotcell_namespace(namespace_args, state)?;
         super::ensure_outpoint_indexable_item_id(&name.id, "dotcell", tx_hash, output_index)?;
 
         if name.is_root() {
@@ -101,20 +81,22 @@ impl BatchWriter {
             batch.put_dotcell_ring(namespace_args, &root);
             state.put_dotcell_ring(namespace_args, root);
             let root_id = dotcell_root_id();
-            self.put_object_outpoint_rows(&root_id, tx_hash, output_index, batch, state)?;
+            self.put_object_outpoint_rows(
+                keys::ItemById::DotCell,
+                &root_id,
+                tx_hash,
+                output_index,
+                batch,
+                state,
+            )?;
             return Ok(());
         }
 
-        let existing = state.get_identity(self.store.as_ref(), &name.id)?;
-        if let Some(entry) = existing.as_ref() {
-            if entry.standard != IdentityStandard::DotCell {
-                bail!(
-                    "identity id 0x{} already used by standard {} — dotcell id collision",
-                    hex::encode(name.id),
-                    entry.standard.as_str()
-                );
-            }
-        }
+        // The name's own row (`identity_data` under (DotCell, id)): another
+        // standard's item of the same id bytes — the `.bit` account
+        // `alice.bit` beside the sub-name `alice` under `bit` — is another row.
+        let existing =
+            state.get_identity(self.store.as_ref(), IdentityStandard::DotCell, &name.id)?;
         let was_live = existing.as_ref().is_some_and(|e| e.is_live);
         let old_owner20 = existing
             .as_ref()
@@ -154,7 +136,14 @@ impl BatchWriter {
         };
         batch.put_identity(&name.id, &entry);
         state.put_identity(&name.id, entry);
-        self.put_object_outpoint_rows(&name.id, tx_hash, output_index, batch, state)?;
+        self.put_object_outpoint_rows(
+            keys::ItemById::DotCell,
+            &name.id,
+            tx_hash,
+            output_index,
+            batch,
+            state,
+        )?;
 
         // Owner index (an empty value: the key is the fact).
         if let Some(old) = old_owner20 {
@@ -215,20 +204,10 @@ impl BatchWriter {
             return Ok(None);
         }
         let mut entry = state
-            .get_identity(self.store.as_ref(), id)?
+            .get_identity(self.store.as_ref(), IdentityStandard::DotCell, id)?
             .ok_or_else(|| {
-                anyhow!(
-                    "missing dotcell identity during consume: id=0x{}",
-                    hex::encode(id)
-                )
+                super::dotbit::missing_identity_at_consume(IdentityStandard::DotCell, id)
             })?;
-        if entry.standard != IdentityStandard::DotCell {
-            bail!(
-                "identity id 0x{} is a {} identity, not a .cell name",
-                hex::encode(id),
-                entry.standard.as_str()
-            );
-        }
         if !entry.is_live {
             bail!(
                 "dotcell identity already consumed: id=0x{}",
@@ -439,7 +418,7 @@ mod tests {
         batch.commit().unwrap();
 
         let entry = store
-            .get_identity(&name.id)
+            .get_identity(IdentityStandard::DotCell, &name.id)
             .unwrap()
             .expect("identity entry under the 20-byte name id");
         assert_eq!(entry.standard, IdentityStandard::DotCell);
@@ -540,7 +519,7 @@ mod tests {
         batch.commit().unwrap();
 
         assert!(
-            store.get_identity(&root.id).unwrap().is_none(),
+            store.list_identities(usize::MAX).unwrap().is_empty(),
             "the ring root is protocol infrastructure, not a name anyone holds"
         );
         assert!(store
@@ -564,9 +543,22 @@ mod tests {
         );
     }
 
+    /// Re-pinned in re-sync round C (rule 4: the `.cell` namespace is a fact
+    /// of the network, and a Cells Account cell under other args is no name,
+    /// an ordinary cell, never a stop). It was `second_namespace_args_is_an_error`,
+    /// which pinned the writer's stop "a second .cell namespace appeared" for
+    /// `support.cell` written under `[0xFF; 20]` after mainnet's ring root.
+    /// Now the namespace is decided by the one read, not by the writer:
+    /// `support`'s real cell (M2 output 1 and its own witness) reads as a name
+    /// under mainnet's namespace and is unreadable under `[0xFF; 20]`, with a
+    /// reason naming both; the writer, never handed a name the read refused,
+    /// keeps exactly the network's ring row.
     #[test]
-    fn second_namespace_args_is_an_error() {
-        let (_store, writer, _dir) = writer_for_test();
+    fn a_second_namespace_is_an_ordinary_cell_not_an_error() {
+        use crate::parser::protocol_cell::{
+            read_classified_cell, ProtocolCellBytes, ProtocolCellRead, DOTCELL_NAME,
+        };
+        let (store, writer, _dir) = writer_for_test();
         let mut batch = StoreBatch::new(writer.store());
         let mut state = new_state(&writer);
         writer
@@ -584,22 +576,47 @@ mod tests {
             .unwrap();
         batch.commit().unwrap();
 
-        let mut batch = StoreBatch::new(writer.store());
-        let mut state = new_state(&writer);
-        let err = writer
-            .insert_dotcell_name(
-                &support_name(),
-                &[],
-                &[0xFF; 20],
-                &parse_hex_to_bytes(fixture::M2_REGISTER_SUPPORT.tx_hash),
-                1,
-                20_518_306,
-                TEST_BLOCK_TIME_MS,
-                &mut batch,
-                &mut state,
+        let code_hash = parse_hex_to_bytes(fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET);
+        let data = parse_hex_to_bytes(fixture::M2_OUT1_DATA);
+        let witness = parse_hex_to_bytes(fixture::M2_WITNESS_1);
+        let read = |args: &[u8]| {
+            read_classified_cell(
+                ProtocolCellBytes {
+                    type_code_hash: &code_hash,
+                    type_hash_type: 1,
+                    type_args: args,
+                    type_script_hash: &[0x5c; 32],
+                    data: &data,
+                },
+                crate::parser::registry::Network::Mainnet,
+                Some(&witness),
             )
-            .unwrap_err();
-        assert!(err.to_string().contains("namespace"), "{err}");
+        };
+        assert!(
+            matches!(read(&mainnet_namespace()), ProtocolCellRead::Item(_)),
+            "support.cell reads under mainnet's namespace"
+        );
+        let ProtocolCellRead::Unreadable(cell) = read(&[0xFF; 20]) else {
+            panic!("a name under another namespace must not read as a name");
+        };
+        assert_eq!(cell.protocol, DOTCELL_NAME);
+        assert_eq!(
+            cell.reason,
+            format!(
+                "type args 0x{} are not this network's .cell namespace 0x{}",
+                "ff".repeat(20),
+                hex::encode(mainnet_namespace())
+            )
+        );
+        assert_eq!(
+            store
+                .list_dotcell_rings()
+                .unwrap()
+                .into_iter()
+                .map(|(namespace, _)| namespace)
+                .collect::<Vec<_>>(),
+            vec![mainnet_namespace()]
+        );
     }
 
     #[test]
@@ -713,7 +730,10 @@ mod tests {
             .unwrap();
         batch.commit().unwrap();
 
-        let entry = store.get_identity(&name.id).unwrap().unwrap();
+        let entry = store
+            .get_identity(IdentityStandard::DotCell, &name.id)
+            .unwrap()
+            .unwrap();
         assert!(!entry.is_live);
         match &entry.extra {
             IdentityExtra::DotCell { owner_hash20, .. } => assert_eq!(
@@ -800,7 +820,10 @@ mod tests {
 
         let name = support_name();
         for (cf, key) in [
-            (ckbadger_store::CF_IDENTITY_DATA, name.id.to_vec()),
+            (
+                ckbadger_store::CF_IDENTITY_DATA,
+                keys::encode_identity_data_key(IdentityStandard::DotCell, &name.id).to_vec(),
+            ),
             (
                 ckbadger_store::CF_DOTCELL_NAME_BY_OWNER,
                 keys::encode_dotcell_name_by_owner_key(&name.owner_hash20, &name.id).to_vec(),
@@ -819,27 +842,40 @@ mod tests {
         }
     }
 
+    /// Re-sync round D, rule 2 (re-pinned from
+    /// `a_name_id_already_used_by_another_standard_is_an_error`, which pinned
+    /// the "dotcell id collision" stop): another standard's item of the name's
+    /// id bytes is another row. The name is written beside it; that row is
+    /// left byte for byte as it was.
     #[test]
-    fn a_name_id_already_used_by_another_standard_is_an_error() {
-        let (_store, writer, _dir) = writer_for_test();
+    fn a_name_id_another_standard_holds_is_another_row() {
+        let (store, writer, _dir) = writer_for_test();
         let name = support_name();
+        let did = ckbadger_store::types::IdentityEntry {
+            standard: IdentityStandard::DidCkb,
+            owner_lock_hash: Some(vec![0x33; 32]),
+            name: None,
+            is_live: true,
+            created_at_block: 1,
+            created_at_tx: vec![0x44; 32],
+            extra: IdentityExtra::DidCkb,
+        };
 
         let mut batch = StoreBatch::new(writer.store());
-        batch.put_identity(
-            &name.id,
-            &ckbadger_store::types::IdentityEntry {
-                standard: IdentityStandard::DidCkb,
-                owner_lock_hash: Some(vec![0x33; 32]),
-                name: None,
-                is_live: true,
-                created_at_block: 1,
-                created_at_tx: vec![0x44; 32],
-                extra: IdentityExtra::DidCkb,
-            },
-        );
+        batch.put_identity(&name.id, &did);
         batch.commit().unwrap();
+        let did_row = || {
+            store
+                .get_cf(
+                    store.cf_identity_data(),
+                    &keys::encode_identity_data_key(IdentityStandard::DidCkb, &name.id),
+                )
+                .unwrap()
+        };
+        let before = did_row();
 
-        let err = writer
+        let mut batch = StoreBatch::new(writer.store());
+        writer
             .insert_dotcell_name(
                 &name,
                 &[],
@@ -848,11 +884,20 @@ mod tests {
                 0,
                 100,
                 TEST_BLOCK_TIME_MS,
-                &mut StoreBatch::new(writer.store()),
+                &mut batch,
                 &mut new_state(&writer),
             )
-            .unwrap_err();
-        assert!(err.to_string().contains("collision"), "{err}");
+            .unwrap();
+        batch.commit().unwrap();
+
+        assert_eq!(did_row(), before, "the did:ckb row is untouched");
+        let named = store
+            .get_identity(IdentityStandard::DotCell, &name.id)
+            .unwrap()
+            .expect("the .cell row beside it");
+        assert_eq!(named.name.as_deref(), Some("support.cell"));
+        assert!(named.is_live);
+        assert_eq!(store.list_identities(usize::MAX).unwrap().len(), 2);
     }
 
     #[test]

@@ -119,6 +119,23 @@ beforeEach(() => {
 });
 
 describe('MnftItemDetailPage', () => {
+  // Re-sync round C, round 2, R1: a class can be issued from a cell this index reads as no m-NFT
+  // issuer (the class contract takes any input whose type script hash starts with the class's
+  // issuer id), and the API then sends `issuer: null`. The page says so where the issuer record
+  // stands and in the class line; it read `item.issuer.name` and threw.
+  it('says a class issued from no m-NFT issuer cell has none, and names its issuer id', async () => {
+    vi.mocked(api.getMnftItemDetail).mockResolvedValue({ ...detail, issuer: null });
+    render(<MnftItemDetailPage objectId={id} />);
+    const none = await screen.findByTestId('mnft-issuer-none');
+    expect(none).toHaveTextContent(
+      /^This class's issuer is no m-NFT issuer cell this index reads: its issuer id is the first 20 bytes of the class id, 0x/
+    );
+    expect(
+      await screen.findByText(/issued by no m-NFT issuer this index reads/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Issuer A')).toBeNull();
+  });
+
   // Lane E4: how long ago the item was issued, the life sentence's hover, reads the page's one
   // clock, so it moves with no data change; it was written once, from the time the page mounted.
   // The clock stops with the page.

@@ -530,6 +530,19 @@
               "segments": []
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "m-nft",
+            "id": "0x558765d2e67a13b9374c27286edeb3e61e5359660000000400000006",
+            "name": null,
+            "collectionId": "0x558765d2e67a13b9374c27286edeb3e61e53596600000004",
+            "collectionName": null,
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": null
           }
         },
         "0xae43edadc318fc802ce20ed40b785f75839c7455047c15ebb9de2d757a308f5d:0": {
@@ -566,6 +579,19 @@
               "segments": []
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "m-nft",
+            "id": "0xcb5625b6d3fbce2e12549a2ab56787f9f069007b000000000000001e",
+            "name": null,
+            "collectionId": "0xcb5625b6d3fbce2e12549a2ab56787f9f069007b00000000",
+            "collectionName": null,
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": null
           }
         },
         "0x2f4d89d9e56a933af5edd9f5c029010786229709aed4a455abf3ce0623e1ea71:1": {
@@ -594,7 +620,8 @@
             "token": null,
             "deterministic": null,
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0xfc79070b2593309294792fb537251c84806315337dc1514a6216131bd45bcf91:0": {
           "txHash": "0xfc79070b2593309294792fb537251c84806315337dc1514a6216131bd45bcf91",
@@ -622,7 +649,8 @@
             "token": null,
             "deterministic": null,
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0x55d53352cbd463c7bd6c9ca6c7b215a5264f30941c095a1d4ca52fdd112a136f:2": {
           "txHash": "0x55d53352cbd463c7bd6c9ca6c7b215a5264f30941c095a1d4ca52fdd112a136f",
@@ -650,7 +678,8 @@
             "token": null,
             "deterministic": null,
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0x55d53352cbd463c7bd6c9ca6c7b215a5264f30941c095a1d4ca52fdd112a136f:1": {
           "txHash": "0x55d53352cbd463c7bd6c9ca6c7b215a5264f30941c095a1d4ca52fdd112a136f",
@@ -682,7 +711,8 @@
             "token": null,
             "deterministic": null,
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0x55d53352cbd463c7bd6c9ca6c7b215a5264f30941c095a1d4ca52fdd112a136f:0": {
           "txHash": "0x55d53352cbd463c7bd6c9ca6c7b215a5264f30941c095a1d4ca52fdd112a136f",
@@ -714,7 +744,8 @@
             "token": null,
             "deterministic": null,
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0x3daee52a6315ca3c1c7129cf3b3b907e4afd3cd22ef46a90a04f2c4132b84722:2": {
           "txHash": "0x3daee52a6315ca3c1c7129cf3b3b907e4afd3cd22ef46a90a04f2c4132b84722",
@@ -742,7 +773,8 @@
             "token": null,
             "deterministic": null,
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         }
       }
     },
@@ -1103,7 +1135,8 @@
               "segments": []
             },
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0xafbe1b69f9baf12bd5951556570e130d2cc380ad8228ca437f22ab94b83ca45c:0": {
           "txHash": "0xafbe1b69f9baf12bd5951556570e130d2cc380ad8228ca437f22ab94b83ca45c",
@@ -1139,7 +1172,8 @@
               "segments": []
             },
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0x0648f71f9dda86a4930ce820c3c9b0d4cef14e8f74a7638be3d25b9e0132c107:0": {
           "txHash": "0x0648f71f9dda86a4930ce820c3c9b0d4cef14e8f74a7638be3d25b9e0132c107",
@@ -1175,7 +1209,8 @@
               "segments": []
             },
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0xce10fbc11577b08674acb635a94244250df9972b9631471efc72262a800e0692:0": {
           "txHash": "0xce10fbc11577b08674acb635a94244250df9972b9631471efc72262a800e0692",
@@ -1211,7 +1246,8 @@
               "segments": []
             },
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         },
         "0x4d7aa475f9a7cedebe41ce91610403e92cfcb87f901f1d49289036572253f8f2:0": {
           "txHash": "0x4d7aa475f9a7cedebe41ce91610403e92cfcb87f901f1d49289036572253f8f2",
@@ -1247,7 +1283,8 @@
               "segments": []
             },
             "heuristicGuesses": []
-          }
+          },
+          "display": null
         }
       }
     },
@@ -1596,6 +1633,19 @@
               ]
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "spore",
+            "id": "0x00f84b0b92879b2289a1dc8975d936dc551cf70099d57b86c518c0d529a63c91",
+            "name": null,
+            "collectionId": "0xb6353355cbd7ba969c7f4324277794d1d88623b59b6e2f59daabb87b41e568cc",
+            "collectionName": ".cell deeds",
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": "decode_pending"
           }
         },
         "0x5451be2be217f39ffdcb39b6160844af889bf5031a93e13d39c2472514e7c205:1": {
@@ -1640,6 +1690,19 @@
               ]
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "spore",
+            "id": "0x4a2237a7d19ea8738a0207adbcc3910c256136ee141554b7b154ecf7c12abf1d",
+            "name": null,
+            "collectionId": "0xff52ecebc641a51442aea621c1070c4188a4eaadbc935d6183d2d8f76a806961",
+            "collectionName": "Nervape Suit",
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": "decode_pending"
           }
         },
         "0xe5fc0301a23fc4914da79b250ca6c4cfcd3cbd4b2b6888bf07f89fc31130cb0b:0": {
@@ -1684,6 +1747,19 @@
               ]
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "spore",
+            "id": "0x1cea19b6de3405f58bc11fbaf4ee94aa70d9d4f12035e7a46494cba4e286e134",
+            "name": null,
+            "collectionId": "0x071feb0778d667fedac312023abe449f5a60cdfc1d69216499564cdc02ee21bd",
+            "collectionName": "Lightning Explorer Badge",
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": "centralized_mixture"
           }
         },
         "0x4bec9ecabded9ace10d7525ef5988f48693809c64afb412a82ff7b592ec812ad:0": {
@@ -1728,6 +1804,19 @@
               ]
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "spore",
+            "id": "0x0a3a5cabbd73c28571911e56304f9d24e3ca7c72e075c654325b9adbfd466129",
+            "name": null,
+            "collectionId": "0x1a2ca0c10daadb9f9e087283fecdc72c136dfd0d050d8041f2d4a4cf012d5149",
+            "collectionName": "Nervape Headwear",
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": "decode_pending"
           }
         },
         "0xbe1b9761b6258b002769a0ff356d4b45469d467a08e978604506c2d2df936cd8:1": {
@@ -1772,6 +1861,19 @@
               ]
             },
             "heuristicGuesses": []
+          },
+          "display": {
+            "kind": "object",
+            "standard": "spore",
+            "id": "0x51c75ad6c509e05ec5933e32093a5b32eeab7fe59dbe9ecc05546306002796f2",
+            "name": null,
+            "collectionId": "0x26a1fe3f4e84ae2cd1dc3e319ca416e27624c5ebe2f1b0aa731ca18d67784c4c",
+            "collectionName": "Nervape 3x",
+            "symbol": null,
+            "decimals": null,
+            "amount": null,
+            "noAmountReason": null,
+            "compositionTier": "decode_pending"
           }
         }
       }

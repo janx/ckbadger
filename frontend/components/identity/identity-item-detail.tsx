@@ -107,6 +107,8 @@ function ScopedIdentity({ config, identityId }: Props) {
       // a `.bit` account's registration is its item's, what the stored row has; none where the
       // item carries no `registeredAt`
       registeredAt={config.standard === 'dotbit' ? (item.registeredAt ?? null) : undefined}
+      // a `.bit` account no witness has named: the head names it by its id
+      namelessId={config.standard === 'dotbit' && item.name === null ? item.nftId : undefined}
     />
   );
 }

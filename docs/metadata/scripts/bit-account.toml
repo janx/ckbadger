@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = ".bit Account"
 description = "Unified DID, access from anywhere, use it everywhere."
 website = "https://d.id/id-protocol/bit"
@@ -7,6 +15,8 @@ website = "https://d.id/id-protocol/bit"
 canonical_ref_hash = "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918"
 version_hash = "0xef8f439fbb5838e9f935774b640781969929c47f6cc9fcc51be0a5f9e1b43166"
 canonical_hash_type = "type"
+# dotbitHQ/did-contracts@5186304b contracts/account-cell-type/src/entry.rs:286-292,516-536,862-868: where AccountCells are created or traded it only requires another DAS type (util::require_type_script), and those find AccountCells by the configured Type ID alone (contracts/account-sale-cell-type/src/entry.rs:39-41, find_cells_by_type_id_in_inputs_and_outputs): a cell under this binary by a data hash type is checked by no type that checks an AccountCell
+binary_pairs = "not_validated"
 
 [testnet]
 [[testnet.versions]]
@@ -16,3 +26,5 @@ canonical_hash_type = "type"
 canonical_ref_hash = "0x1106d9eaccde0995a7e07e80dd0ce7509f21752538dfdd1ee2526d24574846b1"
 version_hash = "0x29bdaba153a41ba0eb8285dd8c048d90ffce71d8e240db9ea129d0e71b0a104f"
 canonical_hash_type = "type"
+# dotbitHQ/did-contracts@5186304b contracts/account-cell-type/src/entry.rs:286-292,516-536,862-868: where AccountCells are created or traded it only requires another DAS type (util::require_type_script), and those find AccountCells by the configured Type ID alone (contracts/account-sale-cell-type/src/entry.rs:39-41, find_cells_by_type_id_in_inputs_and_outputs): a cell under this binary by a data hash type is checked by no type that checks an AccountCell
+binary_pairs = "not_validated"

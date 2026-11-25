@@ -9,6 +9,7 @@ pub mod fiber;
 pub mod media_source;
 pub mod mnft;
 pub(crate) mod molecule;
+pub mod protocol_cell;
 pub mod registry;
 pub mod rgbpp;
 pub mod script;
@@ -72,6 +73,50 @@ pub mod dotcell_fixtures;
 #[cfg(test)]
 pub(crate) mod test_helpers {
     use crate::rpc::Script;
+
+    /// The live path's read of `tx` on `network`: `sync::live_protocol_outputs`
+    /// over the production parse of its outputs (`CellParser::parse_outputs`),
+    /// the one read of an item protocol's cell the bulk sync takes too. Each
+    /// item's facts by output index, and the outputs it reads as ordinary
+    /// cells (re-sync round E, round 4, J4: the tests of the dead wrappers read
+    /// through it).
+    pub(crate) fn live_protocol_read(
+        tx: &crate::rpc::TransactionView,
+        network: crate::parser::registry::Network,
+    ) -> (
+        Vec<(usize, crate::parser::protocol_cell::CellProtocolFacts)>,
+        Vec<i16>,
+    ) {
+        let cells = crate::parser::cell::CellParser::parse_outputs(tx).expect("outputs");
+        let tx_data = crate::sync::types::TxData {
+            hash: crate::rpc::parse_hex_to_bytes(&tx.hash)
+                .try_into()
+                .unwrap_or([0xaa; 32]),
+            block_number: 1,
+            tx_index: 1,
+            inputs_count: i16::try_from(tx.inputs.len()).unwrap(),
+            outputs_count: i16::try_from(cells.len()).unwrap(),
+            is_cellbase: false,
+            inputs: Vec::new(),
+            cells,
+            witnesses: tx.witnesses.clone(),
+            total_input_capacity: 0,
+            total_output_capacity: 0,
+            fee: 0,
+            tx_size: 0,
+            cycles: None,
+            timestamp: Default::default(),
+            semantic_tags: 0,
+        };
+        let read = crate::sync::live_protocol_outputs(&tx_data, 1, network).expect("the live read");
+        let items = read
+            .items
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, facts)| facts.map(|facts| (index, facts)))
+            .collect();
+        (items, read.unindexed_output_indices)
+    }
 
     pub fn create_lock_script() -> Script {
         Script {

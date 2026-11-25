@@ -3048,6 +3048,36 @@ the retry loop had no termination test. Regressions:
 error the classifier has not met yet becomes an infinite loop — one that also defeats the
 watchdog built to catch it.
 
+**Later (re-sync round C, store layout 13)**: a `.cell` name the protocol's one read
+(`parser::protocol_cell`) cannot read is an ordinary cell on both sync paths, with the
+unindexed-protocol marker, not a pre-commit invariant; `live_dotcell_name_cells` is gone. The
+round removed the stops at every cell an item protocol's read cannot read (Spore, Cluster, m-NFT
+issuer / class / token, `.bit Cell`, `.bit` AccountCell, `.cell` name), at the second burn of an
+m-NFT class id two cells hold, and (its second round) at the second spend of an m-NFT token id
+two live cells hold ("m-NFT token already consumed" / "mnft token already consumed"). Shapes that
+still stop a sync, open for a later round: a `.bit Cell` under the did-cell-type binary's
+registered data-hash pairs, which no script checks by the saved source, so two with the same type
+args both spent stop both paths ("`.bit Cell` identity already consumed", "consume_spore:
+identity already consumed"); the `.cell` name and the `.bit` AccountCell under their binaries'
+data-hash pairs, the same class, not established. (Re-sync round D, the same layout: an identity
+row is keyed by its standard and its id, so a `.bit Cell` whose type args are another identity
+standard's id, and a `.cell` name and a `.bit` account that share an id, are two rows and stop
+neither path; the stops "collides with another identity standard" and "dotcell id collision"
+are gone. Its second round closes what that left in the API: the by-id out-point index held
+Spore, did:ckb, `.bit Cell` and `.cell` ids under one kind, so a did:ckb item and a `.bit Cell`
+of one id answered 500 on their detail, versions, evidence, the `.bit Cell` list and their
+holders' identity cells, listed each other's transactions as activities, and their collection
+feeds answered 500 for a transaction that created one beside the other; each identity standard
+now has its own kind there and every read by id names it. Two outputs of one id in one
+transaction, both under a binary's data-hash pair, are written alike by both paths (each output
+decided against the item as the transaction found it). Still open for the later round: whether
+such a `.bit Cell`, `.bit` AccountCell or `.cell` name under a data-hash pair is the protocol's
+item at all, and the "already consumed" stops that hang on it.)
+The two `.cell` regressions above are re-pinned as
+`dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
+`a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its
+tests stand.
+
 **Files**: `crates/indexer/src/sync/{batch,pipeline}.rs`, `crates/indexer/src/parser/dotcell.rs`
 
 ---

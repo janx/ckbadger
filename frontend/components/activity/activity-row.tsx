@@ -277,13 +277,23 @@ export function ActivityRowHead({
 }
 
 /**
- * What a protocol-action line draws, as a key: the label and every metadata field the line reads
- * (`protocolActionNoteFacts` reads `protocolActionMeta`, the protocol and the action). Two actions
- * with one key read the same, whatever else their metadata carries.
+ * What a protocol-action line draws, as a key: the label, every metadata field the line reads
+ * (`protocolActionNoteFacts` reads `protocolActionMeta`, the protocol and the action) and a Fiber
+ * action's resolved channel or cell (`fiberChannel`). Two actions with one key read the same,
+ * whatever else their metadata carries.
  */
 function protocolLineKey(pa: ActivityProtocolAction, isPrimary: boolean): string {
   return JSON.stringify(
-    [isPrimary, protocolActionLabel(pa), pa.protocol, pa.action, protocolActionMeta(pa)],
+    [
+      isPrimary,
+      protocolActionLabel(pa),
+      pa.protocol,
+      pa.action,
+      protocolActionMeta(pa),
+      // a Fiber action's line names its channel or its cell (re-sync round B): two actions alike
+      // but for those are two lines, never one "×2" naming the first
+      pa.fiberChannel ?? null,
+    ],
     (_, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)
   );
 }

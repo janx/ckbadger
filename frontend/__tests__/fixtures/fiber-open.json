@@ -7,6 +7,7 @@
   "commitmentTxHash": null,
   "delayEpoch": null,
   "delayEpochDecoded": null,
+  "delaySince": null,
   "fundingOutputIndex": 0,
   "fundingTxHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
   "lifetimeAnchorBlock": 30,
@@ -41,6 +42,7 @@
       "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
     }
   ],
+  "closeCommitmentChannelId": null,
   "udtAmount": null,
   "udtTypeHash": null
 }

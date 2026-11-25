@@ -1,7 +1,6 @@
-use anyhow::{anyhow, Result};
 use ckb_hash::new_blake2b;
 
-use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
+use crate::rpc::{parse_hex_to_bytes, CellOutput};
 
 use super::cell::ParsedCell;
 use super::molecule::{parse_bytes, parse_table_fields_at_least, parse_u32};
@@ -32,27 +31,37 @@ pub struct ParsedBitCellOutput {
 }
 
 #[derive(Debug)]
-struct ParsedBitCellData {
-    account: String,
-    expired_at: u64,
-    account_hash: [u8; HASH_LEN],
+pub(crate) struct ParsedBitCellData {
+    pub(crate) account: String,
+    pub(crate) expired_at: u64,
+    pub(crate) account_hash: [u8; HASH_LEN],
 }
 
 pub struct BitCellParser;
 
 impl BitCellParser {
-    pub fn is_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::BitCell,
         )
     }
 
-    pub fn parse_cell(output: &CellOutput, data_hex: &str) -> Option<ParsedBitCell> {
+    pub fn parse_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Option<ParsedBitCell> {
         let type_script = output.type_.as_ref()?;
         let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
         if !Self::is_type_script(
+            network,
             &type_code_hash,
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -74,9 +83,12 @@ impl BitCellParser {
         })
     }
 
-    pub fn parse_parsed_cell(cell: &ParsedCell) -> Option<ParsedBitCell> {
+    pub fn parse_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedBitCell> {
         let type_code_hash = cell.type_code_hash.as_deref()?;
-        if !Self::is_type_script(type_code_hash, cell.type_hash_type?) {
+        if !Self::is_type_script(network, type_code_hash, cell.type_hash_type?) {
             return None;
         }
 
@@ -96,68 +108,7 @@ impl BitCellParser {
         })
     }
 
-    pub fn parse_cells(tx: &TransactionView) -> Result<Vec<ParsedBitCellOutput>> {
-        if tx.outputs.len() != tx.outputs_data.len() {
-            return Err(anyhow!(
-                "transaction outputs mismatch while parsing .bit Cells: tx_hash={}, outputs={}, outputs_data={}",
-                tx.hash,
-                tx.outputs.len(),
-                tx.outputs_data.len()
-            ));
-        }
-
-        let mut cells = Vec::new();
-        for (output_index, (output, data_hex)) in
-            tx.outputs.iter().zip(tx.outputs_data.iter()).enumerate()
-        {
-            let Some(type_script) = output.type_.as_ref() else {
-                continue;
-            };
-            let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
-            if !Self::is_type_script(
-                &type_code_hash,
-                ScriptParser::hash_type_to_i16(&type_script.hash_type),
-            ) {
-                continue;
-            }
-
-            let cell = Self::parse_cell(output, data_hex).ok_or_else(|| {
-                anyhow!(
-                    "failed to parse .bit Cell data: tx_hash={}, output_index={}, code_hash=0x{}, type_args_len={}, data_len={}",
-                    tx.hash,
-                    output_index,
-                    hex::encode(&type_code_hash),
-                    parse_hex_to_bytes(&type_script.args).len(),
-                    parse_hex_to_bytes(data_hex).len()
-                )
-            })?;
-            let output_index = i16::try_from(output_index).map_err(|_| {
-                anyhow!(
-                    ".bit Cell output index exceeds i16 range: tx_hash={}, output_index={}",
-                    tx.hash,
-                    output_index
-                )
-            })?;
-            cells.push(ParsedBitCellOutput { output_index, cell });
-        }
-
-        Ok(cells)
-    }
-
-    pub(crate) fn parse_identity_id_from_data(
-        type_code_hash: &[u8],
-        type_hash_type: i16,
-        type_args: Option<&[u8]>,
-        data: &[u8],
-    ) -> Option<Vec<u8>> {
-        if !Self::is_type_script(type_code_hash, type_hash_type) {
-            return None;
-        }
-        let parsed = Self::parse_data(data)?;
-        Self::identity_id(type_args.unwrap_or_default(), &parsed.account_hash)
-    }
-
-    fn identity_id(type_args: &[u8], account_hash: &[u8; HASH_LEN]) -> Option<Vec<u8>> {
+    pub(crate) fn identity_id(type_args: &[u8], account_hash: &[u8; HASH_LEN]) -> Option<Vec<u8>> {
         if type_args.is_empty() {
             return Some(account_hash.to_vec());
         }
@@ -167,7 +118,7 @@ impl BitCellParser {
         None
     }
 
-    fn parse_data(data: &[u8]) -> Option<ParsedBitCellData> {
+    pub(crate) fn parse_data(data: &[u8]) -> Option<ParsedBitCellData> {
         let leading_word = parse_u32(data.get(..4)?)?;
         let (account_bytes, expired_at) = if leading_word == 0 {
             Self::parse_legacy_data(data)?
@@ -241,7 +192,7 @@ mod tests {
     use super::*;
     use crate::parser::cell::CellParser;
     use crate::parser::test_helpers::create_lock_script;
-    use crate::rpc::{CellOutput, Script};
+    use crate::rpc::{CellOutput, Script, TransactionView};
 
     fn output(code_hash: &str, args: &str) -> CellOutput {
         CellOutput {
@@ -257,10 +208,11 @@ mod tests {
 
     #[test]
     fn parses_legacy_testnet_cell_from_failed_bulk_sync_transaction() {
+        let network = crate::parser::registry::Network::Testnet;
         let output = output(BIT_CELL_CODE_HASH_TESTNET, "0x");
         let data = "0x000000003c00000010000000240000002c000000a7d4860aaf1dc83daedf75d6022811d2c2ae250b1b46fc69000000000c00000032303234303530372e626974";
 
-        let parsed = BitCellParser::parse_cell(&output, data)
+        let parsed = BitCellParser::parse_cell(network, &output, data)
             .expect("valid legacy testnet .bit Cell must parse with empty type args");
         assert_eq!(parsed.account, "20240507.bit");
         assert_eq!(parsed.expired_at, 1_778_140_699);
@@ -274,7 +226,7 @@ mod tests {
         );
 
         let parsed_cell = CellParser::parse_output(&output, data).expect("bulk cell fixture");
-        let bulk = BitCellParser::parse_parsed_cell(&parsed_cell)
+        let bulk = BitCellParser::parse_parsed_cell(network, &parsed_cell)
             .expect("bulk path must use the same parser");
         assert_eq!(bulk.identity_id, parsed.identity_id);
         assert_eq!(bulk.account_id, parsed.account_id);
@@ -290,18 +242,24 @@ mod tests {
             outputs_data: vec![data.to_string()],
             witnesses: Vec::new(),
         };
-        let live = BitCellParser::parse_cells(&tx).expect("live parser");
+        // RE-POINTED (re-sync round E, round 4, J4): the live path's read (it
+        // asked the dead `parse_cells`).
+        let (live, _) = crate::parser::test_helpers::live_protocol_read(&tx, network);
         assert_eq!(live.len(), 1);
-        assert_eq!(live[0].cell.identity_id, parsed.identity_id);
+        let crate::parser::protocol_cell::CellProtocolFacts::BitCell(cell) = &live[0].1 else {
+            panic!("a .bit Cell: {:?}", live[0].1)
+        };
+        assert_eq!(cell.identity_id.to_vec(), parsed.identity_id);
     }
 
     #[test]
     fn parses_current_mainnet_spore_data_and_uses_type_id_args() {
+        let network = crate::parser::registry::Network::Mainnet;
         let args = "0x006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026";
         let output = output(BIT_CELL_CODE_HASH_MAINNET, args);
         let data = "0x6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
 
-        let parsed = BitCellParser::parse_cell(&output, data)
+        let parsed = BitCellParser::parse_cell(network, &output, data)
             .expect("current mainnet .bit Cell SporeData must parse");
         assert_eq!(parsed.account, "888899.bit");
         assert_eq!(parsed.expired_at, 1_777_035_442);
@@ -312,8 +270,17 @@ mod tests {
         );
     }
 
+    /// RE-PINNED (re-sync round E, round 4, J4): it pinned the dead
+    /// `parse_cells`' refusal ("failed to parse .bit Cell data"), which only
+    /// that path did; the production read makes a `.bit Cell` its data does
+    /// not read an ordinary cell with the unindexed-protocol marker (re-sync
+    /// round C), so the live read gives it no item and marks its output.
+    /// RENAMED (round 6, M6): it was
+    /// `malformed_recognized_cell_fails_live_parser_with_context`; the live
+    /// read does not fail.
     #[test]
-    fn malformed_recognized_cell_fails_live_parser_with_context() {
+    fn a_bit_cell_whose_data_does_not_read_is_marked_not_an_item() {
+        let network = crate::parser::registry::Network::Testnet;
         let tx = TransactionView {
             hash: format!("0x{}", "dd".repeat(32)),
             version: "0x0".to_string(),
@@ -325,10 +292,8 @@ mod tests {
             witnesses: Vec::new(),
         };
 
-        let err = BitCellParser::parse_cells(&tx).expect_err("malformed .bit Cell must fail fast");
-        let message = err.to_string();
-        assert!(message.contains("failed to parse .bit Cell data"));
-        assert!(message.contains(&tx.hash));
-        assert!(message.contains("output_index=0"));
+        let (items, unindexed) = crate::parser::test_helpers::live_protocol_read(&tx, network);
+        assert!(items.is_empty(), "{items:?}");
+        assert_eq!(unindexed, vec![0]);
     }
 }

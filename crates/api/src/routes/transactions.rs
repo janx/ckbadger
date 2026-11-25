@@ -943,6 +943,7 @@ fn identify_code_cells(
 /// decoder activity lock calls use ([`super::activities::decode_lock_args`]);
 /// args that do not fit their registry layout get the reason, not an error.
 fn decode_detail_lock_args(
+    network: ckbadger_indexer::parser::registry::Network,
     inputs: &mut [TransactionInputResponse],
     outputs: &mut [TransactionOutputResponse],
     tx: &str,
@@ -962,7 +963,7 @@ fn decode_detail_lock_args(
             })?;
         let args = decode_hex_bytes_with_context(&lock.args, "lock args", at, None)?;
         // By the pair the lock runs (resync fix round S2).
-        super::activities::decode_lock_args(&code_hash, i16::from(hash_type), &args)
+        super::activities::decode_lock_args(network, &code_hash, i16::from(hash_type), &args)
             .map_err(|e| ApiError::internal(format!("{at}: {e}")))
     };
     for (index, input) in inputs.iter_mut().enumerate() {
@@ -1255,33 +1256,71 @@ pub(crate) fn indexer_tx_view(tx: &RpcTransactionView) -> ckbadger_indexer::rpc:
     }
 }
 
-/// The `.cell` names a transaction creates, decoded by the exact function the
-/// live indexer runs (`DotCellParser::parse_name_cells_with_output_indices`).
-///
-/// A name cell whose own-index witness is missing or does not hash to the
-/// cell's records hash is an error, not an empty list: its type script was
-/// verified on chain (or by the pool), so the mismatch is a broken invariant.
-/// The ring root is verified the same way but not listed: it is protocol
-/// infrastructure, not a name with an identity.
+/// The `.cell` names a transaction creates: each output the protocol's one
+/// read (`protocol_cell::read_classified_cell`, through
+/// [`super::transaction_cells::read_cell`], with the witness at the output's
+/// own index) reads as a `.cell` name, as both sync paths index it. The ring
+/// root is left out: it is protocol infrastructure, not a name with an
+/// identity. A cell under the Cells Account type script the read cannot read
+/// (no witness at its index, records that do not hash to its records hash,
+/// data that is no name, another network's namespace) is an ordinary cell:
+/// not listed, never an error (re-sync round C, rule 7).
 fn dotcell_names_for_tx(
     tx: &RpcTransactionView,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Result<Vec<DotCellNameWitnessResponse>, ApiRouteError> {
-    let names = ckbadger_indexer::parser::DotCellParser::parse_name_cells_with_output_indices(
-        &indexer_tx_view(tx),
-    )
-    .map_err(|e| ApiError::internal(format!("{e:#}")))?;
-    Ok(names
-        .into_iter()
-        .filter(|(_, name, _)| !name.is_root())
-        .map(|(output_index, name, records)| DotCellNameWitnessResponse {
-            output_index,
-            name: format!("{}.cell", name.label),
-            identity_id: format!("0x{}", hex::encode(name.id)),
-            records_hash: format!("0x{}", hex::encode(name.records_hash)),
-            records: records.iter().map(dotcell_record_response).collect(),
-            label: name.label,
-        })
-        .collect())
+    use ckbadger_indexer::parser::protocol_cell::{CellProtocolFacts, ProtocolCellRead};
+    let context = |index: usize, what: &str| format!("tx {} output {index} {what}", tx.hash);
+    let mut names = Vec::new();
+    for (index, (output, data_hex)) in tx.outputs.iter().zip(&tx.outputs_data).enumerate() {
+        let Some(type_script) = output.type_.as_ref() else {
+            continue;
+        };
+        let code_hash = decode_hex_bytes_with_context(
+            &type_script.code_hash,
+            "type.code_hash",
+            &context(index, "type"),
+            None,
+        )?;
+        let hash_type = parse_hash_type_label_to_i16(&type_script.hash_type)?;
+        if !ckbadger_indexer::parser::DotCellParser::is_account_type_script(
+            network, &code_hash, hash_type,
+        ) {
+            continue;
+        }
+        let data =
+            decode_hex_bytes_with_context(data_hex, "output.data", &context(index, "data"), None)?;
+        let own_witness = tx
+            .witnesses
+            .get(index)
+            .map(|witness| {
+                decode_hex_bytes_with_context(witness, "witness", &context(index, "witness"), None)
+            })
+            .transpose()?;
+        let script = ScriptResponse {
+            code_hash: type_script.code_hash.clone(),
+            hash_type: type_script.hash_type.clone(),
+            args: type_script.args.clone(),
+        };
+        let read =
+            super::transaction_cells::read_cell(&script, &data, network, own_witness.as_deref())
+                .map_err(|e| ApiError::internal(format!("{}: {e:#}", context(index, "read"))))?;
+        let ProtocolCellRead::Item(CellProtocolFacts::DotCell(facts)) = read else {
+            continue;
+        };
+        if facts.name.is_root() {
+            continue;
+        }
+        names.push(DotCellNameWitnessResponse {
+            output_index: index,
+            name: format!("{}.cell", facts.name.label),
+            identity_id: format!("0x{}", hex::encode(facts.name.id)),
+            records_hash: format!("0x{}", hex::encode(facts.name.records_hash)),
+            records: facts.records.iter().map(dotcell_record_response).collect(),
+            label: facts.name.label,
+        });
+    }
+    Ok(names)
 }
 
 #[cfg(test)]
@@ -1454,6 +1493,7 @@ async fn get_transaction_detail(
     // read-view middleware (unit tests mounting `routes()` directly).
     read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<TransactionDetailResponse> {
+    let network = state.network();
     let hash_bytes = parse_hash32(&hash, "transaction hash")?;
 
     let store = state.store.clone();
@@ -1514,19 +1554,25 @@ async fn get_transaction_detail(
         // resolve here exactly as they do in the mirror.
         let pool_source = crate::pool::HttpPoolSource::new(state.ckb_rpc_url.clone());
         let pool_snapshot = state.pool_mirror.load();
-        let previous_outputs =
-            crate::pool::resolve_previous_outputs(&pool_source, rpc_tx, pool_snapshot.as_ref())
-                .await
-                .map_err(|e| {
-                    ApiError::internal(format!(
-                        "failed to resolve inputs of uncommitted transaction {hash}: {e}"
-                    ))
-                })?;
-        let resolved = crate::pool::resolve_pool_tx(rpc_tx, &previous_outputs).map_err(|e| {
+        let network = state.network();
+        let previous_outputs = crate::pool::resolve_previous_outputs(
+            &pool_source,
+            rpc_tx,
+            pool_snapshot.as_ref(),
+            network,
+        )
+        .await
+        .map_err(|e| {
             ApiError::internal(format!(
-                "failed to read uncommitted transaction {hash}: {e}"
+                "failed to resolve inputs of uncommitted transaction {hash}: {e}"
             ))
         })?;
+        let resolved =
+            crate::pool::resolve_pool_tx(rpc_tx, &previous_outputs, network).map_err(|e| {
+                ApiError::internal(format!(
+                    "failed to read uncommitted transaction {hash}: {e}"
+                ))
+            })?;
 
         // A parent the node does not know is a state that passes (it was
         // evicted, or has not propagated yet): say so and let the caller retry,
@@ -1565,6 +1611,7 @@ async fn get_transaction_detail(
             rpc_tx,
             &resolved,
             &state.ckb_network,
+            state.network(),
             tx_lookup.block_number,
             virtual_occupied,
         )?;
@@ -1573,12 +1620,13 @@ async fn get_transaction_detail(
             io.inputs.iter_mut().zip(&resolved.inputs).enumerate()
         {
             if let Some(cell) = &resolved_input.cell {
+                // The mirror made the one read with the cell's own witness.
                 input.display = super::transaction_cells::from_parts(
                     &state.store,
-                    &cell.capacity.to_string(),
-                    input.lock.as_ref().expect("resolved input lock"),
+                    state.network(),
                     input.r#type.as_ref(),
                     &cell.data,
+                    super::transaction_cells::ProtocolRead::Item(cell.protocol_item.as_ref()),
                     false,
                 )
                 .map_err(|e| {
@@ -1591,10 +1639,10 @@ async fn get_transaction_detail(
         for (index, (output, cell)) in io.outputs.iter_mut().zip(&resolved.outputs).enumerate() {
             output.display = super::transaction_cells::from_parts(
                 &state.store,
-                &cell.capacity.to_string(),
-                output.lock.as_ref().expect("resolved output lock"),
+                state.network(),
                 output.r#type.as_ref(),
                 &cell.data,
+                super::transaction_cells::ProtocolRead::Item(cell.protocol_item.as_ref()),
                 false,
             )
             .map_err(|e| {
@@ -1648,6 +1696,7 @@ async fn get_transaction_detail(
             .map(|cell| cell.data.as_slice())
             .collect();
         super::transaction_structure::attach_content_witnesses(
+            network,
             &mut script_groups,
             &io.witnesses,
             &outputs_data,
@@ -1658,7 +1707,7 @@ async fn get_transaction_detail(
             ))
         })?;
         let fee_paid_by = settle_fee_payers_and_change(&io.inputs, &mut io.outputs, &hash)?;
-        decode_detail_lock_args(&mut io.inputs, &mut io.outputs, &hash)?;
+        decode_detail_lock_args(network, &mut io.inputs, &mut io.outputs, &hash)?;
         identify_code_cells(&state, &mut io.outputs, &outputs_data, &hash)?;
         // A cellbase is never pending; one the node has committed and this
         // store has not indexed yet still names the block it pays. This
@@ -1675,6 +1724,7 @@ async fn get_transaction_detail(
             super::transaction_structure::witness_details(&io.witnesses, pool_is_cellbase)
                 .map_err(|e| ApiError::internal(e.to_string()))?;
         super::transaction_structure::name_cobuild_actions(
+            network,
             &mut witness_details,
             &io.inputs,
             &io.outputs,
@@ -1798,6 +1848,7 @@ async fn get_transaction_detail(
             &state.store,
             &state.append_only_store,
             &state.ckb_network,
+            state.network(),
             block_number,
             state.genesis_baseline()?.virtual_occupied,
         )?;
@@ -1896,6 +1947,7 @@ async fn get_transaction_detail(
     )
     .map_err(|e| ApiError::internal(format!("transaction {tx_hash_hex} group cycles: {e}")))?;
     super::transaction_structure::attach_content_witnesses(
+        network,
         &mut script_groups,
         &witnesses,
         &outputs_data,
@@ -1909,7 +1961,7 @@ async fn get_transaction_detail(
     let header_deps = header_deps_response(&state.store, &header_deps, true, &tx_hash_hex)?;
     let cellbase_witness = cellbase_witness_response(is_cellbase, &witnesses, &tx_hash_hex)?;
     let fee_paid_by = settle_fee_payers_and_change(&inputs, &mut outputs, &tx_hash_hex)?;
-    decode_detail_lock_args(&mut inputs, &mut outputs, &tx_hash_hex)?;
+    decode_detail_lock_args(network, &mut inputs, &mut outputs, &tx_hash_hex)?;
     let output_data_slices: Vec<&[u8]> = outputs_data.iter().map(|data| data.as_ref()).collect();
     identify_code_cells(&state, &mut outputs, &output_data_slices, &tx_hash_hex)?;
     let pays = if is_cellbase {
@@ -1921,10 +1973,13 @@ async fn get_transaction_detail(
     let mut witness_details =
         super::transaction_structure::witness_details(&witnesses, is_cellbase)
             .map_err(|e| ApiError::internal(e.to_string()))?;
-    super::transaction_structure::name_cobuild_actions(&mut witness_details, &inputs, &outputs)
-        .map_err(|e| {
-            ApiError::internal(format!("transaction {tx_hash_hex} CoBuild actions: {e:#}"))
-        })?;
+    super::transaction_structure::name_cobuild_actions(
+        network,
+        &mut witness_details,
+        &inputs,
+        &outputs,
+    )
+    .map_err(|e| ApiError::internal(format!("transaction {tx_hash_hex} CoBuild actions: {e:#}")))?;
     ok(TransactionDetailResponse {
         pays,
         fee_paid_by,
@@ -1980,6 +2035,7 @@ fn build_inputs_outputs_from_pool_tx(
     rpc_tx: &RpcTransactionView,
     resolved: &crate::pool::ResolvedPoolTx,
     network: &str,
+    read_network: ckbadger_indexer::parser::registry::Network,
     block_number: Option<i64>,
     virtual_occupied: i128,
 ) -> Result<PendingTxIoBundle, ApiRouteError> {
@@ -2105,6 +2161,7 @@ fn build_inputs_outputs_from_pool_tx(
                 used_capacity: Some(occupied_bytes.to_string()),
                 lock,
                 cell_type: Some(super::transaction_structure::cell_type(
+                    read_network,
                     type_script.as_ref(),
                 )?),
                 r#type: type_script,
@@ -2186,6 +2243,7 @@ fn build_inputs_outputs_from_pool_tx(
                 } else {
                     (
                         Some(super::transaction_structure::cell_type(
+                            read_network,
                             type_script.as_ref(),
                         )?),
                         None,
@@ -2245,7 +2303,7 @@ fn build_inputs_outputs_from_pool_tx(
         fee,
         witnesses: resolved.witnesses.clone(),
         witnesses_available: true,
-        dotcell_names: dotcell_names_for_tx(rpc_tx)?,
+        dotcell_names: dotcell_names_for_tx(rpc_tx, read_network)?,
     })
 }
 
@@ -2303,12 +2361,13 @@ fn build_inputs_outputs_from_ckb(
     core_store: &ckbadger_store::CkbadgerStore,
     cells_store: &ckbadger_store::CkbadgerStore,
     network: &str,
+    read_network: ckbadger_indexer::parser::registry::Network,
     block_number: i64,
     virtual_occupied: i128,
 ) -> Result<TxIoBundle, ApiRouteError> {
     let rpc_tx = ckb_store_reader::convert_transaction_view(tx_view);
     let witnesses = rpc_tx.witnesses.clone();
-    let dotcell_names = dotcell_names_for_tx(&rpc_tx)?;
+    let dotcell_names = dotcell_names_for_tx(&rpc_tx, read_network)?;
 
     let mut inputs_capacity: u128 = 0;
     let mut inputs_occupied_capacity: u128 = 0;
@@ -2435,42 +2494,50 @@ fn build_inputs_outputs_from_ckb(
                 )
             };
 
-            let display = if super::transaction_cells::has_display(type_script.as_ref())
-                .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?
-            {
-                let hash: [u8; 32] = prev_tx_hash_bytes
-                    .as_slice()
-                    .try_into()
-                    .expect("validated input hash");
-                let previous = reader
-                    .get_transaction(&hash)
-                    .map_err(ApiError::node_store)?
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "missing CKB RocksDB input transaction while {input_context}"
-                        ))
-                    })?;
-                let data = previous
-                    .outputs_data()
-                    .get(prev_index as usize)
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "missing CKB RocksDB input data while {input_context}"
-                        ))
-                    })?
-                    .raw_data();
-                super::transaction_cells::from_parts(
-                    core_store,
-                    capacity.as_deref().expect("real input capacity"),
-                    lock.as_ref().expect("real input lock"),
-                    type_script.as_ref(),
-                    &data,
-                    true,
-                )
-                .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?
-            } else {
-                None
-            };
+            let display =
+                if super::transaction_cells::has_display(read_network, type_script.as_ref())
+                    .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?
+                {
+                    let hash: [u8; 32] = prev_tx_hash_bytes
+                        .as_slice()
+                        .try_into()
+                        .expect("validated input hash");
+                    let previous = reader
+                        .get_transaction(&hash)
+                        .map_err(ApiError::node_store)?
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "missing CKB RocksDB input transaction while {input_context}"
+                            ))
+                        })?;
+                    let data = previous
+                        .outputs_data()
+                        .get(prev_index as usize)
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "missing CKB RocksDB input data while {input_context}"
+                            ))
+                        })?
+                        .raw_data();
+                    // The witness at the consumed cell's own index in the
+                    // transaction that created it: the one read's (a `.cell`
+                    // name's records).
+                    let own_witness = previous
+                        .witnesses()
+                        .get(prev_index as usize)
+                        .map(|witness| witness.raw_data());
+                    super::transaction_cells::from_parts(
+                        core_store,
+                        read_network,
+                        type_script.as_ref(),
+                        &data,
+                        super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
+                        true,
+                    )
+                    .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?
+                } else {
+                    None
+                };
 
             Ok(TransactionInputResponse {
                 lock_args_decoded: None,
@@ -2483,6 +2550,7 @@ fn build_inputs_outputs_from_ckb(
                 since: since.clone(),
                 cell_type: if capacity.is_some() {
                     Some(super::transaction_structure::cell_type(
+                        read_network,
                         type_script.as_ref(),
                     )?)
                 } else {
@@ -2592,15 +2660,24 @@ fn build_inputs_outputs_from_ckb(
                     )
                 } else {
                     (
-                        Some(super::transaction_structure::cell_type(type_resp.as_ref())?),
+                        Some(super::transaction_structure::cell_type(
+                            read_network,
+                            type_resp.as_ref(),
+                        )?),
                         None,
                     )
                 };
 
+                let own_witness = rpc_tx
+                    .witnesses
+                    .get(output_idx)
+                    .map(|witness| {
+                        decode_hex_bytes_with_context(witness, "witness", &output_context, None)
+                    })
+                    .transpose()?;
                 let display = super::transaction_cells::from_parts(
                     core_store,
-                    &cap.to_string(),
-                    &lock_resp,
+                    read_network,
                     type_resp.as_ref(),
                     &decode_hex_bytes_with_context(
                         &rpc_tx.outputs_data[output_idx],
@@ -2608,6 +2685,7 @@ fn build_inputs_outputs_from_ckb(
                         &output_context,
                         None,
                     )?,
+                    super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
                     true,
                 )
                 .map_err(|e| ApiError::internal(format!("{output_context} display: {e:#}")))?;
@@ -3229,8 +3307,17 @@ mod tests {
         output_lock: (Vec<u8>, i16, Vec<u8>),
     ) -> Result<PendingTxIoBundle, ApiRouteError> {
         let cell = |capacity: i64, (code_hash, hash_type, args): (Vec<u8>, i16, Vec<u8>)| {
-            crate::pool::ResolvedCell::new(capacity, code_hash, hash_type, args, None, vec![])
-                .expect("a resolved pool cell")
+            crate::pool::ResolvedCell::new(
+                capacity,
+                code_hash,
+                hash_type,
+                args,
+                None,
+                vec![],
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+                None,
+            )
+            .expect("a resolved pool cell")
         };
         let resolved = crate::pool::ResolvedPoolTx {
             tx_hash: [0x7a; 32],
@@ -3255,7 +3342,14 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        build_inputs_outputs_from_pool_tx(&rpc_tx, &resolved, "mainnet", None, 0)
+        build_inputs_outputs_from_pool_tx(
+            &rpc_tx,
+            &resolved,
+            "mainnet",
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            None,
+            0,
+        )
     }
 
     /// A2 (the 2026-11-12 review's finding 8, harvested): the transaction
@@ -3882,7 +3976,9 @@ mod tests {
             &[T2_WITNESS_0],
         );
 
-        let names = dotcell_names_for_tx(&tx).expect("maria's records decode");
+        // A testnet capture, read on testnet.
+        let names = dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Testnet)
+            .expect("maria's records decode");
         assert_eq!(names.len(), 1);
         let maria = &names[0];
         assert_eq!(maria.output_index, 0);
@@ -3909,8 +4005,15 @@ mod tests {
             .is_some_and(|v| v.starts_with("ckbfs://")));
     }
 
+    /// Re-pinned in re-sync round C (rule 7: a `.cell` name the one read
+    /// cannot read is an ordinary cell in the API as on both sync paths). It
+    /// was `test_dotcell_names_hash_mismatch_is_an_error`, which pinned an
+    /// error ("records hash mismatch", `output_index=0`) for a name whose
+    /// records payload does not hash to what the cell commits to: the
+    /// transaction detail answered 500. Now the name is not listed, and the
+    /// same cell with its true witness is (the read decides, not the list).
     #[test]
-    fn test_dotcell_names_hash_mismatch_is_an_error() {
+    fn test_dotcell_names_leave_out_a_name_whose_records_do_not_hash() {
         // One payload byte changed (the last record's ttl): the payload no
         // longer hashes to what the cell commits to.
         let tampered = format!("{}1", &T2_WITNESS_0[..T2_WITNESS_0.len() - 1]);
@@ -3921,11 +4024,31 @@ mod tests {
             )],
             &[&tampered],
         );
-
-        let err = dotcell_names_for_tx(&tx).unwrap_err();
-        let message = err.1 .0.message;
-        assert!(message.contains("records hash mismatch"), "{message}");
-        assert!(message.contains("output_index=0"), "{message}");
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Testnet)
+                .unwrap()
+                .is_empty()
+        );
+        // Read on the other network, maria's true cell is under a foreign
+        // namespace: an ordinary cell too.
+        let tx = rpc_tx(
+            vec![(
+                name_output(T2_ACCOUNT_LOCK, T2_ACCOUNT_TYPE, T2_NAMESPACE_ARGS),
+                T2_OUT0_DATA,
+            )],
+            &[T2_WITNESS_0],
+        );
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Testnet)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -3942,29 +4065,40 @@ mod tests {
         };
         let tx = rpc_tx(vec![(plain, "0x")], &[]);
 
-        assert!(dotcell_names_for_tx(&tx).unwrap().is_empty());
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
     }
 
-    /// The ring root is protocol infrastructure, not a name: its (empty)
-    /// records payload is still verified against its hash, but it is not
-    /// listed as a name with an identity.
+    /// The ring root is protocol infrastructure, not a name: it is not listed
+    /// as a name with an identity.
+    ///
+    /// Re-pinned in re-sync round C (rule 7): its second half pinned an
+    /// error (`output_index=0`) for a root with no witness at its index; the
+    /// one read reads such a cell as an ordinary cell, so the list is empty
+    /// and no error.
     #[test]
-    fn test_dotcell_names_skip_the_ring_root_after_verifying_it() {
+    fn test_dotcell_names_skip_the_ring_root() {
         let root = name_output(
             "0x9f0f0ba142b58cba2fe047546cfd8481d5b1769437cd3533e6458b21b61871ab",
             "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54",
             "0xb4f4302965b7d6421481a520ee7eb5971a5e808c",
         );
         let tx = rpc_tx(vec![(root.clone(), M1_RING_ROOT_DATA)], &[M1_WITNESS_0]);
-        assert!(dotcell_names_for_tx(&tx).unwrap().is_empty());
-
-        // A root with no witness at its index is still an error.
-        let tx = rpc_tx(vec![(root, M1_RING_ROOT_DATA)], &[]);
-        let err = dotcell_names_for_tx(&tx).unwrap_err();
         assert!(
-            err.1 .0.message.contains("output_index=0"),
-            "{}",
-            err.1 .0.message
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
+        );
+
+        // A root with no witness at its index is an ordinary cell.
+        let tx = rpc_tx(vec![(root, M1_RING_ROOT_DATA)], &[]);
+        assert!(
+            dotcell_names_for_tx(&tx, ckbadger_indexer::parser::registry::Network::Mainnet)
+                .unwrap()
+                .is_empty()
         );
     }
 }

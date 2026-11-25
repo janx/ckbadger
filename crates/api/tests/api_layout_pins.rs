@@ -21,30 +21,30 @@ use ckbadger_indexer::rpc::{
 };
 use ckbadger_indexer::sync::live_test_support::{reorg_to, restart, write_live_batch};
 
-const GENESIS_C: u64 = 3_360_000_000_000_000_000;
-const SECONDARY_EPOCH_REWARD: u64 = 61_369_863_013_698;
+pub(crate) const GENESIS_C: u64 = 3_360_000_000_000_000_000;
+pub(crate) const SECONDARY_EPOCH_REWARD: u64 = 61_369_863_013_698;
 const AR_BASE: u64 = 10_000_000_000_000_000;
 const EPOCH_LENGTH: u64 = 1800;
 /// `CellbaseWitness { lock: secp256k1 / args 0x8211…, message }` (mainnet
 /// shape), so every block has a miner lock.
 const CELLBASE_WITNESS: &str = "0x7a0000000c00000055000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000008211f1b938a107cd53b6302cc752a6fc3965638d210000000000000020302e3131332e3020283832383731613320323032342d30312d303929";
 const SECP_CODE_HASH: &str = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
-const DID_CKB_CODE_HASH: &str =
+pub(crate) const DID_CKB_CODE_HASH: &str =
     "0x4a06164dc34dccade5afe3e847a97b6db743e79f5477fa3295acf02849c5984a";
 /// 2026-09-22 09:00:00 UTC+8.
 const T0: u64 = 1_790_038_800_000;
 const MINUTE: u64 = 60_000;
-const FUND: u64 = 100_000;
+pub(crate) const FUND: u64 = 100_000;
 
 const CLUSTER_ID: [u8; 32] = [0x11; 32];
 const SPORE_ID: [u8; 32] = [0x12; 32];
 const DID_ID: [u8; 32] = [0x16; 32];
 
-fn hex32(bytes: [u8; 32]) -> String {
+pub(crate) fn hex32(bytes: [u8; 32]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-fn lock(owner: u8) -> Script {
+pub(crate) fn lock(owner: u8) -> Script {
     Script {
         code_hash: SECP_CODE_HASH.to_string(),
         hash_type: "type".to_string(),
@@ -52,7 +52,7 @@ fn lock(owner: u8) -> Script {
     }
 }
 
-fn lock_hash(owner: u8) -> String {
+pub(crate) fn lock_hash(owner: u8) -> String {
     let args = [owner; 20];
     format!(
         "0x{}",
@@ -64,7 +64,7 @@ fn lock_hash(owner: u8) -> String {
     )
 }
 
-fn output(capacity_ckb: u64, lock: Script, type_: Option<Script>) -> CellOutput {
+pub(crate) fn output(capacity_ckb: u64, lock: Script, type_: Option<Script>) -> CellOutput {
     CellOutput {
         capacity: format!("0x{:x}", capacity_ckb * 100_000_000),
         lock,
@@ -72,11 +72,16 @@ fn output(capacity_ckb: u64, lock: Script, type_: Option<Script>) -> CellOutput 
     }
 }
 
-fn plain(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+pub(crate) fn plain(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
     (output(capacity_ckb, lock(owner), None), "0x".to_string())
 }
 
-fn typed(capacity_ckb: u64, owner: u8, type_: Script, data: &[u8]) -> (CellOutput, String) {
+pub(crate) fn typed(
+    capacity_ckb: u64,
+    owner: u8,
+    type_: Script,
+    data: &[u8],
+) -> (CellOutput, String) {
     (
         output(capacity_ckb, lock(owner), Some(type_)),
         format!("0x{}", hex::encode(data)),
@@ -115,13 +120,13 @@ fn jsonrpc_header(h: &HeaderView) -> ckb_jsonrpc_types::HeaderView {
 /// Builds the chain with real transaction and block hashes; transactions are
 /// named by a tag and referenced by it.
 #[derive(Default)]
-struct Chain {
+pub(crate) struct Chain {
     txs: std::collections::HashMap<u16, [u8; 32]>,
     blocks: std::collections::HashMap<(u64, u8), [u8; 32]>,
 }
 
 impl Chain {
-    fn tx_hash(&self, tag: u16) -> [u8; 32] {
+    pub(crate) fn tx_hash(&self, tag: u16) -> [u8; 32] {
         *self
             .txs
             .get(&tag)
@@ -132,7 +137,7 @@ impl Chain {
         self.blocks[&(number, branch)]
     }
 
-    fn input(&self, tag: u16, index: u32) -> CellInput {
+    pub(crate) fn input(&self, tag: u16, index: u32) -> CellInput {
         CellInput {
             since: "0x0".to_string(),
             previous_output: OutPoint {
@@ -142,7 +147,7 @@ impl Chain {
         }
     }
 
-    fn finish(&mut self, tag: u16, mut tx: TransactionView) -> TransactionView {
+    pub(crate) fn finish(&mut self, tag: u16, mut tx: TransactionView) -> TransactionView {
         let hash = real_tx_hash(&tx);
         tx.hash = hex32(hash);
         assert!(
@@ -152,7 +157,7 @@ impl Chain {
         tx
     }
 
-    fn tx(
+    pub(crate) fn tx(
         &mut self,
         tag: u16,
         inputs: Vec<CellInput>,
@@ -174,7 +179,7 @@ impl Chain {
 
     /// `branch` 0 is the first branch, 1 the one that replaces blocks above
     /// 4 after the fork.
-    fn block(
+    pub(crate) fn block(
         &mut self,
         number: u64,
         branch: u8,
@@ -256,13 +261,13 @@ impl Chain {
     }
 }
 
-fn molecule_bytes(raw: &[u8]) -> Vec<u8> {
+pub(crate) fn molecule_bytes(raw: &[u8]) -> Vec<u8> {
     let mut out = (raw.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(raw);
     out
 }
 
-fn molecule_table(fields: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn molecule_table(fields: &[Vec<u8>]) -> Vec<u8> {
     let head = 4 * (fields.len() + 1);
     let total = head + fields.iter().map(Vec::len).sum::<usize>();
     let mut out = (total as u32).to_le_bytes().to_vec();
@@ -302,7 +307,7 @@ fn did_type() -> Script {
 }
 
 /// The genesis cellbase's output `index` (8 owners funded with `FUND`).
-const GENESIS_CELLBASE: u16 = 0xc000;
+pub(crate) const GENESIS_CELLBASE: u16 = 0xc000;
 
 struct Fixture {
     chain: Chain,
@@ -401,7 +406,7 @@ fn fixture() -> Fixture {
 }
 
 /// The node database's view of a block.
-fn node_block(block: &BlockResponseWithCycles) -> ckb_types::core::BlockView {
+pub(crate) fn node_block(block: &BlockResponseWithCycles) -> ckb_types::core::BlockView {
     use ckb_types::{core, packed, prelude::*};
     let header = jsonrpc_header(&block.block.header);
     let header_view = packed::Header::from(header.inner).into_view();

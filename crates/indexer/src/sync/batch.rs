@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity)]
 
+use crate::parser::registry::Network;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -15,9 +16,9 @@ use tracing::{debug, info, warn};
 use ckbadger_store::batch::StoreBatch;
 use ckbadger_store::block_overlay::SharedBlockOverlay;
 use ckbadger_store::types::{
-    DailyActivityStats, DaoDailySnapshot, LiveCellSummary, MnftTypeIndex, ParticipantId,
-    PositionedCellInfo, ScriptReferenceInfo, SporeTypeIndex, DOTCELL_SENTINEL_COLLECTION,
-    SOLE_SPORES_SENTINEL_COLLECTION,
+    DailyActivityStats, DaoDailySnapshot, IdentityStandard, LiveCellSummary, MnftTypeIndex,
+    ParticipantId, PositionedCellInfo, ScriptReferenceInfo, SporeTypeIndex,
+    DOTCELL_SENTINEL_COLLECTION, SOLE_SPORES_SENTINEL_COLLECTION,
 };
 use ckbadger_store::CkbadgerStore;
 
@@ -29,8 +30,7 @@ use crate::db::writer::DaoSnapshotBoundary;
 use crate::db::writer::LiveDaoBatch;
 use crate::db::BatchWriter;
 use crate::parser::{
-    BitCellParser, BlockParser, CellParser, DaoParser, DidCkbParser, DotCellParser, DotbitParser,
-    MnftParser, SporeParser, TransactionParser, UdtParser,
+    BlockParser, CellParser, DaoParser, DidCkbParser, DotbitParser, TransactionParser, UdtParser,
 };
 
 use crate::rpc::{BlockResponseWithCycles, CkbRpcClient};
@@ -76,30 +76,511 @@ impl PreCommitInvariantError {
 }
 
 /// A `.cell` name cell the live writer indexes: output index, decoded name,
-/// records from the witness at that output's own index.
+/// records from the witness at that output's own index, namespace args.
 type LiveDotCellNameCell = (
     usize,
     crate::parser::DotCellNameData,
     Vec<crate::parser::dotcell::DotCellRecord>,
+    [u8; 20],
 );
 
-/// The `.cell` name cells a transaction creates, for the live writer.
-///
-/// A failure here is a deterministic property of committed chain data that
-/// the strict decoder rejects (spec §Fail Fast: layout version, records hash,
-/// own-index witness, UTF-8 label). Bulk build stops on the same block, so
-/// live must stop the same way — a pre-commit invariant, never the
-/// cleanup-and-retry path that would re-fetch and re-reject the block forever.
-fn live_dotcell_name_cells(
-    tx: &crate::rpc::TransactionView,
+/// What one transaction's outputs create for the live writer, by the one
+/// protocol read (`parser::protocol_cell::read_protocol_cell`, the read the
+/// bulk sync's facts builder makes): the items of each protocol in output
+/// order, with their output index, and the outputs under an item protocol's
+/// type script that the read could not read.
+#[derive(Debug, Default)]
+pub(crate) struct LiveProtocolOutputs {
+    clusters: Vec<crate::parser::spore::ParsedClusterCell>,
+    spores: Vec<(usize, crate::parser::spore::ParsedSporeCell)>,
+    dids: Vec<(usize, crate::parser::ParsedDidCkbCell)>,
+    bit_cells: Vec<crate::parser::ParsedBitCellOutput>,
+    dotcells: Vec<LiveDotCellNameCell>,
+    mnft_issuers: Vec<(usize, crate::parser::mnft::ParsedMnftIssuer)>,
+    mnft_classes: Vec<(usize, crate::parser::mnft::ParsedMnftClass)>,
+    mnft_tokens: Vec<(usize, crate::parser::mnft::ParsedMnftToken)>,
+    dotbit_accounts: Vec<crate::parser::ParsedDotbitAccountOutput>,
+    /// Ordinary cells under an item protocol's type script: each gets the
+    /// unindexed-protocol marker (re-sync round C, rule 2).
+    pub(crate) unindexed_output_indices: Vec<i16>,
+    /// The read's verdict per output, in output order: the item's facts, or
+    /// `None` (no item protocol, or unreadable). The activity builder takes
+    /// it from the output's view and never reads protocol data itself.
+    pub(crate) items: Vec<Option<crate::parser::protocol_cell::CellProtocolFacts>>,
+}
+
+#[cfg(test)]
+impl LiveProtocolOutputs {
+    /// The `.bit` accounts the live read built, for the parser's tests.
+    pub(crate) fn dotbit_accounts_for_test(&self) -> &[crate::parser::ParsedDotbitAccountOutput] {
+        &self.dotbit_accounts
+    }
+}
+
+/// Read every output of `tx_data` that the classification puts under an item
+/// protocol, once, by the one read, and log each read the way the bulk sync
+/// does (`facts::parse_protocol_facts`). A cell the read cannot read is an
+/// ordinary cell, never an error: it lands in `unindexed_output_indices`.
+/// `network` is the indexer's network (`Config::network`).
+pub(crate) fn live_protocol_outputs(
+    tx_data: &TxData,
     block_number: i64,
-) -> Result<Vec<LiveDotCellNameCell>> {
-    DotCellParser::parse_name_cells_with_output_indices(tx).map_err(|source| {
-        anyhow::Error::new(PreCommitInvariantError::new(
-            "dotcell name cell",
-            anyhow!("block={block_number}, {source:#}"),
-        ))
-    })
+    network: Network,
+) -> Result<LiveProtocolOutputs> {
+    use crate::parser::protocol_cell::{
+        log_protocol_cell_read, read_protocol_cell, CellProtocolFacts, ProtocolCellBytes,
+        ProtocolCellRead,
+    };
+
+    let mut outputs = LiveProtocolOutputs {
+        items: vec![None; tx_data.cells.len()],
+        ..LiveProtocolOutputs::default()
+    };
+    // The DAS witness parse names AccountCells; read once, only for a tx
+    // that creates one.
+    let mut witness_bundle: Option<crate::parser::dotbit::DotbitWitnessBundle> = None;
+    let no_witness_bundle = crate::parser::dotbit::DotbitWitnessBundle::default();
+    for (output_index, cell) in tx_data.cells.iter().enumerate() {
+        let tag = super::pipeline::classify_bulk_cell_semantic_tag(network, cell);
+        if !tag.is_item_protocol() {
+            continue;
+        }
+        let Some(bytes) = ProtocolCellBytes::of_parsed(cell) else {
+            continue;
+        };
+        let output_index_i16 = checked_usize_to_i16(output_index, "protocol output index")
+            .map_err(|e| {
+                anyhow!(
+                    "{e}: block={block_number}, tx=0x{}",
+                    hex::encode(tx_data.hash)
+                )
+            })?;
+        let own_witness = (tag == crate::sync::CellSemanticTag::DotCell)
+            .then(|| tx_data.witnesses.get(output_index))
+            .flatten()
+            .map(|witness| crate::rpc::parse_hex_to_bytes(witness));
+        let bundle = if tag == crate::sync::CellSemanticTag::Dotbit {
+            witness_bundle.get_or_insert_with(|| {
+                crate::parser::dotbit::parse_dotbit_witness_bundle(&tx_data.witnesses)
+            })
+        } else {
+            &no_witness_bundle
+        };
+        let read = read_protocol_cell(bytes, tag, network, bundle, own_witness.as_deref());
+        log_protocol_cell_read(network, block_number, &tx_data.hash, output_index, &read);
+        let facts = match read {
+            ProtocolCellRead::Item(facts) => facts,
+            ProtocolCellRead::Unreadable(_) => {
+                outputs.unindexed_output_indices.push(output_index_i16);
+                continue;
+            }
+            ProtocolCellRead::NoItemProtocol => continue,
+        };
+        // A cell with a type script carries its hash (`ParsedCell`).
+        let type_script_hash = || {
+            cell.type_script_hash.clone().ok_or_else(|| {
+                anyhow!(
+                    "{tag:?} output has no type script hash: block={block_number}, tx=0x{}, output_index={output_index}",
+                    hex::encode(tx_data.hash)
+                )
+            })
+        };
+        let owner_lock_hash = cell.lock_script_hash.clone();
+        match &facts {
+            CellProtocolFacts::Spore(spore) => outputs.spores.push((
+                output_index,
+                crate::parser::spore::ParsedSporeCell {
+                    spore_id: spore.spore_id.to_vec(),
+                    type_script_hash: type_script_hash()?,
+                    content_type: spore.content_type.clone(),
+                    content: spore.content.clone(),
+                    cluster_id: spore.cluster_id.map(|id| id.to_vec()),
+                    owner_lock_hash,
+                    media_profile: None,
+                },
+            )),
+            CellProtocolFacts::Cluster(cluster) => {
+                outputs
+                    .clusters
+                    .push(crate::parser::spore::ParsedClusterCell {
+                        cluster_id: cluster.cluster_id.to_vec(),
+                        type_script_hash: type_script_hash()?,
+                        name: cluster.name.clone(),
+                        description: cluster.description.clone(),
+                        owner_lock_hash,
+                    })
+            }
+            CellProtocolFacts::DidCkb(did) => outputs.dids.push((
+                output_index,
+                crate::parser::ParsedDidCkbCell {
+                    did_id: did.did_id.clone(),
+                    owner_lock_hash,
+                },
+            )),
+            CellProtocolFacts::BitCell(bit_cell) => {
+                outputs.bit_cells.push(crate::parser::ParsedBitCellOutput {
+                    output_index: output_index_i16,
+                    cell: crate::parser::ParsedBitCell {
+                        identity_id: bit_cell.identity_id.to_vec(),
+                        account_id: bit_cell.account_id.to_vec(),
+                        account: bit_cell.account.clone(),
+                        expired_at: bit_cell.expired_at,
+                        type_script_hash: type_script_hash()?,
+                        owner_lock_hash,
+                    },
+                })
+            }
+            CellProtocolFacts::DotCell(dotcell) => outputs.dotcells.push((
+                output_index,
+                dotcell.name.clone(),
+                dotcell.records.clone(),
+                dotcell.namespace_args,
+            )),
+            CellProtocolFacts::MnftIssuer(issuer) => outputs.mnft_issuers.push((
+                output_index,
+                crate::parser::mnft::ParsedMnftIssuer {
+                    issuer_id: issuer.issuer_id.to_vec(),
+                    type_script_hash: type_script_hash()?,
+                    name: issuer.name.clone(),
+                    info: issuer.info.clone(),
+                    class_count: issuer.class_count,
+                    set_count: issuer.set_count,
+                    owner_lock_hash,
+                },
+            )),
+            CellProtocolFacts::MnftClass(class) => outputs.mnft_classes.push((
+                output_index,
+                crate::parser::mnft::ParsedMnftClass {
+                    class_id: class.class_id.clone(),
+                    type_script_hash: type_script_hash()?,
+                    issuer_id: class.issuer_id.to_vec(),
+                    name: class.name.clone(),
+                    description: class.description.clone(),
+                    renderer: class.renderer.clone(),
+                    total: class.total,
+                    issued: class.issued,
+                    configure: class.configure,
+                    owner_lock_hash,
+                },
+            )),
+            CellProtocolFacts::MnftToken(token) => outputs.mnft_tokens.push((
+                output_index,
+                crate::parser::mnft::ParsedMnftToken {
+                    token_id: token.token_id.clone(),
+                    type_script_hash: type_script_hash()?,
+                    class_id: token.class_id.clone(),
+                    token_index: token.token_index,
+                    characteristic: token.characteristic.clone(),
+                    configure: token.configure,
+                    state: token.state,
+                    owner_lock_hash,
+                },
+            )),
+            CellProtocolFacts::Dotbit(account) => {
+                outputs
+                    .dotbit_accounts
+                    .push(crate::parser::ParsedDotbitAccountOutput {
+                        output_index: output_index_i16,
+                        account: crate::parser::ParsedDotbitAccount {
+                            account_id: account.account_id.to_vec(),
+                            account: account.account.clone(),
+                            type_script_hash: type_script_hash()?,
+                            next_account_id: account.next_account_id.map(|id| id.to_vec()),
+                            expired_at: account.expired_at,
+                            registered_at: account.registered_at,
+                            status: account.status,
+                            owner_lock_hash,
+                        },
+                    })
+            }
+            // The read gives extension facts to no item protocol's cell.
+            CellProtocolFacts::XudtExtensions(_) => bail!(
+                "{tag:?} output read as xUDT extension facts: block={block_number}, tx=0x{}, output_index={output_index}",
+                hex::encode(tx_data.hash)
+            ),
+        }
+        outputs.items[output_index] = Some(facts);
+    }
+    Ok(outputs)
+}
+
+/// The consumed side of the item dailies a live batch writes: each Spore's
+/// and each cluster's day (`stats_spore`), each object collection's day
+/// (`stats_mnft`: an m-NFT class, the `.bit`, `.bit Cell`, did:ckb and
+/// `.cell` collections).
+pub(crate) struct ConsumedItemDailies {
+    pub(crate) spore: EntityDailyChanges<super::types::UndatedEntityKey>,
+    pub(crate) cluster: EntityDailyChanges<super::types::UndatedEntityKey>,
+    pub(crate) object: EntityDailyChanges<super::types::UndatedEntityKey>,
+}
+
+/// An item whose consumed cell the item dailies debit: the live consumed
+/// side's ONE table (re-sync round E, round 2, G4), exhaustive over the
+/// consumed cell's semantic tag (no wildcard arm), beside the bulk sync's
+/// exhaustive `owners::object::nft_collection_of_item` over the cell's facts;
+/// a unit test holds the two alike over every protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsumedDailyItem {
+    Spore,
+    MnftToken,
+    Dotbit,
+    BitCell,
+    DidCkb,
+    DotCell,
+}
+
+impl ConsumedDailyItem {
+    /// The item a consumed cell of `tag` is (`is_mnft_token`: an m-NFT cell
+    /// under the token's pair; an issuer's or a class's cell debits no item
+    /// day).
+    pub(crate) fn of(tag: crate::sync::CellSemanticTag, is_mnft_token: bool) -> Option<Self> {
+        use crate::sync::CellSemanticTag;
+        match tag {
+            CellSemanticTag::Spore => Some(Self::Spore),
+            CellSemanticTag::Mnft => is_mnft_token.then_some(Self::MnftToken),
+            CellSemanticTag::Dotbit => Some(Self::Dotbit),
+            CellSemanticTag::BitCell => Some(Self::BitCell),
+            CellSemanticTag::DidCkb => Some(Self::DidCkb),
+            CellSemanticTag::DotCell => Some(Self::DotCell),
+            CellSemanticTag::Plain
+            | CellSemanticTag::Dao
+            | CellSemanticTag::Sudt
+            | CellSemanticTag::Xudt
+            | CellSemanticTag::XudtCompatible
+            | CellSemanticTag::Cluster => None,
+        }
+    }
+
+    /// The protocol's name in an error.
+    fn protocol(self) -> &'static str {
+        match self {
+            Self::Spore => "Spore",
+            Self::MnftToken => "m-NFT token",
+            Self::Dotbit => ".bit AccountCell",
+            Self::BitCell => ".bit Cell",
+            Self::DidCkb => "did:ckb",
+            Self::DotCell => ".cell name",
+        }
+    }
+
+    /// An identity's collection, its standard's sentinel; `None` for a
+    /// Spore and an m-NFT token, whose collection is their row's.
+    pub(crate) fn identity_collection(self) -> Option<&'static [u8]> {
+        use ckbadger_store::types::{
+            BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+        };
+        match self {
+            Self::Spore | Self::MnftToken => None,
+            Self::Dotbit => Some(&DOTBIT_SENTINEL_COLLECTION),
+            Self::BitCell => Some(&BIT_CELL_SENTINEL_COLLECTION),
+            Self::DidCkb => Some(&DID_CKB_SENTINEL_COLLECTION),
+            Self::DotCell => Some(&DOTCELL_SENTINEL_COLLECTION),
+        }
+    }
+}
+
+/// The consumed side of the item dailies, decided where the consumption is
+/// applied: in the writer, after the batch before this one is committed
+/// (re-sync round C, R2). The parser stage runs ahead of the writer, so a
+/// store read there does not see the batches it parsed before; it took a
+/// cell created by such a batch for one the index never held (no marker in
+/// the store: a debit from a day that never counted the cell) and a Spore
+/// created by one for no Spore (no type index row: no debit).
+///
+/// A consumed cell is an item exactly when its creation's one read read it
+/// as one: this batch's own output verdicts (`protocol_outputs`) for a cell
+/// created here, else the store, which holds the item's out-point row for a
+/// cell read as an item and the unindexed-protocol marker for one that was
+/// not. The day it leaves is its item's own row's collection: a Spore's
+/// cluster is its `spore_data` row's (the cluster its creation named, or the
+/// Sole Spores sentinel), not the Spore type index row's by type script
+/// hash; an m-NFT token's class its `mnft_data` row's; an identity's
+/// collection its standard's sentinel. A cell under an item protocol's type
+/// script with neither its out-point row nor the marker is the store
+/// contradicting itself: an error naming the out point. Cluster, m-NFT
+/// issuer and class cells are in no day.
+pub(crate) fn consumed_item_dailies(
+    network: crate::parser::registry::Network,
+    store: &CkbadgerStore,
+    all_tx_data: &[TxData],
+    protocol_outputs: &[LiveProtocolOutputs],
+    input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+    batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+) -> Result<ConsumedItemDailies> {
+    use crate::parser::protocol_cell::CellProtocolFacts;
+    use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
+    use crate::sync::CellSemanticTag;
+
+    if protocol_outputs.len() != all_tx_data.len() {
+        bail!(
+            "the parser's protocol read covers {} transactions of a batch of {} (consumed dailies)",
+            protocol_outputs.len(),
+            all_tx_data.len()
+        );
+    }
+    // This batch's verdicts: an item's facts, or `None` for a cell its read
+    // could not read.
+    let mut created: HashMap<(Vec<u8>, i16), Option<&CellProtocolFacts>> = HashMap::new();
+    for (tx_data, outputs) in all_tx_data.iter().zip(protocol_outputs) {
+        for (index, item) in outputs.items.iter().enumerate() {
+            if let Some(item) = item {
+                created.insert(
+                    (
+                        tx_data.hash.to_vec(),
+                        checked_usize_to_i16(index, "consumed dailies output index")?,
+                    ),
+                    Some(item),
+                );
+            }
+        }
+        for index in &outputs.unindexed_output_indices {
+            created.insert((tx_data.hash.to_vec(), *index), None);
+        }
+    }
+
+    let mut dailies = ConsumedItemDailies {
+        spore: EntityDailyChanges::new(),
+        cluster: EntityDailyChanges::new(),
+        object: EntityDailyChanges::new(),
+    };
+    for tx_data in all_tx_data.iter().filter(|tx| !tx.is_cellbase) {
+        let block = tx_data.block_number;
+        for input in &tx_data.inputs {
+            let index = parsed_input_outpoint_index_i16(
+                input.previous_output_index,
+                "consumed dailies input index",
+            )?;
+            let key = (input.previous_tx_hash.to_vec(), index);
+            let info = input_cell_info
+                .get(&key)
+                .or_else(|| batch_cell_infos.get(&key))
+                .ok_or_else(|| {
+                    anyhow!(
+                        "consumed cell unresolved for the item dailies: block={block}, tx=0x{}, prev_outpoint=0x{}:{index}",
+                        hex::encode(tx_data.hash),
+                        hex::encode(&key.0)
+                    )
+                })?;
+            let tag = super::pipeline::classify_live_cell_semantic_tag(network, info);
+            let is_token = tag == CellSemanticTag::Mnft
+                && info
+                    .type_code_hash
+                    .as_ref()
+                    .zip(info.type_hash_type)
+                    .is_some_and(|(code_hash, hash_type)| {
+                        PROTOCOL_REGISTRY.protocol_on(network, code_hash.as_slice(), hash_type)
+                            == Some(ProtocolScript::MnftToken)
+                    });
+            let Some(item) = ConsumedDailyItem::of(tag, is_token) else {
+                continue;
+            };
+            let neither = |protocol: &str| {
+                anyhow!(
+                    "consumed {protocol} cell has neither its item row nor the unindexed-protocol marker: block={block}, tx=0x{}, prev_outpoint=0x{}:{index}; its creation wrote neither — fix the writer, then purge and re-sync from genesis",
+                    hex::encode(tx_data.hash),
+                    hex::encode(&key.0)
+                )
+            };
+            // (spore id, cluster) for a Spore, the collection for the rest.
+            let (spore, collection): (Option<Vec<u8>>, Vec<u8>) = match created.get(&key) {
+                Some(None) => continue,
+                Some(Some(CellProtocolFacts::Spore(spore))) => (
+                    Some(spore.spore_id.to_vec()),
+                    spore
+                        .cluster_id
+                        .map(|id| id.to_vec())
+                        .unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec()),
+                ),
+                Some(Some(item)) => {
+                    match super::bulk_build::owners::object::nft_collection_of_item(item) {
+                        Some(collection) => (None, collection),
+                        None => continue,
+                    }
+                }
+                None => {
+                    let recorded = match item {
+                        ConsumedDailyItem::MnftToken => {
+                            store.get_mnft_token_id_by_outpoint(&key.0, index)?
+                        }
+                        ConsumedDailyItem::Dotbit => {
+                            store.get_dotbit_account_id_by_outpoint(&key.0, index)?
+                        }
+                        // One kind by out point: Spore, did:ckb, `.bit Cell`,
+                        // `.cell` name.
+                        ConsumedDailyItem::Spore
+                        | ConsumedDailyItem::BitCell
+                        | ConsumedDailyItem::DidCkb
+                        | ConsumedDailyItem::DotCell => {
+                            store.get_spore_id_by_outpoint(&key.0, index)?
+                        }
+                    };
+                    let Some(id) = recorded else {
+                        if store.is_unindexed_protocol_outpoint(&key.0, index)? {
+                            continue;
+                        }
+                        return Err(neither(item.protocol()));
+                    };
+                    match item {
+                        ConsumedDailyItem::Spore => {
+                            let row = store.get_spore(&id)?.ok_or_else(|| {
+                                anyhow!(
+                                    "consumed Spore cell's out-point row names 0x{} and spore_data holds no row of it: block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            let cluster = row.collection_id.ok_or_else(|| {
+                                anyhow!(
+                                    "Spore 0x{} has no collection (not even Sole Spores): block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            (Some(id), cluster)
+                        }
+                        ConsumedDailyItem::MnftToken => {
+                            let row = store.get_mnft(&id)?.ok_or_else(|| {
+                                anyhow!(
+                                    "consumed m-NFT token cell's out-point row names 0x{} and mnft_data holds no row of it: block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            let class = row.collection_id.ok_or_else(|| {
+                                anyhow!(
+                                    "m-NFT token 0x{} has no class: block={block}, prev_outpoint=0x{}:{index}",
+                                    hex::encode(&id),
+                                    hex::encode(&key.0)
+                                )
+                            })?;
+                            (None, class)
+                        }
+                        ConsumedDailyItem::Dotbit
+                        | ConsumedDailyItem::BitCell
+                        | ConsumedDailyItem::DidCkb
+                        | ConsumedDailyItem::DotCell => (
+                            None,
+                            item.identity_collection()
+                                .ok_or_else(|| {
+                                    anyhow!("{} has no identity collection", item.protocol())
+                                })?
+                                .to_vec(),
+                        ),
+                    }
+                }
+            };
+            let capacity = -i128::from(info.capacity);
+            let occupied = -i128::from(info.occupied_capacity());
+            match spore {
+                Some(spore_id) => {
+                    dailies.spore.add(block, spore_id, capacity, occupied)?;
+                    dailies.cluster.add(block, collection, capacity, occupied)?;
+                }
+                None => dailies.object.add(block, collection, capacity, occupied)?,
+            }
+        }
+    }
+    Ok(dailies)
 }
 
 pub(super) fn collect_missing_input_outpoints<T>(
@@ -142,6 +623,7 @@ fn ensure_pipeline_bulk_path_disabled(
 }
 
 fn resolve_live_dotbit_account_id_for_consume(
+    network: crate::parser::registry::Network,
     key: &(Vec<u8>, i16),
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
@@ -158,7 +640,9 @@ fn resolve_live_dotbit_account_id_for_consume(
             .type_code_hash
             .as_ref()
             .zip(info.type_hash_type)
-            .filter(|(tc, hash_type)| DotbitParser::is_account_cell_type_script(*tc, *hash_type))
+            .filter(|(tc, hash_type)| {
+                DotbitParser::is_account_cell_type_script(network, *tc, *hash_type)
+            })
             .and_then(|_| dotbit_map.get(key).cloned()),
         None => dotbit_map.get(key).cloned(),
     }
@@ -199,6 +683,7 @@ fn resolve_consumed_stats(
 }
 
 fn parsed_cell_summary_projection(
+    network: crate::parser::registry::Network,
     cell: &crate::parser::cell::ParsedCell,
     context: CellSummaryContext<'_>,
 ) -> Result<LiveCellSummaryProjection> {
@@ -208,7 +693,7 @@ fn parsed_cell_summary_projection(
         .type_code_hash
         .as_deref()
         .zip(cell.type_hash_type)
-        .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(hash, hash_type));
+        .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(network, hash, hash_type));
     LiveCellSummaryProjection::from_parts(
         has_type_script,
         has_type_code_hash,
@@ -219,6 +704,7 @@ fn parsed_cell_summary_projection(
 }
 
 fn positioned_cell_summary_projection(
+    network: crate::parser::registry::Network,
     cell: &PositionedCellInfo,
     context: CellSummaryContext<'_>,
 ) -> Result<LiveCellSummaryProjection> {
@@ -231,7 +717,9 @@ fn positioned_cell_summary_projection(
         .type_code_hash
         .as_ref()
         .zip(cell.type_hash_type)
-        .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(hash.as_slice(), hash_type));
+        .is_some_and(|(hash, hash_type)| {
+            DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
+        });
     LiveCellSummaryProjection::from_parts(
         has_type_script,
         has_type_code_hash,
@@ -257,6 +745,7 @@ struct BlockSyncCounts {
 /// The only RocksDB reads are the previous current/history point records. Cell
 /// payloads are never re-read and no live-cell scan is possible on this path.
 fn prepare_live_cell_summary_snapshots(
+    network: crate::parser::registry::Network,
     store: &CkbadgerStore,
     all_parsed_blocks: &[crate::parser::block::ParsedBlock],
     all_tx_data: &[TxData],
@@ -404,7 +893,7 @@ fn prepare_live_cell_summary_snapshots(
                         &input.previous_tx_hash,
                         i64::from(output_index),
                     );
-                    let projection = positioned_cell_summary_projection(cell, context)?;
+                    let projection = positioned_cell_summary_projection(network, cell, context)?;
                     counter = counter.after_spend(projection, context)?;
                     consumed_delta = consumed_delta.checked_add(1).ok_or_else(|| {
                         anyhow!(
@@ -426,7 +915,7 @@ fn prepare_live_cell_summary_snapshots(
                 })?;
                 let context =
                     CellSummaryContext::new("birth", block.number, &tx.hash, output_index_i64);
-                let projection = parsed_cell_summary_projection(cell, context)?;
+                let projection = parsed_cell_summary_projection(network, cell, context)?;
                 counter = counter.after_birth(projection, context)?;
                 created_delta = created_delta.checked_add(1).ok_or_else(|| {
                     anyhow!(
@@ -473,12 +962,14 @@ struct ActivityInputIndexes<'a> {
     script_hashes: &'a InputScriptHashes,
     dao_withdraw_outpoints: &'a HashSet<(Vec<u8>, i16)>,
     dao_compensations: &'a HashMap<(Vec<u8>, i16), i64>,
-    dotbit_ids: &'a HashMap<(Vec<u8>, i16), Vec<u8>>,
-    /// Consumed `.bit` AccountCells the consume pass found recorded as never
-    /// indexed: their data named no account (the DAS root AccountCell, data
-    /// too short to name one).
-    dotbit_unindexed: &'a HashSet<(Vec<u8>, i16)>,
-    bit_cell_identity_ids: &'a HashMap<(Vec<u8>, i16), Vec<u8>>,
+    /// The item id each consumed protocol cell was indexed under at its
+    /// creation, resolved by the consume pass from the item rows (a `.bit`
+    /// account's id among them): the input view's `item_id`.
+    item_ids: &'a HashMap<(Vec<u8>, i16), Vec<u8>>,
+    /// Consumed cells under an item protocol's type script that the consume
+    /// pass found recorded as never an item (the unindexed-protocol marker):
+    /// their creation's read could not read them.
+    unindexed_inputs: &'a HashSet<(Vec<u8>, i16)>,
     /// The `.cell` name each consumed name cell carried, captured by the
     /// consume path. An input reaches the activity builder without its data.
     dotcell_inputs: &'a HashMap<(Vec<u8>, i16), crate::parser::DotCellNameData>,
@@ -487,33 +978,50 @@ struct ActivityInputIndexes<'a> {
 }
 
 /// One transaction as the live activity builder sees it: inputs resolved
-/// through the batch's indexes, outputs straight from the parsed cells.
+/// through the batch's indexes, outputs straight from the parsed cells with
+/// the writer's one read of each (`output_items`, from
+/// [`live_protocol_outputs`]).
 fn build_live_activity_tx_view<'a>(
+    network: crate::parser::registry::Network,
     tx_data: &'a TxData,
+    output_items: &'a [Option<crate::parser::protocol_cell::CellProtocolFacts>],
     block_number: i64,
     block_hash: &'a [u8],
     timestamp_ms: i64,
     indexes: ActivityInputIndexes<'a>,
 ) -> Result<crate::db::writer::activities::TxView<'a>> {
+    if output_items.len() != tx_data.cells.len() {
+        bail!(
+            "the live read's verdicts do not cover the transaction's outputs: block={}, tx=0x{}, outputs={}, verdicts={}",
+            block_number,
+            hex::encode(tx_data.hash),
+            tx_data.cells.len(),
+            output_items.len()
+        );
+    }
     let dotbit_action = indexes.das_actions.get(&tx_data.hash).map(String::as_str);
-    let inputs = build_activity_input_views(tx_data, block_number, indexes)?;
+    let inputs = build_activity_input_views(network, tx_data, block_number, indexes)?;
     let outputs = tx_data
         .cells
         .iter()
-        .map(|cell| crate::db::writer::activities::OutputCellView {
-            capacity: cell.capacity,
-            lock_code_hash: &cell.lock_code_hash,
-            lock_hash_type: cell.lock_hash_type,
-            lock_args: &cell.lock_args,
-            lock_script_hash: &cell.lock_script_hash,
-            type_code_hash: cell.type_code_hash.as_deref(),
-            type_hash_type: cell.type_hash_type,
-            type_args: cell.type_args.as_deref(),
-            type_script_hash: cell.type_script_hash.as_deref(),
-            data_hash: &cell.data_hash,
-            data_size: cell.data_size,
-            data: &cell.data,
-        })
+        .zip(output_items)
+        .map(
+            |(cell, item)| crate::db::writer::activities::OutputCellView {
+                capacity: cell.capacity,
+                lock_code_hash: &cell.lock_code_hash,
+                lock_hash_type: cell.lock_hash_type,
+                lock_args: &cell.lock_args,
+                lock_script_hash: &cell.lock_script_hash,
+                type_code_hash: cell.type_code_hash.as_deref(),
+                type_hash_type: cell.type_hash_type,
+                type_args: cell.type_args.as_deref(),
+                type_script_hash: cell.type_script_hash.as_deref(),
+                data_hash: &cell.data_hash,
+                data_size: cell.data_size,
+                data: &cell.data,
+                item: item.as_ref(),
+            },
+        )
         .collect();
     Ok(crate::db::writer::activities::TxView {
         tx_hash: &tx_data.hash,
@@ -529,6 +1037,7 @@ fn build_live_activity_tx_view<'a>(
 }
 
 fn build_activity_input_views<'a>(
+    network: crate::parser::registry::Network,
     tx_data: &'a TxData,
     block_number: i64,
     indexes: ActivityInputIndexes<'a>,
@@ -595,10 +1104,11 @@ fn build_activity_input_views<'a>(
                 .type_code_hash
                 .as_ref()
                 .zip(info.type_hash_type)
-                .is_some_and(|(hash, hash_type)| DotbitParser::is_account_cell_type_script(hash.as_slice(), hash_type));
-            let data: &[u8] = match (consumed_is_account_cell, indexes.dotbit_ids.get(&key)) {
-                (true, Some(account_id)) => account_id.as_slice(),
-                (true, None) if indexes.dotbit_unindexed.contains(&key) => &[],
+                .is_some_and(|(hash, hash_type)| DotbitParser::is_account_cell_type_script(network, hash.as_slice(), hash_type));
+            let item_id = indexes.item_ids.get(&key).map(Vec::as_slice);
+            let data: &[u8] = match (consumed_is_account_cell, item_id) {
+                (true, Some(account_id)) => account_id,
+                (true, None) if indexes.unindexed_inputs.contains(&key) => &[],
                 (true, None) => bail!(
                     "consumed .bit AccountCell has neither an indexed account id nor an unindexed-outpoint marker while building activities: block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}",
                     block_number,
@@ -608,16 +1118,7 @@ fn build_activity_input_views<'a>(
                     hex::encode(input.previous_tx_hash),
                     previous_output_index
                 ),
-                (false, Some(_)) => bail!(
-                    "a .bit account id was resolved for a consumed cell that is not a .bit AccountCell: block={}, tx_hash=0x{}, tx_index={}, input_index={}, prev_outpoint=0x{}:{}",
-                    block_number,
-                    hex::encode(tx_data.hash),
-                    tx_data.tx_index,
-                    input_index,
-                    hex::encode(input.previous_tx_hash),
-                    previous_output_index
-                ),
-                (false, None) => &[],
+                (false, _) => &[],
             };
 
             Ok(crate::db::writer::activities::InputCellView {
@@ -645,10 +1146,7 @@ fn build_activity_input_views<'a>(
                 type_script_hash: type_script_hash.as_ref().map(|hash| hash.as_slice()),
                 type_args: info.type_args.as_deref(),
                 udt_amount: info.udt_amount,
-                bit_cell_identity_id: indexes
-                    .bit_cell_identity_ids
-                    .get(&key)
-                    .map(Vec::as_slice),
+                item_id,
                 dotcell: indexes.dotcell_inputs.get(&key),
                 data_size: info.data_size,
                 data,
@@ -802,6 +1300,7 @@ fn should_consume_grouped_mnft_token(
 /// hint could never change the answer, and a label's standard is no
 /// indexer decision's input).
 fn parse_udt_outputs(
+    network: crate::parser::registry::Network,
     tx: &crate::rpc::TransactionView,
 ) -> Result<Vec<(i16, crate::parser::ParsedUdtCell)>> {
     if tx.outputs.len() != tx.outputs_data.len() {
@@ -816,7 +1315,7 @@ fn parse_udt_outputs(
     for (output_index, (output, data_hex)) in
         tx.outputs.iter().zip(tx.outputs_data.iter()).enumerate()
     {
-        if let Some(cell) = UdtParser::parse_udt_cell(output, data_hex) {
+        if let Some(cell) = UdtParser::parse_udt_cell(network, output, data_hex) {
             let output_index_i16 =
                 checked_usize_to_i16(output_index, "UDT output index while parsing outputs")
                     .map_err(|e| anyhow!("{}: tx_hash={}", e, tx.hash))?;
@@ -895,6 +1394,7 @@ fn lost_amount_with_its_consumer(
 /// Cache hits are safe during bulk sync: cells are consumed sequentially and same-batch outputs
 /// are guaranteed valid. Cache is populated from both output parsing and DB results.
 fn resolve_input_udt_info_from_live_cells(
+    network: crate::parser::registry::Network,
     writer: &BatchWriter,
     udt_cache: &DashMap<([u8; 32], i16), CachedUdtCellInfo>,
     all_input_outpoints_udt: &[(Vec<u8>, i16)],
@@ -941,7 +1441,8 @@ fn resolve_input_udt_info_from_live_cells(
             .iter()
             .map(|(h, i)| (h.as_slice(), *i))
             .collect();
-        let db_results = writer.get_udt_cells_info_batch(&outpoint_refs, input_script_hashes)?;
+        let db_results =
+            writer.get_udt_cells_info_batch(network, &outpoint_refs, input_script_hashes)?;
 
         for ((tx_hash, idx), info) in &db_results {
             let key = tx_hash_key32(
@@ -1298,31 +1799,6 @@ pub fn stage_entity_stats_undo_retention(
     Ok(pruned)
 }
 
-pub(super) fn load_optional_index_from_store<T, F>(
-    cache: &mut HashMap<Vec<u8>, Option<T>>,
-    type_script_hash: &[u8],
-    index_name: &str,
-    load: F,
-) -> Result<Option<T>>
-where
-    T: Clone,
-    F: FnOnce() -> Result<Option<T>>,
-{
-    if let Some(cached) = cache.get(type_script_hash) {
-        return Ok(cached.clone());
-    }
-
-    let loaded = load().with_context(|| {
-        format!(
-            "failed to load {} index: type_script_hash=0x{}",
-            index_name,
-            hex::encode(type_script_hash)
-        )
-    })?;
-    cache.insert(type_script_hash.to_vec(), loaded.clone());
-    Ok(loaded)
-}
-
 pub(super) fn load_latest_dao_daily_snapshot(
     store: &CkbadgerStore,
 ) -> Result<Option<DaoDailySnapshot>> {
@@ -1371,6 +1847,7 @@ fn collect_committed_proposal_ids(txs: &[TxData]) -> Vec<String> {
 
 pub(super) use super::types::ScriptReferenceUsageChanges;
 pub(super) fn parse_blocks_parallel(
+    network: crate::parser::registry::Network,
     blocks: &[BlockResponseWithCycles],
 ) -> Result<(
     Vec<crate::parser::block::ParsedBlock>,
@@ -1420,7 +1897,7 @@ pub(super) fn parse_blocks_parallel(
                         let mut output_semantic_tags: u16 = 0;
                         for cell in &cells {
                             output_semantic_tags |=
-                                super::pipeline::classify_bulk_cell_semantic_tag(cell).to_bit();
+                                super::pipeline::classify_bulk_cell_semantic_tag(network, cell).to_bit();
                         }
                         let cycles = if tx_index == 0 {
                             None
@@ -1610,11 +2087,13 @@ impl Indexer {
         cluster_daily_changes: EntityDailyChanges<UndatedEntityKey>,
         object_type_index_changes: super::types::BlockIndexChanges<MnftTypeIndex>,
         object_daily_changes: EntityDailyChanges<UndatedEntityKey>,
+        mut protocol_outputs: Vec<LiveProtocolOutputs>,
         chain_tip: u64,
     ) -> Result<BatchWriteMetrics> {
         if all_parsed_blocks.is_empty() {
             return Ok(BatchWriteMetrics::default());
         }
+        let network = self.config.network();
 
         // Safe: early return on empty guarantees .first()/.last() are Some.
         let first_block = all_parsed_blocks.first().unwrap().number;
@@ -1691,6 +2170,7 @@ impl Indexer {
         }
 
         let live_cell_summary_snapshots = prepare_live_cell_summary_snapshots(
+            network,
             self.writer.store(),
             all_parsed_blocks,
             &all_tx_data,
@@ -1725,7 +2205,8 @@ impl Indexer {
                     .or_else(|| batch_cell_infos.get(&key))
                 {
                     tx_data.semantic_tags |=
-                        super::pipeline::classify_live_cell_semantic_tag(&info.cell).to_bit();
+                        super::pipeline::classify_live_cell_semantic_tag(network, &info.cell)
+                            .to_bit();
                 }
             }
         }
@@ -1757,6 +2238,7 @@ impl Indexer {
         // A resolution failure is a deterministic property of the chain and
         // the committed lifecycle: retrying the batch cannot change it.
         let live_dao = LiveDaoBatch::resolve(
+            network,
             self.writer.store(),
             &all_tx_data,
             &batch_dao_ars,
@@ -2059,12 +2541,25 @@ impl Indexer {
         // records the writer persists.
         let mut token_daily_changes =
             token_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
-        let spore_daily_changes =
-            spore_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
-        let cluster_daily_changes =
-            cluster_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
-        let object_daily_changes =
-            object_daily_changes.remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
+        // The consumed side of the item dailies is the writer's (re-sync
+        // round C, R2): the parser's precompute writes only the created side.
+        let consumed = consumed_item_dailies(
+            network,
+            self.writer.store(),
+            &all_tx_data,
+            &protocol_outputs,
+            &input_cell_info,
+            &batch_cell_infos,
+        )?;
+        let spore_daily_changes = spore_daily_changes
+            .merged(consumed.spore)?
+            .remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
+        let cluster_daily_changes = cluster_daily_changes
+            .merged(consumed.cluster)?
+            .remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
+        let object_daily_changes = object_daily_changes
+            .merged(consumed.object)?
+            .remap_keys(|block, id| Ok((id, chain_day_key(block)?)))?;
         entity_stats.with(|overlay| {
             self.writer
                 .update_script_daily_deltas_batch(&script_daily_changes, overlay)
@@ -2151,7 +2646,7 @@ impl Indexer {
                     }
                     let tx = &block_response.block.transactions[tx_idx];
                     let mut output_udts: Vec<crate::parser::ParsedUdtCell> = Vec::new();
-                    for (output_index, udt_cell) in parse_udt_outputs(tx)? {
+                    for (output_index, udt_cell) in parse_udt_outputs(network, tx)? {
                         batch_udt_cells
                             .insert((tx_data.hash.to_vec(), output_index), udt_cell.clone());
                         self.udt_cell_cache.insert(
@@ -2204,7 +2699,7 @@ impl Indexer {
                 // writer's refusal gains the transaction that spends the
                 // cell, and on this path is the rebuild-required stop
                 // (`lost_stored_udt_amount`).
-                input_udt_info = resolve_input_udt_info_from_live_cells(
+                input_udt_info = resolve_input_udt_info_from_live_cells(network,
                     &self.writer,
                     &self.udt_cell_cache,
                     &all_input_outpoints_udt,
@@ -2254,7 +2749,8 @@ impl Indexer {
             // moves a UDT: read in every batch, as bulk build reads it in
             // every transaction. (It was read inside the UDT stage only, so a
             // claim in a batch with no UDT movement was dropped.)
-            let max_supply_observations = collect_token_max_supply_observations(&all_tx_data);
+            let max_supply_observations =
+                collect_token_max_supply_observations(network, &all_tx_data);
             // A binding of a token's on-chain metadata is a chain fact of the
             // block that makes it too, and it needs neither a token cell
             // that carries an amount nor a claim: a Unique Cell beside a
@@ -2264,7 +2760,7 @@ impl Indexer {
             // miss a binding). (The stage was entered for the first two
             // only, so a binding in a batch with neither was not looked for
             // and never reached the token's stored row.)
-            let creates_a_unique_cell = creates_a_unique_cell(&all_tx_data);
+            let creates_a_unique_cell = creates_a_unique_cell(network, &all_tx_data);
             if !udt_tx_contexts.is_empty()
                 || !max_supply_observations.is_empty()
                 || creates_a_unique_cell
@@ -2302,7 +2798,7 @@ impl Indexer {
                     .filter_map(Result::transpose)
                     .collect::<Result<_>>()?;
                 let onchain_token_info =
-                    collect_token_onchain_info(&all_tx_data, &persisted_input_types);
+                    collect_token_onchain_info(network, &all_tx_data, &persisted_input_types);
                 let mut all_transfers: Vec<(crate::parser::ParsedUdtTransfer, Vec<u8>, i64)> =
                     Vec::new();
                 // The holders' changes, from the same cells the transfers are
@@ -2496,13 +2992,15 @@ impl Indexer {
         #[allow(unused_mut)]
         let mut protocol_detectors: Vec<
             Box<dyn crate::db::writer::activities::ProtocolDetector>,
-        > = crate::db::writer::activities::production_detectors(self.config.is_mainnet())
+        > = crate::db::writer::activities::production_detectors(self.config.network())
             .into_iter()
             .filter(|d| d.might_apply_batch(&batch_lock_code_hashes, &batch_type_code_hashes))
             .collect();
         #[cfg(test)]
         protocol_detectors
             .extend(crate::db::writer::activities::test_detector_override::extra_detectors());
+        // The network whose Fiber deployments decide each cell's role.
+        let fiber_network = self.config.network();
         let mut activity_batch = StoreBatch::journaled(self.writer.store(), &block_overlay, 5);
         // Standalone protocol-named participations counted per block and
         // 20-byte prefix, staged block by block after the loop.
@@ -2512,17 +3010,25 @@ impl Indexer {
         // once from its witnesses: the `.bit` collection feed below and the
         // activity builder's `dotbit:*` actions both read them from here.
         let mut das_action_cache: HashMap<[u8; 32], String> = HashMap::new();
-        // Dotbit account IDs resolved during consume, needed later by activity builder.
-        let mut resolved_dotbit_ids: HashMap<(Vec<u8>, i16), Vec<u8>> = HashMap::new();
-        // Consumed AccountCells whose creation recorded them as never an account.
-        let mut resolved_dotbit_unindexed: HashSet<(Vec<u8>, i16)> = HashSet::new();
-        // `.bit Cell` identity IDs resolved from the outpoint index. Legacy
-        // testnet cells have empty type args, so the activity builder must use
-        // the parser result retained by the identity write path.
-        let mut resolved_bit_cell_ids: HashMap<(Vec<u8>, i16), Vec<u8>> = HashMap::new();
+        // The item id each consumed protocol cell was indexed under, resolved
+        // by the consume pass from the item rows: the activity builder's
+        // input verdict (`InputCellView::item_id`).
+        let mut resolved_item_ids: HashMap<(Vec<u8>, i16), Vec<u8>> = HashMap::new();
+        // Consumed cells under an item protocol's type script whose creation
+        // recorded them as never an item (the unindexed-protocol marker).
+        let mut resolved_unindexed_inputs: HashSet<(Vec<u8>, i16)> = HashSet::new();
         // The `.cell` name each consumed name cell carried before it was spent.
         let mut resolved_dotcell_inputs: HashMap<(Vec<u8>, i16), crate::parser::DotCellNameData> =
             HashMap::new();
+
+        if protocol_outputs.len() != all_tx_data.len() {
+            bail!(
+                "the parser's protocol read covers {} transactions of a batch of {}: blocks {}..",
+                protocol_outputs.len(),
+                all_tx_data.len(),
+                all_parsed_blocks.first().map_or(-1, |block| block.number)
+            );
+        }
 
         // Group C: Object/Spore processing
         //
@@ -2538,7 +3044,9 @@ impl Indexer {
             let mut batch_mnft_token_outpoints: HashMap<(Vec<u8>, i16), Vec<u8>> = HashMap::new();
             let mut batch_mnft_last_output_tx_index: HashMap<Vec<u8>, usize> = HashMap::new();
             let mut batch_dotbit_outpoints: HashMap<(Vec<u8>, i16), Vec<u8>> = HashMap::new();
-            let mut batch_dotbit_unindexed_outpoints: HashSet<(Vec<u8>, i16)> = HashSet::new();
+            // This batch's ordinary cells under an item protocol's type script
+            // (their marker is written with them).
+            let mut batch_unindexed_protocol_outpoints: HashSet<(Vec<u8>, i16)> = HashSet::new();
             let mut batch_dotbit_latest_create_order: HashMap<Vec<u8>, u64> = HashMap::new();
             let mut spore_state = self.writer.new_spore_batch_state(entity_stats.clone());
             let mut dotbit_state = self.writer.new_dotbit_batch_state(entity_stats.clone());
@@ -2677,6 +3185,12 @@ impl Indexer {
                 let tx_slice = &all_tx_data[block_tx_idx..block_tx_idx + tx_count_for_block];
                 let ts_ms = parsed.timestamp.timestamp_millis();
                 let stats_time_ms = chain_times_ms[block_idx];
+                // The one read's verdict on every output of the block's
+                // transactions, by transaction: the activity pass below hands
+                // each output's to the builder (`OutputCellView::item`).
+                let mut block_output_items: Vec<
+                    Vec<Option<crate::parser::protocol_cell::CellProtocolFacts>>,
+                > = vec![Vec::new(); tx_count_for_block];
                 for (tx_idx, tx_data) in tx_slice.iter().enumerate() {
                     let tx_global_index = block_tx_idx + tx_idx;
                     let tx = &block_response.block.transactions[tx_idx];
@@ -2717,217 +3231,355 @@ impl Indexer {
                                 }
                             }
 
+                            // Whether a consumed cell under an item protocol's
+                            // type script was recorded where it was created as
+                            // never an item (the unindexed-protocol marker:
+                            // its creation's one read could not read it). This
+                            // batch's own creations first, then ONE point
+                            // lookup; asked only for such a cell whose item row
+                            // is missing (re-sync round C, rule 2).
+                            let recorded_unindexed = |key: &(Vec<u8>, i16)| -> Result<bool> {
+                                Ok(batch_unindexed_protocol_outpoints.contains(key)
+                                    || self
+                                        .writer
+                                        .store()
+                                        .is_unindexed_protocol_outpoint(&key.0, key.1)?)
+                            };
+                            // No item row and no marker: the store contradicts
+                            // itself (both are written where the cell is
+                            // created, by both sync paths).
+                            let neither_row_nor_marker = |protocol: &str| {
+                                anyhow!(
+                                    "consumed {protocol} cell has neither its item row nor the unindexed-protocol marker: block={}, tx=0x{}, prev_outpoint=0x{}:{}; its creation wrote neither — fix the writer, then purge and re-sync from genesis",
+                                    parsed.number,
+                                    hex::encode(tx_data.hash),
+                                    hex::encode(&key.0),
+                                    key.1
+                                )
+                            };
+                            let consumed_info = input_cell_info
+                                .get(&key)
+                                .or_else(|| batch_cell_infos.get(&key));
+                            let consumed_tag = consumed_info
+                                .map(|info| {
+                                    super::pipeline::classify_live_cell_semantic_tag(
+                                        network, &info.cell,
+                                    )
+                                })
+                                .unwrap_or(crate::sync::CellSemanticTag::Plain);
+
                             if !bulk_sync_active {
-                                let consumed_type_code_hash = input_cell_info
-                                    .get(&key)
-                                    .or_else(|| batch_cell_infos.get(&key))
-                                    .and_then(|info| info.type_code_hash.zip(info.type_hash_type));
-                                let consumed_is_dotcell = consumed_type_code_hash
-                                    .as_ref()
-                                    .is_some_and(|(hash, hash_type)| {
-                                        DotCellParser::is_account_type_script(hash, *hash_type)
-                                    });
-
-                                // `.cell` consumption. It shares the outpoint
-                                // reverse index with spores but NOT the spore
-                                // consume path: a `.cell` name's ownership is in
-                                // its data, and its collection feed comes from
-                                // the state diff, not from a create/consume pair.
-                                if consumed_is_dotcell {
-                                    let name_id = spore_map.get(&key).ok_or_else(|| {
-                                        anyhow!(
-                                            "dotcell outpoint-id mapping missing for consumed name cell: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
-                                            parsed.number,
-                                            hex::encode(tx_data.hash),
-                                            hex::encode(&key.0),
-                                            key.1
-                                        )
-                                    })?;
-                                    let name_id: [u8; 20] =
-                                        name_id.as_slice().try_into().map_err(|_| {
-                                            anyhow!(
-                                                "dotcell name id must be 20 bytes, got {}: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
-                                                name_id.len(),
-                                                parsed.number,
-                                                hex::encode(tx_data.hash),
-                                                hex::encode(&key.0),
-                                                key.1
-                                            )
-                                        })?;
-                                    if let Some(previous) = self.writer.consume_dotcell_name(
-                                        &name_id,
-                                        &mut data_batch,
-                                        &mut spore_state,
-                                    )? {
-                                        resolved_dotcell_inputs.insert(key.clone(), previous);
-                                    }
-                                }
-                                // Spore consumption
-                                else if let Some(spore_id) = spore_map.get(&key) {
-                                    let identity_collection_id = consumed_type_code_hash
-                                        .as_ref()
-                                        .and_then(|(type_code_hash, hash_type)| {
-                                            if BitCellParser::is_type_script(
-                                                type_code_hash,
-                                                *hash_type,
-                                            ) {
-                                                Some(BIT_CELL_SENTINEL_COLLECTION.as_slice())
-                                            } else if DidCkbParser::is_type_script(
-                                                type_code_hash,
-                                                *hash_type,
-                                            ) {
-                                                Some(DID_CKB_SENTINEL_COLLECTION.as_slice())
-                                            } else {
-                                                None
+                                match consumed_tag {
+                                    // `.cell` consumption. It shares the kind by
+                                    // out point with spores (its reverse index by
+                                    // id is its own: re-sync round D, round 2, R5)
+                                    // but NOT the spore consume path: a `.cell` name's ownership is
+                                    // in its data, and its collection feed comes
+                                    // from the state diff, not from a
+                                    // create/consume pair.
+                                    crate::sync::CellSemanticTag::DotCell => {
+                                        match spore_map.get(&key) {
+                                            Some(name_id) => {
+                                                let name_id: [u8; 20] =
+                                                    name_id.as_slice().try_into().map_err(|_| {
+                                                        anyhow!(
+                                                            "dotcell name id must be 20 bytes, got {}: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                                            name_id.len(),
+                                                            parsed.number,
+                                                            hex::encode(tx_data.hash),
+                                                            hex::encode(&key.0),
+                                                            key.1
+                                                        )
+                                                    })?;
+                                                if let Some(previous) = self
+                                                    .writer
+                                                    .consume_dotcell_name(
+                                                        &name_id,
+                                                        &mut data_batch,
+                                                        &mut spore_state,
+                                                    )
+                                                    .with_context(|| {
+                                                        crate::db::writer::dotbit::consumed_cell(
+                                                            &key.0, key.1,
+                                                        )
+                                                    })?
+                                                {
+                                                    resolved_dotcell_inputs
+                                                        .insert(key.clone(), previous);
+                                                }
+                                                resolved_item_ids
+                                                    .insert(key.clone(), name_id.to_vec());
                                             }
-                                        });
-                                    let object_collection_id = self.writer.consume_spore(
-                                        spore_id,
-                                        parsed.number,
-                                        &tx_data.hash,
-                                        &mut data_batch,
-                                        &mut spore_state,
-                                    )?;
-                                    if let Some(collection_id) = identity_collection_id {
-                                        if collection_id == BIT_CELL_SENTINEL_COLLECTION {
-                                            resolved_bit_cell_ids
-                                                .insert(key.clone(), spore_id.clone());
+                                            None if recorded_unindexed(&key)? => {
+                                                resolved_unindexed_inputs.insert(key.clone());
+                                            }
+                                            None => {
+                                                return Err(neither_row_nor_marker(".cell name"))
+                                            }
                                         }
-                                        identity_activity_acc.record(
-                                            collection_id,
-                                            &tx_data.hash,
-                                            spore_id,
-                                            &parsed.hash,
-                                            parsed.number,
-                                            checked_usize_to_i32(tx_idx, "tx_idx")?,
-                                            ts_ms,
-                                            false,
-                                        );
-                                    } else if let Some(coll_id) = object_collection_id {
-                                        object_activity_acc.record(
-                                            &coll_id,
-                                            &tx_data.hash,
-                                            spore_id,
-                                            &parsed.hash,
-                                            parsed.number,
-                                            checked_usize_to_i32(tx_idx, "tx_idx")?,
-                                            ts_ms,
-                                            false,
-                                        );
                                     }
-                                } else if let Some((tch, tht)) = consumed_type_code_hash.as_ref() {
-                                    // A consumed did:ckb ITEM must have its
-                                    // outpoint row. A cell under the did:ckb
-                                    // type script whose type args are no id
-                                    // never was an item (the one decision,
-                                    // `DidCkbParser::is_item_id`, read from
-                                    // the type script the spend sees): it
-                                    // has no row and is spent as any ordinary
-                                    // cell (P2d).
-                                    let consumed_did_ckb_item = input_cell_info
-                                        .get(&key)
-                                        .or_else(|| batch_cell_infos.get(&key))
-                                        .and_then(|info| info.type_args.as_deref())
-                                        .is_some_and(|args| DidCkbParser::is_item(tch, *tht, args));
-                                    if SporeParser::is_spore_nft_type_script(tch, *tht)
-                                        || consumed_did_ckb_item
-                                        || BitCellParser::is_type_script(tch, *tht)
-                                    {
-                                        bail!(
-                                            "spore outpoint-id mapping missing for consumed spore cell: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
-                                            parsed.number,
-                                            hex::encode(tx_data.hash),
-                                            hex::encode(&key.0),
-                                            key.1
-                                        );
+                                    // Spore, did:ckb item and `.bit Cell`
+                                    // consumption (one kind by out point; each
+                                    // standard's reverse index by id is its own,
+                                    // re-sync round D, round 2, R5).
+                                    crate::sync::CellSemanticTag::Spore
+                                    | crate::sync::CellSemanticTag::DidCkb
+                                    | crate::sync::CellSemanticTag::BitCell => {
+                                        match spore_map.get(&key) {
+                                            Some(spore_id) => {
+                                                // The identity standard the
+                                                // consumed cell's type script
+                                                // names (`None`: a Spore): its
+                                                // row, never another
+                                                // standard's of the same id.
+                                                let identity_standard = match consumed_tag {
+                                                    crate::sync::CellSemanticTag::BitCell => {
+                                                        Some(IdentityStandard::BitCell)
+                                                    }
+                                                    crate::sync::CellSemanticTag::DidCkb => {
+                                                        Some(IdentityStandard::DidCkb)
+                                                    }
+                                                    _ => None,
+                                                };
+                                                let identity_collection_id =
+                                                    identity_standard.map(|standard| {
+                                                        standard.sentinel_collection_id().as_slice()
+                                                    });
+                                                let object_collection_id = self
+                                                    .writer
+                                                    .consume_spore(
+                                                        identity_standard,
+                                                        spore_id,
+                                                        parsed.number,
+                                                        &tx_data.hash,
+                                                        &mut data_batch,
+                                                        &mut spore_state,
+                                                    )
+                                                    .with_context(|| {
+                                                        crate::db::writer::dotbit::consumed_cell(
+                                                            &key.0, key.1,
+                                                        )
+                                                    })?;
+                                                resolved_item_ids
+                                                    .insert(key.clone(), spore_id.clone());
+                                                if let Some(collection_id) = identity_collection_id
+                                                {
+                                                    identity_activity_acc.record(
+                                                        collection_id,
+                                                        &tx_data.hash,
+                                                        spore_id,
+                                                        &parsed.hash,
+                                                        parsed.number,
+                                                        checked_usize_to_i32(tx_idx, "tx_idx")?,
+                                                        ts_ms,
+                                                        false,
+                                                    );
+                                                } else if let Some(coll_id) = object_collection_id {
+                                                    object_activity_acc.record(
+                                                        &coll_id,
+                                                        &tx_data.hash,
+                                                        spore_id,
+                                                        &parsed.hash,
+                                                        parsed.number,
+                                                        checked_usize_to_i32(tx_idx, "tx_idx")?,
+                                                        ts_ms,
+                                                        false,
+                                                    );
+                                                }
+                                            }
+                                            None if recorded_unindexed(&key)? => {
+                                                resolved_unindexed_inputs.insert(key.clone());
+                                            }
+                                            // A did:ckb-typed cell whose type args
+                                            // are no id is tagged Plain and never
+                                            // comes here (P2d): no marker for it.
+                                            None => {
+                                                return Err(neither_row_nor_marker(
+                                                    match consumed_tag {
+                                                        crate::sync::CellSemanticTag::Spore => {
+                                                            "Spore"
+                                                        }
+                                                        crate::sync::CellSemanticTag::DidCkb => {
+                                                            "did:ckb"
+                                                        }
+                                                        _ => ".bit Cell",
+                                                    },
+                                                ))
+                                            }
+                                        }
                                     }
-                                }
-
-                                // mNFT consumption
-                                if let Some(token_id) = mnft_map.get(&key) {
-                                    let should_consume = should_consume_grouped_mnft_token(
-                                        batch_mnft_last_output_tx_index.get(token_id).copied(),
-                                        consume_tx_global_index,
-                                    );
-                                    if should_consume {
-                                        if let Some(coll_id) =
-                                            self.writer.consume_mnft_token_with_state(
-                                                token_id,
+                                    // A Cluster cell: its item row is keyed by its
+                                    // id, the 32 bytes of its type args.
+                                    crate::sync::CellSemanticTag::Cluster => {
+                                        let cluster_id = consumed_info
+                                            .and_then(|info| info.type_args.as_deref())
+                                            .filter(|args| args.len() == 32);
+                                        if recorded_unindexed(&key)? {
+                                            resolved_unindexed_inputs.insert(key.clone());
+                                        } else if let Some(cluster_id) = cluster_id {
+                                            if !self.writer.consume_spore_cluster(
+                                                cluster_id,
                                                 parsed.number,
                                                 &tx_data.hash,
                                                 &mut data_batch,
-                                                &mut mnft_state,
-                                            )?
-                                        {
-                                            object_activity_acc.record(
-                                                &coll_id,
-                                                &tx_data.hash,
-                                                token_id,
-                                                &parsed.hash,
-                                                parsed.number,
-                                                checked_usize_to_i32(tx_idx, "tx_idx")?,
-                                                ts_ms,
-                                                false,
-                                            );
+                                                &mut spore_state,
+                                            )? {
+                                                return Err(neither_row_nor_marker("Cluster"));
+                                            }
+                                            resolved_item_ids
+                                                .insert(key.clone(), cluster_id.to_vec());
+                                        } else {
+                                            return Err(neither_row_nor_marker("Cluster"));
                                         }
                                     }
-                                } else if let Some(info) = input_cell_info
-                                    .get(&key)
-                                    .or_else(|| batch_cell_infos.get(&key))
-                                {
-                                    if let Some((tch, tht)) =
-                                        info.type_code_hash.as_ref().zip(info.type_hash_type)
-                                    {
-                                        if MnftParser::is_token_type_script(tch, tht) {
-                                            bail!(
-                                                "mNFT outpoint-id mapping missing for consumed mNFT cell: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                    crate::sync::CellSemanticTag::Mnft => {
+                                        let protocol = consumed_info.and_then(|info| {
+                                            crate::parser::registry::PROTOCOL_REGISTRY.protocol_on(
+                                                network,
+                                                info.type_code_hash.as_ref()?.as_slice(),
+                                                info.type_hash_type?,
+                                            )
+                                        });
+                                        match protocol {
+                                            Some(crate::parser::registry::ProtocolScript::MnftToken) => {
+                                                match mnft_map.get(&key) {
+                                                    Some(token_id) => {
+                                                        resolved_item_ids
+                                                            .insert(key.clone(), token_id.clone());
+                                                        let should_consume =
+                                                            should_consume_grouped_mnft_token(
+                                                                batch_mnft_last_output_tx_index
+                                                                    .get(token_id)
+                                                                    .copied(),
+                                                                consume_tx_global_index,
+                                                            );
+                                                        if should_consume {
+                                                            if let Some(coll_id) = self
+                                                                .writer
+                                                                .consume_mnft_token_with_state(
+                                                                    token_id,
+                                                                    parsed.number,
+                                                                    &tx_data.hash,
+                                                                    &mut data_batch,
+                                                                    &mut mnft_state,
+                                                                )?
+                                                            {
+                                                                object_activity_acc.record(
+                                                                    &coll_id,
+                                                                    &tx_data.hash,
+                                                                    token_id,
+                                                                    &parsed.hash,
+                                                                    parsed.number,
+                                                                    checked_usize_to_i32(
+                                                                        tx_idx, "tx_idx",
+                                                                    )?,
+                                                                    ts_ms,
+                                                                    false,
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                    None if recorded_unindexed(&key)? => {
+                                                        resolved_unindexed_inputs
+                                                            .insert(key.clone());
+                                                    }
+                                                    None => {
+                                                        return Err(neither_row_nor_marker(
+                                                            "m-NFT token",
+                                                        ))
+                                                    }
+                                                }
+                                            }
+                                            // An m-NFT issuer's id is the first 20
+                                            // bytes of its type script hash, a
+                                            // class's the first 24 of its type args.
+                                            Some(
+                                                standard @ (crate::parser::registry::ProtocolScript::MnftIssuer
+                                                | crate::parser::registry::ProtocolScript::MnftClass),
+                                            ) => {
+                                                let is_issuer = standard
+                                                    == crate::parser::registry::ProtocolScript::MnftIssuer;
+                                                let id: Option<Vec<u8>> = if is_issuer {
+                                                    input_script_hashes
+                                                        .get(&key)
+                                                        .and_then(|(_, type_hash)| {
+                                                            type_hash.map(|hash| hash[..20].to_vec())
+                                                        })
+                                                } else {
+                                                    consumed_info
+                                                        .and_then(|info| info.type_args.as_deref())
+                                                        .and_then(|args| args.get(..24))
+                                                        .map(<[u8]>::to_vec)
+                                                };
+                                                if recorded_unindexed(&key)? {
+                                                    resolved_unindexed_inputs.insert(key.clone());
+                                                } else if let Some(id) = id {
+                                                    if !self.writer.consume_mnft_issuer_or_class(
+                                                        &id,
+                                                        if is_issuer {
+                                                            ckbadger_store::types::ObjectStandard::MnftIssuer
+                                                        } else {
+                                                            ckbadger_store::types::ObjectStandard::MnftClass
+                                                        },
+                                                        parsed.number,
+                                                        &tx_data.hash,
+                                                        &mut data_batch,
+                                                        &mut mnft_state,
+                                                    )? {
+                                                        return Err(neither_row_nor_marker(
+                                                            if is_issuer {
+                                                                "m-NFT issuer"
+                                                            } else {
+                                                                "m-NFT class"
+                                                            },
+                                                        ));
+                                                    }
+                                                    resolved_item_ids.insert(key.clone(), id);
+                                                } else {
+                                                    return Err(neither_row_nor_marker(if is_issuer {
+                                                        "m-NFT issuer"
+                                                    } else {
+                                                        "m-NFT class"
+                                                    }));
+                                                }
+                                            }
+                                            other => bail!(
+                                                "consumed cell tagged m-NFT runs no m-NFT script ({other:?}): block={}, tx=0x{}, prev_outpoint=0x{}:{}",
                                                 parsed.number,
                                                 hex::encode(tx_data.hash),
                                                 hex::encode(&key.0),
                                                 key.1
-                                            );
+                                            ),
                                         }
                                     }
+                                    // `.bit` AccountCells: below, in all sync
+                                    // modes; every other tag carries no item.
+                                    crate::sync::CellSemanticTag::Dotbit
+                                    | crate::sync::CellSemanticTag::Plain
+                                    | crate::sync::CellSemanticTag::Dao
+                                    | crate::sync::CellSemanticTag::Sudt
+                                    | crate::sync::CellSemanticTag::Xudt
+                                    | crate::sync::CellSemanticTag::XudtCompatible => {}
                                 }
                             }
 
                             // DotBit consumption (runs in all sync modes)
                             let dotbit_account_id = resolve_live_dotbit_account_id_for_consume(
+                                network,
                                 &key,
                                 &input_cell_info,
                                 &batch_cell_infos,
                                 &dotbit_map,
                             );
                             if let Some(ref id) = dotbit_account_id {
-                                resolved_dotbit_ids.insert(key.clone(), id.clone());
-                            } else if input_cell_info
-                                .get(&key)
-                                .or_else(|| batch_cell_infos.get(&key))
-                                .and_then(|info| {
-                                    info.type_code_hash.as_ref().zip(info.type_hash_type)
-                                })
-                                .is_some_and(|(hash, hash_type)| {
-                                    DotbitParser::is_account_cell_type_script(hash, hash_type)
-                                })
-                            {
+                                resolved_item_ids.insert(key.clone(), id.clone());
+                            } else if consumed_tag == crate::sync::CellSemanticTag::Dotbit {
                                 // An AccountCell without an indexed id must have been
                                 // recorded as never an account when it was created.
-                                let recorded_unindexed = batch_dotbit_unindexed_outpoints
-                                    .contains(&key)
-                                    || self
-                                        .writer
-                                        .store()
-                                        .is_dotbit_unindexed_outpoint(&key.0, key.1)?;
-                                if !recorded_unindexed {
-                                    bail!(
-                                        "consumed .bit AccountCell has no indexed account id and no unindexed-outpoint marker: block={}, tx=0x{}, prev_outpoint=0x{}:{}; its creation wrote neither CF_DOTBIT_OUTPOINT nor the marker — fix the writer, then purge and re-sync from genesis",
-                                        parsed.number,
-                                        hex::encode(tx_data.hash),
-                                        hex::encode(&key.0),
-                                        key.1
-                                    );
+                                if !recorded_unindexed(&key)? {
+                                    return Err(neither_row_nor_marker(".bit AccountCell"));
                                 }
-                                resolved_dotbit_unindexed.insert(key.clone());
+                                resolved_unindexed_inputs.insert(key.clone());
                             }
                             if let Some(account_id) = dotbit_account_id.as_ref() {
                                 let latest_create_order =
@@ -2961,7 +3613,10 @@ impl Indexer {
                                         &tx_data.hash,
                                         &mut data_batch,
                                         &mut dotbit_state,
-                                    )?
+                                    )
+                                    .with_context(|| {
+                                        crate::db::writer::dotbit::consumed_cell(&key.0, key.1)
+                                    })?
                                     .is_some()
                                 {
                                     let tx_key: [u8; 32] = tx_data.hash.as_slice()[..32]
@@ -2987,21 +3642,59 @@ impl Indexer {
 
                     // ===== OUTPUTS SECOND (inserts) =====
                     let dotbit_create_order = dotbit_create_event_order(tx_global_index)?;
+                    // The one read of every output under an item protocol's
+                    // type script (re-sync round C, rule 1): the items it
+                    // reads, and the cells it cannot read, which are ordinary
+                    // cells with the unindexed-protocol marker (rule 2).
+                    let LiveProtocolOutputs {
+                        clusters,
+                        spores,
+                        dids,
+                        bit_cells,
+                        dotcells,
+                        mnft_issuers,
+                        mnft_classes,
+                        mnft_tokens,
+                        dotbit_accounts,
+                        unindexed_output_indices,
+                        items,
+                    } = {
+                        let reads = protocol_outputs.len();
+                        std::mem::take(protocol_outputs.get_mut(tx_global_index).ok_or_else(
+                            || {
+                                anyhow!(
+                                    "the parser's protocol read does not cover the batch: block={}, tx=0x{}, tx_global_index={}, reads={}",
+                                    parsed.number,
+                                    hex::encode(tx_data.hash),
+                                    tx_global_index,
+                                    reads
+                                )
+                            },
+                        )?)
+                    };
+                    block_output_items[tx_idx] = items;
+                    for output_index in unindexed_output_indices {
+                        self.writer.insert_unindexed_protocol_outpoint(
+                            &tx_data.hash,
+                            output_index,
+                            &mut data_batch,
+                        )?;
+                        batch_unindexed_protocol_outpoints
+                            .insert((tx_data.hash.to_vec(), output_index));
+                    }
 
-                    for cluster in SporeParser::parse_clusters(tx) {
+                    for cluster in &clusters {
                         self.writer.insert_spore_cluster(
-                            &cluster,
+                            cluster,
                             parsed.number,
                             &tx_data.hash,
                             &mut data_batch,
                             &mut spore_state,
                         )?;
                     }
-                    for (output_index, ref spore) in
-                        SporeParser::parse_spores_with_output_indices(tx)
-                    {
+                    for (output_index, spore) in &spores {
                         let output_index_i16 = checked_usize_to_i16(
-                            output_index,
+                            *output_index,
                             "spore output index while processing grouped blocks",
                         )
                         .map_err(|e| {
@@ -3036,11 +3729,9 @@ impl Indexer {
                             true,
                         );
                     }
-                    for (output_index, ref did) in
-                        DidCkbParser::parse_did_cells_with_output_indices(tx)
-                    {
+                    for (output_index, did) in &dids {
                         let output_index_i16 = checked_usize_to_i16(
-                            output_index,
+                            *output_index,
                             "did:ckb output index while processing grouped blocks",
                         )
                         .map_err(|e| {
@@ -3071,9 +3762,12 @@ impl Indexer {
                         );
                     }
                     // A cell under the did:ckb type script whose type args
-                    // are no id is no item (`parse_did_cells…` above leaves
-                    // it out): an ordinary cell, named once in the log.
-                    for (output_index, type_args_len) in DidCkbParser::outputs_without_an_id(tx) {
+                    // are no id is no item (the classification tags it no
+                    // protocol, so the read above never sees it): an
+                    // ordinary cell, named once in the log.
+                    for (output_index, type_args_len) in
+                        DidCkbParser::outputs_without_an_id(network, tx)
+                    {
                         DidCkbParser::log_cell_without_an_id(
                             "live sync",
                             &tx_data.hash,
@@ -3081,7 +3775,7 @@ impl Indexer {
                             type_args_len,
                         );
                     }
-                    for bit_cell_output in BitCellParser::parse_cells(tx)? {
+                    for bit_cell_output in &bit_cells {
                         self.writer.insert_bit_cell(
                             &bit_cell_output.cell,
                             &tx_data.hash,
@@ -3106,10 +3800,9 @@ impl Indexer {
                     // as a Transfer, while a `.cell` transaction's meaning comes
                     // from the state diff (`DotCellDetector`). The feed entry is
                     // derived from the written protocol actions below.
-                    for (output_index, name, records) in live_dotcell_name_cells(tx, parsed.number)?
-                    {
+                    for (output_index, name, records, namespace_args) in &dotcells {
                         let output_index_i16 = checked_usize_to_i16(
-                            output_index,
+                            *output_index,
                             "dotcell output index while processing grouped blocks",
                         )
                         .map_err(|e| {
@@ -3120,35 +3813,10 @@ impl Indexer {
                                 hex::encode(tx_data.hash)
                             )
                         })?;
-                        let type_script = tx.outputs[output_index]
-                            .type_
-                            .as_ref()
-                            .ok_or_else(|| {
-                                anyhow!(
-                                    "dotcell output has no type script: block={}, tx_hash=0x{}, output_index={}",
-                                    parsed.number,
-                                    hex::encode(tx_data.hash),
-                                    output_index
-                                )
-                            })?;
-                        let namespace_args: [u8; 20] =
-                            crate::rpc::parse_hex_to_bytes(&type_script.args)
-                                .try_into()
-                                .map_err(
-                                |args: Vec<u8>| {
-                                    anyhow!(
-                                        "dotcell namespace args must be 20 bytes, got {}: block={}, tx_hash=0x{}, output_index={}",
-                                        args.len(),
-                                        parsed.number,
-                                        hex::encode(tx_data.hash),
-                                        output_index
-                                    )
-                                },
-                            )?;
                         self.writer.insert_dotcell_name(
-                            &name,
-                            &records,
-                            &namespace_args,
+                            name,
+                            records,
+                            namespace_args,
                             &tx_data.hash,
                             output_index_i16,
                             parsed.number,
@@ -3157,9 +3825,8 @@ impl Indexer {
                             &mut spore_state,
                         )?;
                     }
-                    for (output_index, issuer) in MnftParser::parse_issuers_with_output_indices(tx)
-                    {
-                        let output_index_i16 = i16::try_from(output_index).map_err(|_| {
+                    for (output_index, issuer) in &mnft_issuers {
+                        let output_index_i16 = i16::try_from(*output_index).map_err(|_| {
                             anyhow!(
                                 "mNFT issuer output index exceeds i16 range: block={}, tx_hash=0x{}, output_index={}",
                                 parsed.number,
@@ -3168,7 +3835,7 @@ impl Indexer {
                             )
                         })?;
                         self.writer.insert_mnft_issuer(
-                            &issuer,
+                            issuer,
                             &tx_data.hash,
                             output_index_i16,
                             parsed.number,
@@ -3176,8 +3843,8 @@ impl Indexer {
                             &mut mnft_state,
                         )?;
                     }
-                    for (output_index, class) in MnftParser::parse_classes_with_output_indices(tx) {
-                        let output_index = i16::try_from(output_index).map_err(|_| {
+                    for (output_index, class) in &mnft_classes {
+                        let output_index = i16::try_from(*output_index).map_err(|_| {
                             anyhow!(
                                 "mNFT class output index exceeds i16 range: block={}, tx_hash=0x{}, output_index={}",
                                 parsed.number,
@@ -3186,7 +3853,7 @@ impl Indexer {
                             )
                         })?;
                         self.writer.insert_mnft_class_with_state(
-                            &class,
+                            class,
                             &tx_data.hash,
                             output_index,
                             parsed.number,
@@ -3194,8 +3861,8 @@ impl Indexer {
                             &mut mnft_state,
                         )?;
                     }
-                    for (output_index, token) in MnftParser::parse_tokens_with_output_indices(tx) {
-                        let output_index = i16::try_from(output_index).map_err(|_| {
+                    for (output_index, token) in &mnft_tokens {
+                        let output_index = i16::try_from(*output_index).map_err(|_| {
                             anyhow!(
                                 "mNFT token output index exceeds i16 range: block={}, tx_hash=0x{}, output_index={}",
                                 parsed.number,
@@ -3204,7 +3871,7 @@ impl Indexer {
                             )
                         })?;
                         self.writer.insert_mnft_token_with_state(
-                            &token,
+                            token,
                             &tx_data.hash,
                             output_index,
                             parsed.number,
@@ -3228,19 +3895,6 @@ impl Indexer {
                             ts_ms,
                             true,
                         );
-                    }
-                    let crate::parser::dotbit::DotbitAccountOutputs {
-                        accounts: dotbit_accounts,
-                        unindexed_output_indices: dotbit_unindexed_output_indices,
-                    } = DotbitParser::parse_account_outputs(tx)?;
-                    for output_index in dotbit_unindexed_output_indices {
-                        self.writer.insert_dotbit_unindexed_outpoint(
-                            &tx_data.hash,
-                            output_index,
-                            &mut data_batch,
-                        )?;
-                        batch_dotbit_unindexed_outpoints
-                            .insert((tx_data.hash.to_vec(), output_index));
                     }
                     if !dotbit_accounts.is_empty() {
                         let das_action = das_action_cache.get(&tx_data.hash).cloned();
@@ -3375,9 +4029,12 @@ impl Indexer {
 
                 let tx_views: Vec<crate::db::writer::activities::TxView<'_>> = tx_slice
                     .iter()
-                    .map(|td| {
+                    .zip(&block_output_items)
+                    .map(|(td, output_items)| {
                         build_live_activity_tx_view(
+                            network,
                             td,
+                            output_items,
                             parsed.number,
                             &parsed.hash,
                             parsed.timestamp.timestamp_millis(),
@@ -3387,9 +4044,8 @@ impl Indexer {
                                 script_hashes: &input_script_hashes,
                                 dao_withdraw_outpoints: &dao_withdraw_outpoints,
                                 dao_compensations: &dao_compensations,
-                                dotbit_ids: &resolved_dotbit_ids,
-                                dotbit_unindexed: &resolved_dotbit_unindexed,
-                                bit_cell_identity_ids: &resolved_bit_cell_ids,
+                                item_ids: &resolved_item_ids,
+                                unindexed_inputs: &resolved_unindexed_inputs,
                                 dotcell_inputs: &resolved_dotcell_inputs,
                                 das_actions: &das_action_cache,
                             },
@@ -3401,12 +4057,20 @@ impl Indexer {
                 // a consumed UDT cell whose stored amount is lost is the
                 // rebuild-required stop here (`lost_stored_udt_amount`).
                 let built_list = crate::db::writer::activities::build_tx_actions_for_block_with_io(
+                    network,
                     &tx_views,
                     &protocol_detectors,
                 )
                 .map_err(crate::db::writer::lost_stored_udt_amount)?;
+                anyhow::ensure!(
+                    built_list.len() == tx_views.len(),
+                    "activity builder returned {} actions for {} transactions: block={}",
+                    built_list.len(),
+                    tx_views.len(),
+                    parsed.number
+                );
 
-                for built in &built_list {
+                for (built, tx_view) in built_list.iter().zip(&tx_views) {
                     // The transaction's one classification: its bucket row
                     // and its activity kind both take this value.
                     let classified = ckbadger_store::ClassifiedTxActions::classify(&built.actions);
@@ -3507,6 +4171,19 @@ impl Indexer {
                         }
                     }
 
+                    // The Fiber channels this transaction's cells open, close,
+                    // track and settle: the shape of its own cells resolved
+                    // against the store (`fiber_tx`), the state machine the
+                    // bulk reducer runs on every transaction, the cellbase
+                    // included (a miner can take the reward under a funding
+                    // lock). The activity actions only describe the shape.
+                    crate::db::writer::fiber::apply_fiber_tx_view(
+                        &mut activity_batch,
+                        fiber_network,
+                        tx_view,
+                    )
+                    .map_err(|source| PreCommitInvariantError::new("fiber lifecycle", source))?;
+
                     // Skip cellbase from CF_TX_ACTIONS — matches bulk build behavior.
                     // API filters them at read time (activity_ops.rs), and activity stats
                     // accumulation uses the in-memory tx_actions_list above.
@@ -3515,13 +4192,6 @@ impl Indexer {
                     }
 
                     put_tx_actions(&mut activity_batch, tx_actions.block_number, classified);
-
-                    // Process Fiber channel lifecycle events
-                    crate::db::writer::fiber::process_fiber_channel_events(
-                        &mut activity_batch,
-                        tx_actions,
-                    )
-                    .map_err(|source| PreCommitInvariantError::new("fiber lifecycle", source))?;
                 }
 
                 // The block's activity stats, in its scope: each bucket row
@@ -3683,7 +4353,7 @@ impl Indexer {
                         .as_deref()
                         .zip(cell.type_hash_type)
                         .is_some_and(|(hash, hash_type)| {
-                            DaoParser::is_dao_code_hash(hash, hash_type)
+                            DaoParser::is_dao_code_hash(network, hash, hash_type)
                         })
                     {
                         touched_lock_hashes.insert(cell.lock_script_hash.clone());
@@ -3708,7 +4378,7 @@ impl Indexer {
                                 .as_ref()
                                 .zip(info.type_hash_type)
                                 .is_some_and(|(hash, hash_type)| {
-                                    DaoParser::is_dao_code_hash(hash.as_slice(), hash_type)
+                                    DaoParser::is_dao_code_hash(network, hash.as_slice(), hash_type)
                                 })
                         })
                     {
@@ -4006,6 +4676,7 @@ impl Indexer {
 
             // DAO per-day deltas for snapshot accumulation (mirrors T7 bulk path)
             accumulate_dao_snapshot_deltas_for_txs(
+                network,
                 tx_slice,
                 block_date,
                 consumed_dao_for_stats,
@@ -4896,6 +5567,140 @@ impl Indexer {
 }
 
 #[cfg(test)]
+mod consumed_daily_item_tests {
+    use super::ConsumedDailyItem;
+    use crate::parser::protocol_cell::*;
+    use crate::sync::bulk_build::owners::object::nft_collection_of_item;
+    use crate::sync::CellSemanticTag;
+    use ckbadger_store::types::{
+        BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+        DOTCELL_SENTINEL_COLLECTION,
+    };
+
+    /// The semantic tag of an item protocol's cell, and whether it is an
+    /// m-NFT token: exhaustive over the facts, so a protocol added there is
+    /// added here.
+    fn tag_of(facts: &CellProtocolFacts) -> (CellSemanticTag, bool) {
+        match facts {
+            CellProtocolFacts::Spore(_) => (CellSemanticTag::Spore, false),
+            CellProtocolFacts::DidCkb(_) => (CellSemanticTag::DidCkb, false),
+            CellProtocolFacts::Cluster(_) => (CellSemanticTag::Cluster, false),
+            CellProtocolFacts::MnftIssuer(_) | CellProtocolFacts::MnftClass(_) => {
+                (CellSemanticTag::Mnft, false)
+            }
+            CellProtocolFacts::MnftToken(_) => (CellSemanticTag::Mnft, true),
+            CellProtocolFacts::Dotbit(_) => (CellSemanticTag::Dotbit, false),
+            CellProtocolFacts::BitCell(_) => (CellSemanticTag::BitCell, false),
+            CellProtocolFacts::DotCell(_) => (CellSemanticTag::DotCell, false),
+            CellProtocolFacts::XudtExtensions(_) => (CellSemanticTag::Xudt, false),
+        }
+    }
+
+    /// Re-sync round E, round 2, G4: the live consumed side of the item
+    /// dailies (`ConsumedDailyItem::of`, by the consumed cell's tag) and the
+    /// bulk sync's (`nft_collection_of_item` over the cell's facts, a Spore by
+    /// its cluster) classify every protocol alike: the same cells debit a
+    /// day, an identity its standard's collection. Every tag that is no item
+    /// protocol's debits nothing.
+    #[test]
+    fn the_live_and_the_bulk_consumed_sides_classify_every_protocol_alike() {
+        let name = crate::parser::DotCellParser::parse_name_data(&crate::rpc::parse_hex_to_bytes(
+            crate::parser::test_helpers::real_dotcell::T2_OUT1_DATA,
+        ))
+        .unwrap();
+        let samples = vec![
+            CellProtocolFacts::Spore(SporeProtocolFacts {
+                spore_id: [1; 32],
+                content_type: String::new(),
+                content: Vec::new(),
+                cluster_id: None,
+            }),
+            CellProtocolFacts::DidCkb(DidCkbProtocolFacts {
+                did_id: vec![2; 32],
+            }),
+            CellProtocolFacts::Cluster(ClusterProtocolFacts {
+                cluster_id: [3; 32],
+                name: None,
+                description: None,
+            }),
+            CellProtocolFacts::MnftIssuer(MnftIssuerProtocolFacts {
+                issuer_id: [4; 20],
+                name: None,
+                info: None,
+                class_count: 0,
+                set_count: 0,
+            }),
+            CellProtocolFacts::MnftClass(MnftClassProtocolFacts {
+                class_id: vec![5; 24],
+                issuer_id: [5; 20],
+                name: None,
+                description: None,
+                renderer: None,
+                total: 0,
+                issued: 0,
+                configure: 0,
+            }),
+            CellProtocolFacts::MnftToken(MnftTokenProtocolFacts {
+                token_id: vec![6; 28],
+                class_id: vec![6; 24],
+                token_index: 0,
+                characteristic: Vec::new(),
+                configure: 0,
+                state: 0,
+            }),
+            CellProtocolFacts::Dotbit(DotbitProtocolFacts {
+                account_id: [7; 20],
+                account: None,
+                next_account_id: None,
+                expired_at: None,
+                registered_at: None,
+                status: None,
+            }),
+            CellProtocolFacts::BitCell(BitCellProtocolFacts {
+                identity_id: [8; 32],
+                account_id: [8; 20],
+                account: "eight.bit".to_string(),
+                expired_at: 0,
+            }),
+            CellProtocolFacts::DotCell(DotCellProtocolFacts {
+                name,
+                namespace_args: [9; 20],
+                records: Vec::new(),
+            }),
+            CellProtocolFacts::XudtExtensions(Vec::new()),
+        ];
+        let mut tags_seen = Vec::new();
+        for facts in &samples {
+            let (tag, is_token) = tag_of(facts);
+            tags_seen.push(tag);
+            let live = ConsumedDailyItem::of(tag, is_token);
+            let bulk_debits = matches!(facts, CellProtocolFacts::Spore(_))
+                || nft_collection_of_item(facts).is_some();
+            assert_eq!(live.is_some(), bulk_debits, "{facts:?}: live {live:?}");
+            if let Some(item) = live {
+                let identity = match item {
+                    ConsumedDailyItem::Spore | ConsumedDailyItem::MnftToken => None,
+                    ConsumedDailyItem::Dotbit => Some(DOTBIT_SENTINEL_COLLECTION.to_vec()),
+                    ConsumedDailyItem::BitCell => Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
+                    ConsumedDailyItem::DidCkb => Some(DID_CKB_SENTINEL_COLLECTION.to_vec()),
+                    ConsumedDailyItem::DotCell => Some(DOTCELL_SENTINEL_COLLECTION.to_vec()),
+                };
+                assert_eq!(item.identity_collection().map(<[u8]>::to_vec), identity);
+                if identity.is_some() {
+                    assert_eq!(nft_collection_of_item(facts), identity, "{facts:?}");
+                }
+            }
+        }
+        for tag in CellSemanticTag::ALL {
+            if !tags_seen.contains(tag) {
+                assert_eq!(ConsumedDailyItem::of(*tag, false), None, "{tag:?}");
+                assert_eq!(ConsumedDailyItem::of(*tag, true), None, "{tag:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -4961,6 +5766,7 @@ mod tests {
 
     #[test]
     fn live_batch_summary_uses_resolved_transitions_without_scanning_store_cells() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let tx0_hash = [0x21; 32];
@@ -5035,6 +5841,7 @@ mod tests {
         )]);
 
         let snapshots = prepare_live_cell_summary_snapshots(
+            network,
             &store,
             &[block],
             &[tx0, tx1],
@@ -5069,6 +5876,7 @@ mod tests {
     #[test]
     fn test_resolve_live_dotbit_account_id_for_consume_skips_outpoint_fallback_when_metadata_is_not_dotbit(
     ) {
+        let network = crate::parser::registry::Network::Mainnet;
         let key = (vec![0x11; 32], 0i16);
         let mut live_info = dummy_live_cell_info();
         live_info.type_code_hash = Some(
@@ -5087,6 +5895,7 @@ mod tests {
         dotbit_map.insert(key.clone(), vec![0x22; 20]);
 
         let resolved = resolve_live_dotbit_account_id_for_consume(
+            network,
             &key,
             &input_cell_info,
             &HashMap::new(),
@@ -5102,12 +5911,14 @@ mod tests {
     #[test]
     fn test_resolve_live_dotbit_account_id_for_consume_uses_outpoint_fallback_when_metadata_is_missing(
     ) {
+        let network = crate::parser::registry::Network::Mainnet;
         let key = (vec![0x33; 32], 1i16);
         let expected_account_id = vec![0x44; 20];
         let mut dotbit_map = HashMap::new();
         dotbit_map.insert(key.clone(), expected_account_id.clone());
 
         let resolved = resolve_live_dotbit_account_id_for_consume(
+            network,
             &key,
             &HashMap::new(),
             &HashMap::new(),
@@ -5136,6 +5947,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_errors_when_input_cell_is_missing() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x44; 32];
         let tx = dummy_tx_data(
             [0x11; 32],
@@ -5161,6 +5973,7 @@ mod tests {
             &empty_batch_info,
         );
         let err = match build_activity_input_views(
+            network,
             &tx,
             99,
             ActivityInputIndexes {
@@ -5169,9 +5982,8 @@ mod tests {
                 script_hashes: &script_hashes,
                 dao_withdraw_outpoints: &empty_dao_outpoints,
                 dao_compensations: &empty_dao_comp,
-                dotbit_ids: &empty_dotbit,
-                dotbit_unindexed: &HashSet::new(),
-                bit_cell_identity_ids: &empty_dotbit,
+                item_ids: &empty_dotbit,
+                unindexed_inputs: &HashSet::new(),
                 dotcell_inputs: &empty_dotcell,
                 das_actions: &NO_DAS_ACTIONS,
             },
@@ -5187,6 +5999,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_uses_batch_fallback_cell_info() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x55; 32];
         let tx = dummy_tx_data(
             [0x22; 32],
@@ -5223,6 +6036,7 @@ mod tests {
             &batch_cell_infos,
         );
         let inputs = build_activity_input_views(
+            network,
             &tx,
             100,
             ActivityInputIndexes {
@@ -5231,9 +6045,8 @@ mod tests {
                 script_hashes: &script_hashes,
                 dao_withdraw_outpoints: &empty_dao_outpoints,
                 dao_compensations: &empty_dao_comp,
-                dotbit_ids: &empty_dotbit,
-                dotbit_unindexed: &empty_dotbit_unindexed,
-                bit_cell_identity_ids: &empty_dotbit,
+                item_ids: &empty_dotbit,
+                unindexed_inputs: &empty_dotbit_unindexed,
                 dotcell_inputs: &empty_dotcell,
                 das_actions: &NO_DAS_ACTIONS,
             },
@@ -5247,6 +6060,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_marks_dao_withdraw_request_inputs() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x66; 32];
         let tx = dummy_tx_data(
             [0x33; 32],
@@ -5292,6 +6106,7 @@ mod tests {
             &empty_batch_info,
         );
         let inputs = build_activity_input_views(
+            network,
             &tx,
             200,
             ActivityInputIndexes {
@@ -5300,9 +6115,8 @@ mod tests {
                 script_hashes: &script_hashes,
                 dao_withdraw_outpoints: &dao_withdraw_outpoints,
                 dao_compensations: &dao_compensations,
-                dotbit_ids: &empty_dotbit,
-                dotbit_unindexed: &empty_dotbit_unindexed,
-                bit_cell_identity_ids: &empty_dotbit,
+                item_ids: &empty_dotbit,
+                unindexed_inputs: &empty_dotbit_unindexed,
                 dotcell_inputs: &empty_dotcell,
                 das_actions: &NO_DAS_ACTIONS,
             },
@@ -5315,6 +6129,7 @@ mod tests {
 
     #[test]
     fn test_build_activity_input_views_carries_legacy_bit_cell_identity_id() {
+        let network = crate::parser::registry::Network::Mainnet;
         let previous_tx_hash = [0x67; 32];
         let outpoint = (previous_tx_hash.to_vec(), 1_i16);
         let tx = dummy_tx_data(
@@ -5343,7 +6158,6 @@ mod tests {
         let empty_batch_info = HashMap::new();
         let empty_dao_outpoints = HashSet::new();
         let empty_dao_compensations = HashMap::new();
-        let empty_dotbit_ids = HashMap::new();
         let empty_dotcell = HashMap::new();
 
         let empty_dotbit_unindexed = HashSet::new();
@@ -5353,6 +6167,7 @@ mod tests {
             &empty_batch_info,
         );
         let inputs = build_activity_input_views(
+            network,
             &tx,
             201,
             ActivityInputIndexes {
@@ -5361,9 +6176,8 @@ mod tests {
                 script_hashes: &script_hashes,
                 dao_withdraw_outpoints: &empty_dao_outpoints,
                 dao_compensations: &empty_dao_compensations,
-                dotbit_ids: &empty_dotbit_ids,
-                dotbit_unindexed: &empty_dotbit_unindexed,
-                bit_cell_identity_ids: &bit_cell_ids,
+                item_ids: &bit_cell_ids,
+                unindexed_inputs: &empty_dotbit_unindexed,
                 dotcell_inputs: &empty_dotcell,
                 das_actions: &NO_DAS_ACTIONS,
             },
@@ -5371,7 +6185,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(inputs.len(), 1);
-        assert_eq!(inputs[0].bit_cell_identity_id, Some(identity_id.as_slice()));
+        assert_eq!(inputs[0].item_id, Some(identity_id.as_slice()));
         assert!(inputs[0].data.is_empty());
     }
 
@@ -5416,6 +6230,7 @@ mod tests {
         input: &DotbitParityCell,
         output: &DotbitParityCell,
     ) -> Result<Vec<crate::db::writer::activities::BuiltTxActions>> {
+        let network = crate::parser::registry::Network::Mainnet;
         let key = (DOTBIT_PARITY_PREV_TX.to_vec(), 0i16);
         let mut info = dummy_live_cell_info();
         info.capacity = 300_00000000;
@@ -5464,12 +6279,14 @@ mod tests {
         let empty_cell_info = HashMap::new();
         let empty_dao_outpoints = HashSet::new();
         let empty_dao_comp = HashMap::new();
-        let empty_bit_cell = HashMap::new();
         let empty_dotcell = HashMap::new();
         let script_hashes =
             crate::sync::types::derive_input_script_hashes([&tx], &cell_info, &empty_cell_info);
+        let output_items = live_protocol_outputs(&tx, 5_867_661, Network::Mainnet)?.items;
         let view = build_live_activity_tx_view(
+            network,
             &tx,
+            &output_items,
             5_867_661,
             &[0xA9; 32],
             1_700_000_000_000,
@@ -5479,14 +6296,13 @@ mod tests {
                 script_hashes: &script_hashes,
                 dao_withdraw_outpoints: &empty_dao_outpoints,
                 dao_compensations: &empty_dao_comp,
-                dotbit_ids: &dotbit_ids,
-                dotbit_unindexed: &dotbit_unindexed,
-                bit_cell_identity_ids: &empty_bit_cell,
+                item_ids: &dotbit_ids,
+                unindexed_inputs: &dotbit_unindexed,
                 dotcell_inputs: &empty_dotcell,
                 das_actions: &NO_DAS_ACTIONS,
             },
         )?;
-        crate::db::writer::activities::build_tx_actions_for_block_with_io(&[view], &[])
+        crate::db::writer::activities::build_tx_actions_for_block_with_io(network, &[view], &[])
     }
 
     /// The bulk activity builder over the same tx, with the input's protocol
@@ -5495,6 +6311,7 @@ mod tests {
         input: &DotbitParityCell,
         output: &DotbitParityCell,
     ) -> Result<Vec<crate::db::writer::activities::BuiltTxActions>> {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::sync::bulk_build::facts::{
             CellFacts, CellProtocolFacts, CellSemanticTag, DotbitProtocolFacts, OutPointKey,
             ResolvedInputFacts, ResolvedTxFacts, TxFacts,
@@ -5582,6 +6399,7 @@ mod tests {
             cells: vec![output_cell].into(),
         };
         crate::sync::bulk_build::build_tx_actions_list_for_bulk(
+            network,
             &[tx],
             &[resolved],
             &interner.snapshot_for_reads(),
@@ -5749,17 +6567,30 @@ mod tests {
             data: data.to_vec(),
         };
         let both_paths = |data: &[u8]| {
-            let live = crate::parser::DotbitParser::parse_account_outputs(&tx_with(data)).unwrap();
+            let _ = tx_with;
+            let live = live_protocol_outputs(
+                &dummy_tx_data(
+                    DOTBIT_PARITY_TX,
+                    false,
+                    vec![],
+                    vec![parsed_with(data)],
+                    vec![],
+                ),
+                1,
+                Network::Mainnet,
+            )
+            .unwrap();
             assert_eq!(live.unindexed_output_indices, vec![0]);
             let bulk = parse_protocol_facts(
                 &parsed_with(data),
                 CellSemanticTag::Dotbit,
+                Network::Mainnet,
                 &crate::parser::dotbit::DotbitWitnessBundle::default(),
                 None,
                 &DOTBIT_PARITY_TX,
                 0,
-            )
-            .unwrap();
+                1,
+            );
             assert!(bulk.is_none());
         };
 
@@ -5823,17 +6654,6 @@ mod tests {
             witnesses: vec![],
         };
 
-        // Live: the partition indexes it, so CF_DOTBIT_OUTPOINT carries its id.
-        let live = crate::parser::DotbitParser::parse_account_outputs(&tx).unwrap();
-        assert!(live.unindexed_output_indices.is_empty(), "{live:?}");
-        assert_eq!(live.accounts.len(), 1);
-        let live_id: [u8; 20] = live.accounts[0]
-            .account
-            .account_id
-            .clone()
-            .try_into()
-            .unwrap();
-
         // Bulk: the cell's protocol facts carry the same id.
         let parsed = crate::parser::cell::ParsedCell {
             capacity: 300_00000000,
@@ -5849,16 +6669,39 @@ mod tests {
             data_size: 94,
             data: crate::rpc::parse_hex_to_bytes(data_hex),
         };
+        // Live: the one read indexes it, so CF_DOTBIT_OUTPOINT carries its id.
+        let _ = tx;
+        let live = live_protocol_outputs(
+            &dummy_tx_data(
+                DOTBIT_PARITY_TX,
+                false,
+                vec![],
+                vec![parsed.clone()],
+                vec![],
+            ),
+            1,
+            Network::Mainnet,
+        )
+        .unwrap();
+        assert!(live.unindexed_output_indices.is_empty(), "{live:?}");
+        assert_eq!(live.dotbit_accounts.len(), 1);
+        let live_id: [u8; 20] = live.dotbit_accounts[0]
+            .account
+            .account_id
+            .clone()
+            .try_into()
+            .unwrap();
+
         let bulk_id = match parse_protocol_facts(
             &parsed,
             CellSemanticTag::Dotbit,
+            Network::Mainnet,
             &crate::parser::dotbit::DotbitWitnessBundle::default(),
             None,
             &DOTBIT_PARITY_TX,
             0,
-        )
-        .unwrap()
-        {
+            1,
+        ) {
             Some(CellProtocolFacts::Dotbit(dotbit)) => dotbit.account_id,
             other => panic!("bulk must index the nameless account: {other:?}"),
         };
@@ -5892,6 +6735,7 @@ mod tests {
     /// marker is a lost index row: the live builder stops with the outpoint.
     #[test]
     fn live_dotbit_input_without_id_or_unindexed_marker_fails_fast() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = dummy_tx_data(
             DOTBIT_PARITY_TX,
             false,
@@ -5920,6 +6764,7 @@ mod tests {
         let script_hashes =
             crate::sync::types::derive_input_script_hashes([&tx], &cell_info, &empty_cell_info);
         let err = match build_activity_input_views(
+            network,
             &tx,
             77,
             ActivityInputIndexes {
@@ -5928,9 +6773,8 @@ mod tests {
                 script_hashes: &script_hashes,
                 dao_withdraw_outpoints: &empty_dao_outpoints,
                 dao_compensations: &empty_dao_comp,
-                dotbit_ids: &empty_ids,
-                dotbit_unindexed: &HashSet::new(),
-                bit_cell_identity_ids: &empty_ids,
+                item_ids: &empty_ids,
+                unindexed_inputs: &HashSet::new(),
                 dotcell_inputs: &empty_dotcell,
                 das_actions: &NO_DAS_ACTIONS,
             },
@@ -6000,6 +6844,7 @@ mod tests {
 
     #[test]
     fn test_parse_udt_outputs_preserves_output_index() {
+        let network = crate::parser::registry::Network::Mainnet;
         let lock = crate::rpc::Script {
             code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
                 .to_string(),
@@ -6036,7 +6881,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let parsed = parse_udt_outputs(&tx).unwrap();
+        let parsed = parse_udt_outputs(network, &tx).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0, 1);
         assert_eq!(parsed[0].1.amount, 1);
@@ -6048,6 +6893,7 @@ mod tests {
     /// gone with the fallback.)
     #[test]
     fn test_parse_udt_outputs_reads_no_store_for_a_non_udt_pair() {
+        let network = crate::parser::registry::Network::Mainnet;
         let lock = crate::rpc::Script {
             code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8"
                 .to_string(),
@@ -6074,11 +6920,12 @@ mod tests {
             witnesses: vec![],
         };
 
-        assert!(parse_udt_outputs(&tx).unwrap().is_empty());
+        assert!(parse_udt_outputs(network, &tx).unwrap().is_empty());
     }
 
     #[test]
     fn test_parse_udt_outputs_errors_on_outputs_data_length_mismatch() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx = crate::rpc::TransactionView {
             hash: format!("0x{}", "bb".repeat(32)),
             version: "0x0".to_string(),
@@ -6099,7 +6946,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let err = parse_udt_outputs(&tx).unwrap_err();
+        let err = parse_udt_outputs(network, &tx).unwrap_err();
         assert!(err
             .to_string()
             .contains("transaction outputs mismatch while parsing UDT outputs"));
@@ -6107,6 +6954,7 @@ mod tests {
 
     #[test]
     fn test_resolve_input_udt_info_returns_cache_hit_without_db_lookup() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store);
@@ -6130,6 +6978,7 @@ mod tests {
         // Cache entries are trusted — no DB round-trip needed.
         // During bulk sync, cached outputs from the same batch are guaranteed valid.
         let resolved = resolve_input_udt_info_from_live_cells(
+            network,
             &writer,
             &cache,
             &[(tx_hash.clone(), output_index)],
@@ -6147,6 +6996,7 @@ mod tests {
 
     #[test]
     fn test_resolve_input_udt_info_reads_live_cells_and_refreshes_cache() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -6205,6 +7055,7 @@ mod tests {
             (live_cell.lock_script_hash(), live_cell.type_script_hash()),
         )]);
         let resolved = resolve_input_udt_info_from_live_cells(
+            network,
             &writer,
             &cache,
             &[(tx_hash.clone(), output_index)],
@@ -6508,40 +7359,6 @@ mod tests {
     }
 
     #[test]
-    fn test_load_optional_index_from_store_propagates_error() {
-        let mut cache: HashMap<Vec<u8>, Option<i32>> = HashMap::new();
-        let err = load_optional_index_from_store(&mut cache, &[0xAA; 32], "test_index", || {
-            Err(anyhow!("synthetic index read failure"))
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("failed to load test_index index"));
-        assert!(err
-            .chain()
-            .any(|cause| cause.to_string().contains("synthetic index read failure")));
-    }
-
-    #[test]
-    fn test_load_optional_index_from_store_caches_loaded_value() {
-        let mut cache: HashMap<Vec<u8>, Option<i32>> = HashMap::new();
-        let mut load_calls = 0usize;
-
-        let first = load_optional_index_from_store(&mut cache, &[0xAB; 32], "test_index", || {
-            load_calls += 1;
-            Ok(Some(7))
-        })
-        .unwrap();
-        let second = load_optional_index_from_store(&mut cache, &[0xAB; 32], "test_index", || {
-            load_calls += 1;
-            Ok(Some(9))
-        })
-        .unwrap();
-
-        assert_eq!(first, Some(7));
-        assert_eq!(second, Some(7));
-        assert_eq!(load_calls, 1);
-    }
-
-    #[test]
     fn test_grouped_mnft_consume_skips_intermediate_transfer_but_keeps_final_burn() {
         // Same-tx or later-tx re-creations are already reflected by batched output inserts.
         assert!(!should_consume_grouped_mnft_token(Some(5), 4));
@@ -6620,24 +7437,50 @@ mod tests {
         }
     }
 
+    /// The live path's `TxData` of an RPC transaction's outputs and
+    /// witnesses (no inputs), as `parse_blocks_parallel` builds it.
+    fn tx_data_of_rpc(tx: &crate::rpc::TransactionView) -> TxData {
+        let cells = tx
+            .outputs
+            .iter()
+            .zip(&tx.outputs_data)
+            .map(|(output, data)| CellParser::parse_output(output, data).unwrap())
+            .collect();
+        let hash: [u8; 32] = crate::rpc::parse_hex_to_bytes(&tx.hash).try_into().unwrap();
+        dummy_tx_data(hash, false, vec![], cells, tx.witnesses.clone())
+    }
+
+    /// Re-pinned in re-sync round C (rule 2: a `.cell` name its one read
+    /// cannot read is an ordinary cell on both paths, never a stop). It was
+    /// `dotcell_parse_error_on_live_path_is_a_precommit_invariant`, which
+    /// pinned the live batch's stop as a pre-commit invariant naming block
+    /// 22,365,400 and `tx=…, output_index=1`. Now the live read gives the name
+    /// whose own witness is missing no facts and the marker's place
+    /// (`unindexed_output_indices`), names it once in the log with the same
+    /// locator, and reads the other name; the clean transaction reads both.
     #[test]
-    fn dotcell_parse_error_on_live_path_is_a_precommit_invariant() {
+    fn dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell() {
         let mut tx = crate::parser::test_helpers::real_dotcell::T2_REGISTER_JOAOM.transaction();
         tx.witnesses.truncate(1);
-        let err = live_dotcell_name_cells(&tx, 22_365_400).unwrap_err();
-        let invariant = err
-            .downcast_ref::<PreCommitInvariantError>()
-            .expect("a DotCell parse failure is a pre-commit invariant");
-        assert_eq!(invariant.component, "dotcell name cell");
-        let msg = format!("{err:#}");
-        assert!(msg.contains("block=22365400"), "{msg}");
-        assert!(
-            msg.contains(&format!("tx={}, output_index=1", tx.hash)),
-            "{msg}"
-        );
+        let (read, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
+            live_protocol_outputs(&tx_data_of_rpc(&tx), 22_365_400, Network::Testnet).unwrap()
+        });
+        assert_eq!(read.unindexed_output_indices, vec![1]);
+        assert_eq!(read.dotcells.len(), 1);
+        assert!(read.items[0].is_some() && read.items[1].is_none());
+        for expected in [
+            "block=22365400".to_string(),
+            format!("tx={}", tx.hash),
+            "output_index=1".to_string(),
+            "reason=no witness at its output index".to_string(),
+        ] {
+            assert!(logs.contains(&expected), "`{expected}` missing in: {logs}");
+        }
 
         let clean = crate::parser::test_helpers::real_dotcell::T2_REGISTER_JOAOM.transaction();
-        assert_eq!(live_dotcell_name_cells(&clean, 1).unwrap().len(), 2);
+        let read = live_protocol_outputs(&tx_data_of_rpc(&clean), 1, Network::Testnet).unwrap();
+        assert_eq!(read.dotcells.len(), 2);
+        assert!(read.unindexed_output_indices.is_empty());
     }
 
     // ── Live write-path DAO phase-2 fee regression tests ─────────────────
@@ -7127,11 +7970,13 @@ mod tests {
             input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
             batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
         ) -> Result<TokenDailyChanges<UndatedEntityKey>> {
+            let network = crate::parser::registry::Network::Mainnet;
             let mut changes = TokenDailyChanges::<UndatedEntityKey>::new();
             for tx_data in all_tx_data {
                 let mut members: Vec<crate::sync::pipeline::TokenDailyMember> = Vec::new();
                 for cell in &tx_data.cells {
                     if let Some(type_hash) = crate::sync::pipeline::token_daily_member(
+                        network,
                         cell.type_script_hash.as_deref(),
                         cell.type_code_hash.as_deref(),
                         cell.type_hash_type,
@@ -7169,6 +8014,7 @@ mod tests {
                             })?;
                         let type_script_hash = info.type_script_hash();
                         if let Some(type_hash) = crate::sync::pipeline::token_daily_member(
+                            network,
                             type_script_hash.as_ref().map(|hash| hash.as_slice()),
                             info.type_code_hash.as_ref().map(|hash| hash.as_slice()),
                             info.type_hash_type,
@@ -7190,87 +8036,47 @@ mod tests {
             Ok(changes)
         }
 
-        /// Mirror the parser's object collection membership for a fixture
-        /// that contains actual `.cell` outputs and spends.
+        /// Mirror the parser's created side of the object dailies for a
+        /// fixture that contains actual `.cell` outputs and spends: each
+        /// output its one read reads as an item of a collection (the consumed
+        /// side is the writer's, `consumed_item_dailies`).
         fn object_daily_from_cells(
             all_tx_data: &[TxData],
-            input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
-            batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
+            protocol_outputs: &[LiveProtocolOutputs],
         ) -> Result<(
             crate::sync::types::BlockIndexChanges<MnftTypeIndex>,
             EntityDailyChanges<UndatedEntityKey>,
         )> {
             let mut indexes = crate::sync::types::BlockIndexChanges::new();
             let mut changes = EntityDailyChanges::new();
-            for tx in all_tx_data {
-                for cell in &tx.cells {
-                    if let (Some(type_hash), Some(code_hash), Some(args)) = (
-                        cell.type_script_hash.as_ref(),
-                        cell.type_code_hash.as_ref(),
-                        cell.type_args.as_ref(),
-                    ) {
-                        if let Some(collection_id) =
-                            crate::sync::dao_helpers::classify_object_collection_id(
-                                code_hash, 1, args,
-                            )
-                        {
-                            indexes.entry(tx.block_number).or_default().insert(
-                                type_hash.clone(),
-                                MnftTypeIndex {
-                                    collection_id: collection_id.clone(),
-                                },
-                            );
-                            let occupied = occupied_capacity_shannons_i64(
-                                cell.lock_args.len(),
-                                cell.type_args.as_ref().map(|args| args.len()),
-                                cell.data_size,
-                            );
-                            changes.add(
-                                tx.block_number,
-                                collection_id,
-                                i128::from(cell.capacity),
-                                i128::from(occupied),
-                            )?;
-                        }
-                    }
-                }
-                if tx.is_cellbase {
-                    continue;
-                }
-                for input in &tx.inputs {
-                    let key = (
-                        input.previous_tx_hash.to_vec(),
-                        parsed_input_outpoint_index_i16(
-                            input.previous_output_index,
-                            "fixture object daily",
-                        )?,
+            for (tx, outputs) in all_tx_data.iter().zip(protocol_outputs) {
+                for (cell, item) in tx.cells.iter().zip(&outputs.items) {
+                    let (Some(type_hash), Some(item)) = (cell.type_script_hash.as_ref(), item)
+                    else {
+                        continue;
+                    };
+                    let Some(collection_id) =
+                        crate::sync::bulk_build::owners::object::nft_collection_of_item(item)
+                    else {
+                        continue;
+                    };
+                    indexes.entry(tx.block_number).or_default().insert(
+                        type_hash.clone(),
+                        MnftTypeIndex {
+                            collection_id: collection_id.clone(),
+                        },
                     );
-                    let info = input_cell_info
-                        .get(&key)
-                        .or_else(|| batch_cell_infos.get(&key))
-                        .ok_or_else(|| {
-                            anyhow!(
-                                "fixture object input cell missing: outpoint=0x{}:{}",
-                                hex::encode(&key.0),
-                                key.1
-                            )
-                        })?;
-                    if let Some(code_hash) = info.type_code_hash.as_ref() {
-                        if let Some(collection_id) =
-                            crate::sync::dao_helpers::classify_object_collection_id(
-                                code_hash,
-                                1,
-                                info.type_args.as_deref().unwrap_or(&[]),
-                            )
-                        {
-                            changes.add(
-                                tx.block_number,
-                                collection_id,
-                                -i128::from(info.capacity),
-                                -i128::from(info.occupied_capacity()),
-                            )?;
-                        }
-                    }
+                    let occupied = occupied_capacity_shannons_i64(
+                        cell.lock_args.len(),
+                        cell.type_args.as_ref().map(|args| args.len()),
+                        cell.data_size,
+                    );
+                    changes.add(
+                        tx.block_number,
+                        collection_id,
+                        i128::from(cell.capacity),
+                        i128::from(occupied),
+                    )?;
                 }
             }
             Ok((indexes, changes))
@@ -7382,8 +8188,9 @@ mod tests {
             blocks: Vec<BlockResponseWithCycles>,
             token_daily: FixtureTokenDaily,
         ) -> Result<crate::sync::types::BatchWriteMetrics> {
+            let network = crate::parser::registry::Network::Mainnet;
             let (all_parsed_blocks, mut all_tx_data, all_input_outpoints) =
-                parse_blocks_parallel(&blocks)?;
+                parse_blocks_parallel(network, &blocks)?;
 
             let mut batch_cell_infos: HashMap<(Vec<u8>, i16), PositionedCellInfo> = HashMap::new();
             for tx_data in &all_tx_data {
@@ -7393,8 +8200,12 @@ mod tests {
                     // Mirror the parser's Pass 1 (`pipeline.rs`): UDT outputs
                     // carry their parsed amount into `batch_cell_infos`, which
                     // is what the write path persists as live cell state.
-                    let udt_amount =
-                        parse_parsed_cell_udt_amount(cell, &tx_data.hash, output_index_i16)?;
+                    let udt_amount = parse_parsed_cell_udt_amount(
+                        network,
+                        cell,
+                        &tx_data.hash,
+                        output_index_i16,
+                    )?;
                     batch_cell_infos.insert(
                         (tx_data.hash.to_vec(), output_index_i16),
                         PositionedCellInfo::new(
@@ -7414,6 +8225,7 @@ mod tests {
                 .get_full_cells_info_batch_chunk(&outpoint_refs)?;
 
             compute_parser_input_capacities_and_fees(
+                network,
                 &mut all_tx_data,
                 &input_cell_info,
                 &batch_cell_infos,
@@ -7435,8 +8247,6 @@ mod tests {
                     &input_cell_info,
                     &batch_cell_infos,
                 )?;
-            let (object_type_index_changes, object_daily_changes) =
-                object_daily_from_cells(&all_tx_data, &input_cell_info, &batch_cell_infos)?;
 
             let chain_tip = u64::try_from(all_parsed_blocks.last().unwrap().number)?;
             // What the parser's pass 3 ships with a live batch.
@@ -7445,6 +8255,14 @@ mod tests {
                 &input_cell_info,
                 &batch_cell_infos,
             );
+            // The one protocol read of every transaction, as the parser's
+            // precompute ships it.
+            let protocol_outputs = all_tx_data
+                .iter()
+                .map(|tx| live_protocol_outputs(tx, tx.block_number, indexer.config.network()))
+                .collect::<Result<Vec<_>>>()?;
+            let (object_type_index_changes, object_daily_changes) =
+                object_daily_from_cells(&all_tx_data, &protocol_outputs)?;
             let metrics = indexer
                 .write_parsed_batch(
                     &blocks,
@@ -7462,6 +8280,7 @@ mod tests {
                     EntityDailyChanges::new(),
                     object_type_index_changes,
                     object_daily_changes,
+                    protocol_outputs,
                     chain_tip,
                 )
                 .await?;
@@ -9717,17 +10536,25 @@ mod tests {
         use crate::parser::DotCellParser;
         use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
 
+        /// The Cells Account type script of the network these chains run on
+        /// (mainnet: the live test indexer and the bulk test seams serve
+        /// mainnet), under its namespace. The names' data and records are the
+        /// captured testnet registrations' (neither embeds the namespace);
+        /// they ran under the testnet script and namespace, which the union
+        /// registry read on mainnet, until the namespace became a fact of the
+        /// network (re-sync round C, rule 4), under which a testnet-namespace
+        /// cell on mainnet is no name.
         pub(crate) fn account_type_script() -> Script {
             Script {
-                code_hash: fixture::ACCOUNT_TYPE_CODE_HASH_TESTNET.to_string(),
+                code_hash: fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET.to_string(),
                 hash_type: "type".to_string(),
-                args: fixture::NAMESPACE_ARGS_TESTNET.to_string(),
+                args: fixture::NAMESPACE_ARGS_MAINNET.to_string(),
             }
         }
 
         fn account_lock_script() -> Script {
             Script {
-                code_hash: fixture::ACCOUNT_LOCK_CODE_HASH_TESTNET.to_string(),
+                code_hash: fixture::ACCOUNT_LOCK_CODE_HASH_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: "0x".to_string(),
             }
@@ -9924,7 +10751,7 @@ mod tests {
             }
 
             let namespace: [u8; 20] =
-                crate::rpc::parse_hex_to_bytes(fixture::NAMESPACE_ARGS_TESTNET)
+                crate::rpc::parse_hex_to_bytes(fixture::NAMESPACE_ARGS_MAINNET)
                     .try_into()
                     .unwrap();
             let maria_owner: [u8; 20] =
@@ -9935,7 +10762,10 @@ mod tests {
                 crate::rpc::parse_hex_to_bytes("0x69e8165efb4cb3b2cd62300e7d16f41a1c65ceab")
                     .try_into()
                     .unwrap();
-            assert!(store.get_identity(&joaom_id()).unwrap().is_some());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &joaom_id())
+                .unwrap()
+                .is_some());
             assert!(store.get_dotcell_ring(&namespace).unwrap().is_some());
 
             // Fork at 101: the registration is undone, the predecessor goes
@@ -9943,10 +10773,16 @@ mod tests {
             store.rollback_to_block(101).unwrap();
 
             assert!(
-                store.get_identity(&joaom_id()).unwrap().is_none(),
+                store
+                    .get_identity(IdentityStandard::DotCell, &joaom_id())
+                    .unwrap()
+                    .is_none(),
                 "the registered name is gone"
             );
-            let maria = store.get_identity(&maria_id()).unwrap().expect("maria");
+            let maria = store
+                .get_identity(IdentityStandard::DotCell, &maria_id())
+                .unwrap()
+                .expect("maria");
             assert!(maria.is_live);
             match &maria.extra {
                 IdentityExtra::DotCell {
@@ -10025,7 +10861,10 @@ mod tests {
 
             // Fork at 100: nothing `.cell` is left.
             store.rollback_to_block(100).unwrap();
-            assert!(store.get_identity(&maria_id()).unwrap().is_none());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &maria_id())
+                .unwrap()
+                .is_none());
             assert!(store
                 .list_dotcell_names_by_owner20(&maria_owner, None, 10)
                 .unwrap()
@@ -10204,20 +11043,26 @@ mod tests {
             blocks
         }
 
-        /// #10: a DotCell parse failure is deterministic. Live must stop the way
-        /// bulk does — a pre-commit invariant, no cleanup, no retry — and both
-        /// must say where: the same tx/output locator.
+        /// Re-pinned in re-sync round C (rule 2: a `.cell` name its one read
+        /// cannot read is an ordinary cell on both paths, never a stop). It
+        /// was `a_dotcell_parse_error_stops_live_like_bulk_with_the_same_locator`
+        /// (#10), which pinned the stop of both paths on the new name whose
+        /// own-index witness is missing: the bulk build's error with
+        /// `tx=0xd2…, output_index=1`, the live path's
+        /// `PreCommitInvariantError` (`FailFastPreCommitInvariant`) naming
+        /// block 102, the tip left at 101. Now neither path stops: the name
+        /// is no name (no identity row; the other name of the transaction is
+        /// indexed), its out point carries the unindexed-protocol marker, and
+        /// no activity names it.
         #[tokio::test]
-        async fn a_dotcell_parse_error_stops_live_like_bulk_with_the_same_locator() {
+        async fn a_dotcell_name_neither_path_can_read_is_an_ordinary_cell() {
             let _guard =
                 crate::db::writer::activities::test_detector_override::without_extra_detectors();
             let blocks = registration_blocks_missing_the_new_names_witness();
-            let locator = format!("tx=0x{}, output_index=1", hex::encode([0xd2u8; 32]));
 
-            let bulk_err = crate::sync::materialize_bulk_artifacts_for_test(&blocks)
-                .expect_err("bulk build must stop on the malformed name cell");
-            let bulk_msg = format!("{bulk_err:#}");
-            assert!(bulk_msg.contains(&locator), "bulk: {bulk_msg}");
+            let bulk = crate::sync::materialize_bulk_artifacts_for_test(&blocks)
+                .expect("an unreadable name stops no bulk sync");
+            assert_eq!(bulk.sync_status.tip_block_number, 102);
 
             let dir = tempfile::tempdir().unwrap();
             let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
@@ -10225,31 +11070,35 @@ mod tests {
             store
                 .set_secondary_epoch_reward(61_369_863_013_698)
                 .unwrap();
-            let mut blocks = blocks.into_iter();
-            for block in blocks.by_ref().take(2) {
+            for block in blocks {
                 super::live_dao_fee::write_live_block(&indexer, block)
                     .await
-                    .unwrap();
+                    .expect("an unreadable name stops no live batch");
             }
-            let live_err = super::live_dao_fee::write_live_block(&indexer, blocks.next().unwrap())
-                .await
-                .expect_err("live sync must stop on the malformed name cell");
+            assert_eq!(store.get_sync_status().unwrap().tip_block_number, 102);
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &joaom_id())
+                .unwrap()
+                .is_none());
+            assert!(store
+                .get_identity(IdentityStandard::DotCell, &maria_id())
+                .unwrap()
+                .is_some());
+            assert!(store
+                .is_unindexed_protocol_outpoint(&[0xd2; 32], 1)
+                .unwrap());
+            let (block, tx_index) = store.get_tx_location(&[0xd2; 32]).unwrap().unwrap();
+            let actions = store
+                .get_tx_actions(block, tx_index, &[0xd2; 32])
+                .unwrap()
+                .expect("the registration's activity row");
             assert!(
-                live_err.downcast_ref::<PreCommitInvariantError>().is_some(),
-                "a deterministic parse failure must be a pre-commit invariant: {live_err:#}"
-            );
-            assert_eq!(
-                crate::sync::pipeline::classify_batch_write_failure(&live_err),
-                crate::sync::pipeline::BatchWriteFailurePolicy::FailFastPreCommitInvariant,
-                "live must not clean up and retry a block bulk rejects"
-            );
-            let live_msg = format!("{live_err:#}");
-            assert!(live_msg.contains(&locator), "live: {live_msg}");
-            assert!(live_msg.contains("block=102"), "live: {live_msg}");
-            assert_eq!(
-                store.get_sync_status().unwrap().tip_block_number,
-                101,
-                "nothing of the rejected block was committed"
+                !actions
+                    .protocol_actions
+                    .iter()
+                    .any(|action| action.metadata.raw().contains("joaom")),
+                "no action names the ordinary cell: {:?}",
+                actions.protocol_actions
             );
         }
 
@@ -10424,7 +11273,10 @@ mod tests {
             }
 
             let id = DotCellParser::derive_id("lapsed");
-            let entry = store.get_identity(&id).unwrap().expect("lapsed.cell");
+            let entry = store
+                .get_identity(IdentityStandard::DotCell, &id)
+                .unwrap()
+                .expect("lapsed.cell");
             assert_eq!(
                 entry.created_at_block, 102,
                 "a takeover starts a new holding"
@@ -10566,7 +11418,7 @@ mod tests {
 
             // Both names are identities of the `.cell` collection.
             let maria = store
-                .get_identity(&maria_id())
+                .get_identity(IdentityStandard::DotCell, &maria_id())
                 .unwrap()
                 .expect("maria.cell indexed");
             assert_eq!(maria.standard, IdentityStandard::DotCell);
@@ -10593,7 +11445,7 @@ mod tests {
             );
 
             let joaom = store
-                .get_identity(&joaom_id())
+                .get_identity(IdentityStandard::DotCell, &joaom_id())
                 .unwrap()
                 .expect("joaom.cell indexed");
             let joaom_owner = match &joaom.extra {
@@ -11031,13 +11883,13 @@ mod tests {
             FUNDING_CAPACITY,
         };
         use super::*;
-        use crate::parser::udt::XUDT_CODE_HASH_TYPE;
+        use crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
         use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
         use ckbadger_store::TokenDailyDelta;
 
         fn xudt_type() -> Script {
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", "5c".repeat(32)),
             }
@@ -13573,6 +14425,7 @@ mod tests {
         #[tokio::test]
         async fn a_cell_has_its_amount_and_its_script_a_token_row_exactly_for_a_udt_pair_on_both_paths(
         ) {
+            let network = crate::parser::registry::Network::Mainnet;
             use crate::parser::registry::{udt_category_pairs_for_test, HASH_TYPES};
             const CELL: u64 = 200_00000000;
             const FEE: u64 = 1_00000000;
@@ -13580,7 +14433,7 @@ mod tests {
                 crate::db::writer::activities::test_detector_override::without_extra_detectors();
 
             let mut pairs: Vec<([u8; 32], i16)> = Vec::new();
-            for (_, code_hash, _) in udt_category_pairs_for_test() {
+            for (_, code_hash, _) in udt_category_pairs_for_test(network) {
                 for hash_type in HASH_TYPES {
                     pairs.push((code_hash, hash_type));
                 }
@@ -13659,7 +14512,7 @@ mod tests {
             for (place, ((code_hash, hash_type), script)) in pairs.iter().zip(&scripts).enumerate()
             {
                 let pair = format!("0x{} by hash type {hash_type}", hex::encode(code_hash));
-                let by_rule = UdtParser::is_udt_code_hash_bytes(code_hash, *hash_type);
+                let by_rule = UdtParser::is_udt_code_hash_bytes(network, code_hash, *hash_type);
                 let cell = &payloads
                     [ckbadger_store::keys::encode_outpoint(&[0xf1; 32], place as i16).as_slice()];
                 assert_eq!(
@@ -13691,7 +14544,7 @@ mod tests {
             );
             assert_eq!(
                 udt_pairs,
-                udt_category_pairs_for_test().len(),
+                udt_category_pairs_for_test(network,).len(),
                 "the UDT pairs are the registry's `udt` category, each once"
             );
             // Every cell is consumed in 102: no holder is left on either path.
@@ -13713,12 +14566,17 @@ mod tests {
         /// the verdict is the detector's reading of its supply in.
         #[tokio::test]
         async fn a_bulk_built_stablepp_transaction_reads_the_consumed_rusd_amount() {
+            let network = crate::parser::registry::Network::Mainnet;
             let (asset_code, asset_hash_type) = (
                 crate::rpc::parse_hex_to_bytes(crate::parser::stablepp::ASSET_CODE_HASH_MAINNET),
                 1i16,
             );
             assert_eq!(
-                crate::parser::UdtParser::is_udt_code_hash_bytes(&asset_code, asset_hash_type),
+                crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    network,
+                    &asset_code,
+                    asset_hash_type
+                ),
                 Some(crate::parser::UdtStandard::XudtCompatible),
                 "RUSD's asset is a deployment of the compatible list"
             );
@@ -16134,7 +16992,10 @@ mod tests {
             let id_b = typed_script(type_id_hash, 0xb1);
             let generic = typed_script(format!("0x{}", hex::encode([0x42; 32])), 0xc1);
             let generic_reference = ScriptParser::compute_script_hash(&generic);
-            let xudt = typed_script(crate::parser::udt::XUDT_CODE_HASH_TYPE.to_string(), 0xd1);
+            let xudt = typed_script(
+                crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
+                0xd1,
+            );
             let xudt_reference = ScriptParser::compute_script_hash(&xudt);
             let generic_user_lock = Script {
                 code_hash: format!("0x{}", hex::encode(&generic_reference)),
@@ -16441,7 +17302,7 @@ mod tests {
     mod live_token_binding {
         use super::live_dao_fee::{block, cellbase_tx, indexer_for_live_write_test, lock_script};
         use super::*;
-        use crate::parser::udt::XUDT_CODE_HASH_TYPE;
+        use crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
         use crate::parser::ScriptParser;
         use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
         use crate::sync::materialize_bulk_artifacts_for_test;
@@ -16469,7 +17330,7 @@ mod tests {
         /// rule exists for.
         fn xudt_type_script(owner_byte: u8) -> Script {
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", format!("{owner_byte:02x}").repeat(32)),
             }
@@ -16764,7 +17625,7 @@ mod tests {
             args.extend_from_slice(&1u32.to_le_bytes());
             args.extend_from_slice(&molecule_table(&[extension]));
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", hex::encode(args)),
             }
@@ -18475,7 +19336,7 @@ mod tests {
                 &script_vec_naming_unique_cell(),
             ));
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!("0x{}", hex::encode(args)),
             }
@@ -18879,7 +19740,7 @@ mod tests {
         /// Supply token `seed` owned by `supply_omnilock_by(seed, lock_by)`.
         fn supply_token_type_by(seed: u8, lock_by: &str) -> Script {
             Script {
-                code_hash: XUDT_CODE_HASH_TYPE.to_string(),
+                code_hash: XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
                 hash_type: "type".to_string(),
                 args: format!(
                     "0x{}",

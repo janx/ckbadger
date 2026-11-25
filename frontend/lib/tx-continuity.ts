@@ -47,6 +47,9 @@ export function txContinuity(
       return [];
     const file = inputDisplay?.kind === 'file' && outputDisplay?.kind === 'file';
     if (!file && tile.kind !== 'objects' && tile.kind !== 'identities') return [];
+    // An item continues only into the same item: an output the API gives no display (one the
+    // indexer's read cannot read, an ordinary cell, re-sync round C) carries no item across.
+    if (!outputDisplay) return [];
     return [
       {
         from,

@@ -87,10 +87,12 @@ pub use code_cells::{
 };
 pub use dao_ops::{dao_compensation_for_entry_at, dao_frozen_request_compensation};
 pub use global_bucket::{classify_global_bucket, ClassifiedTxActions, GlobalBucket};
+pub use identity_ops::decode_identity_data_row;
 pub use indexer_activity::{
     runtime_heartbeat_is_silent, IndexerActivity, RUNTIME_HEARTBEAT_INTERVAL,
     RUNTIME_HEARTBEAT_SILENT_AFTER_SECS,
 };
+pub use keys::ItemById;
 #[cfg(any(test, feature = "test-store"))]
 pub use layout_ops::earlier_layout_for_test;
 pub use layout_ops::{

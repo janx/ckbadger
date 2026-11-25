@@ -46,13 +46,18 @@ const TOKEN_INFO_TOTAL_SUPPLY_DATA_LEN: usize = 16;
 pub(crate) const UNIQUE_CELL_CODE_HASH_MAINNET: &str =
     "0x2c8c11c985da60b0a330c61a85507416d6382c130ba67f0c47ab071e00aec628";
 
-/// Whether a type script's pair runs the Unique Cell: the registry's Unique
-/// Cell pairs (`ProtocolRegistry::is_unique_cell`: its registered reference
-/// and its binary by every data hash type), the one recognition on both sync
-/// paths (resync fix round S1). The Unique Cell's code hash by another hash
-/// type runs no Unique Cell.
-pub(crate) fn is_unique_cell(code_hash: &[u8], hash_type: i16) -> bool {
-    crate::parser::registry::PROTOCOL_REGISTRY.is_unique_cell(code_hash, hash_type)
+/// Whether a type script's pair runs the Unique Cell on `network`: the
+/// registry's Unique Cell pairs of that network
+/// (`ProtocolRegistry::is_unique_cell_on`: its registered reference and its
+/// binary by every data hash type), the one recognition on both sync paths
+/// (resync fix round S1). The Unique Cell's code hash by another hash type
+/// runs no Unique Cell.
+pub(crate) fn is_unique_cell(
+    network: crate::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
+    crate::parser::registry::PROTOCOL_REGISTRY.is_unique_cell_on(network, code_hash, hash_type)
 }
 
 /// A transaction output that can be the Unique Cell an xUDT extension names:
@@ -92,6 +97,7 @@ pub(crate) fn unique_cell_candidate(type_args: &[u8], data: &[u8]) -> Option<Uni
 /// no such cell exists. The hash type is read because the registry's pair is
 /// the one rule, not because a cell on chain needs it.
 pub(crate) fn bound_unique_cell<'c, T>(
+    network: crate::parser::registry::Network,
     candidates: impl DoubleEndedIterator<Item = T>,
     args: &[u8],
     args_of: impl Fn(&T) -> &'c [u8],
@@ -100,7 +106,7 @@ pub(crate) fn bound_unique_cell<'c, T>(
     candidates.rev().find(|candidate| {
         args_of(candidate) == args && {
             let (code_hash, hash_type) = pair_of(candidate);
-            is_unique_cell(code_hash, hash_type)
+            is_unique_cell(network, code_hash, hash_type)
         }
     })
 }
@@ -109,13 +115,18 @@ pub(crate) fn bound_unique_cell<'c, T>(
 // Omnilock functions
 // ---------------------------------------------------------------------------
 
-/// Whether a lock script's pair runs Omnilock: the registry's Omnilock pairs
-/// (`PROTOCOL_REGISTRY.script`), each registered reference and each version's
-/// binary by the data hash types. Omnilock's code hash by another hash type
-/// runs no Omnilock and claims nothing.
-pub(crate) fn is_omnilock(code_hash: &[u8], hash_type: i16) -> bool {
+/// Whether a lock script's pair runs Omnilock on `network`: the registry's
+/// Omnilock pairs of that network (`PROTOCOL_REGISTRY.script_on`), each
+/// registered reference and each version's binary by the data hash types.
+/// Omnilock's code hash by another hash type, or the other network's Type
+/// ID, runs no Omnilock and claims nothing.
+pub(crate) fn is_omnilock(
+    network: crate::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> bool {
     use crate::parser::registry::{RegisteredScript, StandardLock, PROTOCOL_REGISTRY};
-    PROTOCOL_REGISTRY.script(code_hash, hash_type)
+    PROTOCOL_REGISTRY.script_on(network, code_hash, hash_type)
         == Some(RegisteredScript::StandardLock(StandardLock::Omnilock))
 }
 
@@ -407,10 +418,12 @@ fn live_unique_cell_candidates(
 /// [`bound_unique_cell`] over a live transaction's candidates: the output an
 /// extension naming `args` binds (its info, and which output it is).
 fn live_bound_unique_cell<'a, 'c>(
+    network: crate::parser::registry::Network,
     candidates: &'a [LiveUniqueCandidate<'c>],
     args: &[u8],
 ) -> Option<&'a LiveUniqueCandidate<'c>> {
     bound_unique_cell(
+        network,
         candidates.iter(),
         args,
         |candidate| candidate.args,
@@ -540,13 +553,16 @@ impl OnchainTokenInfoTimeline {
 /// What it lets through beside bindings is a batch that creates a Unique
 /// Cell which binds nothing; the stage then collects no binding and writes
 /// no row.
-pub(crate) fn creates_a_unique_cell(all_tx_data: &[TxData]) -> bool {
+pub(crate) fn creates_a_unique_cell(
+    network: crate::parser::registry::Network,
+    all_tx_data: &[TxData],
+) -> bool {
     all_tx_data.iter().any(|tx_data| {
         tx_data.cells.iter().any(|cell| {
             cell.type_code_hash
                 .as_deref()
                 .zip(cell.type_hash_type)
-                .is_some_and(|(code_hash, hash_type)| is_unique_cell(code_hash, hash_type))
+                .is_some_and(|(code_hash, hash_type)| is_unique_cell(network, code_hash, hash_type))
         })
     })
 }
@@ -695,6 +711,7 @@ pub(crate) type OutpointTypeHashes<'a> = HashMap<(&'a [u8], i32), &'a [u8]>;
 /// batch; without it a transfer of an already-issued token would look like a
 /// mint (see [`collect_issuance_cooccurrence_binding`]).
 pub(crate) fn collect_token_onchain_info(
+    network: crate::parser::registry::Network,
     all_tx_data: &[TxData],
     persisted_input_types: &OutpointTypeHashes<'_>,
 ) -> HashMap<Vec<u8>, OnchainTokenInfoTimeline> {
@@ -732,8 +749,12 @@ pub(crate) fn collect_token_onchain_info(
                 let Some(type_hash_type) = cell.type_hash_type else {
                     continue;
                 };
-                if !crate::parser::UdtParser::is_udt_code_hash_bytes(type_code_hash, type_hash_type)
-                    .is_some_and(|standard| standard.is_xudt())
+                if !crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    network,
+                    type_code_hash,
+                    type_hash_type,
+                )
+                .is_some_and(|standard| standard.is_xudt())
                 {
                     continue;
                 }
@@ -755,7 +776,8 @@ pub(crate) fn collect_token_onchain_info(
                     if extension.args.len() != UNIQUE_TYPE_ARGS_LEN {
                         continue;
                     }
-                    if let Some(named) = live_bound_unique_cell(&unique_candidates, &extension.args)
+                    if let Some(named) =
+                        live_bound_unique_cell(network, &unique_candidates, &extension.args)
                     {
                         named_unique_outputs.push(named.output_index);
                         record_binding(
@@ -774,6 +796,7 @@ pub(crate) fn collect_token_onchain_info(
 
         // -- 2. issuance co-occurrence binding (heuristic) ------------------
         if let Some((token_type_hash, info)) = collect_issuance_cooccurrence_binding(
+            network,
             tx_data,
             &named_unique_outputs,
             &batch_output_types,
@@ -891,6 +914,7 @@ pub(crate) fn issuance_cooccurrence<'a, 'i, C: Copy>(
 /// `ResolvedTxFacts::resolved_inputs`; both paths must classify mints
 /// identically or the same chain yields different stored metadata.
 fn collect_issuance_cooccurrence_binding(
+    network: crate::parser::registry::Network,
     tx_data: &TxData,
     named_unique_outputs: &[usize],
     batch_output_types: &OutpointTypeHashes<'_>,
@@ -900,12 +924,13 @@ fn collect_issuance_cooccurrence_binding(
         tx_data.cells.iter().enumerate(),
         |(output_index, cell)| {
             let (code_hash, hash_type) = cell.type_code_hash.as_deref().zip(cell.type_hash_type)?;
-            (is_unique_cell(code_hash, hash_type) && !named_unique_outputs.contains(&output_index))
-                .then_some(cell.data.as_slice())
+            (is_unique_cell(network, code_hash, hash_type)
+                && !named_unique_outputs.contains(&output_index))
+            .then_some(cell.data.as_slice())
         },
         |(_, cell)| {
             let (code_hash, hash_type) = cell.type_code_hash.as_deref().zip(cell.type_hash_type)?;
-            if !crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, hash_type)
+            if !crate::parser::UdtParser::is_udt_code_hash_bytes(network, code_hash, hash_type)
                 .is_some_and(|standard| standard.is_xudt())
             {
                 return None;
@@ -974,6 +999,7 @@ pub(crate) fn supply_omnilock_claimant(lock_script_hash: &[u8]) -> MaxSupplyClai
 
 /// Every max-supply claim of a batch, per token, in chain order.
 pub(crate) fn collect_token_max_supply_observations(
+    network: crate::parser::registry::Network,
     all_tx_data: &[TxData],
 ) -> HashMap<Vec<u8>, MaxSupplyClaims> {
     let mut observations = HashMap::new();
@@ -982,7 +1008,7 @@ pub(crate) fn collect_token_max_supply_observations(
         let unique_candidates = live_unique_cell_candidates(&tx_data.cells);
 
         for (output_index, cell) in tx_data.cells.iter().enumerate() {
-            if !is_omnilock(&cell.lock_code_hash, cell.lock_hash_type) {
+            if !is_omnilock(network, &cell.lock_code_hash, cell.lock_hash_type) {
                 continue;
             }
 
@@ -1024,8 +1050,12 @@ pub(crate) fn collect_token_max_supply_observations(
             let Some(type_hash_type) = cell.type_hash_type else {
                 continue;
             };
-            if !crate::parser::UdtParser::is_udt_code_hash_bytes(type_code_hash, type_hash_type)
-                .is_some_and(|standard| standard.is_xudt())
+            if !crate::parser::UdtParser::is_udt_code_hash_bytes(
+                network,
+                type_code_hash,
+                type_hash_type,
+            )
+            .is_some_and(|standard| standard.is_xudt())
             {
                 continue;
             }
@@ -1049,8 +1079,9 @@ pub(crate) fn collect_token_max_supply_observations(
                 }
                 // The extension rule: the Unique Cell it binds, by its pair,
                 // and that cell's total supply.
-                let Some(max_supply) = live_bound_unique_cell(&unique_candidates, &extension.args)
-                    .and_then(|named| named.info.total_supply)
+                let Some(max_supply) =
+                    live_bound_unique_cell(network, &unique_candidates, &extension.args)
+                        .and_then(|named| named.info.total_supply)
                 else {
                     continue;
                 };
@@ -1082,6 +1113,7 @@ pub(crate) fn collect_token_max_supply_observations(
 /// lost amount. So this rule records an amount for every cell of a UDT pair
 /// whose data is that long, and a change to it is a change to that reading.
 pub(crate) fn parse_parsed_cell_udt_amount(
+    network: crate::parser::registry::Network,
     cell: &crate::parser::cell::ParsedCell,
     tx_hash: &[u8],
     output_index: i16,
@@ -1089,7 +1121,7 @@ pub(crate) fn parse_parsed_cell_udt_amount(
     let standard = if let (Some(type_code_hash), Some(hash_type)) =
         (cell.type_code_hash.as_deref(), cell.type_hash_type)
     {
-        crate::parser::UdtParser::is_udt_code_hash_bytes(type_code_hash, hash_type)
+        crate::parser::UdtParser::is_udt_code_hash_bytes(network, type_code_hash, hash_type)
     } else {
         None
     };
@@ -1311,7 +1343,7 @@ mod tests {
         type_args: Vec<u8>,
     ) -> crate::parser::cell::ParsedCell {
         let type_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE);
+            crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET);
         crate::parser::cell::ParsedCell {
             capacity: 100_00000000,
             lock_code_hash: vec![0x11; 32],
@@ -1385,17 +1417,19 @@ mod tests {
 
     #[test]
     fn test_parse_parsed_cell_udt_amount_allows_xudt_without_amount_payload() {
+        let network = crate::parser::registry::Network::Mainnet;
         let mut cell = dummy_xudt_cell([0xAB; 32], vec![0xCD; XUDT_TYPE_ARGS_MIN_LEN]);
         cell.data.clear();
         cell.data_size = 0;
 
         let tx_hash = [0x81; 32];
-        let amount = parse_parsed_cell_udt_amount(&cell, &tx_hash, 3).unwrap();
+        let amount = parse_parsed_cell_udt_amount(network, &cell, &tx_hash, 3).unwrap();
         assert_eq!(amount, None);
     }
 
     #[test]
     fn test_parse_parsed_cell_udt_amount_tolerates_invalid_sudt_payload() {
+        let network = crate::parser::registry::Network::Mainnet;
         // A cell using the sUDT type script but with data too short for a u128 amount
         // (a non-standard on-chain cell, e.g. testnet) is tolerated — recorded as no
         // amount rather than fail-fasting the sync (consistent with the bulk-build path
@@ -1417,7 +1451,7 @@ mod tests {
         };
 
         let tx_hash = [0x82; 32];
-        let amount = parse_parsed_cell_udt_amount(&cell, &tx_hash, 7).unwrap();
+        let amount = parse_parsed_cell_udt_amount(network, &cell, &tx_hash, 7).unwrap();
         assert_eq!(amount, None);
     }
 
@@ -1426,6 +1460,7 @@ mod tests {
     /// gave (the half that read it is gone with the hint) never made it one.
     #[test]
     fn test_parse_parsed_cell_udt_amount_of_a_non_udt_pair_is_none() {
+        let network = crate::parser::registry::Network::Mainnet;
         let amount = 15_778_600u128;
         let mut data = vec![0u8; 16];
         data.copy_from_slice(&amount.to_le_bytes());
@@ -1445,7 +1480,7 @@ mod tests {
         };
 
         let tx_hash = [0x83; 32];
-        let parsed = parse_parsed_cell_udt_amount(&cell, &tx_hash, 0).unwrap();
+        let parsed = parse_parsed_cell_udt_amount(network, &cell, &tx_hash, 0).unwrap();
         assert_eq!(
             parsed, None,
             "an amount-shaped payload under a non-UDT pair"
@@ -1493,6 +1528,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_max_supply_observations_from_omnilock_info_cells() {
+        let network = crate::parser::registry::Network::Mainnet;
         let supply_info_type_hash = [0x22; 32];
         let token_type_hash = [0x33; 32];
 
@@ -1522,7 +1558,7 @@ mod tests {
         };
 
         let tx = dummy_tx_data([0x88; 32], false, vec![], vec![info_cell.clone()], vec![]);
-        let observations = collect_token_max_supply_observations(&[tx]);
+        let observations = collect_token_max_supply_observations(network, &[tx]);
         assert_eq!(
             observations
                 .get(token_type_hash.as_slice())
@@ -1541,7 +1577,7 @@ mod tests {
         };
         let tx = dummy_tx_data([0x89; 32], false, vec![], vec![by_data], vec![]);
         assert!(
-            collect_token_max_supply_observations(&[tx]).is_empty(),
+            collect_token_max_supply_observations(network, &[tx]).is_empty(),
             "Omnilock's code hash by data claims nothing"
         );
     }
@@ -1588,6 +1624,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_max_supply_observations_from_xudt_extension_flags_0x1() {
+        let network = crate::parser::registry::Network::Mainnet;
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
         let total_supply = 42_000u128;
         let token_type_hash = [0x91; 32];
@@ -1604,7 +1641,7 @@ mod tests {
             vec![],
         );
 
-        let observations = collect_token_max_supply_observations(&[tx]);
+        let observations = collect_token_max_supply_observations(network, &[tx]);
         assert_eq!(
             observations
                 .get(token_type_hash.as_slice())
@@ -1644,6 +1681,7 @@ mod tests {
     /// metadata.
     #[test]
     fn a_forged_unique_cell_beside_the_tokens_output_claims_and_binds_nothing() {
+        let network = crate::parser::registry::Network::Mainnet;
         let args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
         let token_type_hash = [0x93; 32];
         let script_vec = encode_script_vec_with_unique_args(&args);
@@ -1660,12 +1698,12 @@ mod tests {
         );
 
         assert_eq!(
-            collect_token_max_supply_observations(std::slice::from_ref(&tx)),
+            collect_token_max_supply_observations(network, std::slice::from_ref(&tx)),
             HashMap::new(),
             "a forged Unique Cell makes no claim"
         );
         assert_eq!(
-            collect_token_onchain_info(std::slice::from_ref(&tx), &HashMap::new()),
+            collect_token_onchain_info(network, std::slice::from_ref(&tx), &HashMap::new()),
             HashMap::new(),
             "a forged Unique Cell binds no metadata"
         );
@@ -1673,6 +1711,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_max_supply_observations_from_xudt_extension_flags_0x2_witness() {
+        let network = crate::parser::registry::Network::Mainnet;
         let unique_type_args = vec![0xBC; UNIQUE_TYPE_ARGS_LEN];
         let total_supply = 100_001u128;
         let token_type_hash = [0x92; 32];
@@ -1694,7 +1733,7 @@ mod tests {
             vec![witness_hex],
         );
 
-        let observations = collect_token_max_supply_observations(&[tx]);
+        let observations = collect_token_max_supply_observations(network, &[tx]);
         assert_eq!(
             observations
                 .get(token_type_hash.as_slice())
@@ -1706,6 +1745,7 @@ mod tests {
     #[test]
     fn test_collect_token_max_supply_observations_skips_xudt_extension_flags_0x2_when_witness_invalid(
     ) {
+        let network = crate::parser::registry::Network::Mainnet;
         let unique_type_args = vec![0xCD; UNIQUE_TYPE_ARGS_LEN];
         let total_supply = 77_700u128;
         let token_type_hash = [0x93; 32];
@@ -1739,10 +1779,12 @@ mod tests {
             vec![],
         );
 
-        let mismatch_observations = collect_token_max_supply_observations(&[tx_with_hash_mismatch]);
+        let mismatch_observations =
+            collect_token_max_supply_observations(network, &[tx_with_hash_mismatch]);
         assert!(!mismatch_observations.contains_key(token_type_hash.as_slice()));
 
-        let missing_observations = collect_token_max_supply_observations(&[tx_without_witness]);
+        let missing_observations =
+            collect_token_max_supply_observations(network, &[tx_without_witness]);
         assert!(!missing_observations.contains_key(token_type_hash.as_slice()));
     }
 
@@ -1804,6 +1846,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_onchain_info_resolves_unique_cell_to_xudt() {
+        let network = crate::parser::registry::Network::Mainnet;
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
         let token_type_hash = [0x91; 32];
         let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
@@ -1819,7 +1862,7 @@ mod tests {
             vec![],
         );
 
-        let infos = collect_token_onchain_info(&[tx], &HashMap::new());
+        let infos = collect_token_onchain_info(network, &[tx], &HashMap::new());
         let bound = infos.get(token_type_hash.as_slice()).unwrap().winner();
         assert_eq!(bound.binding, OnchainInfoBinding::XudtExtension);
         assert_eq!(bound.info.name, "Token");
@@ -1830,12 +1873,13 @@ mod tests {
 
     #[test]
     fn test_collect_token_onchain_info_empty_when_no_unique_cell() {
+        let network = crate::parser::registry::Network::Mainnet;
         let token_type_hash = [0x92; 32];
         let type_args = vec![0x01; 36]; // just owner_lock_hash + flags, no extensions
         let xudt_cell = dummy_xudt_cell(token_type_hash, type_args);
         let tx = dummy_tx_data([0xF1; 32], false, vec![], vec![xudt_cell], vec![]);
 
-        let infos = collect_token_onchain_info(&[tx], &HashMap::new());
+        let infos = collect_token_onchain_info(network, &[tx], &HashMap::new());
         assert!(infos.is_empty());
     }
 
@@ -1890,6 +1934,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_onchain_info_binds_issuance_cooccurrence() {
+        let network = crate::parser::registry::Network::Mainnet;
         // RGB++ issuance shape: out[0] = Unique Cell (by code hash), out[1] = xUDT
         // whose args are a pure 32-byte owner lock hash (no flags) — the extension
         // path cannot bind this; the same-tx co-occurrence rule must.
@@ -1908,7 +1953,7 @@ mod tests {
             vec![],
         );
 
-        let infos = collect_token_onchain_info(&[tx], &HashMap::new());
+        let infos = collect_token_onchain_info(network, &[tx], &HashMap::new());
         let bound = infos
             .get(token_type_hash.as_slice())
             .expect("single-mint issuance tx with a Unique Cell output must bind token info")
@@ -1924,6 +1969,7 @@ mod tests {
     /// registered pair: no Unique Cell runs there) binds nothing.
     #[test]
     fn test_collect_token_onchain_info_cooccurrence_reads_the_unique_cell_by_its_pair() {
+        let network = crate::parser::registry::Network::Mainnet;
         let token_type_hash = [0x91; 32];
         let mut by_type = dummy_unique_info_cell_with_code_hash(
             mainnet_unique_code_hash(),
@@ -1939,13 +1985,14 @@ mod tests {
             vec![],
         );
         assert_eq!(
-            collect_token_onchain_info(&[tx], &HashMap::new()),
+            collect_token_onchain_info(network, &[tx], &HashMap::new()),
             HashMap::new()
         );
     }
 
     #[test]
     fn test_collect_token_onchain_info_cooccurrence_skips_same_batch_transfer() {
+        let network = crate::parser::registry::Network::Mainnet;
         // tx1 mints T (no unique cell). tx2 spends tx1's T output — a transfer,
         // not an issuance — while also creating a unique-typed cell. The
         // co-occurrence rule must not bind: T is not minted by tx2.
@@ -1977,7 +2024,7 @@ mod tests {
             vec![],
         );
 
-        let infos = collect_token_onchain_info(&[tx1, tx2], &HashMap::new());
+        let infos = collect_token_onchain_info(network, &[tx1, tx2], &HashMap::new());
         assert!(
             !infos.contains_key(token_type_hash.as_slice()),
             "a same-batch transfer must not be treated as an issuance"
@@ -1986,6 +2033,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_onchain_info_cooccurrence_skips_persisted_transfer_input() {
+        let network = crate::parser::registry::Network::Mainnet;
         // The token was issued in an earlier batch, so its input resolves from
         // the store rather than from this batch's outputs. It is still a
         // transfer, not an issuance, and must not adopt the Unique Cell info.
@@ -2015,7 +2063,7 @@ mod tests {
         let mut persisted_input_types: OutpointTypeHashes<'_> = HashMap::new();
         persisted_input_types.insert((previous_tx_hash.as_slice(), 0), token_type_hash.as_slice());
 
-        let infos = collect_token_onchain_info(&[tx], &persisted_input_types);
+        let infos = collect_token_onchain_info(network, &[tx], &persisted_input_types);
         assert!(
             !infos.contains_key(token_type_hash.as_slice()),
             "an input resolved from persisted store state must veto the mint classification"
@@ -2024,6 +2072,7 @@ mod tests {
 
     #[test]
     fn test_collect_token_onchain_info_cooccurrence_requires_single_minted_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Two distinct xUDT types minted alongside one unique cell: ambiguous,
         // must bind neither.
         let token_a = [0x94; 32];
@@ -2044,13 +2093,14 @@ mod tests {
             vec![],
         );
 
-        let infos = collect_token_onchain_info(&[tx], &HashMap::new());
+        let infos = collect_token_onchain_info(network, &[tx], &HashMap::new());
         assert!(!infos.contains_key(token_a.as_slice()));
         assert!(!infos.contains_key(token_b.as_slice()));
     }
 
     #[test]
     fn test_collect_token_onchain_info_extension_binding_not_displaced_by_cooccurrence() {
+        let network = crate::parser::registry::Network::Mainnet;
         // tx1 binds T via the cryptographic extension-script path ("Token"/"TKN").
         // tx2 is a co-occurrence-shaped tx for the same T with different unique
         // info; the heuristic binding must never displace the extension binding.
@@ -2091,7 +2141,7 @@ mod tests {
             vec![],
         );
 
-        let infos = collect_token_onchain_info(&[tx1, tx2], &HashMap::new());
+        let infos = collect_token_onchain_info(network, &[tx1, tx2], &HashMap::new());
         let bound = infos
             .get(token_type_hash.as_slice())
             .expect("extension binding must be present")
@@ -2108,6 +2158,7 @@ mod tests {
     /// the extension binding ("Token").
     #[test]
     fn test_collect_token_onchain_info_keeps_the_block_of_each_assignment() {
+        let network = crate::parser::registry::Network::Mainnet;
         let token_type_hash = [0x9C; 32];
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
         let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
@@ -2144,7 +2195,8 @@ mod tests {
         );
         extension_tx.block_number = 7;
 
-        let infos = collect_token_onchain_info(&[cooccurrence_tx, extension_tx], &HashMap::new());
+        let infos =
+            collect_token_onchain_info(network, &[cooccurrence_tx, extension_tx], &HashMap::new());
         let timeline = infos.get(token_type_hash.as_slice()).unwrap();
         assert_eq!(timeline.blocks().collect::<Vec<_>>(), vec![5, 7]);
         assert_eq!(timeline.winner_through(i64::MIN, 4), None);
@@ -2286,6 +2338,7 @@ mod tests {
     /// 1 another ("B"), output 2 the one minted xUDT type.
     #[test]
     fn test_the_live_co_occurrence_reads_only_the_unique_cells_no_extension_names() {
+        let network = crate::parser::registry::Network::Mainnet;
         let token = [0x9D; 32];
         let mut other_unique = dummy_unique_token_info_cell(vec![0xAC; UNIQUE_TYPE_ARGS_LEN], 0);
         // decimals 6, name "B", symbol "BB"
@@ -2304,7 +2357,7 @@ mod tests {
         };
         let none: OutpointTypeHashes<'_> = HashMap::new();
         let bound = |tx: &TxData, named: &[usize]| {
-            collect_issuance_cooccurrence_binding(tx, named, &none, &none)
+            collect_issuance_cooccurrence_binding(network, tx, named, &none, &none)
                 .map(|(token, info)| (token, info.name))
         };
         let to = |name: &str| Some((token.to_vec(), name.to_string()));
@@ -2332,6 +2385,7 @@ mod tests {
     /// co-occurrence.)
     #[test]
     fn test_collect_token_onchain_info_a_named_unique_cell_names_no_other_token() {
+        let network = crate::parser::registry::Network::Mainnet;
         let token_a = [0x9C; 32];
         let token_b = [0x9D; 32];
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
@@ -2355,7 +2409,7 @@ mod tests {
         );
         let persisted: OutpointTypeHashes<'_> =
             HashMap::from([((previous.as_slice(), 0), token_a.as_slice())]);
-        let infos = collect_token_onchain_info(&[tx], &persisted);
+        let infos = collect_token_onchain_info(network, &[tx], &persisted);
         assert_eq!(
             infos
                 .get(token_a.as_slice())
@@ -2380,23 +2434,24 @@ mod tests {
     /// extension binding, a co-occurrence) open it.
     #[test]
     fn test_creates_a_unique_cell_is_the_opener_no_binding_can_miss() {
+        let network = crate::parser::registry::Network::Mainnet;
         let unique = || dummy_unique_token_info_cell(vec![0xAB; UNIQUE_TYPE_ARGS_LEN], 42_000);
         let plain_xudt = || dummy_xudt_cell([0x9C; 32], vec![0x01; 32]);
         let tx = |cells| dummy_tx_data([0xD1; 32], false, vec![], cells, vec![]);
 
-        assert!(!creates_a_unique_cell(&[]));
-        assert!(!creates_a_unique_cell(&[tx(vec![plain_xudt()])]));
+        assert!(!creates_a_unique_cell(network, &[]));
+        assert!(!creates_a_unique_cell(network, &[tx(vec![plain_xudt()])]));
         // the Unique Cell alone: no token cell, no claim, no binding either
-        assert!(creates_a_unique_cell(&[tx(vec![unique()])]));
+        assert!(creates_a_unique_cell(network, &[tx(vec![unique()])]));
         // in any transaction of the batch, at any output
-        assert!(creates_a_unique_cell(&[
-            tx(vec![plain_xudt()]),
-            tx(vec![plain_xudt(), unique()])
-        ]));
+        assert!(creates_a_unique_cell(
+            network,
+            &[tx(vec![plain_xudt()]), tx(vec![plain_xudt(), unique()])]
+        ));
         // the Unique Cell's code hash by `type` runs no Unique Cell
         let mut by_type = unique();
         by_type.type_hash_type = Some(1);
-        assert!(!creates_a_unique_cell(&[tx(vec![by_type])]));
+        assert!(!creates_a_unique_cell(network, &[tx(vec![by_type])]));
 
         // every batch a collector binds in opens it: an extension binding…
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
@@ -2407,21 +2462,21 @@ mod tests {
             dummy_xudt_cell([0x9C; 32], ext_type_args),
         ])];
         assert_eq!(
-            collect_token_onchain_info(&extension, &HashMap::new())
+            collect_token_onchain_info(network, &extension, &HashMap::new())
                 .get([0x9C; 32].as_slice())
                 .map(|timeline| timeline.winner().binding),
             Some(OnchainInfoBinding::XudtExtension)
         );
-        assert!(creates_a_unique_cell(&extension));
+        assert!(creates_a_unique_cell(network, &extension));
         // … and a co-occurrence
         let cooccurrence = [tx(vec![unique(), plain_xudt()])];
         assert_eq!(
-            collect_token_onchain_info(&cooccurrence, &HashMap::new())
+            collect_token_onchain_info(network, &cooccurrence, &HashMap::new())
                 .get([0x9C; 32].as_slice())
                 .map(|timeline| timeline.winner().binding),
             Some(OnchainInfoBinding::IssuanceCooccurrence)
         );
-        assert!(creates_a_unique_cell(&cooccurrence));
+        assert!(creates_a_unique_cell(network, &cooccurrence));
     }
 
     /// Lane "token metadata one rule", sentence 2: every binding of a batch
@@ -2435,6 +2490,7 @@ mod tests {
     /// was known, and dropped the co-occurrence behind the extension binding.
     #[test]
     fn test_collect_token_onchain_info_keeps_a_co_occurrence_behind_an_extension_binding() {
+        let network = crate::parser::registry::Network::Mainnet;
         let token_type_hash = [0x9C; 32];
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
         let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
@@ -2471,7 +2527,8 @@ mod tests {
         );
         cooccurrence_tx.block_number = 7;
 
-        let infos = collect_token_onchain_info(&[extension_tx, cooccurrence_tx], &HashMap::new());
+        let infos =
+            collect_token_onchain_info(network, &[extension_tx, cooccurrence_tx], &HashMap::new());
         let timeline = infos.get(token_type_hash.as_slice()).unwrap();
         assert_eq!(timeline.blocks().collect::<Vec<_>>(), vec![5, 7]);
         let of = |first_block, through| {
@@ -2507,6 +2564,7 @@ mod tests {
     /// the block that observed it.
     #[test]
     fn test_collect_token_max_supply_observations_keeps_the_first_observing_block() {
+        let network = crate::parser::registry::Network::Mainnet;
         let unique_type_args = vec![0xAB; UNIQUE_TYPE_ARGS_LEN];
         let token_type_hash = [0x93; 32];
         let script_vec = encode_script_vec_with_unique_args(&unique_type_args);
@@ -2526,10 +2584,13 @@ mod tests {
             tx
         };
 
-        let observations = collect_token_max_supply_observations(&[
-            observing_tx(0xE1, 11, 42_000),
-            observing_tx(0xE2, 12, 43_000),
-        ]);
+        let observations = collect_token_max_supply_observations(
+            network,
+            &[
+                observing_tx(0xE1, 11, 42_000),
+                observing_tx(0xE2, 12, 43_000),
+            ],
+        );
         // every claim, in chain order; the token's is the rule's to pick
         assert_eq!(
             observations

@@ -243,12 +243,202 @@ use rocksdb::DB;
 ///       ID check needs 20 bytes, at a creation and at a spend), so no
 ///       store of a real chain should hold one; that rests on the source,
 ///       not on the deployed binary.
+/// - 13: the re-sync set of rounds B, C and D (lane "rvom harvest, re-sync
+///   set"). Round B, Fiber by cell: every Fiber cell's role (funding,
+///   commitment, none) is decided by one function from the cell's own bytes
+///   and the store's network, the same at its creation and at its spend, on
+///   both sync paths, in the activity detector and in the API; channels are
+///   tracked by cell, by one state machine on both paths (the live path
+///   applies it to the cellbase as the bulk sync does). What a layout-12
+///   store holds otherwise:
+///   - `fiber_channel_by_commitment` was keyed by `blake2b(args)` (32 bytes),
+///     a rotation deleted the row and a settlement left it (so a second cell
+///     of a settled channel's args stopped the sync); its key is the
+///     commitment cell's out
+///     point now (`tx_hash ‖ index LE`, 36 bytes), the row names the channel
+///     that tracked the cell and is never deleted by a spend (only a
+///     rollback). A layout-12 row's key reads as no out point: a 32-byte
+///     key is no row of this layout;
+///   - `fiber_channels`: one channel per funding output (layout 12 opened
+///     one per transaction, from its first funding output, and dropped a
+///     second funding input, whose channel stayed open); a channel tracks ONE
+///     commitment cell, the first commitment output of a transaction whose
+///     first tracked Fiber input is the channel's (layout 12 tracked the
+///     first commitment output of any force close or revocation, by its
+///     args); a channel's participants are the transaction's cells with no
+///     Fiber role, and may be none (layout 12 stopped the bulk sync, "has no
+///     non-fiber participants"); the testnet's 20-byte P2WSH commitment is a
+///     commitment cell (a force close into one was a cooperative close), with
+///     no delay; a lock naming the other network's Fiber Type ID is an
+///     ordinary cell (layout 12 opened, force-closed and tracked channels by
+///     it). The row format is the same;
+///   - `addr_fiber_channels`: the rows of those channels' participants;
+///   - `tx_actions`: one Fiber action per Fiber-role input (in input order)
+///     and one `channel_open` per funding output, each naming its cell's out
+///     point (`channelOutpoint`; `commitmentOutpoint`; `oldCommitmentOutpoint`
+///     and `newCommitmentOutpoint`), from the transaction's shape alone, never
+///     from what the indexer tracks (layout 12 wrote one action a
+///     transaction, from its first Fiber cell, with no commitment out
+///     points).
+///
+///   A layout-12 build stopped BOTH sync paths, on every instance of a
+///   network, at a spent Fiber-lock cell it did not track ("references a
+///   channel with no indexed open"), at two channels force-closed into
+///   equal commitment args ("duplicate commitment mapping") and at a second
+///   commitment cell of a settled channel's args: shapes anyone can write (a
+///   lock does not run when its cell is created).
+///
+///   Round C, "a protocol cell the protocol's one read cannot read is an
+///   ordinary cell": ONE read per item protocol (Spore, Cluster, m-NFT
+///   issuer / class / token, did:ckb, `.bit` AccountCell, `.bit Cell`,
+///   `.cell` name; `parser::protocol_cell`) says from the cell's own bytes
+///   and the store's network (a `.cell` name's namespace; the same
+///   `Network` round B's Fiber role reads) whether it is the protocol's item
+///   and which; the bulk sync, the live path, the activity builder and the
+///   API take its verdict. A cell the
+///   read refuses is an ordinary cell on both sync paths, with no item,
+///   type-index, daily or collection row and the unindexed-protocol marker
+///   (`object_outpoints` kind 0x05, until now the `.bit` AccountCell's
+///   only) where it is created; its spend reads the marker. What a layout-12
+///   store holds otherwise:
+///   - its bulk sync stopped at a Spore, Cluster, m-NFT, `.bit Cell` or
+///     `.cell` name cell its parse could not read, and its live path stopped
+///     at a `.bit Cell` or `.cell` name, dropped a Cluster or m-NFT issuer /
+///     class silently (no marker), and wrote the type index, the daily rows
+///     and the cluster aggregate of a Spore or an m-NFT token it wrote no
+///     item row for (its creation loop parsed by RPC output, without the
+///     bulk sync's id width checks), so a store that passed such a cell holds
+///     rows this build does not write;
+///   - its live precompute counted every AccountCell-typed cell in the `.bit`
+///     collection's day by its pair (the DAS root AccountCell among them,
+///     which the bulk sync's facts never counted), and charged a consumed
+///     Spore cell to the cluster its own transaction's new cell named (the
+///     Spore type index read after the transaction's outputs wrote it);
+///   - its live path had no consumption step for a Cluster, an m-NFT issuer
+///     or an m-NFT class: a burned one stayed live with its owner where the
+///     bulk sync marked it not live; the bulk sync stopped at the second
+///     burn of a class id two cells held (the class's `type` reference and
+///     its binary by a data hash type, which the class contract admits);
+///   - both paths took the first 20-byte args they saw under the Cells
+///     Account type script for the `.cell` namespace and stopped at any
+///     other; the namespace is now a fact of the network, and a cell under
+///     other args is an ordinary cell;
+///   - (round 2) both paths stopped at the second spend of an m-NFT token id
+///     two live cells held (the token's `type` reference and its binary by a
+///     data hash type in one transaction, or two class cells of one id each
+///     issuing it, both of which the contracts admit); the id now keeps one
+///     row and a spend of a row already not live changes nothing;
+///   - (round 2) both paths read a Spore's cluster id as whatever lay at the
+///     cluster id field's offset up to the table's total size, so a Spore
+///     whose `SporeData` has a fourth field (which every Spore contract
+///     version reads with `from_compatible_slice` and ignores) was put in
+///     the cluster that field named; the read now takes the fields as the
+///     contracts do, and the cluster id is field 2 alone;
+///   - (round 2) its live path decided a consumed Spore's cluster day in the
+///     parser stage, ahead of the writer, from a store row a batch not yet
+///     committed writes (the Spore type index row; an object collection's
+///     consumed side it decided by the pair, with no store read); the writer
+///     now decides it from the item's own row.
+///
+///   Round C changes no row format and no column family (round B changes
+///   the commitment index's key): the marker's key and value are the `.bit`
+///   one's, the rows differ in which cells have them.
+///
+///   Round D, "an identity row is keyed by its standard and its id, and a
+///   `.bit` account keeps the fields a witness stated": `identity_data` is
+///   keyed `standard(1B) ‖ id` (`keys::encode_identity_data_key`; `.bit` 01,
+///   `.bit Cell` 02, did:ckb 03, `.cell` 04), every key one byte longer than a
+///   layout-12 key, the values as they were but a `.bit` account's witness
+///   fields. What a layout-12 store holds otherwise:
+///   - every identity row under the bare id, the four standards in one id
+///     space: the `.cell` sub-name `alice` under `bit` (label `alice.bit`)
+///     and the `.bit` account `alice.bit` were one row, so the second of the
+///     two stopped both sync paths ("dotcell id collision", "identity action
+///     missing prior owner", ".bit account id collides with non-dotbit
+///     identity entry"), or the live path wrote the account over a burnt
+///     name's row (the API then answered 500 for the name's cell);
+///   - a `.bit` account no DAS witness named stored with its id in hex as its
+///     name, and an AccountCell re-created by a transaction without its
+///     AccountCellData witness erased the name, `registered_at` and `status`
+///     an earlier witness stated; both are now the value of the entity the
+///     cell commits to (its bytes hash to the cell's `data[..32]`; round 3),
+///     else the row's, else none, by one function both paths call. A
+///     layout-12 store took them from the entity the transaction's witnesses
+///     stated last for the id, which the sampled mainnet cells never told
+///     apart.
+///
+///   Its round 2 keys the by-id out-point index by the item, as the row:
+///   in `object_outpoint_by_id` a did:ckb item's rows are kind 0x06, a
+///   `.bit Cell`'s 0x07, a `.cell` name's 0x08 (all were 0x01, a Spore's
+///   kind, which stays; the `.bit` account's stays 0x04), so every read by
+///   id names the standard it reads (two standards' items of one id were
+///   one key range: the API answered 500 or took the other's cell). The
+///   other indexes that point at an identity (by collection, by owner, the
+///   derived `bit_cell_by_account`) name one standard; `object_outpoints`
+///   (by out point) keeps one kind for Spore, did:ckb, `.bit Cell` and
+///   `.cell` items, a reader by out point knowing the standard from the
+///   cell's type script. The block journal's rows hold these longer keys as
+///   bytes, and the `bit_cell_by_account` rebuild's cursor is the
+///   `identity_data` row key. Round D changes those two keys' form and no
+///   other row's.
+///
+///   Round E, "a pair is a protocol's only on the network that deploys it,
+///   and only where the protocol's contract validates the cell": no row
+///   format and no column family; fewer rows. Every reader of the registry
+///   asks it for the store's network, so a cell whose lock names the OTHER
+///   network's Type ID (it runs no code here and can never be spent) is a
+///   cell under a lock nothing registers: no protocol action, count or
+///   label, and a standard lock of the other network is a lock the
+///   transaction calls (`lock_calls`). A version's binary by data, data1 and
+///   data2 is a protocol's pair only where its contract validates a cell of
+///   its own script under it as under its reference
+///   (`docs/metadata/scripts/*.toml` `binary_pairs`): the `.bit Cell` and
+///   `.bit` AccountCell binaries (the DAS contracts find the cells they check
+///   by the configured Type ID) and the RGB++ and BTC time lock binaries (their
+///   config is read from the code cell's own transaction, chosen by the spender
+///   under a data hash type) are no such pairs, so a cell under them is an
+///   ordinary cell on both sync paths, with no item row, marker or action;
+///   and so is a cell under a build no source is shown to be (`unread`:
+///   JoyID, the UTXOSwap intent lock, Stable++, ccBTC, USDI, wCKB, the Shadow
+///   Lock's binary beside its own reference, the `.cell` deploy and testnet
+///   builds, the testnet m-NFT builds; round 5, K1). A deployment's own
+///   reference (by type, or a canonical data-hash reference) is not a
+///   version's binary pair and stays. The Nervape Shadow Lock's testnet
+///   deployment, the same binary under the same data1 reference as
+///   mainnet's (440 live cells since block 15,002,682), is listed and so
+///   imported on testnet (round 6, M1): a testnet store names its cells and
+///   counts them under its family, as mainnet's (the registry read the
+///   reference on both networks already: a data-hash reference is a binary
+///   pair; no registered pair changes, the pin below keeps its 271 rows).
+///   A `.bit` collection activity row exists only for a transaction that
+///   consumed or created an AccountCell the index holds, on both sync paths
+///   (round 7, N1; S2): a store a bulk sync wrote before holds a row and an
+///   activity count for every mapped Transfer, Renew or Update with no cell
+///   the one read gives `.bit` facts, and a daily count for a mapped Transfer
+///   alone (mainnet at block 21,102,944: 18,076 rows of 653,283; 2 of them
+///   `transfer_account`, one transfer each on their days), which the live
+///   path never wrote. The DAS BalanceCell type `0xebafc1eb…` is ".bit
+///   Balance Cell" (`bit-balance-cell`) and the IncomeCell type `0x6c1d69a3…`
+///   ".bit Income Cell" (`bit-income-cell`), labels only (round 7, S6): a
+///   store written before named the balance cells ".bit Income Cell" and
+///   counted them under that family. A
+///   layout-12 store read the other network's `type` pairs as the protocol's
+///   and these binaries' pairs as the items': a `.bit Cell` under its binary
+///   was an identity (two of one id spent stopped both sync paths). Every
+///   registered pair by network and role is pinned beside this number
+///   (`tests/layout_rows.rs`).
+///
+///   The stamp names the whole re-sync set, not a round: the set is merged
+///   as one change, so no store of an intermediate build of it (round D's
+///   first round wrote no by-id kind but 0x01) exists outside its
+///   development, and a store written by such a build would carry 13 too and
+///   not be refused.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 12;
+pub const STORE_LAYOUT: u32 = 13;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -266,7 +456,26 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      metadata the values of one binding, counted from the token's first block, on both sync \
      paths, a Unique Cell an extension names not read by the co-occurrence inference, the \
      hourly transfer of a Spore, an m-NFT token or a .bit account moved by one transaction \
-     counted on the live path as on the bulk sync";
+     counted on the live path as on the bulk sync, Fiber channels tracked by cell (the commitment \
+     index keyed by the commitment cell's out point, one action per Fiber cell, the testnet \
+     P2WSH commitment read, the other network's Fiber Type ID an ordinary cell), a cell under \
+     an item protocol's type script that its one read cannot read an ordinary cell with the \
+     unindexed-protocol marker on both sync paths, a consumed Cluster, m-NFT issuer or m-NFT \
+     class not live on the live path as on the bulk sync, the daily rows of an item's \
+     collection by the cell's own read on the live path as on the bulk sync, an m-NFT token id \
+     that two live cells hold one row on both sync paths, a Spore's cluster read from its data \
+     as the Spore contracts read it, the .cell namespace a fact of the network, an identity row \
+     keyed by its standard and its id, each identity standard's out points by id under its own \
+     kind, a .bit account's name, registered_at and status what the witness entity its cell \
+     commits to stated, else its row's, else none, every registered pair read on the store's \
+     network alone (a lock under the other network's Type ID an ordinary cell), a binary's \
+     data-hash pair a protocol's only where its contract's source shows it validates the cell (a \
+     cell under any other binary by a data hash type an ordinary cell: the .bit Cell, .bit \
+     AccountCell, RGB++ lock and BTC time lock binaries, and every build no source is shown to \
+     be), the Nervape Shadow Lock's testnet deployment imported, named and counted (its data1 \
+     reference, as on mainnet), a .bit collection activity row only for a transaction that \
+     consumed or created an AccountCell on both sync paths, the DAS balance cells labelled .bit \
+     Balance Cell and the income cells .bit Income Cell";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

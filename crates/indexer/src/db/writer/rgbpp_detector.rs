@@ -22,14 +22,15 @@ struct TypeGroupCell {
     lock_args: Vec<u8>,
 }
 
-/// Detection is registry-backed and network-agnostic, so the detector carries
-/// no per-network state.
-#[derive(Default)]
-pub(crate) struct RgbppDetector;
+/// Detection reads the registry's pairs of the store's network: a lock naming
+/// the other network's RGB++ or BTC time lock Type ID runs no code here.
+pub(crate) struct RgbppDetector {
+    network: crate::parser::registry::Network,
+}
 
 impl RgbppDetector {
-    pub fn new() -> Self {
-        Self
+    pub fn new(network: crate::parser::registry::Network) -> Self {
+        Self { network }
     }
 
     /// Determine the RGB++ action from the lock transitions within a type-group,
@@ -151,19 +152,22 @@ impl ProtocolDetector for RgbppDetector {
         _type_code_hashes: &std::collections::HashSet<[u8; 32]>,
     ) -> bool {
         lock_code_hashes.iter().any(|h| {
-            crate::parser::registry::HASH_TYPES
-                .iter()
-                .any(|&ht| RgbppParser::detect_lock_type(h, ht) != RgbppLockType::Other)
+            crate::parser::registry::HASH_TYPES.iter().any(|&ht| {
+                RgbppParser::detect_lock_type(self.network, h, ht) != RgbppLockType::Other
+            })
         })
     }
 
     fn might_apply(&self, tx: &TxView<'_>) -> bool {
         tx.inputs.iter().any(|input| {
-            RgbppParser::detect_lock_type(input.lock_code_hash, input.lock_hash_type)
+            RgbppParser::detect_lock_type(self.network, input.lock_code_hash, input.lock_hash_type)
                 != RgbppLockType::Other
         }) || tx.outputs.iter().any(|output| {
-            RgbppParser::detect_lock_type(output.lock_code_hash, output.lock_hash_type)
-                != RgbppLockType::Other
+            RgbppParser::detect_lock_type(
+                self.network,
+                output.lock_code_hash,
+                output.lock_hash_type,
+            ) != RgbppLockType::Other
         })
     }
 
@@ -187,8 +191,11 @@ impl ProtocolDetector for RgbppDetector {
         for input in &tx.inputs {
             if let (Some(type_code_hash), Some(type_args)) = (input.type_code_hash, input.type_args)
             {
-                let lock_type =
-                    RgbppParser::detect_lock_type(input.lock_code_hash, input.lock_hash_type);
+                let lock_type = RgbppParser::detect_lock_type(
+                    self.network,
+                    input.lock_code_hash,
+                    input.lock_hash_type,
+                );
                 let key = (type_code_hash.to_vec(), type_args.to_vec());
                 type_groups.entry(key).or_default().push(TypeGroupCell {
                     side: CellSide::Input,
@@ -204,8 +211,11 @@ impl ProtocolDetector for RgbppDetector {
             if let (Some(type_code_hash), Some(type_args)) =
                 (output.type_code_hash, output.type_args)
             {
-                let lock_type =
-                    RgbppParser::detect_lock_type(output.lock_code_hash, output.lock_hash_type);
+                let lock_type = RgbppParser::detect_lock_type(
+                    self.network,
+                    output.lock_code_hash,
+                    output.lock_hash_type,
+                );
                 let key = (type_code_hash.to_vec(), type_args.to_vec());
                 type_groups.entry(key).or_default().push(TypeGroupCell {
                     side: CellSide::Output,

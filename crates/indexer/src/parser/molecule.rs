@@ -73,6 +73,65 @@ pub(crate) fn parse_table_fields_at_least(
     parse_table_fields(data).filter(|fields| fields.len() >= min_field_count)
 }
 
+/// The fields of a molecule `table` read as `from_compatible_slice` reads it:
+/// the total size equal to the data's length, the first offset a multiple of
+/// four that fixes the field count (at least `min_field_count`: a newer schema
+/// may append fields, which a compatible reader does not look at), the offsets
+/// in order. Field `k` is the bytes from offset `k` to offset `k + 1`, the
+/// last to the total size. Returns each field's range in `data`.
+pub(crate) fn table_field_ranges_at_least(
+    data: &[u8],
+    min_field_count: usize,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    if data.len() < 8 {
+        return None;
+    }
+    let total_size = parse_u32(&data[0..4])?;
+    if total_size != data.len() {
+        return None;
+    }
+    let first_offset = parse_u32(&data[4..8])?;
+    if first_offset < 8 || first_offset > total_size || first_offset % 4 != 0 {
+        return None;
+    }
+    let field_count = first_offset / 4 - 1;
+    if field_count < min_field_count {
+        return None;
+    }
+    let mut offsets = Vec::with_capacity(field_count + 1);
+    for idx in 0..field_count {
+        let start = 4 + idx * 4;
+        offsets.push(parse_u32(&data[start..start + 4])?);
+    }
+    offsets.push(total_size);
+    if offsets.windows(2).any(|pair| pair[0] > pair[1]) {
+        return None;
+    }
+    Some(offsets.windows(2).map(|pair| pair[0]..pair[1]).collect())
+}
+
+/// A molecule `Bytes` that fills `field` exactly (its 4-byte length word, then
+/// that many bytes): the range of its content in `data`.
+pub(crate) fn bytes_in(
+    data: &[u8],
+    field: &std::ops::Range<usize>,
+) -> Option<std::ops::Range<usize>> {
+    parse_bytes(data.get(field.clone())?)?;
+    Some(field.start + 4..field.end)
+}
+
+/// A molecule `BytesOpt` that fills `field`: an empty field is none, any other
+/// a `Bytes` filling it exactly. `None` when the field is neither.
+pub(crate) fn bytes_opt_in(
+    data: &[u8],
+    field: &std::ops::Range<usize>,
+) -> Option<Option<std::ops::Range<usize>>> {
+    if field.is_empty() {
+        return Some(None);
+    }
+    bytes_in(data, field).map(Some)
+}
+
 /// The items of a molecule `dynvec`: total size, one offset per item, then the
 /// items. An empty dynvec is its 4-byte total size alone.
 pub(crate) fn parse_dynvec_items(data: &[u8]) -> Option<Vec<&[u8]>> {

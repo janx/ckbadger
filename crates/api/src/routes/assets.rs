@@ -10,7 +10,7 @@ use ckbadger_store::{
         identity_alias, identity_sentinel_for, identity_sentinel_standard, IdentityStandard,
         MnftCollectionAggregate, ObjectCollectionActivityEntry,
     },
-    CkbadgerStore,
+    CkbadgerStore, ItemById,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -236,7 +236,7 @@ fn collection_capacity_deltas(
 const NFT_HOLDER_LIST_CACHE_TTL: Duration = Duration::from_secs(30);
 
 type CellOutpoint = (Vec<u8>, i16);
-pub(super) type LiveBitCellOutpoints = HashMap<Vec<u8>, CellOutpoint>;
+pub(super) type LiveItemOutpoints = HashMap<Vec<u8>, CellOutpoint>;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -559,7 +559,12 @@ pub struct MnftItemDetailResponse {
     pub tx_hash: Option<String>,
     pub output_index: Option<i16>,
     pub class: MnftClassSummaryResponse,
-    pub issuer: MnftIssuerSummaryResponse,
+    /// The class's issuer, `None` when the index holds no m-NFT issuer row
+    /// of its id: the class contract takes any input whose type script HASH
+    /// starts with the class args' 20 bytes (`check_issuer_id`), so a class
+    /// can be issued from a cell under anyone's own type script, which is no
+    /// m-NFT issuer here (re-sync round C, round 2, R1).
+    pub issuer: Option<MnftIssuerSummaryResponse>,
     pub lifecycle: Vec<MnftLifecycleEventResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composition: Option<CollectionCompositionResponse>,
@@ -2048,33 +2053,30 @@ async fn get_object_item_detail(
             hex::encode(&object_id_bytes)
         ))
     })?;
-    let issuer_entry = state
+    let issuer = state
         .store
         .get_mnft(&issuer_id)
         .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| {
-            ApiError::internal(format!(
-                "mNFT issuer entry missing: issuer_id=0x{}, class_id=0x{}, object_id=0x{}",
+        .map(|issuer_entry| match &issuer_entry.extra {
+            ckbadger_store::types::ObjectExtra::MnftIssuer {
+                class_count,
+                set_count,
+                info,
+            } => Ok(MnftIssuerSummaryResponse {
+                issuer_id: format!("0x{}", hex::encode(&issuer_id)),
+                name: issuer_entry.name.clone(),
+                class_count: *class_count,
+                set_count: *set_count,
+                info_hex: info.as_ref().map(|v| format!("0x{}", hex::encode(v))),
+            }),
+            _ => Err(ApiError::internal(format!(
+                "invalid issuer extra type for mNFT token: issuer_id=0x{}, class_id=0x{}, object_id=0x{}",
                 hex::encode(&issuer_id),
                 hex::encode(&class_id),
                 hex::encode(&object_id_bytes)
-            ))
-        })?;
-    let (issuer_class_count, issuer_set_count, issuer_info) = match &issuer_entry.extra {
-        ckbadger_store::types::ObjectExtra::MnftIssuer {
-            class_count,
-            set_count,
-            info,
-        } => (*class_count, *set_count, info.clone()),
-        _ => {
-            return Err(ApiError::internal(format!(
-            "invalid issuer extra type for mNFT token: issuer_id=0x{}, class_id=0x{}, object_id=0x{}",
-            hex::encode(&issuer_id),
-            hex::encode(&class_id),
-            hex::encode(&object_id_bytes)
-        )))
-        }
-    };
+            ))),
+        })
+        .transpose()?;
 
     let live_outpoint = if entry.is_live {
         let map = state
@@ -2176,13 +2178,7 @@ async fn get_object_item_detail(
             configure: class_configure,
             permissions: super::asset_protocol::mnft_permissions(class_configure),
         },
-        issuer: MnftIssuerSummaryResponse {
-            issuer_id: format!("0x{}", hex::encode(&issuer_id)),
-            name: issuer_entry.name,
-            class_count: issuer_class_count,
-            set_count: issuer_set_count,
-            info_hex: issuer_info.map(|v| format!("0x{}", hex::encode(v))),
-        },
+        issuer,
         lifecycle,
         composition,
     })
@@ -2223,14 +2219,12 @@ pub(crate) fn mnft_class_cell_of_tx(
         .filter(|(_, id)| id.as_slice() == class_id)
         .map(|(index, _)| index)
         .collect();
-    let output_index = match outputs.as_slice() {
-        [] => return Ok(None),
-        [index] => *index,
-        many => anyhow::bail!(
-            "transaction outputs {} cells of one class: {}",
-            many.len(),
-            context()
-        ),
+    // Rule M (re-sync round E, round 6, L2): an m-NFT class id can have
+    // several cells (round C, round 2, R1), so a transaction can output more
+    // than one of them; the class cell it names is the one created last, the
+    // highest output index.
+    let Some(output_index) = outputs.into_iter().max() else {
+        return Ok(None);
     };
     let key = ckbadger_store::keys::encode_outpoint(tx_hash, output_index);
     let cell = state
@@ -2263,7 +2257,7 @@ pub(crate) fn mnft_class_cell_of_tx(
     }))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NftLifecycleStandard {
     MnftToken,
     DotBit,
@@ -2558,9 +2552,14 @@ pub(super) fn nft_item_tx_meaning(
                 .get_dotbit_item_action(item_id, tx_hash, output)
                 .map_err(|e| ApiError::internal(e.to_string()))?,
         ),
-        (NftLifecycleStandard::DidCkb | NftLifecycleStandard::BitCell, Some(output)) => Some(
+        (NftLifecycleStandard::DidCkb, Some(output)) => Some(
             store
-                .get_identity_item_action(item_id, tx_hash, output)
+                .get_identity_item_action(ItemById::DidCkb, item_id, tx_hash, output)
+                .map_err(|e| ApiError::internal(e.to_string()))?,
+        ),
+        (NftLifecycleStandard::BitCell, Some(output)) => Some(
+            store
+                .get_identity_item_action(ItemById::BitCell, item_id, tx_hash, output)
                 .map_err(|e| ApiError::internal(e.to_string()))?,
         ),
         _ => None,
@@ -2723,12 +2722,21 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             .store
             .list_dotbit_account_outpoints_by_account_id(nft_id_bytes)
             .map_err(|e| ApiError::internal(e.to_string()))?,
-        NftLifecycleStandard::BitCell
-        | NftLifecycleStandard::DidCkb
-        | NftLifecycleStandard::DotCell
-        | NftLifecycleStandard::Spore => state
+        NftLifecycleStandard::BitCell => state
             .store
-            .list_spore_outpoints_by_spore_id(nft_id_bytes)
+            .list_item_outpoints_by_id(ItemById::BitCell, nft_id_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+        NftLifecycleStandard::DidCkb => state
+            .store
+            .list_item_outpoints_by_id(ItemById::DidCkb, nft_id_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+        NftLifecycleStandard::DotCell => state
+            .store
+            .list_item_outpoints_by_id(ItemById::DotCell, nft_id_bytes)
+            .map_err(|e| ApiError::internal(e.to_string()))?,
+        NftLifecycleStandard::Spore => state
+            .store
+            .list_item_outpoints_by_id(ItemById::Spore, nft_id_bytes)
             .map_err(|e| ApiError::internal(e.to_string()))?,
     };
 
@@ -2750,7 +2758,15 @@ pub(super) fn collect_nft_item_lifecycle_actions(
         if let Some(meta) = consumed_meta.get(&(tx_hash.clone(), output_index)) {
             consumer_positions.push(meta.consumer_position());
         }
-        created_outputs.insert(tx_hash, output_index);
+        // Rule M (re-sync round E, round 4, J1): a transaction can create
+        // two cells of one m-NFT token id (round C, round 2, R1); its created
+        // cell is the one created last, the higher output index (it was
+        // whichever the out-point order put last). Every other item has one
+        // cell an id, so it has one output here.
+        created_outputs
+            .entry(tx_hash)
+            .and_modify(|first| *first = (*first).max(output_index))
+            .or_insert(output_index);
     }
     for consumer in state
         .store
@@ -3131,8 +3147,10 @@ fn fetch_identity_collection_entries_by_ids(
     let mut out = Vec::with_capacity(nft_ids.len());
 
     for nft_id in nft_ids {
+        // The collection's standard's item of the id: `identity_data` is
+        // keyed by the standard and the id.
         let entry = store
-            .get_identity(nft_id)
+            .get_identity(expected_standard, nft_id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .ok_or_else(|| {
                 ApiError::internal(format!(
@@ -3142,30 +3160,24 @@ fn fetch_identity_collection_entries_by_ids(
                     expected_standard.as_str()
                 ))
             })?;
-        if entry.standard != expected_standard {
-            return Err(ApiError::internal(format!(
-                "identity collection index mismatch: collection_id=0x{}, nft_id=0x{}, expected_standard={}, entry_standard={}",
-                hex::encode(collection_id_bytes),
-                hex::encode(nft_id),
-                expected_standard.as_str(),
-                entry.standard.as_str()
-            )));
-        }
         out.push((nft_id.clone(), entry));
     }
 
     Ok(out)
 }
 
-pub(super) fn get_live_bit_cell_outpoints_by_identity_ids(
+/// The live cell of each of `identity_ids`, items of ONE standard (`item`:
+/// `.bit Cell` or `.cell`), from that item's reverse index.
+pub(super) fn get_live_item_outpoints_by_ids(
     store: &CkbadgerStore,
     append_only_store: &CkbadgerStore,
+    item: ItemById,
     identity_ids: &[Vec<u8>],
-) -> Result<LiveBitCellOutpoints, ApiRouteError> {
+) -> Result<LiveItemOutpoints, ApiRouteError> {
     let mut identity_by_outpoint: HashMap<CellOutpoint, Vec<u8>> = HashMap::new();
     for identity_id in identity_ids {
         let outpoints = store
-            .list_spore_outpoints_by_spore_id(identity_id)
+            .list_item_outpoints_by_id(item, identity_id)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         for outpoint in outpoints {
             if identity_by_outpoint
@@ -3173,7 +3185,8 @@ pub(super) fn get_live_bit_cell_outpoints_by_identity_ids(
                 .is_some()
             {
                 return Err(ApiError::internal(format!(
-                    ".bit Cell outpoint belongs to multiple identities: outpoint=0x{}:{}",
+                    "{} outpoint belongs to multiple items: outpoint=0x{}:{}",
+                    item.as_str(),
                     hex::encode(&outpoint.0),
                     outpoint.1
                 )));
@@ -3194,14 +3207,16 @@ pub(super) fn get_live_bit_cell_outpoints_by_identity_ids(
             .get(&(tx_hash.clone(), output_index))
             .ok_or_else(|| {
                 ApiError::internal(format!(
-                    "live .bit Cell outpoint missing reverse lookup: outpoint=0x{}:{}",
+                    "live {} outpoint missing reverse lookup: outpoint=0x{}:{}",
+                    item.as_str(),
                     hex::encode(&tx_hash),
                     output_index
                 ))
             })?;
         if let Some(previous) = result.insert(identity_id.clone(), (tx_hash, output_index)) {
             return Err(ApiError::internal(format!(
-                ".bit Cell identity has multiple live outpoints: identity_id=0x{}, first=0x{}:{}, second_output_index={}",
+                "{} item has multiple live outpoints: id=0x{}, first=0x{}:{}, second_output_index={}",
+                item.as_str(),
                 hex::encode(identity_id),
                 hex::encode(previous.0),
                 previous.1,
@@ -3424,9 +3439,10 @@ pub(crate) fn list_identity_items_inner(
             .filter(|(_, entry)| entry.is_live)
             .map(|(identity_id, _)| identity_id.clone())
             .collect();
-        let live_outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let live_outpoints = get_live_item_outpoints_by_ids(
             store,
             append_only_store,
+            ItemById::BitCell,
             &live_identity_ids,
         )?;
 
@@ -3484,9 +3500,10 @@ pub(crate) fn list_identity_items_inner(
             .filter(|(_, entry)| entry.is_live)
             .map(|(identity_id, _)| identity_id.clone())
             .collect();
-        let live_outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let live_outpoints = get_live_item_outpoints_by_ids(
             store,
             append_only_store,
+            ItemById::DotCell,
             &live_identity_ids,
         )?;
 

@@ -248,26 +248,30 @@ impl CkbadgerStore {
         Ok(results)
     }
 
-    /// List all historical outpoints recorded for a spore/identity ID.
-    /// Uses the reverse index (id → outpoints) for O(log N) prefix scan.
+    /// List all historical outpoints recorded for one item (a Spore, a
+    /// did:ckb item, a `.bit Cell`, a `.cell` name): the reverse index under
+    /// the item's own kind (id → outpoints), an O(log N) prefix scan. Another
+    /// standard's item of the same id is under another kind and never listed
+    /// here (re-sync round D, round 2, R5).
     ///
     /// Ids are variable-width (see [`keys::spore_outpoint_by_id_key_len`]), so
     /// a longer id starting with these same bytes shares the scan prefix and
     /// its rows can sort between this id's rows. Foreign lengths are therefore
     /// skipped, never treated as the end of the scan.
-    pub fn list_spore_outpoints_by_spore_id(
+    pub fn list_item_outpoints_by_id(
         &self,
-        spore_id: &[u8],
+        item: keys::ItemById,
+        id: &[u8],
     ) -> anyhow::Result<Vec<(Vec<u8>, i16)>> {
-        let prefix = keys::encode_spore_outpoint_by_id_prefix(spore_id);
-        let expected_key_len = keys::spore_outpoint_by_id_key_len(spore_id.len());
+        let prefix = keys::encode_item_outpoint_by_id_prefix(item, id);
+        let expected_key_len = keys::spore_outpoint_by_id_key_len(id.len());
         let iter = self.prefix_iterator_cf(self.cf_object_outpoint_by_id(), &prefix);
         let mut outpoints = Vec::new();
 
         for item in iter {
             let (key, _value) = item.map_err(|e| {
                 anyhow::anyhow!(
-                    "failed to iterate object_outpoint_by_id in list_spore_outpoints_by_spore_id: {}",
+                    "failed to iterate object_outpoint_by_id in list_item_outpoints_by_id: {}",
                     e
                 )
             })?;
@@ -278,10 +282,26 @@ impl CkbadgerStore {
                 // A different id that happens to start with these bytes.
                 continue;
             }
-            outpoints.push(keys::decode_spore_outpoint_by_id_key(&key));
+            outpoints.push(keys::decode_item_outpoint_by_id_key(&key));
         }
 
         Ok(outpoints)
+    }
+
+    /// Whether `tx_hash:output_index` is a cell of this item (its reverse-index
+    /// row under the item's own kind): the read that tells an output's
+    /// standard from its id alone.
+    pub fn has_item_outpoint(
+        &self,
+        item: keys::ItemById,
+        id: &[u8],
+        tx_hash: &[u8],
+        output_index: i16,
+    ) -> anyhow::Result<bool> {
+        let key = keys::encode_item_outpoint_by_id_key(item, id, tx_hash, output_index);
+        Ok(self
+            .get_cf(self.cf_object_outpoint_by_id(), &key)?
+            .is_some())
     }
 
     pub fn get_cluster_daily_delta(
@@ -522,9 +542,67 @@ impl CkbadgerStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::ItemById;
     use crate::types::ObjectExtra;
     use crate::types::{ClusterDailyDelta, SporeDailyDelta, SporeTypeIndex};
     use tempfile::TempDir;
+
+    /// Re-sync round D, round 2, R5: a Spore, a did:ckb item, a `.bit Cell`
+    /// and a `.cell` name of ONE id (the chain reaches a did:ckb item and a
+    /// `.bit Cell` of one id through the `.bit Cell` binary's data-hash pair)
+    /// each list only their own cells by id and hold only their own action.
+    #[test]
+    fn one_id_of_four_items_is_four_lists_by_id() {
+        use crate::types::AssetAction;
+        let (_dir, store) = test_store();
+        let id = [0x5eu8; 32];
+        let tx = [0x77u8; 32];
+        let items = [
+            ItemById::Spore,
+            ItemById::DidCkb,
+            ItemById::BitCell,
+            ItemById::DotCell,
+        ];
+        let mut batch = StoreBatch::new(&store);
+        for (output, item) in items.iter().enumerate() {
+            batch.put_item_outpoint(*item, &tx, output as i16, &id);
+        }
+        batch.put_item_action(ItemById::DidCkb, &id, &tx, 1, AssetAction::Transfer);
+        batch.put_item_action(ItemById::BitCell, &id, &tx, 2, AssetAction::Mint);
+        batch.commit().unwrap();
+
+        for (output, item) in items.iter().enumerate() {
+            assert_eq!(
+                store.list_item_outpoints_by_id(*item, &id).unwrap(),
+                vec![(tx.to_vec(), output as i16)],
+                "{item:?}"
+            );
+            for (other_output, _) in items.iter().enumerate() {
+                assert_eq!(
+                    store
+                        .has_item_outpoint(*item, &id, &tx, other_output as i16)
+                        .unwrap(),
+                    other_output == output,
+                    "{item:?} output {other_output}"
+                );
+            }
+        }
+        assert_eq!(
+            store
+                .get_identity_item_action(ItemById::DidCkb, &id, &tx, 1)
+                .unwrap(),
+            AssetAction::Transfer
+        );
+        assert_eq!(
+            store
+                .get_identity_item_action(ItemById::BitCell, &id, &tx, 2)
+                .unwrap(),
+            AssetAction::Mint
+        );
+        assert!(store
+            .get_identity_item_action(ItemById::BitCell, &id, &tx, 1)
+            .is_err());
+    }
 
     fn test_store() -> (TempDir, CkbadgerStore) {
         let dir = TempDir::new().unwrap();
@@ -550,9 +628,9 @@ mod tests {
             [0x55u8; 20],
         );
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&tx, 0, &spore);
-        batch.put_spore_outpoint(&tx, 1, &did);
-        batch.put_spore_item_action(&did, &tx, 1, AssetAction::Transfer);
+        batch.put_item_outpoint(ItemById::Spore, &tx, 0, &spore);
+        batch.put_item_outpoint(ItemById::DidCkb, &tx, 1, &did);
+        batch.put_item_action(ItemById::DidCkb, &did, &tx, 1, AssetAction::Transfer);
         batch.put_mnft_class_outpoint(&tx, 2, &class);
         batch.put_mnft_token_outpoint(&tx, 3, &token);
         batch.put_dotbit_account_outpoint(&tx, 4, &account);
@@ -590,17 +668,19 @@ mod tests {
                 .iter()
                 .map(|(key, value)| (key[0], key.len(), value.clone()))
                 .collect::<Vec<_>>(),
+            // By id, each item under its own kind (re-sync round D, round 2,
+            // R5: the did:ckb row was under the Spore's kind 0x01).
             vec![
                 (object_outpoint_kind::SPORE_ITEM, 1 + 32 + 34, vec![]),
-                (
-                    object_outpoint_kind::SPORE_ITEM,
-                    1 + 20 + 34,
-                    vec![AssetAction::Transfer.compact()]
-                ),
                 (
                     object_outpoint_kind::DOTBIT_ACCOUNT,
                     1 + 20 + 34,
                     vec![AssetAction::Mint.compact()]
+                ),
+                (
+                    object_outpoint_kind::DID_CKB_ITEM,
+                    1 + 20 + 34,
+                    vec![AssetAction::Transfer.compact()]
                 ),
             ]
         );
@@ -639,11 +719,15 @@ mod tests {
             vec![(tx.to_vec(), 4)]
         );
         assert_eq!(
-            store.list_spore_outpoints_by_spore_id(&did).unwrap(),
+            store
+                .list_item_outpoints_by_id(ItemById::DidCkb, &did)
+                .unwrap(),
             vec![(tx.to_vec(), 1)]
         );
         assert_eq!(
-            store.get_identity_item_action(&did, &tx, 1).unwrap(),
+            store
+                .get_identity_item_action(ItemById::DidCkb, &did, &tx, 1)
+                .unwrap(),
             AssetAction::Transfer
         );
         assert_eq!(
@@ -673,19 +757,23 @@ mod tests {
         let long_tx = [0xB2u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&short_tx, 0, &short_id);
-        batch.put_spore_outpoint(&short_tx, 1, &short_id);
-        batch.put_spore_outpoint(&long_tx, 0, &long_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &short_tx, 0, &short_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &short_tx, 1, &short_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &long_tx, 0, &long_id);
         batch.commit().unwrap();
 
-        let short_outpoints = store.list_spore_outpoints_by_spore_id(&short_id).unwrap();
+        let short_outpoints = store
+            .list_item_outpoints_by_id(ItemById::DidCkb, &short_id)
+            .unwrap();
         assert_eq!(
             short_outpoints,
             vec![(short_tx.to_vec(), 0), (short_tx.to_vec(), 1)],
             "20-byte id must see exactly its own outpoints"
         );
 
-        let long_outpoints = store.list_spore_outpoints_by_spore_id(&long_id).unwrap();
+        let long_outpoints = store
+            .list_item_outpoints_by_id(ItemById::DidCkb, &long_id)
+            .unwrap();
         assert_eq!(
             long_outpoints,
             vec![(long_tx.to_vec(), 0)],
@@ -714,19 +802,23 @@ mod tests {
         let long_tx = [0x77u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&low_tx, 0, &short_id);
-        batch.put_spore_outpoint(&high_tx, 0, &short_id);
-        batch.put_spore_outpoint(&long_tx, 0, &long_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &low_tx, 0, &short_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &high_tx, 0, &short_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &long_tx, 0, &long_id);
         batch.commit().unwrap();
 
-        let short_outpoints = store.list_spore_outpoints_by_spore_id(&short_id).unwrap();
+        let short_outpoints = store
+            .list_item_outpoints_by_id(ItemById::DidCkb, &short_id)
+            .unwrap();
         assert_eq!(
             short_outpoints,
             vec![(low_tx.to_vec(), 0), (high_tx.to_vec(), 0)],
             "an interleaved longer-id row must be skipped, not truncate the scan"
         );
         assert_eq!(
-            store.list_spore_outpoints_by_spore_id(&long_id).unwrap(),
+            store
+                .list_item_outpoints_by_id(ItemById::DidCkb, &long_id)
+                .unwrap(),
             vec![(long_tx.to_vec(), 0)]
         );
     }
@@ -744,21 +836,25 @@ mod tests {
         let tx_b = [0xC2u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&tx_a, 0, &spore_id);
-        batch.put_spore_outpoint(&tx_b, 2, &spore_id);
-        batch.put_spore_outpoint(&tx_a, 1, &other_id);
+        batch.put_item_outpoint(ItemById::Spore, &tx_a, 0, &spore_id);
+        batch.put_item_outpoint(ItemById::Spore, &tx_b, 2, &spore_id);
+        batch.put_item_outpoint(ItemById::Spore, &tx_a, 1, &other_id);
         batch.commit().unwrap();
 
         assert_eq!(
-            store.list_spore_outpoints_by_spore_id(&spore_id).unwrap(),
+            store
+                .list_item_outpoints_by_id(ItemById::Spore, &spore_id)
+                .unwrap(),
             vec![(tx_a.to_vec(), 0), (tx_b.to_vec(), 2)]
         );
         assert_eq!(
-            store.list_spore_outpoints_by_spore_id(&other_id).unwrap(),
+            store
+                .list_item_outpoints_by_id(ItemById::Spore, &other_id)
+                .unwrap(),
             vec![(tx_a.to_vec(), 1)]
         );
         assert!(store
-            .list_spore_outpoints_by_spore_id(&[0x55u8; 32])
+            .list_item_outpoints_by_id(ItemById::Spore, &[0x55u8; 32])
             .unwrap()
             .is_empty());
     }
@@ -872,8 +968,8 @@ mod tests {
         let spore_b = [0x22u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&tx_a, 1, &spore_a);
-        batch.put_spore_outpoint(&tx_b, 2, &spore_b);
+        batch.put_item_outpoint(ItemById::Spore, &tx_a, 1, &spore_a);
+        batch.put_item_outpoint(ItemById::Spore, &tx_b, 2, &spore_b);
         batch.commit().unwrap();
 
         let single = store.get_spore_id_by_outpoint(&tx_a, 1).unwrap().unwrap();
@@ -890,7 +986,9 @@ mod tests {
             .iter()
             .any(|(tx, idx, id)| tx == tx_b.as_slice() && *idx == 2 && id == spore_b.as_slice()));
 
-        let mut spore_outpoints = store.list_spore_outpoints_by_spore_id(&spore_a).unwrap();
+        let mut spore_outpoints = store
+            .list_item_outpoints_by_id(ItemById::Spore, &spore_a)
+            .unwrap();
         spore_outpoints.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         assert_eq!(spore_outpoints.len(), 1);
         assert_eq!(spore_outpoints[0], (tx_a.to_vec(), 1));
@@ -930,7 +1028,7 @@ mod tests {
         let short_id = vec![0x5Au8; 20];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_spore_outpoint(&tx, 0, &short_id);
+        batch.put_item_outpoint(ItemById::DidCkb, &tx, 0, &short_id);
         batch.commit().unwrap();
 
         assert_eq!(

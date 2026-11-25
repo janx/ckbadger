@@ -265,6 +265,7 @@ pub(crate) mod dotcell_detector;
 pub mod entity_stats;
 pub(crate) mod fiber;
 pub(crate) mod fiber_detector;
+pub(crate) mod fiber_tx;
 pub mod hodl_wave;
 mod mnft;
 pub(crate) mod object_activity_acc;
@@ -288,6 +289,7 @@ pub use dao::DaoTransition;
 pub(crate) use dao::LiveDaoBatch;
 pub use reorg::ReorgResult;
 pub use spore::IdentityTransition;
+pub(crate) use spore::{missing_spore_at_consume, spore_id_of_another_standard};
 pub use statistics::calculate_knowledge_size;
 pub(crate) use statistics::DaoSnapshotBoundary;
 

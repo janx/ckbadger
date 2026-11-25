@@ -122,8 +122,10 @@ describe('addressCellSealId', () => {
     // the same cell, grouped otherwise by the address index: the seal does not move
     expect(addressCellSealId({ ...at(1), class: 'token' })).toEqual(addressCellSealId(at(1)));
     expect(addressCellSealId({ ...at(4), class: 'plain' })).toEqual(addressCellSealId(at(4)));
-    // with no display, a did:ckb cell is still an identity, by its cell type
-    expect(addressCellSealId({ ...at(8), display: null }).type?.class).toBe('identities');
+    // Re-pinned (re-sync round C, F9b): with no display, a did:ckb-typed cell is no identity (the
+    // API's display is the verdict of the indexer's one read): a typed cell, `other`. It was
+    // `identities`, by its cell type.
+    expect(addressCellSealId({ ...at(8), display: null }).type?.class).toBe('other');
   });
 
   it('keeps the capacity exact in shannons, past 2^53', () => {

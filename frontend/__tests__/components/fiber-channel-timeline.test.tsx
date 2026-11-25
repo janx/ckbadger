@@ -5,6 +5,8 @@ import { FiberChannelTimeline } from '@/components/fiber/fiber-channel-timeline'
 import fixture from '../fixtures/fiber-channel-c07e.json';
 import openChannel from '../fixtures/fiber-open.json';
 import forceClosed from '../fixtures/fiber-force-closed.json';
+import closedTogether from '../fixtures/fiber-closed-together-detail.json';
+import cellbaseDetail from '../fixtures/fiber-cellbase-detail.json';
 import type { FiberChannelDetail } from '@/lib/api';
 import {
   allTextLines,
@@ -201,6 +203,9 @@ describe('FiberChannelTimeline ("On chain, in three steps", FF-C4)', () => {
       ['force-closed, waiting', waiting],
       ['closed together', together],
       ['settled within days of its close', settledSoon],
+      // Re-sync round E, round 7, P4: "funding cell spent" (18 glyphs where "closed together"
+      // was 15), a cellbase's channel closed with no commitment cell (the route's answer)
+      ['funding cell spent', cellbaseDetail as FiberChannelDetail],
     ] as const;
     const cases = [1232, 608, 358, 326].flatMap((w) =>
       channels.map(([n, c]) => [w, n, c] as const)
@@ -268,5 +273,24 @@ describe('FiberChannelTimeline ("On chain, in three steps", FF-C4)', () => {
         KNOWN_FAULTS.filter((k) => k.width === width && k.channel === name).map((k) => k.fault)
       );
     });
+  });
+
+  /**
+   * Re-sync round E, round 7, P4: a channel of two observed parties closed without a commitment
+   * cell (the API's answer, `api_fiber`'s `fiber-closed-together-detail`, held) reads "closed
+   * together" in its point AND its svg's name; a cellbase's channel (no party) reads "funding cell
+   * spent" in both. A constant word fails one of the two.
+   */
+  it('says who closed it, in the point and the svg name alike, only where the row shows the two', () => {
+    for (const [channel, words] of [
+      [closedTogether as FiberChannelDetail, 'closed together'],
+      [cellbaseDetail as FiberChannelDetail, 'funding cell spent'],
+    ] as const) {
+      const { container, unmount } = render(<FiberChannelTimeline channel={channel} />);
+      const svg = container.querySelector('svg')!;
+      expect(svg.getAttribute('aria-label')).toMatch(new RegExp(`^Opened, ${words} `));
+      expect(svg.textContent).toContain(words);
+      unmount();
+    }
   });
 });

@@ -1,0 +1,95 @@
+{
+  "channelId": "0x0cea737730a39a0575919d5b52fed98bfa3050bc49f25e0076de61cf5e747d08",
+  "currentCommitment": {
+    "blockNumber": 18,
+    "capacity": "99800000000",
+    "consumedByTx": null,
+    "delayEpoch": "11529496521045180422",
+    "delayEpochDecoded": {
+      "epochs": 6,
+      "index": 0,
+      "length": 256
+    },
+    "delaySince": null,
+    "epochLock": "firstSettlementDelay",
+    "epochLockMetAtTip": false,
+    "isLive": true,
+    "lockArgs": "0x555555555555555555555555555555555555555506000000000001a00000000000000001545454545454545454545454545454545454545400",
+    "lockCodeHash": "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c",
+    "lockFormat": "full57",
+    "lockHashType": "type",
+    "outputIndex": 0,
+    "pubkeyHash": "0x5555555555555555555555555555555555555555",
+    "readyEpoch": "6+1/100",
+    "settlementFlag": 0,
+    "settlementHash": "0x5454545454545454545454545454545454545454",
+    "tipEpoch": "0+18/1800",
+    "txHash": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+    "version": "1",
+    "witnessScriptHash": null
+  },
+  "funding": {
+    "blockNumber": 2,
+    "capacity": "50000000000",
+    "consumedByTx": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+    "isLive": false,
+    "lockArgs": "0x4242424242424242424242424242424242424242",
+    "lockCodeHash": "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1",
+    "lockHashType": "type",
+    "outputIndex": 0,
+    "txHash": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc87"
+  },
+  "openingPartyFlows": [
+    {
+      "lockScriptHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+      "observedNetInput": "100100000000",
+      "openingInputCapacity": "10000000000000",
+      "openingOutputCapacity": "9899900000000"
+    }
+  ],
+  "settlementOutputs": [],
+  "stages": [
+    {
+      "blockNumber": 2,
+      "channelInput": null,
+      "epoch": "0+2/1800",
+      "fee": "100000000",
+      "feeSource": "outside_inputs",
+      "inputs": 1,
+      "outputs": 3,
+      "partyFlows": [
+        {
+          "inputCapacity": "10000000000000",
+          "lockScriptHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+          "netReceived": "-100100000000",
+          "outputCapacity": "9899900000000"
+        }
+      ],
+      "stage": "opening",
+      "timestamp": "1790040000000",
+      "txHash": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc87",
+      "witnessCount": 1
+    },
+    {
+      "blockNumber": 18,
+      "channelInput": "99900000000",
+      "epoch": "0+18/1800",
+      "fee": "100000000",
+      "feeSource": "channel_only",
+      "inputs": 2,
+      "outputs": 1,
+      "partyFlows": [
+        {
+          "inputCapacity": "0",
+          "lockScriptHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+          "netReceived": "0",
+          "outputCapacity": "0"
+        }
+      ],
+      "stage": "close",
+      "timestamp": "1790049600000",
+      "txHash": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+      "witnessCount": 2
+    }
+  ]
+}

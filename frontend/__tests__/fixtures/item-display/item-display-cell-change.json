@@ -1,0 +1,146 @@
+{
+  "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqfqyqszqgpqyqszqgpqyqszqgpqyqszqgqrrutlq",
+  "capacity": "9199900000000",
+  "cellOutputMolecule": {
+    "bytes": "0x61000000100000001800000061000000007fc5045e080000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000002020202020202020202020202020202020202020",
+    "fields": [
+      {
+        "end": 4,
+        "label": "total_size",
+        "occupied": false,
+        "start": 0
+      },
+      {
+        "end": 8,
+        "label": "offset_capacity",
+        "occupied": false,
+        "start": 4
+      },
+      {
+        "end": 12,
+        "label": "offset_lock",
+        "occupied": false,
+        "start": 8
+      },
+      {
+        "end": 16,
+        "label": "offset_type",
+        "occupied": false,
+        "start": 12
+      },
+      {
+        "end": 24,
+        "label": "capacity",
+        "occupied": true,
+        "start": 16
+      },
+      {
+        "end": 28,
+        "label": "lock.total_size",
+        "occupied": false,
+        "start": 24
+      },
+      {
+        "end": 32,
+        "label": "lock.offset_code_hash",
+        "occupied": false,
+        "start": 28
+      },
+      {
+        "end": 36,
+        "label": "lock.offset_hash_type",
+        "occupied": false,
+        "start": 32
+      },
+      {
+        "end": 40,
+        "label": "lock.offset_args",
+        "occupied": false,
+        "start": 36
+      },
+      {
+        "end": 72,
+        "label": "lock.code_hash",
+        "occupied": true,
+        "start": 40
+      },
+      {
+        "end": 73,
+        "label": "lock.hash_type",
+        "occupied": true,
+        "start": 72
+      },
+      {
+        "end": 77,
+        "label": "lock.args_length",
+        "occupied": false,
+        "start": 73
+      },
+      {
+        "end": 97,
+        "label": "lock.args",
+        "occupied": true,
+        "start": 77
+      }
+    ],
+    "lockScriptHash": "0xc7f452d9580bd9e6d031614261265af1c85ed2aee7627a2a1338c1e6c8381d4d",
+    "typeScriptHash": null
+  },
+  "codeCellOf": null,
+  "commonKnowledgeSize": "6100000000",
+  "commonKnowledgeSizeBreakdown": {
+    "capacityFieldBytes": 8,
+    "dataBytes": 0,
+    "lockScriptBytes": 53,
+    "totalBytes": 61,
+    "typeScriptBytes": 0
+  },
+  "consumedAtBlock": null,
+  "consumedByTx": null,
+  "consumingInputIndex": null,
+  "createdAtBlock": 1,
+  "createdEpoch": {
+    "index": 1,
+    "length": 1800,
+    "number": 0
+  },
+  "createdTimestamp": "2026-09-22T01:10:00+00:00",
+  "currentSpendRequirements": [
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "lock",
+      "referenceHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+      "resolution": "not_found",
+      "versionHashes": []
+    }
+  ],
+  "data": "0x",
+  "dataAnalysis": {},
+  "dataHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "dataSize": 0,
+  "depGroupItems": null,
+  "display": null,
+  "isDepGroup": false,
+  "lifetimeMs": null,
+  "liveAgeAtBlock": 2,
+  "liveAgeMs": 600000,
+  "lock": {
+    "args": "0x2020202020202020202020202020202020202020",
+    "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+    "hashType": "type"
+  },
+  "lockScriptHash": "0xc7f452d9580bd9e6d031614261265af1c85ed2aee7627a2a1338c1e6c8381d4d",
+  "outputIndex": 16,
+  "protocolScript": {
+    "lock": null,
+    "type": null
+  },
+  "spentTimestamp": null,
+  "status": "live",
+  "txHash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
+  "type": null,
+  "typeCellType": "plain",
+  "typeScriptHash": null
+}

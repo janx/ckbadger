@@ -3,10 +3,10 @@
 //! Produces `TxActions` — one per transaction — containing protocol actions,
 //! type/lock calls, and per-participant deltas (CKB, items, tags).
 
+use crate::parser::registry::Network;
 use anyhow::{anyhow, bail, Result};
 use ckbadger_common::TokenBalance;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::OnceLock;
 
 use ckbadger_store::types::{
     IdentityStandard, ItemDelta, ItemKind, LockCallEntry, ParticipantDelta, ParticipantId,
@@ -14,15 +14,8 @@ use ckbadger_store::types::{
     TAG_LOCK_CALL, TAG_PROTOCOL, TAG_TYPE_CALL,
 };
 
-use crate::parser::{
-    bit_cell::BitCellParser, dotbit::DotbitParser, dotcell::DotCellNameData, udt::UdtParser,
-};
-
-static CODE_HASHES: OnceLock<CodeHashes> = OnceLock::new();
-
-fn code_hashes() -> &'static CodeHashes {
-    CODE_HASHES.get_or_init(CodeHashes::new)
-}
+use crate::parser::protocol_cell::CellProtocolFacts;
+use crate::parser::{dotcell::DotCellNameData, udt::UdtParser};
 
 /// Asset kind for single-lookup classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,13 +31,15 @@ enum AssetKind {
     DotCell,
 }
 
-/// What the activity builder reads of a script, by its pair, through the one
-/// registry lookup (`PROTOCOL_REGISTRY.script`).
-struct CodeHashes;
+/// What the activity builder reads of a script, by its pair on the store's
+/// network, through the one registry lookup (`PROTOCOL_REGISTRY.script_on`).
+struct CodeHashes {
+    network: Network,
+}
 
 impl CodeHashes {
-    fn new() -> Self {
-        Self
+    fn new(network: Network) -> Self {
+        Self { network }
     }
 
     /// The asset a cell under this type script carries: its pair's, and for
@@ -70,7 +65,7 @@ impl CodeHashes {
         type_args: Option<&[u8]>,
     ) -> Option<AssetKind> {
         use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
-        let kind = match PROTOCOL_REGISTRY.protocol(code_hash, hash_type) {
+        let kind = match PROTOCOL_REGISTRY.protocol_on(self.network, code_hash, hash_type) {
             Some(ProtocolScript::Dao) => Some(AssetKind::Dao),
             Some(ProtocolScript::DidCkb) => type_args
                 .is_some_and(crate::parser::DidCkbParser::is_item_id)
@@ -84,14 +79,19 @@ impl CodeHashes {
             _ => None,
         };
         kind.or_else(|| {
-            UdtParser::is_udt_code_hash_bytes(code_hash, hash_type).map(|_| AssetKind::Udt)
+            UdtParser::is_udt_code_hash_bytes(self.network, code_hash, hash_type)
+                .map(|_| AssetKind::Udt)
         })
     }
 
     /// A standard lock (access control only, no protocol semantics): a pair
-    /// the registry's standard locks run.
+    /// the registry's standard locks run on the store's network.
     fn is_standard_lock(&self, code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is_standard_lock(code_hash, hash_type)
+        crate::parser::registry::PROTOCOL_REGISTRY.is_standard_lock_on(
+            self.network,
+            code_hash,
+            hash_type,
+        )
     }
 }
 
@@ -115,9 +115,15 @@ pub struct InputCellView<'a> {
     /// function ([`consumed_udt_amount`]), never alone: none recorded is a
     /// cell that holds none only when its data is shorter than an amount.
     pub udt_amount: Option<u128>,
-    /// Pre-parsed `.bit Cell` identity ID carried by the bulk live-cell arena.
-    /// Live sync leaves this unset because it retains the input cell data.
-    pub bit_cell_identity_id: Option<&'a [u8]>,
+    /// The path's verdict on the consumed cell, as its creation recorded it
+    /// (re-sync round C, rule 1): the id of the item it was
+    /// (`CellProtocolFacts::item_id`), or `None`: no item protocol's cell, or
+    /// one its creation's one read could not read (the unindexed-protocol
+    /// marker). Bulk passes the id of the creation's facts, live the id its
+    /// consume pass resolved from the item rows, the tx-pool mirror the id
+    /// its read gives the consumed cell. The builder and every detector
+    /// decide an input's item from this (and `dotcell`), never from data.
+    pub item_id: Option<&'a [u8]>,
     /// The `.cell` name this input consumed, as it stood before the spend.
     /// Both sync paths must fill it — bulk from the cell's stored protocol
     /// facts, live from the identity entry the consume path just read — because
@@ -150,6 +156,13 @@ pub struct OutputCellView<'a> {
     pub data_hash: &'a [u8],
     pub data_size: i32,
     pub data: &'a [u8],
+    /// The path's verdict on this output (re-sync round C, rule 1): the facts
+    /// the one protocol read (`parser::protocol_cell`) gave it, or `None`:
+    /// no item protocol's cell, or one that read could not read (an ordinary
+    /// cell). Bulk passes the cell's facts, live its writer's read, the
+    /// tx-pool mirror its own. The builder and every detector decide an
+    /// output's item from this, never from data.
+    pub item: Option<&'a CellProtocolFacts>,
 }
 
 /// Transaction data needed for activity building.
@@ -385,8 +398,13 @@ pub(crate) mod test_detectors {
 /// holds exactly the pairs it recognises that ran (C7). The pair decides, but for a cell under the
 /// did:ckb type script, recognised only when its type args are an item id (`CodeHashes::classify`).
 /// The verify check of that list reads the one classification here.
-pub(crate) fn is_recognized_type(code_hash: &[u8], hash_type: i16, type_args: &[u8]) -> bool {
-    code_hashes()
+pub(crate) fn is_recognized_type(
+    network: Network,
+    code_hash: &[u8],
+    hash_type: i16,
+    type_args: &[u8],
+) -> bool {
+    CodeHashes::new(network)
         .classify(code_hash, hash_type, Some(type_args))
         .is_some()
 }
@@ -394,7 +412,8 @@ pub(crate) fn is_recognized_type(code_hash: &[u8], hash_type: i16, type_args: &[
 /// Build `TxActions` for all transactions in a block (no protocol detectors).
 #[cfg(test)]
 pub fn build_tx_actions_for_block_no_detectors(txs: &[TxView<'_>]) -> Result<Vec<TxActions>> {
-    build_tx_actions_for_block(txs, &[])
+    // The tests' transactions are mainnet's unless a test says otherwise.
+    build_tx_actions_for_block(crate::parser::registry::Network::Mainnet, txs, &[])
 }
 
 /// `tx` with every cell locked by `code_hash` locked by it with `hash_type`
@@ -446,7 +465,9 @@ pub(crate) fn assert_protocol_runs_only_its_pair(
     code_hashes: &[&[u8]],
     protocol: &str,
 ) {
-    let registered = build_tx_actions_for_block(std::slice::from_ref(tx), detectors).unwrap();
+    let network = crate::parser::registry::Network::Mainnet;
+    let registered =
+        build_tx_actions_for_block(network, std::slice::from_ref(tx), detectors).unwrap();
     assert!(
         registered[0]
             .protocol_actions
@@ -459,7 +480,7 @@ pub(crate) fn assert_protocol_runs_only_its_pair(
     for code_hash in &code_hashes[1..] {
         other = with_lock_by(&other, code_hash, 0);
     }
-    let actions = build_tx_actions_for_block(&[other], detectors).unwrap();
+    let actions = build_tx_actions_for_block(network, &[other], detectors).unwrap();
     assert!(
         !actions[0]
             .protocol_actions
@@ -503,12 +524,14 @@ pub(crate) fn assert_protocol_runs_only_its_pair(
     assert_eq!(called, expected, "by data, still called locks");
 }
 
-/// Build `TxActions` for all transactions in a block with protocol detectors.
+/// Build `TxActions` for all transactions in a block with protocol detectors,
+/// on the store's `network` (the registry's pairs of that network).
 pub fn build_tx_actions_for_block(
+    network: Network,
     txs: &[TxView<'_>],
     detectors: &[Box<dyn ProtocolDetector>],
 ) -> Result<Vec<TxActions>> {
-    Ok(build_tx_actions_for_block_with_io(txs, detectors)?
+    Ok(build_tx_actions_for_block_with_io(network, txs, detectors)?
         .into_iter()
         .map(|b| b.actions)
         .collect())
@@ -517,12 +540,13 @@ pub fn build_tx_actions_for_block(
 /// Build `TxActions` for all transactions in a block, keeping each participant's
 /// input/output presence beside it. The addr_txs row emitters take this form.
 pub fn build_tx_actions_for_block_with_io(
+    network: Network,
     txs: &[TxView<'_>],
     detectors: &[Box<dyn ProtocolDetector>],
 ) -> Result<Vec<BuiltTxActions>> {
-    let hashes = code_hashes();
+    let hashes = CodeHashes::new(network);
     txs.iter()
-        .map(|tx| build_tx_actions(tx, hashes, detectors))
+        .map(|tx| build_tx_actions(tx, &hashes, detectors))
         .collect()
 }
 
@@ -534,27 +558,27 @@ pub fn build_tx_actions_for_block_with_io(
 /// already know a batch's code hashes may narrow the returned list with
 /// [`ProtocolDetector::might_apply_batch`]; that is a pre-filter over this
 /// list, never a second definition of it.
-pub fn production_detectors(is_mainnet: bool) -> Vec<Box<dyn ProtocolDetector>> {
+pub fn production_detectors(network: Network) -> Vec<Box<dyn ProtocolDetector>> {
     vec![
-        Box::new(super::rgbpp_detector::RgbppDetector::new()) as Box<dyn ProtocolDetector>,
-        Box::new(super::fiber_detector::FiberDetector::new(is_mainnet)),
-        Box::new(super::stablepp_detector::StableppDetector::new(is_mainnet)),
-        Box::new(super::utxoswap_detector::UtxoSwapDetector::new(is_mainnet)),
-        Box::new(super::dotcell_detector::DotCellDetector::new()),
-        Box::new(super::dotbit_detector::DotbitDetector::new()),
+        Box::new(super::rgbpp_detector::RgbppDetector::new(network)) as Box<dyn ProtocolDetector>,
+        Box::new(super::fiber_detector::FiberDetector::new(network)),
+        Box::new(super::stablepp_detector::StableppDetector::new(network)),
+        Box::new(super::utxoswap_detector::UtxoSwapDetector::new(network)),
+        Box::new(super::dotcell_detector::DotCellDetector::new(network)),
+        Box::new(super::dotbit_detector::DotbitDetector::new(network)),
     ]
 }
 
-/// Build `TxActions` with the production detector list for `is_mainnet`.
+/// Build `TxActions` with the production detector list for `network`.
 ///
 /// The entry point for callers that hold transactions but no batch-wide code
 /// hash sets — notably the API's tx-pool mirror, which interprets one pool
 /// transaction at a time.
 pub fn build_tx_actions_with_production_detectors(
     txs: &[TxView<'_>],
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<Vec<TxActions>> {
-    build_tx_actions_for_block(txs, &production_detectors(is_mainnet))
+    build_tx_actions_for_block(network, txs, &production_detectors(network))
 }
 
 /// Same as [`build_tx_actions_with_production_detectors`], keeping each
@@ -563,9 +587,9 @@ pub fn build_tx_actions_with_production_detectors(
 /// indexer's own write paths use.
 pub fn build_tx_actions_with_production_detectors_with_io(
     txs: &[TxView<'_>],
-    is_mainnet: bool,
+    network: Network,
 ) -> Result<Vec<BuiltTxActions>> {
-    build_tx_actions_for_block_with_io(txs, &production_detectors(is_mainnet))
+    build_tx_actions_for_block_with_io(network, txs, &production_detectors(network))
 }
 
 /// A party's tokens in one transaction: for each token (by type script
@@ -953,6 +977,7 @@ fn build_tx_actions<'a>(
                 cell.type_script_hash,
                 cell.type_args,
                 cell.data,
+                cell.item,
                 hashes,
                 cell.capacity,
             )?;
@@ -1468,8 +1493,7 @@ fn classify_input<'a>(
         type_hash_type,
         type_script_hash,
         type_args,
-        bit_cell_identity_id,
-        data,
+        item_id,
         is_dao_withdraw_request,
         dao_compensation,
         capacity,
@@ -1510,66 +1534,21 @@ fn classify_input<'a>(
                 accum.dao_withdraw_completes.push((capacity, compensation));
             }
         }
-        Some(AssetKind::DidCkb) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.did_ckb_inputs.push(args);
-                }
-            }
-        }
-        Some(AssetKind::Spore | AssetKind::Cluster) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.spore_inputs.push(args);
-                }
-            }
-        }
-        Some(AssetKind::MnftToken) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.nft_inputs.push(args);
-                }
-            }
-        }
-        // `data` is the id the consumed cell was indexed under (empty for a
-        // cell creation did not index), or the real data in the tx-pool mirror.
-        Some(AssetKind::Dotbit) => {
-            if let Some(account_id) =
-                DotbitParser::resolve_account_id(type_code_hash, type_hash_type, type_args, data)
-            {
-                accum.dotbit_inputs.push(account_id);
-            }
-        }
+        // An item protocol's input moves the item its creation was indexed
+        // under (`item_id`, the path's verdict) and nothing when there was
+        // none: a cell its creation's read could not read is an ordinary
+        // cell (re-sync round C).
+        Some(AssetKind::DidCkb) => accum.did_ckb_inputs.extend(item_id),
+        Some(AssetKind::Spore | AssetKind::Cluster) => accum.spore_inputs.extend(item_id),
+        Some(AssetKind::MnftToken) => accum.nft_inputs.extend(item_id),
+        Some(AssetKind::Dotbit) => accum.dotbit_inputs.extend(item_id.map(<[u8]>::to_vec)),
         // `.cell` ownership lives in the cell's DATA, not in its lock: every
         // name cell carries the same Account Lock, so attributing the name to
         // the lock of the cell would credit the protocol's own lock for every
         // name. `DotCellDetector` names the real parties instead, so nothing
         // is collected per lock owner here.
         Some(AssetKind::DotCell) => {}
-        Some(AssetKind::BitCell) => {
-            let identity_id = if let Some(identity_id) = bit_cell_identity_id {
-                if identity_id.len() != 32 || identity_id.iter().all(|byte| *byte == 0) {
-                    bail!(
-                        "invalid pre-parsed .bit Cell input identity ID: code_hash=0x{}, identity_id_len={}, identity_id=0x{}",
-                        hex::encode(type_code_hash),
-                        identity_id.len(),
-                        hex::encode(identity_id)
-                    );
-                }
-                identity_id.to_vec()
-            } else {
-                BitCellParser::parse_identity_id_from_data(type_code_hash, type_hash_type, type_args, data)
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "failed to parse .bit Cell input identity ID: code_hash=0x{}, type_args_len={}, data_len={}",
-                            hex::encode(type_code_hash),
-                            type_args.map_or(0, <[u8]>::len),
-                            data.len()
-                        )
-                    })?
-            };
-            accum.bit_cell_inputs.push(identity_id);
-        }
+        Some(AssetKind::BitCell) => accum.bit_cell_inputs.extend(item_id.map(<[u8]>::to_vec)),
         None => {
             record_script_call(accum, type_code_hash, Some(type_hash_type), type_args)?;
         }
@@ -1577,6 +1556,7 @@ fn classify_input<'a>(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn classify_output<'a>(
     accum: &mut OwnerAccum<'a>,
     type_code_hash: &'a [u8],
@@ -1584,6 +1564,7 @@ fn classify_output<'a>(
     type_script_hash: Option<&'a [u8]>,
     type_args: Option<&'a [u8]>,
     cell_data: &'a [u8],
+    item: Option<&'a CellProtocolFacts>,
     hashes: &CodeHashes,
     capacity: i64,
 ) -> Result<()> {
@@ -1630,56 +1611,43 @@ fn classify_output<'a>(
                 }
             }
         }
-        Some(AssetKind::DidCkb) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.did_ckb_outputs.push(args);
-                }
+        // An item protocol's output is the item the path's one read gave it
+        // (`item`), and no item when that read could not read it: an
+        // ordinary cell (re-sync round C). Facts of another protocol under
+        // this pair are a caller's mistake (every path reads the cell it
+        // hands over), an error.
+        Some(AssetKind::DidCkb) => match item {
+            Some(CellProtocolFacts::DidCkb(did)) => accum.did_ckb_outputs.push(&did.did_id),
+            other => ensure_no_other_item(other, "did:ckb", type_code_hash)?,
+        },
+        Some(AssetKind::Spore) => match item {
+            Some(CellProtocolFacts::Spore(spore)) => accum.spore_outputs.push(&spore.spore_id),
+            other => ensure_no_other_item(other, "Spore", type_code_hash)?,
+        },
+        Some(AssetKind::Cluster) => match item {
+            Some(CellProtocolFacts::Cluster(cluster)) => {
+                accum.spore_outputs.push(&cluster.cluster_id)
             }
-        }
-        Some(AssetKind::Spore | AssetKind::Cluster) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.spore_outputs.push(args);
-                }
+            other => ensure_no_other_item(other, "Cluster", type_code_hash)?,
+        },
+        Some(AssetKind::MnftToken) => match item {
+            Some(CellProtocolFacts::MnftToken(token)) => accum.nft_outputs.push(&token.token_id),
+            other => ensure_no_other_item(other, "m-NFT token", type_code_hash)?,
+        },
+        // The DAS root AccountCell and too-short data name no account: the
+        // read gives them no facts.
+        Some(AssetKind::Dotbit) => match item {
+            Some(CellProtocolFacts::Dotbit(account)) => {
+                accum.dotbit_outputs.push(account.account_id.to_vec())
             }
-        }
-        Some(AssetKind::MnftToken) => {
-            if let Some(args) = type_args {
-                if !args.is_empty() {
-                    accum.nft_outputs.push(args);
-                }
+            other => ensure_no_other_item(other, ".bit AccountCell", type_code_hash)?,
+        },
+        Some(AssetKind::BitCell) => match item {
+            Some(CellProtocolFacts::BitCell(bit_cell)) => {
+                accum.bit_cell_outputs.push(bit_cell.identity_id.to_vec())
             }
-        }
-        // The DAS root AccountCell and too-short data name no account, exactly
-        // as identity materialization skips them.
-        Some(AssetKind::Dotbit) => {
-            if let Some(account_id) = DotbitParser::parse_account_id_from_data(
-                type_code_hash,
-                type_hash_type,
-                type_args,
-                cell_data,
-            ) {
-                accum.dotbit_outputs.push(account_id);
-            }
-        }
-        Some(AssetKind::BitCell) => {
-            let identity_id = BitCellParser::parse_identity_id_from_data(
-                type_code_hash,
-                type_hash_type,
-                type_args,
-                cell_data,
-            )
-            .ok_or_else(|| {
-                anyhow!(
-                    "failed to resolve .bit Cell output identity ID: code_hash=0x{}, type_args_len={}, data_len={}",
-                    hex::encode(type_code_hash),
-                    type_args.map_or(0, <[u8]>::len),
-                    cell_data.len()
-                )
-            })?;
-            accum.bit_cell_outputs.push(identity_id);
-        }
+            other => ensure_no_other_item(other, ".bit Cell", type_code_hash)?,
+        },
         // See `classify_input`: `.cell` ownership is in the data, never in the
         // lock, so the name never becomes an item of the cell's lock owner.
         Some(AssetKind::DotCell) => {}
@@ -1688,6 +1656,24 @@ fn classify_output<'a>(
         }
     }
     Ok(())
+}
+
+/// An output of an item protocol's pair handed over with no item (`None`,
+/// an ordinary cell) is no item; one handed over with ANOTHER protocol's
+/// facts is the caller's mistake: every path hands over the read of the cell
+/// itself.
+fn ensure_no_other_item(
+    item: Option<&CellProtocolFacts>,
+    protocol: &str,
+    type_code_hash: &[u8],
+) -> Result<()> {
+    match item {
+        None => Ok(()),
+        Some(other) => bail!(
+            "a {protocol} output carries another protocol's read: code_hash=0x{}, facts={other:?}",
+            hex::encode(type_code_hash)
+        ),
+    }
 }
 
 /// A type script the classifier recognises by its pair ran on one of this owner's cells: its pair,
@@ -1816,15 +1802,91 @@ pub(crate) mod test_fixtures {
 
     /// Owned data for constructing test OutputCellView instances.
     /// A fixture's typed cell is under its code hash's registered pair (the
-    /// registry's first pair with that code hash; `type` for a code hash the
+    /// registry's first pair with that code hash, on either network: a
+    /// fixture may be either network's capture; `type` for a code hash the
     /// registry does not know), unless the fixture sets a hash type.
     pub(crate) fn registered_hash_type(code_hash: &[u8]) -> i16 {
-        crate::parser::registry::PROTOCOL_REGISTRY
-            .protocol_pairs()
+        use crate::parser::registry::{Network, PROTOCOL_REGISTRY};
+        PROTOCOL_REGISTRY
+            .protocol_pairs_on(Network::Mainnet)
+            .chain(PROTOCOL_REGISTRY.protocol_pairs_on(Network::Testnet))
             .filter(|((hash, _), _)| *hash == code_hash)
             .map(|((_, hash_type), _)| i16::from(hash_type))
             .min()
             .unwrap_or(1)
+    }
+
+    /// The verdict a sync path's one protocol read gives a fixture cell
+    /// (`parser::protocol_cell::read_classified_cell`, no own-index witness):
+    /// what a path hands the builder in `OutputCellView::item`. Read under
+    /// the mainnet `.cell` namespace, then the testnet one (a fixture's name
+    /// cell may be either network's capture).
+    pub(crate) fn fixture_protocol_item(
+        type_code_hash: Option<&[u8]>,
+        type_hash_type: Option<i16>,
+        type_args: Option<&[u8]>,
+        type_script_hash: Option<&[u8]>,
+        data: &[u8],
+    ) -> Option<super::CellProtocolFacts> {
+        use crate::parser::protocol_cell::{read_classified_cell, ProtocolCellBytes};
+        let (type_code_hash, type_hash_type) = type_code_hash.zip(type_hash_type)?;
+        let bytes = ProtocolCellBytes {
+            type_code_hash,
+            type_hash_type,
+            type_args: type_args.unwrap_or_default(),
+            type_script_hash: type_script_hash.unwrap_or(&[0; 32]),
+            data,
+        };
+        [
+            crate::parser::registry::Network::Mainnet,
+            crate::parser::registry::Network::Testnet,
+        ]
+        .into_iter()
+        .find_map(|network| read_classified_cell(bytes, network, None).into_item())
+    }
+
+    /// The id a sync path hands over for a fixture input that models an
+    /// indexed item cell (`InputCellView::item_id`): what its creation was
+    /// indexed under. Spore / Cluster / did:ckb / m-NFT token ids are their
+    /// args; a `.bit` account or `.bit Cell` id comes from the fixture's data
+    /// (an indexed 20-byte id, or the cell's real data), as the paths
+    /// resolved it.
+    pub(crate) fn fixture_input_item_id(
+        type_code_hash: Option<&[u8]>,
+        type_hash_type: Option<i16>,
+        type_args: Option<&[u8]>,
+        data: &[u8],
+    ) -> Option<Vec<u8>> {
+        let (code_hash, hash_type) = type_code_hash.zip(type_hash_type)?;
+        let args = type_args.unwrap_or_default();
+        // A fixture may be either network's capture.
+        let kind = [
+            crate::parser::registry::Network::Mainnet,
+            crate::parser::registry::Network::Testnet,
+        ]
+        .into_iter()
+        .find_map(|network| {
+            super::CodeHashes::new(network).classify(code_hash, hash_type, type_args)
+        })?;
+        match kind {
+            super::AssetKind::DidCkb
+            | super::AssetKind::Spore
+            | super::AssetKind::Cluster
+            | super::AssetKind::MnftToken => (!args.is_empty()).then(|| args.to_vec()),
+            super::AssetKind::Dotbit if data.len() == 20 && data.iter().any(|&byte| byte != 0) => {
+                Some(data.to_vec())
+            }
+            super::AssetKind::Dotbit => crate::parser::protocol_cell::read_dotbit_account(
+                data,
+                &crate::parser::dotbit::DotbitWitnessBundle::default(),
+            )
+            .ok()
+            .map(|account| account.account_id.to_vec()),
+            super::AssetKind::BitCell => crate::parser::protocol_cell::read_bit_cell(args, data)
+                .ok()
+                .map(|bit_cell| bit_cell.identity_id.to_vec()),
+            super::AssetKind::Udt | super::AssetKind::Dao | super::AssetKind::DotCell => None,
+        }
     }
 
     pub(crate) struct OwnedOutput {
@@ -1837,10 +1899,24 @@ pub(crate) mod test_fixtures {
         pub(crate) type_args: Option<Vec<u8>>,
         pub(crate) data: Vec<u8>,
         pub(crate) capacity: i64,
+        /// The path's verdict, read on first view from the fields above.
+        pub(crate) item: std::cell::OnceCell<Option<super::CellProtocolFacts>>,
     }
 
     impl OwnedOutput {
         pub(crate) fn view(&self) -> OutputCellView<'_> {
+            let type_hash_type = self
+                .type_hash_type
+                .or_else(|| self.type_code_hash.as_deref().map(registered_hash_type));
+            let item = self.item.get_or_init(|| {
+                fixture_protocol_item(
+                    self.type_code_hash.as_deref(),
+                    type_hash_type,
+                    self.type_args.as_deref(),
+                    self.type_script_hash.as_deref(),
+                    &self.data,
+                )
+            });
             OutputCellView {
                 capacity: self.capacity,
                 lock_code_hash: &self.lock_code_hash,
@@ -1856,6 +1932,7 @@ pub(crate) mod test_fixtures {
                 data_hash: &[],
                 data_size: self.data.len() as i32,
                 data: &self.data,
+                item: item.as_ref(),
             }
         }
     }
@@ -1878,6 +1955,7 @@ pub(crate) mod test_fixtures {
             type_args,
             data,
             capacity,
+            item: std::cell::OnceCell::new(),
         }
     }
 
@@ -1897,10 +1975,23 @@ pub(crate) mod test_fixtures {
         pub(crate) type_hash_type: Option<i16>,
         pub(crate) is_dao_withdraw_request: bool,
         pub(crate) dao_compensation: Option<i64>,
+        /// The creation's verdict, on first view (see `fixture_input_item_id`).
+        pub(crate) item_id: std::cell::OnceCell<Option<Vec<u8>>>,
     }
 
     impl OwnedInput {
         pub(crate) fn view(&self) -> InputCellView<'_> {
+            let type_hash_type = self
+                .type_hash_type
+                .or_else(|| self.type_code_hash.as_deref().map(registered_hash_type));
+            let item_id = self.item_id.get_or_init(|| {
+                fixture_input_item_id(
+                    self.type_code_hash.as_deref(),
+                    type_hash_type,
+                    self.type_args.as_deref(),
+                    &self.data,
+                )
+            });
             InputCellView {
                 previous_tx_hash: &[0u8; 32],
                 previous_output_index: 0,
@@ -1917,7 +2008,7 @@ pub(crate) mod test_fixtures {
                 type_script_hash: self.type_script_hash.as_deref(),
                 type_args: self.type_args.as_deref(),
                 udt_amount: self.udt_amount,
-                bit_cell_identity_id: None,
+                item_id: item_id.as_deref(),
                 dotcell: self.dotcell.as_ref(),
                 data_size: 0,
                 data: &self.data,
@@ -1943,6 +2034,7 @@ pub(crate) mod test_fixtures {
             type_hash_type: None,
             is_dao_withdraw_request: false,
             dao_compensation: None,
+            item_id: std::cell::OnceCell::new(),
         }
     }
 
@@ -2627,7 +2719,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let actions_list = build_tx_actions_for_block_no_detectors(&[tx]).unwrap();
+        let actions_list =
+            build_tx_actions_for_block(crate::parser::registry::Network::Testnet, &[tx], &[])
+                .unwrap();
         assert_eq!(actions_list.len(), 1);
         let owner_p = find_participant(&actions_list[0], owner);
         assert!(owner_p.tags & TAG_IDENTITY != 0);
@@ -2672,7 +2766,9 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let actions_list = build_tx_actions_for_block_no_detectors(&[tx]).unwrap();
+        let actions_list =
+            build_tx_actions_for_block(crate::parser::registry::Network::Testnet, &[tx], &[])
+                .unwrap();
         assert_eq!(actions_list.len(), 1);
         let owner_p = find_participant(&actions_list[0], owner);
         assert!(
@@ -2984,11 +3080,11 @@ mod tests {
     /// meets an emitted id it cannot name.
     #[test]
     fn test_every_emitted_protocol_has_a_registry_display_name() {
-        for is_mainnet in [true, false] {
-            for detector in production_detectors(is_mainnet) {
+        for network in [Network::Mainnet, Network::Testnet] {
+            for detector in production_detectors(network) {
                 assert!(
                     crate::parser::registry::protocol_display_name(detector.protocol()).is_some(),
-                    "protocol `{}` (mainnet={is_mainnet}) has no entry in docs/metadata/protocols.toml",
+                    "protocol `{}` ({network:?}) has no entry in docs/metadata/protocols.toml",
                     detector.protocol()
                 );
             }
@@ -3047,9 +3143,13 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(MislabelledDetector)];
-        let err = build_tx_actions_for_block(&[tx], &detectors)
-            .unwrap_err()
-            .to_string();
+        let err = build_tx_actions_for_block(
+            crate::parser::registry::Network::Mainnet,
+            &[tx],
+            &detectors,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("`fiber`") && err.contains("`fibre`"), "{err}");
     }
 
@@ -3111,7 +3211,12 @@ mod tests {
         };
 
         let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(ConstantActionDetector)];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let actions_list = build_tx_actions_for_block(
+            crate::parser::registry::Network::Mainnet,
+            &[tx],
+            &detectors,
+        )
+        .unwrap();
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
 
@@ -3288,8 +3393,9 @@ mod tests {
     /// whatever the args.
     #[test]
     fn test_a_did_ckb_typed_cell_is_an_identity_exactly_when_its_type_args_are_an_id() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::parse_hex_to_bytes;
-        let hashes = CodeHashes::new();
+        let hashes = CodeHashes::new(network);
         let did =
             parse_hex_to_bytes(crate::parser::test_helpers::real_did_ckb::TYPE_CODE_HASH_MAINNET);
         for (len, is_item) in [
@@ -3305,7 +3411,11 @@ mod tests {
                 is_item.then_some(AssetKind::DidCkb),
                 "{len} bytes of type args"
             );
-            assert_eq!(is_recognized_type(&did, 1, &args), is_item, "{len} bytes");
+            assert_eq!(
+                is_recognized_type(network, &did, 1, &args),
+                is_item,
+                "{len} bytes"
+            );
             // the DAO by its pair, whatever the args
             let dao = parse_hex_to_bytes(crate::parser::dao::DAO_CODE_HASH);
             assert_eq!(hashes.classify(&dao, 1, Some(&args)), Some(AssetKind::Dao));
@@ -3315,8 +3425,9 @@ mod tests {
 
     #[test]
     fn test_xudt_compatible_code_hash_classified_as_udt() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::parse_hex_to_bytes;
-        let hashes = CodeHashes::new();
+        let hashes = CodeHashes::new(network);
 
         // Stable++ Asset (mainnet) — xudt_compatible, decoderType "udt" in script labels
         let stablepp = parse_hex_to_bytes(
@@ -3347,20 +3458,21 @@ mod tests {
     /// One pair of each UDT standard: sUDT and xUDT by their mainnet
     /// references, and a pair of the registry's compatible list.
     fn a_pair_of_each_udt_standard() -> [(Vec<u8>, i16); 3] {
-        use crate::parser::udt::{SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE};
+        let network = crate::parser::registry::Network::Mainnet;
+        use crate::parser::udt::{SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE_MAINNET};
         use crate::rpc::parse_hex_to_bytes;
         let (compatible, compatible_hash_type) =
             crate::parser::registry::a_compatible_pair_for_test();
         let pairs = [
             (parse_hex_to_bytes(SUDT_CODE_HASH), 1),
-            (parse_hex_to_bytes(XUDT_CODE_HASH_TYPE), 1),
+            (parse_hex_to_bytes(XUDT_CODE_HASH_TYPE_MAINNET), 1),
             (compatible.to_vec(), i16::from(compatible_hash_type)),
         ];
         assert_eq!(
             pairs
                 .iter()
                 .map(|(code_hash, hash_type)| {
-                    UdtParser::is_udt_code_hash_bytes(code_hash, *hash_type)
+                    UdtParser::is_udt_code_hash_bytes(network, code_hash, *hash_type)
                         .map(|standard| standard.as_str())
                 })
                 .collect::<Vec<_>>(),
@@ -3408,7 +3520,7 @@ mod tests {
             outputs: vec![output.view()],
         };
         let mut built = if detectors {
-            build_tx_actions_with_production_detectors(&[tx], true)?
+            build_tx_actions_with_production_detectors(&[tx], Network::Mainnet)?
         } else {
             build_tx_actions_for_block_no_detectors(&[tx])?
         };
@@ -3946,14 +4058,15 @@ mod tests {
     /// code hash it does not know.
     #[test]
     fn every_pair_the_builder_reads_as_a_udt_is_a_udt_pair_of_the_amount_rule() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::registry::{udt_category_pairs_for_test, HASH_TYPES, PROTOCOL_REGISTRY};
 
         let mut code_hashes: Vec<Vec<u8>> = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .map(|((code_hash, _), _)| code_hash.to_vec())
             .collect();
         code_hashes.extend(
-            udt_category_pairs_for_test()
+            udt_category_pairs_for_test(network)
                 .into_iter()
                 .map(|(_, code_hash, _)| code_hash.to_vec()),
         );
@@ -3961,12 +4074,12 @@ mod tests {
         code_hashes.sort();
         code_hashes.dedup();
 
-        let hashes = CodeHashes::new();
+        let hashes = CodeHashes::new(network);
         let mut standards = BTreeSet::new();
         let mut udt_pairs = 0;
         for code_hash in &code_hashes {
             for hash_type in HASH_TYPES {
-                let by_rule = UdtParser::is_udt_code_hash_bytes(code_hash, hash_type);
+                let by_rule = UdtParser::is_udt_code_hash_bytes(network, code_hash, hash_type);
                 assert_eq!(
                     hashes.classify(code_hash, hash_type, None) == Some(AssetKind::Udt),
                     by_rule.is_some(),
@@ -3986,13 +4099,14 @@ mod tests {
         );
         assert_eq!(
             udt_pairs,
-            udt_category_pairs_for_test().len(),
+            udt_category_pairs_for_test(network,).len(),
             "the UDT pairs are the registry's `udt` category, each once"
         );
     }
 
     #[test]
     fn test_registry_preserves_exact_old_asset_coverage() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Regression guard: every code_hash the pre-registry const `entries`
         // array covered must still classify to the *exact same* AssetKind after
         // the migration to PROTOCOL_REGISTRY. If the bundled registry ever drops
@@ -4007,14 +4121,16 @@ mod tests {
             CLUSTER_CODE_HASH_TESTNET_V2, SPORE_CODE_HASH_MAINNET_V2, SPORE_CODE_HASH_TESTNET_V1,
             SPORE_CODE_HASH_TESTNET_V2,
         };
-        use crate::parser::udt::{SUDT_CODE_HASH, XUDT_CODE_HASH_DATA1, XUDT_CODE_HASH_TYPE};
+        use crate::parser::udt::{
+            SUDT_CODE_HASH, XUDT_CODE_HASH_DATA1, XUDT_CODE_HASH_TYPE_MAINNET,
+        };
         use crate::rpc::parse_hex_to_bytes;
 
-        let hashes = CodeHashes::new();
+        let hashes = CodeHashes::new(network);
         let expected: &[(&str, AssetKind)] = &[
             (SUDT_CODE_HASH, AssetKind::Udt),
             (XUDT_CODE_HASH_DATA1, AssetKind::Udt),
-            (XUDT_CODE_HASH_TYPE, AssetKind::Udt),
+            (XUDT_CODE_HASH_TYPE_MAINNET, AssetKind::Udt),
             (DAO_CODE_HASH, AssetKind::Dao),
             (BIT_CELL_CODE_HASH_MAINNET, AssetKind::BitCell),
             (SPORE_CODE_HASH_MAINNET_V2, AssetKind::Spore),
@@ -4060,10 +4176,11 @@ mod tests {
 
     #[test]
     fn test_testnet_sudt_classifies_as_udt() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::rpc::parse_hex_to_bytes;
-        let hashes = CodeHashes::new();
+        let hashes = CodeHashes::new(network);
         // Testnet sUDT code_hash — absent from the old mainnet-only const map,
-        // now classified via the network-agnostic ProtocolRegistry.
+        // now classified via the ProtocolRegistry's testnet pairs.
         let testnet_sudt = parse_hex_to_bytes(
             "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4",
         );
@@ -4082,8 +4199,9 @@ mod tests {
 
     #[test]
     fn test_testnet_mnft_token_classifies_as_mnft_token() {
+        let network = crate::parser::registry::Network::Testnet;
         use crate::rpc::parse_hex_to_bytes;
-        let hashes = CodeHashes::new();
+        let hashes = CodeHashes::new(network);
         // Testnet mNFT token code_hash — mainnet-only in the old const map,
         // now classified via the registry.
         let testnet_mnft = parse_hex_to_bytes(
@@ -4275,6 +4393,7 @@ mod tests {
             data: vec![],
             is_dao_withdraw_request: false,
             dao_compensation: None,
+            item_id: std::cell::OnceCell::new(),
         }
     }
 
@@ -4296,11 +4415,13 @@ mod tests {
             type_args,
             type_script_hash: None,
             data: vec![],
+            item: std::cell::OnceCell::new(),
         }
     }
 
     #[test]
     fn test_rgbpp_leap_to_ckb() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Input cell with rgbpp lock + xUDT type, output cell with standard lock + same type
         let rgbpp_owner = 0xAA; // owner with rgbpp lock
         let ckb_owner = 0xBB; // owner with standard CKB lock
@@ -4345,8 +4466,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new())];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new(network))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -4372,6 +4493,7 @@ mod tests {
     /// its binary by `data1` (the default lock's code) is not.
     #[test]
     fn standard_locks_are_the_pairs_they_run() {
+        let network = crate::parser::registry::Network::Mainnet;
         let default_lock = crate::rpc::parse_hex_to_bytes(
             "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
         );
@@ -4409,7 +4531,7 @@ mod tests {
             // the sender's lock stays the default lock by type
             let mut tx = with_lock_by(&tx, code_hash, hash_type);
             tx.inputs[0].lock_hash_type = 1;
-            build_tx_actions_for_block(&[tx], &[]).unwrap()[0]
+            build_tx_actions_for_block(network, &[tx], &[]).unwrap()[0]
                 .lock_calls
                 .iter()
                 .map(|call| (call.lock_code_hash.clone(), call.lock_hash_type))
@@ -4436,12 +4558,13 @@ mod tests {
     /// runs) writes no RGB++ action and stays a called lock.
     #[test]
     fn rgbpp_locks_act_only_by_their_registered_pairs() {
+        let network = crate::parser::registry::Network::Mainnet;
         let rgbpp_code_hash = crate::rpc::parse_hex_to_bytes(RGBPP_LOCK_CODE_HASH_MAINNET);
         let btc_time_code_hash =
             crate::rpc::parse_hex_to_bytes(crate::parser::rgbpp::BTC_TIME_LOCK_CODE_HASH_MAINNET);
         let xudt_code_hash = vec![0x77; 32];
         let type_args = vec![0x88; 32];
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new())];
+        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new(network))];
         for (code_hash, args) in [
             (
                 rgbpp_code_hash,
@@ -4485,6 +4608,7 @@ mod tests {
 
     #[test]
     fn test_rgbpp_transfer() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Input and output both have rgbpp lock + same type but different BTC UTXO args.
         // Different lock_args means different lock_script_hash, so we use different owner bytes.
         let input_owner = 0xAA;
@@ -4534,8 +4658,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new())];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new(network))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         let actions = &actions_list[0];
@@ -4562,6 +4686,7 @@ mod tests {
 
     #[test]
     fn test_no_rgbpp_action_for_standard_locks() {
+        let network = crate::parser::registry::Network::Mainnet;
         // No rgbpp locks in tx — expect no protocol actions
         let alice = 0xAA;
         let bob = 0xBB;
@@ -4599,8 +4724,8 @@ mod tests {
             outputs: outputs.iter().map(|o| o.view()).collect(),
         };
 
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new())];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors).unwrap();
+        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(RgbppDetector::new(network))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors).unwrap();
 
         assert_eq!(actions_list.len(), 1);
         assert!(
@@ -4611,6 +4736,7 @@ mod tests {
 
     #[test]
     fn test_protocol_detector_might_apply_filters_irrelevant_tx() {
+        let network = crate::parser::registry::Network::Mainnet;
         use super::super::fiber_detector::FiberDetector;
         use super::super::rgbpp_detector::RgbppDetector;
         use super::super::stablepp_detector::StableppDetector;
@@ -4639,7 +4765,7 @@ mod tests {
             type_script_hash: None,
             type_args: None,
             udt_amount: None,
-            bit_cell_identity_id: None,
+            item_id: None,
             dotcell: None,
             data_size: 0,
             data: &input_data,
@@ -4660,6 +4786,7 @@ mod tests {
             data_hash: &[],
             data_size: 0,
             data: &output_data,
+            item: None,
         };
 
         let tx = TxView {
@@ -4674,10 +4801,10 @@ mod tests {
             outputs: vec![output],
         };
 
-        let rgbpp = RgbppDetector::new();
-        let fiber = FiberDetector::new(true);
-        let stablepp = StableppDetector::new(true);
-        let utxoswap = UtxoSwapDetector::new(true);
+        let rgbpp = RgbppDetector::new(network);
+        let fiber = FiberDetector::new(Network::Mainnet);
+        let stablepp = StableppDetector::new(Network::Mainnet);
+        let utxoswap = UtxoSwapDetector::new(Network::Mainnet);
 
         assert!(
             !rgbpp.might_apply(&tx),
@@ -4699,6 +4826,7 @@ mod tests {
 
     #[test]
     fn test_might_apply_batch_empty_sets_returns_false() {
+        let network = crate::parser::registry::Network::Mainnet;
         use super::super::fiber_detector::FiberDetector;
         use super::super::rgbpp_detector::RgbppDetector;
         use super::super::stablepp_detector::StableppDetector;
@@ -4708,10 +4836,10 @@ mod tests {
         let empty_locks: HashSet<[u8; 32]> = HashSet::new();
         let empty_types: HashSet<[u8; 32]> = HashSet::new();
 
-        let rgbpp = RgbppDetector::new();
-        let fiber = FiberDetector::new(true);
-        let stablepp = StableppDetector::new(true);
-        let utxoswap = UtxoSwapDetector::new(true);
+        let rgbpp = RgbppDetector::new(network);
+        let fiber = FiberDetector::new(Network::Mainnet);
+        let stablepp = StableppDetector::new(Network::Mainnet);
+        let utxoswap = UtxoSwapDetector::new(Network::Mainnet);
 
         assert!(!rgbpp.might_apply_batch(&empty_locks, &empty_types));
         assert!(!fiber.might_apply_batch(&empty_locks, &empty_types));
@@ -4721,6 +4849,7 @@ mod tests {
 
     #[test]
     fn test_might_apply_batch_with_matching_code_hash() {
+        let network = crate::parser::registry::Network::Mainnet;
         use super::super::fiber_detector::FiberDetector;
         use super::super::rgbpp_detector::RgbppDetector;
         use super::super::stablepp_detector::StableppDetector;
@@ -4739,7 +4868,7 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&rgbpp_hash);
         locks.insert(h);
-        let rgbpp = RgbppDetector::new();
+        let rgbpp = RgbppDetector::new(network);
         assert!(rgbpp.might_apply_batch(&locks, &empty_types));
 
         // FiberDetector should match when funding lock code_hash is in the set
@@ -4748,7 +4877,7 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&fiber_hash);
         locks.insert(h);
-        let fiber = FiberDetector::new(true);
+        let fiber = FiberDetector::new(Network::Mainnet);
         assert!(fiber.might_apply_batch(&locks, &empty_types));
 
         // StableppDetector should match when the corrected vault lock code_hash is in the set
@@ -4759,7 +4888,7 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&stablepp_hash);
         locks.insert(h);
-        let stablepp = StableppDetector::new(true);
+        let stablepp = StableppDetector::new(Network::Mainnet);
         assert!(stablepp.might_apply_batch(&locks, &empty_types));
 
         // UtxoSwapDetector should match when intent lock code_hash is in the set
@@ -4768,12 +4897,13 @@ mod tests {
         let mut h = [0u8; 32];
         h.copy_from_slice(&utxoswap_hash);
         locks.insert(h);
-        let utxoswap = UtxoSwapDetector::new(true);
+        let utxoswap = UtxoSwapDetector::new(Network::Mainnet);
         assert!(utxoswap.might_apply_batch(&locks, &empty_types));
     }
 
     #[test]
     fn test_might_apply_batch_unrelated_code_hash_returns_false() {
+        let network = crate::parser::registry::Network::Mainnet;
         use super::super::fiber_detector::FiberDetector;
         use super::super::rgbpp_detector::RgbppDetector;
         use super::super::stablepp_detector::StableppDetector;
@@ -4787,10 +4917,10 @@ mod tests {
         let mut types: HashSet<[u8; 32]> = HashSet::new();
         types.insert(unrelated);
 
-        assert!(!RgbppDetector::new().might_apply_batch(&locks, &types));
-        assert!(!FiberDetector::new(true).might_apply_batch(&locks, &types));
-        assert!(!StableppDetector::new(true).might_apply_batch(&locks, &types));
-        assert!(!UtxoSwapDetector::new(true).might_apply_batch(&locks, &types));
+        assert!(!RgbppDetector::new(network,).might_apply_batch(&locks, &types));
+        assert!(!FiberDetector::new(Network::Mainnet).might_apply_batch(&locks, &types));
+        assert!(!StableppDetector::new(Network::Mainnet).might_apply_batch(&locks, &types));
+        assert!(!UtxoSwapDetector::new(Network::Mainnet).might_apply_batch(&locks, &types));
     }
 
     /// The production detector list is defined once and every production caller
@@ -4807,8 +4937,8 @@ mod tests {
         use crate::rpc::parse_hex_to_bytes;
         use std::collections::HashSet;
 
-        for is_mainnet in [true, false] {
-            let detectors = production_detectors(is_mainnet);
+        for network in [Network::Mainnet, Network::Testnet] {
+            let detectors = production_detectors(network);
             let empty_types: HashSet<[u8; 32]> = HashSet::new();
 
             for (label, code_hash_hex) in [
@@ -4826,7 +4956,7 @@ mod tests {
                     detectors
                         .iter()
                         .any(|d| d.might_apply_batch(&locks, &empty_types)),
-                    "production detector list (is_mainnet={is_mainnet}) is missing the {label} detector"
+                    "production detector list ({network:?}) is missing the {label} detector"
                 );
             }
 
@@ -4851,7 +4981,7 @@ mod tests {
                     detectors
                         .iter()
                         .any(|d| d.might_apply_batch(&empty_locks, &types)),
-                    "production detector list (is_mainnet={is_mainnet}) is missing the {label} detector"
+                    "production detector list ({network:?}) is missing the {label} detector"
                 );
             }
         }
@@ -4899,7 +5029,7 @@ mod tests {
                 type_script_hash: Some(&type_script_hash),
                 type_args: Some(&[]),
                 udt_amount: Some(1000),
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -4919,10 +5049,12 @@ mod tests {
                 data_hash: &[0u8; 32],
                 data_size: 16,
                 data: &amount_le,
+                item: None,
             }],
         };
 
-        let actions_list = build_tx_actions_with_production_detectors(&[tx], true).unwrap();
+        let actions_list =
+            build_tx_actions_with_production_detectors(&[tx], Network::Mainnet).unwrap();
         assert!(
             actions_list[0]
                 .protocol_actions
@@ -5144,11 +5276,12 @@ mod tests {
     /// the same, from the same field.
     #[test]
     fn senders_bit_marks_exactly_the_locks_of_the_inputs() {
+        let network = crate::parser::registry::Network::Mainnet;
         for owned in legacy_fixture_txs() {
             let tx = owned.view();
             let input_locks: std::collections::BTreeSet<&[u8]> =
                 tx.inputs.iter().map(|i| i.lock_script_hash).collect();
-            let built = build_tx_actions_for_block_with_io(std::slice::from_ref(&tx), &[])
+            let built = build_tx_actions_for_block_with_io(network, std::slice::from_ref(&tx), &[])
                 .unwrap()
                 .remove(0);
             for (p, io) in built.actions.participants.iter().zip(&built.participant_io) {
@@ -5180,10 +5313,11 @@ mod tests {
     /// decides by the cell being there.
     #[test]
     fn a_zero_capacity_input_still_makes_its_lock_a_sender() {
+        let network = crate::parser::registry::Network::Mainnet;
         let input = make_input(0x11, 0, 0);
         let output = make_output(0x22, 0, None, None, None, vec![]);
         let tx = one_transfer_tx(&input, &output);
-        let built = build_tx_actions_for_block_with_io(&[tx], &[])
+        let built = build_tx_actions_for_block_with_io(network, &[tx], &[])
             .unwrap()
             .remove(0);
         let payer = find_participant(&built.actions, 0x11);
@@ -5220,6 +5354,7 @@ mod tests {
     /// keeps that owner's bit.
     #[test]
     fn a_named_party_sends_only_as_the_cell_owner_it_is() {
+        let network = crate::parser::registry::Network::Mainnet;
         let input = make_input(0x11, 1000, 61);
         let output = make_output(0x11, 990, None, None, None, vec![]);
         for (named, sent) in [
@@ -5232,10 +5367,13 @@ mod tests {
                     delta_negative: false,
                     roles: participant_roles::OWNER_TO,
                 })];
-            let built =
-                build_tx_actions_for_block_with_io(&[one_transfer_tx(&input, &output)], &detectors)
-                    .unwrap()
-                    .remove(0);
+            let built = build_tx_actions_for_block_with_io(
+                network,
+                &[one_transfer_tx(&input, &output)],
+                &detectors,
+            )
+            .unwrap()
+            .remove(0);
             let owner = find_participant(&built.actions, 0x11);
             assert!(owner.sent(), "the spending owner sent");
             let party = built
@@ -5266,6 +5404,7 @@ mod tests {
 
     #[test]
     fn named_prefix_participant_without_cell_becomes_standalone_participant() {
+        let network = crate::parser::registry::Network::Mainnet;
         let input = make_input(0x11, 1000, 61);
         let output = make_output(0x11, 990, None, None, None, vec![]);
         let tx = one_transfer_tx(&input, &output);
@@ -5275,7 +5414,7 @@ mod tests {
                 delta_negative: false,
                 roles: participant_roles::OWNER_TO,
             })];
-        let built = build_tx_actions_for_block_with_io(&[tx], &detectors)
+        let built = build_tx_actions_for_block_with_io(network, &[tx], &detectors)
             .unwrap()
             .remove(0);
         let a = &built.actions;
@@ -5306,6 +5445,7 @@ mod tests {
 
     #[test]
     fn named_prefix_participant_merges_into_matching_lock_participant() {
+        let network = crate::parser::registry::Network::Mainnet;
         let input = make_input(0x11, 1000, 61);
         let output = make_output(0x11, 990, None, None, None, vec![]);
         let tx = one_transfer_tx(&input, &output);
@@ -5317,7 +5457,7 @@ mod tests {
                 delta_negative: true,
                 roles: participant_roles::OWNER_FROM,
             })];
-        let built = build_tx_actions_for_block_with_io(&[tx], &detectors)
+        let built = build_tx_actions_for_block_with_io(network, &[tx], &detectors)
             .unwrap()
             .remove(0);
         assert_eq!(
@@ -5337,6 +5477,7 @@ mod tests {
 
     #[test]
     fn two_lock_participants_sharing_a_prefix_is_an_error() {
+        let network = crate::parser::registry::Network::Mainnet;
         let input = make_input(0x11, 1000, 61);
         let mut other = make_output(0x11, 990, None, None, None, vec![]);
         other.lock_script_hash[31] = 0x00; // 同前 20 字节，不同完整哈希
@@ -5349,7 +5490,7 @@ mod tests {
                 delta_negative: false,
                 roles: 0,
             })];
-        let err = build_tx_actions_for_block_with_io(&[tx], &detectors).unwrap_err();
+        let err = build_tx_actions_for_block_with_io(network, &[tx], &detectors).unwrap_err();
         assert!(
             err.to_string().contains("ambiguous participant prefix"),
             "{err}"
@@ -5364,8 +5505,8 @@ mod tests {
         let input = make_input(0x11, 1000, 61);
         let output = make_output(0x22, 990, None, None, None, vec![]);
         let tx = one_transfer_tx(&input, &output);
-        for is_mainnet in [true, false] {
-            for d in production_detectors(is_mainnet) {
+        for network in [Network::Mainnet, Network::Testnet] {
+            for d in production_detectors(network) {
                 assert!(
                     d.name_participants(&tx).unwrap().is_empty(),
                     "a plain transfer names nobody"
@@ -5376,11 +5517,12 @@ mod tests {
 
     #[test]
     fn build_tx_actions_for_block_still_returns_plain_actions() {
+        let network = crate::parser::registry::Network::Mainnet;
         // 兼容包装：无 detector 时与旧函数逐字段一致（participants 用 id 表达）
         let input = make_input(0x11, 1000, 61);
         let output = make_output(0x22, 990, None, None, None, vec![]);
         let tx = one_transfer_tx(&input, &output);
-        let plain = build_tx_actions_for_block(&[tx], &[]).unwrap();
+        let plain = build_tx_actions_for_block(network, &[tx], &[]).unwrap();
         assert_eq!(
             plain[0]
                 .participants
@@ -5396,13 +5538,14 @@ mod tests {
 
     #[test]
     fn output_type_script_requires_its_args_even_when_empty() {
+        let network = crate::parser::registry::Network::Mainnet;
         let input = make_input(0x11, 1000, 61);
         let mut output = make_output(0x22, 990, None, None, None, vec![]);
         output.type_code_hash = Some(vec![0x77; 32]);
         output.type_hash_type = Some(1);
         output.type_args = None;
         let tx = one_transfer_tx(&input, &output);
-        let error = build_tx_actions_for_block(&[tx], &[]).unwrap_err();
+        let error = build_tx_actions_for_block(network, &[tx], &[]).unwrap_err();
         let message = format!("{error:#}");
         assert!(message.contains("type script args"), "{message}");
         assert!(message.contains("output 0"), "{message}");

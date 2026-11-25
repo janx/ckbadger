@@ -30,57 +30,53 @@ use anyhow::Result;
 use ckbadger_store::types::{ItemDelta, LockCallEntry, ProtocolAction, TypeCallEntry};
 
 use crate::parser::dotbit::DotbitParser;
+use crate::parser::protocol_cell::CellProtocolFacts;
 
 use super::activities::{OwnerAccum, ProtocolDetector, TxView};
 
 /// The protocol id of this detector's actions (`docs/metadata/protocols.toml`).
 pub const PROTOCOL: &str = "dotbit";
 
-pub(crate) struct DotbitDetector;
+pub(crate) struct DotbitDetector {
+    /// The network whose `.bit` AccountCell deployment the detector reads.
+    network: crate::parser::registry::Network,
+}
 
 impl DotbitDetector {
-    pub(crate) fn new() -> Self {
-        Self
+    pub(crate) fn new(network: crate::parser::registry::Network) -> Self {
+        Self { network }
     }
 }
 
 /// The `.bit` account ids `tx` consumes and creates, each in cell order and
-/// without repeats.
-fn account_ids(tx: &TxView<'_>) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+/// without repeats: by each cell's verdict (re-sync round C, rule 1), the id
+/// an input's creation was indexed under (`item_id`) and the facts an
+/// output's one read gave it (`item`), the verdicts the activity builder's
+/// item deltas take. A cell that names no account (the DAS root AccountCell)
+/// has none on either side.
+fn account_ids(
+    network: crate::parser::registry::Network,
+    tx: &TxView<'_>,
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut consumed: Vec<Vec<u8>> = Vec::new();
     for input in &tx.inputs {
-        let (Some(type_code_hash), Some(type_hash_type)) =
-            (input.type_code_hash, input.type_hash_type)
-        else {
-            continue;
-        };
-        // `data` is the id the consumed cell was indexed under (empty for a
-        // cell creation did not index), or the real data in the tx-pool
-        // mirror — the same resolution the activity builder's item deltas use.
-        if let Some(id) = DotbitParser::resolve_account_id(
-            type_code_hash,
-            type_hash_type,
-            input.type_args,
-            input.data,
-        ) {
-            if !consumed.contains(&id) {
-                consumed.push(id);
+        let is_account_cell =
+            input
+                .type_code_hash
+                .zip(input.type_hash_type)
+                .is_some_and(|(code_hash, hash_type)| {
+                    DotbitParser::is_account_cell_type_script(network, code_hash, hash_type)
+                });
+        if let Some(id) = input.item_id.filter(|_| is_account_cell) {
+            if !consumed.iter().any(|known| known == id) {
+                consumed.push(id.to_vec());
             }
         }
     }
     let mut created: Vec<Vec<u8>> = Vec::new();
     for output in &tx.outputs {
-        let (Some(type_code_hash), Some(type_hash_type)) =
-            (output.type_code_hash, output.type_hash_type)
-        else {
-            continue;
-        };
-        if let Some(id) = DotbitParser::parse_account_id_from_data(
-            type_code_hash,
-            type_hash_type,
-            output.type_args,
-            output.data,
-        ) {
+        if let Some(CellProtocolFacts::Dotbit(account)) = output.item {
+            let id = account.account_id.to_vec();
             if !created.contains(&id) {
                 created.push(id);
             }
@@ -104,11 +100,14 @@ pub(crate) fn subject_account_ids(consumed: &[Vec<u8>], created: &[Vec<u8>]) -> 
 
 /// The `dotbit:*` actions of one transaction: one per subject account, all
 /// carrying the transaction's ActionData action verbatim.
-pub(crate) fn dotbit_protocol_actions(tx: &TxView<'_>) -> Vec<ProtocolAction> {
+pub(crate) fn dotbit_protocol_actions(
+    network: crate::parser::registry::Network,
+    tx: &TxView<'_>,
+) -> Vec<ProtocolAction> {
     let Some(action) = tx.dotbit_action else {
         return Vec::new();
     };
-    let (consumed, created) = account_ids(tx);
+    let (consumed, created) = account_ids(network, tx);
     subject_account_ids(&consumed, &created)
         .into_iter()
         .map(|account_id| {
@@ -142,7 +141,7 @@ impl ProtocolDetector for DotbitDetector {
         // Tx-level: the builder asks once per participating owner and dedups
         // by (protocol, action, metadata). Each action names its account, so
         // two accounts of one transaction never collapse into one.
-        Ok(dotbit_protocol_actions(tx))
+        Ok(dotbit_protocol_actions(self.network, tx))
     }
 }
 
@@ -177,8 +176,9 @@ mod tests {
         code_hash: Vec<u8>,
         /// (owner, indexed id or empty) per input.
         inputs: Vec<([u8; 32], Vec<u8>)>,
-        /// (owner, cell data) per output.
-        outputs: Vec<([u8; 32], Vec<u8>)>,
+        /// (owner, cell data, the one read's verdict a sync path hands
+        /// over) per output.
+        outputs: Vec<([u8; 32], Vec<u8>, Option<CellProtocolFacts>)>,
         action: Option<&'static str>,
     }
 
@@ -196,7 +196,14 @@ mod tests {
             self
         }
         fn create(mut self, owner: [u8; 32], data: Vec<u8>) -> Self {
-            self.outputs.push((owner, data));
+            let item = crate::db::writer::activities::test_fixtures::fixture_protocol_item(
+                Some(&self.code_hash),
+                Some(1),
+                Some(&[]),
+                Some(&[0x12; 32]),
+                &data,
+            );
+            self.outputs.push((owner, data, item));
             self
         }
         fn view(&self) -> TxView<'_> {
@@ -225,7 +232,8 @@ mod tests {
                         type_script_hash: Some(&[0x12; 32]),
                         type_args: Some(&[]),
                         udt_amount: None,
-                        bit_cell_identity_id: None,
+                        // The id its creation was indexed under, or none.
+                        item_id: (!id.is_empty()).then_some(id.as_slice()),
                         dotcell: None,
                         data_size: 0,
                         data: id,
@@ -236,7 +244,7 @@ mod tests {
                 outputs: self
                     .outputs
                     .iter()
-                    .map(|(owner, data)| OutputCellView {
+                    .map(|(owner, data, item)| OutputCellView {
                         capacity: 300_00000000,
                         lock_code_hash: &LOCK_CODE,
                         lock_hash_type: 1,
@@ -249,6 +257,7 @@ mod tests {
                         data_hash: &[0x13; 32],
                         data_size: data.len() as i32,
                         data,
+                        item: item.as_ref(),
                     })
                     .collect(),
             }
@@ -256,9 +265,11 @@ mod tests {
         /// `(action, accountId)` of every `dotbit` action the production
         /// builder emits for this transaction, in order.
         fn actions(&self) -> Vec<(String, String)> {
+            let network = crate::parser::registry::Network::Mainnet;
             let built = build_tx_actions_for_block_with_io(
+                network,
                 &[self.view()],
-                &[Box::new(DotbitDetector::new()) as Box<dyn ProtocolDetector>],
+                &[Box::new(DotbitDetector::new(network)) as Box<dyn ProtocolDetector>],
             )
             .unwrap();
             built[0]

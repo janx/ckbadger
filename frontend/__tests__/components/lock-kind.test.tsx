@@ -461,6 +461,7 @@ describe('the article follows the name’s first sound', () => {
   const A = new Set([
     '.bit',
     '.bit Account',
+    '.bit Balance Cell',
     '.bit Cell',
     '.bit Income Cell',
     '.bit Lock',
@@ -532,8 +533,9 @@ describe('the article follows the name’s first sound', () => {
     lockPhrase(namedLockWords({ name, codeHash: CODE, hashType: 'type' }, 'sentence'), 'row');
 
   it('reads every name the registry holds, and only those', () => {
-    // 75 scripts and 7 protocols, two names in both (Nervos DAO, RGB++)
-    expect(registry.size).toBe(80);
+    // 76 scripts and 7 protocols, two names in both (Nervos DAO, RGB++); re-pinned (re-sync round
+    // E, round 7, S6): ".bit Balance Cell" joined, the DAS BalanceCell type's own name
+    expect(registry.size).toBe(81);
     expect([...registry].filter((n) => !AN.has(n) && !A.has(n))).toEqual([]);
     expect([...AN, ...A].filter((n) => !registry.has(n))).toEqual([]);
   });

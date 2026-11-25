@@ -1,0 +1,296 @@
+{
+  "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+  "capacity": "50000000000",
+  "cellOutputMolecule": {
+    "bytes": "0xb600000010000000180000006100000000743ba40b000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a550000001000000030000000310000004a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f502200000008383838383838383838383838383838383838383838383838383838383838383",
+    "fields": [
+      {
+        "end": 4,
+        "label": "total_size",
+        "occupied": false,
+        "start": 0
+      },
+      {
+        "end": 8,
+        "label": "offset_capacity",
+        "occupied": false,
+        "start": 4
+      },
+      {
+        "end": 12,
+        "label": "offset_lock",
+        "occupied": false,
+        "start": 8
+      },
+      {
+        "end": 16,
+        "label": "offset_type",
+        "occupied": false,
+        "start": 12
+      },
+      {
+        "end": 24,
+        "label": "capacity",
+        "occupied": true,
+        "start": 16
+      },
+      {
+        "end": 28,
+        "label": "lock.total_size",
+        "occupied": false,
+        "start": 24
+      },
+      {
+        "end": 32,
+        "label": "lock.offset_code_hash",
+        "occupied": false,
+        "start": 28
+      },
+      {
+        "end": 36,
+        "label": "lock.offset_hash_type",
+        "occupied": false,
+        "start": 32
+      },
+      {
+        "end": 40,
+        "label": "lock.offset_args",
+        "occupied": false,
+        "start": 36
+      },
+      {
+        "end": 72,
+        "label": "lock.code_hash",
+        "occupied": true,
+        "start": 40
+      },
+      {
+        "end": 73,
+        "label": "lock.hash_type",
+        "occupied": true,
+        "start": 72
+      },
+      {
+        "end": 77,
+        "label": "lock.args_length",
+        "occupied": false,
+        "start": 73
+      },
+      {
+        "end": 97,
+        "label": "lock.args",
+        "occupied": true,
+        "start": 77
+      },
+      {
+        "end": 101,
+        "label": "type.total_size",
+        "occupied": false,
+        "start": 97
+      },
+      {
+        "end": 105,
+        "label": "type.offset_code_hash",
+        "occupied": false,
+        "start": 101
+      },
+      {
+        "end": 109,
+        "label": "type.offset_hash_type",
+        "occupied": false,
+        "start": 105
+      },
+      {
+        "end": 113,
+        "label": "type.offset_args",
+        "occupied": false,
+        "start": 109
+      },
+      {
+        "end": 145,
+        "label": "type.code_hash",
+        "occupied": true,
+        "start": 113
+      },
+      {
+        "end": 146,
+        "label": "type.hash_type",
+        "occupied": true,
+        "start": 145
+      },
+      {
+        "end": 150,
+        "label": "type.args_length",
+        "occupied": false,
+        "start": 146
+      },
+      {
+        "end": 182,
+        "label": "type.args",
+        "occupied": true,
+        "start": 150
+      }
+    ],
+    "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+    "typeScriptHash": "0xf26cc7250e36503bc2fcc23f97f274b6f2baaf662b5ae6555c52119705c4fe41"
+  },
+  "codeCellOf": null,
+  "commonKnowledgeSize": "20800000000",
+  "commonKnowledgeSizeBreakdown": {
+    "capacityFieldBytes": 8,
+    "dataBytes": 82,
+    "lockScriptBytes": 53,
+    "totalBytes": 208,
+    "typeScriptBytes": 65
+  },
+  "consumedAtBlock": 2,
+  "consumedByTx": "0xd670047fbc040b9510955765ca98e7bc9e2b25ae20580c5cd2fdbeac3f051cb7",
+  "consumingInputIndex": 0,
+  "createdAtBlock": 1,
+  "createdEpoch": {
+    "index": 1,
+    "length": 1800,
+    "number": 0
+  },
+  "createdTimestamp": "2026-09-22T01:10:00+00:00",
+  "currentSpendRequirements": [
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "lock",
+      "referenceHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+      "resolution": "not_found",
+      "versionHashes": []
+    },
+    {
+      "candidateCells": [],
+      "hashType": "data1",
+      "historicalCells": [],
+      "kind": "type",
+      "referenceHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
+      "resolution": "not_found",
+      "versionHashes": []
+    }
+  ],
+  "data": "0x52000000100000001e0000002e0000000a000000746578742f706c61696e0c000000696e206120636c7573746572200000008181818181818181818181818181818181818181818181818181818181818181",
+  "dataAnalysis": {
+    "deterministic": {
+      "kind": "spore_cell",
+      "segments": [
+        {
+          "end": 4,
+          "humanValue": "82",
+          "label": "total_size",
+          "meaning": "Molecule table total size (u32 LE)",
+          "start": 0
+        },
+        {
+          "end": 8,
+          "humanValue": "16",
+          "label": "offset_content_type",
+          "meaning": "Offset to content_type bytes field",
+          "start": 4
+        },
+        {
+          "end": 12,
+          "humanValue": "30",
+          "label": "offset_content",
+          "meaning": "Offset to content bytes field",
+          "start": 8
+        },
+        {
+          "end": 16,
+          "humanValue": "46",
+          "label": "offset_cluster_id",
+          "meaning": "Offset to optional cluster_id bytes field",
+          "start": 12
+        },
+        {
+          "end": 20,
+          "humanValue": "10",
+          "label": "content_type_length",
+          "meaning": "Molecule Bytes length word (u32 LE)",
+          "start": 16
+        },
+        {
+          "end": 30,
+          "humanValue": "text/plain",
+          "label": "content_type",
+          "meaning": "Spore content MIME type",
+          "start": 20
+        },
+        {
+          "end": 34,
+          "humanValue": "12",
+          "label": "content_length",
+          "meaning": "Molecule Bytes length word (u32 LE)",
+          "start": 30
+        },
+        {
+          "end": 46,
+          "humanValue": "in a cluster (12 bytes)",
+          "label": "content",
+          "meaning": "Spore binary payload",
+          "start": 34
+        },
+        {
+          "end": 50,
+          "humanValue": "32",
+          "label": "cluster_id_length",
+          "meaning": "Molecule optional Bytes length word (u32 LE)",
+          "start": 46
+        },
+        {
+          "end": 82,
+          "humanValue": "0x8181818181818181818181818181818181818181818181818181818181818181",
+          "label": "cluster_id",
+          "meaning": "Cluster id bytes",
+          "start": 50
+        }
+      ],
+      "summary": "Spore molecule layout detected (content_type=text/plain, content_bytes=12)"
+    }
+  },
+  "dataHash": "0xba32c457b12cc3e0765aef4eba8fea31808d6c5b2754e1313641c4b142802647",
+  "dataSize": 82,
+  "depGroupItems": null,
+  "display": {
+    "amount": null,
+    "collectionId": "0x8181818181818181818181818181818181818181818181818181818181818181",
+    "collectionName": "Readable cluster",
+    "compositionTier": "pure_ckb",
+    "decimals": null,
+    "id": "0x8383838383838383838383838383838383838383838383838383838383838383",
+    "kind": "object",
+    "name": null,
+    "noAmountReason": null,
+    "standard": "spore",
+    "symbol": null
+  },
+  "isDepGroup": false,
+  "lifetimeMs": 600000,
+  "liveAgeAtBlock": null,
+  "liveAgeMs": null,
+  "lock": {
+    "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+    "hashType": "type"
+  },
+  "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+  "outputIndex": 2,
+  "protocolScript": {
+    "lock": null,
+    "type": "spore"
+  },
+  "spentTimestamp": "2026-09-22T01:20:00+00:00",
+  "status": "dead",
+  "txHash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
+  "type": {
+    "args": "0x8383838383838383838383838383838383838383838383838383838383838383",
+    "codeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
+    "hashType": "data1"
+  },
+  "typeCellType": "spore",
+  "typeScriptHash": "0xf26cc7250e36503bc2fcc23f97f274b6f2baaf662b5ae6555c52119705c4fe41"
+}

@@ -111,6 +111,7 @@ impl BatchWriter {
     /// them once for the batch; they are read from there, not derived again.
     pub fn get_udt_cells_info_batch(
         &self,
+        network: crate::parser::registry::Network,
         outpoints: &[(&[u8], i16)],
         script_hashes: &crate::sync::types::InputScriptHashes,
     ) -> Result<HashMap<(Vec<u8>, i16), (Vec<u8>, Vec<u8>, i16, Vec<u8>, Vec<u8>, u128, String)>>
@@ -184,6 +185,7 @@ impl BatchWriter {
                 // cell's type script hash": that read a LOST row as "no
                 // token's cell" and passed the cell by.)
                 let Some(standard) = crate::parser::UdtParser::is_udt_code_hash_bytes(
+                    network,
                     type_code_hash,
                     type_hash_type,
                 ) else {
@@ -1242,6 +1244,7 @@ mod tests {
     /// 7. two cells of `u128::MAX` to one holder: the sum, above u128.
     #[test]
     fn the_holder_fold_keeps_each_blocks_created_and_consumed_sums_per_token_and_lock() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::{CellOutput, Script};
         let change = |created: u128, consumed: u128| HolderChange {
             created: created.into(),
@@ -1269,7 +1272,7 @@ mod tests {
             "0x0102030405060708",
             "0x010203040506070809101112131415",
         ] {
-            if let Some(cell) = crate::parser::UdtParser::parse_udt_cell(&output, short) {
+            if let Some(cell) = crate::parser::UdtParser::parse_udt_cell(network, &output, short) {
                 fold_holder_cell(&mut changes, 101, &cell, true);
             }
         }
@@ -1278,7 +1281,7 @@ mod tests {
             "no amount cell, nothing folded: {changes:?}"
         );
         let sixteen = format!("0x{}", hex::encode(9u128.to_le_bytes()));
-        let cell = crate::parser::UdtParser::parse_udt_cell(&output, &sixteen)
+        let cell = crate::parser::UdtParser::parse_udt_cell(network, &output, &sixteen)
             .expect("16 data bytes are an amount");
         fold_holder_cell(&mut changes, 101, &cell, true);
         assert_eq!(
@@ -1791,6 +1794,7 @@ mod tests {
 
     #[test]
     fn test_get_udt_cells_info_batch_does_not_use_consumed_cell_fallback() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -1856,7 +1860,7 @@ mod tests {
             ),
         )]);
         let result = writer
-            .get_udt_cells_info_batch(&outpoints, &shipped)
+            .get_udt_cells_info_batch(network, &outpoints, &shipped)
             .unwrap();
         assert!(
             result.is_empty(),
@@ -1876,7 +1880,8 @@ mod tests {
     /// the row is not the token's: refused.
     #[test]
     fn test_get_udt_cells_info_batch_refuses_a_cell_with_an_amount_whose_token_row_is_lost() {
-        use crate::parser::udt::{LostUdtAmountAt, SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE};
+        let network = crate::parser::registry::Network::Mainnet;
+        use crate::parser::udt::{LostUdtAmountAt, SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE_MAINNET};
         let (compatible, compatible_hash_type) =
             crate::parser::registry::a_compatible_pair_for_test();
         let pairs: [([u8; 32], i16, &str); 3] = [
@@ -1888,7 +1893,7 @@ mod tests {
                 "sudt",
             ),
             (
-                crate::rpc::parse_hex_to_bytes(XUDT_CODE_HASH_TYPE)
+                crate::rpc::parse_hex_to_bytes(XUDT_CODE_HASH_TYPE_MAINNET)
                     .try_into()
                     .unwrap(),
                 1,
@@ -1939,7 +1944,7 @@ mod tests {
                     (tx_hash.to_vec(), 5),
                     (cell.lock_script_hash(), cell.type_script_hash()),
                 )]);
-                writer.get_udt_cells_info_batch(&[(tx_hash.as_slice(), 5)], &shipped)
+                writer.get_udt_cells_info_batch(network, &[(tx_hash.as_slice(), 5)], &shipped)
             };
 
             // The token's own row: the cell is its, with its amount.
@@ -2038,6 +2043,7 @@ mod tests {
     /// other args than the cell's script: what is handed on is the cell's.
     #[test]
     fn test_get_udt_cells_info_batch_hands_on_the_cells_own_type_script() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -2070,7 +2076,7 @@ mod tests {
             (cell.lock_script_hash(), cell.type_script_hash()),
         )]);
         let read = writer
-            .get_udt_cells_info_batch(&[(tx_hash.as_slice(), 0)], &shipped)
+            .get_udt_cells_info_batch(network, &[(tx_hash.as_slice(), 0)], &shipped)
             .unwrap();
         let read = read.values().next().expect("the token's cell");
         assert_eq!(
@@ -2092,6 +2098,7 @@ mod tests {
     /// named. An untyped cell (neither) is no token's cell, as before.
     #[test]
     fn test_get_udt_cells_info_batch_refuses_a_cell_whose_derived_hash_and_payload_disagree() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -2138,13 +2145,18 @@ mod tests {
         // agreeing: the typed cell is read, the untyped one is no token's cell
         let read = writer
             .get_udt_cells_info_batch(
+                network,
                 &[(typed_tx.as_slice(), 0)],
                 &hashes(typed_tx, 0, typed.type_script_hash()),
             )
             .unwrap();
         assert_eq!(read.len(), 1);
         let read = writer
-            .get_udt_cells_info_batch(&[(untyped_tx.as_slice(), 3)], &hashes(untyped_tx, 3, None))
+            .get_udt_cells_info_batch(
+                network,
+                &[(untyped_tx.as_slice(), 3)],
+                &hashes(untyped_tx, 3, None),
+            )
             .unwrap();
         assert!(read.is_empty(), "an untyped cell is no token's cell");
 
@@ -2167,6 +2179,7 @@ mod tests {
         ] {
             let error = writer
                 .get_udt_cells_info_batch(
+                    network,
                     &[(tx_hash.as_slice(), index)],
                     &hashes(tx_hash, index, type_hash),
                 )
@@ -2182,6 +2195,7 @@ mod tests {
 
     #[test]
     fn test_get_udt_cells_info_batch_ignores_a_typed_cell_under_no_udt_pair() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -2220,7 +2234,7 @@ mod tests {
             (cell.lock_script_hash(), cell.type_script_hash()),
         )]);
         let result = writer
-            .get_udt_cells_info_batch(&outpoints, &shipped)
+            .get_udt_cells_info_batch(network, &outpoints, &shipped)
             .unwrap();
         assert!(
             result.is_empty(),
@@ -2230,6 +2244,7 @@ mod tests {
 
     #[test]
     fn test_get_udt_cells_info_batch_skips_xudt_cells_without_amount() {
+        let network = crate::parser::registry::Network::Mainnet;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -2290,13 +2305,14 @@ mod tests {
             (cell.lock_script_hash(), cell.type_script_hash()),
         )]);
         let result = writer
-            .get_udt_cells_info_batch(&outpoints, &shipped)
+            .get_udt_cells_info_batch(network, &outpoints, &shipped)
             .unwrap();
         assert!(result.is_empty());
     }
 
     #[test]
     fn test_get_udt_cells_info_batch_tolerates_sudt_cells_without_amount() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Owner-mode / non-standard sUDT cells can be typed cells that carry no
         // fungible amount (seen live on testnet). They must be skipped from UDT
         // transfer matching, not fail-fast the live writer — consistent with the
@@ -2357,7 +2373,7 @@ mod tests {
             (cell.lock_script_hash(), cell.type_script_hash()),
         )]);
         let result = writer
-            .get_udt_cells_info_batch(&outpoints, &shipped)
+            .get_udt_cells_info_batch(network, &outpoints, &shipped)
             .unwrap();
         assert!(result.is_empty());
     }
@@ -2379,10 +2395,14 @@ mod tests {
         crate::sync::types::InputScriptHashes,
         Vec<u8>,
     ) {
+        let network = crate::parser::registry::Network::Mainnet;
         let (code_hash, hash_type) = pair;
-        let standard =
-            crate::parser::UdtParser::is_udt_code_hash_bytes(code_hash, i16::from(hash_type))
-                .expect("a UDT pair of the amount rule");
+        let standard = crate::parser::UdtParser::is_udt_code_hash_bytes(
+            network,
+            code_hash,
+            i16::from(hash_type),
+        )
+        .expect("a UDT pair of the amount rule");
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
         let writer = BatchWriter::new(store.clone(), store.clone());
@@ -2436,7 +2456,7 @@ mod tests {
         };
         [
             (code(crate::parser::udt::SUDT_CODE_HASH), 1),
-            (code(crate::parser::udt::XUDT_CODE_HASH_TYPE), 1),
+            (code(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET), 1),
             crate::parser::registry::a_compatible_pair_for_test(),
         ]
     }
@@ -2450,6 +2470,7 @@ mod tests {
     /// unmoved (a transfer read as a mint).
     #[test]
     fn test_get_udt_cells_info_batch_stops_at_a_token_cell_whose_amount_is_lost() {
+        let network = crate::parser::registry::Network::Mainnet;
         let tx_hash = vec![0xD1; 32];
         let output_index = 3i16;
         for (code_hash, hash_type) in a_pair_of_each_udt_standard() {
@@ -2461,8 +2482,11 @@ mod tests {
                     data_size,
                     None,
                 );
-                let result = writer
-                    .get_udt_cells_info_batch(&[(tx_hash.as_slice(), output_index)], &shipped);
+                let result = writer.get_udt_cells_info_batch(
+                    network,
+                    &[(tx_hash.as_slice(), output_index)],
+                    &shipped,
+                );
                 let error = match result {
                     Ok(read) => panic!(
                         "a token cell with a lost amount was skipped (0x{} by {hash_type}, \
@@ -2490,6 +2514,7 @@ mod tests {
     /// matching, and nothing is logged of it. A recorded amount is the amount.
     #[test]
     fn test_get_udt_cells_info_batch_reads_a_token_cell_by_the_one_rule() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::label_import::test_log_capture::capture_warnings;
 
         let tx_hash = vec![0xD2; 32];
@@ -2504,7 +2529,11 @@ mod tests {
                     None,
                 );
                 let (result, logs) = capture_warnings(|| {
-                    writer.get_udt_cells_info_batch(&[(tx_hash.as_slice(), output_index)], &shipped)
+                    writer.get_udt_cells_info_batch(
+                        network,
+                        &[(tx_hash.as_slice(), output_index)],
+                        &shipped,
+                    )
                 });
                 assert!(
                     result.expect("a cell that holds no amount").is_empty(),
@@ -2521,7 +2550,11 @@ mod tests {
                     Some(1234),
                 );
                 let read = writer
-                    .get_udt_cells_info_batch(&[(tx_hash.as_slice(), output_index)], &shipped)
+                    .get_udt_cells_info_batch(
+                        network,
+                        &[(tx_hash.as_slice(), output_index)],
+                        &shipped,
+                    )
                     .unwrap();
                 let info = &read[&(tx_hash.clone(), output_index)];
                 assert_eq!((&info.0, info.5), (&type_hash, 1234), "{data_size} bytes");

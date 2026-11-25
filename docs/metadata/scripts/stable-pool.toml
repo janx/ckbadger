@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Stable++ Pool"
 
 [mainnet]
@@ -5,3 +13,5 @@ name = "Stable++ Pool"
 canonical_ref_hash = "0x26622198b66240e437e323e0fecf1c26ba3c8c28a45f03ed3ebb9f7f2bdc0055"
 version_hash = "0x9cf12a6d0977e9e4aeec138ce2eb5b5ffa4ba0a659f119d773690a66d7d3665e"
 canonical_hash_type = "type"
+# no public source of the Stable++ contracts was found (GitHub search, 2026-11-25)
+binary_pairs = "unread"

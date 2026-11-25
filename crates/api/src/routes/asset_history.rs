@@ -6,7 +6,7 @@ use axum::{
     routing::get,
     Router,
 };
-use ckbadger_store::{IdentityStandard, LiveCellInfo, ObjectStandard};
+use ckbadger_store::{IdentityStandard, ItemById, LiveCellInfo, ObjectStandard};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -80,7 +80,14 @@ pub(crate) fn item_outpoints(
     match standard {
         NftLifecycleStandard::MnftToken => state.store.list_mnft_token_outpoints_by_token_id(id),
         NftLifecycleStandard::DotBit => state.store.list_dotbit_account_outpoints_by_account_id(id),
-        _ => state.store.list_spore_outpoints_by_spore_id(id),
+        NftLifecycleStandard::BitCell => {
+            state.store.list_item_outpoints_by_id(ItemById::BitCell, id)
+        }
+        NftLifecycleStandard::DidCkb => state.store.list_item_outpoints_by_id(ItemById::DidCkb, id),
+        NftLifecycleStandard::DotCell => {
+            state.store.list_item_outpoints_by_id(ItemById::DotCell, id)
+        }
+        NftLifecycleStandard::Spore => state.store.list_item_outpoints_by_id(ItemById::Spore, id),
     }
 }
 
@@ -346,8 +353,19 @@ pub(crate) fn canonical_versions(
             v.response.output_index,
         )
     });
+    // One live cell an item, but for an m-NFT token: one token id can have
+    // two live cells (re-sync round C, round 2, R1: the token binary under
+    // its registered data-hash pair beside the `type` pair in one
+    // transaction; two class cells of one class id each issuing it), each a
+    // live version of the token. A Spore's and an identity's id is unique
+    // where its contract runs (`db/writer/mnft.rs` names the routes): the
+    // `.bit Cell` and `.bit` AccountCell binaries' data-hash pairs are no
+    // item pairs (re-sync round E, rule 2), and the `.cell` binary's are
+    // validated by its ring where its source is read (the builds whose
+    // source is not public register no pairs: round 5, K1).
     ensure!(
-        versions.iter().filter(|v| v.response.is_live).count() <= 1,
+        standard == NftLifecycleStandard::MnftToken
+            || versions.iter().filter(|v| v.response.is_live).count() <= 1,
         "multiple live item cells: item=0x{}",
         hex::encode(id)
     );
@@ -391,11 +409,9 @@ pub(crate) fn checked_versions(
             (object.is_live, object.owner_lock_hash)
         }
         _ => {
-            let entry = state
-                .store
-                .get_identity(id)
-                .map_err(|e| ApiError::internal(e.to_string()))?
-                .ok_or_else(|| ApiError::not_found("Identity not found"))?;
+            // The route's standard's item of the id (`identity_data` is keyed
+            // by the standard and the id): an id only another standard holds
+            // is not found here.
             let expected = match standard {
                 NftLifecycleStandard::DotBit => IdentityStandard::DotBit,
                 NftLifecycleStandard::DidCkb => IdentityStandard::DidCkb,
@@ -403,9 +419,11 @@ pub(crate) fn checked_versions(
                 NftLifecycleStandard::DotCell => IdentityStandard::DotCell,
                 _ => unreachable!(),
             };
-            if entry.standard != expected {
-                return Err(ApiError::bad_request("Item standard mismatch"));
-            }
+            let entry = state
+                .store
+                .get_identity(expected, id)
+                .map_err(|e| ApiError::internal(e.to_string()))?
+                .ok_or_else(|| ApiError::not_found("Identity not found"))?;
             (entry.is_live, entry.owner_lock_hash)
         }
     };
@@ -416,6 +434,26 @@ pub(crate) fn checked_versions(
             "item missing canonical history: 0x{}",
             hex::encode(id)
         )));
+    }
+    if standard == NftLifecycleStandard::MnftToken {
+        // ONE row a token id, though the id can have two live cells (re-sync
+        // round C, round 2, R1): the row is its last event's. A creation over
+        // a live row rewrites it with the new cell's owner; a consumption
+        // makes it not live while the other cell of the id may still live.
+        // So a live row's owner is a live version's, and a row not live may
+        // stand beside a live version.
+        if expected_live
+            && !data.iter().any(|v| {
+                v.response.is_live
+                    && Some(v.cell.lock_script_hash().as_slice()) == expected_owner.as_deref()
+            })
+        {
+            return Err(ApiError::internal(format!(
+                "item current owner disagrees with every live canonical cell: 0x{}",
+                hex::encode(id)
+            )));
+        }
+        return Ok(data);
     }
     if expected_live && !matches!(standard, NftLifecycleStandard::DotCell) {
         let actual = data
@@ -595,6 +633,7 @@ pub(crate) fn canonical_live_type_version(
 /// instead proved by the canonical live type-instance index, across every
 /// Cluster deployment recognized by the same registry as the owning parser.
 pub(crate) fn cluster_current(
+    network: ckbadger_indexer::parser::registry::Network,
     state: &AppState,
     id: &[u8],
 ) -> anyhow::Result<Option<CanonicalCellVersion>> {
@@ -602,7 +641,7 @@ pub(crate) fn cluster_current(
     let mut found = None;
     // Every pair a Cluster deployment runs at (the registry's own pairs).
     for ((code, hash_type), _) in PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|(_, kind)| *kind == ProtocolScript::Cluster)
     {
         {

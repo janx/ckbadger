@@ -18,8 +18,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ckbadger_store::{
-    types::{identity_sentinel_standard, ItemKind},
-    AssetAction, CkbadgerStore, IdentityStandard, TxActions,
+    types::{derive_dotcell_id, identity_sentinel_standard, ItemKind},
+    AssetAction, CkbadgerStore, IdentityStandard, ItemById, TxActions,
 };
 use serde::Serialize;
 
@@ -79,6 +79,13 @@ impl CollectionMembers {
 
     /// The item id held by each output of `tx_hash` that carries one of this
     /// collection's item standard, by output index.
+    ///
+    /// Spore, did:ckb, `.bit Cell` and `.cell` share one out-point kind, so an
+    /// output's id there says nothing of its standard: the output is this
+    /// standard's when the standard's own reverse index by id holds it
+    /// (re-sync round D, round 2, R5; a `.bit Cell` and a did:ckb item of one
+    /// id created in one transaction are two items of two collections).
+    /// Whether the id is an item of the collection is [`Self::members`]'s.
     fn created_items(
         &self,
         store: &CkbadgerStore,
@@ -86,27 +93,46 @@ impl CollectionMembers {
         outputs_count: i16,
     ) -> anyhow::Result<Vec<(i16, Vec<u8>)>> {
         let outpoints: Vec<(&[u8], i16)> = (0..outputs_count).map(|i| (tx_hash, i)).collect();
-        let found = match self {
-            Self::MnftClass(_) => store.get_mnft_token_ids_by_outpoints_batch(&outpoints)?,
-            Self::Identity(IdentityStandard::DotBit) => {
-                store.get_dotbit_account_ids_by_outpoints_batch(&outpoints)?
+        let item = match self {
+            Self::MnftClass(_) => {
+                return Ok(Self::by_output(
+                    store.get_mnft_token_ids_by_outpoints_batch(&outpoints)?,
+                ))
             }
-            Self::SporeCluster(_) | Self::Identity(_) => {
-                store.get_spore_ids_by_outpoints_batch(&outpoints)?
-            }
+            Self::SporeCluster(_) => ItemById::Spore,
+            Self::Identity(standard) => match ItemById::of_identity(*standard) {
+                Some(item) => item,
+                // `.bit`'s by-id rows are its own codec's.
+                None => {
+                    return Ok(Self::by_output(
+                        store.get_dotbit_account_ids_by_outpoints_batch(&outpoints)?,
+                    ))
+                }
+            },
         };
-        Ok(found
-            .into_iter()
-            .map(|(_, output, id)| (output, id))
-            .collect())
+        let mut created = Vec::new();
+        for (output, id) in Self::by_output(store.get_spore_ids_by_outpoints_batch(&outpoints)?) {
+            if store.has_item_outpoint(item, &id, tx_hash, output)? {
+                created.push((output, id));
+            }
+        }
+        Ok(created)
     }
 
-    /// The subset of `candidates` that are items of this collection.
+    fn by_output(found: Vec<(Vec<u8>, i16, Vec<u8>)>) -> Vec<(i16, Vec<u8>)> {
+        found
+            .into_iter()
+            .map(|(_, output, id)| (output, id))
+            .collect()
+    }
+
+    /// The subset of `candidates` that are items of this collection;
+    /// `named_by_delta` are the candidates an item delta names.
     fn members(
         &self,
         store: &CkbadgerStore,
         candidates: Vec<Vec<u8>>,
-        known_identities: &[Vec<u8>],
+        named_by_delta: &std::collections::HashSet<Vec<u8>>,
     ) -> anyhow::Result<Vec<Vec<u8>>> {
         match self {
             Self::SporeCluster(cluster) => Ok(store
@@ -125,24 +151,50 @@ impl CollectionMembers {
                     id.len() == class.len() + MNFT_TOKEN_INDEX_LEN && id.starts_with(class)
                 })
                 .collect()),
-            // The `.bit` outpoint index holds only `.bit` accounts.
-            Self::Identity(IdentityStandard::DotBit) => Ok(candidates),
-            // The spore outpoint index is shared by spores and the other
-            // identity standards: an id is this collection's when its identity
-            // row has this standard (ids already typed by an item delta skip
-            // the read).
+            // An identity collection's items are the ids its standard has an
+            // `identity_data` row of, what its item list is read from (re-sync
+            // round E, round 2, F1). The by-id row says which standard an
+            // OUTPUT is under (`created_items`); the row says whether the id
+            // is an item: the `.cell` ring root has out-point rows under the
+            // `.cell` kind and no identity row, so a registration or recycle
+            // that re-creates it touches the name alone.
+            // One multi-get a row (re-sync round E, round 4, J3). The skip is
+            // what the chain makes, by name (round 6, L5): of the outputs the
+            // writers give a by-id out-point row, the `.cell` ring root alone
+            // has, by design, no identity row (`insert_dotcell_name`, live and
+            // bulk: its id is `derive_dotcell_id("")`, every namespace's);
+            // `.bit`, `.bit Cell` and did:ckb write the item's row with every
+            // out-point row, and a cell the index could not read has the
+            // unindexed-protocol marker, no by-id row (re-sync round C). Any
+            // other id with no row, named by an item delta or by an out-point
+            // row alone (a renewal, an edit, a relink), is the store
+            // contradicting itself. The skip is the ring root's CREATED
+            // OUTPUT: an item delta naming the root's id is written by no
+            // writer, so it stays the error (round 7, P5). The reason (round
+            // 8, T5): `.cell` item deltas are the detector's named
+            // participants', and a transition with the ring root on either
+            // side is `RingRoot` (`dotcell_detector.rs`, the transition's
+            // match), which names no party (the deltas' match), on both sync
+            // paths (one builder).
             Self::Identity(standard) => {
-                let mut out = Vec::new();
-                for id in candidates {
-                    if known_identities.contains(&id)
-                        || store
-                            .get_identity(&id)?
-                            .is_some_and(|entry| entry.standard == *standard)
-                    {
-                        out.push(id);
+                let ring_root = derive_dotcell_id("");
+                let rows = store.get_identities(*standard, &candidates)?;
+                let mut items = Vec::with_capacity(candidates.len());
+                for (id, row) in candidates.into_iter().zip(rows) {
+                    match row {
+                        Some(_) => items.push(id),
+                        None if *standard == IdentityStandard::DotCell
+                            && id.as_slice() == ring_root.as_slice()
+                            && !named_by_delta.contains(&id) => {}
+                        None => anyhow::bail!(
+                            "{} item 0x{} of the transaction has no identity row (only the \
+                             `.cell` ring root's created output has none)",
+                            standard.as_str(),
+                            hex::encode(&id)
+                        ),
                     }
                 }
-                Ok(out)
+                Ok(items)
             }
         }
     }
@@ -203,14 +255,10 @@ pub(super) fn collection_context(
     let internal =
         |message: String| ApiError::internal(format!("collection context tx={tx}: {message}"));
     let mut facts: BTreeMap<Vec<u8>, ItemFacts> = BTreeMap::new();
-    let mut typed_identities = Vec::new();
     for participant in &actions.participants {
         for delta in &participant.item_deltas {
             if !members.delta_kind_matches(delta.kind) {
                 continue;
-            }
-            if matches!(delta.kind, ItemKind::Identity(_)) {
-                typed_identities.push(delta.item_id.clone());
             }
             let item = facts.entry(delta.item_id.clone()).or_default();
             if delta.negative {
@@ -220,20 +268,45 @@ pub(super) fn collection_context(
             }
         }
     }
+    // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
+    // several cells (round C, round 2, R1), so one transaction can create,
+    // or consume, more than one cell of it: its created cell is the one
+    // created last (the highest output index of the transaction). Its item
+    // deltas are by presence, not by count (`emit_object_item_deltas`): a
+    // holder with cells of the id among the outputs and none among the
+    // inputs has an arrival a cell, one with cells among the inputs and none
+    // among the outputs a departure a cell, one on both sides none whatever
+    // the counts (spends one cell, receives two: no arrival); the id arrived
+    // if any holder has an arrival and departed if any has a departure, each
+    // once (round 6, L7). Every other item has one cell an id: a second is
+    // the store contradicting itself.
+    let several = matches!(members, CollectionMembers::MnftClass(_));
     for (output, id) in members
         .created_items(store, &actions.tx_hash, outputs_count)
         .map_err(|e| internal(format!("{e:#}")))?
     {
         let item = facts.entry(id.clone()).or_default();
-        if let Some(first) = item.created_output.replace(output) {
-            return Err(internal(format!(
-                "item 0x{} created at outputs {first} and {output}",
-                hex::encode(&id)
-            )));
+        match item.created_output {
+            Some(first) if !several => {
+                return Err(internal(format!(
+                    "item 0x{} created at outputs {first} and {output}",
+                    hex::encode(&id)
+                )))
+            }
+            Some(first) => item.created_output = Some(first.max(output)),
+            None => item.created_output = Some(output),
         }
     }
     let member_ids: HashMap<Vec<u8>, ()> = members
-        .members(store, facts.keys().cloned().collect(), &typed_identities)
+        .members(
+            store,
+            facts.keys().cloned().collect(),
+            &facts
+                .iter()
+                .filter(|(_, item)| item.arrived > 0 || item.departed > 0)
+                .map(|(id, _)| id.clone())
+                .collect(),
+        )
         .map_err(|e| internal(format!("{e:#}")))?
         .into_iter()
         .map(|id| (id, ()))
@@ -251,6 +324,11 @@ pub(super) fn collection_context(
     for (id, item) in facts {
         if !member_ids.contains_key(&id) {
             continue;
+        }
+        let mut item = item;
+        if several {
+            item.arrived = item.arrived.min(1);
+            item.departed = item.departed.min(1);
         }
         if item.arrived > 1 || item.departed > 1 {
             return Err(internal(format!(

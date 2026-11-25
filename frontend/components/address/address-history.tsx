@@ -20,7 +20,10 @@ import {
   PoolInterpretationNotice,
   poolStatusLabel,
 } from '@/components/ui/pool-status';
-import { TransactionCellContent } from '@/components/transaction/transaction-cell-content';
+import {
+  isItemDisplay,
+  TransactionCellContent,
+} from '@/components/transaction/transaction-cell-content';
 import { ClassMark } from '@/components/ui/class-mark';
 import { ROW_SEAL, RowSeal } from '@/components/ui/row-seal';
 import { ADDRESS_CLASSES } from '@/components/address/address-holdings';
@@ -546,7 +549,7 @@ function CellOutPoint({ cell: c, size }: { cell: AddressCell; size: ShortSize })
 
 /** What a live cell holds, its ids at the form's size (U-09). */
 function CellContains({ cell: c, size }: { cell: AddressCell; size: ShortSize }) {
-  return c.display ? (
+  return isItemDisplay(c.display) ? (
     <TransactionCellContent
       display={c.display}
       cellHref={`/cell/${c.txHash}-${c.outputIndex}`}

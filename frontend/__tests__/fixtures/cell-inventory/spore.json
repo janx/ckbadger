@@ -102,5 +102,18 @@
       ]
     },
     "heuristicGuesses": []
+  },
+  "display": {
+    "kind": "object",
+    "standard": "spore",
+    "id": "0x7e3bc1bce9aa1f5d085911dee7673fe54ece2d205f6a796a773d9e6f15216539",
+    "name": null,
+    "collectionId": "0x95a56c18700cbc3f4e98895fe7063094f592fd89964d49ba5a5c1da1f66b7169",
+    "collectionName": "Nervape Mask",
+    "symbol": null,
+    "decimals": null,
+    "amount": null,
+    "noAmountReason": null,
+    "compositionTier": "btc_ckb"
   }
 }

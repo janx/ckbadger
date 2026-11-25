@@ -105,6 +105,18 @@ pub struct TxFixture {
 }
 
 impl TxFixture {
+    /// The registry network of the node the fixture was captured from (its
+    /// pairs are that network's).
+    pub fn registry_network(&self) -> crate::parser::registry::Network {
+        match self.network {
+            "mainnet" => crate::parser::registry::Network::Mainnet,
+            "testnet" => crate::parser::registry::Network::Testnet,
+            other => panic!("a .cell fixture of no CKB network: {other}"),
+        }
+    }
+}
+
+impl TxFixture {
     /// The transaction as the live sync path sees it. `cell_deps` and
     /// `header_deps` are left empty: no `.cell` classification reads them (a
     /// sub-name's parent is derived from its own label, spec §1.2).

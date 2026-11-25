@@ -86,14 +86,16 @@ impl EntityBudget {
 /// Selectors for entities known to have been damaged by the shallow-fork
 /// rollback this verification exists to catch. Always in the default candidate
 /// set so a regression cannot quietly stop being sampled.
-fn incident_selectors(network: &str) -> Vec<EntitySelector> {
+/// By the network's carrier, matched exhaustively (re-sync round E, round 6,
+/// M3: a name no network has gave no selector).
+fn incident_selectors(network: crate::parser::registry::Network) -> Vec<EntitySelector> {
+    use crate::parser::registry::Network;
     let ids: &[&str] = match network {
-        "testnet" => &["0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a"],
-        "mainnet" => &[
+        Network::Testnet => &["0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a"],
+        Network::Mainnet => &[
             "0x3390b8cb174b5623fd72a2dc5af13ea428ff171573f500b0e796e1f7336bcabe",
             "0x17e3a05e0a33dd00eb601ee4f0115039168930a5ce98c5455e5be456e2ba2de8",
         ],
-        _ => &[],
     };
     ids.iter()
         .map(|id| EntitySelector {
@@ -992,8 +994,8 @@ struct TokenListEntry {
 /// Returns the reason the directory contributed nothing, when it did not: a
 /// candidate set built from a directory that could not be read is narrower than
 /// the run claims, and swallowing that error hid it.
-fn default_candidates(ctx: &CheckContext) -> (Vec<EntitySelector>, Option<String>) {
-    let mut candidates = incident_selectors(ctx.network);
+fn default_candidates(ctx: &CheckContext) -> anyhow::Result<(Vec<EntitySelector>, Option<String>)> {
+    let mut candidates = incident_selectors(ctx.registry_network()?);
     // `GET /tokens` is cursor-paged: the entries sit in the envelope's `data`.
     let listed: Result<super::api_checks::CursorPage<TokenListEntry>, _> =
         super::checks::api_get(ctx, "tokens?limit=8");
@@ -1018,7 +1020,7 @@ fn default_candidates(ctx: &CheckContext) -> (Vec<EntitySelector>, Option<String
              selectors were considered"
         )),
     };
-    (candidates, uncovered)
+    Ok((candidates, uncovered))
 }
 
 /// Qualified chain identity and amount coverage are independent of the
@@ -1157,7 +1159,7 @@ impl Check for EntityCapacityHistoryMatchesChain {
         let mut inconclusive: Vec<(EntitySelector, String)> = Vec::new();
         let mut candidate_gap: Option<String> = None;
         let selectors: Vec<EntitySelector> = if ctx.entities.is_empty() {
-            let (candidates, gap) = default_candidates(ctx);
+            let (candidates, gap) = default_candidates(ctx)?;
             candidate_gap = gap;
             candidates
         } else {
@@ -2094,9 +2096,10 @@ mod tests {
 
     #[test]
     fn incident_selectors_are_always_candidates() {
-        let mainnet = incident_selectors("mainnet");
+        use crate::parser::registry::Network;
+        let mainnet = incident_selectors(Network::Mainnet);
         assert_eq!(mainnet.len(), 2);
         assert!(mainnet.iter().all(|s| s.kind == "token"));
-        assert_eq!(incident_selectors("testnet").len(), 1);
+        assert_eq!(incident_selectors(Network::Testnet).len(), 1);
     }
 }

@@ -330,6 +330,7 @@ fn owner_cell(
     owner: &[u8],
     key: &[u8],
 ) -> Result<(Vec<u8>, i16, PositionedCellInfo, Evidence)> {
+    let network = state.network();
     ensure!(
         key.len() == 74 && key.starts_with(owner),
         "invalid owner live-cell index key owner=0x{} key=0x{}",
@@ -372,7 +373,7 @@ fn owner_cell(
             i128::from(info.occupied_capacity()),
         )
         .map_err(anyhow::Error::msg)?;
-        let evidence = classify(&state.store, &hash, index, &info, lock_hash)?;
+        let evidence = classify(network, &state.store, &hash, index, &info, lock_hash)?;
         Ok((hash.to_vec(), index, info, evidence))
     })()
     .with_context(|| context)
@@ -381,6 +382,7 @@ fn owner_cell(
 /// Registry classification plus the indexer's own outpoint identity. No raw
 /// node bytes are needed to count current holdings or distinguish ring roots.
 fn classify(
+    network: ckbadger_indexer::parser::registry::Network,
     store: &CkbadgerStore,
     hash: &[u8],
     index: i16,
@@ -421,7 +423,7 @@ fn classify(
         .as_deref()
         .context("typed cell missing type args")?;
     result.class = Class::Script;
-    if UdtParser::is_udt_code_hash_bytes(code, hash_type).is_some() {
+    if UdtParser::is_udt_code_hash_bytes(network, code, hash_type).is_some() {
         // A cell under a token's type script is a token cell of the address,
         // whatever it holds. Its amount is read from its payload by the one
         // rule (`UdtParser::recorded_amount`): the amount recorded when it
@@ -445,10 +447,10 @@ fn classify(
         result.class = Class::Token;
         return Ok(result);
     }
-    let protocol = PROTOCOL_REGISTRY.protocol(code, hash_type);
+    let protocol = PROTOCOL_REGISTRY.protocol_on(network, code, hash_type);
     // The DAO by its consensus pair, the one function (resync fix round,
     // logic NOTE N2).
-    if ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(code, hash_type) {
+    if ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(network, code, hash_type) {
         ensure!(
             info.data_size == 8,
             "invalid DAO cell data size {}",
@@ -495,10 +497,21 @@ fn classify(
         return Ok(result);
     }
     let (id, item) = match protocol {
+        // Whether the cell is an item is the index's record of its creation's
+        // one read: the item's out-point row, or the unindexed-protocol marker
+        // (an ordinary cell, a cell under a script like any other; re-sync
+        // round C). Neither, or both, is an error naming the out point.
         Some(ProtocolScript::SporeNft) => {
-            let id = store
-                .get_spore_id_by_outpoint(hash, index)?
-                .context("missing indexed Spore outpoint")?;
+            let Some(id) = transaction_cells::recorded_protocol_item(
+                store,
+                "Spore",
+                hash,
+                index,
+                store.get_spore_id_by_outpoint(hash, index)?,
+            )?
+            else {
+                return Ok(result);
+            };
             ensure!(
                 id == args,
                 "Spore outpoint identity disagrees with type args"
@@ -514,12 +527,19 @@ fn classify(
             (id, Item::Object(entry))
         }
         Some(ProtocolScript::MnftToken) => {
-            let id = store
-                .get_cf(
+            let Some(id) = transaction_cells::recorded_protocol_item(
+                store,
+                "m-NFT token",
+                hash,
+                index,
+                store.get_cf(
                     store.cf_object_outpoints(),
                     &keys::encode_mnft_token_outpoint_key(hash, index),
-                )?
-                .context("missing indexed mNFT outpoint")?;
+                )?,
+            )?
+            else {
+                return Ok(result);
+            };
             ensure!(
                 id == args,
                 "mNFT outpoint identity disagrees with type args"
@@ -559,10 +579,27 @@ fn classify(
                     Some(id) => id,
                     None => return Ok(result),
                 }
-            } else {
+            } else if p == ProtocolScript::DidCkb {
+                // A did:ckb item's verdict is in its type args (read above):
+                // no marker, its out-point row always written.
                 store
                     .get_spore_id_by_outpoint(hash, index)?
                     .context("missing indexed identity outpoint")?
+            } else {
+                match transaction_cells::recorded_protocol_item(
+                    store,
+                    if p == ProtocolScript::BitCell {
+                        ".bit Cell"
+                    } else {
+                        ".cell name"
+                    },
+                    hash,
+                    index,
+                    store.get_spore_id_by_outpoint(hash, index)?,
+                )? {
+                    Some(id) => id,
+                    None => return Ok(result),
+                }
             };
             if p == ProtocolScript::DotCellAccount && id == derive_dotcell_id("") {
                 let ring = store
@@ -574,8 +611,16 @@ fn classify(
                 );
                 return Ok(result);
             }
+            // The row of the standard the cell's type script names: another
+            // standard's item of the same id bytes is another row.
+            let standard = match p {
+                ProtocolScript::DidCkb => IdentityStandard::DidCkb,
+                ProtocolScript::BitCell => IdentityStandard::BitCell,
+                ProtocolScript::DotbitAccount => IdentityStandard::DotBit,
+                _ => IdentityStandard::DotCell,
+            };
             let entry = store
-                .get_identity(&id)?
+                .get_identity(standard, &id)?
                 .context("missing indexed identity metadata")?;
             ensure!(
                 matches!(
@@ -605,11 +650,25 @@ fn classify(
         _ => return Ok(result),
     };
     match &item {
+        // An address's routes describe the CELL (it is live, its lock is its
+        // owner) and take from the id's row only what is the id's (re-sync
+        // round E, round 2, G1). Where one id has one live cell, the row is
+        // that cell's: a row not live, or another owner, is the store
+        // contradicting itself. A Spore's id is its creation's Type ID, one
+        // cell a side (`ObjectOwner::consume_spore` quotes the contracts);
+        // did:ckb's and the `.bit Cell`'s are Type IDs, a `.bit` account's and
+        // a `.cell` name's places in their rings (re-sync round E, rule 3).
+        // An m-NFT token id can have two live cells (re-sync round C, round
+        // 2, R1: the token binary beside the `type` pair, two class cells of
+        // one id) and keeps ONE row, its last event's: what must hold there
+        // is that the row exists (read above).
         Item::Object(entry) => {
-            ensure!(
-                entry.is_live && entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
-                "indexed object liveness/owner contradicts current cell"
-            );
+            if entry.standard != ObjectStandard::MnftToken {
+                ensure!(
+                    entry.is_live && entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
+                    "indexed object liveness/owner contradicts current cell"
+                );
+            }
             result.class = Class::Object;
         }
         Item::Identity(entry) => {
@@ -640,11 +699,14 @@ fn object_collection(
 ) -> Result<(Option<String>, CompositionTier)> {
     match &entry.extra {
         ObjectExtra::Spore { media_profile, .. } => {
+            // A readable Spore may name a cluster the index holds no row of
+            // (a cluster cell its read could not read is an ordinary cell;
+            // re-sync round C, P3c): no name, no error.
             let name = visible_collection_id(entry)
                 .map(|id| -> Result<_> {
-                    let c = store
-                        .get_spore(id)?
-                        .context("missing indexed Spore collection")?;
+                    let Some(c) = store.get_spore(id)? else {
+                        return Ok(None);
+                    };
                     ensure!(
                         c.standard == ObjectStandard::SporeCluster
                             && matches!(c.extra, ObjectExtra::SporeCluster),
@@ -661,9 +723,12 @@ fn object_collection(
                 .collection_id
                 .as_deref()
                 .context("mNFT token lacks collection id")?;
-            let c = store
-                .get_mnft(id)?
-                .context("missing indexed mNFT collection")?;
+            // A readable token may name a class the index holds no row of
+            // (a class cell its read could not read is an ordinary cell;
+            // re-sync round C): no name and an unknown tier, no error.
+            let Some(c) = store.get_mnft(id)? else {
+                return Ok((None, CompositionTier::Unknown));
+            };
             ensure!(
                 c.standard == ObjectStandard::MnftClass,
                 "invalid mNFT collection standard"
@@ -726,14 +791,28 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
             tokens.insert(evidence.type_hash.context("token lacks type hash")?);
         }
         if let Some((id, item)) = evidence.item {
+            // Rule M (re-sync round E, round 4, J1): an m-NFT token id can
+            // have several cells (round C, round 2, R1), so an address can
+            // hold one item in two cells: the cell counts count every cell,
+            // the collection's item count the id once. Every other item has
+            // one cell an id: a second is the store contradicting itself.
+            let several = matches!(
+                &item,
+                Item::Object(entry) if entry.standard == ObjectStandard::MnftToken
+            );
+            let first_cell = items.insert((evidence.class, id.clone()));
             ensure!(
-                items.insert((evidence.class, id.clone())),
+                first_cell || several,
                 "item has multiple current cells: 0x{}",
                 hex::encode(id)
             );
             if let Item::Object(entry) = item {
                 let (name, tier) = object_collection(&state.store, &entry)?;
-                composition.add(tier)?;
+                // `objectComposition` counts items, each id once, as
+                // `holdings.object` (re-sync round E, round 6, L1).
+                if first_cell {
+                    composition.add(tier)?;
+                }
                 let standard = entry.standard.asset_standard().to_string();
                 let key = (
                     standard.clone(),
@@ -746,8 +825,10 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
                     item_count: 0,
                     composition_counts: Composition::default(),
                 });
-                group.item_count += 1;
-                group.composition_counts.add(tier)?;
+                if first_cell {
+                    group.item_count += 1;
+                    group.composition_counts.add(tier)?;
+                }
             }
         }
         if let Some((_, entry)) = evidence.dao {
@@ -817,11 +898,19 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
     // the three parts make the balance by their definition (the balance is the classes' capacity,
     // summed): no check of it here (the third read's N1: it could not fail); each cell's capacity
     // is checked against its occupied bytes in the scan
+    // `object` and `identity` count current items, each id once (rule M:
+    // an address can hold one m-NFT token in two cells); `classes` count
+    // cells.
+    let items_of = |class: Class| -> Result<i64> {
+        Ok(i64::try_from(
+            items.iter().filter(|(c, _)| *c == class).count(),
+        )?)
+    };
     let holdings = BTreeMap::from([
         (Class::Dao, classes[&Class::Dao].cell_count),
         (Class::Token, i64::try_from(tokens.len())?),
-        (Class::Object, classes[&Class::Object].cell_count),
-        (Class::Identity, classes[&Class::Identity].cell_count),
+        (Class::Object, items_of(Class::Object)?),
+        (Class::Identity, items_of(Class::Identity)?),
     ]);
     let estimated_apc = dao_tip
         .map(|_| dao::estimated_apc_from_state(state).map_err(|(_, e)| anyhow!(e.0.message)))
@@ -1124,9 +1213,9 @@ fn cell_response(
     evidence: Evidence,
     held_since: Option<i64>,
 ) -> Result<Cell> {
+    let network = state.network();
     // Derived once per row by `owner_cell` / `classify`; never re-hashed here.
     let (lock_hash, type_hash) = (evidence.lock_hash, evidence.type_hash);
-    let lock = script(&info.lock_code_hash, info.lock_hash_type, &info.lock_args)?;
     let typed = info
         .type_code_hash
         .as_ref()
@@ -1141,11 +1230,13 @@ fn cell_response(
         .transpose()?;
     // The cell's class by the transaction detail's own function, as the cell
     // detail serves it; the caller's context names the outpoint.
-    let type_cell_type = transaction_structure::cell_type(typed.as_ref())
+    let type_cell_type = transaction_structure::cell_type(network, typed.as_ref())
         .map_err(|(_, error)| anyhow!("type cell type: {}", error.0.message))?;
-    let mut display = if transaction_cells::has_display(typed.as_ref())? {
-        let data = if info.data_size == 0 {
-            Vec::new()
+    let mut display = if transaction_cells::has_display(network, typed.as_ref())? {
+        // The cell's data, and the witness at its own output index in its
+        // creating transaction (a `.cell` name's records), for the one read.
+        let (data, own_witness) = if info.data_size == 0 {
+            (Vec::new(), None)
         } else {
             let reader = state
                 .ckb_store
@@ -1169,14 +1260,18 @@ fn cell_response(
                     "cell data hash disagrees with immutable payload"
                 );
             }
-            data.to_vec()
+            let own_witness = tx
+                .witnesses()
+                .get(index as usize)
+                .map(|witness| witness.raw_data().to_vec());
+            (data.to_vec(), own_witness)
         };
         transaction_cells::from_parts(
             &state.store,
-            &info.capacity.to_string(),
-            &lock,
+            state.network(),
             typed.as_ref(),
             &data,
+            transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
             true,
         )?
     } else {
@@ -1325,12 +1420,14 @@ fn identity_predecessors(
     hash: &[u8],
     index: i16,
 ) -> Result<Vec<(Vec<u8>, i16, ckbadger_store::ConsumedCellInfo)>> {
-    let outpoints = if standard == IdentityStandard::DotBit {
-        state
+    // Each standard's reverse index by id is its own (re-sync round D, round
+    // 2, R5): another standard's item of this id is never in the history.
+    let outpoints = match ckbadger_store::ItemById::of_identity(standard) {
+        Some(item) => state.store.list_item_outpoints_by_id(item, id)?,
+        // `.bit`'s by-id rows are its own codec's.
+        None => state
             .store
-            .list_dotbit_account_outpoints_by_account_id(id)?
-    } else {
-        state.store.list_spore_outpoints_by_spore_id(id)?
+            .list_dotbit_account_outpoints_by_account_id(id)?,
     };
     ensure!(
         outpoints.iter().any(|(h, i)| h == hash && *i == index),

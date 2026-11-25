@@ -257,7 +257,7 @@ fn refresher(
         PoolRefresherConfig {
             max_tracked_txs: std::num::NonZeroUsize::new(max_tracked_txs)
                 .expect("tests track at least one transaction"),
-            is_mainnet: true,
+            network: ckbadger_indexer::parser::registry::Network::Mainnet,
         },
     )
 }
@@ -1292,6 +1292,7 @@ async fn gone_records_resolve_concurrently() {
 /// pool and another once committed.
 #[tokio::test]
 async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::{
         build_tx_actions_with_production_detectors, InputCellView, OutputCellView, TxView,
     };
@@ -1315,6 +1316,8 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
             vec![0x77; 20],
         )),
         amount_in.to_le_bytes().to_vec(),
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -1325,12 +1328,21 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
 
     let mut previous_outputs = std::collections::HashMap::new();
     previous_outputs.insert(([0xF0; 32], 0u32), input_cell.clone());
-    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let resolved = resolve_pool_tx(
+        &tx,
+        &previous_outputs,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
-    let pool_actions = build_tx_actions_with_production_detectors(&[pool_view], true).unwrap();
+    let pool_actions = build_tx_actions_with_production_detectors(
+        &[pool_view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
 
     // --- Live-sync path: input built from the store's LiveCellInfo, which has
     // no data bytes and carries the UDT amount as a stored field. ---
@@ -1357,7 +1369,7 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
             type_script_hash: input_cell.type_script_hash.as_deref(),
             type_args: input_cell.type_args.as_deref(),
             udt_amount: Some(amount_in),
-            bit_cell_identity_id: None,
+            item_id: None,
             dotcell: None,
             // Live sync retains no input cell data.
             data_size: 0,
@@ -1378,9 +1390,14 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
             data_hash: &[0u8; 32],
             data_size: output.data.len() as i32,
             data: &output.data,
+            item: None,
         }],
     };
-    let live_actions = build_tx_actions_with_production_detectors(&[live_view], true).unwrap();
+    let live_actions = build_tx_actions_with_production_detectors(
+        &[live_view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
 
     assert_eq!(
         serde_json::to_value(&pool_actions).unwrap(),
@@ -1399,6 +1416,7 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
 /// a consumed asset cell too short for an amount holds none.
 #[test]
 fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_one() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
 
@@ -1413,6 +1431,8 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
             vec![0xAA; 20],
             Some((code(ASSET_CODE_HASH_MAINNET), 1, vec![0x77; 32])),
             data,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            None,
         )
         .unwrap()
     };
@@ -1463,6 +1483,8 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
             vec![0x01; 20],
             None,
             vec![],
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            None,
         )
         .unwrap(),
     );
@@ -1471,10 +1493,15 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
         asset_cell(500u128.to_le_bytes().to_vec()),
     );
     previous_outputs.insert(([0xF2; 32], 0u32), asset_cell(vec![0xD7; 8]));
-    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let resolved = resolve_pool_tx(
+        &tx,
+        &previous_outputs,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
     let zero_block_hash = [0u8; 32];
     let view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     assert_eq!(
         view.inputs
@@ -1484,7 +1511,11 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
         vec![(None, 0), (Some(500), 16), (None, 8)]
     );
 
-    let actions = build_tx_actions_with_production_detectors(&[view], true).unwrap();
+    let actions = build_tx_actions_with_production_detectors(
+        &[view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
     let stablepp: Vec<(String, serde_json::Value)> = actions[0]
         .protocol_actions
         .iter()
@@ -1509,14 +1540,19 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
 /// interpretation fails as a failed one (`build_record`).
 #[test]
 fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
-    use ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE;
+    use ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
     let zero_block_hash = [0u8; 32];
     // sUDT, xUDT and an xUDT-compatible deployment, each by its reference.
-    for udt in [SUDT_CODE_HASH, XUDT_CODE_HASH_TYPE, ASSET_CODE_HASH_MAINNET] {
+    for udt in [
+        SUDT_CODE_HASH,
+        XUDT_CODE_HASH_TYPE_MAINNET,
+        ASSET_CODE_HASH_MAINNET,
+    ] {
         let udt_cell = |data: Vec<u8>| {
             ResolvedCell::new(
                 14_200_000_000,
@@ -1525,6 +1561,8 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
                 vec![0xAA; 20],
                 Some((code(udt), 1, vec![0x77; 32])),
                 data,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+                None,
             )
             .unwrap()
         };
@@ -1537,14 +1575,23 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
         let interpret = |cell: ResolvedCell| {
             let mut previous_outputs = std::collections::HashMap::new();
             previous_outputs.insert(([0xF0; 32], 0u32), cell);
-            let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+            let resolved = resolve_pool_tx(
+                &tx,
+                &previous_outputs,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+            )
+            .unwrap();
             let view = resolved
-                .tx_view(&zero_block_hash, 1_700_000_000_000)
+                .tx_view(network, &zero_block_hash, 1_700_000_000_000)
                 .expect("all inputs resolved");
             let handed_over = (view.inputs[0].udt_amount, view.inputs[0].data_size);
             (
                 handed_over,
-                build_tx_actions_with_production_detectors(&[view], true).map(|_| ()),
+                build_tx_actions_with_production_detectors(
+                    &[view],
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
+                )
+                .map(|_| ()),
             )
         };
 
@@ -1595,8 +1642,9 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
 /// error's own line) say who refused, why, and which cell.
 #[test]
 fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpretation() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
-    use ckbadger_indexer::parser::udt::{LostUdtAmountAt, XUDT_CODE_HASH_TYPE};
+    use ckbadger_indexer::parser::udt::{LostUdtAmountAt, XUDT_CODE_HASH_TYPE_MAINNET};
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
     let mut lost = ResolvedCell::new(
@@ -1604,8 +1652,10 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
         code(SECP_LOCK_CODE_HASH),
         1,
         vec![0xAA; 20],
-        Some((code(XUDT_CODE_HASH_TYPE), 1, vec![0x77; 32])),
+        Some((code(XUDT_CODE_HASH_TYPE_MAINNET), 1, vec![0x77; 32])),
         500u128.to_le_bytes().to_vec(),
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+        None,
     )
     .unwrap();
     lost.udt_amount = None;
@@ -1615,12 +1665,20 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
         .build();
     let mut previous_outputs = std::collections::HashMap::new();
     previous_outputs.insert(([0xF0; 32], 0u32), lost);
-    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let resolved = resolve_pool_tx(
+        &tx,
+        &previous_outputs,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(network, &[0u8; 32], 1_700_000_000_000)
         .expect("all inputs resolved");
-    let error = build_tx_actions_with_production_detectors(&[view], true)
-        .expect_err("a consumed UDT cell without the amount its data holds is refused");
+    let error = build_tx_actions_with_production_detectors(
+        &[view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .expect_err("a consumed UDT cell without the amount its data holds is refused");
 
     let refusal = error
         .downcast_ref::<LostUdtAmountAt>()
@@ -1657,6 +1715,7 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
 /// − 2 × u128::MAX, exactly.
 #[test]
 fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_above_u128() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
@@ -1669,6 +1728,8 @@ fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_abo
             vec![0xAA; 20],
             Some((code(SUDT_CODE_HASH), 1, owner_lock_hash.to_vec())),
             u128::MAX.to_le_bytes().to_vec(),
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            None,
         )
         .unwrap()
     };
@@ -1680,16 +1741,22 @@ fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_abo
     let mut previous_outputs = std::collections::HashMap::new();
     previous_outputs.insert(([0xF0; 32], 0u32), max_cell());
     previous_outputs.insert(([0xF0; 32], 1u32), max_cell());
-    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let resolved = resolve_pool_tx(
+        &tx,
+        &previous_outputs,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(network, &[0u8; 32], 1_700_000_000_000)
         .expect("all inputs resolved");
-    let actions =
-        build_tx_actions_with_production_detectors(&[view], true).unwrap_or_else(|error| {
-            panic!(
-                "the mirror would record a failed entry: activity interpretation failed: {error:#}"
-            )
-        });
+    let actions = build_tx_actions_with_production_detectors(
+        &[view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap_or_else(|error| {
+        panic!("the mirror would record a failed entry: activity interpretation failed: {error:#}")
+    });
     let deltas: Vec<(String, bool)> = actions[0]
         .participants
         .iter()
@@ -1898,6 +1965,19 @@ async fn a_pending_mint_of_two_cells_of_u128_max_to_one_lock_has_its_record_in_t
     );
 }
 
+/// `WitnessArgs { lock: None, input_type: None, output_type: payload }`, hex.
+fn dotcell_records_witness(payload: &[u8]) -> String {
+    let total = 16 + 4 + payload.len();
+    let mut witness = Vec::with_capacity(total);
+    witness.extend_from_slice(&(total as u32).to_le_bytes());
+    for _ in 0..3 {
+        witness.extend_from_slice(&16u32.to_le_bytes());
+    }
+    witness.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    witness.extend_from_slice(payload);
+    format!("0x{}", hex::encode(witness))
+}
+
 /// A `.cell` transfer must read the same in the pool as it does once committed.
 ///
 /// A `.cell` name's ownership lives in the cell's DATA, and the classifier
@@ -1908,12 +1988,18 @@ async fn a_pending_mint_of_two_cells_of_u128_max_to_one_lock_has_its_record_in_t
 /// watching the mempool must not be told.
 #[tokio::test]
 async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::{
         build_tx_actions_with_production_detectors, InputCellView, OutputCellView, TxView,
     };
     use ckbadger_indexer::parser::DotCellParser;
     use ckbadger_store::types::ParticipantId;
 
+    // A real `.cell` name carries, at its own output index, the WitnessArgs
+    // whose `output_type` is its records payload (here the empty `00 00`,
+    // whose blake2b is the records hash the data commits to): the one read
+    // reads a name with its records (re-sync round C).
+    let records_witness = dotcell_records_witness(&[0, 0]);
     let name_cell = ResolvedCell::new(
         24_000_000_000,
         hex::decode(DOTCELL_ACCOUNT_LOCK_CODE_HASH.trim_start_matches("0x")).unwrap(),
@@ -1925,8 +2011,14 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
             hex::decode(DOTCELL_NAMESPACE_ARGS.trim_start_matches("0x")).unwrap(),
         )),
         hex::decode(DOTCELL_ABUSE_BEFORE.trim_start_matches("0x")).unwrap(),
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+        Some(&hex::decode(records_witness.trim_start_matches("0x")).unwrap()),
     )
     .unwrap();
+    assert!(
+        name_cell.protocol_item.is_some(),
+        "the real name cell with its records witness reads as a name"
+    );
     let funding_cell = ResolvedCell::new(
         8_774_800_000_000,
         hex::decode(SECP_LOCK_CODE_HASH.trim_start_matches("0x")).unwrap(),
@@ -1934,6 +2026,8 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
         vec![0xAA; 20],
         None,
         Vec::new(),
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+        None,
     )
     .unwrap();
 
@@ -1942,17 +2036,27 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
         .input(&hex32(0xF1), 0)
         .dotcell_output(24_000_000_000, DOTCELL_ABUSE_AFTER)
         .output(8_774_700_000_000, 0xAA)
+        .witnesses(vec![records_witness.clone(), "0x".to_string()])
         .build();
 
     let mut previous_outputs = std::collections::HashMap::new();
     previous_outputs.insert(([0xF0; 32], 0u32), name_cell.clone());
     previous_outputs.insert(([0xF1; 32], 0u32), funding_cell.clone());
-    let resolved = resolve_pool_tx(&tx, &previous_outputs).unwrap();
+    let resolved = resolve_pool_tx(
+        &tx,
+        &previous_outputs,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
-    let pool_actions = build_tx_actions_with_production_detectors(&[pool_view], true).unwrap();
+    let pool_actions = build_tx_actions_with_production_detectors(
+        &[pool_view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
 
     // --- Committed path: the input arrives without data, and the consumed
     // name's prior state comes from the identity entry the indexer read. ---
@@ -1983,7 +2087,7 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
                 type_script_hash: name_cell.type_script_hash.as_deref(),
                 type_args: name_cell.type_args.as_deref(),
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: Some(&previous_name.id),
                 dotcell: Some(&previous_name),
                 data_size: 0,
                 data: &[],
@@ -2004,7 +2108,7 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
                 type_script_hash: None,
                 type_args: None,
                 udt_amount: None,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: 0,
                 data: &[],
@@ -2026,6 +2130,9 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
                 data_hash: &[0u8; 32],
                 data_size: name_out.data.len() as i32,
                 data: &name_out.data,
+                // The live writer's one read of the output gives the same
+                // facts as the mirror's.
+                item: name_out.protocol_item.as_ref(),
             },
             OutputCellView {
                 capacity: change_out.capacity,
@@ -2040,10 +2147,15 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
                 data_hash: &[0u8; 32],
                 data_size: 0,
                 data: &[],
+                item: None,
             },
         ],
     };
-    let live_actions = build_tx_actions_with_production_detectors(&[live_view], true).unwrap();
+    let live_actions = build_tx_actions_with_production_detectors(
+        &[live_view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
 
     assert_eq!(
         serde_json::to_value(&pool_actions).unwrap(),

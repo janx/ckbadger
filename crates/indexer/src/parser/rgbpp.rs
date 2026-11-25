@@ -32,26 +32,40 @@ pub struct RgbppLockArgs {
 pub struct RgbppParser;
 
 impl RgbppParser {
-    pub fn is_rgbpp_lock_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_rgbpp_lock_code_hash(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::RgbppLock,
         )
     }
 
-    pub fn is_btc_time_lock_code_hash(code_hash: &[u8], hash_type: i16) -> bool {
-        crate::parser::registry::PROTOCOL_REGISTRY.is(
+    pub fn is_btc_time_lock_code_hash(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        crate::parser::registry::PROTOCOL_REGISTRY.is_on(
+            network,
             code_hash,
             hash_type,
             crate::parser::registry::ProtocolScript::BtcTimeLock,
         )
     }
 
-    pub fn detect_lock_type(code_hash: &[u8], hash_type: i16) -> RgbppLockType {
-        if Self::is_rgbpp_lock_code_hash(code_hash, hash_type) {
+    pub fn detect_lock_type(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> RgbppLockType {
+        if Self::is_rgbpp_lock_code_hash(network, code_hash, hash_type) {
             RgbppLockType::RgbppLock
-        } else if Self::is_btc_time_lock_code_hash(code_hash, hash_type) {
+        } else if Self::is_btc_time_lock_code_hash(network, code_hash, hash_type) {
             RgbppLockType::BtcTimeLock
         } else {
             RgbppLockType::Other
@@ -93,68 +107,84 @@ mod tests {
     use super::*;
     use crate::rpc::parse_hex_to_bytes;
 
-    // Detection is registry-backed and network-agnostic: a code_hash uniquely
-    // identifies the protocol across mainnet/testnet3/signet (no `is_mainnet`).
+    // Detection is registry-backed, by the store's network: each network's
+    // references are its own (re-sync round E, rule 1; it was one union of
+    // mainnet, testnet3 and signet).
 
     #[test]
     fn test_is_rgbpp_lock_code_hash_mainnet() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(RGBPP_LOCK_CODE_HASH_MAINNET);
-        assert!(RgbppParser::is_rgbpp_lock_code_hash(&code_hash, 1));
-        assert!(!RgbppParser::is_btc_time_lock_code_hash(&code_hash, 1));
+        assert!(RgbppParser::is_rgbpp_lock_code_hash(network, &code_hash, 1));
+        assert!(!RgbppParser::is_btc_time_lock_code_hash(
+            network, &code_hash, 1
+        ));
     }
 
     #[test]
     fn test_is_rgbpp_lock_code_hash_testnet() {
+        let network = crate::parser::registry::Network::Testnet;
         let code_hash = parse_hex_to_bytes(RGBPP_LOCK_CODE_HASH_TESTNET);
-        assert!(RgbppParser::is_rgbpp_lock_code_hash(&code_hash, 1));
+        assert!(RgbppParser::is_rgbpp_lock_code_hash(network, &code_hash, 1));
     }
 
     #[test]
     fn test_is_rgbpp_lock_code_hash_signet() {
+        let network = crate::parser::registry::Network::Testnet;
         let code_hash = parse_hex_to_bytes(RGBPP_LOCK_CODE_HASH_SIGNET);
-        assert!(RgbppParser::is_rgbpp_lock_code_hash(&code_hash, 1));
+        assert!(RgbppParser::is_rgbpp_lock_code_hash(network, &code_hash, 1));
     }
 
     /// Testnet3 RGB++ lock deployment must be detected (registry-backed).
     /// Regression guard for the testnet protocol registry.
     #[test]
     fn detects_testnet3_rgbpp_lock() {
+        let network = crate::parser::registry::Network::Testnet;
         let t = parse_hex_to_bytes(
             "0x61ca7a4796a4eb19ca4f0d065cb9b10ddcf002f10f7cbb810c706cb6bb5c3248",
         );
-        assert!(RgbppParser::is_rgbpp_lock_code_hash(&t, 1));
+        assert!(RgbppParser::is_rgbpp_lock_code_hash(network, &t, 1));
     }
 
     #[test]
     fn test_is_btc_time_lock_code_hash_mainnet() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(BTC_TIME_LOCK_CODE_HASH_MAINNET);
-        assert!(RgbppParser::is_btc_time_lock_code_hash(&code_hash, 1));
-        assert!(!RgbppParser::is_rgbpp_lock_code_hash(&code_hash, 1));
+        assert!(RgbppParser::is_btc_time_lock_code_hash(
+            network, &code_hash, 1
+        ));
+        assert!(!RgbppParser::is_rgbpp_lock_code_hash(
+            network, &code_hash, 1
+        ));
     }
 
     #[test]
     fn test_is_btc_time_lock_code_hash_testnet() {
+        let network = crate::parser::registry::Network::Testnet;
         let code_hash = parse_hex_to_bytes(BTC_TIME_LOCK_CODE_HASH_TESTNET);
-        assert!(RgbppParser::is_btc_time_lock_code_hash(&code_hash, 1));
+        assert!(RgbppParser::is_btc_time_lock_code_hash(
+            network, &code_hash, 1
+        ));
     }
 
     #[test]
     fn test_detect_lock_type() {
+        let network = crate::parser::registry::Network::Mainnet;
         let rgbpp = parse_hex_to_bytes(RGBPP_LOCK_CODE_HASH_MAINNET);
         assert_eq!(
-            RgbppParser::detect_lock_type(&rgbpp, 1),
+            RgbppParser::detect_lock_type(network, &rgbpp, 1),
             RgbppLockType::RgbppLock
         );
 
         let btc_time = parse_hex_to_bytes(BTC_TIME_LOCK_CODE_HASH_MAINNET);
         assert_eq!(
-            RgbppParser::detect_lock_type(&btc_time, 1),
+            RgbppParser::detect_lock_type(network, &btc_time, 1),
             RgbppLockType::BtcTimeLock
         );
 
         let other = vec![0u8; 32];
         assert_eq!(
-            RgbppParser::detect_lock_type(&other, 1),
+            RgbppParser::detect_lock_type(network, &other, 1),
             RgbppLockType::Other
         );
     }

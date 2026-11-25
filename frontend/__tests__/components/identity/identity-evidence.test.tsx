@@ -217,6 +217,50 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     expect(registered).toHaveAttribute('data-nobreak');
   });
 
+  // Re-sync round D, rule 4: a .bit account no witness has named has no name (the API served its
+  // id in hex as one); it is shown by its id, shortened as an id, never the whole id in the
+  // name's place.
+  it('shows the .bit account of a .bit Cell that no witness has named by its id', () => {
+    const p = structuredClone(bitCellProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'bit_cell' }
+    >;
+    const id = '0x' + 'c9'.repeat(20);
+    p.versions[0].decoded.linkedAccount = {
+      id,
+      name: null,
+      isLive: true,
+      registeredAt: null,
+      expiredAt: null,
+    };
+    render(<BitCellAccountNow protocol={p} />);
+    const section = screen.getByRole('region', { name: 'The .bit account it names, now' });
+    expect(within(section).getByRole('link', { name: '0xc9c9c9c9…c9c9c9' })).toHaveAttribute(
+      'href',
+      `/mainnet/identities/dotbit/${id}`
+    );
+    expect(section).not.toHaveTextContent(id);
+    expect(section).toHaveTextContent('not recorded');
+  });
+
+  it('shows the next .bit account, which no witness has named, by its id', () => {
+    render(
+      <DetailTier2>
+        <DotbitAccountData protocol={dotbitV4ProtocolProducer as never} />
+      </DetailTier2>
+    );
+    const next = (dotbitV4ProtocolProducer.versions.at(-1)!.decoded as { nextAccountId: string })
+      .nextAccountId;
+    const row = screen
+      .getByRole('region', { name: 'Account data · cell and witness' })
+      .querySelector<HTMLElement>('[data-row="account"]')!;
+    expect(within(row).getByRole('link', { name: '0x55555555…555555' })).toHaveAttribute(
+      'href',
+      `/mainnet/identities/dotbit/${next}`
+    );
+    expect(row).not.toHaveTextContent(next);
+  });
+
   it('keeps the did:ckb document as stored, with its layout and local ID, in tier 2', () => {
     render(<DidStored protocol={didProtocolProducer as never} />);
     const section = screen.getByRole('region', {

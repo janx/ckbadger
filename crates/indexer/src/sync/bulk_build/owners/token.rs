@@ -1,3 +1,4 @@
+use crate::parser::registry::Network;
 use std::collections::HashMap;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -23,8 +24,12 @@ use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
 use crate::sync::bulk_build::sequencer::BulkSequencer;
 use crate::sync::types::InternId;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TokenOwner {
+    /// The network whose registered pairs say which lock is Omnilock and
+    /// which type is the Unique Cell (no default: a silent network would be
+    /// a fallback).
+    network: crate::parser::registry::Network,
     tokens: FxHashMap<Vec<u8>, TokenAccum>,
     /// `TOKEN_DAILY` capacity/knowledge history by token type hash, then by
     /// UTC+8 date. Kept apart from `tokens` because its membership differs:
@@ -78,6 +83,25 @@ pub(crate) struct TokenOwner {
     /// each `(token, day)`.
     #[cfg(test)]
     daily_map_updates: FxHashMap<(Vec<u8>, u32), u32>,
+}
+
+impl TokenOwner {
+    /// The token owner of one network's bulk build.
+    pub(crate) fn new(network: crate::parser::registry::Network) -> Self {
+        Self {
+            network,
+            tokens: Default::default(),
+            daily_deltas: Default::default(),
+            max_supply_observations: Default::default(),
+            tx_unique_infos: Default::default(),
+            tx_named_unique_outputs: Default::default(),
+            token_onchain_info: Default::default(),
+            daily_tx_scratch: Default::default(),
+            daily_tx_records: Default::default(),
+            #[cfg(test)]
+            daily_map_updates: Default::default(),
+        }
+    }
 }
 
 impl TokenOwner {
@@ -169,7 +193,11 @@ impl TokenOwner {
         ctx: &ReducerContext<'_>,
     ) {
         let lock_code_hash = ctx.resolve_identity(cell.lock_code_hash_id);
-        if !crate::sync::token_helpers::is_omnilock(lock_code_hash, cell.lock_hash_type) {
+        if !crate::sync::token_helpers::is_omnilock(
+            self.network,
+            lock_code_hash,
+            cell.lock_hash_type,
+        ) {
             return;
         }
         let lock_args = ctx.resolve_identity(cell.lock_args_id);
@@ -252,6 +280,7 @@ impl TokenOwner {
             // The extension rule (`token_helpers::bound_unique_cell`, live's
             // too): the last Unique Cell by its pair with these args.
             let Some((named_output, info)) = crate::sync::token_helpers::bound_unique_cell(
+                self.network,
                 self.tx_unique_infos.iter(),
                 args.as_slice(),
                 |(args_id, ..)| ctx.resolve_identity(*args_id),
@@ -320,6 +349,7 @@ impl TokenOwner {
                 let (type_code_hash_id, type_hash_type) =
                     cell.type_code_hash_id.zip(cell.type_hash_type)?;
                 (crate::sync::token_helpers::is_unique_cell(
+                    self.network,
                     ctx.resolve_identity(type_code_hash_id),
                     type_hash_type,
                 ) && !named.contains(&cell.outpoint.index))
@@ -813,7 +843,7 @@ impl TokenAccum {
             type_code_hash: view.type_code_hash.clone(),
             hash_type: view.type_hash_type,
             type_args: view.type_args.clone(),
-            standard: view.standard,
+            standard: view.standard.as_str(),
             first_seen_block,
             holders: FxHashMap::default(),
             transfers_count: 0,
@@ -889,7 +919,7 @@ impl TokenAccum {
         if self.type_code_hash != view.type_code_hash
             || self.hash_type != view.type_hash_type
             || self.type_args != view.type_args
-            || self.standard != view.standard
+            || self.standard != view.standard.as_str()
         {
             bail!(
                 "token reducer metadata mismatch: type_hash=0x{}, block={}, tx=0x{}, tx_index={}",
@@ -931,7 +961,9 @@ struct TokenCellView {
     type_args: Vec<u8>,
     lock_hash: Vec<u8>,
     amount: u128,
-    standard: &'static str,
+    /// The cell's token standard, from its tag (`CellSemanticTag::udt_standard`,
+    /// the one classification of the cell's pair on the store's network).
+    standard: crate::parser::UdtStandard,
 }
 
 impl TokenCellView {
@@ -1088,10 +1120,12 @@ impl TokenCellView {
             type_args,
             lock_hash,
             amount,
-            standard: standard.as_str(),
+            standard,
         })
     }
 
+    /// The view as the token helpers read a cell, its standard the tag's (no
+    /// second registry lookup).
     fn to_parsed_udt_cell(&self) -> ParsedUdtCell {
         ParsedUdtCell {
             type_script_hash: self.type_hash.clone(),
@@ -1100,11 +1134,7 @@ impl TokenCellView {
             type_args: self.type_args.clone(),
             lock_script_hash: self.lock_hash.clone(),
             amount: self.amount,
-            standard: UdtParser::is_udt_code_hash_bytes(
-                &self.type_code_hash,
-                i16::from(self.type_hash_type),
-            )
-            .expect("token cell view must carry a recognized UDT standard"),
+            standard: self.standard.clone(),
         }
     }
 }
@@ -1312,11 +1342,11 @@ pub(crate) fn materialize_token_state_for_test(
     blocks: &[BlockResponseWithCycles],
 ) -> Result<TokenStateSnapshot> {
     let interner = IdentityInterner::default();
-    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner)?;
+    let (arena, _) = build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, Network::Mainnet)?;
     let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
     let ctx = ReducerContext::new(&frozen);
-    let mut owner = TokenOwner::default();
+    let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
 
     for tx in &resolved {
         owner.apply_tx(tx, &ctx)?;
@@ -1768,7 +1798,7 @@ mod tests {
             .into(),
         };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner.apply_tx(&tx0, &ctx).expect("apply tx0");
         owner.apply_tx(&tx1, &ctx).expect("apply tx1");
         owner.apply_tx(&tx2, &ctx).expect("apply tx2");
@@ -1840,7 +1870,7 @@ mod tests {
             cells: vec![cell_a, cell_b].into(),
         };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner
             .apply_tx(&tx0, &ctx)
             .expect("aggregate supply above u128 must remain exact");
@@ -1912,7 +1942,7 @@ mod tests {
             .into(),
         };
 
-        let err = TokenOwner::default()
+        let err = TokenOwner::new(crate::parser::registry::Network::Mainnet)
             .apply_tx(&tx, &ctx)
             .expect_err("invalid hash_type should fail fast");
         assert!(err.to_string().contains("out of u8 range"));
@@ -1974,7 +2004,7 @@ mod tests {
             .into(),
         };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner
             .apply_tx(&tx, &ctx)
             .expect("sUDT cell without amount must be tolerated, not fail-fast");
@@ -2001,6 +2031,7 @@ mod tests {
         /// One per UDT tag: sUDT and xUDT by their mainnet references, and a
         /// pair of the registry's compatible list.
         fn of_each_standard() -> Vec<Self> {
+            let network = crate::parser::registry::Network::Mainnet;
             let code = |hash: &str| -> [u8; 32] {
                 crate::rpc::parse_hex_to_bytes(hash)
                     .try_into()
@@ -2008,15 +2039,18 @@ mod tests {
             };
             let pairs = [
                 (code(crate::parser::udt::SUDT_CODE_HASH), 1u8),
-                (code(crate::parser::udt::XUDT_CODE_HASH_TYPE), 1),
+                (code(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET), 1),
                 crate::parser::registry::a_compatible_pair_for_test(),
             ];
             let cells: Vec<Self> = pairs
                 .into_iter()
                 .map(|(code_hash, hash_type)| {
-                    let standard =
-                        UdtParser::is_udt_code_hash_bytes(&code_hash, i16::from(hash_type))
-                            .expect("a UDT pair of the amount rule");
+                    let standard = UdtParser::is_udt_code_hash_bytes(
+                        network,
+                        &code_hash,
+                        i16::from(hash_type),
+                    )
+                    .expect("a UDT pair of the amount rule");
                     let interner = IdentityInterner::default();
                     let type_hash_id = interner.intern_bytes(vec![0xaa; 32]);
                     let code_hash_id = interner.intern_bytes(code_hash.to_vec());
@@ -2134,7 +2168,7 @@ mod tests {
                 ),
             ];
             for (tx, (tx_hash, index)) in sides {
-                let error = TokenOwner::default()
+                let error = TokenOwner::new(crate::parser::registry::Network::Mainnet)
                     .apply_tx(&tx, &ctx)
                     .expect_err("a lost amount ends the bulk sync");
                 let lost = error
@@ -2175,7 +2209,7 @@ mod tests {
                     ),
                 ];
                 for (tx, side) in sides {
-                    let mut owner = TokenOwner::default();
+                    let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
                     let error = match owner.apply_tx(&tx, &ctx) {
                         Ok(()) => panic!(
                             "a {tag:?} cell with a lost amount was skipped ({side}, {data_size} \
@@ -2216,7 +2250,7 @@ mod tests {
                     UdtCellOfTx::tx(vec![cell.consumed(None, short)], vec![]),
                     UdtCellOfTx::tx(vec![], vec![cell.created(None, short)]),
                 ] {
-                    let mut owner = TokenOwner::default();
+                    let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
                     let (result, logs) = capture_warnings(|| owner.apply_tx(&tx, &ctx));
                     result.expect("a cell that holds no amount");
                     assert!(owner.tokens.is_empty(), "{tag:?}, {short} bytes");
@@ -2225,7 +2259,7 @@ mod tests {
             }
             for data_size in [16, 48] {
                 // Created with 1000, then consumed: the holder, then no holder.
-                let mut owner = TokenOwner::default();
+                let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
                 owner
                     .apply_tx(
                         &UdtCellOfTx::tx(vec![], vec![cell.created(Some(1000), data_size)]),
@@ -2307,7 +2341,7 @@ mod tests {
             resolved_inputs: Vec::new(),
             cells: vec![owner_mode_cell(0x01, 200_00000000)].into(),
         };
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner.apply_tx(&create, &ctx).unwrap();
 
         let consumed = owner_mode_cell(0x01, 200_00000000);
@@ -2495,7 +2529,7 @@ mod tests {
             .into(),
         };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner.apply_tx(&tx, &ctx).expect("apply issuance tx");
 
         assert!(
@@ -2567,7 +2601,7 @@ mod tests {
             .into(),
         };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner.apply_tx(&mint_tx, &ctx).expect("apply mint tx");
         owner.apply_tx(&tx, &ctx).expect("apply transfer tx");
 
@@ -2648,7 +2682,7 @@ mod tests {
             cells: vec![unique_cell, xudt_a, xudt_b].into(),
         };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner.apply_tx(&tx, &ctx).expect("apply multi-mint tx");
 
         assert!(!owner.token_onchain_info.contains_key(&vec![0x94; 32]));
@@ -2720,7 +2754,7 @@ mod tests {
                 ]
                 .into(),
             };
-            let mut owner = TokenOwner::default();
+            let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
             owner.apply_tx(&tx, &ctx).expect("apply the transaction");
             let binding = |token: &Vec<u8>| {
                 owner
@@ -2771,7 +2805,7 @@ mod tests {
         let ids = cooccurrence_interns();
         let ctx = ReducerContext::new(&ids.frozen);
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner
             .token_onchain_info
             .insert(vec![0x91; 32], hand_made_extension_binding(12_654_046));
@@ -2814,7 +2848,7 @@ mod tests {
         let ids = cooccurrence_interns();
         let ctx = ReducerContext::new(&ids.frozen);
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner
             .token_onchain_info
             .insert(vec![0x91; 32], hand_made_extension_binding(12_654_045));
@@ -3042,7 +3076,7 @@ mod tests {
                 binding,
             };
 
-            let mut owner = TokenOwner::default();
+            let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
             owner.tokens.insert(
                 type_hash.clone(),
                 TokenAccum {
@@ -3112,7 +3146,7 @@ mod tests {
             .put_token_label_direct(&type_hash, &token_label())
             .unwrap();
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         owner.tokens.insert(
             type_hash.clone(),
             TokenAccum {
@@ -3246,7 +3280,7 @@ mod tests {
                 cells: cells.into(),
             };
 
-        let mut owner = TokenOwner::default();
+        let mut owner = TokenOwner::new(crate::parser::registry::Network::Mainnet);
         // Fund: A holds 1000 T, B 500 T, A 800 U.
         owner
             .apply_tx(

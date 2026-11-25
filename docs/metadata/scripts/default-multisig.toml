@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Default Multisig"
 description = "SECP256K1/multisig is a script which allows a group of users to sign a single transaction."
 
@@ -10,29 +18,41 @@ codec = "multisig"
 canonical_ref_hash = "0x5c5069eb0857efc65e1bca0c07df34c31663b3622fd3876c876320fc9634e2a8"
 version_hash = "0x43400de165f0821abf63dcac299bbdf7fd73898675ee4ddb099b0a0d8db63bfb"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_multisig_all.c:130,235 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"
 
 [[mainnet.versions]]
 canonical_ref_hash = "0xd1a9f877aed3f5e07cb9c52b61ab96d06f250ae6883cc7f0a2423db0976fc821"
 version_hash = "0x50c8623ef5112510ccdf2d8e480d02d0de7288eb9968f8b019817340c3991145"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_multisig_all.c:130,235 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"
 
 [[mainnet.versions]]
 canonical_ref_hash = "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29"
 version_hash = "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29"
 canonical_hash_type = "data1"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_multisig_all.c:130,235 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x5c5069eb0857efc65e1bca0c07df34c31663b3622fd3876c876320fc9634e2a8"
 version_hash = "0x43400de165f0821abf63dcac299bbdf7fd73898675ee4ddb099b0a0d8db63bfb"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_multisig_all.c:130,235 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"
 
 [[testnet.versions]]
 canonical_ref_hash = "0x765b3ed6ae264b335d07e73ac332bf2c0f38f8d3340ed521cb447b4c42dd5f09"
 version_hash = "0x50c8623ef5112510ccdf2d8e480d02d0de7288eb9968f8b019817340c3991145"
 canonical_hash_type = "type"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_multisig_all.c:130,235 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"
 
 [[testnet.versions]]
 canonical_ref_hash = "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29"
 version_hash = "0x36c971b8d41fbd94aabca77dc75e826729ac98447b46f91e00796155dddb0d29"
 canonical_hash_type = "data1"
+# nervosnetwork/ckb-system-scripts@72eb92fc c/secp256k1_blake160_multisig_all.c:130,235 checks its own group's witnesses (CKB_SOURCE_GROUP_INPUT)
+binary_pairs = "validated"

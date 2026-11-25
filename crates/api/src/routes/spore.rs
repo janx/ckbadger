@@ -1155,13 +1155,14 @@ async fn get_cluster(
     State(state): State<Arc<AppState>>,
     Path(cluster_id): Path<String>,
 ) -> ApiResult<ClusterResponse> {
+    let network = state.network();
     let id = parse_cluster_id_param(&cluster_id)?;
 
     let read_state = state.clone();
     let read_id = id.clone();
     let (cluster_entry, cluster_aggregate, current) = tokio::task::spawn_blocking(move || {
         let (entry, aggregate) = read_cluster(&read_state, &read_id)?;
-        let current = super::asset_history::cluster_current(&read_state, &read_id)
+        let current = super::asset_history::cluster_current(network, &read_state, &read_id)
             .map_err(|e| ApiError::internal(format!("{e:#}")))?;
         Ok::<_, ApiRouteError>((entry, aggregate, current))
     })

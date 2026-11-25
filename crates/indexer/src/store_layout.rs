@@ -387,6 +387,139 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(11));
     }
 
+    /// Re-sync round C (layout 13): a store stamped 12 was written by a build
+    /// that read a cell under an item protocol's type script with a parse of
+    /// its own on each path: its bulk sync stopped at a cell the parse could
+    /// not read, its LIVE path dropped such a cell silently (Cluster, m-NFT
+    /// issuer and class), wrote type-index, daily and cluster rows for a
+    /// Spore or an m-NFT token it had no row for, stopped at an unreadable
+    /// `.cell` name or `.bit Cell`, counted the DAS root AccountCell in the
+    /// `.bit` collection's day, charged a consumed Spore cell to the cluster
+    /// its transaction's new cell named, kept a burned Cluster, m-NFT issuer
+    /// or class live with its owner, and took the first `.cell` namespace it
+    /// saw for the network's; it also stopped at the second spend of an m-NFT
+    /// token id two live cells held, and put a Spore whose `SporeData` has a
+    /// fourth field in the cluster that field named (re-sync round C, round
+    /// 2); it keyed every identity row by its bare id, so the `.cell` sub-name
+    /// `alice` under `bit` and the `.bit` account `alice.bit` were one row,
+    /// stored a `.bit` account no witness named with its id in hex as its
+    /// name, let a witness-less AccountCell erase the fields an earlier
+    /// witness stated, and read the identity standards' out points by id
+    /// under one kind (re-sync round D); nothing in a row tells which build
+    /// wrote it.
+    /// Refused before anything is written, both layouts named.
+    #[test]
+    fn a_store_stamped_before_the_unreadable_protocol_cell_rule_is_refused_before_anything_is_written(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(12).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 12")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "a cell under an item protocol's type script that its one read cannot \
+                     read an ordinary cell with the unindexed-protocol marker on both sync paths"
+                )
+                && words.contains(
+                    "a consumed Cluster, m-NFT issuer or m-NFT class not live on the live path \
+                     as on the bulk sync"
+                )
+                && words.contains(
+                    "the daily rows of an item's collection by the cell's own read on the live \
+                     path as on the bulk sync"
+                )
+                && words.contains(
+                    "an m-NFT token id that two live cells hold one row on both sync paths"
+                )
+                && words.contains(
+                    "a Spore's cluster read from its data as the Spore contracts read it"
+                )
+                && words.contains("the .cell namespace a fact of the network")
+                && words.contains("an identity row keyed by its standard and its id")
+                && words.contains(
+                    "each identity standard's out points by id under its own kind"
+                )
+                // Re-pinned in re-sync round D, round 3: the read is the
+                // entity the cell commits to (was "what a witness stated").
+                && words.contains(
+                    "a .bit account's name, registered_at and status what the witness entity its \
+                     cell commits to stated, else its row's, else none"
+                )
+                // Re-sync round E: the registry read on the store's network,
+                // and a binary's data-hash pair the protocol's only where its
+                // contract validates the cell.
+                && words.contains(
+                    "every registered pair read on the store's network alone (a lock under the \
+                     other network's Type ID an ordinary cell)"
+                )
+                // Re-pinned in round 5 (K1): an `unread` build registers
+                // no binary pair either.
+                && words.contains(
+                    "a binary's data-hash pair a protocol's only where its contract's source \
+                     shows it validates the cell (a cell under any other binary by a data hash \
+                     type an ordinary cell: the .bit Cell, .bit AccountCell, RGB++ lock and BTC \
+                     time lock binaries, and every build no source is shown to be)"
+                )
+                // Round 6 (M1): the Shadow Lock's testnet deployment.
+                && words.contains(
+                    "the Nervape Shadow Lock's testnet deployment imported, named and counted \
+                     (its data1 reference, as on mainnet)"
+                )
+                // Round 7 (N1): the `.bit` collection activity index.
+                && words.contains(
+                    "a .bit collection activity row only for a transaction that consumed or \
+                     created an AccountCell on both sync paths"
+                )
+                // Round 7 (S6): the DAS balance and income cell labels.
+                && words.contains(
+                    "the DAS balance cells labelled .bit Balance Cell and the income cells .bit \
+                     Income Cell"
+                )
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(12));
+    }
+
+    /// Re-sync round B (layout 13): a store stamped 12 keys its Fiber
+    /// commitment index by `blake2b(args)` (32 bytes) where this build reads
+    /// commitment out points (36 bytes), opened one channel a transaction,
+    /// tracked the other network's Fiber Type ID and wrote one Fiber action a
+    /// transaction. Refused before anything is written, both layouts named.
+    #[test]
+    fn a_store_stamped_before_fiber_by_cell_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(12).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 12")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "Fiber channels tracked by cell (the commitment index keyed by the \
+                     commitment cell's out point, one action per Fiber cell, the testnet P2WSH \
+                     commitment read, the other network's Fiber Type ID an ordinary cell)"
+                )
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(12));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();
@@ -432,62 +565,66 @@ pub(crate) mod tests {
         /// later layout with the same set leaves this number as it is: the
         /// test fails on a change of the SET, and a layout bumped for another
         /// reason has nothing to say here.
-        const PINNED_AT_STORE_LAYOUT: u32 = 10;
-        /// Every pair of the registry's `udt` category, both networks, as
-        /// the registry gives them (sorted), one a line: its slug, its code
-        /// hash, its hash type.
+        const PINNED_AT_STORE_LAYOUT: u32 = 13;
+        /// Every pair of the registry's `udt` category on each network
+        /// (mainnet, then testnet), as the registry gives them (sorted), one a
+        /// line: its network, its slug, its code hash, its hash type. A
+        /// reference by `type` is its own network's alone (re-sync round E,
+        /// rule 1: the set was both networks' union, re-pinned at layout 13).
+        /// RE-PINNED (round 5, K1): the xUDT-compatible versions are `unread`,
+        /// so their binaries by data, data1, data2 are no pair: 64 lines to
+        /// 28 (36 leave: ccBTC 12, Stable++ Asset 12, USDI 6, wCKB 6); their
+        /// references stay.
         const PINNED_UDT_PAIRS: &str = "\
-ccbtc-asset 0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3 type
-ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data
-ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data1
-ccbtc-asset 0x6c788630f7f08b77c46558b6d37e149032528023a9cbf39fbfff7fc7897e615d data2
-ccbtc-asset 0x98701eaf939113606a8a70013fd2e8f27b8f1e234acdc329f3d71f9e9d3d3233 type
-ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data
-ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data1
-ccbtc-asset 0xa99494ada9bc23cdc018141222640d0e698f29ce3684054e85bf8add7cc9ae2c data2
-simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data
-simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data1
-simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data2
-simple-udt 0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5 type
-simple-udt 0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4 type
-simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data
-simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data1
-simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data2
-stable-asset 0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a type
-stable-asset 0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b type
-stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data
-stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data1
-stable-asset 0x94a0675388999ac5eaa7d1b7497fd989f712d2c15a021e61c5848ec4f5e999cf data2
-stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data
-stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data1
-stable-asset 0xec32ad0c478ab011f9d089a900f3d06c91338a1954e45d9d8152c74859f99945 data2
-usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data
-usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data1
-usdi-asset 0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8 data2
-usdi-asset 0xcc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037 type
-wckb-asset 0x42a0b2aacc836c0fc2bbd421a9020de42b8411584190f30be547fdf54214acc3 type
-wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data
-wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data1
-wckb-asset 0xe3155dd1d586c022a69f1dd3289cc714d19bf52966310a88c3b8d1b06b9140cf data2
-xudt 0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb type
-xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data
-xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data1
-xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data2
-xudt 0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc type
+mainnet ccbtc-asset 0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3 type
+mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data
+mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data1
+mainnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data2
+mainnet simple-udt 0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5 type
+mainnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data
+mainnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data1
+mainnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data2
+mainnet stable-asset 0x26a33e0815888a4a0614a0b7d09fa951e0993ff21e55905510104a0b1312032b type
+mainnet wckb-asset 0x42a0b2aacc836c0fc2bbd421a9020de42b8411584190f30be547fdf54214acc3 type
+mainnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data
+mainnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data1
+mainnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data2
+mainnet xudt 0xbfa35a9c38a676682b65ade8f02be164d48632281477e36f8dc2f41f79e56bfc type
+testnet ccbtc-asset 0x98701eaf939113606a8a70013fd2e8f27b8f1e234acdc329f3d71f9e9d3d3233 type
+testnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data
+testnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data1
+testnet simple-udt 0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212 data2
+testnet simple-udt 0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4 type
+testnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data
+testnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data1
+testnet simple-udt 0xe1e354d6d643ad42724d40967e334984534e0367405c5ae42a9d7d63d77df419 data2
+testnet stable-asset 0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a type
+testnet usdi-asset 0xcc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037 type
+testnet xudt 0x25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb type
+testnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data
+testnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data1
+testnet xudt 0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95 data2
 ";
 
         let pinned: Vec<&str> = PINNED_UDT_PAIRS.lines().collect();
-        let registry: Vec<String> = crate::parser::registry::udt_category_pairs_for_test()
-            .into_iter()
-            .map(|(slug, code_hash, hash_type)| {
-                format!(
-                    "{slug} 0x{} {}",
-                    hex::encode(code_hash),
-                    ckbadger_common::hash_type_label(hash_type)
-                        .expect("a registered pair's hash type is one of CKB's")
-                )
-            })
-            .collect();
+        let registry: Vec<String> = [
+            (crate::parser::registry::Network::Mainnet, "mainnet"),
+            (crate::parser::registry::Network::Testnet, "testnet"),
+        ]
+        .into_iter()
+        .flat_map(|(network, name)| {
+            crate::parser::registry::udt_category_pairs_for_test(network)
+                .into_iter()
+                .map(move |(slug, code_hash, hash_type)| {
+                    format!(
+                        "{name} {slug} 0x{} {}",
+                        hex::encode(code_hash),
+                        ckbadger_common::hash_type_label(hash_type)
+                            .expect("a registered pair's hash type is one of CKB's")
+                    )
+                })
+        })
+        .collect();
         let lines = |pairs: Vec<&str>| {
             if pairs.is_empty() {
                 "(none)".to_string()

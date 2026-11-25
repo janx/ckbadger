@@ -2,14 +2,8 @@
 //! outpoint; indexed metadata only supplies the asset's immutable identity.
 use anyhow::{anyhow, ensure, Context, Result};
 use ckbadger_indexer::parser::{
-    bit_cell::BitCellParser,
-    cell::{CellParser, ParsedCell},
-    did_ckb::DidCkbParser,
-    dotbit::DotbitParser,
-    dotcell::DotCellParser,
-    mnft::MnftParser,
+    protocol_cell::{read_classified_cell, CellProtocolFacts, ProtocolCellBytes, ProtocolCellRead},
     registry::{ProtocolScript, PROTOCOL_REGISTRY},
-    spore::SporeParser,
     udt::{UdtParser, UdtStandard},
 };
 use ckbadger_store::{
@@ -23,6 +17,8 @@ use crate::response::ScriptResponse;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CellDisplay {
+    /// `token | object | identity | collection | file`: a `collection` is a
+    /// Spore cluster or m-NFT class cell (`standard` `spore` / `m-nft`).
     pub kind: &'static str,
     pub standard: String,
     /// Asset id, or the full type-script hash for tokens/files.
@@ -94,13 +90,16 @@ pub fn read_udt_amount(standard: &UdtStandard, data: &[u8]) -> UdtAmountReading 
     }
 }
 
-/// Whether a cell under this type script has a display, by its pair; a cell
-/// under the did:ckb type script only when it is a did:ckb item (its type
-/// args an id of 20 to 32 bytes: the indexer's one decision,
-/// `DidCkbParser::is_item_id`). With other args it is an ordinary cell the
-/// index holds no identity of, and has no display (lane "rvom harvest",
-/// P2d).
-pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
+/// Whether a cell under this type script CAN have a display, by its pair:
+/// a token, a file, or a cell of an item protocol (the read decides whether
+/// it is one, [`from_parts`]); a cell under the did:ckb type script only when
+/// its type args are an id (20 to 32 bytes: the indexer's one decision,
+/// `DidCkbParser::is_item_id`, made at classification). A caller asks it
+/// before it fetches the cell's data.
+pub fn has_display(
+    network: ckbadger_indexer::parser::registry::Network,
+    script: Option<&ScriptResponse>,
+) -> Result<bool> {
     let Some(script) = script else {
         return Ok(false);
     };
@@ -109,104 +108,163 @@ pub fn has_display(script: Option<&ScriptResponse>) -> Result<bool> {
         ckbadger_common::hash_type_from_label(&script.hash_type)
             .ok_or_else(|| anyhow!("invalid script hash type {}", script.hash_type))?,
     );
-    if UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type).is_some() {
+    if UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type).is_some() {
         return Ok(true);
     }
-    Ok(match PROTOCOL_REGISTRY.protocol(&code_hash, hash_type) {
-        Some(
-            ProtocolScript::SporeNft
-            | ProtocolScript::MnftToken
-            | ProtocolScript::BitCell
-            | ProtocolScript::DotbitAccount
-            | ProtocolScript::DotCellAccount
-            | ProtocolScript::Ckbfs,
-        ) => true,
-        Some(ProtocolScript::DidCkb) => {
-            DidCkbParser::is_item_id(&hex::decode(script.args.trim_start_matches("0x"))?)
-        }
-        _ => false,
-    })
+    Ok(
+        match PROTOCOL_REGISTRY.protocol_on(network, &code_hash, hash_type) {
+            Some(
+                ProtocolScript::SporeNft
+                | ProtocolScript::Cluster
+                | ProtocolScript::MnftClass
+                | ProtocolScript::MnftToken
+                | ProtocolScript::BitCell
+                | ProtocolScript::DotbitAccount
+                | ProtocolScript::DotCellAccount
+                | ProtocolScript::Ckbfs,
+            ) => true,
+            Some(ProtocolScript::DidCkb) => {
+                ckbadger_indexer::parser::did_ckb::DidCkbParser::is_item_id(&hex::decode(
+                    script.args.trim_start_matches("0x"),
+                )?)
+            }
+            _ => false,
+        },
+    )
 }
 
-/// Whether a `.bit` AccountCell is an account: ONE decision, the indexer's.
-/// Its rule is one parser, `DotbitParser::parse_account_parsed_cell`, run on
-/// the cell's data: a cell whose data names no account (the DAS root
-/// AccountCell, data too short to name one) is no account, so no identity and
-/// no display. Both sync paths run it when the cell is created and record its
-/// result per out point: the account's id (`object_outpoints`,
-/// `DOTBIT_ACCOUNT`), or the marker that the cell names none
-/// (`DOTBIT_UNINDEXED`). A reader with the cell's data reads the rule
-/// ([`display`]); a reader with only the out point (the address routes) reads
-/// its record here. Neither record, or both, is a row the index lost or wrote
-/// twice: an error naming the out point.
-pub(crate) fn recorded_dotbit_account(
+/// What the index records of an out point under an item protocol's type
+/// script: the item's id its creation was indexed under, or the
+/// unindexed-protocol marker (its creation's one read could not read it: an
+/// ordinary cell). `item_id` is the protocol's own out-point record (the
+/// `.bit` account id, the Spore / identity id, the m-NFT token id). Both
+/// sync paths write exactly one of the two where the cell is created, so
+/// neither, or both, is a row the index lost or wrote twice: an error naming
+/// the out point.
+pub(crate) fn recorded_protocol_item(
     store: &CkbadgerStore,
+    protocol: &str,
     tx_hash: &[u8],
     index: i16,
+    item_id: Option<Vec<u8>>,
 ) -> Result<Option<Vec<u8>>> {
-    let account = store.get_dotbit_account_id_by_outpoint(tx_hash, index)?;
-    let names_no_account = store.is_dotbit_unindexed_outpoint(tx_hash, index)?;
-    match (account, names_no_account) {
+    let unindexed = store.is_unindexed_protocol_outpoint(tx_hash, index)?;
+    match (item_id, unindexed) {
         (Some(id), false) => Ok(Some(id)),
         (None, true) => Ok(None),
         (Some(id), true) => Err(anyhow!(
-            ".bit AccountCell 0x{}:{index} is recorded both as account 0x{} and with the marker \
-             that it names no account",
+            "{protocol} cell 0x{}:{index} is recorded both as item 0x{} and with the \
+             unindexed-protocol marker",
             hex::encode(tx_hash),
             hex::encode(&id)
         )),
         (None, false) => Err(anyhow!(
-            ".bit AccountCell 0x{}:{index} has neither its account id nor the marker that it \
-             names no account: the index lost a row",
+            "{protocol} cell 0x{}:{index} has neither its item id nor the unindexed-protocol \
+             marker: the index lost a row",
             hex::encode(tx_hash)
         )),
     }
 }
 
-pub fn from_parts(
+/// Whether a `.bit` AccountCell is an account, by the index's record
+/// ([`recorded_protocol_item`]): the account's id (`object_outpoints`,
+/// `DOTBIT_ACCOUNT`), or `None` for a cell its creation's one read did not
+/// read as an account (the DAS root AccountCell, data too short to name
+/// one). A reader with the cell's bytes reads the one read itself
+/// ([`from_parts`]); a reader with only the out point (the address routes)
+/// reads this record.
+pub(crate) fn recorded_dotbit_account(
     store: &CkbadgerStore,
-    capacity: &str,
-    lock: &ScriptResponse,
-    type_script: Option<&ScriptResponse>,
-    data: &[u8],
-    indexed: bool,
-) -> Result<Option<CellDisplay>> {
-    if !has_display(type_script)? {
-        return Ok(None);
-    }
-    let to_rpc = |s: &ScriptResponse| ckbadger_indexer::rpc::Script {
-        code_hash: s.code_hash.clone(),
-        hash_type: s.hash_type.clone(),
-        args: s.args.clone(),
-    };
-    let output = ckbadger_indexer::rpc::CellOutput {
-        capacity: format!("0x{:x}", capacity.parse::<u64>()?),
-        lock: to_rpc(lock),
-        type_: type_script.map(to_rpc),
-    };
-    let cell = CellParser::parse_output(&output, &format!("0x{}", hex::encode(data)))?;
-    display(store, &cell, indexed)
+    tx_hash: &[u8],
+    index: i16,
+) -> Result<Option<Vec<u8>>> {
+    recorded_protocol_item(
+        store,
+        ".bit AccountCell",
+        tx_hash,
+        index,
+        store.get_dotbit_account_id_by_outpoint(tx_hash, index)?,
+    )
 }
 
-fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Option<CellDisplay>> {
-    let code_hash = cell
-        .type_code_hash
-        .as_deref()
-        .ok_or_else(|| anyhow!("display requires type code hash"))?;
-    let type_hash = cell
-        .type_script_hash
-        .as_deref()
-        .ok_or_else(|| anyhow!("display requires type script hash"))?;
-    let type_hash_type = cell
-        .type_hash_type
-        .ok_or_else(|| anyhow!("display requires type hash type"))?;
-    if let Some(standard) = UdtParser::is_udt_code_hash_bytes(code_hash, type_hash_type) {
-        let mut result = CellDisplay::new("token", standard.as_str(), type_hash);
-        match read_udt_amount(&standard, &cell.data) {
+/// What a display knows of its cell's protocol read, the indexer's ONE read
+/// (`protocol_cell::read_classified_cell`, re-sync round C): a cell that read
+/// does not read as an item is an ordinary cell and has no display, as both
+/// sync paths index it.
+#[derive(Debug, Clone, Copy)]
+pub enum ProtocolRead<'a> {
+    /// The raw witness at the cell's own output index in the transaction that
+    /// created it (`None`: it has none there): the display makes the read
+    /// (a `.cell` name's records are in that witness).
+    OwnWitness(Option<&'a [u8]>),
+    /// That read, made by the caller (the tx-pool mirror's
+    /// `ResolvedCell::protocol_item`, the cell page's own read): the item's
+    /// facts, or `None` for a cell it does not read as an item.
+    Item(Option<&'a CellProtocolFacts>),
+}
+
+/// The one read of a typed cell from its API script and data, for a caller
+/// that shows the cell (the cell page reads it once for the display and the
+/// data decode). `network` is the API's network (`AppState::network`),
+/// by which the read names the `.cell` namespace.
+pub fn read_cell(
+    type_script: &ScriptResponse,
+    data: &[u8],
+    network: ckbadger_indexer::parser::registry::Network,
+    own_witness: Option<&[u8]>,
+) -> Result<ProtocolCellRead> {
+    let code_hash = hex::decode(type_script.code_hash.trim_start_matches("0x"))
+        .context("type script code hash")?;
+    let hash_type = ckbadger_common::hash_type_from_label(&type_script.hash_type)
+        .ok_or_else(|| anyhow!("invalid script hash type {}", type_script.hash_type))?;
+    let args =
+        hex::decode(type_script.args.trim_start_matches("0x")).context("type script args")?;
+    let type_script_hash = crate::utils::address::compute_script_hash(&code_hash, hash_type, &args);
+    Ok(read_classified_cell(
+        ProtocolCellBytes {
+            type_code_hash: &code_hash,
+            type_hash_type: i16::from(hash_type),
+            type_args: &args,
+            type_script_hash: &type_script_hash,
+            data,
+        },
+        network,
+        own_witness,
+    ))
+}
+
+/// A cell's display: a token (by its pair), a file (CKBFS), or the item or
+/// collection the protocol's one read reads it as. `indexed` says whether the
+/// cell is in a committed transaction: an item the read reads then has its
+/// row (both sync paths write it from the same read), so a missing row is
+/// the index contradicting itself; a pending cell needs none.
+pub fn from_parts(
+    store: &CkbadgerStore,
+    network: ckbadger_indexer::parser::registry::Network,
+    type_script: Option<&ScriptResponse>,
+    data: &[u8],
+    read: ProtocolRead<'_>,
+    indexed: bool,
+) -> Result<Option<CellDisplay>> {
+    if !has_display(network, type_script)? {
+        return Ok(None);
+    }
+    let type_script = type_script.expect("has_display is false without a type script");
+    let code_hash = hex::decode(type_script.code_hash.trim_start_matches("0x"))?;
+    let type_hash_type = i16::from(
+        ckbadger_common::hash_type_from_label(&type_script.hash_type)
+            .ok_or_else(|| anyhow!("invalid script hash type {}", type_script.hash_type))?,
+    );
+    let args = hex::decode(type_script.args.trim_start_matches("0x"))?;
+    let type_hash =
+        crate::utils::address::compute_script_hash(&code_hash, type_hash_type as u8, &args);
+    if let Some(standard) = UdtParser::is_udt_code_hash_bytes(network, &code_hash, type_hash_type) {
+        let mut result = CellDisplay::new("token", standard.as_str(), &type_hash);
+        match read_udt_amount(&standard, data) {
             UdtAmountReading::Amount(amount) => result.amount = Some(amount.to_string()),
             UdtAmountReading::NoAmount { reason } => result.no_amount_reason = Some(reason),
         }
-        let token = crate::token_identity::get_token(store, type_hash)?;
+        let token = crate::token_identity::get_token(store, &type_hash)?;
         // A token has its row from its first cell that carries an amount,
         // the amount zero included, on both sync paths (the indexer's
         // `TokenFirstCell`): an indexed cell with an amount must find one,
@@ -228,136 +286,227 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
         }
         return Ok(Some(result));
     }
-    let protocol = PROTOCOL_REGISTRY.protocol(code_hash, type_hash_type);
+    let protocol = PROTOCOL_REGISTRY.protocol_on(network, &code_hash, type_hash_type);
     if protocol == Some(ProtocolScript::Ckbfs) {
-        let mut result = CellDisplay::new("file", "ckbfs", type_hash);
-        result.name = ckbfs_filename(&cell.data).context("invalid CKBFS cell data")?;
-        return Ok(Some(result));
-    }
-    let malformed = || {
-        anyhow!(
-            "malformed {} cell type=0x{}",
-            protocol.map(|p| p.slug()).unwrap_or("unrecognized"),
-            hex::encode(type_hash)
-        )
-    };
-    let object = match protocol {
-        Some(ProtocolScript::SporeNft) => {
-            let parsed = SporeParser::parse_spore_parsed_cell(cell).ok_or_else(malformed)?;
-            Some((parsed.spore_id, parsed.cluster_id, ObjectStandard::Spore))
-        }
-        Some(ProtocolScript::MnftToken) => {
-            let parsed = MnftParser::parse_token_parsed_cell(cell).ok_or_else(malformed)?;
-            Some((
-                parsed.token_id,
-                Some(parsed.class_id),
-                ObjectStandard::MnftToken,
-            ))
-        }
-        _ => None,
-    };
-    if let Some((id, collection_id, standard)) = object {
-        let mut result = CellDisplay::new("object", standard.asset_standard(), &id);
-        let entry = if standard == ObjectStandard::Spore {
-            store.get_spore(&id)?
-        } else {
-            store.get_mnft(&id)?
+        // A CKBFS-typed cell whose data the file read cannot read is an
+        // ordinary cell, by the rule every protocol read follows (re-sync
+        // round C): no display, never an error.
+        let Ok(name) = ckbfs_filename(data) else {
+            return Ok(None);
         };
-        ensure!(
-            !indexed || entry.is_some(),
-            "missing indexed object metadata {}",
-            result.id
-        );
-        // Spore item name/content and collection membership are immutable. We
-        // never use current ownership/liveness to describe this historical cell.
-        if let Some(entry) = entry {
-            ensure!(
-                entry.standard == standard,
-                "object {} standard mismatch",
-                result.id
-            );
-            if standard == ObjectStandard::Spore {
-                result.name = entry.name;
-            }
-            match entry.extra {
-                ObjectExtra::Spore { media_profile, .. } if standard == ObjectStandard::Spore => {
-                    result.composition_tier = Some(media_profile.tier.as_str().into());
-                }
-                ObjectExtra::MnftToken { .. } if standard == ObjectStandard::MnftToken => {}
-                extra => anyhow::bail!(
-                    "object {} standard {:?} disagrees with payload variant {:?}",
-                    result.id,
-                    standard,
-                    extra
-                ),
-            }
-        }
-        if let Some(collection_id) = collection_id {
-            result.collection_id = Some(format!("0x{}", hex::encode(&collection_id)));
-            if standard == ObjectStandard::Spore {
-                result.collection_name =
-                    spore_cluster_name(store, &collection_id, indexed, &result.id)?;
-            }
-            // mNFT class names/renderers can change. A token cell only proves
-            // its class id; the latest class row is not historical evidence.
-        }
+        let mut result = CellDisplay::new("file", "ckbfs", &type_hash);
+        result.name = name;
         return Ok(Some(result));
     }
-    let (id, name, standard) = match protocol {
-        // A did:ckb item, or (type args that are no id) no item at all:
-        // the one decision, read through the parse. Not a malformed cell:
-        // the index holds it as an ordinary cell, and a chain can carry one
-        // (above 32 bytes, by the contract's saved source; that the
-        // deployed binary is that source is not established: the indexer's
-        // `parser::did_ckb` module doc says what is known and how).
-        Some(ProtocolScript::DidCkb) => match DidCkbParser::parse_did_parsed_cell(cell) {
-            Some(did) => (did.did_id, None, IdentityStandard::DidCkb),
-            None => return Ok(None),
-        },
-        Some(ProtocolScript::BitCell) => {
-            let p = BitCellParser::parse_parsed_cell(cell).ok_or_else(malformed)?;
-            (p.identity_id, Some(p.account), IdentityStandard::BitCell)
+    let read_here;
+    let item = match read {
+        ProtocolRead::Item(item) => item,
+        ProtocolRead::OwnWitness(own_witness) => {
+            read_here = read_cell(type_script, data, network, own_witness)?.into_item();
+            read_here.as_ref()
         }
-        Some(ProtocolScript::DotbitAccount) => {
-            // The indexer's identity rule for an AccountCell, the same parser
-            // ([`recorded_dotbit_account`] reads its record): one whose data
-            // names no account (the DAS root AccountCell, data too short) is
-            // logged and skipped by both sync paths
-            // (`DotbitParser::parse_account_outputs`, bulk
-            // `parse_protocol_facts`), so it has no identity and no display.
-            let Some(p) = DotbitParser::parse_account_parsed_cell(cell) else {
-                return Ok(None);
-            };
-            (p.account_id, p.account, IdentityStandard::DotBit)
-        }
-        Some(ProtocolScript::DotCellAccount) => {
-            let p = DotCellParser::parse_name_parsed_cell(cell)?.ok_or_else(malformed)?;
-            if p.is_root() {
-                return Ok(None);
-            };
-            (
-                p.id.to_vec(),
-                Some(format!("{}.cell", p.label)),
-                IdentityStandard::DotCell,
+    };
+    // A cell the read does not read as an item is an ordinary cell.
+    let Some(item) = item else {
+        return Ok(None);
+    };
+    match (protocol, item) {
+        (Some(ProtocolScript::SporeNft), CellProtocolFacts::Spore(spore)) => object_display(
+            store,
+            &spore.spore_id,
+            spore.cluster_id.as_ref().map(|id| id.as_slice()),
+            ObjectStandard::Spore,
+            indexed,
+        ),
+        (Some(ProtocolScript::MnftToken), CellProtocolFacts::MnftToken(token)) => object_display(
+            store,
+            &token.token_id,
+            Some(&token.class_id),
+            ObjectStandard::MnftToken,
+            indexed,
+        ),
+        // A collection cell shows its own data's name: a historical cell
+        // keeps the name it had (an m-NFT class row holds the latest).
+        (Some(ProtocolScript::Cluster), CellProtocolFacts::Cluster(cluster)) => collection_display(
+            store,
+            &cluster.cluster_id,
+            cluster.name.clone(),
+            ObjectStandard::SporeCluster,
+            indexed,
+        ),
+        (Some(ProtocolScript::MnftClass), CellProtocolFacts::MnftClass(class)) => {
+            collection_display(
+                store,
+                &class.class_id,
+                class.name.clone(),
+                ObjectStandard::MnftClass,
+                indexed,
             )
         }
-        _ => return Ok(None),
+        // An issuer is named by no page as an item or a collection.
+        (Some(ProtocolScript::MnftIssuer), CellProtocolFacts::MnftIssuer(_)) => Ok(None),
+        // did:ckb supplies no name: its mutable document is not indexed as
+        // one.
+        (Some(ProtocolScript::DidCkb), CellProtocolFacts::DidCkb(did)) => {
+            identity_display(store, &did.did_id, None, IdentityStandard::DidCkb, indexed)
+        }
+        (Some(ProtocolScript::BitCell), CellProtocolFacts::BitCell(bit_cell)) => identity_display(
+            store,
+            &bit_cell.identity_id,
+            Some(bit_cell.account.clone()),
+            IdentityStandard::BitCell,
+            indexed,
+        ),
+        // The read takes no DAS witness here: the account's name is its
+        // row's (learned from validated witnesses at indexing time), unknown
+        // on a pool cell.
+        (Some(ProtocolScript::DotbitAccount), CellProtocolFacts::Dotbit(account)) => {
+            identity_display(
+                store,
+                &account.account_id,
+                None,
+                IdentityStandard::DotBit,
+                indexed,
+            )
+        }
+        // The ring root is protocol infrastructure, not a name.
+        (Some(ProtocolScript::DotCellAccount), CellProtocolFacts::DotCell(dotcell))
+            if dotcell.name.is_root() =>
+        {
+            Ok(None)
+        }
+        (Some(ProtocolScript::DotCellAccount), CellProtocolFacts::DotCell(dotcell)) => {
+            identity_display(
+                store,
+                &dotcell.name.id,
+                Some(format!("{}.cell", dotcell.name.label)),
+                IdentityStandard::DotCell,
+                indexed,
+            )
+        }
+        // One read, two tags: a code bug, never a chain shape (the read is
+        // chosen by the same pair).
+        (protocol, item) => Err(anyhow!(
+            "cell type=0x{} ({}) carries another protocol's read: {item:?}",
+            hex::encode(&type_hash),
+            protocol.map(|p| p.slug()).unwrap_or("unrecognized"),
+        )),
+    }
+}
+
+/// An object item's display: its id, its row's immutable facts, and the
+/// collection its cell names.
+fn object_display(
+    store: &CkbadgerStore,
+    id: &[u8],
+    collection_id: Option<&[u8]>,
+    standard: ObjectStandard,
+    indexed: bool,
+) -> Result<Option<CellDisplay>> {
+    let mut result = CellDisplay::new("object", standard.asset_standard(), id);
+    let entry = if standard == ObjectStandard::Spore {
+        store.get_spore(id)?
+    } else {
+        store.get_mnft(id)?
     };
-    let mut result = CellDisplay::new("identity", standard.as_str(), &id);
-    let entry = store.get_identity(&id)?;
+    ensure!(
+        !indexed || entry.is_some(),
+        "missing indexed object metadata {}",
+        result.id
+    );
+    // Spore item name/content and collection membership are immutable. We
+    // never use current ownership/liveness to describe this historical cell.
+    if let Some(entry) = entry {
+        ensure!(
+            entry.standard == standard,
+            "object {} standard mismatch",
+            result.id
+        );
+        if standard == ObjectStandard::Spore {
+            result.name = entry.name;
+        }
+        match entry.extra {
+            ObjectExtra::Spore { media_profile, .. } if standard == ObjectStandard::Spore => {
+                result.composition_tier = Some(media_profile.tier.as_str().into());
+            }
+            ObjectExtra::MnftToken { .. } if standard == ObjectStandard::MnftToken => {}
+            extra => anyhow::bail!(
+                "object {} standard {:?} disagrees with payload variant {:?}",
+                result.id,
+                standard,
+                extra
+            ),
+        }
+    }
+    if let Some(collection_id) = collection_id {
+        result.collection_id = Some(format!("0x{}", hex::encode(collection_id)));
+        if standard == ObjectStandard::Spore {
+            result.collection_name = spore_cluster_name(store, collection_id, &result.id)?;
+        }
+        // mNFT class names/renderers can change. A token cell only proves
+        // its class id; the latest class row is not historical evidence.
+    }
+    Ok(Some(result))
+}
+
+/// A collection cell's display (a Spore cluster, an m-NFT class): its id and
+/// the name its own data gives. A cell the read reads got its row when it was
+/// indexed (both sync paths write it from that read), so an indexed one whose
+/// row is missing, or of another standard, is the index contradicting
+/// itself; a pending one needs no row.
+fn collection_display(
+    store: &CkbadgerStore,
+    id: &[u8],
+    name: Option<String>,
+    standard: ObjectStandard,
+    indexed: bool,
+) -> Result<Option<CellDisplay>> {
+    let mut result = CellDisplay::new("collection", standard.asset_standard(), id);
+    let entry = if standard == ObjectStandard::SporeCluster {
+        store.get_spore(id)?
+    } else {
+        store.get_mnft(id)?
+    };
+    ensure!(
+        !indexed || entry.is_some(),
+        "missing indexed collection metadata {}",
+        result.id
+    );
+    if let Some(entry) = entry {
+        ensure!(
+            entry.standard == standard,
+            "collection {} standard mismatch",
+            result.id
+        );
+    }
+    result.name = name;
+    Ok(Some(result))
+}
+
+/// An identity item's display: its id and its name. A `.bit` account's name
+/// is its row's (what the index's one read took from the AccountCellData
+/// entity each of its cells commits to, `DotbitWitnessBundle::account_cell_data`:
+/// the entity whose bytes hash to the cell's `data[..32]`, under a name that
+/// hashes to the id; `None` when no witness has named it); every other name
+/// comes from this outpoint's bytes, and did:ckb supplies none. The row read is the `standard` item's
+/// (`identity_data` is keyed by the standard and the id): another standard's
+/// item of the same id bytes is another row, and a row whose value states
+/// another standard than its key is the store's read's error.
+fn identity_display(
+    store: &CkbadgerStore,
+    id: &[u8],
+    name: Option<String>,
+    standard: IdentityStandard,
+    indexed: bool,
+) -> Result<Option<CellDisplay>> {
+    let mut result = CellDisplay::new("identity", standard.as_str(), id);
+    let entry = store.get_identity(standard, id)?;
     ensure!(
         !indexed || entry.is_some(),
         "missing indexed identity metadata {}",
         result.id
     );
     result.name = if let Some(entry) = entry {
-        ensure!(
-            entry.standard == standard,
-            "identity {} standard mismatch",
-            result.id
-        );
-        // A .bit account id is the immutable name hash. Its name is learned
-        // from validated witnesses at indexing time, not a mutable DID document.
         if standard == IdentityStandard::DotBit {
             entry.name
         } else {
@@ -366,27 +515,33 @@ fn display(store: &CkbadgerStore, cell: &ParsedCell, indexed: bool) -> Result<Op
     } else {
         name
     };
-    // Other identity names come from this outpoint's bytes. did:ckb deliberately
-    // supplies no name because its mutable document is not indexed as a name.
     Ok(Some(result))
 }
 
 /// The name of the Spore cluster `cluster_id` that object `object` belongs
-/// to: the cluster row's (immutable) name. `required` makes a missing cluster
-/// row an error (an indexed object's cluster is always indexed).
+/// to: the cluster row's (immutable) name; `None` when the index holds no
+/// row of it. A readable Spore may name a cluster the index holds no row of
+/// (a cluster cell its read could not read is an ordinary cell): both sync
+/// paths index the Spore with that cluster id and no description (re-sync
+/// round C, P3c), so its display names the id and no name. A row of another
+/// kind is an error no chain the Spore contracts admit reaches (re-sync round
+/// C, round 2, R3): since the read takes the cluster id from `SporeData`'s
+/// field 2 alone, as every contract version does, a Spore with a cluster id
+/// was created beside a cell dep whose type script runs a Cluster binary and
+/// whose args ARE that id (0.1.0 `get_position_by_type_args`:
+/// `CLUSTER_CODE_HASHES.contains(&script.code_hash().unpack()) &&
+/// script.args().as_slice()[..] == args[..]`; 0.2.x
+/// `find_position_by_type_args(&cluster_id, CellDep,
+/// Some(check_cluster_code_hash)).ok_or(Error::ClusterCellNotInDep)?`), and a
+/// Cluster's args begin with the Type ID of its own creation (`verify_type_id`),
+/// as a Spore's do of its own: no Spore id is a cluster's, and `spore_data`
+/// holds only Spores and clusters.
 fn spore_cluster_name(
     store: &CkbadgerStore,
     cluster_id: &[u8],
-    required: bool,
     object: &str,
 ) -> Result<Option<String>> {
-    let collection = store.get_spore(cluster_id)?;
-    ensure!(
-        !required || collection.is_some(),
-        "missing indexed collection metadata {} for object {object}",
-        hex::encode(cluster_id),
-    );
-    let Some(collection) = collection else {
+    let Some(collection) = store.get_spore(cluster_id)? else {
         return Ok(None);
     };
     ensure!(
@@ -483,7 +638,7 @@ pub fn object_delta_context(
                         {
                             None
                         } else {
-                            spore_cluster_name(store, cluster, true, &id)?
+                            spore_cluster_name(store, cluster, &id)?
                         },
                     }),
                     class: "object",
@@ -786,10 +941,10 @@ mod tests {
         };
         assert!(from_parts(
             &store,
-            "100000000000",
-            &script,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &table(&fields()),
+            ProtocolRead::OwnWitness(None),
             true
         )
         .unwrap()
@@ -804,10 +959,11 @@ mod tests {
     /// one, and named a pending one an identity of its args).
     #[test]
     fn a_did_ckb_typed_cell_has_a_display_exactly_when_its_type_args_are_an_id() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == ProtocolScript::DidCkb)
             .unwrap();
         let script_of = |args_len: usize| ScriptResponse {
@@ -825,17 +981,17 @@ mod tests {
         ] {
             let script = script_of(args_len);
             assert_eq!(
-                has_display(Some(&script)).unwrap(),
+                has_display(network, Some(&script)).unwrap(),
                 is_item,
                 "{args_len} bytes of type args"
             );
             // a pending cell (no row is asked for)
             let pending = from_parts(
                 &store,
-                "100000000000",
-                &script,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
                 Some(&script),
                 b"did",
+                ProtocolRead::OwnWitness(None),
                 false,
             )
             .unwrap();
@@ -848,7 +1004,14 @@ mod tests {
             );
             // an indexed cell: an item must find its row, a cell that is no
             // item has none to find
-            let indexed = from_parts(&store, "100000000000", &script, Some(&script), b"did", true);
+            let indexed = from_parts(
+                &store,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+                Some(&script),
+                b"did",
+                ProtocolRead::OwnWitness(None),
+                true,
+            );
             if is_item {
                 assert!(
                     format!("{:#}", indexed.unwrap_err())
@@ -865,11 +1028,12 @@ mod tests {
     }
     #[test]
     fn pending_spore_has_exact_identity_without_inventing_media_or_collection_name() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         // a pair Spore runs, its hash type with it (resync/protocol-pairs)
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == ProtocolScript::SporeNft)
             .unwrap();
         let script = ScriptResponse {
@@ -878,9 +1042,16 @@ mod tests {
             args: format!("0x{}", "33".repeat(32)),
         };
         let data = table(&[bytes(b"text/plain"), bytes(b"test"), bytes(&[0x44; 32])]);
-        let item = from_parts(&store, "100000000000", &script, Some(&script), &data, false)
-            .unwrap()
-            .unwrap();
+        let item = from_parts(
+            &store,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            Some(&script),
+            &data,
+            ProtocolRead::OwnWitness(None),
+            false,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(item.kind, "object");
         assert_eq!(item.id, format!("0x{}", "33".repeat(32)));
         assert_eq!(item.collection_id, Some(format!("0x{}", "44".repeat(32))));
@@ -1108,10 +1279,10 @@ mod tests {
         };
         let item = from_parts(
             &store,
-            "100000000000",
-            &script,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
             Some(&script),
             &[0; 11],
+            ProtocolRead::OwnWitness(None),
             true,
         )
         .unwrap()
@@ -1129,6 +1300,7 @@ mod tests {
     }
     #[test]
     fn spore_metadata_payload_variant_mismatch_is_contextual() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         use ckbadger_store::types::ObjectEntry;
         let dir = tempfile::TempDir::new().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
@@ -1152,7 +1324,7 @@ mod tests {
             .unwrap();
         // a pair Spore runs, its hash type with it (resync/protocol-pairs)
         let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .find(|(_, p)| *p == ProtocolScript::SporeNft)
             .unwrap();
         let script = ScriptResponse {
@@ -1161,12 +1333,211 @@ mod tests {
             args: format!("0x{}", hex::encode(id)),
         };
         let data = table(&[bytes(b"text/plain"), bytes(b"test"), vec![]]);
-        let error = from_parts(&store, "100000000000", &script, Some(&script), &data, true)
-            .unwrap_err()
-            .to_string();
+        let error = from_parts(
+            &store,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            Some(&script),
+            &data,
+            ProtocolRead::OwnWitness(None),
+            true,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("payload variant") && error.contains(&hex::encode(id)),
             "{error}"
+        );
+    }
+
+    /// A type script of `protocol`'s first registered pair with `args`.
+    fn deployment(protocol: ProtocolScript, args: &[u8]) -> ScriptResponse {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
+        let ((code_hash, hash_type), _) = PROTOCOL_REGISTRY
+            .protocol_pairs_on(network)
+            .find(|(_, p)| *p == protocol)
+            .unwrap();
+        ScriptResponse {
+            code_hash: format!("0x{}", hex::encode(code_hash)),
+            hash_type: ckbadger_common::hash_type_label(hash_type).unwrap().into(),
+            args: format!("0x{}", hex::encode(args)),
+        }
+    }
+
+    /// m-NFT class data: version, total and issued (u32 BE), configure, then
+    /// name, description and renderer as u16-BE vartexts.
+    fn class_data(name: &str) -> Vec<u8> {
+        let mut data = vec![0u8];
+        data.extend_from_slice(&10u32.to_be_bytes());
+        data.extend_from_slice(&3u32.to_be_bytes());
+        data.push(0);
+        for text in [name, "a class", ""] {
+            data.extend_from_slice(&(text.len() as u16).to_be_bytes());
+            data.extend_from_slice(text.as_bytes());
+        }
+        data
+    }
+
+    fn collection_row(standard: ObjectStandard) -> ckbadger_store::types::ObjectEntry {
+        ckbadger_store::types::ObjectEntry {
+            standard,
+            collection_id: None,
+            token_id: None,
+            owner_lock_hash: None,
+            name: Some("renamed later".into()),
+            description: None,
+            is_live: true,
+            created_at_block: 1,
+            created_at_tx: vec![0; 32],
+            extra: if standard == ObjectStandard::SporeCluster {
+                ObjectExtra::SporeCluster
+            } else {
+                ObjectExtra::MnftClass {
+                    description: None,
+                    renderer: None,
+                    total: 10,
+                    issued: 3,
+                    configure: 0,
+                    composition_tier: ckbadger_store::types::CompositionTier::Unknown,
+                }
+            },
+        }
+    }
+
+    /// Re-sync round C, D1: a Spore cluster cell and an m-NFT class cell the
+    /// one read reads show a `collection` display: the cluster id (32 bytes)
+    /// / class id (24 bytes), `standard` as the object display has it, and
+    /// the name THIS cell's data gives, not the row's current one; every
+    /// other field null. Before, neither type had a display. A cell the read
+    /// cannot read has none, whether the display reads it or the caller did.
+    #[test]
+    fn a_readable_cluster_or_class_cell_shows_a_collection_display() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let cluster_id = [0x57; 32];
+        let mut class_id = vec![0x58; 20];
+        class_id.extend_from_slice(&7u32.to_be_bytes());
+        let mut batch = ckbadger_store::StoreBatch::new(&store);
+        batch.put_spore(&cluster_id, &collection_row(ObjectStandard::SporeCluster));
+        batch.put_mnft(&class_id, &collection_row(ObjectStandard::MnftClass));
+        batch.commit().unwrap();
+        let cases = [
+            (
+                deployment(ProtocolScript::Cluster, &cluster_id),
+                table(&[bytes(b"Then"), bytes(b"a cluster")]),
+                "spore",
+                cluster_id.to_vec(),
+            ),
+            (
+                deployment(ProtocolScript::MnftClass, &class_id),
+                class_data("Then"),
+                "m-nft",
+                class_id.clone(),
+            ),
+        ];
+        for (script, data, standard, id) in &cases {
+            assert!(has_display(network, Some(script)).unwrap(), "{standard}");
+            for indexed in [true, false] {
+                let shown = from_parts(
+                    &store,
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
+                    Some(script),
+                    data,
+                    ProtocolRead::OwnWitness(None),
+                    indexed,
+                )
+                .unwrap()
+                .unwrap_or_else(|| panic!("{standard} collection cell has no display"));
+                assert_eq!(
+                    serde_json::to_value(&shown).unwrap(),
+                    serde_json::json!({
+                        "kind": "collection",
+                        "standard": standard,
+                        "id": format!("0x{}", hex::encode(id)),
+                        "name": "Then",
+                        "collectionId": null,
+                        "collectionName": null,
+                        "symbol": null,
+                        "decimals": null,
+                        "amount": null,
+                        "noAmountReason": null,
+                        "compositionTier": null,
+                    }),
+                    "{standard} indexed={indexed}"
+                );
+            }
+            for read in [ProtocolRead::OwnWitness(None), ProtocolRead::Item(None)] {
+                let unreadable = from_parts(
+                    &store,
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
+                    Some(script),
+                    b"junk",
+                    read,
+                    true,
+                );
+                assert!(
+                    matches!(unreadable, Ok(None)),
+                    "{standard} {read:?}: {unreadable:?}"
+                );
+            }
+        }
+    }
+
+    /// D1, like the object and identity displays: a cluster / class cell the
+    /// read reads got its row when it was indexed, so an indexed one without
+    /// its row is the index contradicting itself; a pending one needs none.
+    /// An m-NFT issuer cell has no display.
+    #[test]
+    fn an_indexed_collection_cell_requires_its_row_and_an_issuer_has_none() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let script = deployment(ProtocolScript::Cluster, &[0x59; 32]);
+        let data = table(&[bytes(b"Orphan"), bytes(b"")]);
+        let shown = |indexed| {
+            from_parts(
+                &store,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+                Some(&script),
+                &data,
+                ProtocolRead::OwnWitness(None),
+                indexed,
+            )
+        };
+        let error = shown(true).unwrap_err().to_string();
+        assert!(
+            error.contains("missing indexed collection metadata")
+                && error.contains(&"59".repeat(32)),
+            "{error}"
+        );
+        assert_eq!(shown(false).unwrap().unwrap().kind, "collection");
+        let issuer = deployment(ProtocolScript::MnftIssuer, &[0x5b; 32]);
+        assert!(!has_display(network, Some(&issuer)).unwrap());
+    }
+
+    /// Re-sync round C, rule 7: a CKBFS-typed cell whose data the file read
+    /// cannot read is an ordinary cell, as a protocol cell the one read
+    /// cannot read is: no display (it was an error, "invalid CKBFS cell
+    /// data", and the transaction detail answered 500).
+    #[test]
+    fn a_ckbfs_cell_the_file_read_cannot_read_has_no_display() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let script = deployment(ProtocolScript::Ckbfs, &[0x5c; 32]);
+        let shown = |data: &[u8]| {
+            from_parts(
+                &store,
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+                Some(&script),
+                data,
+                ProtocolRead::OwnWitness(None),
+                true,
+            )
+        };
+        assert!(shown(&[1, 2, 3]).unwrap().is_none());
+        assert_eq!(
+            shown(&table(&fields())).unwrap().unwrap().name.as_deref(),
+            Some("文件.json")
         );
     }
 
@@ -1182,9 +1553,10 @@ mod tests {
     }
 
     /// Review finding 9: a `.bit` AccountCell whose data names no account is
-    /// not an identity to the indexer (`DotbitParser::parse_account_outputs`
-    /// live, `parse_protocol_facts` bulk: logged and skipped, no identity
-    /// row), so its display is none, like any plain cell. It was reported
+    /// not an identity to the indexer (the one read,
+    /// `protocol_cell::read_dotbit_account`, on both sync paths: logged, no
+    /// identity row, the unindexed-protocol marker), so its display is none,
+    /// like any plain cell. It was reported
     /// `malformed`, which failed the whole transaction detail and cell page
     /// (500) for every transaction re-creating the DAS root AccountCell. An
     /// AccountCell that does name an account is an identity, and its missing
@@ -1203,10 +1575,10 @@ mod tests {
             assert!(
                 from_parts(
                     &store,
-                    "100000000000",
-                    &script,
+                    ckbadger_indexer::parser::registry::Network::Mainnet,
                     Some(&script),
                     &root,
+                    ProtocolRead::OwnWitness(None),
                     indexed
                 )
                 .unwrap()
@@ -1217,9 +1589,16 @@ mod tests {
 
         let mut named = root;
         named[32..52].copy_from_slice(&[0x5a; 20]);
-        let error = from_parts(&store, "100000000000", &script, Some(&script), &named, true)
-            .unwrap_err()
-            .to_string();
+        let error = from_parts(
+            &store,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            Some(&script),
+            &named,
+            ProtocolRead::OwnWitness(None),
+            true,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("missing indexed identity metadata") && error.contains(&"5a".repeat(20)),
             "{error}"
@@ -1237,9 +1616,9 @@ mod tests {
         let tx = [0x7a; 32];
         let mut batch = ckbadger_store::StoreBatch::new(&store);
         batch.put_dotbit_account_outpoint(&tx, 0, &[0x5a; 20]);
-        batch.put_dotbit_unindexed_outpoint(&tx, 1);
+        batch.put_unindexed_protocol_outpoint(&tx, 1);
         batch.put_dotbit_account_outpoint(&tx, 3, &[0x5b; 20]);
-        batch.put_dotbit_unindexed_outpoint(&tx, 3);
+        batch.put_unindexed_protocol_outpoint(&tx, 3);
         batch.commit().unwrap();
         assert_eq!(
             recorded_dotbit_account(&store, &tx, 0).unwrap(),
@@ -1249,9 +1628,14 @@ mod tests {
         let lost = recorded_dotbit_account(&store, &tx, 2)
             .unwrap_err()
             .to_string();
+        // Re-pinned in re-sync round C: the record is the one every item
+        // protocol's out point has (`recorded_protocol_item`), so its words
+        // name the item id and the unindexed-protocol marker (they named the
+        // account id and "the marker that it names no account").
         assert!(
             lost.contains(&format!("0x{}:2", "7a".repeat(32)))
-                && lost.contains("neither its account id nor the marker"),
+                && lost.contains(".bit AccountCell")
+                && lost.contains("neither its item id nor the unindexed-protocol marker"),
             "{lost}"
         );
         let twice = recorded_dotbit_account(&store, &tx, 3)

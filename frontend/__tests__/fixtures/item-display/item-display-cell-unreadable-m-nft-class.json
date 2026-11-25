@@ -1,0 +1,223 @@
+{
+  "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+  "capacity": "50000000000",
+  "cellOutputMolecule": {
+    "bytes": "0xae00000010000000180000006100000000743ba40b000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a4d000000100000003000000031000000d51e6eaf48124c601f41abe173f1da550b4cbca9c6a166781906a287abbb3d9a0118000000878787878787878787878787878787878787878700000001",
+    "fields": [
+      {
+        "end": 4,
+        "label": "total_size",
+        "occupied": false,
+        "start": 0
+      },
+      {
+        "end": 8,
+        "label": "offset_capacity",
+        "occupied": false,
+        "start": 4
+      },
+      {
+        "end": 12,
+        "label": "offset_lock",
+        "occupied": false,
+        "start": 8
+      },
+      {
+        "end": 16,
+        "label": "offset_type",
+        "occupied": false,
+        "start": 12
+      },
+      {
+        "end": 24,
+        "label": "capacity",
+        "occupied": true,
+        "start": 16
+      },
+      {
+        "end": 28,
+        "label": "lock.total_size",
+        "occupied": false,
+        "start": 24
+      },
+      {
+        "end": 32,
+        "label": "lock.offset_code_hash",
+        "occupied": false,
+        "start": 28
+      },
+      {
+        "end": 36,
+        "label": "lock.offset_hash_type",
+        "occupied": false,
+        "start": 32
+      },
+      {
+        "end": 40,
+        "label": "lock.offset_args",
+        "occupied": false,
+        "start": 36
+      },
+      {
+        "end": 72,
+        "label": "lock.code_hash",
+        "occupied": true,
+        "start": 40
+      },
+      {
+        "end": 73,
+        "label": "lock.hash_type",
+        "occupied": true,
+        "start": 72
+      },
+      {
+        "end": 77,
+        "label": "lock.args_length",
+        "occupied": false,
+        "start": 73
+      },
+      {
+        "end": 97,
+        "label": "lock.args",
+        "occupied": true,
+        "start": 77
+      },
+      {
+        "end": 101,
+        "label": "type.total_size",
+        "occupied": false,
+        "start": 97
+      },
+      {
+        "end": 105,
+        "label": "type.offset_code_hash",
+        "occupied": false,
+        "start": 101
+      },
+      {
+        "end": 109,
+        "label": "type.offset_hash_type",
+        "occupied": false,
+        "start": 105
+      },
+      {
+        "end": 113,
+        "label": "type.offset_args",
+        "occupied": false,
+        "start": 109
+      },
+      {
+        "end": 145,
+        "label": "type.code_hash",
+        "occupied": true,
+        "start": 113
+      },
+      {
+        "end": 146,
+        "label": "type.hash_type",
+        "occupied": true,
+        "start": 145
+      },
+      {
+        "end": 150,
+        "label": "type.args_length",
+        "occupied": false,
+        "start": 146
+      },
+      {
+        "end": 174,
+        "label": "type.args",
+        "occupied": true,
+        "start": 150
+      }
+    ],
+    "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+    "typeScriptHash": "0x07819427308ef009df9ba98393656bddf38c50c0ec542141db49c4101d2793f3"
+  },
+  "codeCellOf": null,
+  "commonKnowledgeSize": "11900000000",
+  "commonKnowledgeSizeBreakdown": {
+    "capacityFieldBytes": 8,
+    "dataBytes": 1,
+    "lockScriptBytes": 53,
+    "totalBytes": 119,
+    "typeScriptBytes": 57
+  },
+  "consumedAtBlock": null,
+  "consumedByTx": null,
+  "consumingInputIndex": null,
+  "createdAtBlock": 1,
+  "createdEpoch": {
+    "index": 1,
+    "length": 1800,
+    "number": 0
+  },
+  "createdTimestamp": "2026-09-22T01:10:00+00:00",
+  "currentSpendRequirements": [
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "lock",
+      "referenceHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+      "resolution": "not_found",
+      "versionHashes": []
+    },
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "type",
+      "referenceHash": "0xd51e6eaf48124c601f41abe173f1da550b4cbca9c6a166781906a287abbb3d9a",
+      "resolution": "not_found",
+      "versionHashes": []
+    }
+  ],
+  "data": "0xff",
+  "dataAnalysis": {
+    "heuristicGuesses": [
+      {
+        "confidence": "medium",
+        "humanValue": "expected binary layout: version(1) + total(4) + issued(4) + configure(1) + vartext fields; observed length=1 bytes",
+        "kind": "script_hint",
+        "reason": "Type script indicates mNFT Class but payload does not match expected layout"
+      },
+      {
+        "confidence": "low",
+        "humanValue": "1 bytes",
+        "kind": "binary_fallback",
+        "mimeType": "application/octet-stream",
+        "reason": "No known signature matched; treated as opaque binary"
+      }
+    ]
+  },
+  "dataHash": "0xa260fe1690289ced2d6211eb394b92bbd30b34c764e25af2eb068f49379e628c",
+  "dataSize": 1,
+  "depGroupItems": null,
+  "display": null,
+  "isDepGroup": false,
+  "lifetimeMs": null,
+  "liveAgeAtBlock": 2,
+  "liveAgeMs": 600000,
+  "lock": {
+    "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+    "hashType": "type"
+  },
+  "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+  "outputIndex": 7,
+  "protocolScript": {
+    "lock": null,
+    "type": "m-nft-class"
+  },
+  "spentTimestamp": null,
+  "status": "live",
+  "txHash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
+  "type": {
+    "args": "0x878787878787878787878787878787878787878700000001",
+    "codeHash": "0xd51e6eaf48124c601f41abe173f1da550b4cbca9c6a166781906a287abbb3d9a",
+    "hashType": "type"
+  },
+  "typeCellType": "m-nft-class",
+  "typeScriptHash": "0x07819427308ef009df9ba98393656bddf38c50c0ec542141db49c4101d2793f3"
+}

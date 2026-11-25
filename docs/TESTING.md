@@ -377,7 +377,10 @@ L3) both ways for up to 20 `.bit Cell` items of the first `/assets/identities/bi
 page (`--sample-count`): the `.bit` identity a `.bit Cell` names (`blake2b(name)[..20]`) lists it
 in `bitCells` exactly when the `.bit Cell` is live, and every `.bit Cell` that `.bit` identity lists
 is live and names that account. A `.bit Cell` naming an account with no `.bit` identity on this
-chain is reported in the pass detail, not as a finding. It needs no RPC.
+chain is reported in the pass detail, not as a finding; that includes an account id only another
+identity standard holds (a `.cell` sub-name's), which the `.bit` route answers `404` since
+`identity_data` is keyed by the standard and the id (re-sync round D; it answered `400`). It needs
+no RPC.
 
 ### Daily Activity Kinds vs Transactions (S39)
 

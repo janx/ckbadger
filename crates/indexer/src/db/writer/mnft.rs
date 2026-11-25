@@ -643,6 +643,126 @@ impl BatchWriter {
             })
     }
 
+    /// The consumption of an m-NFT issuer or class cell its creation read as
+    /// one (re-sync round C, rule 5): its entry is no longer live and has no
+    /// owner, the bulk sync's `ObjectOwner::consume_mnft_issuer` /
+    /// `consume_mnft_class`; an update then writes it again from the
+    /// transaction's output. Domain store (`mnft_data`), journaled in the
+    /// block's scope.
+    ///
+    /// `Ok(false)` when the id has no entry: its caller, which found no
+    /// unindexed-protocol marker either, names the out point (a readable
+    /// cell's creation writes the entry, an unreadable one's the marker). The
+    /// entry must be of `standard`, and an issuer's must be live:
+    ///
+    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
+    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
+    /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
+    /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
+    /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
+    /// args[..])`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
+    /// Ok(Action::Update)`, `(1, 0) => Ok(Action::Destroy)`, `_ =>
+    /// Err(Error::IssuerCellsCountError)`, and in every version a creation's
+    /// args are its Type ID (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN]
+    /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
+    /// first_output_index)`): one creation an args, which holds the conclusion
+    /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
+    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
+    /// more (token) bytes, so no id names two standards. The checks below are the
+    /// store contradicting itself (re-sync round C, round 2, R1).
+    ///
+    /// A class's need not be: one class id can have two live cells, by two
+    /// routes in ckb-nft-scripts (re-sync round C, round 2, R1):
+    /// - (a) one transaction creates the class id under the class's `type`
+    ///   reference and again under its binary by a data hash type (both are
+    ///   the m-NFT class here, by the registry's pairs): from v0.2.0 the class
+    ///   contract counts a creation's outputs by its OWN code hash and hash
+    ///   type (`check_class_type`: `type_.code_hash().as_slice() ==
+    ///   class_type.code_hash().as_slice() && type_.hash_type().as_slice() ==
+    ///   class_type.hash_type().as_slice()`), so each group sees one output
+    ///   against the issuer's one `class_count` increment (v0.2.0, v0.3.0,
+    ///   v0.4.0, develop). v0.1.0 counts class cells by their type args alone
+    ///   (`check_class_args`: `type_args.len() == CLASS_TYPE_ARGS_LEN &&
+    ///   type_args[0..ISSUER_TYPE_ARGS_LEN] == class_args[0..ISSUER_TYPE_ARGS_LEN]`),
+    ///   counts both outputs against the increment and refuses it
+    ///   (`ClassCellsCountError`);
+    /// - (b) every version (v0.1.0 to develop): `check_issuer_id` matches any
+    ///   input whose type script HASH starts with the class args' 20 bytes
+    ///   (`type_hash[0..ISSUER_TYPE_ARGS_LEN] ==
+    ///   class_args[0..ISSUER_TYPE_ARGS_LEN]`, through
+    ///   `count_cells_by_type_hash` and `load_cell_data_by_type_hash`), so an
+    ///   "issuer" under anyone's own type script can raise its `class_count`
+    ///   from 0 to 1, be set back to 0 and raise it again: two class cells
+    ///   under the one `type` class script with the same 24 bytes.
+    ///
+    /// The id keeps ONE row; consuming it while it is not live changes
+    /// nothing, on both paths: not live, no owner.
+    pub(crate) fn consume_mnft_issuer_or_class(
+        &self,
+        id: &[u8],
+        standard: ObjectStandard,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut MnftBatchState,
+    ) -> Result<bool> {
+        let Some(mut entry) = state.get_token(self.store.as_ref(), id)? else {
+            return Ok(false);
+        };
+        if entry.standard != standard {
+            bail!(
+                "consume_mnft_issuer_or_class expected a {standard:?} entry, found {:?}: id=0x{}, block={}, tx=0x{}",
+                entry.standard,
+                hex::encode(id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        if standard == ObjectStandard::MnftIssuer && !entry.is_live {
+            bail!(
+                "mNFT issuer already consumed: issuer_id=0x{}, block={}, tx=0x{}",
+                hex::encode(id),
+                block_number,
+                hex::encode(tx_hash)
+            );
+        }
+        entry.is_live = false;
+        entry.owner_lock_hash = None;
+        batch.put_mnft(id, &entry);
+        state.put_token(id, entry);
+        Ok(true)
+    }
+
+    /// The consumption of an m-NFT token cell its creation read as one.
+    ///
+    /// One token id can have two live cells (re-sync round C, round 2, R1),
+    /// by two routes in ckb-nft-scripts:
+    /// - (a) one transaction issues token `n` under the token's `type`
+    ///   reference and again under its binary by a data hash type (both are
+    ///   the m-NFT token here, by the registry's pairs): from v0.2.0 the
+    ///   token contract counts a creation's outputs by its OWN code hash and
+    ///   hash type (`check_nft_type`: `type_.code_hash() == nft_type.code_hash()
+    ///   && type_.hash_type() == nft_type.hash_type()`), so each group sees
+    ///   one output against the class's one `issued` increment (v0.2.0,
+    ///   v0.3.0, v0.4.0, develop; v0.1.0 counts by type args alone,
+    ///   `check_nft_args`, and refuses it);
+    /// - (b) two class cells of one class id each issue token `n` in their
+    ///   own transaction (every version read, v0.1.0 to develop): the class
+    ///   contract's `check_issuer_id` takes any input whose type script HASH
+    ///   starts with the class args' 20 bytes, so anyone's own "issuer"
+    ///   script can raise its count from 0 twice.
+    ///
+    /// The id keeps ONE row, as the bulk sync's (`ObjectOwner::consume_mnft_token`):
+    /// a creation over a live row rewrites it as a transfer does; consuming a
+    /// row that is not live changes nothing of the row or of what the row's
+    /// state counts (no owner count, no live or tier count). What the spent
+    /// CELL is stays as for every item cell, on both paths, by the cell: the
+    /// class's day leaves its capacity (`batch::consumed_item_dailies`), the
+    /// transaction is an activity of the class (the class id is returned for
+    /// the caller to record, as the bulk sync's
+    /// `build_object_collection_activity_rows` records every consumed token
+    /// cell), and a token created again by the same transaction counts its
+    /// move (`tokens_consumed_in_tx`).
     pub(crate) fn consume_mnft_token_with_state(
         &self,
         token_id: &[u8],
@@ -653,12 +773,10 @@ impl BatchWriter {
     ) -> Result<Option<Vec<u8>>> {
         if let Some(mut entry) = state.get_token(self.store.as_ref(), token_id)? {
             if !entry.is_live {
-                bail!(
-                    "mnft token already consumed: token_id=0x{}, block={}, tx=0x{}",
-                    hex::encode(token_id),
-                    block_number,
-                    hex::encode(tx_hash)
-                );
+                state
+                    .tokens_consumed_in_tx
+                    .insert((token_id.to_vec(), tx_hash.to_vec()));
+                return Ok(entry.collection_id);
             }
             let collection_id = entry.collection_id.clone();
             let old_owner = entry.owner_lock_hash.clone();
@@ -1409,8 +1527,16 @@ mod tests {
         assert!(text.contains(&hex::encode(&token.token_id)), "{text}");
     }
 
+    /// Re-pinned (re-sync round C, round 2, R1; was
+    /// `test_consume_mnft_token_errors_on_double_consume`, which pinned the
+    /// "mnft token already consumed" stop): one token id can have two live
+    /// cells (`consume_mnft_token_with_state` names both routes), so the
+    /// consumption of a token whose row is already not live is a chain shape.
+    /// It changes nothing: the token's row, the class's row and aggregate and
+    /// the holder count are as they were, and the class is still named for
+    /// the transaction's activity.
     #[test]
-    fn test_consume_mnft_token_errors_on_double_consume() {
+    fn test_consume_mnft_token_whose_row_is_not_live_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let store = Arc::new(store);
@@ -1438,11 +1564,35 @@ mod tests {
         .unwrap();
         batch.commit().unwrap();
 
+        let snapshot = |store: &CkbadgerStore| {
+            format!(
+                "{:?} | {:?} | {:?} | {}",
+                store.get_mnft(&token.token_id).unwrap(),
+                store.get_mnft(&class.class_id).unwrap(),
+                store
+                    .get_mnft_collection_aggregate(&class.class_id)
+                    .unwrap(),
+                store
+                    .get_mnft_collection_owner_count(&class.class_id, &[0x42; 32])
+                    .unwrap(),
+            )
+        };
+        let before = snapshot(&store);
+        let row = store.get_mnft(&token.token_id).unwrap().unwrap();
+        assert!(!row.is_live, "the first consumption made the row not live");
+        assert_eq!(row.owner_lock_hash, None);
+
         let mut batch = StoreBatch::new(writer.store());
-        let err = in_one_batch(&writer, &mut batch, |batch, state| {
+        let named = in_one_batch(&writer, &mut batch, |batch, state| {
             writer.consume_mnft_token_with_state(&token.token_id, 3, &tx_hash, batch, state)
         })
-        .unwrap_err();
-        assert!(err.to_string().contains("already consumed"));
+        .unwrap();
+        batch.commit().unwrap();
+        assert_eq!(named, Some(class.class_id.clone()), "the class is named");
+        assert_eq!(
+            snapshot(&store),
+            before,
+            "a consumption of a row not live changes nothing"
+        );
     }
 }

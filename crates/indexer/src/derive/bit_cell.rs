@@ -1,7 +1,8 @@
 //! L3 (J3): `bit_cell_by_account` — the live `.bit Cell` items that name
 //! each `.bit` account, so a `.bit` identity can link to them.
 //!
-//! Source rows: `identity_data` entries with standard `.bit Cell`. A live one
+//! Source rows: `identity_data` entries with standard `.bit Cell` (keyed by
+//! the standard and the id; the cursor is the row key). A live one
 //! contributes `[1]` to `account_id(20) + identity_id(32)`; a consumed one
 //! contributes nothing. The live writer (`insert_bit_cell`, the identity branch
 //! of `consume_spore`) reports each entry transition with its block; the
@@ -53,18 +54,19 @@ impl DerivedAggregate for BitCellByAccount {
     ) -> Result<Option<Vec<u8>>> {
         let start = resume_key(cursor);
         for item in snapshot.iter_from(CF_IDENTITY_DATA, &start)? {
-            let (identity_id, value) = item.map_err(|e| anyhow!("iterating identity_data: {e}"))?;
-            let entry: IdentityEntry = bincode::deserialize(&value).map_err(|e| {
-                anyhow!(
-                    "failed to decode identity 0x{}: {e}",
-                    hex::encode(&identity_id)
-                )
-            })?;
-            if let Some(key) = bit_cell_contribution(&identity_id, &entry)? {
+            // The row's key is `standard ‖ id`; the store's one row decoder
+            // splits it and checks the value's standard against it.
+            let (row_key, value) = item.map_err(|e| anyhow!("iterating identity_data: {e}"))?;
+            let (_, identity_id, entry) = ckbadger_store::decode_identity_data_row(
+                &row_key,
+                &value,
+                "the bit_cell_by_account rebuild",
+            )?;
+            if let Some(key) = bit_cell_contribution(identity_id, &entry)? {
                 add_delta(out, key, &[1])?;
             }
             if budget.tick(out.len()) {
-                return Ok(Some(identity_id.to_vec()));
+                return Ok(Some(row_key.to_vec()));
             }
         }
         Ok(None)

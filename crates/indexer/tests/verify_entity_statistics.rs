@@ -57,15 +57,30 @@ impl CellShape {
     fn capacity(&self) -> i128 {
         self.capacity_ckb as i128 * SHANNON
     }
-    fn occupied(&self) -> i128 {
-        occupied(self.data_len, self.lock_args_len, 0)
+}
+
+/// A token's whole type script as the fixtures write it (re-sync round E,
+/// round 7, S3: the helpers took a code hash under `type` with empty args).
+#[derive(Clone)]
+struct TypeScript {
+    code_hash: String,
+    hash_type: &'static str,
+    args: String,
+}
+
+/// The fixtures' usual token: `code_hash` under `type`, empty args.
+fn type_script_of(code_hash: &str) -> TypeScript {
+    TypeScript {
+        code_hash: code_hash.to_string(),
+        hash_type: "type",
+        args: "0x".to_string(),
     }
 }
 
 /// A tiny canonical chain: one transaction per block, each either creating the
 /// token cell at output 0 or consuming an earlier one at input 0.
 struct ChainFixture {
-    code_hash: String,
+    script: TypeScript,
     txs: HashMap<String, Value>,
     headers: HashMap<u64, Value>,
     records: Vec<Value>,
@@ -75,9 +90,9 @@ struct ChainFixture {
 }
 
 impl ChainFixture {
-    fn new(code_hash: &str) -> Self {
+    fn new(script: &TypeScript) -> Self {
         Self {
-            code_hash: code_hash.to_string(),
+            script: script.clone(),
             txs: HashMap::new(),
             headers: HashMap::new(),
             records: Vec::new(),
@@ -118,8 +133,19 @@ impl ChainFixture {
         json!({"source":"indexed_chain_time","independentlyVerified":false,"complete":true,"buckets":buckets})
     }
 
+    /// A cell's occupied capacity under the fixture's type script (its args
+    /// count: round 7, S3's script has 36 bytes of them).
+    fn occupied_of(&self, shape: CellShape) -> i128 {
+        let type_args_len = (self.script.args.len() - 2) / 2;
+        occupied(shape.data_len, shape.lock_args_len, type_args_len)
+    }
+
     fn type_script(&self) -> Value {
-        json!({"code_hash": self.code_hash, "hash_type": "type", "args": "0x"})
+        json!({
+            "code_hash": self.script.code_hash,
+            "hash_type": self.script.hash_type,
+            "args": self.script.args,
+        })
     }
 
     fn header(&mut self, block: u64, day_index: i64) {
@@ -185,7 +211,7 @@ impl ChainFixture {
             "tx_hash": tx_hash,
             "tx_index": "0x0",
         }));
-        self.record_expected(day_index, shape.capacity(), shape.occupied());
+        self.record_expected(day_index, shape.capacity(), self.occupied_of(shape));
         tx_hash
     }
 
@@ -217,7 +243,7 @@ impl ChainFixture {
             "tx_hash": tx_hash,
             "tx_index": "0x0",
         }));
-        self.record_expected(day_index, -shape.capacity(), -shape.occupied());
+        self.record_expected(day_index, -shape.capacity(), -self.occupied_of(shape));
     }
 
     fn daily_rows(&self) -> Vec<(u32, i128, i128)> {
@@ -325,7 +351,7 @@ async fn mock_node_with_reorg(fixture: &ChainFixture, reorg_at_anchor: Option<u6
 /// chain's live cell set.
 fn export_body(
     type_hash: &str,
-    code_hash: &str,
+    script: &TypeScript,
     rows: &[(u32, i128, i128)],
     anchor: u64,
     complete: bool,
@@ -350,7 +376,11 @@ fn export_body(
             "id": type_hash,
             "present": true,
             "rowCount": rows.len(),
-            "typeScript": {"codeHash": code_hash, "hashType": "type", "args": "0x"},
+            "typeScript": {
+                "codeHash": script.code_hash,
+                "hashType": script.hash_type,
+                "args": script.args,
+            },
             "complete": complete,
             "currentCapacity": current_capacity.to_string(),
             "currentKnowledge": current_knowledge.to_string(),
@@ -366,7 +396,7 @@ fn export_body(
 async fn mock_api(
     fixture: &ChainFixture,
     type_hash: &str,
-    code_hash: &str,
+    code_hash: &TypeScript,
     rows: &[(u32, i128, i128)],
     anchor: u64,
     complete: bool,
@@ -377,7 +407,7 @@ async fn mock_api(
 async fn mock_api_with_current(
     fixture: &ChainFixture,
     type_hash: &str,
-    code_hash: &str,
+    code_hash: &TypeScript,
     rows: &[(u32, i128, i128)],
     anchor: u64,
     complete: bool,
@@ -482,16 +512,24 @@ fn context(wiring: &Wiring) -> CheckContext {
 }
 
 /// The script hash of the fixture's type script, computed independently.
-fn type_hash_of(code_hash: &str) -> String {
+fn type_hash_of(script: &TypeScript) -> String {
     use ckb_types::prelude::*;
-    let code: [u8; 32] = hex::decode(code_hash.trim_start_matches("0x"))
+    let code: [u8; 32] = hex::decode(script.code_hash.trim_start_matches("0x"))
         .unwrap()
         .try_into()
         .unwrap();
+    let hash_type = match script.hash_type {
+        "data" => 0,
+        "type" => 1,
+        "data1" => 2,
+        "data2" => 4,
+        other => panic!("hash type {other}"),
+    };
+    let args = hex::decode(script.args.trim_start_matches("0x")).unwrap();
     let script = ckb_types::packed::Script::new_builder()
         .code_hash(code.pack())
-        .hash_type(ckb_types::packed::Byte::new(1))
-        .args(Vec::<u8>::new().pack())
+        .hash_type(ckb_types::packed::Byte::new(hash_type))
+        .args(args.pack())
         .build();
     let bytes: [u8; 32] = script.calc_script_hash().unpack();
     format!("0x{}", hex::encode(bytes))
@@ -506,7 +544,7 @@ fn shape(capacity_ckb: u64, data_len: usize, lock_args_len: usize) -> CellShape 
 }
 
 /// Three creations and one consumption across three UTC+8 days.
-fn standard_fixture(code_hash: &str) -> ChainFixture {
+fn standard_fixture(code_hash: &TypeScript) -> ChainFixture {
     let mut fixture = ChainFixture::new(code_hash);
     let a = shape(1_000, 16, 20);
     let b = shape(2_500, 32, 20);
@@ -529,7 +567,7 @@ async fn run_check(wiring: Wiring) -> ckbadger_indexer::verify::checks::CheckRes
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_index_that_matches_the_chain_passes() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let rows = fixture.daily_rows();
@@ -584,7 +622,7 @@ async fn result_or_error(
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_high_anchor_needs_no_header_prefix_or_header_rpc() {
     const ANCHOR: u64 = 30_000_000;
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     let node = mock_node(&fixture).await;
@@ -637,7 +675,7 @@ async fn recorded_calendar_high_anchor_needs_no_header_prefix_or_header_rpc() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_missing_or_invalid_evidence_is_an_error_without_fallback() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     for damage in [
@@ -707,7 +745,7 @@ async fn recorded_calendar_missing_or_invalid_evidence_is_an_error_without_fallb
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_shared_wrong_day_never_claims_independent_clock_verification() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     let node = mock_node(&fixture).await;
@@ -739,7 +777,7 @@ async fn recorded_calendar_shared_wrong_day_never_claims_independent_clock_verif
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_incomplete_export_preserves_evidence_and_qualified_scope() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     for calendar_complete in [false, true] {
@@ -775,7 +813,7 @@ async fn recorded_calendar_incomplete_export_preserves_evidence_and_qualified_sc
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_withheld_export_without_calendar_does_not_query_chain() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     let node = mock_node(&fixture).await;
@@ -789,7 +827,7 @@ async fn recorded_calendar_withheld_export_without_calendar_does_not_query_chain
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_rpc_and_record_limits_keep_qualified_source_and_exact_spend() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     for (max_rpc, max_records, expected_status) in [
@@ -829,7 +867,7 @@ async fn recorded_calendar_rpc_and_record_limits_keep_qualified_source_and_exact
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_missing_chain_transaction_is_uncovered_never_zero() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let mut fixture = standard_fixture(&code);
     let first_hash = fixture.records[0]["tx_hash"].as_str().unwrap().to_string();
@@ -846,7 +884,7 @@ async fn recorded_calendar_missing_chain_transaction_is_uncovered_never_zero() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_prevout_lookup_cannot_exceed_remaining_rpc_budget() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let mut fixture = standard_fixture(&code);
     // All records remain present. Encounter the spend first so resolving its
@@ -874,7 +912,7 @@ async fn recorded_calendar_prevout_lookup_cannot_exceed_remaining_rpc_budget() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_qualification_stays_within_its_request_budget() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     for limit in 0..4 {
@@ -893,7 +931,7 @@ async fn recorded_calendar_qualification_stays_within_its_request_budget() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recorded_calendar_uncovered_current_facet_is_incomplete_in_manifest() {
-    let code = hash_of(0xc0de);
+    let code = type_script_of(&hash_of(0xc0de));
     let id = type_hash_of(&code);
     let fixture = standard_fixture(&code);
     let node = mock_node(&fixture).await;
@@ -933,7 +971,7 @@ async fn recorded_calendar_uncovered_current_facet_is_incomplete_in_manifest() {
 #[tokio::test(flavor = "multi_thread")]
 async fn default_budget_verifies_a_history_requiring_more_than_ten_thousand_requests() {
     const RECORDS: u64 = 10_001;
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let mut fixture = ChainFixture::new(&code_hash);
     for block in 1..=RECORDS {
@@ -973,7 +1011,7 @@ async fn default_budget_verifies_a_history_requiring_more_than_ten_thousand_requ
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hundred_shannons_missing_from_one_day_fails_on_the_daily_facet() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let mut rows = fixture.daily_rows();
@@ -1000,7 +1038,7 @@ async fn a_hundred_shannons_missing_from_one_day_fails_on_the_daily_facet() {
 /// against the chain's live cell set can catch that.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stored_current_value_that_disagrees_with_the_live_set_fails_on_the_current_facet() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let rows = fixture.daily_rows();
@@ -1036,7 +1074,7 @@ async fn a_stored_current_value_that_disagrees_with_the_live_set_fails_on_the_cu
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wrong_occupied_capacity_fails_on_the_knowledge_facet() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let mut rows = fixture.daily_rows();
@@ -1056,7 +1094,7 @@ async fn a_wrong_occupied_capacity_fails_on_the_knowledge_facet() {
 /// current total still agrees. Only the per-day facet can catch it.
 #[tokio::test(flavor = "multi_thread")]
 async fn offsetting_daily_errors_with_a_correct_total_still_fail() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let mut rows = fixture.daily_rows();
@@ -1081,7 +1119,7 @@ async fn offsetting_daily_errors_with_a_correct_total_still_fail() {
 /// name the missing days, not just report a total that is off.
 #[tokio::test(flavor = "multi_thread")]
 async fn whole_days_missing_from_the_index_are_named() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let mut fixture = ChainFixture::new(&code_hash);
     let a = shape(1_000, 16, 20);
@@ -1110,7 +1148,7 @@ async fn whole_days_missing_from_the_index_are_named() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_source_that_does_not_qualify_is_inconclusive_not_a_failure() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let mut rows = fixture.daily_rows();
@@ -1134,7 +1172,7 @@ async fn a_source_that_does_not_qualify_is_inconclusive_not_a_failure() {
 /// ckbadger for a chain that moved.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_anchor_that_moves_during_the_walk_is_inconclusive_not_a_failure() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     // Deliberately wrong rows: a moved anchor must outrank them.
@@ -1165,7 +1203,7 @@ async fn an_anchor_that_moves_during_the_walk_is_inconclusive_not_a_failure() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_incomplete_export_is_inconclusive() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let rows = fixture.daily_rows();
@@ -1187,7 +1225,7 @@ async fn an_incomplete_export_is_inconclusive() {
 /// never heard of produces exactly the same numbers.
 #[tokio::test(flavor = "multi_thread")]
 async fn expected_values_do_not_depend_on_the_protocol_registry() {
-    let unregistered = hash_of(0x9999_9999);
+    let unregistered = type_script_of(&hash_of(0x9999_9999));
     let type_hash = type_hash_of(&unregistered);
     let fixture = standard_fixture(&unregistered);
     let rows = fixture.daily_rows();
@@ -1205,19 +1243,23 @@ async fn expected_values_do_not_depend_on_the_protocol_registry() {
     );
 }
 
-/// Review #7: the default (no `--entity`) mode reads the head of the API's
-/// token directory, which `GET /tokens` serves as a `CursorPaginatedResponse`
-/// envelope. Deserializing it as a bare array failed on every run, so the
-/// default mode could never end anything but Inconclusive.
-#[tokio::test(flavor = "multi_thread")]
-async fn default_run_reads_the_token_directory_envelope() {
-    let code_hash = hash_of(0xc0de);
-    let type_hash = type_hash_of(&code_hash);
-    let fixture = standard_fixture(&code_hash);
-    let rows = fixture.daily_rows();
+/// Testnet's incident token (`incident_selectors`), its whole type script
+/// (public testnet data: an xUDT by data1): the fixture's token on testnet IS
+/// it (re-sync round E, round 7, S3).
+fn testnet_incident_token() -> TypeScript {
+    TypeScript {
+        code_hash: "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95".to_string(),
+        hash_type: "data1",
+        args: "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+            .to_string(),
+    }
+}
 
-    let node = mock_node(&fixture).await;
-    let api = mock_api(&fixture, &type_hash, &code_hash, &rows, 100, true).await;
+/// Testnet's incident selector: the token id `incident_selectors` names.
+const TESTNET_INCIDENT: &str = "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a";
+
+/// The `GET /tokens` envelope listing `type_hash`, mounted on `api`.
+async fn mount_directory(api: &MockServer, type_hash: &str) {
     Mock::given(method("GET"))
         .and(path("/api/v1/tokens"))
         .and(query_param("limit", "8"))
@@ -1227,15 +1269,36 @@ async fn default_run_reads_the_token_directory_envelope() {
             "hasMore": false,
             "nextCursor": null,
         })))
-        .mount(&api)
+        .mount(api)
         .await;
+}
+
+/// Review #7: the default (no `--entity`) mode reads the head of the API's
+/// token directory, which `GET /tokens` serves as a `CursorPaginatedResponse`
+/// envelope. Deserializing it as a bare array failed on every run, so the
+/// default mode could never end anything but Inconclusive.
+///
+/// Re-sync round E, round 7, S3 (228985d4's re-pin not accepted): on testnet,
+/// the fixture's token IS the incident token (its real type script; its hash
+/// is the selector), so the run has one candidate, the token the directory
+/// lists and the incident selector names, and ends `Pass` with one item
+/// checked: the assertions it held on the "devnet" context, word for word.
+#[tokio::test(flavor = "multi_thread")]
+async fn default_run_reads_the_token_directory_envelope() {
+    let code_hash = testnet_incident_token();
+    let type_hash = type_hash_of(&code_hash);
+    assert_eq!(type_hash, TESTNET_INCIDENT, "the incident token's script");
+    let fixture = standard_fixture(&code_hash);
+    let rows = fixture.daily_rows();
+
+    let node = mock_node(&fixture).await;
+    let api = mock_api(&fixture, &type_hash, &code_hash, &rows, 100, true).await;
+    mount_directory(&api, &type_hash).await;
     let dir = tempfile::tempdir().unwrap();
     let declaration_path = declaration(dir.path(), NODE_VERSION);
 
-    // A network with no incident selectors: the directory is the only source
-    // of candidates, so a directory that cannot be read leaves nothing.
     let wiring = Wiring {
-        network: "devnet",
+        network: "testnet",
         entities: vec![],
         ..wiring(&api, &node, &declaration_path, &type_hash)
     };
@@ -1256,12 +1319,57 @@ async fn default_run_reads_the_token_directory_envelope() {
     );
 }
 
+/// The default mode with a directory token beside an incident selector the
+/// export does not return (228985d4's assertions, a real behaviour, kept as
+/// their own test; round 7, S3): the directory's token is read from the
+/// envelope and matched, and the run is not complete because of the incident
+/// selector alone. The detail is pinned whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn default_run_names_an_incident_selector_the_export_does_not_return() {
+    let code_hash = type_script_of(&hash_of(0xc0de));
+    let type_hash = type_hash_of(&code_hash);
+    let fixture = standard_fixture(&code_hash);
+    let rows = fixture.daily_rows();
+
+    let node = mock_node(&fixture).await;
+    let api = mock_api(&fixture, &type_hash, &code_hash, &rows, 100, true).await;
+    mount_directory(&api, &type_hash).await;
+    let dir = tempfile::tempdir().unwrap();
+    let declaration_path = declaration(dir.path(), NODE_VERSION);
+
+    let wiring = Wiring {
+        network: "testnet",
+        entities: vec![],
+        ..wiring(&api, &node, &declaration_path, &type_hash)
+    };
+    let result = run_check(wiring).await;
+
+    assert_eq!(
+        result.status,
+        CheckStatus::Inconclusive,
+        "detail: {:?}, findings: {:?}",
+        result.detail,
+        result.findings
+    );
+    assert_eq!(
+        result.detail.as_deref(),
+        Some(
+            format!(
+                "1 entity/entities matched chain-derived amounts under indexed_chain_time \
+                 (calendar not independently verified), but the run is not complete: \
+                 token:{TESTNET_INCIDENT}: the export did not return this entity"
+            )
+            .as_str()
+        )
+    );
+}
+
 /// Review #12: a requested selector of a family this delivery does not cover
 /// used to be dropped silently whenever a token selector was also present, so
 /// the run could end Pass (exit 0) with a manifest that never mentioned it.
 #[tokio::test(flavor = "multi_thread")]
 async fn token_plus_spore_selectors_end_inconclusive_and_name_the_spore_one() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let rows = fixture.daily_rows();
@@ -1318,7 +1426,7 @@ async fn token_plus_spore_selectors_end_inconclusive_and_name_the_spore_one() {
 /// the spend it exists to bound.
 #[tokio::test(flavor = "multi_thread")]
 async fn rpc_budget_spend_equals_the_requests_the_node_received() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let rows = fixture.daily_rows();
@@ -1350,7 +1458,7 @@ async fn rpc_budget_spend_equals_the_requests_the_node_received() {
 /// canonical `0x` + lowercase form, and the export is keyed by the latter.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bare_uppercase_entity_id_selects_the_same_entity() {
-    let code_hash = hash_of(0xc0de);
+    let code_hash = type_script_of(&hash_of(0xc0de));
     let type_hash = type_hash_of(&code_hash);
     let fixture = standard_fixture(&code_hash);
     let rows = fixture.daily_rows();

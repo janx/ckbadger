@@ -119,6 +119,49 @@ it('says a registration its item does not state, and draws no term for it', asyn
   expect(fact('Expires')).toHaveTextContent('2030-03-18');
   expect(screen.queryAllByRole('alert')).toEqual([]);
 });
+// Re-sync round D, rules 3 and 4: an account no DAS witness has named has no name (`name: null`;
+// the API served its id in hex as its name) and no registration; no version's witness is read.
+// The page stands on what the cell says: titled as a .bit account, named by its id.
+it('shows an account no witness has named by its id, as a .bit account', async () => {
+  const { registeredAt: _stated, ...item } = identityItem('dotbit');
+  vi.mocked(api.getDotbitItemDetail).mockResolvedValue({ ...item, name: null, bitCells: [] });
+  const protocol = structuredClone(evidence);
+  (protocol.versions as unknown[]).splice(
+    0,
+    protocol.versions.length,
+    ...protocol.versions.map((version) => ({
+      ...version,
+      decoded: {
+        accountId: version.decoded.accountId,
+        nextAccountId: null,
+        nextAccountName: null,
+        expiredAt: version.decoded.expiredAt,
+        owner: version.decoded.owner,
+        manager: version.decoded.manager,
+        lockUnreadable: null,
+        witnessUnreadable: 'the transaction carries no AccountCellData witness for output 0',
+      },
+    }))
+  );
+  vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
+  render(<Page identityId={evidence.itemId} />);
+  const heading = await screen.findByRole('heading', { level: 1 });
+  expect(heading).toHaveTextContent(/^\.bit account$/);
+  const header = heading.closest('header')!;
+  const id = header.querySelector<HTMLElement>('[data-head-id]');
+  expect(id).not.toBeNull();
+  expect(id).toHaveAttribute('title', evidence.itemId);
+  expect(within(header).getByRole('button', { name: 'copy account id' })).toBeInTheDocument();
+  expect(screen.queryAllByRole('alert')).toEqual([]);
+});
+
+it('names a named account by its name, with no id in its head', async () => {
+  render(<Page identityId={evidence.itemId} />);
+  const heading = await screen.findByRole('heading', { level: 1 });
+  const header = heading.closest('header')!;
+  expect(header.querySelector('[data-head-id]')).toBeNull();
+  expect(within(header).queryByRole('button', { name: 'copy account id' })).toBeNull();
+});
 it('keeps recycled identity history while showing no live capacity', async () => {
   vi.mocked(api.getDotbitItemDetail).mockResolvedValue({
     ...identityItem('dotbit'),

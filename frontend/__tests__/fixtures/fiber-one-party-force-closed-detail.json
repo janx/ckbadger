@@ -1,0 +1,51 @@
+{
+  "capacity": "50000000000",
+  "channelId": "0x0cea737730a39a0575919d5b52fed98bfa3050bc49f25e0076de61cf5e747d08",
+  "closeBlock": 18,
+  "closeCommitmentChannelId": null,
+  "closeTimestamp": "1790049600000",
+  "closeTxHash": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+  "commitmentTxHash": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b",
+  "delayEpoch": "11529496521045180422",
+  "delayEpochDecoded": {
+    "epochs": 6,
+    "index": 0,
+    "length": 256
+  },
+  "delaySince": null,
+  "fundingOutputIndex": 0,
+  "fundingTxHash": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc87",
+  "lifetimeAnchorBlock": 18,
+  "observedLifetimeMs": "9600000",
+  "observedParties": [
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqfpyysjzgfpyysjzgfpyysjzgfpyysjzggvtf6u9",
+      "lockScriptHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+      "lockScriptName": null,
+      "lockScriptNameBy": null
+    }
+  ],
+  "openBlock": 2,
+  "openTimestamp": "1790040000000",
+  "participants": ["0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7"],
+  "settlementBlock": null,
+  "settlementTimestamp": null,
+  "settlementTxHash": null,
+  "state": "forceClosed",
+  "timeline": [
+    {
+      "blockNumber": 2,
+      "event": "open",
+      "timestamp": "1790040000000",
+      "txHash": "0x83e9d79c73bb11ffeb9cf93acdcffcdb981447d2f050d6aa9859c435b0a1fc87"
+    },
+    {
+      "blockNumber": 18,
+      "event": "forceClose",
+      "timestamp": "1790049600000",
+      "txHash": "0xdf978dfab701e650ea37e8a3bdc1c48cccaa5ee9c04a010ca482b160b5bf6b7b"
+    }
+  ],
+  "udtAmount": null,
+  "udtTypeHash": null
+}

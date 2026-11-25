@@ -3,7 +3,12 @@
 import type { FiberChannelDetail } from '@/lib/api';
 import { FIBER_COLORS } from '@/lib/design-tokens';
 import { formatBlockNumber } from '@/lib/format-block';
-import { epochDelayWords, fiberDuration } from '@/lib/fiber-format';
+import {
+  commitmentDelay,
+  fiberDuration,
+  saysWhoActed,
+  type FiberCommitmentDelay,
+} from '@/lib/fiber-format';
 import { formatUtc8Date } from '@/lib/utils';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
@@ -35,6 +40,24 @@ const NAME_STEP = descentPx(SVG_TEXT.value) + lineAscentPx(SVG_TEXT.label);
 const LINE_STEP = tightLinePx(SVG_TEXT.label);
 /** The svg keeps 2.25 px over its highest word and under its lowest. */
 const EDGE = 2.25;
+
+/**
+ * The wait after a force close as the timeline labels it (re-sync round B, rule 5): a relative
+ * epoch delay in words; for any other delay, no wait is computed; the P2WSH delay is in the witness
+ * script, which the chain shows only when the commitment is spent. Each as long as the longest
+ * epoch wait ("settled · wait 1 2/3 epochs"), so it stands where that one stands.
+ */
+function waitLabel(delay: FiberCommitmentDelay, settled: boolean): string {
+  const state = settled ? 'settled' : 'not settled';
+  switch (delay.kind) {
+    case 'relativeEpoch':
+      return `${state} · wait ${delay.words}`;
+    case 'since':
+      return `${state} · wait not computed`;
+    case 'witnessScript':
+      return `${state} · delay in witness`;
+  }
+}
 
 interface Point {
   key: string;
@@ -68,9 +91,7 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
     `${id} lifetime`
   );
   const forced = channel.state === 'forceClosed' || channel.state === 'settled';
-  const delay = forced
-    ? epochDelayWords(required(channel.delayEpochDecoded, 'a decoded commitment delay', id))
-    : null;
+  const delay = forced ? commitmentDelay(channel, `Fiber channel ${id}`) : null;
   const tOpen = ms(channel.openTimestamp, 'open time');
   const points: Point[] = [
     { key: 'open', t: tOpen, block: channel.openBlock, label: 'opened', place: 'below-start' },
@@ -89,7 +110,13 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
       key: 'close',
       t: ms(required(channel.closeTimestamp, 'a close time', id), 'close time'),
       block: required(channel.closeBlock, 'a close block', id),
-      label: forced ? 'force-closed' : 'closed together',
+      // one fact, one wording: the point says what the svg's name says (re-sync round E, round
+      // 6, L6); "closed together" only where the row shows the two
+      label: forced
+        ? 'force-closed'
+        : saysWhoActed(channel)
+          ? 'closed together'
+          : 'funding cell spent',
       // A force close starts the wait, and above the line at the wait's right end stands its own
       // label ("settled", or "not settled · wait …" while it runs): the close goes under the line,
       // settled or not (readability 2026-11-18: above it, "force-closed" met the wait's words).
@@ -108,7 +135,7 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
       // past the svg or met "force-closed". Here it is 23 glyphs at 12.5 px, 172.5 px, ending 6 px
       // right of the settlement, 40 px in from the svg's right side: from W − 206.5, above the line,
       // where no other word stands.
-      label: `settled · wait ${delay}`,
+      label: waitLabel(required(delay, 'a delay', id), true),
       place: 'above-end',
     });
   const waiting = channel.state === 'forceClosed';
@@ -127,10 +154,14 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
     channel.state === 'open'
       ? `Opened, open for ${lifetime} at the indexed tip`
       : channel.state === 'cooperativelyClosed'
-        ? `Opened, closed together ${lifetime} later`
+        ? saysWhoActed(channel)
+          ? `Opened, closed together ${lifetime} later`
+          : `Opened, funding cell spent ${lifetime} later`
         : channel.state === 'forceClosed'
           ? `Opened, force-closed ${lifetime} later, not settled yet`
-          : `Opened, force-closed ${lifetime} later, settled after a wait of ${delay}`;
+          : delay?.kind === 'relativeEpoch'
+            ? `Opened, force-closed ${lifetime} later, settled after a wait of ${delay.words}`
+            : `Opened, force-closed ${lifetime} later, then settled`;
   return (
     <div ref={box} className="min-w-0">
       <svg
@@ -157,7 +188,9 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
           fill={FIBER_COLORS.open}
         >
           open {lifetime}
-          {channel.state === 'open' ? ' so far' : ''} · payments off chain
+          {channel.state === 'open' ? ' so far' : ''}
+          {/* Re-sync round E, round 4, J6: payments only where the row shows the two. */}
+          {saysWhoActed(channel) ? ' · payments off chain' : ''}
         </text>
         {third && (
           <line
@@ -190,7 +223,7 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
               fontSize={SVG_TEXT.value}
               fill={FIBER_COLORS.count}
             >
-              not settled · wait {delay}
+              {waitLabel(required(delay, 'a delay', id), false)}
             </text>
           </>
         )}

@@ -1,5 +1,5 @@
-use ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_TESTNET;
-use ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID_TESTNET;
+use ckbadger_indexer::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET;
+use ckbadger_indexer::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID;
 use ckbadger_indexer::parser::mnft::{
     MNFT_CLASS_CODE_HASH, MNFT_ISSUER_CODE_HASH, MNFT_TOKEN_CODE_HASH,
 };
@@ -81,6 +81,18 @@ pub(crate) fn encode_molecule_dynvec(items: &[Vec<u8>]) -> Vec<u8> {
 }
 
 pub(crate) fn encode_dotbit_account_cell_witness(account_id: &[u8; 20], account: &str) -> String {
+    encode_dotbit_account_cell_witness_at(account_id, account, 0, 0)
+}
+
+/// A DAS AccountCellData v3 witness naming `account_id` as `account` and
+/// stating its `registered_at` (entity field 2; 0 is read as unknown) and
+/// `status` (field 6).
+pub(crate) fn encode_dotbit_account_cell_witness_at(
+    account_id: &[u8; 20],
+    account: &str,
+    registered_at: u64,
+    status: u8,
+) -> String {
     let account_items = account
         .strip_suffix(".bit")
         .unwrap_or(account)
@@ -95,11 +107,11 @@ pub(crate) fn encode_dotbit_account_cell_witness(account_id: &[u8; 20], account:
     let entity = encode_molecule_table(&[
         account_id.to_vec(),
         encode_molecule_dynvec(&account_items),
+        registered_at.to_le_bytes().to_vec(),
         0u64.to_le_bytes().to_vec(),
         0u64.to_le_bytes().to_vec(),
         0u64.to_le_bytes().to_vec(),
-        0u64.to_le_bytes().to_vec(),
-        vec![0],
+        vec![status],
         encode_molecule_dynvec(&[]),
         vec![0],
         0u64.to_le_bytes().to_vec(),
@@ -125,17 +137,24 @@ pub(crate) fn create_spore_type_script(spore_id: &[u8; 32]) -> Script {
     }
 }
 
+/// The `.bit Cell` type script by the mainnet Type ID: the seams build a
+/// mainnet store (re-sync round E, rule 1: it was the testnet Type ID, which
+/// runs nothing on mainnet and the union of both networks read as a `.bit
+/// Cell` there).
 pub(crate) fn create_bit_cell_type_script() -> Script {
     Script {
-        code_hash: BIT_CELL_CODE_HASH_TESTNET.to_string(),
+        code_hash: BIT_CELL_CODE_HASH_MAINNET.to_string(),
         hash_type: "type".to_string(),
         args: "0x".to_string(),
     }
 }
 
-fn create_testnet_dotbit_account_type_script() -> Script {
+/// The `.bit` AccountCell type script by the mainnet Type ID, for a testnet
+/// capture written to a mainnet store (re-sync round E, rule 1: it was the
+/// testnet Type ID, read as the AccountCell's on mainnet by the union).
+fn create_dotbit_account_type_script() -> Script {
     Script {
-        code_hash: DOTBIT_ACCOUNT_CELL_TYPE_ID_TESTNET.to_string(),
+        code_hash: DOTBIT_ACCOUNT_CELL_TYPE_ID.to_string(),
         hash_type: "type".to_string(),
         args: "0x".to_string(),
     }
@@ -669,7 +688,7 @@ fn failed_testnet_transaction_fixture_with_account_and_bit_cell() -> Vec<BlockRe
             CellOutput {
                 capacity: format!("0x{:x}", 200_00000000u64),
                 lock: fixture_lock_script(&format!("0x{}", "03".repeat(20))),
-                type_: Some(create_testnet_dotbit_account_type_script()),
+                type_: Some(create_dotbit_account_type_script()),
             },
             CellOutput {
                 capacity: format!("0x{:x}", 200_00000000u64),
@@ -718,10 +737,10 @@ fn bulk_build_keeps_simultaneous_account_cell_and_bit_cell_lifecycles_separate()
         snapshot.identities
     );
     assert_eq!(
-        snapshot.identities[account_id.as_slice()].standard,
+        snapshot.identities[&(IdentityStandard::DotBit, account_id.to_vec())].standard,
         IdentityStandard::DotBit
     );
-    let bit_cell = &snapshot.identities[bit_cell_id.as_slice()];
+    let bit_cell = &snapshot.identities[&(IdentityStandard::BitCell, bit_cell_id.to_vec())];
     assert_eq!(bit_cell.standard, IdentityStandard::BitCell);
     assert!(matches!(
         &bit_cell.extra,
@@ -815,7 +834,7 @@ fn bulk_build_object_owner_materializes_spore_cluster_and_bit_cell_state_without
 
     let bit_entry = snapshot
         .identities
-        .get(bit_identity_id.as_slice())
+        .get(&(IdentityStandard::BitCell, bit_identity_id.to_vec()))
         .expect(".bit Cell identity entry exists");
     assert_eq!(bit_entry.standard, IdentityStandard::BitCell);
     assert_eq!(bit_entry.name.as_deref(), Some("20240507.bit"));

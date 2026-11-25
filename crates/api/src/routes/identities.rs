@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use super::assets::{
     build_nft_item_activities_response, decode_activity_cursor, decode_item_id,
-    decode_object_item_cursor, get_live_bit_cell_outpoints_by_identity_ids,
-    list_identity_items_inner, normalize_identity_activity_action_filter,
-    normalize_nft_items_search, normalize_nft_items_status, CollectionActivitiesParams,
-    CollectionActivityResponse, CollectionHolderResponse, CollectionItemResponse,
-    MnftItemActivitiesParams, MnftItemActivityResponse, NftLifecycleStandard, ObjectItemsParams,
+    decode_object_item_cursor, get_live_item_outpoints_by_ids, list_identity_items_inner,
+    normalize_identity_activity_action_filter, normalize_nft_items_search,
+    normalize_nft_items_status, CollectionActivitiesParams, CollectionActivityResponse,
+    CollectionHolderResponse, CollectionItemResponse, MnftItemActivitiesParams,
+    MnftItemActivityResponse, NftLifecycleStandard, ObjectItemsParams,
 };
 use crate::cache::InMemoryCache;
 use crate::response::{
@@ -477,7 +477,7 @@ fn bit_cells_of_account(
     for id in ids {
         let entry = state
             .store
-            .get_identity(&id)
+            .get_identity(ckbadger_store::types::IdentityStandard::BitCell, &id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .ok_or_else(|| {
                 ApiError::internal(format!(
@@ -485,9 +485,8 @@ fn bit_cells_of_account(
                     hex::encode(&id)
                 ))
             })?;
-        let expired_at = match (&entry.standard, entry.is_live, &entry.extra) {
+        let expired_at = match (entry.is_live, &entry.extra) {
             (
-                ckbadger_store::types::IdentityStandard::BitCell,
                 true,
                 ckbadger_store::types::IdentityExtra::BitCell {
                     account_id: named,
@@ -525,18 +524,18 @@ async fn get_dotbit_item_detail(
     let identity_id_bytes = decode_item_id(&identity_id)?;
     let store = state.store.clone();
     let identity_id_bytes_c = identity_id_bytes.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id_bytes_c))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found(".bit item not found"))?;
-
-    if !matches!(
-        entry.standard,
-        ckbadger_store::types::IdentityStandard::DotBit
-    ) {
-        return Err(ApiError::bad_request("Item is not a .bit account"));
-    }
+    // The `.bit` item of the id (`identity_data` is keyed by the standard and
+    // the id): an id only another standard holds is not found here.
+    let entry = tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::DotBit,
+            &identity_id_bytes_c,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found(".bit item not found"))?;
 
     let (expired_at, registered_at, status) = match &entry.extra {
         ckbadger_store::types::IdentityExtra::DotBit {
@@ -614,15 +613,16 @@ async fn get_did_ckb_item_detail(
     let identity_id_bytes = decode_item_id(&identity_id)?;
     let store = state.store.clone();
     let identity_id_bytes_c = identity_id_bytes.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id_bytes_c))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found("did:ckb item not found"))?;
-
-    if entry.standard != ckbadger_store::types::IdentityStandard::DidCkb {
-        return Err(ApiError::bad_request("Item is not a did:ckb identity"));
-    }
+    let entry = tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::DidCkb,
+            &identity_id_bytes_c,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found("did:ckb item not found"))?;
 
     let history_state = state.clone();
     let history_id = identity_id_bytes.clone();
@@ -675,15 +675,16 @@ async fn get_bit_cell_item_detail(
     let identity_id_bytes = decode_item_id(&identity_id)?;
     let store = state.store.clone();
     let identity_id_bytes_c = identity_id_bytes.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id_bytes_c))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found(".bit Cell identity not found"))?;
-
-    if entry.standard != ckbadger_store::types::IdentityStandard::BitCell {
-        return Err(ApiError::bad_request("Item is not a .bit Cell identity"));
-    }
+    let entry = tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::BitCell,
+            &identity_id_bytes_c,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found(".bit Cell identity not found"))?;
     let expired_at = match &entry.extra {
         ckbadger_store::types::IdentityExtra::BitCell { expired_at, .. } => Some(*expired_at),
         _ => {
@@ -694,9 +695,10 @@ async fn get_bit_cell_item_detail(
         }
     };
     let (tx_hash, output_index) = if entry.is_live {
-        let outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let outpoints = get_live_item_outpoints_by_ids(
             state.store.as_ref(),
             state.append_only_store.as_ref(),
+            ckbadger_store::ItemById::BitCell,
             std::slice::from_ref(&identity_id_bytes),
         )?;
         let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
@@ -755,17 +757,18 @@ async fn list_dotbit_item_activities(
         .transpose()?;
     let store = state.store.clone();
     let identity_id_bytes_c = identity_id_bytes.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id_bytes_c))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found(".bit item not found"))?;
-    if !matches!(
-        entry.standard,
-        ckbadger_store::types::IdentityStandard::DotBit
-    ) {
-        return Err(ApiError::bad_request("Item is not a .bit account"));
-    }
+    // The `.bit` item's existence: 404 when the `.bit` standard has no item
+    // of the id, whatever another standard holds under it.
+    tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::DotBit,
+            &identity_id_bytes_c,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found(".bit item not found"))?;
 
     let response = build_nft_item_activities_response(
         &state,
@@ -796,14 +799,16 @@ async fn list_did_ckb_item_activities(
         .transpose()?;
     let store = state.store.clone();
     let identity_id_bytes_c = identity_id_bytes.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id_bytes_c))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found("did:ckb item not found"))?;
-    if entry.standard != ckbadger_store::types::IdentityStandard::DidCkb {
-        return Err(ApiError::bad_request("Item is not a did:ckb identity"));
-    }
+    tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::DidCkb,
+            &identity_id_bytes_c,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found("did:ckb item not found"))?;
 
     let response = build_nft_item_activities_response(
         &state,
@@ -834,14 +839,16 @@ async fn list_bit_cell_item_activities(
         .transpose()?;
     let store = state.store.clone();
     let identity_id_bytes_c = identity_id_bytes.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id_bytes_c))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found(".bit Cell identity not found"))?;
-    if entry.standard != ckbadger_store::types::IdentityStandard::BitCell {
-        return Err(ApiError::bad_request("Item is not a .bit Cell identity"));
-    }
+    tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::BitCell,
+            &identity_id_bytes_c,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found(".bit Cell identity not found"))?;
 
     let response = build_nft_item_activities_response(
         &state,
@@ -1207,16 +1214,19 @@ async fn get_dotcell_item_detail(
     State(state): State<Arc<AppState>>,
     Path(id_or_name): Path<String>,
 ) -> ApiResult<DotCellItemResponse> {
+    let network = state.network();
     let identity_id = decode_dotcell_item_ref(&id_or_name)?;
     let store = state.store.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found(".cell name not found"))?;
-    if entry.standard != ckbadger_store::types::IdentityStandard::DotCell {
-        return Err(ApiError::bad_request("Item is not a .cell name"));
-    }
+    let entry = tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::DotCell,
+            &identity_id,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found(".cell name not found"))?;
     let (
         label,
         namespace_args,
@@ -1292,6 +1302,7 @@ async fn get_dotcell_item_detail(
     let sale = match owner_lock {
         Some(ResolvedLock { lock_hash, entry })
             if ckbadger_indexer::parser::DotCellParser::is_sale_lock(
+                network,
                 &entry.code_hash,
                 entry.hash_type,
             ) =>
@@ -1323,7 +1334,7 @@ async fn get_dotcell_item_detail(
 
     let parent = match parent_id {
         Some(parent_id) => store
-            .get_identity(&parent_id)
+            .get_identity(ckbadger_store::types::IdentityStandard::DotCell, &parent_id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .map(|parent| dotcell_name_ref(&parent_id, &parent))
             .transpose()?,
@@ -1334,9 +1345,10 @@ async fn get_dotcell_item_detail(
         dotcell_children_page(store, &identity_id, None, DOTCELL_CHILDREN_DEFAULT_LIMIT)?;
 
     let live_out_point = if entry.is_live {
-        let outpoints = get_live_bit_cell_outpoints_by_identity_ids(
+        let outpoints = get_live_item_outpoints_by_ids(
             store,
             state.append_only_store.as_ref(),
+            ckbadger_store::ItemById::DotCell,
             std::slice::from_ref(&identity_id.to_vec()),
         )?;
         outpoints
@@ -1434,7 +1446,7 @@ fn dotcell_children_page(
             .list_identity_ids_by_collection(&parent_key, scan_cursor.as_deref(), chunk)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         let entries = store
-            .get_identities(&ids)
+            .get_identities(ckbadger_store::types::IdentityStandard::DotCell, &ids)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         for (child_id, entry) in ids.iter().zip(entries) {
             let child = entry.ok_or_else(|| {
@@ -1444,14 +1456,6 @@ fn dotcell_children_page(
                     hex::encode(child_id)
                 ))
             })?;
-            if child.standard != ckbadger_store::types::IdentityStandard::DotCell {
-                return Err(ApiError::internal(format!(
-                    ".cell sub-name index points at a {} identity: parent_id=0x{}, identity_id=0x{}",
-                    child.standard.as_str(),
-                    hex::encode(parent_id),
-                    hex::encode(child_id)
-                )));
-            }
             if !child.is_live {
                 continue;
             }
@@ -1490,13 +1494,10 @@ async fn list_dotcell_item_children(
         .transpose()?;
     let store = state.store.clone();
     let page = tokio::task::spawn_blocking(move || -> Result<_, ApiRouteError> {
-        let parent = store
-            .get_identity(&parent_id)
+        store
+            .get_identity(ckbadger_store::types::IdentityStandard::DotCell, &parent_id)
             .map_err(|e| ApiError::internal(e.to_string()))?
             .ok_or_else(|| ApiError::not_found(".cell name not found"))?;
-        if parent.standard != ckbadger_store::types::IdentityStandard::DotCell {
-            return Err(ApiError::bad_request("Item is not a .cell name"));
-        }
         dotcell_children_page(store.as_ref(), &parent_id, cursor, limit)
     })
     .await
@@ -1523,14 +1524,16 @@ async fn list_dotcell_item_activities(
         .map(decode_activity_cursor)
         .transpose()?;
     let store = state.store.clone();
-    let entry = tokio::task::spawn_blocking(move || store.get_identity(&identity_id))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found(".cell name not found"))?;
-    if entry.standard != ckbadger_store::types::IdentityStandard::DotCell {
-        return Err(ApiError::bad_request("Item is not a .cell name"));
-    }
+    tokio::task::spawn_blocking(move || {
+        store.get_identity(
+            ckbadger_store::types::IdentityStandard::DotCell,
+            &identity_id,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found(".cell name not found"))?;
 
     let response = build_nft_item_activities_response(
         &state,

@@ -341,17 +341,27 @@ describe('protocol action metadata — in one quiet line', () => {
           protocol: 'fiber',
           protocolName: 'Fiber',
           action: 'channel_close',
+          // re-pinned on purpose (re-sync round B, rule 5): the funding cell's out point as the
+          // indexer writes it, and the channel the API resolved for it; the row names and links
+          // the channel (it read an invented `0x…:0` form no API sends, and linked the cell)
           metadata: {
-            channelOutpoint: '0x0d3870bb00000000000000000000000000000000000000000000000000006e26:0',
+            channelOutpoint: `0x0d3870bb${'00'.repeat(26)}6e2600000000`,
             capacity: '75000000000',
+          },
+          fiberChannel: {
+            channelId: `0x5c2d61a7${'00'.repeat(26)}91f0`,
+            noChannel: false,
+            cell: { txHash: `0x0d3870bb${'00'.repeat(26)}6e26`, index: 0 },
           },
         }}
       />
     );
-    expect(document.body).toHaveTextContent('channel 0x0d3870bb…006e26:0 · 750 CKB');
-    // The channel's out point is its funding cell: it opens that cell's page.
-    const channel = screen.getByRole('link', { name: '0x0d3870bb…006e26:0' });
-    expect(channel).toHaveAttribute('href', expect.stringMatching(/\/cell\/0x0d3870bb0+6e26-0$/));
+    expect(document.body).toHaveTextContent('channel 0x5c2d61a7…0091f0 · 750 CKB');
+    const channel = screen.getByRole('link', { name: '0x5c2d61a7…0091f0' });
+    expect(channel).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/fiber\/channels\/0x5c2d61a70+91f0$/)
+    );
     expect(channel).toHaveClass('underline');
   });
 

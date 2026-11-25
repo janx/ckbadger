@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "CKBFS"
 description = "CKBFS is a protocol designed to describe a witnesses based file storage system."
 website = "https://talk.nervos.org/t/ckbfs-protocol-a-standard-for-witnesses-based-content-storage-system/8342"
@@ -8,19 +16,27 @@ category = "ckbfs"
 canonical_ref_hash = "0x31e6376287d223b8c0410d562fb422f04d1d617b2947596a14c3d2efb7218d3a"
 version_hash = "0x31e6376287d223b8c0410d562fb422f04d1d617b2947596a14c3d2efb7218d3a"
 canonical_hash_type = "data1"
+# code-tsao/ckbfs@4ee6689b contracts/ckbfs/src/entry.rs:250-262 finds its cells by its own script hash (load_script_hash)
+binary_pairs = "validated"
 
 [[mainnet.versions]]
 canonical_ref_hash = "0xb5d13ffe0547c78021c01fe24dce2e959a1ed8edbca3cb93dd2e9f57fb56d695"
 version_hash = "0xb5d13ffe0547c78021c01fe24dce2e959a1ed8edbca3cb93dd2e9f57fb56d695"
 canonical_hash_type = "data1"
+# code-tsao/ckbfs@4ee6689b contracts/ckbfs/src/entry.rs:250-262 finds its cells by its own script hash (load_script_hash)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x31e6376287d223b8c0410d562fb422f04d1d617b2947596a14c3d2efb7218d3a"
 version_hash = "0x31e6376287d223b8c0410d562fb422f04d1d617b2947596a14c3d2efb7218d3a"
 canonical_hash_type = "data1"
+# code-tsao/ckbfs@4ee6689b contracts/ckbfs/src/entry.rs:250-262 finds its cells by its own script hash (load_script_hash)
+binary_pairs = "validated"
 
 [[testnet.versions]]
 canonical_ref_hash = "0xb5d13ffe0547c78021c01fe24dce2e959a1ed8edbca3cb93dd2e9f57fb56d695"
 version_hash = "0xb5d13ffe0547c78021c01fe24dce2e959a1ed8edbca3cb93dd2e9f57fb56d695"
 canonical_hash_type = "data1"
+# code-tsao/ckbfs@4ee6689b contracts/ckbfs/src/entry.rs:250-262 finds its cells by its own script hash (load_script_hash)
+binary_pairs = "validated"

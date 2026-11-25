@@ -461,6 +461,25 @@ impl<K: Eq + std::hash::Hash + Clone> EntityDailyChanges<K> {
         Ok(())
     }
 
+    /// These contributions and `other`'s, block by block in ascending order
+    /// (both are in ascending order: each was accumulated so).
+    pub fn merged(self, other: Self) -> anyhow::Result<Self> {
+        let mut blocks: std::collections::BTreeMap<i64, Vec<EntityDailyBlockMap<K>>> =
+            std::collections::BTreeMap::new();
+        for (block, map) in self.by_block.into_iter().chain(other.by_block) {
+            blocks.entry(block).or_default().push(map);
+        }
+        let mut merged = Self::new();
+        for (block, maps) in blocks {
+            for map in maps {
+                for (key, (capacity, knowledge)) in map {
+                    merged.add(block, key, capacity, knowledge)?;
+                }
+            }
+        }
+        Ok(merged)
+    }
+
     /// Blocks in ascending order with their per-block contributions.
     pub fn by_block(&self) -> &[(i64, EntityDailyBlockMap<K>)] {
         &self.by_block

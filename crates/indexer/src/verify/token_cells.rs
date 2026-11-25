@@ -211,12 +211,13 @@ impl UdtPair {
 /// and the rule is not restated: the candidates are every entry's hashes, and
 /// the rule alone decides.
 ///
-/// Every network's, because the rule is built from every network's entries
-/// (a binary is the same code wherever it is deployed): a cell under a pair
-/// the registry holds on the other network only is filed as a token's on
-/// this one too, so its pair is walked here. Sorted by code hash, then hash
-/// type.
-fn udt_pairs() -> anyhow::Result<Vec<UdtPair>> {
+/// The candidates are every network's hashes; the rule decides for
+/// `network` alone (re-sync round E, rule 1): a `type` reference is a token's
+/// only on the network whose deployment lists it, a validated version's
+/// binary by a data hash type on both (round 5, K1: an `unread` or
+/// `not_validated` version's binary on neither). Sorted by code hash, then
+/// hash type.
+fn udt_pairs(network: crate::parser::registry::Network) -> anyhow::Result<Vec<UdtPair>> {
     let mut code_hashes: BTreeSet<Vec<u8>> = BTreeSet::new();
     for meta in script_labels() {
         for deployments in [meta.mainnet.as_ref(), meta.testnet.as_ref()]
@@ -239,7 +240,8 @@ fn udt_pairs() -> anyhow::Result<Vec<UdtPair>> {
     let mut pairs = Vec::new();
     for code_hash in code_hashes {
         for hash_type in HASH_TYPES {
-            let Some(standard) = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type) else {
+            let Some(standard) = UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type)
+            else {
                 continue;
             };
             pairs.push(UdtPair {
@@ -1388,7 +1390,7 @@ impl Check for TokenRowsMatchNodeCells {
 
         // The walk: the tokens the node holds under every pair.
         let node = Node { ctx, url: rpc_url };
-        let pairs = udt_pairs()?;
+        let pairs = udt_pairs(ctx.registry_network()?)?;
         ensure!(!pairs.is_empty(), "the registry names no UDT pair");
         progress.set_message("the tokens under each pair");
         let mut walks: Vec<(&UdtPair, Vec<Script>)> = Vec::new();
@@ -1602,9 +1604,21 @@ mod tests {
         standard: "xudt_compatible",
     };
 
-    /// USDI Asset's binary by `data1`: a deployment the registry holds on
-    /// testnet only. Its code is a token's on any network it is deployed to
-    /// under a data hash type.
+    /// The sUDT binary of the testnet deployment by `data`
+    /// (`0x48dbf59b…`, `binary_pairs = "validated"`): a deployment the
+    /// metadata lists on testnet only, whose binary pair is both networks'
+    /// (rule 1), so a token's code on a mainnet store too (re-sync round E,
+    /// round 6, M4).
+    const OTHER_NETWORK_SUDT: Pair = Pair {
+        code_hash: "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212",
+        hash_type: "data",
+        standard: "sudt",
+    };
+
+    /// USDI Asset's binary by `data1`, of a deployment the metadata lists on
+    /// testnet only, whose version is `unread` (re-sync round E, round 5,
+    /// K1): no pair of it is registered, on either network, so a cell under
+    /// it is no token's.
     const ELSEWHERE: Pair = Pair {
         code_hash: "0x28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8",
         hash_type: "data1",
@@ -1848,7 +1862,7 @@ mod tests {
                     .collect();
                 holders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
                 let script = cells[0].type_.clone();
-                let standard = [SUDT, XUDT, COMPATIBLE, ELSEWHERE]
+                let standard = [SUDT, XUDT, COMPATIBLE, ELSEWHERE, OTHER_NETWORK_SUDT]
                     .into_iter()
                     .find(|pair| {
                         pair.code_hash == script.code_hash && pair.hash_type == script.hash_type
@@ -3145,27 +3159,56 @@ mod tests {
         assert_eq!(cell_amount(&[0xff; 16]), Some(u128::MAX));
     }
 
-    /// The pairs are the registry's own, of every network: exactly the pairs
-    /// of its `udt`-category entries by THE pair rule (the registry's
-    /// statement, `udt_category_pairs_for_test`), each with the standard the
-    /// rule gives it, the three deployments of the regression among them.
+    /// The pairs are each network's own: exactly the pairs of its
+    /// `udt`-category entries by THE pair rule on that network (the
+    /// registry's statement, `udt_category_pairs_for_test(network)`), each
+    /// with the standard the rule gives it, the three deployments of the
+    /// regression among them, and the other network's `type` reference NOT
+    /// among them; both networks read.
     ///
-    /// Re-pinned in round 2 (item 5): this held that a network's pairs are
-    /// the ones its own entries name (mainnet's without testnet's xUDT
-    /// reference, testnet's without ccBTC's and wCKB's mainnet references).
-    /// The indexer's pair rule is built from both networks' entries, so a
-    /// cell under a pair the registry holds on the other network only is a
-    /// token's cell here too, and its pair must be walked: the pairs are
-    /// every network's.
+    /// RE-PINNED (re-sync round E, round 5, K3; was
+    /// `udt_pairs_are_the_registrys_token_pairs_of_every_network`): its name
+    /// and doc said the pairs were every network's, and its last assertion,
+    /// under "testnet's xUDT reference, beside mainnet's pairs", held
+    /// mainnet's own reference once rule 1 changed the constant (it held
+    /// the union at the base). Rule 1 reads one network's pairs.
     #[test]
-    fn udt_pairs_are_the_registrys_token_pairs_of_every_network() {
-        let pairs = udt_pairs().unwrap();
+    fn udt_pairs_are_each_networks_own_token_pairs() {
+        use crate::parser::registry::Network;
+        for network in [Network::Mainnet, Network::Testnet] {
+            let pairs = udt_pairs(network).unwrap();
+            let ours: Vec<([u8; 32], u8)> = pairs
+                .iter()
+                .map(|pair| (pair.code_hash, pair.hash_type))
+                .collect();
+            let mut registrys: Vec<([u8; 32], u8)> =
+                crate::parser::registry::udt_category_pairs_for_test(network)
+                    .into_iter()
+                    .map(|(_, code_hash, hash_type)| (code_hash, hash_type))
+                    .collect();
+            registrys.sort_unstable();
+            registrys.dedup();
+            assert_eq!(ours, registrys, "{network:?}");
+            // The other network's xUDT reference by `type` is no pair here.
+            let other_xudt = match network {
+                Network::Mainnet => crate::parser::udt::XUDT_CODE_HASH_TYPE_TESTNET,
+                Network::Testnet => crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET,
+            };
+            assert!(
+                !pairs
+                    .iter()
+                    .any(|pair| pair.code_hash_hex() == other_xudt && pair.hash_type == 1),
+                "{network:?}: the other network's xUDT reference"
+            );
+        }
+        let network = Network::Mainnet;
+        let pairs = udt_pairs(network).unwrap();
         let ours: Vec<([u8; 32], u8)> = pairs
             .iter()
             .map(|pair| (pair.code_hash, pair.hash_type))
             .collect();
         let mut registrys: Vec<([u8; 32], u8)> =
-            crate::parser::registry::udt_category_pairs_for_test()
+            crate::parser::registry::udt_category_pairs_for_test(network)
                 .into_iter()
                 .map(|(_, code_hash, hash_type)| (code_hash, hash_type))
                 .collect();
@@ -3183,9 +3226,13 @@ mod tests {
                 })
                 .map(|listed| listed.standard.as_str())
         };
-        for pair in [SUDT, XUDT, COMPATIBLE, ELSEWHERE] {
+        for pair in [SUDT, XUDT, COMPATIBLE] {
             assert_eq!(standard_of(pair), Some(pair.standard), "{}", pair.short());
         }
+        // RE-PINNED (re-sync round E, round 5, K1): ELSEWHERE, the USDI
+        // binary by data1, is an `unread` version's binary: no pair (it was
+        // xudt_compatible).
+        assert_eq!(standard_of(ELSEWHERE), None, "{}", ELSEWHERE.short());
         // ccBTC's and wCKB's deployments, the regression's other two
         for reference in [
             "0x092c2c4a26ea475a8e860c29cf00502103add677705e2ccd8d6fe5af3caa5ae3",
@@ -3198,13 +3245,13 @@ mod tests {
             };
             assert_eq!(standard_of(pair), Some("xudt_compatible"), "{reference}");
         }
-        // testnet's xUDT reference, beside mainnet's pairs
-        let testnet_xudt = Pair {
-            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE,
+        // mainnet's own xUDT reference
+        let mainnet_xudt = Pair {
+            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET,
             hash_type: "type",
             standard: "xudt",
         };
-        assert_eq!(standard_of(testnet_xudt), Some("xudt"));
+        assert_eq!(standard_of(mainnet_xudt), Some("xudt"));
         // a reference is its hash type's alone: ELSEWHERE's binary is no
         // token's code by `type`
         assert_eq!(
@@ -3282,7 +3329,8 @@ mod tests {
     }
 
     fn xudt_pair() -> UdtPair {
-        udt_pairs()
+        let network = crate::parser::registry::Network::Mainnet;
+        udt_pairs(network)
             .unwrap()
             .into_iter()
             .find(|pair| {
@@ -3733,13 +3781,16 @@ mod tests {
         assert!(detail.contains("14 live cell(s)"), "{detail}");
     }
 
-    /// The pairs are every network's: a binary the registry holds on the
-    /// other network only is a token's code on this one too (the indexer's
-    /// pair rule is built from both), so its pair is walked, named on the
-    /// result line, and a token under it without a row is a finding.
+    /// The pairs are every network's: a binary the registry lists on the
+    /// other network only is a token's code on this one too (a binary pair is
+    /// both networks'), so its pair is walked, named on the result line, and a
+    /// token under it without a row is a finding. Re-sync round E, round 6,
+    /// M4: again on a real pair, the testnet-listed sUDT binary by `data` on
+    /// this (mainnet) store; K1 had re-pinned it to `unread`'s subject, which
+    /// is now its own test below.
     #[test]
     fn token_cells_check_walks_a_pair_the_registry_holds_on_the_other_network() {
-        let far = token(ELSEWHERE, &[0xe1; 32]);
+        let far = token(OTHER_NETWORK_SUDT, &[0xe1; 32]);
         let mut node = chain();
         node.extend(cells(&far, 90, &[(1, amount(5))]));
 
@@ -3747,14 +3798,37 @@ mod tests {
         assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
         assert_eq!(result.items_checked, 6);
         let detail = result.detail.unwrap_or_default();
-        let words = format!("{} 1/1", ELSEWHERE.short());
+        let words = format!("{} 1/1", OTHER_NETWORK_SUDT.short());
         assert!(detail.contains(&words), "no {words:?} in: {detail}");
 
         let mut responder = TokenCellsResponder::new(node);
         responder.explorer.tokens.remove(&hash_hex(&far));
         let (entity, details) = one_finding(&check(responder));
-        assert_names(&entity, &details, &far, ELSEWHERE);
+        assert_names(&entity, &details, &far, OTHER_NETWORK_SUDT);
         assert!(details.contains("no token row"), "{details}");
+    }
+
+    /// Re-sync round E, round 5, K1 (its own test since round 6, M4; it stood
+    /// under the name above): an `unread` version registers no binary pair,
+    /// so a cell under ELSEWHERE (the USDI binary by data1) is no token's: the
+    /// check walks no pair of it, and a token there without a row is no
+    /// finding.
+    #[test]
+    fn token_cells_check_walks_no_pair_of_an_unread_binary() {
+        let far = token(ELSEWHERE, &[0xe1; 32]);
+        let mut node = chain();
+        node.extend(cells(&far, 90, &[(1, amount(5))]));
+
+        let result = check(TokenCellsResponder::new(node.clone()));
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
+        assert_eq!(result.items_checked, 5);
+        let detail = result.detail.unwrap_or_default();
+        assert!(!detail.contains(&ELSEWHERE.short()), "{detail}");
+
+        let mut responder = TokenCellsResponder::new(node);
+        responder.explorer.tokens.remove(&hash_hex(&far));
+        let result = check(responder);
+        assert_eq!(result.status, CheckStatus::Pass, "{:?}", result.findings);
     }
 
     /// A holder the explorer lists and the node holds no cell for: the

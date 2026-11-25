@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "did:ckb"
 description = "Decentralized Identifier (DID) method specification that utilizes the Nervos CKB (Common Knowledge Base) blockchain for creating, updating, and deactivating DIDs."
 website = "https://github.com/web5fans/did-ckb"
@@ -8,9 +16,13 @@ category = "web5-did"
 canonical_ref_hash = "0x4a06164dc34dccade5afe3e847a97b6db743e79f5477fa3295acf02849c5984a"
 version_hash = "0x079bb8c1dfb249f60d932f4b1a60fa5cb2a36af3653ac09464f262e2f3f682a9"
 canonical_hash_type = "type"
+# web5fans/did-ckb@main (f37c14af; entry.rs unchanged since 2025-10-09, deployed 2025-11-27) contracts/did-ckb-ts/src/entry.rs:85-88 check_type_id(0, 20) on its own group (GroupInput, GroupOutput)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x510150477b10d6ab551a509b71265f3164e9fd4137fcb5a4322f49f03092c7c5"
 version_hash = "0x079bb8c1dfb249f60d932f4b1a60fa5cb2a36af3653ac09464f262e2f3f682a9"
 canonical_hash_type = "type"
+# web5fans/did-ckb@main (f37c14af; entry.rs unchanged since 2025-10-09, deployed 2025-11-27) contracts/did-ckb-ts/src/entry.rs:85-88 check_type_id(0, 20) on its own group (GroupInput, GroupOutput)
+binary_pairs = "validated"

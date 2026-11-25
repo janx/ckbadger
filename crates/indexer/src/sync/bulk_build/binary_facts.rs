@@ -14,6 +14,7 @@
 //! fixture block may be therefore belongs in the converter, the one point
 //! every such block passes.
 
+use crate::parser::registry::Network;
 use anyhow::{anyhow, Result};
 use ckb_types::prelude::*;
 
@@ -75,9 +76,13 @@ pub(crate) struct RawCkbBlock {
 /// triple.
 ///
 /// Output ranges start at 0 and are remapped by the caller.
+///
+/// `network` is the network the indexer serves (`Config::network`): the
+/// one read of a protocol cell names the network's `.cell` namespace by it.
 pub(crate) fn parse_block_to_facts(
     raw: &RawCkbBlock,
     interner: &IdentityInterner,
+    network: Network,
 ) -> Result<(BlockFacts, Vec<TxFacts>, Vec<CellFacts>)> {
     let header = raw.block.header();
 
@@ -267,6 +272,10 @@ pub(crate) fn parse_block_to_facts(
         let cycles = parse_binary_tx_cycles(raw, tx_position, block_number, &tx_hash)?;
 
         // -- Witness handling (for DotBit) -----------------------------------
+        // The bulk sync reads a cellbase's witnesses too; the live path does
+        // not (`sync/batch.rs`, `!tx_data.is_cellbase`). A cellbase holds no
+        // AccountCell, so since N1 nothing is written from its DAS action on
+        // either path (re-sync round E, round 7, S2).
 
         let witnesses = tx_data.witnesses();
         let witness_bundle = parse_binary_dotbit_witnesses(&witnesses);
@@ -382,9 +391,13 @@ pub(crate) fn parse_block_to_facts(
                 type_hash_type,
                 type_args_bytes.as_deref(),
             ) {
-                (Some(code_hash), Some(hash_type), Some(type_args)) => {
-                    cell_semantic_tag(code_hash, hash_type, type_args, (&tx_hash, output_index))
-                }
+                (Some(code_hash), Some(hash_type), Some(type_args)) => cell_semantic_tag(
+                    network,
+                    code_hash,
+                    hash_type,
+                    type_args,
+                    (&tx_hash, output_index),
+                ),
                 _ => CellSemanticTag::Plain,
             };
 
@@ -466,11 +479,13 @@ pub(crate) fn parse_block_to_facts(
                     parse_protocol_facts(
                         &parsed_cell,
                         semantic_tag,
+                        network,
                         &witness_bundle,
                         own_witness.as_deref(),
                         &tx_hash,
-                        output_index_i16,
-                    )?
+                        output_index,
+                        block_number,
+                    )
                 }
                 // Witnesses are read only for an extension in witness mode.
                 ProtocolFactsSource::XudtExtensions => {
@@ -700,12 +715,16 @@ fn parse_binary_dotbit_witnesses(witnesses: &ckb_types::packed::BytesVec) -> Dot
 /// the pair's classification. Production classifies a cell by
 /// [`cell_semantic_tag`], with the cell's own type args.
 #[cfg(test)]
-fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTag {
-    cell_semantic_tag(code_hash, hash_type, &[0u8; 32], (&[0u8; 32], 0))
+fn code_hash_to_semantic_tag(
+    network: crate::parser::registry::Network,
+    code_hash: &[u8],
+    hash_type: i16,
+) -> CellSemanticTag {
+    cell_semantic_tag(network, code_hash, hash_type, &[0u8; 32], (&[0u8; 32], 0))
 }
 
 /// Classify a cell's semantic tag from its type script: its `code_hash`
-/// bytes and `hash_type`, keyed on the network-agnostic `PROTOCOL_REGISTRY`,
+/// bytes and `hash_type`, by the registry's pairs of `network` (the store's),
 /// and, for the one pair whose cells the args tell apart, its `type_args`.
 /// `created_by` (transaction hash, output index) names the cell in the log.
 ///
@@ -724,12 +743,13 @@ fn code_hash_to_semantic_tag(code_hash: &[u8], hash_type: i16) -> CellSemanticTa
 /// `parser::did_ckb`'s module doc says what is known and how). The args are
 /// read in that arm alone.
 fn cell_semantic_tag(
+    network: crate::parser::registry::Network,
     code_hash: &[u8],
     hash_type: i16,
     type_args: &[u8],
     created_by: (&[u8; 32], usize),
 ) -> CellSemanticTag {
-    if let Some(standard) = UdtParser::is_udt_code_hash_bytes(code_hash, hash_type) {
+    if let Some(standard) = UdtParser::is_udt_code_hash_bytes(network, code_hash, hash_type) {
         return CellSemanticTag::of_udt(standard);
     }
 
@@ -737,7 +757,7 @@ fn cell_semantic_tag(
     // fail to compile here rather than silently classify as `Plain`, which is
     // how did:ckb went unindexed through every from-genesis re-sync while the
     // live-sync classifiers handled it correctly.
-    match PROTOCOL_REGISTRY.protocol(code_hash, hash_type) {
+    match PROTOCOL_REGISTRY.protocol_on(network, code_hash, hash_type) {
         Some(ProtocolScript::Dao) => CellSemanticTag::Dao,
         Some(ProtocolScript::DotbitAccount) => CellSemanticTag::Dotbit,
         Some(ProtocolScript::BitCell) => CellSemanticTag::BitCell,
@@ -925,12 +945,13 @@ fn compute_cell_weighted_chunks(blocks: &[RawCkbBlock]) -> Vec<(usize, usize)> {
 fn build_facts_arena_serial(
     blocks: &[RawCkbBlock],
     interner: &IdentityInterner,
+    network: Network,
 ) -> Result<(super::facts::FactsArena, u64)> {
     let mut arena = super::facts::FactsArena::default();
     let mut total_cells: u64 = 0;
 
     for raw in blocks {
-        let (block_facts, txs, cells) = parse_block_to_facts(raw, interner)?;
+        let (block_facts, txs, cells) = parse_block_to_facts(raw, interner, network)?;
         let tx_start = arena.txs.len();
         let cell_start = arena.cells.len();
         total_cells += cells.len() as u64;
@@ -959,6 +980,7 @@ fn build_facts_arena_serial(
 pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
     blocks: &[RawCkbBlock],
     interner: &IdentityInterner,
+    network: Network,
 ) -> Result<(super::facts::FactsArena, FactsTimingBreakdown)> {
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -982,7 +1004,7 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
     // cells averaged 0.30x speedup (3.3x slowdown) with par_iter.
     if total_cells_estimate < 50_000 {
         let start = Instant::now();
-        let (arena, cell_count) = build_facts_arena_serial(blocks, interner)?;
+        let (arena, cell_count) = build_facts_arena_serial(blocks, interner, network)?;
         let elapsed = start.elapsed();
         let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
         let (intern_total, intern_slow) = interner.drain_counters();
@@ -1019,7 +1041,7 @@ pub(crate) fn build_bulk_facts_arena_from_raw_blocks(
             let mut chunk_cells: u64 = 0;
 
             for raw in chunk {
-                let (block_facts, txs, cells) = parse_block_to_facts(raw, interner)?;
+                let (block_facts, txs, cells) = parse_block_to_facts(raw, interner, network)?;
                 let tx_start = sub_arena.txs.len();
                 let cell_start = sub_arena.cells.len();
                 chunk_cells += cells.len() as u64;
@@ -1351,12 +1373,13 @@ fn ensure_cellbase_first_and_only(
 pub(crate) fn build_bulk_facts_arena_from_rpc_blocks(
     blocks: &[crate::rpc::BlockResponseWithCycles],
     interner: &IdentityInterner,
+    network: Network,
 ) -> Result<(super::facts::FactsArena, FactsTimingBreakdown)> {
     let raw_blocks = blocks
         .iter()
         .map(raw_block_from_rpc)
         .collect::<Result<Vec<_>>>()?;
-    build_bulk_facts_arena_from_raw_blocks(&raw_blocks, interner)
+    build_bulk_facts_arena_from_raw_blocks(&raw_blocks, interner, network)
 }
 
 fn rpc_digits<'a>(value: &'a str, field: &str) -> Result<&'a str> {
@@ -1466,7 +1489,7 @@ mod tests {
                 Some(script(sudt, 1, &[0x22; 32])),
             );
             let interner = IdentityInterner::default();
-            let (_, _, cells) = parse_block_to_facts(&raw, &interner).unwrap();
+            let (_, _, cells) = parse_block_to_facts(&raw, &interner, Network::Mainnet).unwrap();
             assert_eq!(cells.len(), 1);
             let view = interner.snapshot_for_reads();
             let info = super::super::super::cell_facts_to_live_cell_info(&cells[0], &view).unwrap();
@@ -1500,7 +1523,7 @@ mod tests {
             assert!(lock.args().raw_data().is_empty());
 
             let raw = block_with_output(lock, None);
-            let err = parse_block_to_facts(&raw, &IdentityInterner::default())
+            let err = parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet)
                 .expect_err("non-canonical script must fail")
                 .to_string();
             assert!(
@@ -1515,7 +1538,7 @@ mod tests {
                 script([0x9b; 32], 1, &[0x11; 20]),
                 Some(packed::Script::new_unchecked(raw_extra_field_type_script())),
             );
-            let err = parse_block_to_facts(&raw, &IdentityInterner::default())
+            let err = parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet)
                 .expect_err("non-canonical type script must fail")
                 .to_string();
             assert!(
@@ -1565,7 +1588,7 @@ mod tests {
         // The historical "no type script" case reduces to Plain at the call site;
         // the classifier itself maps any unregistered code_hash to Plain.
         assert_eq!(
-            code_hash_to_semantic_tag(&[0u8; 32], -1),
+            code_hash_to_semantic_tag(Network::Mainnet, &[0u8; 32], -1),
             CellSemanticTag::Plain
         );
     }
@@ -1574,7 +1597,10 @@ mod tests {
     fn classify_dao_cell() {
         let hash = hex::decode("82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e")
             .unwrap();
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Dao);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Dao
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1752,7 +1778,7 @@ mod tests {
             args: hex(args),
         };
         let xudt = |args: &[u8]| Script {
-            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+            code_hash: crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
             hash_type: "type".to_string(),
             args: hex(args),
         };
@@ -1805,12 +1831,14 @@ mod tests {
         let seams = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
+            Network::Mainnet,
         )
         .expect("the seams' way into the facts builder")
         .0;
         let bulk = build_bulk_facts_arena_from_raw_blocks(
             &[raw_block_from_rpc(&block).expect("a block a node serves")],
             &IdentityInterner::default(),
+            Network::Mainnet,
         )
         .expect("the bulk sync's facts builder")
         .0;
@@ -1899,10 +1927,11 @@ mod tests {
     /// match yields a UDT tag, and no UDT pair falls through to a non-UDT one.
     #[test]
     fn every_registered_pairs_tag_has_the_standard_its_pair_runs() {
+        let network = crate::parser::registry::Network::Mainnet;
         let (compatible_code, compatible_hash_type) =
             crate::parser::registry::a_compatible_pair_for_test();
         let mut pairs: Vec<(Vec<u8>, i16)> = PROTOCOL_REGISTRY
-            .protocol_pairs()
+            .protocol_pairs_on(network)
             .flat_map(|((code_hash, _), _)| {
                 [0i16, 1, 2, 4].map(|hash_type| (code_hash.to_vec(), hash_type))
             })
@@ -1910,8 +1939,9 @@ mod tests {
         pairs.push((compatible_code.to_vec(), i16::from(compatible_hash_type)));
         let mut standards = std::collections::BTreeSet::new();
         for (code_hash, hash_type) in pairs {
-            let by_tag = code_hash_to_semantic_tag(&code_hash, hash_type).udt_standard();
-            let by_pair = UdtParser::is_udt_code_hash_bytes(&code_hash, hash_type);
+            let by_tag =
+                code_hash_to_semantic_tag(Network::Mainnet, &code_hash, hash_type).udt_standard();
+            let by_pair = UdtParser::is_udt_code_hash_bytes(network, &code_hash, hash_type);
             assert_eq!(
                 by_tag,
                 by_pair,
@@ -1941,8 +1971,9 @@ mod tests {
     /// here), as long as the family is registered with category `udt`.
     #[test]
     fn every_udt_category_pair_has_its_amount_through_the_production_builder() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::rpc::{CellOutput, Script};
-        let pairs = crate::parser::registry::udt_category_pairs_for_test();
+        let pairs = crate::parser::registry::udt_category_pairs_for_test(network);
         for slug in ["simple-udt", "xudt", "stable-asset"] {
             assert!(
                 pairs.iter().any(|(listed, ..)| listed == slug),
@@ -1979,6 +2010,7 @@ mod tests {
         let arena = build_bulk_facts_arena_from_raw_blocks(
             &[raw_block_from_rpc(&block).expect("a block a node serves")],
             &IdentityInterner::default(),
+            Network::Mainnet,
         )
         .expect("the bulk sync's facts builder")
         .0;
@@ -2044,7 +2076,7 @@ mod tests {
                     "outputs": [
                         {
                             "capacity": "0x34e62ce00", "lock": lock,
-                            "type": { "code_hash": crate::parser::udt::XUDT_CODE_HASH_TYPE, "hash_type": "type", "args": h(0x5c) },
+                            "type": { "code_hash": crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET, "hash_type": "type", "args": h(0x5c) },
                         },
                         { "capacity": "0x2540be400", "lock": lock, "type": null },
                     ],
@@ -2317,6 +2349,7 @@ mod tests {
         let error = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
+            Network::Mainnet,
         )
         .expect_err("the seams refuse the block")
         .to_string();
@@ -2366,7 +2399,8 @@ mod tests {
             block: block.into_view(),
             cycles: vec![],
         };
-        let (_, txs, _) = parse_block_to_facts(&raw, &IdentityInterner::default()).unwrap();
+        let (_, txs, _) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Mainnet).unwrap();
         assert_eq!(
             txs.iter()
                 .map(|tx| (tx.is_cellbase, tx.inputs_count, tx.input_outpoints.len()))
@@ -2419,6 +2453,7 @@ mod tests {
         let arena = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
+            Network::Mainnet,
         )
         .expect("dao state")
         .0;
@@ -2440,6 +2475,7 @@ mod tests {
         let err = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
+            Network::Mainnet,
         )
         .unwrap_err();
 
@@ -2475,9 +2511,13 @@ mod tests {
         assert_eq!(result, Some(500));
 
         // And the built transactions carry them.
-        let arena = build_bulk_facts_arena_from_raw_blocks(&[raw], &IdentityInterner::default())
-            .expect("facts")
-            .0;
+        let arena = build_bulk_facts_arena_from_raw_blocks(
+            &[raw],
+            &IdentityInterner::default(),
+            Network::Mainnet,
+        )
+        .expect("facts")
+        .0;
         assert_eq!(
             arena.txs.iter().map(|tx| tx.cycles).collect::<Vec<_>>(),
             vec![None, Some(500)]
@@ -2522,38 +2562,6 @@ mod tests {
         assert!(DaoParser::parse_dao_state(&data).is_none());
     }
 
-    #[test]
-    fn parse_fixed_protocol_id_correct_length() {
-        use crate::sync::bulk_build::facts::parse_fixed_protocol_id;
-        let bytes = [0xAB; 32];
-        let result: [u8; 32] = parse_fixed_protocol_id(&bytes, "test_id", &[0; 32], 0).unwrap();
-        assert_eq!(result, bytes);
-    }
-
-    #[test]
-    fn parse_fixed_protocol_id_wrong_length_fails() {
-        use crate::sync::bulk_build::facts::parse_fixed_protocol_id;
-        let bytes = [0xAB; 16];
-        let result = parse_fixed_protocol_id::<32>(&bytes, "test_id", &[0; 32], 0);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn parse_optional_fixed_protocol_id_none() {
-        use crate::sync::bulk_build::facts::parse_optional_fixed_protocol_id;
-        let result = parse_optional_fixed_protocol_id::<32>(None, "test_id", &[0; 32], 0).unwrap();
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn parse_optional_fixed_protocol_id_some_correct() {
-        use crate::sync::bulk_build::facts::parse_optional_fixed_protocol_id;
-        let bytes = vec![0xCD; 20];
-        let result =
-            parse_optional_fixed_protocol_id::<20>(Some(&bytes), "test_id", &[0; 32], 0).unwrap();
-        assert_eq!(result, Some([0xCD; 20]));
-    }
-
     // -----------------------------------------------------------------------
     // code_hash_to_semantic_tag tests
     // -----------------------------------------------------------------------
@@ -2562,7 +2570,7 @@ mod tests {
     fn classify_from_code_hash_plain_without_type() {
         // A cell whose code_hash is not in the registry classifies as Plain.
         assert_eq!(
-            code_hash_to_semantic_tag(&[0u8; 32], 1),
+            code_hash_to_semantic_tag(Network::Mainnet, &[0u8; 32], 1),
             CellSemanticTag::Plain
         );
     }
@@ -2570,33 +2578,57 @@ mod tests {
     #[test]
     fn classify_from_code_hash_dao() {
         let hash = crate::rpc::parse_hex_to_bytes(crate::parser::dao::DAO_CODE_HASH);
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Dao);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Dao
+        );
     }
 
     #[test]
     fn classify_from_code_hash_sudt() {
         let hash = crate::rpc::parse_hex_to_bytes(crate::parser::udt::SUDT_CODE_HASH);
         // sUDT's mainnet reference is by type; by data it is no sUDT.
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Sudt);
-        assert_eq!(code_hash_to_semantic_tag(&hash, 0), CellSemanticTag::Plain);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Sudt
+        );
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 0),
+            CellSemanticTag::Plain
+        );
     }
 
     #[test]
     fn classify_from_code_hash_xudt_data1() {
         let hash = crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_DATA1);
         // hash_type 2 (data1) → Xudt
-        assert_eq!(code_hash_to_semantic_tag(&hash, 2), CellSemanticTag::Xudt);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 2),
+            CellSemanticTag::Xudt
+        );
         // The binary runs by every data hash type; by type it runs nothing
         // registered (resync/protocol-pairs).
-        assert_eq!(code_hash_to_semantic_tag(&hash, 0), CellSemanticTag::Xudt);
-        assert_eq!(code_hash_to_semantic_tag(&hash, 4), CellSemanticTag::Xudt);
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Plain);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 0),
+            CellSemanticTag::Xudt
+        );
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 4),
+            CellSemanticTag::Xudt
+        );
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Plain
+        );
     }
 
     #[test]
     fn classify_from_code_hash_xudt_type() {
-        let hash = crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE);
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Xudt);
+        let hash = crate::rpc::parse_hex_to_bytes(crate::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Xudt
+        );
     }
 
     #[test]
@@ -2610,7 +2642,7 @@ mod tests {
         ] {
             let hash = crate::rpc::parse_hex_to_bytes(code_hash);
             assert_eq!(
-                code_hash_to_semantic_tag(&hash, 1),
+                code_hash_to_semantic_tag(Network::Testnet, &hash, 1),
                 // re-pinned on purpose (resync fix round 4, item 1): a compatible deployment's standard is its own; it reaches the bulk token owner as the xUDT layout does
                 CellSemanticTag::XudtCompatible,
                 "xUDT-compatible deployment {code_hash} must reach the bulk token owner"
@@ -2622,8 +2654,14 @@ mod tests {
     fn classify_from_code_hash_spore_mainnet_v2() {
         let hash = crate::rpc::parse_hex_to_bytes(crate::parser::spore::SPORE_CODE_HASH_MAINNET_V2);
         // registered by data1 (resync/protocol-pairs: the pair, not the code hash)
-        assert_eq!(code_hash_to_semantic_tag(&hash, 2), CellSemanticTag::Spore);
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Plain);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 2),
+            CellSemanticTag::Spore
+        );
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Plain
+        );
     }
 
     #[test]
@@ -2632,7 +2670,7 @@ mod tests {
             "0xcfba73b58b6f30e70caed8a999748781b164ef9a1e218424a6fb55ebf641cb33",
         );
         assert_eq!(
-            code_hash_to_semantic_tag(&hash, 1),
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
             CellSemanticTag::BitCell
         );
     }
@@ -2689,8 +2727,9 @@ mod tests {
             cycles: Vec::new(),
         };
 
-        let (_, _, cells) = parse_block_to_facts(&raw, &IdentityInterner::default())
-            .expect("production binary facts path must parse the legacy testnet .bit Cell");
+        let (_, _, cells) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Testnet)
+                .expect("production binary facts path must parse the legacy testnet .bit Cell");
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::BitCell);
         let crate::sync::bulk_build::facts::CellProtocolFacts::BitCell(bit_cell) = cells[0]
@@ -2714,7 +2753,7 @@ mod tests {
             crate::rpc::parse_hex_to_bytes(crate::parser::spore::CLUSTER_CODE_HASH_MAINNET_V2);
         // registered by data1 (resync/protocol-pairs)
         assert_eq!(
-            code_hash_to_semantic_tag(&hash, 2),
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 2),
             CellSemanticTag::Cluster
         );
     }
@@ -2724,7 +2763,10 @@ mod tests {
         let hash = crate::rpc::parse_hex_to_bytes(
             "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",
         );
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Dotbit);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Dotbit
+        );
     }
 
     #[test]
@@ -2732,7 +2774,10 @@ mod tests {
         let hash = crate::rpc::parse_hex_to_bytes(
             "0x24b04faf80ded836efc05247778eec4ec02548dab6e2012c0107374aa3f68b81",
         );
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Mnft);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Mnft
+        );
     }
 
     /// The Cells Account type script is the only `.cell` script that tags a
@@ -2741,13 +2786,20 @@ mod tests {
     /// price cell is Phase 2.
     #[test]
     fn classify_from_code_hash_dotcell_account_is_dotcell_and_locks_are_plain() {
-        for hex in [
-            crate::parser::test_helpers::real_dotcell::ACCOUNT_TYPE_CODE_HASH_MAINNET,
-            crate::parser::test_helpers::real_dotcell::ACCOUNT_TYPE_CODE_HASH_TESTNET,
+        // Each network's reference on its network (re-sync round E, rule 1).
+        for (network, hex) in [
+            (
+                Network::Mainnet,
+                crate::parser::test_helpers::real_dotcell::ACCOUNT_TYPE_CODE_HASH_MAINNET,
+            ),
+            (
+                Network::Testnet,
+                crate::parser::test_helpers::real_dotcell::ACCOUNT_TYPE_CODE_HASH_TESTNET,
+            ),
         ] {
             let hash = crate::rpc::parse_hex_to_bytes(hex);
             assert_eq!(
-                code_hash_to_semantic_tag(&hash, 1),
+                code_hash_to_semantic_tag(network, &hash, 1),
                 CellSemanticTag::DotCell,
                 "Cells Account code_hash {hex} must classify as DotCell in bulk build"
             );
@@ -2762,7 +2814,7 @@ mod tests {
         ] {
             let hash = crate::rpc::parse_hex_to_bytes(hex);
             assert_eq!(
-                code_hash_to_semantic_tag(&hash, 1),
+                code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
                 CellSemanticTag::Plain,
                 "{hex} carries no cell-level semantic tag"
             );
@@ -2772,7 +2824,10 @@ mod tests {
     #[test]
     fn classify_from_code_hash_unknown_type_is_plain() {
         let hash = [0xFF; 32];
-        assert_eq!(code_hash_to_semantic_tag(&hash, 1), CellSemanticTag::Plain);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Mainnet, &hash, 1),
+            CellSemanticTag::Plain
+        );
     }
 
     /// Regression: did:ckb cells must classify as `DidCkb` in the bulk-build
@@ -2781,13 +2836,20 @@ mod tests {
     /// the live-sync classifiers handle it.
     #[test]
     fn classify_from_code_hash_did_ckb() {
-        for hex in [
-            crate::parser::test_helpers::real_did_ckb::TYPE_CODE_HASH_MAINNET,
-            crate::parser::test_helpers::real_did_ckb::TYPE_CODE_HASH_TESTNET,
+        // Each network's reference on its network (re-sync round E, rule 1).
+        for (network, hex) in [
+            (
+                Network::Mainnet,
+                crate::parser::test_helpers::real_did_ckb::TYPE_CODE_HASH_MAINNET,
+            ),
+            (
+                Network::Testnet,
+                crate::parser::test_helpers::real_did_ckb::TYPE_CODE_HASH_TESTNET,
+            ),
         ] {
             let hash = crate::rpc::parse_hex_to_bytes(hex);
             assert_eq!(
-                code_hash_to_semantic_tag(&hash, 1),
+                code_hash_to_semantic_tag(network, &hash, 1),
                 CellSemanticTag::DidCkb,
                 "did:ckb code_hash {hex} must classify as DidCkb in bulk build"
             );
@@ -2822,8 +2884,10 @@ mod tests {
             cycles: Vec::new(),
         };
 
-        let (_, _, cells) = parse_block_to_facts(&raw, &IdentityInterner::default())
-            .expect("binary facts must parse the real testnet .cell registration");
+        // A testnet registration: read under the testnet namespace.
+        let (_, _, cells) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Testnet)
+                .expect("binary facts must parse the real testnet .cell registration");
         assert_eq!(cells.len(), fixture::T2_REGISTER_JOAOM.outputs.len());
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::DotCell);
         assert_eq!(cells[1].semantic_tag, CellSemanticTag::DotCell);
@@ -2852,10 +2916,16 @@ mod tests {
         }
     }
 
-    /// A name cell says how its records hash; if the witness that holds them is
-    /// gone, the bulk path must stop rather than index a name with no records.
+    /// Re-pinned in re-sync round C (rule 2: a `.cell` name its one read
+    /// cannot read is an ordinary cell, never a stop). It was
+    /// `bulk_facts_bail_when_dotcell_witness_missing`, which pinned the facts
+    /// builder's error (containing "witness") for the real registration with
+    /// its witnesses removed. A name cell says how its records hash; with the
+    /// witness that holds them gone, the read cannot read the name: both name
+    /// outputs have no facts (the reducer writes their marker), and the
+    /// builder names each once in the log.
     #[test]
-    fn bulk_facts_bail_when_dotcell_witness_missing() {
+    fn bulk_facts_read_a_dotcell_without_its_witness_as_an_ordinary_cell() {
         use crate::parser::test_helpers::real_dotcell as fixture;
         use ckb_types::packed;
         use ckb_types::prelude::*;
@@ -2877,9 +2947,25 @@ mod tests {
             cycles: Vec::new(),
         };
 
-        let err = parse_block_to_facts(&raw, &IdentityInterner::default())
-            .expect_err("a name cell with no witness at its own index must fail fast");
-        assert!(err.to_string().contains("witness"), "{err}");
+        let (facts, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Testnet)
+        });
+        let (_, _, cells) = facts.expect("an unreadable name cell is no error");
+        assert_eq!(cells[0].semantic_tag, CellSemanticTag::DotCell);
+        assert_eq!(cells[1].semantic_tag, CellSemanticTag::DotCell);
+        assert!(cells[0].protocol_facts.is_none() && cells[1].protocol_facts.is_none());
+        assert_eq!(
+            logs.matches("reason=no witness at its output index")
+                .count(),
+            2,
+            "{logs}"
+        );
+        for index in [0, 1] {
+            assert!(
+                logs.contains(&format!("output_index={index}")),
+                "output {index}: {logs}"
+            );
+        }
     }
 
     #[test]
@@ -2941,8 +3027,9 @@ mod tests {
             cycles: Vec::new(),
         };
 
-        let (_, _, cells) = parse_block_to_facts(&raw, &IdentityInterner::default())
-            .expect("production binary facts path must parse the real testnet did:ckb cell");
+        let (_, _, cells) =
+            parse_block_to_facts(&raw, &IdentityInterner::default(), Network::Testnet)
+                .expect("production binary facts path must parse the real testnet did:ckb cell");
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].semantic_tag, CellSemanticTag::DidCkb);
         let crate::sync::bulk_build::facts::CellProtocolFacts::DidCkb(did) = cells[0]
@@ -2960,11 +3047,12 @@ mod tests {
 
     #[test]
     fn ckbfs_recognition_preserves_plain_bulk_semantics() {
-        for ((hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs() {
+        let network = crate::parser::registry::Network::Mainnet;
+        for ((hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs_on(network) {
             if protocol == ProtocolScript::Ckbfs {
                 for hash_type in [0, 1, 2, 4] {
                     assert_eq!(
-                        code_hash_to_semantic_tag(hash, hash_type),
+                        code_hash_to_semantic_tag(Network::Mainnet, hash, hash_type),
                         CellSemanticTag::Plain
                     );
                 }
@@ -2980,6 +3068,7 @@ mod tests {
     /// wired into one classifier but not the other fails here.
     #[test]
     fn bulk_and_live_classifiers_agree_on_every_registered_code_hash() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::cell::ParsedCell;
         use crate::parser::registry::PROTOCOL_REGISTRY;
 
@@ -2988,7 +3077,7 @@ mod tests {
         // tell apart (did:ckb, an id of 20 to 32 bytes) is classified by
         // both with the cell's own args (lane "rvom harvest", P2d).
         let mut did_ckb_tags = std::collections::BTreeMap::new();
-        for ((code_hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs() {
+        for ((code_hash, _), protocol) in PROTOCOL_REGISTRY.protocol_pairs_on(network) {
             for hash_type in [0i16, 1, 2, 4] {
                 for args_len in [0usize, 19, 20, 32, 33] {
                     let cell = ParsedCell {
@@ -3005,8 +3094,10 @@ mod tests {
                         data_size: 0,
                         data: Vec::new(),
                     };
-                    let live = crate::sync::pipeline::classify_bulk_cell_semantic_tag(&cell);
+                    let live =
+                        crate::sync::pipeline::classify_bulk_cell_semantic_tag(network, &cell);
                     let bulk = cell_semantic_tag(
+                        network,
                         code_hash,
                         hash_type,
                         &vec![0x5a; args_len],
@@ -3024,7 +3115,12 @@ mod tests {
                             bulk
                         ));
                     }
-                    if PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DidCkb) {
+                    if PROTOCOL_REGISTRY.is_on(
+                        network,
+                        code_hash,
+                        hash_type,
+                        ProtocolScript::DidCkb,
+                    ) {
                         did_ckb_tags
                             .entry(args_len)
                             .or_insert_with(std::collections::BTreeSet::new)
@@ -3060,11 +3156,17 @@ mod tests {
         let sudt_t = crate::rpc::parse_hex_to_bytes(
             "0xc5e5dcf215925f7ef4dfaf5f4b4f105bc321c02776d6e7d52a1db3fcd9d011a4",
         );
-        assert_eq!(code_hash_to_semantic_tag(&sudt_t, 1), CellSemanticTag::Sudt);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Testnet, &sudt_t, 1),
+            CellSemanticTag::Sudt
+        );
         let mnft_t = crate::rpc::parse_hex_to_bytes(
             "0xb1837b5ad01a88558731953062d1f5cb547adf89ece01e8934a9f0aeed2d959f",
         );
-        assert_eq!(code_hash_to_semantic_tag(&mnft_t, 1), CellSemanticTag::Mnft);
+        assert_eq!(
+            code_hash_to_semantic_tag(Network::Testnet, &mnft_t, 1),
+            CellSemanticTag::Mnft
+        );
     }
 
     // -----------------------------------------------------------------------

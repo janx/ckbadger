@@ -1,14 +1,21 @@
 //! Read-only, node-backed evidence for an indexed Fiber channel. The current
 //! commitment is the writer's tracked outpoint, which may have been replaced
 //! by a partial settlement after the original force-close transaction.
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::extract::{Path, State};
-use ckbadger_indexer::{parser::fiber as protocol, rpc::TransactionView};
+use ckbadger_indexer::{
+    parser::{fiber as protocol, registry::Network},
+    rpc::TransactionView,
+};
 use ckbadger_store::types::{CachedBlockHeader, FiberChannel, FiberChannelState, LiveCellInfo};
 use serde::Serialize;
 use std::sync::Arc;
 
-use super::{canonical_header, decode_epoch_delay, format_hex, FiberEpochDelay};
+use super::{
+    canonical_header,
+    delay::{decode_delay, delay_fields, FiberDelay, FiberDelaySince, FiberEpochDelay},
+    format_hex,
+};
 use crate::{
     response::{ok, ApiError, ApiResult},
     utils::parse_hash32,
@@ -45,14 +52,33 @@ pub struct FiberCellEvidence {
 pub struct FiberCommitmentEvidence {
     #[serde(flatten)]
     pub cell: FiberCellEvidence,
-    pub pubkey_hash: String,
-    pub delay_epoch: String,
-    /// `delay_epoch` decoded by the channel's one since-epoch decoder.
-    pub delay_epoch_decoded: FiberEpochDelay,
-    pub version: String,
+    /// `args[0..20]`; `None` for the testnet P2WSH layout, whose keys are in
+    /// its witness script.
+    pub pubkey_hash: Option<String>,
+    /// The P2WSH layout's args: the blake2b-160 of the witness script that
+    /// holds the delay and the keys, revealed only when the cell is spent.
+    /// `None` for every other layout.
+    pub witness_script_hash: Option<String>,
+    /// The delay `since` the args carry, an exact u64 decimal string; `None`
+    /// for the P2WSH layout.
+    pub delay_epoch: Option<String>,
+    /// `delay_epoch` when it is a valid relative epoch `since` (the channel
+    /// response's one decoder).
+    pub delay_epoch_decoded: Option<FiberEpochDelay>,
+    /// `delay_epoch` when it is any other value; exactly one of the two is
+    /// set whenever `delay_epoch` is.
+    pub delay_since: Option<FiberDelaySince>,
+    /// `args[28..36]`; `None` for the P2WSH layout.
+    pub version: Option<String>,
     pub settlement_hash: Option<String>,
     pub settlement_flag: Option<u8>,
+    /// `legacy36`, `legacy56`, `full57`, `full58` or `p2wsh20`.
     pub lock_format: String,
+    /// The delay rule this commitment answers to: `firstSettlementDelay`
+    /// (ready epoch and whether the tip reached it), or, with both `None`,
+    /// `firstSettlementDelayNotRelativeEpoch`,
+    /// `subsequentSettlementNoReappliedDelay`, `legacyFormatRuleUnverified`
+    /// or `witnessScriptDelay`.
     pub epoch_lock: String,
     pub ready_epoch: Option<String>,
     pub epoch_lock_met_at_tip: Option<bool>,
@@ -83,24 +109,37 @@ pub struct FiberStageEvidence {
     pub inputs: usize,
     pub outputs: usize,
     pub witness_count: usize,
-    /// Σ input capacity − Σ output capacity, shannons.
+    /// The transaction's fee, shannons: THE fee, the one the indexer stored
+    /// for it (`TxIndexEntry.fee`) and its transaction page states — the
+    /// inputs' capacity plus the compensation of any Nervos DAO withdrawal it
+    /// completes, minus the outputs' (so a stage that completes a withdrawal
+    /// has outputs larger than its inputs and a fee all the same); `0` for a
+    /// cellbase (a miner can lock the block's reward under a funding lock),
+    /// which spends no cell.
     pub fee: String,
-    /// Capacity of the channel cells (funding or commitment lock) this stage
-    /// consumed; `None` for the opening, which consumes none.
+    /// Capacity of the channel cells (cells with a Fiber role: funding or
+    /// commitment lock) this stage consumed; `None` when it consumed none (an
+    /// ordinary opening). A splice's opening consumes the old channel's
+    /// funding cell, so it is set there.
     pub channel_input: Option<String>,
     /// `channel_only`: every input was a channel cell, so the fee came out of
     /// the channel balance (its split between the parties is an off-chain
     /// agreement, not on chain). `outside_inputs`: at least one other input.
+    /// `cellbase`: the stage is a block's cellbase, which pays no fee.
     pub fee_source: String,
     /// What each observed party put in and took out in this transaction.
     pub party_flows: Vec<FiberStagePartyFlow>,
 }
 
+/// What one observed party's cells put into a stage and took out: the
+/// capacities of cells, not a fee. A Nervos DAO withdrawal's compensation is
+/// in no input cell, so a party that completes one in the stage shows it in
+/// `outputCapacity` and `netReceived`, beside what it took from the channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FiberStagePartyFlow {
     pub lock_script_hash: String,
-    /// Inputs locked by the party's lock.
+    /// Inputs locked by the party's lock: the capacities of the cells it spent.
     pub input_capacity: String,
     /// Outputs to the party's lock (payout and change alike).
     pub output_capacity: String,
@@ -118,8 +157,24 @@ pub struct FiberSettlementOutput {
     pub capacity: String,
 }
 
-/// The outpoints `inputs` spend, in order.
+/// Whether `inputs` are a cellbase's: one input, the null out point (all-zero
+/// transaction hash, index `0xffffffff`), as CKB defines a cellbase
+/// (`TransactionView::is_cellbase`). It spends no cell.
+fn is_cellbase_input(inputs: &[ckbadger_indexer::rpc::CellInput]) -> Result<bool> {
+    let [input] = inputs else {
+        return Ok(false);
+    };
+    Ok(parse_hex(&input.previous_output.tx_hash)?
+        .iter()
+        .all(|byte| *byte == 0)
+        && parse_u64(&input.previous_output.index)? == u64::from(u32::MAX))
+}
+
+/// The outpoints `inputs` spend, in order; none for a cellbase's.
 fn input_outpoints(inputs: &[ckbadger_indexer::rpc::CellInput]) -> Result<Vec<(Vec<u8>, i16)>> {
+    if is_cellbase_input(inputs)? {
+        return Ok(Vec::new());
+    }
     inputs
         .iter()
         .map(|input| {
@@ -219,28 +274,30 @@ fn canonical_raw_tx(state: &AppState, hash: &[u8], expected_block: i64) -> Resul
     ))
 }
 
-/// The funding-lock arbiter (`parser::fiber::parse_funding_cell`) over a
-/// canonical cell: its args when the cell is a channel funding cell.
-fn funding_cell(cell: &LiveCellInfo) -> Result<Option<protocol::FundingLockArgs<'_>>> {
-    if !protocol::is_funding_lock(&cell.lock_code_hash, cell.lock_hash_type) {
-        return Ok(None);
-    }
-    let data_len = usize::try_from(cell.data_size)
-        .with_context(|| format!("Fiber funding-lock cell data_size {}", cell.data_size))?;
-    Ok(protocol::parse_funding_cell(
-        &cell.lock_args,
-        cell.type_code_hash.is_some(),
-        data_len,
-    ))
+/// The network whose Fiber deployments decide a cell's role, as the indexer
+/// of this API's store decided it.
+fn fiber_network(state: &AppState) -> Network {
+    state.network()
 }
 
-/// Whether a canonical cell is a Fiber channel cell, decided by the parser's
-/// arbiters exactly as the indexer decides it: a cell carrying a Fiber lock
-/// code hash whose bytes fit no layout its lock accepts is an ordinary cell.
-fn is_channel_cell(cell: &LiveCellInfo) -> Result<bool> {
-    Ok(funding_cell(cell)?.is_some()
-        || (protocol::is_commitment_lock(&cell.lock_code_hash, cell.lock_hash_type)
-            && protocol::parse_commitment_lock_args(&cell.lock_args).is_some()))
+/// The parser's one role function over a canonical cell, exactly as the
+/// indexer decided the cell's role.
+fn cell_role(network: Network, cell: &LiveCellInfo) -> Result<protocol::FiberCellRole<'_>> {
+    protocol::fiber_cell_role(
+        network,
+        &cell.lock_code_hash,
+        cell.lock_hash_type,
+        &cell.lock_args,
+        cell.type_code_hash.is_some(),
+        cell.data_size,
+    )
+}
+
+/// Whether a canonical cell is a Fiber channel cell: a cell carrying a Fiber
+/// lock whose pair runs no Fiber lock on this network, or whose bytes no
+/// deployed lock accepts, is an ordinary cell.
+fn is_channel_cell(network: Network, cell: &LiveCellInfo) -> Result<bool> {
+    Ok(cell_role(network, cell)? != protocol::FiberCellRole::Ordinary)
 }
 
 fn cell_evidence(version: &super::super::asset_history::CanonicalCellVersion) -> FiberCellEvidence {
@@ -266,7 +323,8 @@ fn epoch_label(header: &CachedBlockHeader) -> String {
 }
 
 /// One stage transaction with its exact accounting: every input's capacity
-/// comes from the canonical cell it spends, every output's from the node bytes.
+/// comes from the canonical cell it spends, every output's from the node
+/// bytes, and its fee is the one the indexer stored for the transaction.
 /// The channel a stage belongs to: whose cells and which parties to account.
 struct StageChannel<'a> {
     state: &'a AppState,
@@ -288,16 +346,12 @@ fn stage(
         participants,
     } = *channel;
     use super::super::asset_history::canonical_versions_at;
-    let mut total_in = 0u128;
     let mut channel_in = 0u128;
     let mut channel_inputs = 0usize;
     let mut party_in = vec![0u128; participants.len()];
     for previous in canonical_versions_at(state, id, &input_outpoints(&tx.inputs)?)? {
         let capacity = u128::try_from(previous.cell.capacity)?;
-        total_in = total_in
-            .checked_add(capacity)
-            .ok_or_else(|| anyhow!("Fiber {stage} input capacity overflow"))?;
-        if is_channel_cell(&previous.cell)? {
+        if is_channel_cell(fiber_network(state), &previous.cell)? {
             channel_inputs += 1;
             channel_in = channel_in
                 .checked_add(capacity)
@@ -312,13 +366,9 @@ fn stage(
             }
         }
     }
-    let mut total_out = 0u128;
     let mut party_out = vec![0u128; participants.len()];
     for output in &tx.outputs {
         let capacity = u128::from(parse_u64(&output.capacity)?);
-        total_out = total_out
-            .checked_add(capacity)
-            .ok_or_else(|| anyhow!("Fiber {stage} output capacity overflow"))?;
         let owner = output_lock_hash(output)?;
         for (party, sum) in participants.iter().zip(party_out.iter_mut()) {
             if &owner == party {
@@ -328,10 +378,27 @@ fn stage(
             }
         }
     }
-    let fee = total_in.checked_sub(total_out).ok_or_else(|| {
+    let cellbase = is_cellbase_input(&tx.inputs)?;
+    // THE fee: the one the indexer stored for the transaction, which the
+    // transaction page states (the write path counts a completed DAO
+    // withdrawal's compensation; a cellbase's is 0). A negative one is the
+    // indexer's broken invariant.
+    let (indexed_block, _, indexed) = state.store.get_tx_by_hash(hash)?.ok_or_else(|| {
         anyhow!(
-            "Fiber {stage} 0x{} outputs {total_out} exceed inputs {total_in}",
+            "Fiber {stage} 0x{} missing canonical index",
             hex::encode(hash)
+        )
+    })?;
+    ensure!(
+        indexed_block == block,
+        "Fiber {stage} 0x{} indexed at {indexed_block}, expected {block}",
+        hex::encode(hash)
+    );
+    let fee = u128::try_from(indexed.fee).map_err(|_| {
+        anyhow!(
+            "Fiber {stage} 0x{} at block {block}: negative stored fee {}",
+            hex::encode(hash),
+            indexed.fee
         )
     })?;
     let party_flows = participants
@@ -357,7 +424,9 @@ fn stage(
         witness_count: tx.witnesses.len(),
         fee: fee.to_string(),
         channel_input: (channel_inputs > 0).then(|| channel_in.to_string()),
-        fee_source: if channel_inputs == tx.inputs.len() {
+        fee_source: if cellbase {
+            "cellbase"
+        } else if channel_inputs == tx.inputs.len() {
             "channel_only"
         } else {
             "outside_inputs"
@@ -370,7 +439,6 @@ fn stage(
 /// Add a relative epoch fraction to the tracked cell's creation epoch, using
 /// exact integer arithmetic. Neither calendar days nor wall time enter it.
 fn ready_epoch(header: &CachedBlockHeader, part: &FiberEpochDelay) -> Result<String> {
-    ensure!(part.relative, "Fiber commitment delay must be relative");
     ensure!(
         header.epoch_length > 0
             && header.epoch_index >= 0
@@ -440,18 +508,28 @@ fn epoch_at_or_after(header: &CachedBlockHeader, target: &str) -> Result<bool> {
     Ok(left >= right)
 }
 
+/// The delay rule of a commitment whose args carry its delay, from its
+/// settlement flag. The delay is decoded only by the branch that reads it, a
+/// first settlement: its ready epoch is computed when the delay is a valid
+/// relative epoch `since` and is not computed for any other value.
 fn commitment_epoch_rule(
     flag: Option<u8>,
+    delay: u64,
     header: &CachedBlockHeader,
     tip: &CachedBlockHeader,
-    delay: &FiberEpochDelay,
 ) -> Result<(String, Option<String>, Option<bool>)> {
     match flag {
-        Some(0) => {
-            let ready = ready_epoch(header, delay)?;
-            let met = epoch_at_or_after(tip, &ready)?;
-            Ok(("firstSettlementDelay".into(), Some(ready), Some(met)))
-        }
+        Some(0) => match decode_delay(delay) {
+            FiberDelay::RelativeEpoch(delay) => {
+                let ready = ready_epoch(header, &delay)?;
+                let met = epoch_at_or_after(tip, &ready)?;
+                Ok(("firstSettlementDelay".into(), Some(ready), Some(met)))
+            }
+            // The first-settlement path compares the spend's `since` with the
+            // delay as a relative epoch; for any other value this API has no
+            // readiness it can compute, and claims none.
+            FiberDelay::Since(_) => Ok(("firstSettlementDelayNotRelativeEpoch".into(), None, None)),
+        },
         // fiber-scripts commitment-lock main.rs (v0.6.0 and 0.7.0):
         // `is_first_settlement = args[56] == 0x00`, so every other flag value
         // is a later settlement, whose party-settlement since is not checked.
@@ -486,17 +564,18 @@ fn build_evidence(
         "Fiber channel 0x{} funding location/capacity mismatch",
         hex::encode(id)
     );
-    // The indexer opens a channel only on a cell the funding-lock arbiter
-    // accepts and stores the pubkey hash it reads; anything else here is the
-    // indexer's own state contradicting the chain.
-    let funding_args = funding_cell(&funding.cell)?.ok_or_else(|| {
-        anyhow!(
-            "Fiber channel 0x{} funding output 0x{}:{} is not a funding cell the arbiter accepts",
+    let network = fiber_network(state);
+    // The indexer opens a channel only on a cell the role function calls a
+    // funding cell and stores the pubkey hash it reads; anything else here is
+    // the indexer's own state contradicting the chain.
+    let protocol::FiberCellRole::Funding(funding_args) = cell_role(network, &funding.cell)? else {
+        bail!(
+            "Fiber channel 0x{} funding output 0x{}:{} is not a funding cell the role function accepts",
             hex::encode(id),
             hex::encode(&ch.funding_tx_hash),
             ch.funding_output_index
-        )
-    })?;
+        );
+    };
     ensure!(
         funding_args.pubkey_hash.as_slice() == ch.funding_lock_args.as_slice(),
         "Fiber channel 0x{} stored funding lock differs from canonical output",
@@ -583,42 +662,43 @@ fn build_evidence(
             .ok_or_else(|| anyhow!("Fiber tracked commitment missing output index"))?;
         let version = canonical_version_at(state, id, hash, i16::try_from(output_index)?)?;
         let tx = raw_transaction(state, &version)?;
-        ensure!(
-            protocol::is_commitment_lock(&version.cell.lock_code_hash, version.cell.lock_hash_type),
-            "Fiber tracked output is not a commitment lock: 0x{}:{output_index}",
-            hex::encode(hash)
-        );
-        // The indexer tracks only commitments the commitment-lock arbiter
-        // accepts, so one it rejects is the indexer's own state contradicting
+        // The indexer tracks only cells the role function calls commitment
+        // cells, so any other role is the indexer's own state contradicting
         // the chain.
-        let args = &version.cell.lock_args;
-        let parsed = protocol::parse_commitment_lock_args(args).ok_or_else(|| {
-            anyhow!(
-                "Fiber tracked commitment 0x{}:{output_index} fits no commitment-lock layout: args_len={}",
+        let protocol::FiberCellRole::Commitment(lock) = cell_role(network, &version.cell)? else {
+            bail!(
+                "Fiber tracked commitment 0x{}:{output_index} is not a commitment cell the role function accepts: args_len={}",
                 hex::encode(hash),
-                args.len()
-            )
-        })?;
+                version.cell.lock_args.len()
+            );
+        };
         ensure!(
-            Some(parsed.delay_epoch) == ch.delay_epoch,
+            lock.delay_epoch() == ch.delay_epoch,
             "Fiber commitment 0x{}:{output_index} delay differs from indexed channel",
             hex::encode(hash)
         );
-        let delay = decode_epoch_delay(parsed.delay_epoch).map_err(|error| {
-            anyhow!(
-                "Fiber commitment 0x{}:{output_index}: {error}",
-                hex::encode(hash)
-            )
-        })?;
         let header = canonical_header(&state.store, version.response.block_number)?;
         let (_, tip) = state
             .store
             .get_sync_tip_block()?
             .ok_or_else(|| anyhow!("Fiber evidence missing indexed tip"))?;
-        let (epoch_lock, ready, met) =
-            commitment_epoch_rule(parsed.settlement_flag(), &header, &tip, &delay).with_context(
-                || format!("Fiber commitment 0x{}:{output_index}", hex::encode(hash)),
-            )?;
+        let (args, witness_script_hash) = match lock {
+            protocol::CommitmentLock::Args(args) => (Some(args), None),
+            protocol::CommitmentLock::WitnessScriptHash(hash) => (None, Some(format_hex(hash))),
+        };
+        let (epoch_lock, ready, met) = match args {
+            Some(args) => {
+                commitment_epoch_rule(args.settlement_flag(), args.delay_epoch, &header, &tip)
+                    .with_context(|| {
+                        format!("Fiber commitment 0x{}:{output_index}", hex::encode(hash))
+                    })?
+            }
+            // The 2024 testnet P2WSH lock keeps its delay in the witness
+            // script, which only the spend reveals: no rule is read from the
+            // args, and no readiness is claimed.
+            None => ("witnessScriptDelay".into(), None, None),
+        };
+        let (delay_epoch_decoded, delay_since) = delay_fields(lock.delay_epoch());
         if is_updated_commitment(ch.close_tx_hash.as_deref(), hash) {
             stages.push(stage(
                 &channel,
@@ -650,13 +730,17 @@ fn build_evidence(
         }
         Some(FiberCommitmentEvidence {
             cell: cell_evidence(&version),
-            pubkey_hash: format_hex(parsed.pubkey_hash),
-            delay_epoch: parsed.delay_epoch.to_string(),
-            delay_epoch_decoded: delay,
-            version: parsed.version.to_string(),
-            settlement_hash: parsed.settlement_hash().map(|v| format_hex(v)),
-            settlement_flag: parsed.settlement_flag(),
-            lock_format: parsed.layout.name().into(),
+            pubkey_hash: args.map(|args| format_hex(args.pubkey_hash)),
+            witness_script_hash,
+            delay_epoch: lock.delay_epoch().map(|delay| delay.to_string()),
+            delay_epoch_decoded,
+            delay_since,
+            version: args.map(|args| args.version.to_string()),
+            settlement_hash: args
+                .and_then(|args| args.settlement_hash())
+                .map(|hash| format_hex(hash)),
+            settlement_flag: args.and_then(|args| args.settlement_flag()),
+            lock_format: lock.layout_name().into(),
             epoch_lock,
             ready_epoch: ready,
             epoch_lock_met_at_tip: met,
@@ -737,6 +821,14 @@ pub(super) async fn get_channel_evidence(
 mod tests {
     use super::*;
 
+    /// A delay the test knows to be a valid relative epoch, decoded.
+    fn relative_epoch(raw: u64) -> FiberEpochDelay {
+        match decode_delay(raw) {
+            FiberDelay::RelativeEpoch(delay) => delay,
+            other => panic!("{raw:#x} is not a relative epoch: {other:?}"),
+        }
+    }
+
     #[test]
     fn since_zero_fraction_normalizes_and_ready_epoch_is_exact() {
         let mut header = CachedBlockHeader {
@@ -755,14 +847,14 @@ mod tests {
             chain_time_ms: 0,
         };
         assert_eq!(
-            ready_epoch(&header, &decode_epoch_delay(0xa000_0000_0000_0001).unwrap()).unwrap(),
+            ready_epoch(&header, &relative_epoch(0xa000_0000_0000_0001)).unwrap(),
             "101+2/3"
         );
         assert!(epoch_at_or_after(&header, "100+2/3").unwrap());
         header.epoch_index = 1;
         assert!(!epoch_at_or_after(&header, "100+2/3").unwrap());
         assert_eq!(
-            ready_epoch(&header, &decode_epoch_delay(0xa000_0200_0000_0001).unwrap()).unwrap(),
+            ready_epoch(&header, &relative_epoch(0xa000_0200_0000_0001)).unwrap(),
             "101+1/3"
         );
         header.epoch_number = i64::MAX;
@@ -795,28 +887,28 @@ mod tests {
             cycles: None,
             chain_time_ms: 0,
         };
-        let delay = decode_epoch_delay(0xa001_0000_0000_0006).unwrap();
-        let (_, ready, met) = commitment_epoch_rule(Some(1), &header, &header, &delay).unwrap();
+        let delay = 0xa001_0000_0000_0006;
+        let (_, ready, met) = commitment_epoch_rule(Some(1), delay, &header, &header).unwrap();
         assert!(ready.is_none() && met.is_none());
         // The lock reads any non-zero flag as a later settlement.
         for flag in [2u8, 0xff] {
             let (rule, ready, met) =
-                commitment_epoch_rule(Some(flag), &header, &header, &delay).unwrap();
+                commitment_epoch_rule(Some(flag), delay, &header, &header).unwrap();
             assert_eq!(rule, "subsequentSettlementNoReappliedDelay");
             assert!(ready.is_none() && met.is_none());
         }
         assert_eq!(
-            commitment_epoch_rule(None, &header, &header, &delay)
+            commitment_epoch_rule(None, delay, &header, &header)
                 .unwrap()
                 .0,
             "legacyFormatRuleUnverified"
         );
-        let (_, ready, met) = commitment_epoch_rule(Some(0), &header, &header, &delay).unwrap();
+        let (_, ready, met) = commitment_epoch_rule(Some(0), delay, &header, &header).unwrap();
         assert_eq!(ready.as_deref(), Some("106+0/1"));
         assert_eq!(met, Some(false));
         header.epoch_number = 106;
         assert_eq!(
-            commitment_epoch_rule(Some(0), &header, &header, &delay)
+            commitment_epoch_rule(Some(0), delay, &header, &header)
                 .unwrap()
                 .1
                 .as_deref(),
@@ -829,5 +921,58 @@ mod tests {
                 .unwrap();
         assert!(is_updated_commitment(Some(&close), &tracked));
         assert!(!is_updated_commitment(Some(&tracked), &tracked));
+    }
+
+    /// Re-sync round B, rule 5 (old lane C5, plan rvom D3): only a first settlement reads the delay. There a delay
+    /// that is not a valid relative epoch `since` (another metric, absolute,
+    /// reserved bits, a bad fraction) gives a rule with no readiness; a later
+    /// settlement and a daric layout never decode it, whatever it is.
+    #[test]
+    fn only_a_first_settlement_reads_the_delay_and_claims_no_readiness_it_cannot_compute() {
+        let header = CachedBlockHeader {
+            hash: vec![],
+            timestamp: 0,
+            epoch_number: 100,
+            epoch_index: 0,
+            epoch_length: 1,
+            dao: vec![],
+            transactions_count: 0,
+            uncles_count: 0,
+            proposals_count: 0,
+            compact_target: 0,
+            miner_lock_hash: None,
+            cycles: None,
+            chain_time_ms: 0,
+        };
+        for delay in [
+            42,
+            0x8000_0000_0000_0064,
+            0x2000_0a00_0300_00b4,
+            0xa100_0000_0000_0006,
+            0xa000_0200_0200_0001,
+            0xe000_0000_0000_0006,
+        ] {
+            assert_eq!(
+                commitment_epoch_rule(Some(0), delay, &header, &header).unwrap(),
+                (
+                    "firstSettlementDelayNotRelativeEpoch".to_string(),
+                    None,
+                    None
+                ),
+                "{delay:#x}"
+            );
+            assert_eq!(
+                commitment_epoch_rule(Some(1), delay, &header, &header)
+                    .unwrap()
+                    .0,
+                "subsequentSettlementNoReappliedDelay"
+            );
+            assert_eq!(
+                commitment_epoch_rule(None, delay, &header, &header)
+                    .unwrap()
+                    .0,
+                "legacyFormatRuleUnverified"
+            );
+        }
     }
 }

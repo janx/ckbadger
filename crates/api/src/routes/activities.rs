@@ -465,6 +465,11 @@ pub struct ProtocolActionResponse {
     /// Protocol-specific JSON; every integer in it is an exact decimal
     /// string (`utils::exact_json`).
     pub metadata: serde_json::Value,
+    /// Fiber actions only: the action's cell and the channel it belongs to,
+    /// resolved at read time (`channelId: null` when it belongs to none).
+    /// Absent for every other protocol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fiber_channel: Option<super::fiber::FiberActionChannelResponse>,
 }
 
 /// A transaction's activity across its parties: a feed's and a list's row (the parties it draws,
@@ -999,7 +1004,11 @@ fn convert_type_calls(
         .collect()
 }
 
-type ArgsDecoder = fn(&[u8]) -> Option<serde_json::Value>;
+/// A lock-args decoder: `(lock code hash, args)`. Most layouts read the same
+/// under every code hash whose registry entry names their codec; the Fiber
+/// commitment lock's depend on the deployment the code hash is (the 20-byte
+/// P2WSH layout ran under the testnet Type ID only).
+type ArgsDecoder = fn(&[u8], &[u8]) -> Option<serde_json::Value>;
 
 /// Parse a 0x-prefixed hex string into bytes. Panics on invalid hex (test constants only).
 #[cfg(test)]
@@ -1015,23 +1024,30 @@ fn parse_hex_code_hash(hex_str: &str) -> Vec<u8> {
 /// this file.
 fn lock_args_codec(name: &str) -> Option<(ArgsDecoder, &'static str)> {
     Some(match name {
-        "secp256k1_blake160" => (decode_secp256k1_blake160_args, "20 bytes"),
-        "multisig" => (decode_multisig_args, "20 or 28 bytes"),
-        "anyone_can_pay" => (decode_anyone_can_pay_args, "20 to 22 bytes"),
+        "secp256k1_blake160" => (|_, args| decode_secp256k1_blake160_args(args), "20 bytes"),
+        "multisig" => (|_, args| decode_multisig_args(args), "20 or 28 bytes"),
+        "anyone_can_pay" => (|_, args| decode_anyone_can_pay_args(args), "20 to 22 bytes"),
         "omnilock" => (
-            decode_omnilock_args,
+            |_, args| decode_omnilock_args(args),
             "a 21-byte auth, a flags byte using only bits 0x01-0x08, then exactly the fields \
              those flags turn on",
         ),
-        "rgbpp" => (decode_rgbpp_lock_args, "at least 36 bytes"),
-        "btc_time_lock" => (decode_btc_time_lock_args, "at least 36 bytes"),
-        "fiber_funding" => (decode_fiber_funding_lock_args, "at least 20 bytes"),
+        "rgbpp" => (|_, args| decode_rgbpp_lock_args(args), "at least 36 bytes"),
+        "btc_time_lock" => (
+            |_, args| decode_btc_time_lock_args(args),
+            "at least 36 bytes",
+        ),
+        "fiber_funding" => (
+            |_, args| decode_fiber_funding_lock_args(args),
+            "at least 20 bytes",
+        ),
         "fiber_commitment" => (
             decode_fiber_commitment_lock_args,
-            "36, 56 or 57 bytes, or 58 bytes ending in the features byte 0x01",
+            "36, 56 or 57 bytes, or 58 bytes ending in the features byte 0x01 (or 20 bytes \
+             under the testnet Type ID)",
         ),
         "utxoswap_intent" => (
-            decode_utxoswap_intent_args,
+            |_, args| decode_utxoswap_intent_args(args),
             "at least 57 bytes with a known intent type at byte 56",
         ),
         _ => return None,
@@ -1059,12 +1075,13 @@ pub(crate) struct DecodedLockArgs {
 /// invariant, so args that do not fit are a stated `error`, never a failed
 /// response; `Err` is only a registry or encoding defect.
 pub(crate) fn decode_lock_args(
+    network: ckbadger_indexer::parser::registry::Network,
     code_hash: &[u8],
     hash_type: i16,
     args: &[u8],
 ) -> Result<DecodedLockArgs, String> {
     use ckbadger_indexer::parser::registry::{LockArgsLayout, SCRIPT_LAYOUTS};
-    let Some(script) = SCRIPT_LAYOUTS.get(code_hash, hash_type) else {
+    let Some(script) = SCRIPT_LAYOUTS.get(network, code_hash, hash_type) else {
         return Ok(DecodedLockArgs::default());
     };
     let read = match &script.lock_args {
@@ -1077,7 +1094,7 @@ pub(crate) fn decode_lock_args(
                     script.name, script.slug
                 )
             })?;
-            decoder(args).ok_or_else(|| {
+            decoder(code_hash, args).ok_or_else(|| {
                 format!(
                     "{}: args are {} bytes, layout {codec} expects {expects}",
                     script.name,
@@ -1291,12 +1308,23 @@ fn decode_fiber_funding_lock_args(args: &[u8]) -> Option<serde_json::Value> {
     }))
 }
 
-/// Fiber commitment-lock args read by the indexer's one commitment-lock
-/// arbiter (`parser::fiber::parse_commitment_lock_args`): only the layouts a
-/// deployed lock accepts. The 57- and 58-byte layouts add the settlement hash
-/// and flag.
-fn decode_fiber_commitment_lock_args(args: &[u8]) -> Option<serde_json::Value> {
-    let parsed = ckbadger_indexer::parser::fiber::parse_commitment_lock_args(args)?;
+/// Fiber commitment-lock args read by the layout step of the indexer's one
+/// role function (`parser::fiber::parse_commitment_lock`): only the layouts
+/// the deployment under `code_hash` accepted. The 57- and 58-byte layouts add
+/// the settlement hash and flag; the testnet 20-byte P2WSH layout is the
+/// witness-script hash alone.
+fn decode_fiber_commitment_lock_args(code_hash: &[u8], args: &[u8]) -> Option<serde_json::Value> {
+    use ckbadger_indexer::parser::fiber::{parse_commitment_lock, CommitmentLock};
+    let parsed = match parse_commitment_lock(code_hash, args)? {
+        CommitmentLock::WitnessScriptHash(witness_script_hash) => {
+            return Some(serde_json::json!({
+                "protocol": "fiber",
+                "action": "commitment",
+                "witnessScriptHash": format!("0x{}", hex::encode(witness_script_hash)),
+            }));
+        }
+        CommitmentLock::Args(parsed) => parsed,
+    };
     let mut obj = serde_json::json!({
         "protocol": "fiber",
         "action": "commitment",
@@ -1325,6 +1353,7 @@ fn decode_utxoswap_intent_args(args: &[u8]) -> Option<serde_json::Value> {
 }
 
 fn convert_lock_call(
+    network: ckbadger_indexer::parser::registry::Network,
     cache: &mut ScriptNameCache<'_>,
     call: &LockCallEntry,
 ) -> anyhow::Result<LockCallResponse> {
@@ -1343,8 +1372,13 @@ fn convert_lock_call(
     let DecodedLockArgs {
         decoded,
         error: decode_error,
-    } = decode_lock_args(&call.lock_code_hash, call.lock_hash_type, &call.lock_args)
-        .map_err(anyhow::Error::msg)?;
+    } = decode_lock_args(
+        network,
+        &call.lock_code_hash,
+        call.lock_hash_type,
+        &call.lock_args,
+    )
+    .map_err(anyhow::Error::msg)?;
 
     Ok(LockCallResponse {
         lock_code_hash: format!("0x{}", hex::encode(&call.lock_code_hash)),
@@ -1359,17 +1393,23 @@ fn convert_lock_call(
 }
 
 fn convert_lock_calls(
+    network: ckbadger_indexer::parser::registry::Network,
     cache: &mut ScriptNameCache<'_>,
     calls: &[LockCallEntry],
 ) -> anyhow::Result<Vec<LockCallResponse>> {
     calls
         .iter()
-        .map(|call| convert_lock_call(cache, call))
+        .map(|call| convert_lock_call(network, cache, call))
         .collect()
 }
 
+/// A stored protocol action as the API serves it. `committed`: the action is
+/// a committed transaction's (false for a tx-pool row), which decides what a
+/// Fiber action may say of its channel ([`super::fiber::fiber_action_channel`]).
 fn convert_protocol_action(
+    store: &CkbadgerStore,
     action: &ckbadger_store::types::ProtocolAction,
+    committed: bool,
 ) -> anyhow::Result<ProtocolActionResponse> {
     let metadata = action.metadata_value().map_err(|e| {
         anyhow::anyhow!(
@@ -1388,11 +1428,15 @@ fn convert_protocol_action(
         )
     })?;
     let context = format!("{}/{} protocol metadata", action.protocol, action.action);
+    let fiber_channel = (action.protocol == "fiber")
+        .then(|| super::fiber::fiber_action_channel(store, &action.action, &metadata, committed))
+        .transpose()?;
     Ok(ProtocolActionResponse {
         protocol: action.protocol.clone(),
         protocol_name: protocol_name.to_string(),
         action: action.action.clone(),
         metadata: integers_as_strings(metadata, &context).map_err(anyhow::Error::msg)?,
+        fiber_channel,
     })
 }
 
@@ -1412,6 +1456,7 @@ pub(crate) struct PoolRowMeta {
 /// The SAME builder serves committed rows and tx-pool rows: a transaction must
 /// read identically before and after commit, and only its truth status changes.
 pub(crate) fn build_activity_response(
+    network: ckbadger_indexer::parser::registry::Network,
     store: &CkbadgerStore,
     actions: &TxActions,
     participant: &ParticipantDelta,
@@ -1445,12 +1490,12 @@ pub(crate) fn build_activity_response(
         is_cellbase: actions.is_cellbase,
         item_deltas,
         type_calls: convert_type_calls(script_info_cache, &actions.type_calls)?,
-        lock_calls: convert_lock_calls(script_info_cache, &actions.lock_calls)?,
+        lock_calls: convert_lock_calls(network, script_info_cache, &actions.lock_calls)?,
         recognized_types: recognized_types(script_info_cache, actions)?,
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(convert_protocol_action)
+            .map(|action| convert_protocol_action(store, action, pool.is_none()))
             .collect::<anyhow::Result<Vec<_>>>()?,
         roles: participant_roles::names(participant.roles),
         tags: participant.tags,
@@ -1553,10 +1598,14 @@ pub(crate) fn build_global_activity_response_with_pool(
         protocol_actions: actions
             .protocol_actions
             .iter()
-            .map(convert_protocol_action)
+            .map(|action| convert_protocol_action(store, action, pool_record.is_none()))
             .collect::<anyhow::Result<Vec<_>>>()?,
         type_calls: convert_type_calls(script_info_cache, &actions.type_calls)?,
-        lock_calls: convert_lock_calls(script_info_cache, &actions.lock_calls)?,
+        lock_calls: convert_lock_calls(
+            crate::registry_network(network),
+            script_info_cache,
+            &actions.lock_calls,
+        )?,
         recognized_types: recognized_types(script_info_cache, actions)?,
         participants,
         parties,
@@ -1681,6 +1730,7 @@ fn list_canonical_unfiltered_actions_page(
 /// Blocking (reads the store for dedup and for script resolution).
 #[allow(clippy::type_complexity)]
 pub(crate) fn build_pool_activity_rows(
+    network: ckbadger_indexer::parser::registry::Network,
     store: &CkbadgerStore,
     snapshot: &crate::pool::PoolSnapshot,
     lock_hash: &[u8; 32],
@@ -1721,6 +1771,7 @@ pub(crate) fn build_pool_activity_rows(
         }
 
         rows.push(build_activity_response(
+            network,
             store,
             actions,
             participant,
@@ -1747,6 +1798,7 @@ async fn get_address_activities(
     Path(addr): Path<String>,
     Query(params): Query<ActivityParams>,
 ) -> ApiResult<CursorPaginatedResponse<ActivityResponse>> {
+    let network = state.network();
     validate_activity_filter(params.filter.as_deref())?;
     // Routing via the shared `is_ckb_address` (not an inline prefix check) so
     // every address entry point shares one case-handling rule.
@@ -1820,6 +1872,7 @@ async fn get_address_activities(
             let (mut activities, pool) = match pool_snapshot.as_deref() {
                 Some(snapshot) => {
                     let (rows, summary) = build_pool_activity_rows(
+                        network,
                         store.as_ref(),
                         snapshot,
                         &lock32,
@@ -1851,6 +1904,7 @@ async fn get_address_activities(
                         )
                     })?;
                 activities.push(build_activity_response(
+                    network,
                     store.as_ref(),
                     actions,
                     participant,
@@ -1920,6 +1974,7 @@ const BLOCK_ACTIONS_CHUNK: usize = 128;
 fn block_transaction_actions(
     store: &CkbadgerStore,
     node: Option<&ckb_store_reader::CkbChainReader>,
+    network: ckbadger_indexer::parser::registry::Network,
     block: i64,
     txs: &[(i32, ckbadger_store::TxIndexEntry)],
     filter: Option<&str>,
@@ -1946,7 +2001,9 @@ fn block_transaction_actions(
         for ((index, entry), actions) in chunk.iter().zip(store.tx_actions_of(&page)?) {
             let actions = match actions {
                 Some(actions) => actions,
-                None => cellbase_transaction_actions(node, block, *index, entry, &block_hash)?,
+                None => {
+                    cellbase_transaction_actions(node, network, block, *index, entry, &block_hash)?
+                }
             };
             if matches_global_activity_filter(&actions, filter) {
                 rows.push(actions);
@@ -1964,6 +2021,7 @@ fn block_transaction_actions(
 fn canonical_transaction_actions(
     store: &CkbadgerStore,
     node: Option<&ckb_store_reader::CkbChainReader>,
+    network: ckbadger_indexer::parser::registry::Network,
     block: i64,
     index: i32,
     entry: &ckbadger_store::TxIndexEntry,
@@ -1983,14 +2041,18 @@ fn canonical_transaction_actions(
         .expect("one transaction, one row");
     match actions {
         Some(actions) => Ok(actions),
-        None => cellbase_transaction_actions(node, block, index, entry, &block_hash),
+        None => cellbase_transaction_actions(node, network, block, index, entry, &block_hash),
     }
 }
 
 /// Cellbase actions are intentionally not materialized. Reuse the indexer's
 /// interpreter over the node's exact outputs when a block/detail requests one.
+///
+/// `network` is the API's network: each output is read by the indexer's
+/// one protocol read (`ResolvedCell::new`), as the sync paths read it.
 fn cellbase_transaction_actions(
     node: Option<&ckb_store_reader::CkbChainReader>,
+    network: ckbadger_indexer::parser::registry::Network,
     block: i64,
     index: i32,
     entry: &ckbadger_store::TxIndexEntry,
@@ -2020,11 +2082,13 @@ fn cellbase_transaction_actions(
         tx.outputs().len() == tx.outputs_data().len(),
         "cellbase output/data length mismatch at block {block}"
     );
+    let witnesses = tx.witnesses();
     let cells = tx
         .outputs()
         .into_iter()
         .zip(tx.outputs_data())
-        .map(|(output, data)| -> anyhow::Result<_> {
+        .enumerate()
+        .map(|(output_index, (output, data))| -> anyhow::Result<_> {
             let lock = output.lock();
             let capacity: u64 = output.capacity().unpack();
             let type_script = output.type_().to_opt().map(|script| {
@@ -2038,6 +2102,9 @@ fn cellbase_transaction_actions(
             let data_hash = ckb_types::packed::CellOutput::calc_data_hash(&data)
                 .as_slice()
                 .to_vec();
+            let own_witness = witnesses
+                .get(output_index)
+                .map(|witness| witness.raw_data());
             let cell = crate::pool::ResolvedCell::new(
                 i64::try_from(capacity)?,
                 lock.code_hash().as_slice().to_vec(),
@@ -2045,6 +2112,8 @@ fn cellbase_transaction_actions(
                 lock.args().raw_data().to_vec(),
                 type_script,
                 data.to_vec(),
+                network,
+                own_witness.as_deref(),
             )
             .map_err(anyhow::Error::msg)?;
             Ok((cell, data_hash))
@@ -2066,6 +2135,7 @@ fn cellbase_transaction_actions(
                 data_hash,
                 data_size: i32::try_from(cell.data.len())?,
                 data: &cell.data,
+                item: cell.protocol_item.as_ref(),
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -2080,7 +2150,7 @@ fn cellbase_transaction_actions(
         inputs: vec![],
         outputs,
     };
-    ckbadger_indexer::db::build_tx_actions_for_block(&[view], &[])?
+    ckbadger_indexer::db::build_tx_actions_for_block(network, &[view], &[])?
         .pop()
         .ok_or_else(|| anyhow::anyhow!("cellbase interpreter returned no action at block {block}"))
 }
@@ -2095,9 +2165,15 @@ async fn get_transaction_activity(
         .get_tx_by_hash(&hash)
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| ApiError::not_found("Committed transaction not found"))?;
-    let actions =
-        canonical_transaction_actions(&state.store, state.ckb_store.as_deref(), block, index, &tx)
-            .map_err(|e| ApiError::internal(e.to_string()))?;
+    let actions = canonical_transaction_actions(
+        &state.store,
+        state.ckb_store.as_deref(),
+        state.network(),
+        block,
+        index,
+        &tx,
+    )
+    .map_err(|e| ApiError::internal(e.to_string()))?;
     let activity = build_global_activity_response(
         &state.store,
         &state.ckb_network,
@@ -2146,6 +2222,7 @@ async fn get_global_activities(
     }
     let store = state.store.clone();
     let network = state.ckb_network.clone();
+    let read_network = state.network();
     let node = state.ckb_store.clone();
     let filter = params.filter.clone();
     let (next_cursor, activities) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
@@ -2168,6 +2245,7 @@ async fn get_global_activities(
             block_transaction_actions(
                 &store,
                 node.as_deref(),
+                read_network,
                 block,
                 &txs,
                 filter.as_deref(),
@@ -2443,7 +2521,7 @@ mod tests {
         // settlement_flag [56] = 1
         args[56] = 1;
 
-        let result = decode_fiber_commitment_lock_args(&args).unwrap();
+        let result = decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).unwrap();
         assert_eq!(result["protocol"], "fiber");
         assert_eq!(result["action"], "commitment");
         assert_eq!(
@@ -2462,7 +2540,7 @@ mod tests {
     #[test]
     fn test_decode_fiber_commitment_lock_args_too_short() {
         let args = vec![0; 35]; // 1 byte short of minimum 36
-        assert!(decode_fiber_commitment_lock_args(&args).is_none());
+        assert!(decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).is_none());
     }
 
     /// The decoder is the indexer's commitment-lock arbiter: lengths no
@@ -2481,14 +2559,15 @@ mod tests {
             with(&[[0x22; 20].as_slice(), &[0x01, 0x00]].concat()),
         ] {
             assert!(
-                decode_fiber_commitment_lock_args(&args).is_none(),
+                decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).is_none(),
                 "{} bytes",
                 args.len()
             );
         }
-        let v1 = decode_fiber_commitment_lock_args(&with(
-            &[[0x22; 20].as_slice(), &[0x01, 0x01]].concat(),
-        ))
+        let v1 = decode_fiber_commitment_lock_args(
+            &MAINNET_COMMITMENT,
+            &with(&[[0x22; 20].as_slice(), &[0x01, 0x01]].concat()),
+        )
         .unwrap();
         assert_eq!(
             v1["settlementHash"],
@@ -2496,7 +2575,8 @@ mod tests {
         );
         assert_eq!(v1["settlementFlag"], 1);
         assert_eq!(v1["delayEpoch"], 42);
-        let daric56 = decode_fiber_commitment_lock_args(&with(&[0x22; 20])).unwrap();
+        let daric56 =
+            decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &with(&[0x22; 20])).unwrap();
         assert_eq!(daric56["version"], 3);
         assert!(daric56.get("settlementHash").is_none());
         assert!(daric56.get("settlementFlag").is_none());
@@ -2510,11 +2590,63 @@ mod tests {
         args[20..28].copy_from_slice(&42u64.to_le_bytes()); // delay_epoch
         args[28..36].copy_from_slice(&3u64.to_be_bytes()); // version
 
-        let result = decode_fiber_commitment_lock_args(&args).unwrap();
+        let result = decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).unwrap();
         assert_eq!(result["delayEpoch"], 42);
         assert_eq!(result["version"], 3);
         assert!(result.get("settlementHash").is_none());
         assert!(result.get("settlementFlag").is_none());
+    }
+
+    /// The mainnet commitment lock's Type ID.
+    const MAINNET_COMMITMENT: [u8; 32] = [
+        0x2d, 0x45, 0xc4, 0xd3, 0xed, 0x3e, 0x94, 0x2f, 0x19, 0x45, 0x38, 0x6e, 0xe8, 0x2a, 0x5d,
+        0x1b, 0x7e, 0x4b, 0xb1, 0x6d, 0x7f, 0xe1, 0xab, 0x01, 0x54, 0x21, 0x17, 0x4a, 0xb7, 0x47,
+        0x40, 0x6c,
+    ];
+
+    /// Lane "re-sync round B", rule 1: the commitment lock's display decodes
+    /// through the layout step of the indexer's role function. The testnet
+    /// lock also accepted the 20-byte P2WSH args (the witness-script hash);
+    /// the mainnet lock never did, so there 20 bytes fit no layout.
+    #[test]
+    fn test_decode_fiber_commitment_lock_args_reads_testnet_p2wsh_only() {
+        use ckbadger_indexer::parser::registry::Network;
+        let testnet =
+            parse_hex_code_hash(ckbadger_indexer::parser::fiber::COMMITMENT_LOCK_CODE_HASH_TESTNET);
+        assert_eq!(
+            MAINNET_COMMITMENT.to_vec(),
+            parse_hex_code_hash(ckbadger_indexer::parser::fiber::COMMITMENT_LOCK_CODE_HASH_MAINNET)
+        );
+        let args = [0x5a; 20];
+        let decoded = decode_fiber_commitment_lock_args(&testnet, &args).unwrap();
+        assert_eq!(decoded["protocol"], "fiber");
+        assert_eq!(decoded["action"], "commitment");
+        assert_eq!(
+            decoded["witnessScriptHash"],
+            "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+        );
+        assert!(decoded.get("delayEpoch").is_none());
+        assert!(decode_fiber_commitment_lock_args(&MAINNET_COMMITMENT, &args).is_none());
+        // Each lock on its own network (re-sync round E, rule 1: the testnet
+        // lock decodes nothing on mainnet, where it runs no code).
+        let read = decode_lock_args(Network::Testnet, &testnet, 1, &args).unwrap();
+        assert_eq!(read.decoded, Some(decoded));
+        assert_eq!(read.error, None);
+        assert_eq!(
+            decode_lock_args(Network::Mainnet, &testnet, 1, &args)
+                .unwrap()
+                .decoded,
+            None
+        );
+        let refused = decode_lock_args(Network::Mainnet, &MAINNET_COMMITMENT, 1, &args).unwrap();
+        assert_eq!(refused.decoded, None);
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("20 bytes under the testnet Type ID")),
+            "{refused:?}"
+        );
     }
 
     /// Every codec the scripts registry names is implemented, and each
@@ -2523,8 +2655,11 @@ mod tests {
     /// these hashes).
     #[test]
     fn lock_args_codecs_follow_the_script_registry() {
-        use ckbadger_indexer::parser::registry::{LockArgsLayout, SCRIPT_LAYOUTS};
-        for ((code_hash, _), script) in SCRIPT_LAYOUTS.iter() {
+        use ckbadger_indexer::parser::registry::{LockArgsLayout, Network, SCRIPT_LAYOUTS};
+        for ((code_hash, _), script) in SCRIPT_LAYOUTS
+            .iter(Network::Mainnet)
+            .chain(SCRIPT_LAYOUTS.iter(Network::Testnet))
+        {
             if let Some(LockArgsLayout::Codec(codec)) = &script.lock_args {
                 assert!(
                     lock_args_codec(codec).is_some(),
@@ -2534,22 +2669,34 @@ mod tests {
                 );
             }
         }
-        // Each registered reference, by its hash type (resync fix round S2:
-        // the layouts are keyed by the pair).
-        let registry = |toml: &str| -> Vec<(Vec<u8>, i16)> {
-            let hashes = toml
-                .lines()
-                .filter_map(|line| line.trim().strip_prefix("canonical_ref_hash = \""))
-                .map(|rest| parse_hex_code_hash(rest.trim_end_matches('"')));
-            let hash_types = toml
-                .lines()
-                .filter_map(|line| line.trim().strip_prefix("canonical_hash_type = \""))
-                .map(|rest| {
-                    i16::from(
+        // Each registered reference, by its hash type, on the network whose
+        // section lists it (resync fix round S2: the layouts are keyed by the
+        // pair; re-sync round E, rule 1: and by the network).
+        let registry = |toml: &str| -> Vec<(Network, Vec<u8>, i16)> {
+            let mut network = None;
+            let mut hashes = Vec::new();
+            let mut hash_types = Vec::new();
+            for line in toml.lines().map(str::trim) {
+                if line.starts_with("[mainnet") || line.starts_with("[[mainnet") {
+                    network = Some(Network::Mainnet);
+                } else if line.starts_with("[testnet") || line.starts_with("[[testnet") {
+                    network = Some(Network::Testnet);
+                } else if let Some(rest) = line.strip_prefix("canonical_ref_hash = \"") {
+                    hashes.push((
+                        network.expect("a reference under a network's section"),
+                        parse_hex_code_hash(rest.trim_end_matches('"')),
+                    ));
+                } else if let Some(rest) = line.strip_prefix("canonical_hash_type = \"") {
+                    hash_types.push(i16::from(
                         ckbadger_common::hash_type_from_label(rest.trim_end_matches('"')).unwrap(),
-                    )
-                });
-            hashes.zip(hash_types).collect()
+                    ));
+                }
+            }
+            hashes
+                .into_iter()
+                .zip(hash_types)
+                .map(|((network, hash), hash_type)| (network, hash, hash_type))
+                .collect()
         };
         for (toml, codec) in [
             (
@@ -2591,10 +2738,10 @@ mod tests {
         ] {
             let pairs = registry(toml);
             assert!(!pairs.is_empty(), "{codec}");
-            for (hash, hash_type) in &pairs {
+            for (network, hash, hash_type) in &pairs {
                 assert_eq!(
                     SCRIPT_LAYOUTS
-                        .get(hash, *hash_type)
+                        .get(*network, hash, *hash_type)
                         .and_then(|script| script.lock_args.clone()),
                     Some(LockArgsLayout::Codec(codec.into())),
                     "{codec}: 0x{} by {hash_type}",
@@ -2609,12 +2756,13 @@ mod tests {
     /// naming the script, never an `Err` (the ruling of 2026-10-31).
     #[test]
     fn registry_layouts_decode_exactly_or_state_why_not() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         let joyid = parse_hex_code_hash(
             "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
         );
         let args = [[0x00u8, 0x01].as_slice(), &[0xab; 20]].concat();
         assert_eq!(
-            decode_lock_args(&joyid, 1, &args).unwrap(),
+            decode_lock_args(network, &joyid, 1, &args).unwrap(),
             DecodedLockArgs {
                 decoded: Some(serde_json::json!({
                     "lock": "joyid",
@@ -2625,7 +2773,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decode_lock_args(&joyid, 1, &[0; 23]).unwrap(),
+            decode_lock_args(network, &joyid, 1, &[0; 23]).unwrap(),
             DecodedLockArgs {
                 decoded: None,
                 error: Some(
@@ -2638,15 +2786,20 @@ mod tests {
             "0x6361d4b20d845953d9c9431bbba08905573005a71e2a2432e7e0e7c685666f24",
         );
         for prefix in [0x00u8, 0x01, 0x07] {
-            let read =
-                decode_lock_args(&shadow, 2, &[[prefix].as_slice(), &[1; 32]].concat()).unwrap();
+            let read = decode_lock_args(
+                network,
+                &shadow,
+                2,
+                &[[prefix].as_slice(), &[1; 32]].concat(),
+            )
+            .unwrap();
             assert_eq!(read.decoded.unwrap()["prefix"], format!("0x{prefix:02x}"));
         }
         let default_lock = parse_hex_code_hash(
             "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
         );
         assert_eq!(
-            decode_lock_args(&default_lock, 1, &[0; 21])
+            decode_lock_args(network, &default_lock, 1, &[0; 21])
                 .unwrap()
                 .error
                 .as_deref(),
@@ -2664,7 +2817,7 @@ mod tests {
         );
         // A lock no registry entry lays out has neither a value nor a reason.
         assert_eq!(
-            decode_lock_args(&[0x99; 32], 1, &[1, 2, 3]).unwrap(),
+            decode_lock_args(network, &[0x99; 32], 1, &[1, 2, 3]).unwrap(),
             DecodedLockArgs::default()
         );
     }
@@ -2694,6 +2847,7 @@ mod tests {
 
     #[test]
     fn test_fiber_locks_have_decoders() {
+        let network = ckbadger_indexer::parser::registry::Network::Mainnet;
         // The Fiber lock code hashes decode through their registry codecs.
         let funding_mainnet = parse_hex_code_hash(
             "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1",
@@ -2702,7 +2856,7 @@ mod tests {
             "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c",
         );
         assert_eq!(
-            decode_lock_args(&funding_mainnet, 1, &[7; 20])
+            decode_lock_args(network, &funding_mainnet, 1, &[7; 20])
                 .unwrap()
                 .decoded
                 .unwrap()["action"],
@@ -2714,10 +2868,12 @@ mod tests {
             &3u64.to_be_bytes(),
         ]
         .concat();
-        assert!(decode_lock_args(&commitment_mainnet, 1, &commitment)
-            .unwrap()
-            .decoded
-            .is_some());
+        assert!(
+            decode_lock_args(network, &commitment_mainnet, 1, &commitment)
+                .unwrap()
+                .decoded
+                .is_some()
+        );
     }
 
     /// Real mainnet swap intent args (tx 0x44f659be…, block 13,845,652).
@@ -2825,6 +2981,7 @@ mod tests {
 
     #[test]
     fn test_utxoswap_intent_locks_have_decoders() {
+        use ckbadger_indexer::parser::registry::Network;
         let mainnet = parse_hex_code_hash(
             "0x3547c9aa563804e47ba3ebd37e6012e447c91a238f7aa71b1a75319f11df060e",
         );
@@ -2832,8 +2989,9 @@ mod tests {
             "0x4e9c30c8d6ce275740fbe69eae49c3d8c213578c5bd066f4938fe3c7dec6e101",
         );
         let args = parse_hex_code_hash(REAL_SWAP_INTENT_ARGS);
-        for code_hash in [mainnet, testnet] {
-            assert!(decode_lock_args(&code_hash, 1, &args)
+        // Each on its own network (re-sync round E, rule 1).
+        for (network, code_hash) in [(Network::Mainnet, mainnet), (Network::Testnet, testnet)] {
+            assert!(decode_lock_args(network, &code_hash, 1, &args)
                 .unwrap()
                 .decoded
                 .is_some());

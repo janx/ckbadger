@@ -5,6 +5,7 @@
 //! so the identity entry, the parser and the API read path share one
 //! vocabulary; this module owns the decoding.
 
+use crate::parser::registry::Network;
 use anyhow::{anyhow, bail, Result};
 use ckb_hash::new_blake2b;
 use ckbadger_store::types::derive_dotcell_id;
@@ -44,19 +45,77 @@ pub const DOTCELL_SALE_LOCK_ARGS_LEN: usize = 40;
 /// The 30-day grace period the contract enforces after expiry, in seconds.
 pub const DOTCELL_GRACE_SECONDS: u64 = 2_592_000;
 
+/// The `.cell` namespace of mainnet: the type args of every name cell under
+/// the Cells Account type script. Read on the node (127.0.0.1:8114,
+/// 2026-11-24, tip 21,097,149): 75 live cells under the type script
+/// `0xd96cee56…bfe54` (by `type`), every one under these args (and 73 of 73
+/// on 2026-11-13, lane K). The test fixtures keep their own captured
+/// constant (`dotcell_fixtures::NAMESPACE_ARGS_MAINNET`); a test compares the
+/// two.
+pub const DOTCELL_NAMESPACE_MAINNET: [u8; 20] = [
+    0xb4, 0xf4, 0x30, 0x29, 0x65, 0xb7, 0xd6, 0x42, 0x14, 0x81, 0xa5, 0x20, 0xee, 0x7e, 0xb5, 0x97,
+    0x1a, 0x5e, 0x80, 0x8c,
+];
+
+/// The `.cell` namespace of testnet: the type args of the captured testnet
+/// name cells (`dotcell_fixtures`, T1..T9, 2026-09-24; not read on a node
+/// here, no testnet node runs on this host).
+pub const DOTCELL_NAMESPACE_TESTNET: [u8; 20] = [
+    0x25, 0x10, 0xc7, 0x80, 0x57, 0x47, 0x9c, 0x9b, 0x02, 0x3f, 0xe6, 0xe9, 0x8c, 0xe4, 0x39, 0x79,
+    0xe9, 0x2a, 0x13, 0x53,
+];
+
+/// The network's `.cell` namespace, a fact of the network (re-sync round C,
+/// rule 4): the one read (`protocol_cell::read_dotcell_name`) reads a name
+/// only under it. `network` is the indexer's configured network
+/// (`Config::network`), the API's `ckb_network`.
+pub fn dotcell_namespace(network: Network) -> &'static [u8; 20] {
+    match network {
+        Network::Mainnet => &DOTCELL_NAMESPACE_MAINNET,
+        Network::Testnet => &DOTCELL_NAMESPACE_TESTNET,
+    }
+}
+
 pub struct DotCellParser;
 
 impl DotCellParser {
-    pub fn is_account_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DotCellAccount)
+    pub fn is_account_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        PROTOCOL_REGISTRY.is_on(
+            network,
+            code_hash,
+            hash_type,
+            ProtocolScript::DotCellAccount,
+        )
     }
 
-    pub fn is_account_lock(code_hash: &[u8], hash_type: i16) -> bool {
-        PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DotCellAccountLock)
+    pub fn is_account_lock(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        PROTOCOL_REGISTRY.is_on(
+            network,
+            code_hash,
+            hash_type,
+            ProtocolScript::DotCellAccountLock,
+        )
     }
 
-    pub fn is_sale_lock(code_hash: &[u8], hash_type: i16) -> bool {
-        PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DotCellSaleLock)
+    pub fn is_sale_lock(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        PROTOCOL_REGISTRY.is_on(
+            network,
+            code_hash,
+            hash_type,
+            ProtocolScript::DotCellSaleLock,
+        )
     }
 
     /// `blake2b(label)[..20]`. One implementation, in the store crate, because
@@ -289,11 +348,16 @@ impl DotCellParser {
 
     /// Live path: a raw RPC output plus its data hex. `Ok(None)` means the
     /// cell is not a name cell; `Err` means it is one and its data is wrong.
-    pub fn parse_name_cell(output: &CellOutput, data_hex: &str) -> Result<Option<DotCellNameData>> {
+    pub fn parse_name_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+        data_hex: &str,
+    ) -> Result<Option<DotCellNameData>> {
         let Some(type_script) = output.type_.as_ref() else {
             return Ok(None);
         };
         if !Self::is_account_type_script(
+            network,
             &parse_hex_to_bytes(&type_script.code_hash),
             super::script::ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -303,11 +367,15 @@ impl DotCellParser {
     }
 
     /// Bulk path: an already-parsed cell. Same contract as `parse_name_cell`.
-    pub fn parse_name_parsed_cell(cell: &ParsedCell) -> Result<Option<DotCellNameData>> {
+    pub fn parse_name_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Result<Option<DotCellNameData>> {
         let Some(code_hash) = cell.type_code_hash.as_ref() else {
             return Ok(None);
         };
         if !Self::is_account_type_script(
+            network,
             code_hash,
             cell.type_hash_type
                 .ok_or_else(|| anyhow::anyhow!("a typed cell without a hash type"))?,
@@ -326,11 +394,12 @@ impl DotCellParser {
     /// bulk path's `parse_protocol_facts`, so one malformed cell is located
     /// identically whichever sync mode meets it.
     pub fn parse_name_cells_with_output_indices(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
     ) -> Result<Vec<(usize, DotCellNameData, Vec<DotCellRecord>)>> {
         let mut out = Vec::new();
         for (index, (output, data_hex)) in tx.outputs.iter().zip(&tx.outputs_data).enumerate() {
-            let Some(name) = Self::parse_name_cell(output, data_hex).map_err(|e| {
+            let Some(name) = Self::parse_name_cell(network, output, data_hex).map_err(|e| {
                 anyhow!(
                     "dotcell name cell parse failed: tx={}, output_index={}: {e}",
                     tx.hash,
@@ -370,13 +439,29 @@ mod tests {
 
     #[test]
     fn account_type_script_is_recognised_on_both_networks() {
-        for hex in [
-            fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET,
-            fixture::ACCOUNT_TYPE_CODE_HASH_TESTNET,
+        use crate::parser::registry::Network;
+        let network = Network::Mainnet;
+        // Each network's reference on its own network, nothing on the other
+        // (re-sync round E, rule 1).
+        for (hex, own, other) in [
+            (
+                fixture::ACCOUNT_TYPE_CODE_HASH_MAINNET,
+                Network::Mainnet,
+                Network::Testnet,
+            ),
+            (
+                fixture::ACCOUNT_TYPE_CODE_HASH_TESTNET,
+                Network::Testnet,
+                Network::Mainnet,
+            ),
         ] {
             assert!(
-                DotCellParser::is_account_type_script(&parse_hex_to_bytes(hex), 1),
-                "{hex} must be the Cells Account type script"
+                DotCellParser::is_account_type_script(own, &parse_hex_to_bytes(hex), 1),
+                "{hex} must be the Cells Account type script on {own:?}"
+            );
+            assert!(
+                !DotCellParser::is_account_type_script(other, &parse_hex_to_bytes(hex), 1),
+                "{hex} runs nothing on {other:?}"
             );
         }
         for hex in [
@@ -385,7 +470,7 @@ mod tests {
             fixture::PRICE_TYPE_CODE_HASH_MAINNET,
         ] {
             assert!(
-                !DotCellParser::is_account_type_script(&parse_hex_to_bytes(hex), 1),
+                !DotCellParser::is_account_type_script(network, &parse_hex_to_bytes(hex), 1),
                 "{hex} is not the Account type script"
             );
         }
@@ -393,24 +478,49 @@ mod tests {
 
     #[test]
     fn account_lock_and_sale_lock_are_distinct_on_both_networks() {
-        for hex in [
-            fixture::ACCOUNT_LOCK_CODE_HASH_MAINNET,
-            fixture::ACCOUNT_LOCK_CODE_HASH_TESTNET,
+        use crate::parser::registry::Network;
+        // Each network's lock reference on its own network, nothing on the
+        // other (re-sync round E, rule 1: a lock naming the other network's
+        // Type ID runs no code here).
+        for (hex, own, other) in [
+            (
+                fixture::ACCOUNT_LOCK_CODE_HASH_MAINNET,
+                Network::Mainnet,
+                Network::Testnet,
+            ),
+            (
+                fixture::ACCOUNT_LOCK_CODE_HASH_TESTNET,
+                Network::Testnet,
+                Network::Mainnet,
+            ),
         ] {
             let bytes = parse_hex_to_bytes(hex);
             assert!(
-                DotCellParser::is_account_lock(&bytes, 1),
+                DotCellParser::is_account_lock(own, &bytes, 1),
                 "{hex} account lock"
             );
-            assert!(!DotCellParser::is_sale_lock(&bytes, 1));
+            assert!(!DotCellParser::is_sale_lock(own, &bytes, 1));
+            assert!(!DotCellParser::is_account_lock(other, &bytes, 1));
         }
-        for hex in [
-            fixture::SALE_LOCK_CODE_HASH_MAINNET,
-            fixture::SALE_LOCK_CODE_HASH_TESTNET,
+        for (hex, own, other) in [
+            (
+                fixture::SALE_LOCK_CODE_HASH_MAINNET,
+                Network::Mainnet,
+                Network::Testnet,
+            ),
+            (
+                fixture::SALE_LOCK_CODE_HASH_TESTNET,
+                Network::Testnet,
+                Network::Mainnet,
+            ),
         ] {
             let bytes = parse_hex_to_bytes(hex);
-            assert!(DotCellParser::is_sale_lock(&bytes, 1), "{hex} sale lock");
-            assert!(!DotCellParser::is_account_lock(&bytes, 1));
+            assert!(
+                DotCellParser::is_sale_lock(own, &bytes, 1),
+                "{hex} sale lock"
+            );
+            assert!(!DotCellParser::is_account_lock(own, &bytes, 1));
+            assert!(!DotCellParser::is_sale_lock(other, &bytes, 1));
         }
     }
 
@@ -617,12 +727,17 @@ mod tests {
     /// incremental sync disagree about the chain.
     #[test]
     fn live_and_bulk_name_parsing_agree_on_real_cells() {
-        for (output, data_hex) in [fixture::m2_out1(), fixture::t2_out0(), fixture::m1_out0()] {
-            let live = DotCellParser::parse_name_cell(&output, data_hex)
+        use crate::parser::registry::Network;
+        for (network, (output, data_hex)) in [
+            (Network::Mainnet, fixture::m2_out1()),
+            (Network::Testnet, fixture::t2_out0()),
+            (Network::Mainnet, fixture::m1_out0()),
+        ] {
+            let live = DotCellParser::parse_name_cell(network, &output, data_hex)
                 .unwrap()
                 .expect("dotcell typed");
             let parsed = crate::parser::CellParser::parse_output(&output, data_hex).unwrap();
-            let bulk = DotCellParser::parse_name_parsed_cell(&parsed)
+            let bulk = DotCellParser::parse_name_parsed_cell(network, &parsed)
                 .unwrap()
                 .expect("dotcell typed");
             assert_eq!(live, bulk);
@@ -631,20 +746,22 @@ mod tests {
 
     #[test]
     fn non_dotcell_cells_parse_to_none() {
+        let network = crate::parser::registry::Network::Mainnet;
         let (output, data) = crate::parser::test_helpers::real_did_ckb::cell_32();
-        assert!(DotCellParser::parse_name_cell(&output, data)
+        assert!(DotCellParser::parse_name_cell(network, &output, data)
             .unwrap()
             .is_none());
         let parsed = crate::parser::CellParser::parse_output(&output, data).unwrap();
-        assert!(DotCellParser::parse_name_parsed_cell(&parsed)
+        assert!(DotCellParser::parse_name_parsed_cell(network, &parsed)
             .unwrap()
             .is_none());
     }
 
     #[test]
     fn live_output_scan_pairs_every_name_with_its_own_index_witness() {
+        let network = crate::parser::registry::Network::Testnet;
         let tx = fixture::T2_REGISTER_JOAOM.transaction();
-        let found = DotCellParser::parse_name_cells_with_output_indices(&tx).unwrap();
+        let found = DotCellParser::parse_name_cells_with_output_indices(network, &tx).unwrap();
         assert_eq!(found.len(), 2, "both name outputs are returned");
         assert_eq!(found[0].0, 0);
         assert_eq!(found[0].1.label, "maria");
@@ -659,9 +776,10 @@ mod tests {
 
     #[test]
     fn live_output_scan_fails_when_the_name_output_has_no_witness() {
+        let network = crate::parser::registry::Network::Testnet;
         let mut tx = fixture::T2_REGISTER_JOAOM.transaction();
         tx.witnesses.truncate(1);
-        let err = DotCellParser::parse_name_cells_with_output_indices(&tx).unwrap_err();
+        let err = DotCellParser::parse_name_cells_with_output_indices(network, &tx).unwrap_err();
         assert!(err.to_string().contains("witness"), "{err}");
     }
 
@@ -669,12 +787,14 @@ mod tests {
     /// `parse_protocol_facts` does: `tx=0x…, output_index=N`.
     #[test]
     fn live_output_scan_locates_every_failure_like_bulk() {
+        let network = crate::parser::registry::Network::Testnet;
         let base = fixture::T2_REGISTER_JOAOM.transaction();
         let locator = format!("tx={}, output_index=1", base.hash);
 
         let mut no_witness = base.clone();
         no_witness.witnesses.truncate(1);
-        let err = DotCellParser::parse_name_cells_with_output_indices(&no_witness).unwrap_err();
+        let err =
+            DotCellParser::parse_name_cells_with_output_indices(network, &no_witness).unwrap_err();
         assert!(
             err.to_string().starts_with(&format!(
                 "dotcell name cell has no witness at its output index: {locator}"
@@ -684,7 +804,8 @@ mod tests {
 
         let mut bad_layout = base.clone();
         bad_layout.outputs_data[1] = format!("0x04{}", &bad_layout.outputs_data[1][4..]);
-        let err = DotCellParser::parse_name_cells_with_output_indices(&bad_layout).unwrap_err();
+        let err =
+            DotCellParser::parse_name_cells_with_output_indices(network, &bad_layout).unwrap_err();
         assert!(
             err.to_string()
                 .starts_with(&format!("dotcell name cell parse failed: {locator}: ")),
@@ -694,7 +815,8 @@ mod tests {
 
         let mut wrong_records = base;
         wrong_records.witnesses.swap(0, 1);
-        let err = DotCellParser::parse_name_cells_with_output_indices(&wrong_records).unwrap_err();
+        let err = DotCellParser::parse_name_cells_with_output_indices(network, &wrong_records)
+            .unwrap_err();
         assert!(
             err.to_string().starts_with("dotcell records: tx=0x"),
             "{err}"

@@ -1,0 +1,223 @@
+{
+  "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+  "capacity": "50000000000",
+  "cellOutputMolecule": {
+    "bytes": "0xb600000010000000180000006100000000743ba40b000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce801140000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a550000001000000030000000310000007366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe03007502200000008282828282828282828282828282828282828282828282828282828282828282",
+    "fields": [
+      {
+        "end": 4,
+        "label": "total_size",
+        "occupied": false,
+        "start": 0
+      },
+      {
+        "end": 8,
+        "label": "offset_capacity",
+        "occupied": false,
+        "start": 4
+      },
+      {
+        "end": 12,
+        "label": "offset_lock",
+        "occupied": false,
+        "start": 8
+      },
+      {
+        "end": 16,
+        "label": "offset_type",
+        "occupied": false,
+        "start": 12
+      },
+      {
+        "end": 24,
+        "label": "capacity",
+        "occupied": true,
+        "start": 16
+      },
+      {
+        "end": 28,
+        "label": "lock.total_size",
+        "occupied": false,
+        "start": 24
+      },
+      {
+        "end": 32,
+        "label": "lock.offset_code_hash",
+        "occupied": false,
+        "start": 28
+      },
+      {
+        "end": 36,
+        "label": "lock.offset_hash_type",
+        "occupied": false,
+        "start": 32
+      },
+      {
+        "end": 40,
+        "label": "lock.offset_args",
+        "occupied": false,
+        "start": 36
+      },
+      {
+        "end": 72,
+        "label": "lock.code_hash",
+        "occupied": true,
+        "start": 40
+      },
+      {
+        "end": 73,
+        "label": "lock.hash_type",
+        "occupied": true,
+        "start": 72
+      },
+      {
+        "end": 77,
+        "label": "lock.args_length",
+        "occupied": false,
+        "start": 73
+      },
+      {
+        "end": 97,
+        "label": "lock.args",
+        "occupied": true,
+        "start": 77
+      },
+      {
+        "end": 101,
+        "label": "type.total_size",
+        "occupied": false,
+        "start": 97
+      },
+      {
+        "end": 105,
+        "label": "type.offset_code_hash",
+        "occupied": false,
+        "start": 101
+      },
+      {
+        "end": 109,
+        "label": "type.offset_hash_type",
+        "occupied": false,
+        "start": 105
+      },
+      {
+        "end": 113,
+        "label": "type.offset_args",
+        "occupied": false,
+        "start": 109
+      },
+      {
+        "end": 145,
+        "label": "type.code_hash",
+        "occupied": true,
+        "start": 113
+      },
+      {
+        "end": 146,
+        "label": "type.hash_type",
+        "occupied": true,
+        "start": 145
+      },
+      {
+        "end": 150,
+        "label": "type.args_length",
+        "occupied": false,
+        "start": 146
+      },
+      {
+        "end": 182,
+        "label": "type.args",
+        "occupied": true,
+        "start": 150
+      }
+    ],
+    "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+    "typeScriptHash": "0xb11adc33a219258e781a34875e945231fcdc1f9350afed82149bd51503fe0dd5"
+  },
+  "codeCellOf": null,
+  "commonKnowledgeSize": "13600000000",
+  "commonKnowledgeSizeBreakdown": {
+    "capacityFieldBytes": 8,
+    "dataBytes": 10,
+    "lockScriptBytes": 53,
+    "totalBytes": 136,
+    "typeScriptBytes": 65
+  },
+  "consumedAtBlock": null,
+  "consumedByTx": null,
+  "consumingInputIndex": null,
+  "createdAtBlock": 1,
+  "createdEpoch": {
+    "index": 1,
+    "length": 1800,
+    "number": 0
+  },
+  "createdTimestamp": "2026-09-22T01:10:00+00:00",
+  "currentSpendRequirements": [
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "lock",
+      "referenceHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+      "resolution": "not_found",
+      "versionHashes": []
+    },
+    {
+      "candidateCells": [],
+      "hashType": "data1",
+      "historicalCells": [],
+      "kind": "type",
+      "referenceHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
+      "resolution": "not_found",
+      "versionHashes": []
+    }
+  ],
+  "data": "0x6e6f20636c7573746572",
+  "dataAnalysis": {
+    "heuristicGuesses": [
+      {
+        "confidence": "high",
+        "humanValue": "expected Molecule table layout: [total_size, offsets, name, description, mutant_id]; observed length=10 bytes",
+        "kind": "script_hint",
+        "reason": "Type script indicates Spore Cluster but payload does not match expected layout"
+      },
+      {
+        "confidence": "medium",
+        "humanValue": "no cluster",
+        "kind": "text_pattern",
+        "mimeType": "text/plain",
+        "reason": "Payload is printable UTF-8 text"
+      }
+    ]
+  },
+  "dataHash": "0x2111997ab48581f08f17d432d779f660c793392dcdce7021f54a58f58cdbae22",
+  "dataSize": 10,
+  "depGroupItems": null,
+  "display": null,
+  "isDepGroup": false,
+  "lifetimeMs": null,
+  "liveAgeAtBlock": 2,
+  "liveAgeMs": 600000,
+  "lock": {
+    "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+    "hashType": "type"
+  },
+  "lockScriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+  "outputIndex": 1,
+  "protocolScript": {
+    "lock": null,
+    "type": "spore-cluster"
+  },
+  "spentTimestamp": null,
+  "status": "live",
+  "txHash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
+  "type": {
+    "args": "0x8282828282828282828282828282828282828282828282828282828282828282",
+    "codeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
+    "hashType": "data1"
+  },
+  "typeCellType": "spore-cluster",
+  "typeScriptHash": "0xb11adc33a219258e781a34875e945231fcdc1f9350afed82149bd51503fe0dd5"
+}

@@ -3,7 +3,7 @@
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { NoteCount } from '@/components/ui/units';
 import { useQuery } from '@tanstack/react-query';
-import { api, isNotFoundApiError } from '@/lib/api';
+import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
@@ -25,6 +25,7 @@ import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
+import { ShortId } from '@/components/ui/short-id';
 import { formatBlockNumber } from '@/lib/format-block';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import {
@@ -38,6 +39,8 @@ import {
 import { formatCount } from '@/lib/format-count';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
+import { OutpointIndex } from '@/components/ui/outpoint-index';
+import type { ItemCellVersion } from '@/lib/api';
 import { versionFree } from '@/lib/held-point';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
@@ -121,6 +124,35 @@ export interface MnftDetailProps {
   objectId: string;
 }
 
+/** The record of a class's m-NFT issuer, as its issuer cell says it. */
+function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issuer']> }) {
+  return (
+    <>
+      <p className="text-text text-small max-w-measure">
+        <span className="text-text-dim text-meta">Name ·</span> {issuer.name ?? 'not recorded'}
+      </p>
+      {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
+          was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
+          width from 360 (328 less the copy's 40) */}
+      <div className="text-meta max-w-measure">
+        <span className="text-text-dim">Issuer ID</span>
+        <HeadId value={issuer.issuerId} kind="hash" copy="copy issuer id" />
+      </div>
+      <p className="text-text text-small max-w-measure mt-2">
+        <AssetCount value={issuer.classCount} /> classes · <AssetCount value={issuer.setCount} />{' '}
+        sets
+      </p>
+      {issuer.infoHex !== null && (
+        // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
+        // bytes keep the 12 px they took from the disclosure
+        <SectionDisclosure form="inner" summary="Raw issuer metadata" className="mt-3">
+          <pre className="text-text text-small whitespace-pre-wrap break-all">{issuer.infoHex}</pre>
+        </SectionDisclosure>
+      )}
+    </>
+  );
+}
+
 export function MnftDetail({ objectId }: MnftDetailProps) {
   const detail = useQuery({
     queryKey: ['mnft-item-detail', objectId],
@@ -170,7 +202,29 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   };
   const first = history?.data[0];
   const last = history?.data.at(-1);
-  const current = history?.data.find((cell) => cell.isLive);
+  // Re-sync round E, round 7, P1 (L3's lookup of the detail's out point withdrawn): every
+  // cell-level fact is the versions answer's alone, its last live version when the row is live
+  // (the list is whole and in creation order, block, transaction index, output index: rule M's
+  // "created last"); the detail gives the item-level facts. The detail and the versions are two
+  // reads of two moments, so they are not tied together here (the API holds that the detail's cell
+  // IS that version, `api_mnft_one_id_two_cells`). A row that is not live has no current cell.
+  const current =
+    history && item.isLive ? history.data.filter((cell) => cell.isLive).at(-1) : undefined;
+  // ONE chain when every version but the first is created by the transaction that consumed the
+  // version before it; else the token was issued more than once (round C, round 2, R1; round 7,
+  // P3): a second cell of an id is created with no input of its script form, by a class cell
+  // issuing that id, so a break in the chain is an issue, whether or not the earlier cell still
+  // lived (two at once, or a gap after a burn).
+  const oneChain =
+    !history ||
+    history.data.every((cell, at) => at === 0 || history.data[at - 1].consumedByTx === cell.txHash);
+  const otherLive = history
+    ? history.data.filter(
+        (cell) =>
+          cell.isLive &&
+          !(current && cell.txHash === current.txHash && cell.outputIndex === current.outputIndex)
+      )
+    : [];
   const moves = history ? history.data.length - 1 : null;
   const characteristic = hexBytes(item.characteristicHex, 'm-NFT characteristic');
   const classHref = getMnftClassDetailHref(item.class.classId);
@@ -201,7 +255,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
       // composition first and the life after it
       lede={
         <div className="space-y-2.5 pt-1">
-          {history && history.data.length > 0 ? (
+          {history && history.data.length > 0 && !oneChain ? (
+            <p
+              data-role="object-state"
+              className="text-text text-body max-w-measure leading-relaxed"
+            >
+              <SeveralCells current={current} otherLive={otherLive} />
+            </p>
+          ) : history && history.data.length > 0 ? (
             <p
               data-role="object-state"
               className="text-text text-body max-w-measure leading-relaxed"
@@ -209,7 +270,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               <ItemLife
                 versions={history.data}
                 verb="Issued"
-                by={item.issuer.name ?? 'its issuer'}
+                by={item.issuer?.name ?? 'its issuer'}
                 lede
               />
             </p>
@@ -300,6 +361,9 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                       className="text-body"
                     />
                   </AppLink>
+                ) : otherLive.length > 0 ? (
+                  // the row is not live beside a live cell of the id (L3)
+                  'No current owner'
                 ) : (
                   'No live owner'
                 )
@@ -344,40 +408,49 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 </span>
               ) : undefined,
             },
-            {
-              label: 'Last moved',
-              title: last && moves ? `last moved ${formatUtc8DateTime(last.timestamp)}` : undefined,
-              value:
-                last && moves !== null ? (
-                  moves === 0 ? (
-                    <span className="text-text">never</span>
-                  ) : (
-                    <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
-                      <Utc8Date timestamp={last.timestamp} />
-                    </AppLink>
-                  )
-                ) : (
-                  evidenceState
-                ),
-              note:
-                last && moves !== null ? (
-                  moves === 0 ? (
-                    'since issue'
-                  ) : (
-                    <>
-                      <span className="text-text">
-                        <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                          {formatBlockNumber(last.blockNumber)}
-                        </AppLink>
-                      </span>{' '}
-                      ·{' '}
-                      <span>
-                        <NoteCount count={moves} singular="transfer" /> since issue
-                      </span>
-                    </>
-                  )
-                ) : undefined,
-            },
+            // Re-sync round E, round 7, P2: "Last moved" tells one cell handed on; a history that
+            // is not one chain has no such fact (not drawn).
+            ...(oneChain
+              ? [
+                  {
+                    label: 'Last moved',
+                    title:
+                      last && moves
+                        ? `last moved ${formatUtc8DateTime(last.timestamp)}`
+                        : undefined,
+                    value:
+                      last && moves !== null ? (
+                        moves === 0 ? (
+                          <span className="text-text">never</span>
+                        ) : (
+                          <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
+                            <Utc8Date timestamp={last.timestamp} />
+                          </AppLink>
+                        )
+                      ) : (
+                        evidenceState
+                      ),
+                    note:
+                      last && moves !== null ? (
+                        moves === 0 ? (
+                          'since issue'
+                        ) : (
+                          <>
+                            <span className="text-text">
+                              <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
+                                {formatBlockNumber(last.blockNumber)}
+                              </AppLink>
+                            </span>{' '}
+                            ·{' '}
+                            <span>
+                              <NoteCount count={moves} singular="transfer" /> since issue
+                            </span>
+                          </>
+                        )
+                      ) : undefined,
+                  },
+                ]
+              : []),
             {
               label: 'CKB held in its cell',
               value: history ? (
@@ -388,6 +461,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                     signed={false}
                     tone="plain"
                   />
+                ) : otherLive.length > 0 ? (
+                  'No current cell'
                 ) : (
                   'No live cell'
                 )
@@ -439,29 +514,17 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             state={{ claimed: item.claimed, locked: item.locked, value: item.state }}
           />
           <DetailSection title="Issuer record">
-            <p className="text-text text-small max-w-measure">
-              <span className="text-text-dim text-meta">Name ·</span>{' '}
-              {item.issuer.name ?? 'not recorded'}
-            </p>
-            {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
-                was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
-                width from 360 (328 less the copy's 40) */}
-            <div className="text-meta max-w-measure">
-              <span className="text-text-dim">Issuer ID</span>
-              <HeadId value={item.issuer.issuerId} kind="hash" copy="copy issuer id" />
-            </div>
-            <p className="text-text text-small max-w-measure mt-2">
-              <AssetCount value={item.issuer.classCount} /> classes ·{' '}
-              <AssetCount value={item.issuer.setCount} /> sets
-            </p>
-            {item.issuer.infoHex !== null && (
-              // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
-              // bytes keep the 12 px they took from the disclosure
-              <SectionDisclosure form="inner" summary="Raw issuer metadata" className="mt-3">
-                <pre className="text-text text-small whitespace-pre-wrap break-all">
-                  {item.issuer.infoHex}
-                </pre>
-              </SectionDisclosure>
+            {item.issuer === null ? (
+              // Re-sync round C, round 2, R1: the class was issued from a cell this index reads as
+              // no m-NFT issuer (the class contract takes any input whose type script hash starts
+              // with the class's issuer id).
+              <p data-testid="mnft-issuer-none" className="text-text text-small max-w-measure">
+                This class's issuer is no m-NFT issuer cell this index reads: its issuer id is the
+                first 20 bytes of the class id,{' '}
+                <ShortId value={item.class.issuerId} kind="hash" size="row" />.
+              </p>
+            ) : (
+              <MnftIssuerRecord issuer={item.issuer} />
             )}
           </DetailSection>
           <AssetReadState
@@ -491,10 +554,13 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             subject="m-NFT"
             life
             firstLabel="Issued"
+            // P2: not one chain, each version labelled by its own state (no "Now" / "Moved")
+            eachByItsState={!oneChain}
             title="History"
             actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
             intro={
-              history.data.length > 0 && (
+              history.data.length > 0 &&
+              oneChain && (
                 <p
                   data-role="history-sentence"
                   className="text-text text-body max-w-measure mb-4 leading-relaxed"
@@ -504,7 +570,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               )
             }
           />
-          <LockFootnote versions={history.data} noun="token" small />
+          {/* P2: the lock footnote tells one cell going from lock to lock: one chain alone */}
+          {oneChain && <LockFootnote versions={history.data} noun="token" small />}
         </div>
       )}
       <section aria-label={`In ${className}`} className="space-y-3">
@@ -568,7 +635,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               {collection.data.composition && (
                 <CompositionBadge tier={collection.data.composition.tier} size="sm" />
               )}
-              <span>issued by {item.issuer.name ?? 'an unnamed issuer'}</span>
+              <span>
+                issued by{' '}
+                {item.issuer === null
+                  ? 'no m-NFT issuer this index reads'
+                  : (item.issuer.name ?? 'an unnamed issuer')}
+              </span>
             </div>
           </>
         ) : (
@@ -576,6 +648,66 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
         )}
       </section>
     </AssetDetailShell>
+  );
+}
+
+/** An out point as text, linked to its cell page. */
+function CellRef({ cell }: { cell: { txHash: string; outputIndex: number } }) {
+  return (
+    <AppLink
+      look="inline"
+      href={`/cell/${cell.txHash}-${cell.outputIndex}`}
+      title={`${cell.txHash}:${cell.outputIndex}`}
+    >
+      <ShortId value={cell.txHash} kind="hash" size="row" />
+      <OutpointIndex index={cell.outputIndex} />
+    </AppLink>
+  );
+}
+
+/**
+ * Re-sync round E, round 6, L3: a token whose history is not one chain (round C, round 2, R1) is
+ * said in one plain sentence, naming each other cell that is still live; the sentences that
+ * assume one chain are not said. Round 7, P3: the sentence is true of every such history, a gap
+ * too (issued, burned, issued again: never two cells at once): it was issued more than once.
+ */
+function SeveralCells({
+  current,
+  otherLive,
+}: {
+  current: ItemCellVersion | undefined;
+  otherLive: ItemCellVersion[];
+}) {
+  const others = otherLive.map((cell, at) => (
+    <span key={`${cell.txHash}-${cell.outputIndex}`}>
+      {at > 0 ? ', ' : ''}
+      <CellRef cell={cell} />
+    </span>
+  ));
+  const another = otherLive.length === 1 ? 'another cell of it is' : 'other cells of it are';
+  if (current)
+    return (
+      <>
+        This token was issued more than once: its cells are not one cell handed on. It is held in{' '}
+        <CellRef cell={current} />
+        {otherLive.length > 0 ? (
+          <>
+            ; {another} live too: {others}
+          </>
+        ) : null}
+        .
+      </>
+    );
+  return otherLive.length > 0 ? (
+    <>
+      This token was issued more than once: its cells are not one cell handed on. Its last event
+      spent a cell of it, so it reads as gone, though {another} still live: {others}.
+    </>
+  ) : (
+    <>
+      This token was issued more than once: its cells are not one cell handed on. Its last event
+      spent the last of them: it is gone.
+    </>
   );
 }
 

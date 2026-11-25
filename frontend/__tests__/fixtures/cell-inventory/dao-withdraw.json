@@ -51,5 +51,6 @@
     "compensationCkb": "0.34144706",
     "compensationState": "frozen",
     "compensationAtBlock": 20894903
-  }
+  },
+  "display": null
 }

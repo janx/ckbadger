@@ -251,11 +251,12 @@ mod tests {
     /// row set equals the cell-derived one, byte for byte.
     #[test]
     fn participant_rows_equal_legacy_cell_derivation_for_lock_only_txs() {
+        let network = crate::parser::registry::Network::Mainnet;
         let fixtures = test_fixtures::legacy_fixture_txs();
         assert!(!fixtures.is_empty());
         for owned in &fixtures {
             let tx = owned.view();
-            let built = build_tx_actions_for_block_with_io(std::slice::from_ref(&tx), &[])
+            let built = build_tx_actions_for_block_with_io(network, std::slice::from_ref(&tx), &[])
                 .unwrap()
                 .remove(0);
             let new_rows: BTreeMap<Vec<u8>, AddrTxValue> =

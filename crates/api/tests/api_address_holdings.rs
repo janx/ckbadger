@@ -9,9 +9,10 @@ use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use ckbadger_store::types::AddressBalance;
 
 fn script(protocol: ProtocolScript, args: &[u8]) -> packed::Script {
+    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     // a pair the protocol runs (resync/protocol-pairs: its hash type with it)
     let ((hash, hash_type), _) = PROTOCOL_REGISTRY
-        .protocol_pairs()
+        .protocol_pairs_on(network)
         .filter(|(_, p)| *p == protocol)
         // a reference by type first, as the fixtures' cells are
         .min_by_key(|((hash, hash_type), _)| (*hash_type != 1, *hash, *hash_type))
@@ -205,10 +206,10 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
             chain_metadata: None,
         },
     );
-    batch.put_spore_outpoint(&hash, 6, &[0x41; 32]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &hash, 6, &[0x41; 32]);
     batch.put_mnft_token_outpoint(&hash, 7, &mnft_id);
-    batch.put_spore_outpoint(&hash, 8, &[0x61; 20]);
-    batch.put_spore_outpoint(&hash, 9, &[0x62; 32]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &hash, 8, &[0x61; 20]);
+    batch.put_item_outpoint(ckbadger_store::ItemById::BitCell, &hash, 9, &[0x62; 32]);
     batch.put_dotbit_account_outpoint(&hash, 10, &[0x63; 20]);
     batch.put_dotbit_outpoint_by_account_id(&[0x63; 20], &hash, 10, AssetAction::Mint);
     batch.put_addr_token_by_balance(&owner, token.calc_script_hash().as_slice(), 14);
@@ -524,7 +525,10 @@ async fn address_holdings_rejects_orphan_live_index_and_inconsistent_aggregate()
 async fn address_holdings_rejects_missing_known_metadata_and_never_reports_zero() {
     let f = fixture().await;
     f.store
-        .delete_cf(f.store.cf_identity_data(), &[0x61; 20])
+        .delete_cf(
+            f.store.cf_identity_data(),
+            &ckbadger_store::keys::encode_identity_data_key(IdentityStandard::DidCkb, &[0x61; 20]),
+        )
         .unwrap();
     let (s, error) = get(&f.app, &format!("/api/v1/addresses/{}/holdings", f.owner)).await;
     assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{error}");
@@ -553,7 +557,12 @@ async fn address_identity_held_since_follows_self_updates_but_not_transfer_or_re
             seed_tx_at(&mut b, &[0xa2; 32], 4, 0);
         }
         b.put_consumed_cell(&[0xa1; 32], 0, &previous, 2, if linked { 7 } else { 4 }, 0);
-        b.put_spore_outpoint(&[0xa1; 32], 0, &[0x61; 20]);
+        b.put_item_outpoint(
+            ckbadger_store::ItemById::DidCkb,
+            &[0xa1; 32],
+            0,
+            &[0x61; 20],
+        );
         b.commit().unwrap();
         let (s, j) = get(
             &f.app,
@@ -574,9 +583,19 @@ async fn address_identity_histories_resolve_consumers_once_per_page() {
     // The fixture's transaction at (7, 0) consumed an earlier incarnation of
     // the did:ckb (output 8) and of the .bit Cell (output 9).
     seed_tx_at(&mut b, &f.hash, 7, 0);
-    for (previous, output, id) in [
-        ([0xa1u8; 32], 8i16, vec![0x61u8; 20]),
-        ([0xa3; 32], 9, vec![0x62; 32]),
+    for (previous, output, id, item) in [
+        (
+            [0xa1u8; 32],
+            8i16,
+            vec![0x61u8; 20],
+            ckbadger_store::ItemById::DidCkb,
+        ),
+        (
+            [0xa3; 32],
+            9,
+            vec![0x62; 32],
+            ckbadger_store::ItemById::BitCell,
+        ),
     ] {
         let current = f
             .store
@@ -584,7 +603,7 @@ async fn address_identity_histories_resolve_consumers_once_per_page() {
             .unwrap()
             .unwrap();
         b.put_consumed_cell(&previous, 0, &current.cell, 2, 7, 0);
-        b.put_spore_outpoint(&previous, 0, &id);
+        b.put_item_outpoint(item, &previous, 0, &id);
     }
     b.commit().unwrap();
     f.store.reset_read_call_counters();
@@ -794,7 +813,7 @@ async fn address_identity_history_rejects_multiple_predecessors() {
     seed_tx_at(&mut b, &f.hash, 7, 0);
     for hash in [[0xb1; 32], [0xb2; 32]] {
         b.put_consumed_cell(&hash, 0, &cell, 2, 7, 0);
-        b.put_spore_outpoint(&hash, 0, &[0x61; 20]);
+        b.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &hash, 0, &[0x61; 20]);
     }
     b.commit().unwrap();
     let (s, j) = get(
@@ -1169,7 +1188,8 @@ async fn address_dotcell_ring_root_is_script_infrastructure_not_an_identity() {
     let mut b = StoreBatch::new(&f.store);
     b.put_cell(&[0xf4; 32], 0, &root, 7);
     b.put_cell_by_lock(&owner, 7, &[0xf4; 32], 0);
-    b.put_spore_outpoint(
+    b.put_item_outpoint(
+        ckbadger_store::ItemById::DotCell,
         &[0xf4; 32],
         0,
         &ckbadger_store::types::derive_dotcell_id(""),
@@ -1202,8 +1222,8 @@ enum RootAccountCellRecord {
 /// An address holding the DAS root AccountCell beside one plain cell, as the
 /// indexer leaves them on both sync paths: the root cell (account hash, the
 /// all-zero account id, a next id, `expired_at = u64::MAX`, no name) gets no
-/// account id row, only the marker that it names no account
-/// (`object_outpoints`, `DOTBIT_UNINDEXED`). Block 7, one transaction, its
+/// account id row, only the unindexed-protocol marker
+/// (`object_outpoints`, `UNINDEXED_PROTOCOL_OUTPUT`). Block 7, one transaction, its
 /// canonical rows written so the cell page can place the cells.
 async fn das_root_account_cell_fixture(
     record: RootAccountCellRecord,
@@ -1268,7 +1288,7 @@ async fn das_root_account_cell_fixture(
         batch.put_cell_by_lock(&owner, 7, &hash, i as i16);
     }
     if record == RootAccountCellRecord::NoAccountMarker {
-        batch.put_dotbit_unindexed_outpoint(&hash, 1);
+        batch.put_unindexed_protocol_outpoint(&hash, 1);
     }
     batch.put_addr_balance(
         &owner,
@@ -1390,9 +1410,12 @@ async fn address_routes_refuse_a_bit_account_cell_with_neither_its_account_nor_t
         let (s, error) = get(&app, &path).await;
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {error}");
         let message = error["message"].as_str().unwrap_or_default();
+        // Re-pinned in re-sync round C: the record is the one every item
+        // protocol's out point has (`recorded_protocol_item`); its words
+        // name the item id and the unindexed-protocol marker.
         assert!(
             message.contains(&format!("0x{}:1", hex::encode(&hash)))
-                && message.contains("neither its account id nor the marker"),
+                && message.contains("neither its item id nor the unindexed-protocol marker"),
             "{path}: {error}"
         );
     }
@@ -2185,7 +2208,7 @@ mod short_data_token_chain {
         args.extend_from_slice(&1u32.to_le_bytes());
         args.extend_from_slice(&molecule_table(&[extension]));
         Script {
-            code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE.to_string(),
+            code_hash: ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET.to_string(),
             hash_type: "type".to_string(),
             args: format!("0x{}", hex::encode(args)),
         }

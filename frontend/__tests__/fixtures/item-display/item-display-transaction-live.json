@@ -1,0 +1,313 @@
+{
+  "blockHash": "0x60d16a010eb6bb57152a9f18dcd34d1cb9995457581a79802ca567a6b57a0443",
+  "blockNumber": 2,
+  "cellbaseWitness": null,
+  "confirmations": 1,
+  "cycles": null,
+  "cyclesStatus": "pending",
+  "fee": "100000000",
+  "feePaidBy": [
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqfpyysjzgfpyysjzgfpyysjzgfpyysjzggvtf6u9",
+      "lockHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+      "outflow": "200100000000"
+    }
+  ],
+  "feeRate": "86805555",
+  "hash": "0xcfb5bcbf166277474f7b40c6b90baf9acebdb22b9befcf3ddf8fdd49375240e0",
+  "headerDeps": [],
+  "index": 1,
+  "inputs": [
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqfpyysjzgfpyysjzgfpyysjzgfpyysjzggvtf6u9",
+      "capacity": "10000000000000",
+      "cellType": "plain",
+      "commonKnowledgeSize": "61",
+      "display": null,
+      "lock": {
+        "args": "0x2121212121212121212121212121212121212121",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "lockArgsDecodeError": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0x2121212121212121212121212121212121212121"
+      },
+      "previousOutput": {
+        "index": 1,
+        "txHash": "0x4adb3ea54a41b0a00817a93c9019530cf5691ce6299fa47834aa8eda813457bd"
+      },
+      "since": "0x0",
+      "type": null
+    }
+  ],
+  "inputsCapacity": "10000000000000",
+  "inputsCommonKnowledgeSize": "61",
+  "inputsCount": 1,
+  "isCellbase": false,
+  "outputs": [
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+      "capacity": "50000000000",
+      "cellType": "spore-cluster",
+      "commonKnowledgeSize": "177",
+      "consumedByTx": null,
+      "display": {
+        "amount": null,
+        "collectionId": null,
+        "collectionName": null,
+        "compositionTier": null,
+        "decimals": null,
+        "id": "0x9191919191919191919191919191919191919191919191919191919191919191",
+        "kind": "collection",
+        "name": "Live cluster",
+        "noAmountReason": null,
+        "standard": "spore",
+        "symbol": null
+      },
+      "isChange": false,
+      "lock": {
+        "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "lockArgsDecodeError": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+      },
+      "status": "live",
+      "type": {
+        "args": "0x9191919191919191919191919191919191919191919191919191919191919191",
+        "codeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
+        "hashType": "data1"
+      }
+    },
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+      "capacity": "50000000000",
+      "cellType": "spore-cluster",
+      "commonKnowledgeSize": "136",
+      "consumedByTx": null,
+      "display": null,
+      "isChange": false,
+      "lock": {
+        "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "lockArgsDecodeError": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+      },
+      "status": "live",
+      "type": {
+        "args": "0x9292929292929292929292929292929292929292929292929292929292929292",
+        "codeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
+        "hashType": "data1"
+      }
+    },
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+      "capacity": "50000000000",
+      "cellType": "spore",
+      "commonKnowledgeSize": "200",
+      "consumedByTx": null,
+      "display": {
+        "amount": null,
+        "collectionId": "0x8181818181818181818181818181818181818181818181818181818181818181",
+        "collectionName": "Readable cluster",
+        "compositionTier": "pure_ckb",
+        "decimals": null,
+        "id": "0x9393939393939393939393939393939393939393939393939393939393939393",
+        "kind": "object",
+        "name": null,
+        "noAmountReason": null,
+        "standard": "spore",
+        "symbol": null
+      },
+      "isChange": false,
+      "lock": {
+        "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "lockArgsDecodeError": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+      },
+      "status": "live",
+      "type": {
+        "args": "0x9393939393939393939393939393939393939393939393939393939393939393",
+        "codeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
+        "hashType": "data1"
+      }
+    },
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg2pg9q5zs2pg9q5zs2pg9q5zs2pg9q5zsxny3cc",
+      "capacity": "50000000000",
+      "cellType": "spore",
+      "commonKnowledgeSize": "134",
+      "consumedByTx": null,
+      "display": null,
+      "isChange": false,
+      "lock": {
+        "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "lockArgsDecodeError": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+      },
+      "status": "live",
+      "type": {
+        "args": "0x9494949494949494949494949494949494949494949494949494949494949494",
+        "codeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
+        "hashType": "data1"
+      }
+    },
+    {
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqfpyysjzgfpyysjzgfpyysjzgfpyysjzggvtf6u9",
+      "capacity": "9799900000000",
+      "cellType": "plain",
+      "commonKnowledgeSize": "61",
+      "consumedByTx": null,
+      "display": null,
+      "isChange": true,
+      "lock": {
+        "args": "0x2121212121212121212121212121212121212121",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "lockArgsDecodeError": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0x2121212121212121212121212121212121212121"
+      },
+      "status": "live",
+      "type": null
+    }
+  ],
+  "outputsCapacity": "9999900000000",
+  "outputsCommonKnowledgeSize": "708",
+  "outputsCount": 5,
+  "pays": null,
+  "scriptGroups": [
+    {
+      "cycles": null,
+      "inputIndices": [0],
+      "kind": "lock",
+      "outputIndices": [],
+      "ran": true,
+      "script": {
+        "args": "0x2121212121212121212121212121212121212121",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "scriptHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+      "witnessIndex": 0
+    },
+    {
+      "cycles": null,
+      "inputIndices": [],
+      "kind": "type",
+      "outputIndices": [0],
+      "ran": true,
+      "script": {
+        "args": "0x9191919191919191919191919191919191919191919191919191919191919191",
+        "codeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
+        "hashType": "data1"
+      },
+      "scriptHash": "0x976642c04fb89379731f151a9de1970d7d5e1438b543ae1d6290327ee4653f47",
+      "witnessIndex": 0
+    },
+    {
+      "cycles": null,
+      "inputIndices": [],
+      "kind": "type",
+      "outputIndices": [1],
+      "ran": true,
+      "script": {
+        "args": "0x9292929292929292929292929292929292929292929292929292929292929292",
+        "codeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
+        "hashType": "data1"
+      },
+      "scriptHash": "0xa78d5896915f9efcba4899955f64e6c6bdc287c03dec65900310b14288ef0823",
+      "witnessIndex": null
+    },
+    {
+      "cycles": null,
+      "inputIndices": [],
+      "kind": "type",
+      "outputIndices": [2],
+      "ran": true,
+      "script": {
+        "args": "0x9393939393939393939393939393939393939393939393939393939393939393",
+        "codeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
+        "hashType": "data1"
+      },
+      "scriptHash": "0x860ed19aa07b6dd30fbc7920d8ff27549c0f9a7c4a8964b744439e3f4dd87d40",
+      "witnessIndex": null
+    },
+    {
+      "cycles": null,
+      "inputIndices": [],
+      "kind": "type",
+      "outputIndices": [3],
+      "ran": true,
+      "script": {
+        "args": "0x9494949494949494949494949494949494949494949494949494949494949494",
+        "codeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
+        "hashType": "data1"
+      },
+      "scriptHash": "0x267f9e149a82135e738750e6fd4c0c653d6a2af69600c85557b698e5750d9c58",
+      "witnessIndex": null
+    },
+    {
+      "cycles": null,
+      "inputIndices": [],
+      "kind": "lock",
+      "outputIndices": [0, 1, 2, 3],
+      "ran": false,
+      "script": {
+        "args": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "scriptHash": "0xecaea087c5182e966c1f0fd0f8f5d5782b7ba3a3d05ccc54aef5f925b9f350d3",
+      "witnessIndex": null
+    },
+    {
+      "cycles": null,
+      "inputIndices": [],
+      "kind": "lock",
+      "outputIndices": [4],
+      "ran": false,
+      "script": {
+        "args": "0x2121212121212121212121212121212121212121",
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type"
+      },
+      "scriptHash": "0x783238c9b02633e0f37959e275385f78c0e2c1f5a31b69ce24c743e4bef768e7",
+      "witnessIndex": null
+    }
+  ],
+  "status": "committed",
+  "timestamp": "2026-09-22T01:20:00+00:00",
+  "txSize": 1152,
+  "witnessDetails": [
+    {
+      "fields": [],
+      "index": 0,
+      "kind": "empty",
+      "size": 0
+    }
+  ],
+  "witnesses": ["0x"],
+  "witnessesAvailable": true
+}

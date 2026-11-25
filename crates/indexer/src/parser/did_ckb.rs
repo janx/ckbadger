@@ -66,8 +66,12 @@ impl DidCkbParser {
     /// Single classification path for did:ckb type scripts (both networks),
     /// resolved through the bundled metadata registry: the PAIR. Whether a
     /// cell under it is an item is [`Self::is_item`].
-    pub fn is_type_script(code_hash: &[u8], hash_type: i16) -> bool {
-        PROTOCOL_REGISTRY.is(code_hash, hash_type, ProtocolScript::DidCkb)
+    pub fn is_type_script(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+    ) -> bool {
+        PROTOCOL_REGISTRY.is_on(network, code_hash, hash_type, ProtocolScript::DidCkb)
     }
 
     /// THE one decision of which cells under the did:ckb type script are
@@ -80,8 +84,13 @@ impl DidCkbParser {
 
     /// Whether a cell under this type script is a did:ckb item: the pair is
     /// did:ckb's and the args are an id ([`Self::is_item_id`]).
-    pub fn is_item(code_hash: &[u8], hash_type: i16, type_args: &[u8]) -> bool {
-        Self::is_type_script(code_hash, hash_type) && Self::is_item_id(type_args)
+    pub fn is_item(
+        network: crate::parser::registry::Network,
+        code_hash: &[u8],
+        hash_type: i16,
+        type_args: &[u8],
+    ) -> bool {
+        Self::is_type_script(network, code_hash, hash_type) && Self::is_item_id(type_args)
     }
 
     /// The one line a sync path logs for a cell under the did:ckb type
@@ -107,9 +116,13 @@ impl DidCkbParser {
     /// Parse a did:ckb item from an RPC output (live sync path). `None` for
     /// a cell that is no did:ckb item: not did:ckb-typed, or did:ckb-typed
     /// with type args that are no id.
-    pub fn parse_did_cell(output: &CellOutput) -> Option<ParsedDidCkbCell> {
+    pub fn parse_did_cell(
+        network: crate::parser::registry::Network,
+        output: &CellOutput,
+    ) -> Option<ParsedDidCkbCell> {
         let type_script = output.type_.as_ref()?;
         if !Self::is_type_script(
+            network,
             &parse_hex_to_bytes(&type_script.code_hash),
             ScriptParser::hash_type_to_i16(&type_script.hash_type),
         ) {
@@ -129,10 +142,13 @@ impl DidCkbParser {
     /// Parse a did:ckb item from a `ParsedCell` (bulk facts path, the API's
     /// cell display). `None` for a cell that is no did:ckb item: not
     /// did:ckb-typed, or did:ckb-typed with type args that are no id.
-    pub fn parse_did_parsed_cell(cell: &ParsedCell) -> Option<ParsedDidCkbCell> {
+    pub fn parse_did_parsed_cell(
+        network: crate::parser::registry::Network,
+        cell: &ParsedCell,
+    ) -> Option<ParsedDidCkbCell> {
         let type_code_hash = cell.type_code_hash.as_ref()?;
         let type_args = cell.type_args.as_ref()?;
-        if !Self::is_item(type_code_hash, cell.type_hash_type?, type_args) {
+        if !Self::is_item(network, type_code_hash, cell.type_hash_type?, type_args) {
             return None;
         }
 
@@ -145,13 +161,17 @@ impl DidCkbParser {
     /// The outputs of `tx` under the did:ckb type script that are no item,
     /// each with its output index and the length of its type args: what the
     /// live path logs where they are created.
-    pub fn outputs_without_an_id(tx: &TransactionView) -> Vec<(usize, usize)> {
+    pub fn outputs_without_an_id(
+        network: crate::parser::registry::Network,
+        tx: &TransactionView,
+    ) -> Vec<(usize, usize)> {
         tx.outputs
             .iter()
             .enumerate()
             .filter_map(|(output_index, output)| {
                 let type_script = output.type_.as_ref()?;
                 if !Self::is_type_script(
+                    network,
                     &parse_hex_to_bytes(&type_script.code_hash),
                     ScriptParser::hash_type_to_i16(&type_script.hash_type),
                 ) {
@@ -166,13 +186,14 @@ impl DidCkbParser {
     /// Parse all did:ckb identity cells in a transaction's outputs, preserving
     /// real output indices (live sync path).
     pub fn parse_did_cells_with_output_indices(
+        network: crate::parser::registry::Network,
         tx: &TransactionView,
     ) -> Vec<(usize, ParsedDidCkbCell)> {
         tx.outputs
             .iter()
             .enumerate()
             .filter_map(|(output_index, output)| {
-                Self::parse_did_cell(output).map(|did| (output_index, did))
+                Self::parse_did_cell(network, output).map(|did| (output_index, did))
             })
             .collect()
     }
@@ -188,24 +209,30 @@ mod tests {
 
     #[test]
     fn test_real_did_ckb_code_hashes_classify_on_both_networks() {
+        use crate::parser::registry::Network;
+        // Each network's reference on its own network, and nothing on the
+        // other (re-sync round E, rule 1).
         let testnet = parse_hex_to_bytes(real_did_ckb::TYPE_CODE_HASH_TESTNET);
         assert!(
-            DidCkbParser::is_type_script(&testnet, 1),
+            DidCkbParser::is_type_script(Network::Testnet, &testnet, 1),
             "did:ckb testnet code_hash must classify as did:ckb"
         );
+        assert!(!DidCkbParser::is_type_script(Network::Mainnet, &testnet, 1));
         let mainnet = parse_hex_to_bytes(real_did_ckb::TYPE_CODE_HASH_MAINNET);
         assert!(
-            DidCkbParser::is_type_script(&mainnet, 1),
+            DidCkbParser::is_type_script(Network::Mainnet, &mainnet, 1),
             "did:ckb mainnet code_hash must classify as did:ckb"
         );
+        assert!(!DidCkbParser::is_type_script(Network::Testnet, &mainnet, 1));
     }
 
     #[test]
     fn test_real_testnet_did_ckb_cell_parses_item_id_from_args() {
+        let network = crate::parser::registry::Network::Testnet;
         // Live-path parse of the audited testnet cell 0x00290adc…:0
         // (block 18082860): the identity item id is the full type-script args.
         let (output, _data_hex) = real_did_ckb::cell_32();
-        let parsed = DidCkbParser::parse_did_cell(&output)
+        let parsed = DidCkbParser::parse_did_cell(network, &output)
             .expect("real did:ckb cell must be classified by the live parse path");
         assert_eq!(
             parsed.did_id,
@@ -220,12 +247,13 @@ mod tests {
 
     #[test]
     fn test_real_testnet_did_ckb_20_byte_args_cell_parses_in_bulk_path() {
+        let network = crate::parser::registry::Network::Testnet;
         // 31 of 421 live testnet did:ckb cells carry 20-byte args. The bulk
         // (ParsedCell) path must classify them and preserve the exact 20-byte
         // item id.
         let (output, data_hex) = real_did_ckb::cell_20();
         let parsed_cell = CellParser::parse_output(&output, data_hex).expect("parsed cell");
-        let parsed = DidCkbParser::parse_did_parsed_cell(&parsed_cell)
+        let parsed = DidCkbParser::parse_did_parsed_cell(network, &parsed_cell)
             .expect("real 20-byte-args did:ckb cell must be classified by the bulk parse path");
         let expected_id = parse_hex_to_bytes(real_did_ckb::CELL_20_ARGS);
         assert_eq!(expected_id.len(), 20);
@@ -238,10 +266,12 @@ mod tests {
 
     #[test]
     fn test_live_and_bulk_paths_agree_on_real_cells() {
+        let network = crate::parser::registry::Network::Testnet;
         for (output, data_hex) in [real_did_ckb::cell_32(), real_did_ckb::cell_20()] {
-            let live = DidCkbParser::parse_did_cell(&output).expect("live parse");
+            let live = DidCkbParser::parse_did_cell(network, &output).expect("live parse");
             let parsed_cell = CellParser::parse_output(&output, data_hex).expect("parsed cell");
-            let bulk = DidCkbParser::parse_did_parsed_cell(&parsed_cell).expect("bulk parse");
+            let bulk =
+                DidCkbParser::parse_did_parsed_cell(network, &parsed_cell).expect("bulk parse");
             assert_eq!(live.did_id, bulk.did_id);
             assert_eq!(live.owner_lock_hash, bulk.owner_lock_hash);
         }
@@ -252,6 +282,7 @@ mod tests {
     /// alike: an id of 20 to 32 bytes is an item, any other args are none.
     #[test]
     fn test_a_did_ckb_typed_cell_is_an_item_exactly_when_its_type_args_are_an_id() {
+        let network = crate::parser::registry::Network::Mainnet;
         let code_hash = parse_hex_to_bytes(real_did_ckb::TYPE_CODE_HASH_MAINNET);
         assert_eq!(
             *DidCkbParser::ITEM_ID_BYTES.end(),
@@ -272,13 +303,19 @@ mod tests {
             let args = vec![0x5a; len];
             assert_eq!(DidCkbParser::is_item_id(&args), is_item, "{len} bytes");
             assert_eq!(
-                DidCkbParser::is_item(&code_hash, 1, &args),
+                DidCkbParser::is_item(network, &code_hash, 1, &args),
                 is_item,
                 "{len} bytes, by the pair"
             );
             // not the pair: no item, whatever the args
-            assert!(!DidCkbParser::is_item(&[0x99; 32], 1, &args), "{len} bytes");
-            assert!(!DidCkbParser::is_item(&code_hash, 0, &args), "{len} bytes");
+            assert!(
+                !DidCkbParser::is_item(network, &[0x99; 32], 1, &args),
+                "{len} bytes"
+            );
+            assert!(
+                !DidCkbParser::is_item(network, &code_hash, 0, &args),
+                "{len} bytes"
+            );
 
             let output = CellOutput {
                 capacity: "0x174876e800".to_string(),
@@ -289,9 +326,9 @@ mod tests {
                     args: format!("0x{}", hex::encode(&args)),
                 }),
             };
-            let live = DidCkbParser::parse_did_cell(&output);
+            let live = DidCkbParser::parse_did_cell(network, &output);
             let parsed_cell = CellParser::parse_output(&output, "0x").expect("parsed cell");
-            let bulk = DidCkbParser::parse_did_parsed_cell(&parsed_cell);
+            let bulk = DidCkbParser::parse_did_parsed_cell(network, &parsed_cell);
             assert_eq!(
                 (live.map(|did| did.did_id), bulk.map(|did| did.did_id)),
                 (is_item.then(|| args.clone()), is_item.then(|| args.clone())),
@@ -315,12 +352,12 @@ mod tests {
                 witnesses: vec![],
             };
             assert_eq!(
-                DidCkbParser::parse_did_cells_with_output_indices(&tx).len(),
+                DidCkbParser::parse_did_cells_with_output_indices(network, &tx).len(),
                 usize::from(is_item),
                 "{len} bytes: the items of a transaction"
             );
             assert_eq!(
-                DidCkbParser::outputs_without_an_id(&tx),
+                DidCkbParser::outputs_without_an_id(network, &tx),
                 if is_item { vec![] } else { vec![(1, len)] },
                 "{len} bytes: the cells of a transaction that are no item"
             );
@@ -329,6 +366,7 @@ mod tests {
 
     #[test]
     fn test_spore_nft_cell_is_not_did_ckb() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
@@ -339,8 +377,9 @@ mod tests {
                     .to_string(),
             }),
         };
-        assert!(DidCkbParser::parse_did_cell(&output).is_none());
+        assert!(DidCkbParser::parse_did_cell(network, &output).is_none());
         assert!(!DidCkbParser::is_type_script(
+            network,
             &parse_hex_to_bytes(SPORE_CODE_HASH_MAINNET_V2),
             1
         ));
@@ -348,6 +387,7 @@ mod tests {
 
     #[test]
     fn test_bit_cell_is_not_did_ckb() {
+        let network = crate::parser::registry::Network::Mainnet;
         use crate::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -359,8 +399,9 @@ mod tests {
                     .to_string(),
             }),
         };
-        assert!(DidCkbParser::parse_did_cell(&output).is_none());
+        assert!(DidCkbParser::parse_did_cell(network, &output).is_none());
         assert!(!DidCkbParser::is_type_script(
+            network,
             &parse_hex_to_bytes(BIT_CELL_CODE_HASH_MAINNET),
             1
         ));
@@ -368,16 +409,18 @@ mod tests {
 
     #[test]
     fn test_typeless_cell_is_not_did_ckb() {
+        let network = crate::parser::registry::Network::Mainnet;
         let output = CellOutput {
             capacity: "0x174876e800".to_string(),
             lock: create_lock_script(),
             type_: None,
         };
-        assert!(DidCkbParser::parse_did_cell(&output).is_none());
+        assert!(DidCkbParser::parse_did_cell(network, &output).is_none());
     }
 
     #[test]
     fn test_parse_did_cells_with_output_indices_preserves_real_index() {
+        let network = crate::parser::registry::Network::Testnet;
         let (did_output, _) = real_did_ckb::cell_32();
         let plain_output = CellOutput {
             capacity: "0x174876e800".to_string(),
@@ -395,7 +438,7 @@ mod tests {
             witnesses: vec![],
         };
 
-        let parsed = DidCkbParser::parse_did_cells_with_output_indices(&tx);
+        let parsed = DidCkbParser::parse_did_cells_with_output_indices(network, &tx);
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].0, 1,

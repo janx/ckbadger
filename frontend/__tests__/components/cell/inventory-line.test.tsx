@@ -32,6 +32,13 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   },
 }));
 
+// The captures (fixtures/cell-inventory) are older than the cell detail's `display`; each carries
+// the display the API serves for it (re-sync round C: the line names an item from the display
+// alone), written by the API's one rule (`transaction_cells::from_parts`) from the capture's own
+// values: the Spore its object (its cluster and the tier the object's media gives), the `.bit`
+// account its identity with the name its row holds, the did:ckb its identity, the m-NFT token its
+// object in its class; the DAO cells none. A cell the tests make no item carries `display: null`,
+// as the API serves it for a cell with no type script or a code cell.
 const SPORE_ID = '0x7e3bc1bce9aa1f5d085911dee7673fe54ece2d205f6a796a773d9e6f15216539';
 const CLUSTER_ID = '0x95a56c18700cbc3f4e98895fe7063094f592fd89964d49ba5a5c1da1f66b7169';
 
@@ -284,7 +291,9 @@ describe('CellInventoryLine (lane U, U6)', () => {
     );
   });
 
-  it('names a .bit cell from its own data and a did:ckb as its page does', async () => {
+  // Re-sync round C (F9a): the `.bit` account's name is its display's (its identity row's), no
+  // longer the cell's data decode; the words are the same.
+  it('names a .bit cell by its display and a did:ckb as its page does', async () => {
     const first = view(dotbit);
     const bit = screen.getByTestId('cell-inventory');
     expect(bit).toHaveTextContent(/^This cell is conaservices\.bit Pure CKB$/);
@@ -342,6 +351,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
     // binary no registered script references among them); one that holds none is plain CKB
     const withData = view({
       ...spore,
+      display: null,
       type: null,
       typeScriptHash: null,
       protocolScript: { lock: null, type: null },
@@ -352,6 +362,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
     withData.unmount();
     const plain = view({
       ...spore,
+      display: null,
       type: null,
       typeScriptHash: null,
       dataSize: 0,
@@ -364,7 +375,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
     plain.unmount();
     // a type the registry names, the protocol not an inventory item's (CKBFS)
     const named = view(
-      { ...spore, protocolScript: { lock: null, type: 'ckbfs' } },
+      { ...spore, display: null, protocolScript: { lock: null, type: 'ckbfs' } },
       { typeName: 'CKBFS' }
     );
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
@@ -373,14 +384,17 @@ describe('CellInventoryLine (lane U, U6)', () => {
     named.unmount();
     // a type the registry does not name, said only once the registry has answered
     const unnamed = view(
-      { ...spore, protocolScript: { lock: null, type: null } },
+      { ...spore, display: null, protocolScript: { lock: null, type: null } },
       { typeName: null }
     );
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
       /^This cell carries a type script the registry does not name$/
     );
     unnamed.unmount();
-    view({ ...spore, protocolScript: { lock: null, type: null } }, { typeName: undefined });
+    view(
+      { ...spore, display: null, protocolScript: { lock: null, type: null } },
+      { typeName: undefined }
+    );
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(/^This cell carries a type script$/);
     expect(screen.queryByTestId('cell-inventory')).toBeNull();
     expect(api.getSporeObject).not.toHaveBeenCalled();
@@ -389,6 +403,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
   it('says a code cell is the code of its scripts, with its version, and a dep group its members (P1)', () => {
     const code = view({
       ...spore,
+      display: null,
       protocolScript: { lock: null, type: null },
       codeCellOf: [{ name: 'JoyID', codeHash: `0x${'d2'.repeat(32)}`, hashType: 'type' }],
       codeCell: {
@@ -406,6 +421,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
     code.unmount();
     view({
       ...spore,
+      display: null,
       type: null,
       protocolScript: { lock: null, type: null },
       isDepGroup: true,

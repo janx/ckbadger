@@ -8,6 +8,7 @@
 //! a borrow, an adjust and a repay at the same time, and let a participant's
 //! private RUSD balance change masquerade as a protocol event.
 
+use crate::parser::registry::Network;
 use std::cmp::Ordering;
 
 use ckbadger_common::TokenBalance;
@@ -20,7 +21,10 @@ use crate::parser::udt::UdtParser;
 
 use super::activities::{consumed_udt_amount, InputCellView, OwnerAccum, ProtocolDetector, TxView};
 
-pub(crate) struct StableppDetector;
+pub(crate) struct StableppDetector {
+    /// The network whose Stable++ deployments the detector reads.
+    network: Network,
+}
 
 /// Which way a transaction moved total RUSD supply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +70,7 @@ struct TxFacts {
 }
 
 impl TxFacts {
-    fn from_tx(tx: &TxView<'_>) -> anyhow::Result<Self> {
+    fn from_tx(network: crate::parser::registry::Network, tx: &TxView<'_>) -> anyhow::Result<Self> {
         let mut facts = Self {
             vault_in: 0,
             vault_out: 0,
@@ -77,26 +81,22 @@ impl TxFacts {
         };
 
         for (input_index, input) in tx.inputs.iter().enumerate() {
-            if is_stablepp_vault_lock(input.lock_code_hash, input.lock_hash_type) {
+            if is_stablepp_vault_lock(network, input.lock_code_hash, input.lock_hash_type) {
                 facts.vault_in += 1;
                 facts.structure_involved = true;
             }
-            if is_stablepp_intent_lock(input.lock_code_hash, input.lock_hash_type) {
+            if is_stablepp_intent_lock(network, input.lock_code_hash, input.lock_hash_type) {
                 facts.intent_in += 1;
                 facts.structure_involved = true;
             }
-            if input
-                .type_code_hash
-                .zip(input.type_hash_type)
-                .is_some_and(|(code_hash, hash_type)| is_stablepp_pool(code_hash, hash_type))
-            {
+            if input.type_code_hash.zip(input.type_hash_type).is_some_and(
+                |(code_hash, hash_type)| is_stablepp_pool(network, code_hash, hash_type),
+            ) {
                 facts.structure_involved = true;
             }
-            if input
-                .type_code_hash
-                .zip(input.type_hash_type)
-                .is_some_and(|(code_hash, hash_type)| is_stablepp_asset(code_hash, hash_type))
-            {
+            if input.type_code_hash.zip(input.type_hash_type).is_some_and(
+                |(code_hash, hash_type)| is_stablepp_asset(network, code_hash, hash_type),
+            ) {
                 if let Some(amount) = consumed_asset_amount(tx, input_index, input)? {
                     facts.supply_in.add_cell_amount(amount);
                 }
@@ -104,24 +104,28 @@ impl TxFacts {
         }
 
         for output in &tx.outputs {
-            if is_stablepp_vault_lock(output.lock_code_hash, output.lock_hash_type) {
+            if is_stablepp_vault_lock(network, output.lock_code_hash, output.lock_hash_type) {
                 facts.vault_out += 1;
                 facts.structure_involved = true;
             }
-            if is_stablepp_intent_lock(output.lock_code_hash, output.lock_hash_type) {
+            if is_stablepp_intent_lock(network, output.lock_code_hash, output.lock_hash_type) {
                 facts.structure_involved = true;
             }
             if output
                 .type_code_hash
                 .zip(output.type_hash_type)
-                .is_some_and(|(code_hash, hash_type)| is_stablepp_pool(code_hash, hash_type))
+                .is_some_and(|(code_hash, hash_type)| {
+                    is_stablepp_pool(network, code_hash, hash_type)
+                })
             {
                 facts.structure_involved = true;
             }
             if output
                 .type_code_hash
                 .zip(output.type_hash_type)
-                .is_some_and(|(code_hash, hash_type)| is_stablepp_asset(code_hash, hash_type))
+                .is_some_and(|(code_hash, hash_type)| {
+                    is_stablepp_asset(network, code_hash, hash_type)
+                })
             {
                 // A created cell carries its data on both sync paths: its
                 // amount is read from it by the token rule. Data shorter than
@@ -215,8 +219,8 @@ fn consumed_asset_amount(
 }
 
 impl StableppDetector {
-    pub fn new(_is_mainnet: bool) -> Self {
-        Self
+    pub fn new(network: Network) -> Self {
+        Self { network }
     }
 }
 
@@ -234,31 +238,37 @@ impl ProtocolDetector for StableppDetector {
         type_code_hashes: &std::collections::HashSet<[u8; 32]>,
     ) -> bool {
         lock_code_hashes.iter().any(|h| {
-            crate::parser::registry::HASH_TYPES
-                .iter()
-                .any(|&ht| is_stablepp_vault_lock(h, ht) || is_stablepp_intent_lock(h, ht))
+            crate::parser::registry::HASH_TYPES.iter().any(|&ht| {
+                is_stablepp_vault_lock(self.network, h, ht)
+                    || is_stablepp_intent_lock(self.network, h, ht)
+            })
         }) || type_code_hashes.iter().any(|h| {
             crate::parser::registry::HASH_TYPES
                 .iter()
-                .any(|&ht| is_stablepp_pool(h, ht))
+                .any(|&ht| is_stablepp_pool(self.network, h, ht))
         })
     }
 
     fn might_apply(&self, tx: &TxView<'_>) -> bool {
         tx.inputs.iter().any(|input| {
-            is_stablepp_vault_lock(input.lock_code_hash, input.lock_hash_type)
-                || is_stablepp_intent_lock(input.lock_code_hash, input.lock_hash_type)
-                || input
-                    .type_code_hash
-                    .zip(input.type_hash_type)
-                    .is_some_and(|(code_hash, hash_type)| is_stablepp_pool(code_hash, hash_type))
+            is_stablepp_vault_lock(self.network, input.lock_code_hash, input.lock_hash_type)
+                || is_stablepp_intent_lock(self.network, input.lock_code_hash, input.lock_hash_type)
+                || input.type_code_hash.zip(input.type_hash_type).is_some_and(
+                    |(code_hash, hash_type)| is_stablepp_pool(self.network, code_hash, hash_type),
+                )
         }) || tx.outputs.iter().any(|output| {
-            is_stablepp_vault_lock(output.lock_code_hash, output.lock_hash_type)
-                || is_stablepp_intent_lock(output.lock_code_hash, output.lock_hash_type)
+            is_stablepp_vault_lock(self.network, output.lock_code_hash, output.lock_hash_type)
+                || is_stablepp_intent_lock(
+                    self.network,
+                    output.lock_code_hash,
+                    output.lock_hash_type,
+                )
                 || output
                     .type_code_hash
                     .zip(output.type_hash_type)
-                    .is_some_and(|(code_hash, hash_type)| is_stablepp_pool(code_hash, hash_type))
+                    .is_some_and(|(code_hash, hash_type)| {
+                        is_stablepp_pool(self.network, code_hash, hash_type)
+                    })
         })
     }
 
@@ -274,7 +284,7 @@ impl ProtocolDetector for StableppDetector {
         _type_calls: &[TypeCallEntry],
         _lock_calls: &[LockCallEntry],
     ) -> anyhow::Result<Vec<ProtocolAction>> {
-        let facts = TxFacts::from_tx(tx)?;
+        let facts = TxFacts::from_tx(self.network, tx)?;
         let Some(action) = facts.classify() else {
             return Ok(vec![]);
         };
@@ -361,7 +371,7 @@ mod tests {
                 type_script_hash: self.type_script_hash.as_deref(),
                 type_args: self.type_args.as_deref(),
                 udt_amount: self.udt_amount,
-                bit_cell_identity_id: None,
+                item_id: None,
                 dotcell: None,
                 data_size: self.data_size,
                 data: &self.data,
@@ -397,6 +407,7 @@ mod tests {
                 data_hash: &[],
                 data_size: self.data.len() as i32,
                 data: &self.data,
+                item: None,
             }
         }
     }
@@ -551,8 +562,10 @@ mod tests {
     /// The Stable++ actions the activity builder gives one transaction, or the
     /// error it stops the block with.
     fn try_stablepp_actions_of(tx: TxView<'_>) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
-        let detectors: Vec<Box<dyn ProtocolDetector>> = vec![Box::new(StableppDetector::new(true))];
-        let actions_list = build_tx_actions_for_block(&[tx], &detectors)?;
+        let network = crate::parser::registry::Network::Mainnet;
+        let detectors: Vec<Box<dyn ProtocolDetector>> =
+            vec![Box::new(StableppDetector::new(Network::Mainnet))];
+        let actions_list = build_tx_actions_for_block(network, &[tx], &detectors)?;
         assert_eq!(actions_list.len(), 1);
         Ok(actions_list[0]
             .protocol_actions
@@ -1294,6 +1307,7 @@ mod tests {
     /// locks stay called locks.
     #[test]
     fn stablepp_locks_act_only_by_their_registered_pairs() {
+        let network = crate::parser::registry::Network::Mainnet;
         let vault = parse_hex_to_bytes(SPP_VAULT_LOCK);
         let intent = parse_hex_to_bytes(SPP_INTENT_LOCK);
         stablepp_tx_then(&tx_open_vault(), |tx| {
@@ -1312,9 +1326,10 @@ mod tests {
                 0,
             );
             let detectors: Vec<Box<dyn ProtocolDetector>> =
-                vec![Box::new(StableppDetector::new(true))];
+                vec![Box::new(StableppDetector::new(Network::Mainnet))];
             let built =
-                build_tx_actions_for_block(std::slice::from_ref(&by_data), &detectors).unwrap();
+                build_tx_actions_for_block(network, std::slice::from_ref(&by_data), &detectors)
+                    .unwrap();
             let actions = stablepp_actions_of(by_data);
             assert!(
                 actions

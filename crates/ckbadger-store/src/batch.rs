@@ -38,10 +38,11 @@ pub struct StoreBatch<'a> {
     /// observe earlier writes. A batch only ever writes a channel row; only a
     /// rollback (the block journal) removes one.
     pending_fiber_channels: HashMap<Vec<u8>, FiberChannel>,
-    /// Transaction-local commitment-hash index, read before committed RocksDB
-    /// like `pending_fiber_channels`. `None` represents a staged delete (a
-    /// rotation drops the spent commitment's row).
-    pending_fiber_channel_by_commitment: HashMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Transaction-local commitment index (commitment out point → channel),
+    /// read before committed RocksDB like `pending_fiber_channels`. Rows are
+    /// only ever added: a commitment cell is tracked once and never untracked
+    /// (only a rollback, the block journal, removes a row).
+    pending_fiber_channel_by_commitment: HashMap<Vec<u8>, Vec<u8>>,
     /// A journaled batch routes every write to a `Journal`-class domain CF into
     /// the live batch's block overlay instead of its own `WriteBatch`.
     journal: Option<Journal>,
@@ -1468,26 +1469,34 @@ impl<'a> StoreBatch<'a> {
         self.put_cf(self.store.cf_stats_spore(), key, &value);
     }
 
-    /// A spore item's outpoint (`object_outpoints`) and its reverse-index row
-    /// (`object_outpoint_by_id`, value empty; an identity's action is
-    /// [`Self::put_spore_item_action`]).
-    pub fn put_spore_outpoint(&mut self, tx_hash: &[u8], output_index: i16, spore_id: &[u8]) {
+    /// An item's out point (`object_outpoints`, kind `SPORE_ITEM`: a reader by
+    /// out point knows the standard from the cell's type script) and its
+    /// reverse-index row (`object_outpoint_by_id`, under the item's own kind,
+    /// value empty; an identity's action is [`Self::put_item_action`]).
+    pub fn put_item_outpoint(
+        &mut self,
+        item: keys::ItemById,
+        tx_hash: &[u8],
+        output_index: i16,
+        id: &[u8],
+    ) {
         let key = keys::encode_spore_outpoint_key(tx_hash, output_index);
-        self.put_cf(self.store.cf_object_outpoints(), key, spore_id);
-        let rev_key = keys::encode_spore_outpoint_by_id_key(spore_id, tx_hash, output_index);
+        self.put_cf(self.store.cf_object_outpoints(), key, id);
+        let rev_key = keys::encode_item_outpoint_by_id_key(item, id, tx_hash, output_index);
         self.put_cf(self.store.cf_object_outpoint_by_id(), rev_key, &[] as &[u8]);
     }
 
     /// An identity item's (did:ckb, `.bit Cell`) output action on its
-    /// reverse-index row (`object_outpoint_by_id`).
-    pub fn put_spore_item_action(
+    /// reverse-index row (`object_outpoint_by_id`, under the item's kind).
+    pub fn put_item_action(
         &mut self,
+        item: keys::ItemById,
         id: &[u8],
         tx_hash: &[u8],
         output_index: i16,
         action: AssetAction,
     ) {
-        let key = keys::encode_spore_outpoint_by_id_key(id, tx_hash, output_index);
+        let key = keys::encode_item_outpoint_by_id_key(item, id, tx_hash, output_index);
         self.put_cf(
             self.store.cf_object_outpoint_by_id(),
             key,
@@ -1515,11 +1524,11 @@ impl<'a> StoreBatch<'a> {
         self.put_cf(self.store.cf_object_outpoints(), key, account_id);
     }
 
-    /// Record that this `.bit` AccountCell-typed output holds no indexed
-    /// account. Domain store (`object_outpoints`, kind `DOTBIT_UNINDEXED`);
-    /// value empty.
-    pub fn put_dotbit_unindexed_outpoint(&mut self, tx_hash: &[u8], output_index: i16) {
-        let key = keys::encode_dotbit_unindexed_outpoint_key(tx_hash, output_index);
+    /// Record that this output, under an item protocol's type script, is no
+    /// item: its protocol's one read cannot read it. Domain store
+    /// (`object_outpoints`, kind `UNINDEXED_PROTOCOL_OUTPUT`); value empty.
+    pub fn put_unindexed_protocol_outpoint(&mut self, tx_hash: &[u8], output_index: i16) {
+        let key = keys::encode_unindexed_protocol_outpoint_key(tx_hash, output_index);
         self.put_cf(self.store.cf_object_outpoints(), key, []);
     }
 
@@ -1628,9 +1637,15 @@ impl<'a> StoreBatch<'a> {
 
     // ---- Identity ----
 
+    /// Write identity item `id`'s row under the entry's own standard
+    /// (`identity_data` key `standard ‖ id`,
+    /// [`keys::encode_identity_data_key`]), so a row is never written under
+    /// another standard's key. The live path writes every identity row here;
+    /// the bulk sync's object reducer keys its rows with the same encoder.
     pub fn put_identity(&mut self, id: &[u8], entry: &IdentityEntry) {
+        let key = keys::encode_identity_data_key(entry.standard, id);
         let value = bincode::serialize(entry).expect("serialize IdentityEntry");
-        self.put_cf(self.store.cf_identity_data(), id, &value);
+        self.put_cf(self.store.cf_identity_data(), key, &value);
     }
 
     pub fn put_identity_by_collection(&mut self, collection_id: &[u8], identity_id: &[u8]) {
@@ -1950,41 +1965,45 @@ impl<'a> StoreBatch<'a> {
             .insert(channel_id.to_vec(), channel.clone());
     }
 
-    /// Read the commitment index through this batch's transactional view.
+    /// Read the commitment index through this batch's transactional view:
+    /// the channel that tracked the commitment cell at
+    /// `commitment_tx_hash:commitment_index`.
     pub fn get_fiber_channel_id_by_commitment(
         &mut self,
-        commitment_hash: &[u8],
+        commitment_tx_hash: &[u8],
+        commitment_index: u32,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        if let Some(channel_id) = self
-            .pending_fiber_channel_by_commitment
-            .get(commitment_hash)
-        {
-            return Ok(channel_id.clone());
+        let key = keys::encode_fiber_outpoint(commitment_tx_hash, commitment_index);
+        if let Some(channel_id) = self.pending_fiber_channel_by_commitment.get(&key) {
+            return Ok(Some(channel_id.clone()));
         }
 
         self.store
-            .get_fiber_channel_id_by_commitment(commitment_hash)
+            .get_fiber_channel_id_by_commitment(commitment_tx_hash, commitment_index)
     }
 
-    pub fn put_fiber_channel_by_commitment(&mut self, commitment_hash: &[u8], channel_id: &[u8]) {
+    /// Record that `channel_id` tracks the commitment cell at
+    /// `commitment_tx_hash:commitment_index`. Written once, when the cell is
+    /// created; its spend leaves the row (only a reorg rollback removes it).
+    pub fn put_fiber_channel_by_commitment(
+        &mut self,
+        commitment_tx_hash: &[u8],
+        commitment_index: u32,
+        channel_id: &[u8],
+    ) {
+        let key = keys::encode_fiber_outpoint(commitment_tx_hash, commitment_index);
         self.put_cf(
             self.store.cf_fiber_channel_by_commitment(),
-            commitment_hash,
+            &key,
             channel_id,
         );
         self.pending_fiber_channel_by_commitment
-            .insert(commitment_hash.to_vec(), Some(channel_id.to_vec()));
+            .insert(key, channel_id.to_vec());
     }
 
     pub fn put_addr_fiber_channel(&mut self, lock_hash: &[u8], channel_id: &[u8]) {
         let key = keys::encode_addr_fiber_channel_key(lock_hash, channel_id);
         self.put_cf(self.store.cf_addr_fiber_channels(), key, []);
-    }
-
-    pub fn delete_fiber_channel_by_commitment(&mut self, commitment_hash: &[u8]) {
-        self.delete_cf(self.store.cf_fiber_channel_by_commitment(), commitment_hash);
-        self.pending_fiber_channel_by_commitment
-            .insert(commitment_hash.to_vec(), None);
     }
 
     // ---- Tracker batch methods ----

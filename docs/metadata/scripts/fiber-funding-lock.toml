@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Fiber Funding Lock"
 description = "Fiber payment-channel funding lock."
 website = "https://www.fiber.world/"
@@ -14,6 +22,8 @@ codec = "fiber_funding"
 canonical_ref_hash = "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1"
 version_hash = "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47"
 canonical_hash_type = "type"
+# nervosnetwork/fiber-scripts@6bfcebfb contracts/funding-lock/src/main.rs:64-107 checks its own group (GroupInput) by its own args (load_script)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
@@ -22,3 +32,5 @@ canonical_hash_type = "type"
 canonical_ref_hash = "0x6c67887fe201ee0c7853f1682c0b77c0e6214044c156c7558269390a8afa6d7c"
 version_hash = "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47"
 canonical_hash_type = "type"
+# nervosnetwork/fiber-scripts@6bfcebfb contracts/funding-lock/src/main.rs:64-107 checks its own group (GroupInput) by its own args (load_script)
+binary_pairs = "validated"

@@ -1,3 +1,11 @@
+# `binary_pairs` (each version): whether the contract, run by this version's binary under a
+# data hash type (data, data1, data2), validates a cell of its own script as it does one under
+# the version's reference. "validated": those pairs are the script's; "not_validated": they are
+# not (a cell under them is an ordinary cell); "unread": no source is shown to be this build, so
+# they are not the script's either. Only "validated" registers the binary's data-hash pairs; a
+# deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
+# stays. The evidence is the comment beside each value.
+
 name = "Spore"
 description = "Spore Protocol infuses digital assets with enduring value backed by tokenomics, redeemable at any time. Ensures true on-chain ownership, privacy, creative freedom and frictionless interaction."
 website = "https://spore.pro/"
@@ -19,14 +27,20 @@ actions = [
 canonical_ref_hash = "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5"
 version_hash = "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5"
 canonical_hash_type = "data1"
+# sporeprotocol/spore-contract@0.2.2-beta.1 (3c796b6c) contracts/spore/src/entry.rs:334-366 checks its own group (GroupOutput, GroupInput)
+binary_pairs = "validated"
 
 [testnet]
 [[testnet.versions]]
 canonical_ref_hash = "0x685a60219309029d01310311dba953d67029170ca4848a4ff638e57002130a0d"
 version_hash = "0x685a60219309029d01310311dba953d67029170ca4848a4ff638e57002130a0d"
 canonical_hash_type = "data1"
+# sporeprotocol/spore-contract@0.2.2-beta.2 (9e8663b3) contracts/spore/src/entry.rs:336-351 checks its own group (GroupOutput, GroupInput)
+binary_pairs = "validated"
 
 [[testnet.versions]]
 canonical_ref_hash = "0xbbad126377d45f90a8ee120da988a2d7332c78ba8fd679aab478a19d6c133494"
 version_hash = "0xbbad126377d45f90a8ee120da988a2d7332c78ba8fd679aab478a19d6c133494"
 canonical_hash_type = "data1"
+# sporeprotocol/spore-contract@0.1.0 (457e32d2) contracts/spore/src/entry.rs:118 checks its own group (GroupOutput, GroupInput)
+binary_pairs = "validated"

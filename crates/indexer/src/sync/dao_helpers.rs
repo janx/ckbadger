@@ -16,12 +16,9 @@ use ckbadger_store::types::{AddressBalance, PositionedCellInfo};
 
 pub(crate) use ckbadger_store::types::{
     BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
-    DOTCELL_SENTINEL_COLLECTION,
 };
 
-use crate::parser::{
-    BitCellParser, DaoParser, DidCkbParser, DotCellParser, DotbitParser, MnftParser,
-};
+use crate::parser::DaoParser;
 
 use super::helpers::{checked_usize_to_i16, parsed_input_outpoint_index_i16};
 use super::types::TxData;
@@ -157,36 +154,6 @@ pub(crate) fn count_new_addresses(
         }
     }
     Ok(count)
-}
-
-// ---------------------------------------------------------------------------
-// Object collection classification
-// ---------------------------------------------------------------------------
-
-pub(crate) fn classify_object_collection_id(
-    type_code_hash: &[u8],
-    type_hash_type: i16,
-    type_args: &[u8],
-) -> Option<Vec<u8>> {
-    if type_args.len() >= 24 && MnftParser::is_token_type_script(type_code_hash, type_hash_type) {
-        return Some(type_args[..24].to_vec());
-    }
-    if DotbitParser::is_account_cell_type_script(type_code_hash, type_hash_type) {
-        return Some(DOTBIT_SENTINEL_COLLECTION.to_vec());
-    }
-    if BitCellParser::is_type_script(type_code_hash, type_hash_type) {
-        return Some(BIT_CELL_SENTINEL_COLLECTION.to_vec());
-    }
-    // A did:ckb item only (`DidCkbParser::is_item_id`, the one decision): a
-    // cell under the did:ckb type script whose type args are no id is an
-    // ordinary cell and is in no collection's daily row (P2d).
-    if DidCkbParser::is_item(type_code_hash, type_hash_type, type_args) {
-        return Some(DID_CKB_SENTINEL_COLLECTION.to_vec());
-    }
-    if DotCellParser::is_account_type_script(type_code_hash, type_hash_type) {
-        return Some(DOTCELL_SENTINEL_COLLECTION.to_vec());
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +395,7 @@ fn parsed_consumed_dao_capacity(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
+    network: crate::parser::registry::Network,
     tx_slice: &[TxData],
     block_date: NaiveDate,
     consumed_dao_map: &DaoConsumedMap,
@@ -452,8 +420,11 @@ pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
             if let Some((type_code_hash, type_hash_type)) =
                 cell.type_code_hash.as_deref().zip(cell.type_hash_type)
             {
-                if crate::parser::dao::DaoParser::is_dao_code_hash(type_code_hash, type_hash_type)
-                    && cell.data_size == 8
+                if crate::parser::dao::DaoParser::is_dao_code_hash(
+                    network,
+                    type_code_hash,
+                    type_hash_type,
+                ) && cell.data_size == 8
                     && cell.data.len() == 8
                     && cell.data.iter().all(|&b| b == 0)
                 {
@@ -1084,48 +1055,6 @@ mod tests {
         );
     }
 
-    // -- classify_object_collection_id -----------------------------------------
-
-    #[test]
-    fn test_classify_object_collection_id_mnft_uses_first_24_args_bytes() {
-        let mnft_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::mnft::MNFT_TOKEN_CODE_HASH);
-        let mut args = vec![0xAB; 24];
-        args.extend_from_slice(&[0xCD; 8]);
-
-        let collection_id = classify_object_collection_id(&mnft_code_hash, 1, &args)
-            .expect("mNFT token type should map to collection id");
-        assert_eq!(collection_id, vec![0xAB; 24]);
-    }
-
-    #[test]
-    fn test_classify_object_collection_id_dotbit_uses_sentinel_collection() {
-        let dotbit_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::dotbit::DOTBIT_ACCOUNT_CELL_TYPE_ID);
-        let collection_id = classify_object_collection_id(&dotbit_code_hash, 1, &[])
-            .expect("dotbit account type should map to sentinel collection");
-        assert_eq!(collection_id, DOTBIT_SENTINEL_COLLECTION.to_vec());
-    }
-
-    #[test]
-    fn test_classify_object_collection_id_bit_cell_uses_own_sentinel_collection() {
-        let bit_cell_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::bit_cell::BIT_CELL_CODE_HASH_MAINNET);
-        let collection_id = classify_object_collection_id(&bit_cell_code_hash, 1, &[0x99; 32])
-            .expect(".bit Cell type should map to sentinel collection");
-        assert_eq!(collection_id, BIT_CELL_SENTINEL_COLLECTION.to_vec());
-    }
-
-    #[test]
-    fn test_classify_object_collection_id_rejects_non_object_or_short_mnft_args() {
-        let non_object = vec![0x11; 32];
-        assert!(classify_object_collection_id(&non_object, 1, &[0x22; 24]).is_none());
-
-        let mnft_code_hash =
-            crate::rpc::parse_hex_to_bytes(crate::parser::mnft::MNFT_TOKEN_CODE_HASH);
-        assert!(classify_object_collection_id(&mnft_code_hash, 1, &[0x33; 23]).is_none());
-    }
-
     // -- derive_pre_batch_live_cells ----------------------------------------
 
     #[test]
@@ -1518,6 +1447,7 @@ mod tests {
     /// the code hash alone).
     #[test]
     fn a_deposit_shaped_cell_under_the_dao_code_hash_by_data_is_no_deposit() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let tx_hash = [0xAC; 32];
         let mut by_data = dummy_dao_cell(20_000_000_000, true);
@@ -1534,6 +1464,7 @@ mod tests {
         let mut daily_new_deposits_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &HashMap::new(),
@@ -1572,6 +1503,7 @@ mod tests {
 
     #[test]
     fn test_phase1_subtracts_active_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Phase-1 (withdraw request) subtracts from daily_active_delta,
         // matching the CKB explorer convention.
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
@@ -1623,6 +1555,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1667,6 +1600,7 @@ mod tests {
 
     #[test]
     fn test_same_batch_deposit_then_phase1_nets_active_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 8, 6).unwrap();
         let deposit_tx_hash = [0x61; 32];
         let lock_args = vec![0x71; 32];
@@ -1707,6 +1641,7 @@ mod tests {
 
         for tx in [deposit, phase1] {
             accumulate_dao_snapshot_deltas_for_txs(
+                network,
                 &[tx],
                 block_date,
                 &consumed_dao_map,
@@ -1744,6 +1679,7 @@ mod tests {
 
     #[test]
     fn test_phase2_tracks_withdrawal_without_active_delta() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Phase-2 (withdraw completion) increments daily_withdrawals_delta
         // but does NOT subtract from daily_active_delta (already done at phase-1).
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
@@ -1790,6 +1726,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1832,6 +1769,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_counts_status1_inputs_as_withdrawals() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let input_hash_vec = vec![0x33; 32];
         let input_hash: [u8; 32] = input_hash_vec.clone().try_into().unwrap();
@@ -1874,6 +1812,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1903,6 +1842,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_counts_status1_inputs_in_mixed_tx() {
+        let network = crate::parser::registry::Network::Mainnet;
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let input_hash_vec = vec![0x34; 32];
         let input_hash: [u8; 32] = input_hash_vec.clone().try_into().unwrap();
@@ -1946,6 +1886,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -1970,6 +1911,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_errors_on_invalid_capacity_string() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Phase-2 must fail fast on a bad capacity string — test with status=1.
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
         let input_hash_vec = vec![0x44; 32];
@@ -2012,6 +1954,7 @@ mod tests {
         let mut daily_withdrawals_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
 
         let err = accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[tx],
             block_date,
             &consumed_dao_map,
@@ -2035,6 +1978,7 @@ mod tests {
 
     #[test]
     fn test_accumulate_dao_snapshot_deltas_tracks_unique_active_depositors() {
+        let network = crate::parser::registry::Network::Mainnet;
         // Verify that depositor counts increment on deposit and decrement on phase-2,
         // and that phase-1 does NOT modify depositor counts.
         let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
@@ -2116,6 +2060,7 @@ mod tests {
 
         // After deposit: 2 active deposits, 1 unique depositor.
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[deposit_tx],
             block_date,
             &empty_consumed,
@@ -2153,6 +2098,7 @@ mod tests {
             },
         );
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[phase1_first],
             block_date,
             &consumed_dao_map_phase1,
@@ -2186,6 +2132,7 @@ mod tests {
         // After phase-2 (first withdrawal completes): no further depositor
         // change (already decremented at phase-1).
         accumulate_dao_snapshot_deltas_for_txs(
+            network,
             &[phase2_first],
             block_date,
             &consumed_dao_map_phase2,

@@ -1371,7 +1371,11 @@ pub struct ObjectEntry {
 /// Identity standard identifier.
 ///
 /// Identity is a CKB asset type covering on-chain identities and domain names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Each standard's item ids are its own id space: an `identity_data` row is
+/// keyed by the standard and the id ([`identity_standard_key_byte`]).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
+)]
 pub enum IdentityStandard {
     /// .bit (DotBit) domain name account.
     #[default]
@@ -1456,6 +1460,45 @@ const _: () = {
     while index < IDENTITY_STANDARDS.len() {
         assert!(identity_standard_position(IDENTITY_STANDARDS[index]) == index);
         index += 1;
+    }
+};
+
+/// The first byte of every `identity_data` key of a standard's items
+/// ([`crate::keys::encode_identity_data_key`]): an explicit value per
+/// standard, stable across releases, never the variant's position. Ids of
+/// different standards are not one id space — the `.cell` sub-name `alice`
+/// under `bit` has the label `alice.bit` and so, by construction, the id of
+/// the `.bit` account `alice.bit` — so the standard is part of the row's key
+/// (store layout 13, re-sync round D).
+pub const fn identity_standard_key_byte(standard: IdentityStandard) -> u8 {
+    match standard {
+        IdentityStandard::DotBit => 0x01,
+        IdentityStandard::BitCell => 0x02,
+        IdentityStandard::DidCkb => 0x03,
+        IdentityStandard::DotCell => 0x04,
+    }
+}
+
+/// The standard whose `identity_data` key byte is `byte`, or `None` for a
+/// byte no standard has: the inverse of [`identity_standard_key_byte`].
+pub fn identity_standard_from_key_byte(byte: u8) -> Option<IdentityStandard> {
+    IDENTITY_STANDARDS
+        .into_iter()
+        .find(|standard| identity_standard_key_byte(*standard) == byte)
+}
+
+const _: () = {
+    let mut a = 0;
+    while a < IDENTITY_STANDARDS.len() {
+        let mut b = a + 1;
+        while b < IDENTITY_STANDARDS.len() {
+            assert!(
+                identity_standard_key_byte(IDENTITY_STANDARDS[a])
+                    != identity_standard_key_byte(IDENTITY_STANDARDS[b])
+            );
+            b += 1;
+        }
+        a += 1;
     }
 };
 
@@ -1625,10 +1668,26 @@ pub enum IdentityExtra {
     },
 }
 
-/// An Identity entry stored in the `identity_data` column family.
+impl IdentityExtra {
+    /// The identity standard whose extra this is (one exhaustive `match`): a
+    /// row's extra must be its standard's ([`crate::identity_ops`]'s read
+    /// refuses one that is not).
+    pub fn standard(&self) -> IdentityStandard {
+        match self {
+            IdentityExtra::DotBit { .. } => IdentityStandard::DotBit,
+            IdentityExtra::BitCell { .. } => IdentityStandard::BitCell,
+            IdentityExtra::DidCkb => IdentityStandard::DidCkb,
+            IdentityExtra::DotCell { .. } => IdentityStandard::DotCell,
+        }
+    }
+}
+
+/// An Identity entry stored in the `identity_data` column family, keyed by
+/// its standard and its id ([`crate::keys::encode_identity_data_key`]): two
+/// standards' items of one id are two rows.
 ///
-/// Covers all identity standards: .bit AccountCell, `.bit Cell`, and did:ckb.
-/// Standard-specific data lives in `extra`.
+/// Covers all identity standards: .bit AccountCell, `.bit Cell`, did:ckb and
+/// the `.cell` name. Standard-specific data lives in `extra`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IdentityEntry {
     pub standard: IdentityStandard,
@@ -3098,8 +3157,14 @@ pub struct FiberChannel {
     pub close_tx_hash: Option<Vec<u8>>,
     pub close_block: Option<i64>,
     pub close_timestamp: Option<i64>,
+    /// The channel's ONE tracked commitment cell (a commitment lock checks
+    /// its successor at output 0 only): set by the force close, moved by each
+    /// rotation. `ForceClosed` ⇔ it is set and the cell is live; a `Settled`
+    /// row keeps the cell its settlement spent.
     pub commitment_tx_hash: Option<Vec<u8>>,
     pub commitment_output_index: Option<u32>,
+    /// That cell's delay `since` value; `None` before a force close and for
+    /// the testnet P2WSH layout, whose args carry no delay.
     pub delay_epoch: Option<u64>,
     pub settlement_tx_hash: Option<Vec<u8>>,
     pub settlement_block: Option<i64>,
