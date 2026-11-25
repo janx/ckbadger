@@ -11874,3 +11874,28 @@ async fn a_registration_that_re_creates_the_ring_root_writes_the_name_alone() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert_written_alike_everywhere("a registration beside the ring root", &chain).await;
 }
+
+/// Re-sync round E, round 2, G3: the hand-over (the bulk sync's store built to
+/// a block and taken over by the live path) at every block of R1's two chains
+/// of one m-NFT token id with two live cells, so the state R1 introduced (a
+/// row not live while a cell of its id lives) is taken over from a
+/// bulk-written store, whole, at every cut.
+#[tokio::test]
+async fn one_token_id_with_two_live_cells_is_handed_over_at_every_block() {
+    assert_handed_over_at_every_block("route (a)", &one_token_id_twice_in_one_tx_chain()).await;
+    assert_handed_over_at_every_block("route (b)", &one_token_id_from_two_class_cells_chain())
+        .await;
+}
+
+/// Re-sync round E, round 2, G3: round C's R6 asked for the two class cells
+/// of one class id "with a hand-over in the middle" (the bulk sync's store
+/// taken over by the live path); its test took "hand-over" as the cell
+/// changing owner. All 20 orders, handed over at every block.
+#[tokio::test]
+async fn two_class_cells_of_one_id_in_every_order_are_handed_over_at_every_block() {
+    let orders = class_event_orders();
+    assert_eq!(orders.len(), 20, "{orders:?}");
+    for order in orders {
+        assert_handed_over_at_every_block(&format!("{order:?}"), &class_order_chain(&order)).await;
+    }
+}
