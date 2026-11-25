@@ -8788,8 +8788,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A batch's Spore cluster rows (the history builder's) and its `.bit
+    /// Cell` rows (the object reducer's, joined to the history by hand here
+    /// as `apply_blocks` joins them) are written by one flush, and both
+    /// collections' feeds complete each row from the tx index entry and the
+    /// block header the same history rows wrote. It holds the rows and their
+    /// completion, not the engine's join: deleting that join
+    /// (`history.add_identity_collection_rows(..)` in `apply_blocks`) turns
+    /// red `sync::batch`'s
+    /// `live_dotbit_feed_keeps_the_consumed_accounts_of_a_tx_that_also_creates_one`,
+    /// 27 integration tests (the parity tests of every identity item,
+    /// `an_identity_collection_row_holds_its_items_actions_on_both_sync_paths`
+    /// among them, and `bulk_build_materializes_bit_cell_as_independent_collection_history`)
+    /// and the API's
+    /// `an_identity_collection_rows_actions_are_what_its_feed_row_says_over_either_sync_path`,
+    /// not this one. Renamed by round 3, U8 of lane "the `.bit`
+    /// collection row says what its items' cells did" (it was
+    /// `build_history_rows_materializes_spore_and_bit_cell_identity_activities`:
+    /// since round 2 the history builder makes no identity row).
     #[test]
-    fn build_history_rows_materializes_spore_and_bit_cell_identity_activities() {
+    fn a_batchs_cluster_rows_and_its_reduced_bit_cell_rows_are_written_and_completed() {
         let blocks = bulk_build_object_activity_fixture();
         let cluster_id = [0x11; 32];
         let create_block_hash = vec![0x81; 32];
@@ -8824,8 +8842,8 @@ mod tests {
         // Since round 2 of lane "the `.bit` collection row says what its
         // items' cells did" the `.bit Cell` rows are the object reducer's, as
         // the engine adds them after the overlap (`apply_blocks`): this test
-        // reduces the batch as it does (it read them from the history
-        // builder, which builds the object collections' rows alone now).
+        // reduces the batch and joins its rows by hand (the history builder
+        // builds the object collections' rows alone).
         {
             use owners::BulkReducer;
             let ctx = owners::ReducerContext::new(&frozen);
