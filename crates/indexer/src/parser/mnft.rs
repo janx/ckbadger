@@ -1,4 +1,4 @@
-use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
+use crate::rpc::{parse_hex_to_bytes, CellOutput};
 
 use super::bytes_to_safe_string;
 use super::cell::ParsedCell;
@@ -296,64 +296,6 @@ impl MnftParser {
             state: token_data.state,
             owner_lock_hash: cell.lock_script_hash.clone(),
         })
-    }
-
-    pub fn parse_issuers(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<ParsedMnftIssuer> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_issuer_cell(network, output, data_hex))
-            .collect()
-    }
-
-    pub fn parse_issuers_with_output_indices(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<(usize, ParsedMnftIssuer)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_issuer_cell(network, output, data_hex)
-                    .map(|issuer| (output_index, issuer))
-            })
-            .collect()
-    }
-
-    pub fn parse_classes_with_output_indices(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<(usize, ParsedMnftClass)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_class_cell(network, output, data_hex).map(|class| (output_index, class))
-            })
-            .collect()
-    }
-
-    pub fn parse_tokens_with_output_indices(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<(usize, ParsedMnftToken)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_token_cell(network, output, data_hex).map(|token| (output_index, token))
-            })
-            .collect()
     }
 
     pub(crate) fn parse_issuer_data(data: &[u8]) -> Option<IssuerData> {
@@ -884,10 +826,15 @@ mod tests {
             vec![non_mnft_data, token_data_hex, "0x".to_string()],
         );
 
-        let parsed = MnftParser::parse_tokens_with_output_indices(network, &tx);
+        // RE-POINTED (re-sync round E, round 4, J4): through the live path's
+        // read (it asked the dead `parse_tokens_with_output_indices`).
+        let (parsed, _) = crate::parser::test_helpers::live_protocol_read(&tx, network);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0, 1);
-        assert_eq!(parsed[0].1.token_index, 7);
+        let crate::parser::protocol_cell::CellProtocolFacts::MnftToken(token) = &parsed[0].1 else {
+            panic!("a token: {:?}", parsed[0].1)
+        };
+        assert_eq!(token.token_index, 7);
     }
 
     #[test]
@@ -913,10 +860,15 @@ mod tests {
             vec!["0x".to_string(), "0x".to_string(), class_data_hex],
         );
 
-        let parsed = MnftParser::parse_classes_with_output_indices(network, &tx);
+        // RE-POINTED (re-sync round E, round 4, J4): through the live path's
+        // read (it asked the dead `parse_classes_with_output_indices`).
+        let (parsed, _) = crate::parser::test_helpers::live_protocol_read(&tx, network);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0, 2);
-        assert_eq!(parsed[0].1.total, 10);
+        let crate::parser::protocol_cell::CellProtocolFacts::MnftClass(class) = &parsed[0].1 else {
+            panic!("a class: {:?}", parsed[0].1)
+        };
+        assert_eq!(class.total, 10);
     }
 
     #[test]
@@ -943,12 +895,18 @@ mod tests {
             vec!["0x".to_string(), "0x".to_string(), data_hex],
         );
 
-        let parsed = MnftParser::parse_issuers_with_output_indices(network, &tx);
+        // RE-POINTED (re-sync round E, round 4, J4): through the live path's
+        // read (it asked the dead `parse_issuers_with_output_indices`).
+        let (parsed, _) = crate::parser::test_helpers::live_protocol_read(&tx, network);
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].0, 2,
             "issuer at output index 2 must preserve real index, not 0"
         );
+        assert!(matches!(
+            parsed[0].1,
+            crate::parser::protocol_cell::CellProtocolFacts::MnftIssuer(_)
+        ));
     }
 
     #[test]
@@ -993,8 +951,10 @@ mod tests {
         }
     }
 
+    /// RE-POINTED (re-sync round E, round 4, J4): it asked the dead
+    /// `parse_issuers`, which panicked; the production parse of a
+    /// transaction's outputs refuses the mismatch by an error.
     #[test]
-    #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_issuers_panics_on_outputs_data_length_mismatch() {
         let network = crate::parser::registry::Network::Mainnet;
         let tx = create_dummy_tx(
@@ -1005,6 +965,11 @@ mod tests {
             }],
             vec![],
         );
-        let _ = MnftParser::parse_issuers(network, &tx);
+        let _ = network;
+        let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
+        assert!(
+            err.to_string().contains("transaction outputs mismatch"),
+            "{err}"
+        );
     }
 }

@@ -1032,27 +1032,8 @@ mod tests {
         Vec<(usize, crate::parser::protocol_cell::DotbitProtocolFacts)>,
         Vec<i16>,
     ) {
-        let cells = crate::parser::cell::CellParser::parse_outputs(tx).expect("outputs");
-        let tx_data = crate::sync::types::TxData {
-            hash: parse_hex_to_bytes(&tx.hash).try_into().expect("32 bytes"),
-            block_number: 1,
-            tx_index: 1,
-            inputs_count: i16::try_from(tx.inputs.len()).unwrap(),
-            outputs_count: i16::try_from(cells.len()).unwrap(),
-            is_cellbase: false,
-            inputs: Vec::new(),
-            cells,
-            witnesses: tx.witnesses.clone(),
-            total_input_capacity: 0,
-            total_output_capacity: 0,
-            fee: 0,
-            tx_size: 0,
-            cycles: None,
-            timestamp: Default::default(),
-            semantic_tags: 0,
-        };
         let read = crate::sync::live_protocol_outputs(
-            &tx_data,
+            &live_tx_data(tx),
             1,
             crate::parser::registry::Network::Mainnet,
         )
@@ -1069,6 +1050,29 @@ mod tests {
             })
             .collect();
         (accounts, read.unindexed_output_indices)
+    }
+
+    /// `tx` as the live parser stage builds it (`CellParser::parse_outputs`).
+    fn live_tx_data(tx: &TransactionView) -> crate::sync::types::TxData {
+        let cells = crate::parser::cell::CellParser::parse_outputs(tx).expect("outputs");
+        crate::sync::types::TxData {
+            hash: parse_hex_to_bytes(&tx.hash).try_into().expect("32 bytes"),
+            block_number: 1,
+            tx_index: 1,
+            inputs_count: i16::try_from(tx.inputs.len()).unwrap(),
+            outputs_count: i16::try_from(cells.len()).unwrap(),
+            is_cellbase: false,
+            inputs: Vec::new(),
+            cells,
+            witnesses: tx.witnesses.clone(),
+            total_input_capacity: 0,
+            total_output_capacity: 0,
+            fee: 0,
+            tx_size: 0,
+            cycles: None,
+            timestamp: Default::default(),
+            semantic_tags: 0,
+        }
     }
 
     /// The one read of a parsed AccountCell (`protocol_cell::read_protocol_cell`
@@ -1252,15 +1256,32 @@ mod tests {
         };
 
         assert_eq!(read.account_id.to_vec(), raw.account_id);
-        // The sync paths take the type script hash and the owner from the
-        // cell beside the read (`live_protocol_outputs`).
-        assert_eq!(parsed_cell.type_script_hash, Some(raw.type_script_hash));
         assert_eq!(
             read.next_account_id.map(|id| id.to_vec()),
             raw.next_account_id
         );
         assert_eq!(read.expired_at, raw.expired_at);
-        assert_eq!(parsed_cell.lock_script_hash, raw.owner_lock_hash);
+        // The type script hash and the owner on what the live read builds
+        // (`live_protocol_outputs`; re-sync round E, round 4, J4: F4 compared
+        // them on the parsed cell).
+        let tx = TransactionView {
+            hash: format!("0x{}", "ab".repeat(32)),
+            version: "0x0".to_string(),
+            cell_deps: Vec::<CellDep>::new(),
+            header_deps: Vec::new(),
+            inputs: Vec::new(),
+            outputs: vec![output],
+            outputs_data: vec![data_hex],
+            witnesses: Vec::new(),
+        };
+        let live = crate::sync::live_protocol_outputs(&live_tx_data(&tx), 1, network)
+            .expect("the live read");
+        let built = &live.dotbit_accounts_for_test()[0].account;
+        assert_eq!(built.account_id, raw.account_id);
+        assert_eq!(built.type_script_hash, raw.type_script_hash);
+        assert_eq!(built.owner_lock_hash, raw.owner_lock_hash);
+        assert_eq!(built.next_account_id, raw.next_account_id);
+        assert_eq!(built.expired_at, raw.expired_at);
     }
 
     /// An AccountCell whose data names an account is a `.bit` identity even

@@ -1,6 +1,6 @@
 use ckbadger_store::types::SporeMediaProfile;
 
-use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
+use crate::rpc::{parse_hex_to_bytes, CellOutput};
 
 use super::bytes_to_safe_string;
 use super::cell::ParsedCell;
@@ -196,61 +196,6 @@ impl SporeParser {
             description: cluster_data.description,
             owner_lock_hash: cell.lock_script_hash.clone(),
         })
-    }
-
-    pub fn parse_spores(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<ParsedSporeCell> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_spore_cell(network, output, data_hex))
-            .collect()
-    }
-
-    pub fn parse_spores_with_output_indices(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<(usize, ParsedSporeCell)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_spore_cell(network, output, data_hex).map(|spore| (output_index, spore))
-            })
-            .collect()
-    }
-
-    pub fn parse_clusters(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<ParsedClusterCell> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .filter_map(|(output, data_hex)| Self::parse_cluster_cell(network, output, data_hex))
-            .collect()
-    }
-
-    pub fn parse_clusters_with_output_indices(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Vec<(usize, ParsedClusterCell)> {
-        super::validate_outputs_data_len(&tx.outputs, &tx.outputs_data, &tx.hash);
-        tx.outputs
-            .iter()
-            .zip(tx.outputs_data.iter())
-            .enumerate()
-            .filter_map(|(output_index, (output, data_hex))| {
-                Self::parse_cluster_cell(network, output, data_hex)
-                    .map(|cluster| (output_index, cluster))
-            })
-            .collect()
     }
 
     pub fn parse_spore_cluster_id_from_data(data: &[u8]) -> Option<Vec<u8>> {
@@ -1076,8 +1021,11 @@ mod tests {
         assert_eq!(&encoded[4..8], &content);
     }
 
+    /// RE-POINTED (re-sync round E, round 4, J4): it asked the dead
+    /// `parse_spores`, which panicked; the production parse of a
+    /// transaction's outputs (`CellParser::parse_outputs`, which both sync
+    /// paths' reads take) refuses the mismatch by an error.
     #[test]
-    #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_spores_panics_on_outputs_data_length_mismatch() {
         let network = crate::parser::registry::Network::Mainnet;
         let tx = TransactionView {
@@ -1094,11 +1042,16 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = SporeParser::parse_spores(network, &tx);
+        let _ = network;
+        let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
+        assert!(
+            err.to_string().contains("transaction outputs mismatch"),
+            "{err}"
+        );
     }
 
+    /// RE-POINTED (re-sync round E, round 4, J4): as the Spore twin above.
     #[test]
-    #[should_panic(expected = "outputs/outputs_data length mismatch")]
     fn test_parse_clusters_panics_on_outputs_data_length_mismatch() {
         let network = crate::parser::registry::Network::Mainnet;
         let tx = TransactionView {
@@ -1115,7 +1068,12 @@ mod tests {
             outputs_data: vec![],
             witnesses: vec![],
         };
-        let _ = SporeParser::parse_clusters(network, &tx);
+        let _ = network;
+        let err = crate::parser::cell::CellParser::parse_outputs(&tx).unwrap_err();
+        assert!(
+            err.to_string().contains("transaction outputs mismatch"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1146,11 +1104,18 @@ mod tests {
             witnesses: vec![],
         };
 
-        let parsed = SporeParser::parse_spores_with_output_indices(network, &tx);
+        // RE-POINTED (re-sync round E, round 4, J4): through the live path's
+        // read (it asked the dead `parse_spores_with_output_indices`).
+        let (parsed, unindexed) = crate::parser::test_helpers::live_protocol_read(&tx, network);
+        assert!(unindexed.is_empty());
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].0, 1,
             "spore at output index 1 must preserve real index, not filtered index 0"
         );
+        assert!(matches!(
+            parsed[0].1,
+            crate::parser::protocol_cell::CellProtocolFacts::Spore(_)
+        ));
     }
 }

@@ -109,6 +109,14 @@ pub(crate) struct LiveProtocolOutputs {
     pub(crate) items: Vec<Option<crate::parser::protocol_cell::CellProtocolFacts>>,
 }
 
+#[cfg(test)]
+impl LiveProtocolOutputs {
+    /// The `.bit` accounts the live read built, for the parser's tests.
+    pub(crate) fn dotbit_accounts_for_test(&self) -> &[crate::parser::ParsedDotbitAccountOutput] {
+        &self.dotbit_accounts
+    }
+}
+
 /// Read every output of `tx_data` that the classification puts under an item
 /// protocol, once, by the one read, and log each read the way the bulk sync
 /// does (`facts::parse_protocol_facts`). A cell the read cannot read is an

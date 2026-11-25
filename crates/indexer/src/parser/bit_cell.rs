@@ -1,7 +1,6 @@
-use anyhow::{anyhow, Result};
 use ckb_hash::new_blake2b;
 
-use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
+use crate::rpc::{parse_hex_to_bytes, CellOutput};
 
 use super::cell::ParsedCell;
 use super::molecule::{parse_bytes, parse_table_fields_at_least, parse_u32};
@@ -109,58 +108,6 @@ impl BitCellParser {
         })
     }
 
-    pub fn parse_cells(
-        network: crate::parser::registry::Network,
-        tx: &TransactionView,
-    ) -> Result<Vec<ParsedBitCellOutput>> {
-        if tx.outputs.len() != tx.outputs_data.len() {
-            return Err(anyhow!(
-                "transaction outputs mismatch while parsing .bit Cells: tx_hash={}, outputs={}, outputs_data={}",
-                tx.hash,
-                tx.outputs.len(),
-                tx.outputs_data.len()
-            ));
-        }
-
-        let mut cells = Vec::new();
-        for (output_index, (output, data_hex)) in
-            tx.outputs.iter().zip(tx.outputs_data.iter()).enumerate()
-        {
-            let Some(type_script) = output.type_.as_ref() else {
-                continue;
-            };
-            let type_code_hash = parse_hex_to_bytes(&type_script.code_hash);
-            if !Self::is_type_script(
-                network,
-                &type_code_hash,
-                ScriptParser::hash_type_to_i16(&type_script.hash_type),
-            ) {
-                continue;
-            }
-
-            let cell = Self::parse_cell(network, output, data_hex).ok_or_else(|| {
-                anyhow!(
-                    "failed to parse .bit Cell data: tx_hash={}, output_index={}, code_hash=0x{}, type_args_len={}, data_len={}",
-                    tx.hash,
-                    output_index,
-                    hex::encode(&type_code_hash),
-                    parse_hex_to_bytes(&type_script.args).len(),
-                    parse_hex_to_bytes(data_hex).len()
-                )
-            })?;
-            let output_index = i16::try_from(output_index).map_err(|_| {
-                anyhow!(
-                    ".bit Cell output index exceeds i16 range: tx_hash={}, output_index={}",
-                    tx.hash,
-                    output_index
-                )
-            })?;
-            cells.push(ParsedBitCellOutput { output_index, cell });
-        }
-
-        Ok(cells)
-    }
-
     pub(crate) fn identity_id(type_args: &[u8], account_hash: &[u8; HASH_LEN]) -> Option<Vec<u8>> {
         if type_args.is_empty() {
             return Some(account_hash.to_vec());
@@ -245,7 +192,7 @@ mod tests {
     use super::*;
     use crate::parser::cell::CellParser;
     use crate::parser::test_helpers::create_lock_script;
-    use crate::rpc::{CellOutput, Script};
+    use crate::rpc::{CellOutput, Script, TransactionView};
 
     fn output(code_hash: &str, args: &str) -> CellOutput {
         CellOutput {
@@ -295,9 +242,14 @@ mod tests {
             outputs_data: vec![data.to_string()],
             witnesses: Vec::new(),
         };
-        let live = BitCellParser::parse_cells(network, &tx).expect("live parser");
+        // RE-POINTED (re-sync round E, round 4, J4): the live path's read (it
+        // asked the dead `parse_cells`).
+        let (live, _) = crate::parser::test_helpers::live_protocol_read(&tx, network);
         assert_eq!(live.len(), 1);
-        assert_eq!(live[0].cell.identity_id, parsed.identity_id);
+        let crate::parser::protocol_cell::CellProtocolFacts::BitCell(cell) = &live[0].1 else {
+            panic!("a .bit Cell: {:?}", live[0].1)
+        };
+        assert_eq!(cell.identity_id.to_vec(), parsed.identity_id);
     }
 
     #[test]
@@ -318,6 +270,11 @@ mod tests {
         );
     }
 
+    /// RE-PINNED (re-sync round E, round 4, J4): it pinned the dead
+    /// `parse_cells`' refusal ("failed to parse .bit Cell data"), which only
+    /// that path did; the production read makes a `.bit Cell` its data does
+    /// not read an ordinary cell with the unindexed-protocol marker (re-sync
+    /// round C), so the live read gives it no item and marks its output.
     #[test]
     fn malformed_recognized_cell_fails_live_parser_with_context() {
         let network = crate::parser::registry::Network::Testnet;
@@ -332,11 +289,8 @@ mod tests {
             witnesses: Vec::new(),
         };
 
-        let err = BitCellParser::parse_cells(network, &tx)
-            .expect_err("malformed .bit Cell must fail fast");
-        let message = err.to_string();
-        assert!(message.contains("failed to parse .bit Cell data"));
-        assert!(message.contains(&tx.hash));
-        assert!(message.contains("output_index=0"));
+        let (items, unindexed) = crate::parser::test_helpers::live_protocol_read(&tx, network);
+        assert!(items.is_empty(), "{items:?}");
+        assert_eq!(unindexed, vec![0]);
     }
 }
