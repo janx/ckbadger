@@ -796,7 +796,9 @@ namespace includes:
   its row deleted by a rotation and left by a settlement), every funding output opens a channel, a
   channel tracks one commitment cell, the live path applies the state machine to the cellbase as the bulk sync does,
   the testnet's 20-byte P2WSH commitment is a commitment cell, the other network's Fiber Type ID
-  is an ordinary cell, and the activity holds one Fiber action per Fiber cell, naming its out
+  is an ordinary cell, and the activity holds one Fiber action per Fiber cell (but a cellbase's:
+  a cellbase stores no actions, so a reward under a funding lock opens a channel whose opening
+  activity names no `channel_open`), naming its out
   point (stated under `fiber_channels`, `fiber_channel_by_commitment` and the note on Fiber
   actions in `TxActions.protocol_actions`, after the `activities` row). A
   layout-12 build stopped both sync paths at a spent Fiber-lock cell it did not track, at two

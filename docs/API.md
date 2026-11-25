@@ -1247,7 +1247,10 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
   withdrawal's compensation is in no input cell, so a party that completes one in the stage
   shows it in its `outputCapacity` and `netReceived`.
 - An activity's Fiber action (`protocolActions[]` of protocol `fiber`) is ONE Fiber cell of the
-  transaction (one per Fiber-role input, then one `channel_open` per funding output), its metadata
+  transaction (one per Fiber-role input, then one `channel_open` per funding output; a cellbase
+  carries none: a cellbase has no stored actions and its activity is built with no detector, so a
+  reward taken under a funding lock opens a channel, on both sync paths, whose opening activity
+  names no `channel_open`), its metadata
   naming the cell's out point (`channelOutpoint`, `commitmentOutpoint`, `oldCommitmentOutpoint` /
   `newCommitmentOutpoint`: `0x` + the 36-byte key, transaction hash then index little-endian).
   It carries `fiberChannel: { channelId, noChannel, cell: { txHash, index } }`, resolved when the
