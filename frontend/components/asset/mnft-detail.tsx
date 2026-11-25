@@ -405,47 +405,49 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 </span>
               ) : undefined,
             },
-            {
-              label: 'Last moved',
-              title: last && moves ? `last moved ${formatUtc8DateTime(last.timestamp)}` : undefined,
-              value:
-                last && moves !== null ? (
-                  moves === 0 ? (
-                    <span className="text-text">never</span>
-                  ) : (
-                    <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
-                      <Utc8Date timestamp={last.timestamp} />
-                    </AppLink>
-                  )
-                ) : (
-                  evidenceState
-                ),
-              note:
-                last && moves !== null ? (
-                  moves === 0 ? (
-                    'since issue'
-                  ) : !oneChain ? (
-                    // several cells: no count of transfers (L3)
-                    <span className="text-text">
-                      <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                        {formatBlockNumber(last.blockNumber)}
-                      </AppLink>
-                    </span>
-                  ) : (
-                    <>
-                      <span className="text-text">
-                        <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                          {formatBlockNumber(last.blockNumber)}
-                        </AppLink>
-                      </span>{' '}
-                      ·{' '}
-                      <span>
-                        <NoteCount count={moves} singular="transfer" /> since issue
-                      </span>
-                    </>
-                  )
-                ) : undefined,
-            },
+            // Re-sync round E, round 7, P2: "Last moved" tells one cell handed on; a history that
+            // is not one chain has no such fact (not drawn).
+            ...(oneChain
+              ? [
+                  {
+                    label: 'Last moved',
+                    title:
+                      last && moves
+                        ? `last moved ${formatUtc8DateTime(last.timestamp)}`
+                        : undefined,
+                    value:
+                      last && moves !== null ? (
+                        moves === 0 ? (
+                          <span className="text-text">never</span>
+                        ) : (
+                          <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
+                            <Utc8Date timestamp={last.timestamp} />
+                          </AppLink>
+                        )
+                      ) : (
+                        evidenceState
+                      ),
+                    note:
+                      last && moves !== null ? (
+                        moves === 0 ? (
+                          'since issue'
+                        ) : (
+                          <>
+                            <span className="text-text">
+                              <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
+                                {formatBlockNumber(last.blockNumber)}
+                              </AppLink>
+                            </span>{' '}
+                            ·{' '}
+                            <span>
+                              <NoteCount count={moves} singular="transfer" /> since issue
+                            </span>
+                          </>
+                        )
+                      ) : undefined,
+                  },
+                ]
+              : []),
             {
               label: 'CKB held in its cell',
               value: history ? (
@@ -549,6 +551,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             subject="m-NFT"
             life
             firstLabel="Issued"
+            // P2: not one chain, each version labelled by its own state (no "Now" / "Moved")
+            eachByItsState={!oneChain}
             title="History"
             actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
             intro={
@@ -563,7 +567,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               )
             }
           />
-          <LockFootnote versions={history.data} noun="token" small />
+          {/* P2: the lock footnote tells one cell going from lock to lock: one chain alone */}
+          {oneChain && <LockFootnote versions={history.data} noun="token" small />}
         </div>
       )}
       <section aria-label={`In ${className}`} className="space-y-3">

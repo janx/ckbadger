@@ -59,7 +59,26 @@ async function renderPage(answers: Answers) {
 
 /** What the page says of one chain, which an id with two cells never is. */
 function expectNoOneChainWords() {
-  expect(document.body.textContent).not.toMatch(/transfers? since issue|where it sits now/);
+  // the life sentence and the transfer count (L3), then round 7's P2: "Last moved" and its title,
+  // the lock footnote ("Lock: … at issue → … since …" / "… throughout."), and the versions' life
+  // labels "Now" / "Moved"
+  expect(document.body.textContent).not.toMatch(
+    /transfers? since issue|where it sits now|then moved|[Ll]ast moved|Lock: .*(at issue|throughout)/
+  );
+  expect(document.querySelector('[title^="last moved"]')).toBeNull();
+  const labels = within(screen.getByRole('region', { name: 'History' }))
+    .getAllByRole('link')
+    .map((link) => link.textContent);
+  expect(labels).not.toContain('Now');
+  expect(labels).not.toContain('Moved');
+}
+
+/** The versions' labels, in the History region's order. */
+function historyLabels(): (string | null)[] {
+  return within(screen.getByRole('region', { name: 'History' }))
+    .getAllByRole('link')
+    .map((link) => link.textContent)
+    .filter((text) => text !== null && /^(Issued|Created) · /.test(text));
 }
 
 /** A metric's value, found by its label in the metrics row. */
@@ -211,5 +230,29 @@ describe('the m-NFT token page of an id with two cells', () => {
     );
     expect(metric('CKB held in its cell').textContent).toMatch(/499/);
     expect(lastLive.capacity).toBe('49900000000');
+  });
+
+  it('one cell transferred while the other lives: no one-chain statement (round 7, P2)', async () => {
+    const answers = oneTransferredLast as unknown as Answers;
+    serve(answers);
+    render(<MnftDetail objectId={answers.detail.nftId} />);
+    await screen.findByRole('region', { name: 'History' });
+    expectNoOneChainWords();
+    // each version by its own state: the first "Issued", any other "Created", live or spent
+    expect(historyLabels()).toEqual(['Issued · live', 'Created · spent', 'Created · live']);
+  });
+
+  it('labels each version by its own state where the history is not one chain (P2)', async () => {
+    for (const [fixture, labels] of [
+      [bothLive, ['Issued · live', 'Created · live']],
+      [bothSpent, ['Issued · spent', 'Created · spent']],
+    ] as const) {
+      const answers = fixture as unknown as Answers;
+      serve(answers);
+      const view = render(<MnftDetail objectId={answers.detail.nftId} />);
+      await screen.findByRole('region', { name: 'History' });
+      expect(historyLabels()).toEqual(labels);
+      view.unmount();
+    }
   });
 });
