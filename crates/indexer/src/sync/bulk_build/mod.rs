@@ -9263,13 +9263,16 @@ mod tests {
             .collect();
 
         assert_eq!(object_rows.len(), 3, "expected 3 mNFT activity rows");
-
-        // No identity rows for mNFT
-        let identity_count = rows
-            .iter()
-            .filter(|row| row.cf_name == CF_IDENTITY_COLLECTION_ACTIVITIES)
-            .count();
-        assert_eq!(identity_count, 0);
+        // The helper builds object rows alone (since round 2 of lane "the
+        // `.bit` collection row says what its items' cells did"); "an m-NFT
+        // transaction makes no identity row" is a fact of the object reducer
+        // and is asserted on the reduced owner, over real m-NFT blocks, in
+        // `owners::object`'s `object_owner_real_mnft_blocks_apply_activity_count_deltas`.
+        // These hand-built transactions cannot be reduced: their burn spends
+        // a token no transaction created (the reducer refuses: "missing mNFT
+        // token during consume") and their intern ids name no interner
+        // (round 3, U4: the identity-row count asserted here, zero by
+        // construction, is gone).
 
         // Verify mint
         let mint_key = keys::encode_object_collection_activity_key(&class_id, 400, 0);
@@ -9297,9 +9300,6 @@ mod tests {
             Some(&3),
             "3 mNFT activity entries should produce delta of 3"
         );
-        // (The helper builds object rows alone since round 2 of lane "the
-        // `.bit` collection row says what its items' cells did"; "no identity
-        // deltas for mNFT" is the identity-row count asserted zero above.)
     }
 
     /// Regression: bulk build must include genesis block 0 in the first batch.
