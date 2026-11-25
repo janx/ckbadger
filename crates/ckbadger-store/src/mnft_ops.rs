@@ -126,11 +126,27 @@ impl CkbadgerStore {
         Ok(results)
     }
 
-    /// Resolve live mNFT token outpoints by token IDs.
+    /// The live cell of each asked m-NFT token id: of the id's LIVE out
+    /// points (the token rows of `object_outpoints`, liveness by
+    /// `live_cells`), the one created last, by block number, then transaction
+    /// index (`get_tx_location` of the creating transaction), then output
+    /// index (re-sync round E, round 3, H1). An id with no live out point is
+    /// absent.
     ///
-    /// Scans the mNFT token rows of `object_outpoints` and validates liveness via `live_cells`.
-    /// Returns token_id -> (tx_hash, output_index) for tokens that currently have
-    /// a live outpoint.
+    /// Why that cell: one token id can have two live cells (re-sync round C,
+    /// round 2, R1) and keeps ONE row, its last event's. A live row's last
+    /// event is a creation, so the row was written from the last created cell
+    /// of the id, and that cell is live (its spend would be a later event):
+    /// the token's detail and the class's item list state the cell the row's
+    /// owner owns, one answer, one cell. (A row that is not live has no cell;
+    /// its callers ask only for live rows.)
+    ///
+    /// The token has no by-id rows, so this reads the kind to its end (the
+    /// first live out point met in key order is an accident of two hashes);
+    /// the creating transaction's location is read only for an id with more
+    /// than one live out point (one live cell an id costs no extra read). A
+    /// live out point whose transaction has no location is the store
+    /// contradicting itself: an error naming the out point and the id.
     pub fn get_live_mnft_token_outpoints_by_token_ids(
         &self,
         token_ids: &[Vec<u8>],
@@ -143,7 +159,8 @@ impl CkbadgerStore {
 
         let prefix = [keys::object_outpoint_kind::MNFT_TOKEN];
         let iter = self.prefix_iterator_cf(self.cf_object_outpoints(), &prefix);
-        let mut resolved: MnftLiveOutpointMap = HashMap::with_capacity(targets.len());
+        let mut live: HashMap<Vec<u8>, Vec<MnftLiveOutpoint>> =
+            HashMap::with_capacity(targets.len());
 
         for item in iter {
             let (key, value) = item.map_err(|e| {
@@ -173,25 +190,41 @@ impl CkbadgerStore {
             {
                 continue;
             }
+            live.entry(value.to_vec())
+                .or_default()
+                .push((tx_hash, output_index));
+        }
 
-            if let Some((existing_tx_hash, existing_output_index)) = resolved.get(value.as_ref()) {
-                if existing_tx_hash != &tx_hash || *existing_output_index != output_index {
-                    anyhow::bail!(
-                        "multiple live mnft outpoints for token_id=0x{:x?}: first=0x{:x?}-{}, second=0x{:x?}-{}",
-                        value.as_ref(),
-                        existing_tx_hash,
-                        existing_output_index,
-                        tx_hash,
-                        output_index
-                    );
+        let mut resolved: MnftLiveOutpointMap = HashMap::with_capacity(live.len());
+        for (token_id, outpoints) in live {
+            let last = match outpoints.as_slice() {
+                [only] => only.clone(),
+                _ => {
+                    let mut last: Option<((i64, i32, i16), MnftLiveOutpoint)> = None;
+                    for (tx_hash, output_index) in outpoints {
+                        let (block, tx_index) =
+                            self.get_tx_location(&tx_hash)?.ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "live mnft token out point 0x{}:{} of token_id=0x{} has no transaction location: the store contradicts itself",
+                                    bytes_to_hex(&tx_hash),
+                                    output_index,
+                                    bytes_to_hex(&token_id)
+                                )
+                            })?;
+                        let at = (block, tx_index, output_index);
+                        if last.as_ref().is_none_or(|(latest, _)| at > *latest) {
+                            last = Some((at, (tx_hash, output_index)));
+                        }
+                    }
+                    last.map(|(_, outpoint)| outpoint).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "token_id=0x{}: no live out point among those collected",
+                            bytes_to_hex(&token_id)
+                        )
+                    })?
                 }
-            } else {
-                resolved.insert(value.to_vec(), (tx_hash, output_index));
-            }
-
-            if resolved.len() == targets.len() {
-                break;
-            }
+            };
+            resolved.insert(token_id, last);
         }
 
         Ok(resolved)
@@ -367,6 +400,97 @@ mod tests {
         let (tx_hash, output_index) = outpoints.get(&token_id).unwrap();
         assert_eq!(tx_hash, &live_tx);
         assert_eq!(*output_index, live_idx);
+    }
+
+    /// A live m-NFT token cell at `tx_hash:index`.
+    fn put_live_token(batch: &mut StoreBatch, tx_hash: &[u8], index: i16, token_id: &[u8]) {
+        batch.put_mnft_token_outpoint(tx_hash, index, token_id);
+        batch.put_cell(
+            tx_hash,
+            index,
+            &crate::types::LiveCellInfo {
+                capacity: 100_00000000,
+                lock_code_hash: [0x02; 32],
+                lock_hash_type: 1,
+                lock_args: vec![],
+                type_code_hash: Some([0x04; 32]),
+                type_hash_type: Some(1),
+                type_args: Some(token_id.to_vec()),
+                data_size: 0,
+                udt_amount: None,
+                data_hash: None,
+            },
+            10,
+        );
+    }
+
+    /// Re-sync round E, round 3, H1: of an id's two live out points the read
+    /// answers the one created last (block, transaction index, output index),
+    /// in both key orders, and reads on past the first id's answer: the other
+    /// asked id, whose out point sorts after, is answered too.
+    #[test]
+    fn two_live_out_points_of_one_token_id_answer_the_last_created() {
+        let token_id = vec![0x71u8; 28];
+        let other_id = vec![0x72u8; 28];
+        for (earlier_tx, later_tx) in [([0x81u8; 32], [0x82u8; 32]), ([0x82; 32], [0x81; 32])] {
+            for (earlier_at, later_at) in [((10i64, 1i32), (11i64, 0i32)), ((10, 1), (10, 2))] {
+                let (_dir, store) = test_store();
+                let mut batch = StoreBatch::new(&store);
+                put_live_token(&mut batch, &earlier_tx, 1, &token_id);
+                put_live_token(&mut batch, &later_tx, 1, &token_id);
+                batch.put_tx_hash_map(&earlier_tx, earlier_at.0, earlier_at.1);
+                batch.put_tx_hash_map(&later_tx, later_at.0, later_at.1);
+                put_live_token(&mut batch, &[0x90; 32], 0, &other_id);
+                batch.commit().unwrap();
+                let answered = store
+                    .get_live_mnft_token_outpoints_by_token_ids(
+                        &[token_id.clone(), other_id.clone()],
+                        &store,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    answered.get(&token_id),
+                    Some(&(later_tx.to_vec(), 1)),
+                    "earlier {earlier_at:?}, later {later_at:?}"
+                );
+                assert_eq!(answered.get(&other_id), Some(&(vec![0x90; 32], 0)));
+            }
+        }
+        // Two outputs of one transaction: the higher output index.
+        let (_dir, store) = test_store();
+        let mut batch = StoreBatch::new(&store);
+        put_live_token(&mut batch, &[0x83; 32], 1, &token_id);
+        put_live_token(&mut batch, &[0x83; 32], 2, &token_id);
+        batch.put_tx_hash_map(&[0x83; 32], 12, 1);
+        batch.commit().unwrap();
+        let answered = store
+            .get_live_mnft_token_outpoints_by_token_ids(std::slice::from_ref(&token_id), &store)
+            .unwrap();
+        assert_eq!(answered.get(&token_id), Some(&(vec![0x83; 32], 2)));
+    }
+
+    /// Re-sync round E, round 3, H1: a live out point whose transaction has
+    /// no location, among two of one id, is the store contradicting itself:
+    /// an error naming the out point and the id.
+    #[test]
+    fn a_live_token_out_point_with_no_transaction_location_is_an_error() {
+        let token_id = vec![0x73u8; 28];
+        let (_dir, store) = test_store();
+        let mut batch = StoreBatch::new(&store);
+        put_live_token(&mut batch, &[0x84; 32], 1, &token_id);
+        put_live_token(&mut batch, &[0x85; 32], 1, &token_id);
+        batch.put_tx_hash_map(&[0x84; 32], 10, 1);
+        batch.commit().unwrap();
+        let error = store
+            .get_live_mnft_token_outpoints_by_token_ids(std::slice::from_ref(&token_id), &store)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("0x{}:1", hex::encode([0x85u8; 32])))
+                && error.contains(&hex::encode(&token_id))
+                && error.contains("no transaction location"),
+            "{error}"
+        );
     }
 
     #[test]

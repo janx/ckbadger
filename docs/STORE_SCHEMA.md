@@ -563,9 +563,11 @@ cell keeps its own out-point row and its own capacity in the class's day and its
 class's activity, created and spent. The API lists both cells as live versions of a token
 (`cell-versions`), and an address's cells and holdings describe each cell (live, its lock the
 owner) beside the id's row (re-sync round E, round 2, G1). The token's detail and the class's item
-list still resolve the live out point by a scan of the m-NFT token out-point rows
-(`get_live_mnft_token_outpoints_by_token_ids`), which refuses a second live out point: an m-NFT
-token has no by-id rows to read its last created cell from (not changed in round E). No
+list state one cell, the live token's last created live cell (by block, transaction index, output
+index; `get_live_mnft_token_outpoints_by_token_ids`, re-sync round E, round 3, H1): a live row's
+last event is a creation, so the row was written from that cell, and its owner is the row's. The
+token has no by-id rows: the read scans the token out-point rows to their end, and reads a
+transaction's location only for an id with more than one live out point. No
 identity standard's id has two live cells by a chain whose contract's source was read: under its
 validated pair each id is a Type ID (did:ckb, `.bit Cell`) or a place in its ring (`.bit` account,
 `.cell` name), and the binary pairs of the `.bit Cell` and `.bit` AccountCell are no item pairs
