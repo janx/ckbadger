@@ -12188,11 +12188,18 @@ fn row_action_bit_cell(capacity_ckb: u64, owner: u8, renewed: bool) -> (CellOutp
 /// 6 moves the did:ckb item to another lock (tx 1) and renews the `.bit
 /// Cell` under its lock (tx 2); block 7 burns the did:ckb item (tx 1) and
 /// moves the `.bit Cell` (tx 2); block 8 burns the `.bit Cell` (tx 1).
+/// `.cell` (round 2): block 4 creates the ring root (tx 2, no row); block 5
+/// registers `alpha.cell` after it (tx 3); block 6 registers `beta.cell`
+/// after `alpha.cell`, rewriting its `next` (tx 3); block 7 moves
+/// `beta.cell` to another owner (tx 3).
 fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
+    let alpha = ckbadger_store::types::derive_dotcell_id(ROW_ACTION_ALPHA);
+    let beta = ckbadger_store::types::derive_dotcell_id(ROW_ACTION_BETA);
+    let records = witness_with_records(&[0, 0]);
     let mut chain = ChainBuilder::new();
     chain.genesis(
         T_EVENING - 10 * MINUTE,
-        (0..6).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+        (0..7).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
     );
     let mut registered: Vec<_> = ROW_ACTION_ACCOUNTS
         .iter()
@@ -12267,16 +12274,27 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
     );
     chain.push(
         T_EVENING + 80 * MINUTE,
-        vec![tx(
-            0x0401,
-            vec![funding(2)],
-            vec![
-                row_action_did(500, 0x31),
-                row_action_bit_cell(1_000, 0x32, false),
-                plain(FUND - 1_501, 0x22),
-            ],
-            vec![],
-        )],
+        vec![
+            tx(
+                0x0401,
+                vec![funding(2)],
+                vec![
+                    row_action_did(500, 0x31),
+                    row_action_bit_cell(1_000, 0x32, false),
+                    plain(FUND - 1_501, 0x22),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0402,
+                vec![funding(3)],
+                vec![
+                    dotcell_ring_cell("", [0; 20], [0; 20]),
+                    plain(FUND - 1_001, 0x23),
+                ],
+                vec![records.clone(), "0x".to_string()],
+            ),
+        ],
     );
     chain.push(
         T_EVENING + 90 * MINUTE,
@@ -12292,6 +12310,16 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
                 vec![input(tx_hash(0x0401), 1)],
                 vec![row_action_bit_cell(999, 0x32, false)],
                 vec![],
+            ),
+            tx(
+                0x0503,
+                vec![input(tx_hash(0x0402), 0), funding(4)],
+                vec![
+                    dotcell_ring_cell("", alpha, [0; 20]),
+                    dotcell_ring_cell(ROW_ACTION_ALPHA, [0; 20], [0x55; 20]),
+                    plain(FUND - 1_001, 0x24),
+                ],
+                vec![records.clone(), records.clone(), "0x".to_string()],
             ),
         ],
     );
@@ -12310,6 +12338,16 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
                 vec![row_action_bit_cell(998, 0x32, true)],
                 vec![],
             ),
+            tx(
+                0x0603,
+                vec![input(tx_hash(0x0503), 1), funding(5)],
+                vec![
+                    dotcell_ring_cell(ROW_ACTION_ALPHA, beta, [0x55; 20]),
+                    dotcell_ring_cell(ROW_ACTION_BETA, [0; 20], [0x56; 20]),
+                    plain(FUND - 1_001, 0x25),
+                ],
+                vec![records.clone(), records.clone(), "0x".to_string()],
+            ),
         ],
     );
     chain.push(
@@ -12327,6 +12365,15 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
                 vec![row_action_bit_cell(997, 0x34, true)],
                 vec![],
             ),
+            tx(
+                0x0703,
+                vec![input(tx_hash(0x0603), 1), funding(6)],
+                vec![
+                    dotcell_ring_cell(ROW_ACTION_BETA, [0; 20], [0x66; 20]),
+                    plain(FUND - 1, 0x26),
+                ],
+                vec![records, "0x".to_string()],
+            ),
         ],
     );
     chain.push(
@@ -12340,6 +12387,10 @@ fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
     );
     chain.blocks
 }
+
+/// The `.cell` names [`identity_row_actions_chain`] registers.
+const ROW_ACTION_ALPHA: &str = "alpha.cell";
+const ROW_ACTION_BETA: &str = "beta.cell";
 
 /// What `store` holds of one identity collection: its activity rows'
 /// actions by `(block, tx index)`, its daily rows by day, its activity
@@ -12382,12 +12433,16 @@ fn identity_collection_view(
 /// case 3 an update, case 4's registration a mint alone and its lone rewrite
 /// no row, case 5 a recycle alone counting no burn, case 6 no row. Before
 /// round 2: the did:ckb and `.bit Cell` rewrites under their lock (and the
-/// renewal) were transfers. Renamed in round 2 (it was
+/// renewal) were transfers, and the `.cell` registration that rewrote its
+/// predecessor's `next` was a mint alone (a `.cell` row holds what the
+/// transaction did to every name it touched, the relinked neighbour an
+/// update). Renamed in round 2 (it was
 /// `a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths`).
 #[tokio::test]
 async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths() {
     use ckbadger_store::types::{
         BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+        DOTCELL_SENTINEL_COLLECTION,
     };
     use ckbadger_store::{AssetAction::*, CollectionActivityDailyCounts};
     let chain = identity_row_actions_chain();
@@ -12408,7 +12463,7 @@ async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths()
         second_day,
         "blocks 3 to 8 are on one day"
     );
-    let expected: [(&str, [u8; 32], IdentityCollectionView); 3] = [
+    let expected: [(&str, [u8; 32], IdentityCollectionView); 4] = [
         (
             ".bit",
             DOTBIT_SENTINEL_COLLECTION,
@@ -12457,6 +12512,19 @@ async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths()
                 ],
                 vec![(second_day, counts(1, 1, 1))],
                 5,
+            ),
+        ),
+        (
+            ".cell",
+            DOTCELL_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((5, 3), vec![Mint]),
+                    ((6, 3), vec![Mint, Update]),
+                    ((7, 3), vec![Transfer]),
+                ],
+                vec![(second_day, counts(2, 1, 0))],
+                3,
             ),
         ),
     ];

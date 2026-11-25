@@ -11503,13 +11503,23 @@ mod tests {
             );
 
             // The collection feed is derived from the protocol actions, one
-            // Mint per registering transaction — the ring relink adds nothing.
+            // row per registering transaction: its Mint, and for `joaom`'s
+            // (tx 0xd2), which rewrote its ring predecessor `maria`, the
+            // predecessor's Update. Re-asserted by lane "the `.bit` collection
+            // row says what its items' cells did", round 2, for the same
+            // blocks: both rows were the Mint alone ("the ring relink adds
+            // nothing"), where the feed reads `maria` as updated.
             let feed = store
                 .list_identity_collection_activities(&DOTCELL_SENTINEL_COLLECTION, 10, None, None)
                 .unwrap();
             assert_eq!(feed.len(), 2, "{feed:?}");
             for (_, _, entry) in &feed {
-                assert_eq!(entry.actions, vec![AssetAction::Mint]);
+                let expected = if entry.tx_hash == vec![0xd2u8; 32] {
+                    vec![AssetAction::Mint, AssetAction::Update]
+                } else {
+                    vec![AssetAction::Mint]
+                };
+                assert_eq!(entry.actions, expected, "{entry:?}");
             }
             assert_eq!(agg.activities_count, 2);
 

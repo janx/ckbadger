@@ -14,4 +14,7 @@ pub use writer::entity_stats::{
 pub use writer::participant_rows::{addr_tx_rows, standalone_prefixes};
 pub use writer::{BatchWriter, CreatedAt, DaoConsumedRow, ReorgResult};
 
-pub use writer::{dotcell_asset_action, DOTCELL_RING_RELINK_ACTION};
+pub use writer::{
+    dotcell_asset_action, dotcell_name_changes, DotcellNameChange, DotcellRelink,
+    DOTCELL_RING_RELINK_ACTION,
+};

@@ -8,17 +8,21 @@
 //! on both sides is a Transfer"), a did:ckb or `.bit Cell` row "created and
 //! consumed is a Transfer" whatever the lock, while the feed
 //! (`/assets/identities/{id}/activity-feed`, `collectionContext`) reads each
-//! touched item's own action, recorded on its out point. The two
-//! contradicted each other in 12,134 of 635,208 mainnet `.bit` rows (round
-//! 1), 1 of 115 did:ckb and 351 of 5,981 `.bit Cell` rows (round 2). Now a
-//! row's actions ARE its items' actions, so mapped through the one
-//! collection vocabulary (`AssetAction::collection_change`) they are what the
-//! row's `collectionContext` counts, over a store either sync path wrote.
+//! touched item's own action, recorded on its out point; a `.cell` row held
+//! the distinct actions of the transaction's `dotcell` actions, while the
+//! feed reads each touched name, its relinked ring neighbour included. The
+//! two contradicted each other in 12,134 of 635,208 mainnet `.bit` rows
+//! (round 1), 1 of 115 did:ckb, 351 of 5,981 `.bit Cell` and 91 of 216
+//! `.cell` rows (round 2). Now a row's actions ARE its items' actions, so
+//! mapped through the one collection vocabulary
+//! (`AssetAction::collection_change`) they are what the row's
+//! `collectionContext` counts, over a store either sync path wrote.
 //! Renamed in round 2 (it was `api_dotbit_collection_rows.rs`, `.bit` alone).
 
 use crate::api_identity_one_id::{app_over, Written};
 use crate::api_layout_pins::{
-    lock, molecule_bytes, molecule_table, output, plain, typed, Chain, DID_CKB_CODE_HASH, FUND,
+    lock, lock_hash, molecule_bytes, molecule_table, output, plain, typed, Chain,
+    DID_CKB_CODE_HASH, FUND,
 };
 use crate::common::*;
 use ckbadger_indexer::rpc::{BlockResponseWithCycles, CellOutput, Script, TransactionView};
@@ -79,6 +83,94 @@ fn bit_cell(capacity_ckb: u64, owner: u8, renewed: bool) -> (CellOutput, String)
     )
 }
 
+/// The `.cell` name `label` under the mainnet namespace (the Cells Account
+/// type and lock): version 3, the records hash of the empty payload, the
+/// ring `next`, an expiry, owner = manager = the first 20 bytes of `owner`'s
+/// lock hash, the label. The empty label is the ring root.
+fn dotcell_cell(label: &str, next: [u8; 20], owner: u8) -> (CellOutput, String) {
+    let owner20 = &hex::decode(&lock_hash(owner)[2..]).unwrap()[..20];
+    let mut data = vec![3u8];
+    data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(&[
+        0, 0,
+    ]));
+    data.extend_from_slice(&next);
+    data.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    data.extend_from_slice(owner20);
+    data.extend_from_slice(owner20);
+    data.extend_from_slice(label.as_bytes());
+    (
+        CellOutput {
+            capacity: format!("0x{:x}", 1_000u64 * 100_000_000),
+            lock: Script {
+                code_hash: "0x9f0f0ba142b58cba2fe047546cfd8481d5b1769437cd3533e6458b21b61871ab"
+                    .to_string(),
+                hash_type: "type".to_string(),
+                args: "0x".to_string(),
+            },
+            type_: Some(Script {
+                code_hash: "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54"
+                    .to_string(),
+                hash_type: "type".to_string(),
+                args: "0xb4f4302965b7d6421481a520ee7eb5971a5e808c".to_string(),
+            }),
+        },
+        format!("0x{}", hex::encode(data)),
+    )
+}
+
+/// `WitnessArgs { output_type: [0, 0] }`: the empty records payload a `.cell`
+/// name's output carries.
+fn records_witness() -> String {
+    let payload = [0u8, 0];
+    let total = 16 + 4 + payload.len();
+    let mut witness = (total as u32).to_le_bytes().to_vec();
+    for _ in 0..3 {
+        witness.extend_from_slice(&16u32.to_le_bytes());
+    }
+    witness.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    witness.extend_from_slice(&payload);
+    format!("0x{}", hex::encode(witness))
+}
+
+/// A transaction of `.cell` names: witness `i` is output `i`'s records when
+/// `named[i]`, else empty.
+fn dotcell_tx(
+    c: &mut Chain,
+    tag: u16,
+    inputs: &[(u16, u32)],
+    outputs: Vec<(CellOutput, String)>,
+    named: &[bool],
+) -> TransactionView {
+    let inputs: Vec<_> = inputs
+        .iter()
+        .map(|&(from, index)| c.input(from, index))
+        .collect();
+    let witnesses = named
+        .iter()
+        .map(|named| {
+            if *named {
+                records_witness()
+            } else {
+                "0x".to_string()
+            }
+        })
+        .collect();
+    let (outputs, outputs_data): (Vec<_>, Vec<_>) = outputs.into_iter().unzip();
+    c.finish(
+        tag,
+        TransactionView {
+            hash: format!("0x{}", hex::encode([0u8; 32])),
+            version: "0x0".to_string(),
+            cell_deps: vec![],
+            header_deps: vec![],
+            inputs,
+            outputs,
+            outputs_data,
+            witnesses,
+        },
+    )
+}
+
 /// A DAS `ActionData` witness naming `action`: `"das"` + type 0 + the table
 /// `{ action, params }`, params empty.
 fn das_action(action: &str) -> String {
@@ -134,8 +226,13 @@ fn item_tx(
 /// catalogue names. did:ckb and `.bit Cell` (round 2): block 4 mints one of
 /// each; block 5 creates each again under its lock; block 6 moves the did:ckb
 /// item and renews the `.bit Cell`; block 7 burns the did:ckb item and moves
-/// the `.bit Cell`; block 8 burns the `.bit Cell`.
+/// the `.bit Cell`; block 8 burns the `.bit Cell`. `.cell` (round 2): block 4
+/// creates the ring root; block 5 registers `alpha.cell` after it; block 6
+/// registers `beta.cell` after `alpha.cell`, rewriting its `next`; block 7
+/// moves `beta.cell` to another owner.
 fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
+    let alpha = ckbadger_store::types::derive_dotcell_id("alpha.cell");
+    let beta = ckbadger_store::types::derive_dotcell_id("beta.cell");
     let mut c = Chain::default();
     let genesis = c.block(0, 0, vec![]);
     let accounts = [
@@ -220,17 +317,26 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
         ),
     ];
     let b3 = c.block(3, 0, b3_txs);
-    let b4_txs = vec![item_tx(
-        &mut c,
-        0x0401,
-        &[(GENESIS, 2)],
-        vec![
-            did(500, 0x31),
-            bit_cell(1_000, 0x32, false),
-            plain(FUND - 1_501, 0x22),
-        ],
-        None,
-    )];
+    let b4_txs = vec![
+        item_tx(
+            &mut c,
+            0x0401,
+            &[(GENESIS, 2)],
+            vec![
+                did(500, 0x31),
+                bit_cell(1_000, 0x32, false),
+                plain(FUND - 1_501, 0x22),
+            ],
+            None,
+        ),
+        dotcell_tx(
+            &mut c,
+            0x0402,
+            &[(GENESIS, 3)],
+            vec![dotcell_cell("", [0; 20], 0x50), plain(FUND - 1_001, 0x23)],
+            &[true, false],
+        ),
+    ];
     let b4 = c.block(4, 0, b4_txs);
     let b5_txs = vec![
         item_tx(&mut c, 0x0501, &[(0x0401, 0)], vec![did(499, 0x31)], None),
@@ -240,6 +346,17 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
             &[(0x0401, 1)],
             vec![bit_cell(999, 0x32, false)],
             None,
+        ),
+        dotcell_tx(
+            &mut c,
+            0x0503,
+            &[(0x0402, 0), (GENESIS, 4)],
+            vec![
+                dotcell_cell("", alpha, 0x50),
+                dotcell_cell("alpha.cell", [0; 20], 0x55),
+                plain(FUND - 1_001, 0x24),
+            ],
+            &[true, true, false],
         ),
     ];
     let b5 = c.block(5, 0, b5_txs);
@@ -252,6 +369,17 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
             vec![bit_cell(998, 0x32, true)],
             None,
         ),
+        dotcell_tx(
+            &mut c,
+            0x0603,
+            &[(0x0503, 1), (GENESIS, 5)],
+            vec![
+                dotcell_cell("alpha.cell", beta, 0x55),
+                dotcell_cell("beta.cell", [0; 20], 0x56),
+                plain(FUND - 1_001, 0x25),
+            ],
+            &[true, true, false],
+        ),
     ];
     let b6 = c.block(6, 0, b6_txs);
     let b7_txs = vec![
@@ -262,6 +390,16 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
             &[(0x0602, 0)],
             vec![bit_cell(997, 0x34, true)],
             None,
+        ),
+        dotcell_tx(
+            &mut c,
+            0x0703,
+            &[(0x0603, 1), (GENESIS, 6)],
+            vec![
+                dotcell_cell("beta.cell", [0; 20], 0x66),
+                plain(FUND - 1, 0x26),
+            ],
+            &[true, false],
         ),
     ];
     let b7 = c.block(7, 0, b7_txs);
@@ -308,19 +446,25 @@ fn changes_of(context: &serde_json::Value) -> BTreeSet<&'static str> {
 /// row's `collectionContext` counts on the feed (minted, burned, transferred,
 /// updated each present or absent alike), over a store the bulk sync wrote
 /// and one the live path wrote; and the two lists hold the same transactions
-/// (`.bit` 8, did:ckb 4, `.bit Cell` 5). Before round 1: `.bit` case 1 and 2
+/// (`.bit` 8, did:ckb 4, `.bit Cell` 5, `.cell` 3). Before round 1: `.bit` case 1 and 2
 /// said transfer where the feed said updated, case 3 update where it said
 /// transferred, case 4's registration mint where it said minted and updated,
 /// its lone rewrite and case 6 had no row, case 5 said recycle alone where it
 /// said burned and updated. Before round 2: the did:ckb and `.bit Cell`
 /// rewrites under their lock (and the renewal) said transfer where the feed
-/// said updated.
+/// said updated, and the `.cell` registration that rewrote its predecessor
+/// said mint where the feed said minted and updated.
 #[tokio::test]
 async fn an_identity_collection_rows_actions_are_what_its_feed_row_says_over_either_sync_path() {
     let mut wrong = Vec::new();
     for written in [Written::Bulk, Written::Live] {
         let app = app_over(written, fixture(), 8).await;
-        for (collection, rows_expected) in [("dotbit", 8), ("did_ckb", 4), ("bit_cell", 5)] {
+        for (collection, rows_expected) in [
+            ("dotbit", 8),
+            ("did_ckb", 4),
+            ("bit_cell", 5),
+            ("dotcell", 3),
+        ] {
             let (status, rows) = get_json(
                 &app.app,
                 &format!("/assets/identities/{collection}/activities?limit=50"),

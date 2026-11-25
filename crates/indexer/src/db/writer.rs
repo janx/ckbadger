@@ -10,7 +10,10 @@ use ckbadger_store::CkbadgerStore;
 
 use crate::cache::CacheInvalidator;
 
-pub use dotcell_detector::{dotcell_asset_action, DOTCELL_RING_RELINK_ACTION};
+pub use dotcell_detector::{
+    dotcell_asset_action, dotcell_name_changes, DotcellNameChange, DotcellRelink,
+    DOTCELL_RING_RELINK_ACTION,
+};
 
 #[derive(Clone)]
 pub struct BatchWriter {

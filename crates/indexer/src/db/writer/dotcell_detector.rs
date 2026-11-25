@@ -93,14 +93,17 @@ pub(crate) enum DotCellTransitionKind {
     /// Re-created byte-identical.
     Touch,
     /// A ring neighbour whose only change is its `next` pointer, named as
-    /// `relinked` by the registration or recycle that moved it. Ring
-    /// infrastructure, suppressed everywhere.
+    /// `relinked` by the registration or recycle that moved it. It emits no
+    /// action of its own; the name's change in the transaction is an Update
+    /// (`dotcell_name_changes`: the name's history and the collection row
+    /// read it from the registration's or recycle's `relinked`).
     RingLink,
     /// A ring neighbour whose only change is its `next` pointer and that no
     /// registration or recycle in the transaction names — an ambiguous or
     /// unmodelled ring rewrite. Recorded as its own `ring_relink` action so
-    /// the name's history can say exactly what happened; it moves no identity
-    /// and has no collection feed entry, like an attributed relink.
+    /// the name's history can say exactly what happened; it moves no identity,
+    /// and its change is an Update, as an attributed relink's
+    /// (`dotcell_name_changes`).
     UnattributedRingLink,
 }
 
@@ -614,8 +617,9 @@ pub(crate) fn action_name(kind: &DotCellTransitionKind) -> Option<&'static str> 
 /// The action strings are a closed set `action_name` produces, so an unknown
 /// one is an invariant violation — a transition kind that gained no mapping —
 /// and must stop the batch rather than quietly cost the collection one feed
-/// entry. [`DOTCELL_RING_RELINK_ACTION`] has no collection action: it is ring
-/// infrastructure, and every reader handles it before calling this.
+/// entry. [`DOTCELL_RING_RELINK_ACTION`] is no name's own action: it names a
+/// name rewritten as a ring neighbour, which [`dotcell_name_changes`] reads
+/// as an Update before calling this for the own actions.
 pub fn dotcell_asset_action(action: &str) -> Result<AssetAction> {
     Ok(match action {
         "register" | "register_subname" | "takeover" => AssetAction::Mint,
@@ -817,28 +821,203 @@ fn drop_net_zero_item_deltas(named: &mut [NamedParticipant]) {
     }
 }
 
+/// Why a `.cell` name's cell was rewritten as a ring neighbour, with no
+/// action of its own in the transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotcellRelink {
+    /// `register`, `register_subname` or `recycle` — the action whose
+    /// `metadata.relinked` names the name — or `unattributed` for a rewrite
+    /// recorded as [`DOTCELL_RING_RELINK_ACTION`].
+    pub by: String,
+    /// The registered or recycled name's id; `None` for `unattributed`.
+    pub by_id: Option<String>,
+}
+
+/// What one transaction did to one `.cell` name ([`dotcell_name_changes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotcellNameChange {
+    /// The name's one collection action: the coarse action of its own
+    /// actions ([`coarse_asset_action`]), else Update for a ring relink.
+    pub asset_action: AssetAction,
+    /// The name's own `dotcell:*` actions (`metadata.id` is the name; never
+    /// [`DOTCELL_RING_RELINK_ACTION`]), in protocol order.
+    pub own_actions: Vec<String>,
+    /// Set exactly when the name took no own action: the transaction only
+    /// rewrote its ring `next` pointer.
+    pub relink: Option<DotcellRelink>,
+}
+
+/// The one coarse action of a name that took several own protocol actions
+/// in one transaction (a `.cell` buy and re-list, a cancel and re-list): the
+/// most consequential step, by the fixed precedence Mint > Recycle > Burn >
+/// Transfer > Renew > Update. So buy + list is a transfer, cancel_sale +
+/// list an update, takeover + list a mint. This is the only place the
+/// precedence is decided (it was the API's `coarse_asset_action`, moved here
+/// with [`dotcell_name_changes`] in lane "the `.bit` collection row says
+/// what its items' cells did", round 2).
+pub(crate) fn coarse_asset_action(actions: &[AssetAction]) -> Option<AssetAction> {
+    use AssetAction::*;
+    let rank = |action: &AssetAction| match action {
+        Mint => 0,
+        Recycle => 1,
+        Burn => 2,
+        Transfer => 3,
+        Renew => 4,
+        Update => 5,
+    };
+    actions.iter().copied().min_by_key(rank)
+}
+
+/// What one transaction did to each `.cell` name its `dotcell:*` actions
+/// touch, by the name's id (`0x` + 40 lowercase hex, `metadata.id` as the
+/// detector writes it), from those actions alone: THE reading of a `.cell`
+/// lifecycle transaction. The collection row (`build_dotcell_tx_activity_entry`,
+/// both sync paths) and the API's item and collection feeds
+/// (`dotcell_lifecycle_action`, `collectionContext`) all take it (lane "the
+/// `.bit` collection row says what its items' cells did", round 2: it was
+/// the API's alone, and the row read the actions another way).
+///
+/// - a name's own actions (`metadata.id` is the name; never `ring_relink`),
+///   in protocol order, take precedence; each maps through
+///   [`dotcell_asset_action`] and the name's action is [`coarse_asset_action`]
+///   of them;
+/// - otherwise the transaction rewrote only the name's ring `next` pointer
+///   and its action is an Update: either a `register` / `register_subname` /
+///   `recycle` names it in `metadata.relinked` (when both a registration and
+///   a recycle relinked it, `by` is the registration, the name it now
+///   points at), or the indexer recorded the rewrite as an unattributed
+///   `ring_relink` naming it in `metadata.id`.
+///
+/// A contradiction is an error naming the name and the transaction: own
+/// actions together with a `ring_relink` (which the indexer writes only for
+/// a next-only rewrite), a relink reference from an action that cannot
+/// relink, a relinking action with no id, a `dotcell` action naming no name,
+/// an action no mapping knows.
+pub fn dotcell_name_changes(
+    tx_hash: &[u8],
+    protocol_actions: &[ProtocolAction],
+) -> Result<BTreeMap<String, DotcellNameChange>> {
+    let tx = hex0x(tx_hash);
+    let mut own: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut relinked_by: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let mut unattributed: BTreeSet<String> = BTreeSet::new();
+    for action in protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "dotcell")
+    {
+        let metadata = action
+            .metadata_value()
+            .map_err(|e| anyhow!(".cell action {:?} in {tx}: metadata: {e}", action.action))?;
+        let id = metadata["id"].as_str().ok_or_else(|| {
+            anyhow!(
+                ".cell action {:?} in {tx} names no name (no metadata.id)",
+                action.action
+            )
+        })?;
+        if action.action == DOTCELL_RING_RELINK_ACTION {
+            unattributed.insert(id.to_string());
+            continue;
+        }
+        own.entry(id.to_string())
+            .or_default()
+            .push(action.action.clone());
+        if let Some(neighbour) = metadata["relinked"].as_str() {
+            if neighbour == id {
+                continue;
+            }
+            if !matches!(
+                action.action.as_str(),
+                "register" | "register_subname" | "recycle"
+            ) {
+                bail!(
+                    ".cell action {:?} in {tx} relinks {neighbour}; only register, register_subname and recycle relink a neighbour",
+                    action.action
+                );
+            }
+            relinked_by
+                .entry(neighbour.to_string())
+                .or_default()
+                .push((action.action.clone(), id.to_string()));
+        }
+    }
+
+    let mut changes = BTreeMap::new();
+    let names: BTreeSet<&String> = own
+        .keys()
+        .chain(relinked_by.keys())
+        .chain(unattributed.iter())
+        .collect();
+    for name in names {
+        let own_actions = own.get(name).cloned().unwrap_or_default();
+        let ring_relink = unattributed.contains(name);
+        if !own_actions.is_empty() && ring_relink {
+            bail!(
+                ".cell transaction {tx} records both own actions {own_actions:?} and an unattributed ring relink for {name}"
+            );
+        }
+        let asset_actions = own_actions
+            .iter()
+            .map(|action| dotcell_asset_action(action).map_err(|e| anyhow!("tx {tx}: {e}")))
+            .collect::<Result<Vec<_>>>()?;
+        let change = match coarse_asset_action(&asset_actions) {
+            Some(asset_action) => DotcellNameChange {
+                asset_action,
+                own_actions,
+                relink: None,
+            },
+            None => {
+                let relinks = relinked_by.get(name).map(Vec::as_slice).unwrap_or(&[]);
+                let registration = relinks
+                    .iter()
+                    .find(|(by, _)| by == "register" || by == "register_subname");
+                let relink = match registration.or(relinks.first()) {
+                    Some((by, by_id)) => DotcellRelink {
+                        by: by.clone(),
+                        by_id: Some(by_id.clone()),
+                    },
+                    None => DotcellRelink {
+                        by: "unattributed".to_string(),
+                        by_id: None,
+                    },
+                };
+                DotcellNameChange {
+                    asset_action: AssetAction::Update,
+                    own_actions: Vec::new(),
+                    relink: Some(relink),
+                }
+            }
+        };
+        changes.insert(name.clone(), change);
+    }
+    Ok(changes)
+}
+
 /// The `.cell` collection feed entry for one transaction, derived from the
 /// `dotcell:*` actions already written to `CF_TX_ACTIONS`. Both sync paths call
 /// this with the same input, so the feed cannot diverge between them.
+///
+/// Its actions are what the transaction did to every name it touched
+/// ([`dotcell_name_changes`], the reading the API's item and collection
+/// feeds take), the ring neighbour a registration or a recycle rewrote
+/// included (an Update), each once, in the enum's order; a transaction that
+/// touched no name has no row. Before lane "the `.bit` collection row says
+/// what its items' cells did", round 2, the row was the distinct actions of
+/// the transaction's own `dotcell` actions: a registration that rewrote its
+/// ring predecessor was a Mint alone where the feed read minted and updated
+/// (91 of 216 mainnet `.cell` rows), a buy and re-list a Transfer and an
+/// Update where it read transferred, and a ring relink no row.
 pub(crate) fn build_dotcell_tx_activity_entry(
     actions: &[ProtocolAction],
     tx_hash: &[u8],
     block_hash: &[u8],
     timestamp_ms: i64,
 ) -> Result<Option<ObjectCollectionActivityEntry>> {
-    let mut asset_actions: Vec<AssetAction> = Vec::new();
-    // An unattributed ring relink is ring infrastructure: no collection entry,
-    // exactly like the attributed relink it stands in for.
-    for action in actions
-        .iter()
-        .filter(|a| a.protocol == "dotcell" && a.action != DOTCELL_RING_RELINK_ACTION)
-    {
-        let asset_action = dotcell_asset_action(&action.action)
-            .map_err(|e| anyhow!("tx 0x{}: {e}", hex::encode(tx_hash)))?;
-        if !asset_actions.contains(&asset_action) {
-            asset_actions.push(asset_action);
-        }
-    }
+    let mut asset_actions: Vec<AssetAction> = dotcell_name_changes(tx_hash, actions)?
+        .into_values()
+        .map(|change| change.asset_action)
+        .collect();
+    asset_actions.sort_by_key(|action| action.compact());
+    asset_actions.dedup();
     Ok(
         (!asset_actions.is_empty()).then(|| ObjectCollectionActivityEntry {
             tx_hash: tx_hash.to_vec(),
@@ -1962,16 +2141,22 @@ mod tests {
         let mut expected_ids: Vec<String> = expected.iter().map(|id| hex0x(id)).collect();
         expected_ids.sort();
         assert_eq!(relinked, expected_ids);
-        // The feed entry is the registration's Mint alone.
+        // The feed entry is the registration's Mint and the two unattributed
+        // neighbours' Update (rewritten by lane "the `.bit` collection row says
+        // what its items' cells did", round 2: it was the registration's Mint
+        // alone; the feed reads every name the transaction touched).
         let entry = build_dotcell_tx_activity_entry(&actions, &[0xAA; 32], &[0xBB; 32], 1)
             .unwrap()
             .unwrap();
-        assert_eq!(entry.actions, vec![AssetAction::Mint]);
+        assert_eq!(entry.actions, vec![AssetAction::Mint, AssetAction::Update]);
     }
 
     /// A neighbour relinked with no registration or recycle in the tx is a
     /// ring change ckbadger does not model: recorded exactly as a
-    /// `ring_relink` naming it, with no participants and no feed entry.
+    /// `ring_relink` naming it, with no participants; its collection row is
+    /// the name's Update, as the feed reads it (rewritten by lane "the `.bit`
+    /// collection row says what its items' cells did", round 2: there was no
+    /// row).
     #[test]
     fn a_relink_without_registration_or_recycle_is_unattributed() {
         let network = crate::parser::registry::Network::Mainnet;
@@ -1994,11 +2179,12 @@ mod tests {
         assert_eq!(metadata["changes"], serde_json::json!(["next"]));
         assert!(metadata.get("relinked").is_none());
         assert!(named_participants_for(&ts).is_empty());
-        assert!(
+        assert_eq!(
             build_dotcell_tx_activity_entry(&actions, &[0xAA; 32], &[0xBB; 32], 1)
                 .unwrap()
-                .is_none(),
-            "ring infrastructure has no collection feed entry"
+                .map(|entry| entry.actions),
+            Some(vec![AssetAction::Update]),
+            "the relinked name's change is an update"
         );
     }
 
@@ -2580,13 +2766,99 @@ mod tests {
         assert!(dotcell_asset_action(DOTCELL_RING_RELINK_ACTION).is_err());
     }
 
+    /// A `dotcell` protocol action naming the name `id` (and, for a
+    /// registration or a recycle, the ring neighbour it `relinked`).
+    fn dotcell_action(action: &str, id: &str, relinked: Option<&str>) -> ProtocolAction {
+        let mut metadata = serde_json::json!({ "id": id });
+        if let Some(relinked) = relinked {
+            metadata["relinked"] = serde_json::json!(relinked);
+        }
+        ProtocolAction::new("dotcell", action, metadata)
+    }
+
+    /// The `.cell` collection row of a transaction's `dotcell` actions.
+    fn dotcell_row(actions: &[ProtocolAction]) -> Option<Vec<AssetAction>> {
+        build_dotcell_tx_activity_entry(actions, &[0xAA; 32], &[0xBB; 32], 1)
+            .unwrap()
+            .map(|entry| entry.actions)
+    }
+
+    /// Lane "the `.bit` collection row says what its items' cells did",
+    /// round 2, R2: a `.cell` row holds what the transaction did to every
+    /// name it touched, the relinked neighbour included, as the feed reads
+    /// each (`collectionContext`: minted and updated). The real registration
+    /// of `support`, which rewrote its ring predecessor `cellula`, is a Mint
+    /// and an Update, in the enum's order (the row said Mint alone: 91 of 216
+    /// mainnet `.cell` rows).
+    #[test]
+    fn a_registration_that_relinks_its_neighbour_is_its_mint_and_the_neighbours_update() {
+        assert_eq!(
+            dotcell_row(&actions_for(&fixture::M2_REGISTER_SUPPORT)),
+            Some(vec![AssetAction::Mint, AssetAction::Update])
+        );
+        let a = "0x0000000000000000000000000000000000000a01";
+        let b = "0x0000000000000000000000000000000000000b01";
+        for by in ["register", "register_subname"] {
+            assert_eq!(
+                dotcell_row(&[dotcell_action(by, a, Some(b))]),
+                Some(vec![AssetAction::Mint, AssetAction::Update]),
+                "{by}"
+            );
+        }
+        assert_eq!(
+            dotcell_row(&[dotcell_action("recycle", a, Some(b))]),
+            Some(vec![AssetAction::Recycle, AssetAction::Update]),
+            "a recycle and the neighbour it relinked"
+        );
+    }
+
+    /// Round 2, R2: a transaction that touches one name keeps that name's one
+    /// action, its coarse action when it took several (a buy and a re-list
+    /// is a transfer, as the feed reads it; the row said transfer and
+    /// update).
+    #[test]
+    fn a_transaction_touching_one_name_has_that_names_one_action() {
+        let a = "0x0000000000000000000000000000000000000a02";
+        assert_eq!(
+            dotcell_row(&[dotcell_action("transfer", a, None)]),
+            Some(vec![AssetAction::Transfer])
+        );
+        assert_eq!(
+            dotcell_row(&[
+                dotcell_action("buy", a, None),
+                dotcell_action("list", a, None)
+            ]),
+            Some(vec![AssetAction::Transfer])
+        );
+    }
+
+    /// The coarse action of several own actions follows the one documented
+    /// precedence, whatever their order (moved here from the API with the
+    /// precedence, lane "the `.bit` collection row says what its items' cells
+    /// did", round 2; the API's test keeps the lifecycle half).
+    #[test]
+    fn coarse_asset_action_precedence() {
+        use AssetAction::*;
+        let order = [Mint, Recycle, Burn, Transfer, Renew, Update];
+        for (i, winner) in order.iter().enumerate() {
+            let mut actions = order[i..].to_vec();
+            actions.reverse();
+            assert_eq!(coarse_asset_action(&actions), Some(*winner), "{actions:?}");
+        }
+        assert_eq!(coarse_asset_action(&[]), None);
+    }
+
     #[test]
     fn collection_activity_entry_from_protocol_actions() {
         let actions = actions_for(&fixture::M2_REGISTER_SUPPORT);
         let entry = build_dotcell_tx_activity_entry(&actions, &[0xAA; 32], &[0xBB; 32], 1_234)
             .expect("a known action maps")
             .expect("a register must reach the collection feed");
-        assert_eq!(entry.actions, vec![AssetAction::Mint]);
+        // Rewritten by lane "the `.bit` collection row says what its items'
+        // cells did", round 2: `support`'s registration rewrote its
+        // predecessor `cellula`, an Update beside the Mint (it was the Mint
+        // alone).
+        assert_eq!(entry.actions, vec![AssetAction::Mint, AssetAction::Update]);
         assert_eq!(entry.tx_hash, vec![0xAA; 32]);
         assert_eq!(entry.block_hash, vec![0xBB; 32]);
         assert_eq!(entry.timestamp_ms, 1_234);
