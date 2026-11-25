@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ckbadger_store::{
-    types::{identity_sentinel_standard, ItemKind},
+    types::{derive_dotcell_id, identity_sentinel_standard, ItemKind},
     AssetAction, CkbadgerStore, IdentityStandard, ItemById, TxActions,
 };
 use serde::Serialize;
@@ -127,12 +127,10 @@ impl CollectionMembers {
     }
 
     /// The subset of `candidates` that are items of this collection;
-    /// `named_by_delta` are the candidates an item delta names.
     fn members(
         &self,
         store: &CkbadgerStore,
         candidates: Vec<Vec<u8>>,
-        named_by_delta: &std::collections::HashSet<Vec<u8>>,
     ) -> anyhow::Result<Vec<Vec<u8>>> {
         match self {
             Self::SporeCluster(cluster) => Ok(store
@@ -159,21 +157,31 @@ impl CollectionMembers {
             // `.cell` kind and no identity row, so a registration or recycle
             // that re-creates it touches the name alone.
             // One multi-get a row (re-sync round E, round 4, J3). The skip is
-            // for what the chain makes, an output no item delta names (the
-            // ring root); an id an item delta of the standard names with no
-            // row is the store contradicting itself.
+            // what the chain makes, by name (round 6, L5): of the outputs the
+            // writers give a by-id out-point row, the `.cell` ring root alone
+            // has, by design, no identity row (`insert_dotcell_name`, live and
+            // bulk: its id is `derive_dotcell_id("")`, every namespace's);
+            // `.bit`, `.bit Cell` and did:ckb write the item's row with every
+            // out-point row, and a cell the index could not read has the
+            // unindexed-protocol marker, no by-id row (re-sync round C). Any
+            // other id with no row, named by an item delta or by an out-point
+            // row alone (a renewal, an edit, a relink), is the store
+            // contradicting itself.
             Self::Identity(standard) => {
+                let ring_root = derive_dotcell_id("");
                 let rows = store.get_identities(*standard, &candidates)?;
                 let mut items = Vec::with_capacity(candidates.len());
                 for (id, row) in candidates.into_iter().zip(rows) {
                     match row {
                         Some(_) => items.push(id),
-                        None if named_by_delta.contains(&id) => anyhow::bail!(
-                            "{} item 0x{} that an item delta names has no identity row",
+                        None if *standard == IdentityStandard::DotCell
+                            && id.as_slice() == ring_root.as_slice() => {}
+                        None => anyhow::bail!(
+                            "{} item 0x{} of the transaction has no identity row (only the \
+                             `.cell` ring root has none)",
                             standard.as_str(),
                             hex::encode(&id)
                         ),
-                        None => {}
                     }
                 }
                 Ok(items)
@@ -275,15 +283,7 @@ pub(super) fn collection_context(
         }
     }
     let member_ids: HashMap<Vec<u8>, ()> = members
-        .members(
-            store,
-            facts.keys().cloned().collect(),
-            &facts
-                .iter()
-                .filter(|(_, item)| item.arrived > 0 || item.departed > 0)
-                .map(|(id, _)| id.clone())
-                .collect(),
-        )
+        .members(store, facts.keys().cloned().collect())
         .map_err(|e| internal(format!("{e:#}")))?
         .into_iter()
         .map(|id| (id, ()))

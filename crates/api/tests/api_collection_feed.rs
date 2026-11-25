@@ -538,7 +538,7 @@ async fn collection_feed_object_deltas_name_their_own_cluster() {
 /// Re-sync round E, round 4, J3: an id an item delta of the standard names
 /// and that has no `identity_data` row is the store contradicting itself:
 /// the feed answers an error naming the transaction and the id (the skip is
-/// for an output no delta names, the `.cell` ring root). Seeded: two
+/// the `.cell` ring root's alone, by its id: round 6, L5). Seeded: two
 /// accounts registered by one transaction, the second without its row.
 #[tokio::test]
 async fn an_identity_a_delta_names_with_no_row_is_an_error_naming_it() {
@@ -597,6 +597,71 @@ async fn an_identity_a_delta_names_with_no_row_is_an_error_naming_it() {
             status == StatusCode::INTERNAL_SERVER_ERROR
                 && message.contains(&hex::encode(hash))
                 && message.contains(&hex::encode(lost))
+                && message.contains("no identity row"),
+            "{route}: {status} {body}"
+        );
+    }
+}
+
+/// Re-sync round E, round 6, L5: the skip is what the chain makes, by name.
+/// An output whose by-id out-point row names an id with no `identity_data`
+/// row is, by the writers, only the `.cell` ring root; any other is the store
+/// contradicting itself, though no item delta names it: a renewal's account
+/// whose row is lost answers an error naming the transaction and the id (it
+/// answered 200 without the item, beside the other account the transaction
+/// renewed). Seeded: one transaction renews two accounts (no item delta), the
+/// second without its row.
+#[tokio::test]
+async fn a_renewal_whose_account_has_no_row_is_an_error_naming_it() {
+    let store = test_store();
+    seed_block_headers_at(
+        store.as_ref(),
+        &[(0, 1_700_000_000_000), (7, 1_700_000_007_000)],
+    );
+    let (kept, account) = ([0x2B; 20], [0x2C; 20]);
+    let renew_tx = [0xE9; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    let tx = FeedTx {
+        block: 7,
+        tx_idx: 1,
+        hash: renew_tx,
+        outputs: 2,
+        participants: vec![participant(0x11, vec![])],
+        protocol_actions: vec![],
+        recognized_type_codes: vec![],
+    };
+    put_feed_tx(&mut batch, &tx);
+    for (index, id) in [(0i16, &kept), (1, &account)] {
+        batch.put_dotbit_account_outpoint(&renew_tx, index, id);
+        batch.put_dotbit_outpoint_by_account_id(id, &renew_tx, index, AssetAction::Renew);
+    }
+    put_dotbit_account_row(&mut batch, &kept, 0, &[0xE6; 32]);
+    batch.put_identity_collection_activity(
+        &DOTBIT_SENTINEL_COLLECTION,
+        7,
+        1,
+        &collection_activity(&tx, vec![AssetAction::Renew, AssetAction::Renew]),
+    );
+    batch.put_identity_collection_aggregate(
+        &DOTBIT_SENTINEL_COLLECTION,
+        &IdentityCollectionAggregate {
+            name: Some(".bit".to_string()),
+            standard: IdentityStandard::DotBit,
+            total_count: 2,
+            live_count: 2,
+            holders_count: 1,
+            activities_count: 1,
+        },
+    );
+    batch.commit().unwrap();
+    let app = quiet_router(store);
+    for route in ["activity-feed", "transactions"] {
+        let (status, body) = get_json(&app, &format!("/assets/identities/dotbit/{route}")).await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            status == StatusCode::INTERNAL_SERVER_ERROR
+                && message.contains(&hex::encode(renew_tx))
+                && message.contains(&hex::encode(account))
                 && message.contains("no identity row"),
             "{route}: {status} {body}"
         );
