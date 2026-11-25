@@ -89,10 +89,13 @@ impl Config {
     /// or "testnet"): the one value every decision by network reads, from the
     /// configuration down (the join of re-sync rounds B and C, J1).
     pub fn network(&self) -> Network {
-        Network::from_is_mainnet(self.network == "mainnet")
+        // `validate` refuses a name `Network::from_name` does not know, at the
+        // configuration's first use (re-sync round E, round 5, K2).
+        Network::from_name(&self.network).unwrap_or_else(|e| panic!("config: {e:#}"))
     }
 
     pub fn validate(&self) -> Result<()> {
+        Network::from_name(&self.network).map_err(|e| anyhow::anyhow!("config: {e:#}"))?;
         if self.build_version.trim().is_empty() {
             bail!("config: build_version must not be blank");
         }
@@ -185,6 +188,29 @@ mod tests {
             dob_decode_dir: default_dob_decode_dir(),
             cycles_request_dir: None,
         }
+    }
+
+    /// Re-sync round E, round 5, K2: the network's one carrier is built by
+    /// the function the network guard uses (`normalize_network`): an alias of
+    /// mainnet reads mainnet's registry, and a name it does not know is
+    /// refused at the configuration's first use (it read every name but
+    /// exactly "mainnet" as testnet).
+    #[test]
+    fn the_network_is_read_by_the_guards_names_and_an_unknown_one_is_refused() {
+        for name in ["mainnet", "ckb", " CKB "] {
+            let mut config = make_valid_config();
+            config.network = name.to_string();
+            assert_eq!(config.network(), Network::Mainnet, "{name:?}");
+        }
+        for name in ["testnet", "pudge"] {
+            let mut config = make_valid_config();
+            config.network = name.to_string();
+            assert_eq!(config.network(), Network::Testnet, "{name:?}");
+        }
+        let mut config = make_valid_config();
+        config.network = "devnet".to_string();
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("devnet"), "{err}");
     }
 
     #[test]

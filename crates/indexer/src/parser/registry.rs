@@ -164,6 +164,21 @@ pub enum Network {
 }
 
 impl Network {
+    /// The network a configured name names, by the one function that decides
+    /// what a network name is (`ckbadger_common::normalize_network`, the
+    /// network guard's: "mainnet" / "ckb", "testnet" / "pudge", any case,
+    /// spaces trimmed). A name it does not know is an error naming it, never
+    /// testnet (re-sync round E, round 5, K2).
+    pub fn from_name(name: &str) -> anyhow::Result<Self> {
+        match ckbadger_common::normalize_network(name) {
+            Some(ckbadger_common::NETWORK_MAINNET) => Ok(Self::Mainnet),
+            Some(ckbadger_common::NETWORK_TESTNET) => Ok(Self::Testnet),
+            _ => anyhow::bail!(
+                "unknown CKB network name {name:?}: one of mainnet (ckb) or testnet (pudge)"
+            ),
+        }
+    }
+
     pub fn from_is_mainnet(is_mainnet: bool) -> Self {
         if is_mainnet {
             Self::Mainnet
