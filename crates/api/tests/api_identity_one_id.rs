@@ -1669,6 +1669,26 @@ fn rollback_paths() -> Vec<String> {
     paths
 }
 
+/// The status a path of [`rollback_paths`] answers after `steps`: an item's
+/// routes and its standard's list and feed 200 once the standard has created
+/// the item (burnt or not), 404 before (no item, no collection); an
+/// address's cells 200.
+fn rollback_path_status(path: &str, steps: &[OrderStep]) -> StatusCode {
+    let created = |step: OrderStep| steps.contains(&step);
+    let exists = if path.starts_with("/assets/identities/dotbit/") {
+        created(OrderStep::Account)
+    } else if path.starts_with("/assets/identities/dotcell/") {
+        created(OrderStep::Name)
+    } else {
+        true
+    };
+    if exists {
+        StatusCode::OK
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
 /// R6: the answers after a rollback. Each order synced to its tip (live; or
 /// the bulk sync to block 1, then live) and rolled back (the production
 /// rollback) to every earlier block answers every path as a store synced to
@@ -1694,6 +1714,14 @@ async fn the_answers_after_a_rollback_are_those_of_the_block_rolled_back_to() {
                     if (status, &body) != (expected_status, &expected) {
                         here.push(format!(
                             "{path}: {status} {body}, not {expected_status} {expected}"
+                        ));
+                    }
+                    // Each path's own status, not only the two stores alike
+                    // (re-sync round E, round 2, F2: two equal 500s fail).
+                    let shape = rollback_path_status(&path, &steps[..back_to]);
+                    if status != shape {
+                        here.push(format!(
+                            "{path}: {status} {body}, not the {shape} its shape means"
                         ));
                     }
                 }

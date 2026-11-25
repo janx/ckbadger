@@ -8460,7 +8460,10 @@ fn one_token_id_from_two_class_cells_chain() -> Vec<BlockResponseWithCycles> {
 /// `chain` stops neither sync path, the two paths write the same store at
 /// every tip (a block a batch, the chain in one batch, every cut of the plan;
 /// the parser ahead of the writer included), and every block rolls back byte
-/// for byte (R1, and the shapes of R6).
+/// for byte (R1, and the shapes of R6): the forks are 0 to the block before
+/// the tip, so block 1 is rolled back and replayed too (re-sync round E,
+/// round 2, F2; the forks started at 1, so a two-block chain rolled back its
+/// second block alone).
 async fn assert_written_alike_everywhere(name: &str, chain: &[BlockResponseWithCycles]) {
     assert_written_alike_everywhere_on(NETWORK, name, chain).await;
 }
@@ -8494,7 +8497,7 @@ async fn assert_written_alike_everywhere_on(
             .unwrap_or_else(|report| panic!("{report}"));
         }
     }
-    let forks: Vec<usize> = (1..last).collect();
+    let forks: Vec<usize> = (0..last).collect();
     assert_rollback_properties_on(
         network,
         chain,

@@ -2045,6 +2045,39 @@ mod tests {
         assert_eq!(read_of(&tx), expected);
     }
 
+    /// Re-sync round E, round 2, F2: two outputs of one id in one
+    /// transaction, each committing to its OWN, different entity, each read
+    /// its own (the read is per cell: `account_cell_data(id, data)`), through
+    /// the production read both sync paths call. The shape is no chain's (the
+    /// DAS ring holds one AccountCell an id, and the binary's data-hash pairs
+    /// are no item pairs: re-sync round E, rule 2), so it is held here.
+    #[test]
+    fn two_outputs_of_one_id_each_read_the_entity_they_commit_to() {
+        let alice = account_id_of("alice.bit");
+        let first = account_entity(&alice, "alice.bit", 100, 1);
+        let second = account_entity(&alice, "alice.bit", 200, 2);
+        let bundle = parse_dotbit_witness_bundle(&[
+            witness_with(Place::New, 0, &first),
+            witness_with(Place::New, 1, &second),
+        ]);
+        for (entity, expected) in [(&first, (100, 1)), (&second, (200, 2))] {
+            let mut data = ckb_hash::blake2b_256(entity).to_vec();
+            data.extend_from_slice(&alice);
+            data.extend_from_slice(&[0u8; 20]);
+            data.extend_from_slice(&4_102_444_800u64.to_le_bytes());
+            let read = crate::parser::protocol_cell::read_dotbit_account(&data, &bundle)
+                .expect("an account");
+            assert_eq!(
+                (read.account, read.registered_at, read.status),
+                (
+                    Some("alice.bit".to_string()),
+                    Some(expected.0),
+                    Some(expected.1)
+                )
+            );
+        }
+    }
+
     /// An entity the cell commits to that states ANOTHER id than the cell's
     /// data is not this account's (the contracts make no such cell:
     /// proposal-cell-type's `verify_witness_id` binds a new AccountCell's
