@@ -292,11 +292,14 @@ cells with their binary, lock and Type ID flag), reading no cell (lane "scripts 
 version's code cell instances are listed from `cell_by_data_hash` with their cells.
 
 The DAS config's type-id table (did-contracts `TypeIdTable`: `balance_cell` third, `income_cell`
-fourth, as mainnet's ConfigCellMain witness holds them) names `0xebafc1eb…` the BalanceCell type
-(".bit Balance Cell", `bit-balance-cell`) and `0x6c1d69a3…` the IncomeCell type (".bit Income Cell",
-`bit-income-cell`), each a label only (no protocol, no item) with its current code cell's binary
-(re-sync round E, round 7, S6). A store written before named the balance type ".bit Income Cell"
-and counted its cells under that family, and held no family of the income type.
+fourth, as mainnet's ConfigCellMain witness holds them: the type-104 witness the transaction
+`0x70a94fe9…` (block 13,858,291) carries; the live ConfigCellMain cell, since block 15,198,998,
+holds its entity in its data in another layout, which was not read as a table) names
+`0xebafc1eb…` the BalanceCell type (".bit Balance Cell", `bit-balance-cell`) and `0x6c1d69a3…` the
+IncomeCell type (".bit Income Cell", `bit-income-cell`), each a label only (no protocol, no item)
+with its current code cell's binary (re-sync round E, round 7, S6). A store written before named
+the balance type ".bit Income Cell" and counted its cells under that family, and held no family of
+the income type.
 
 A script is its pair `(code_hash, hash_type)`: the same 32 bytes by `type` and by `data` are two
 scripts (by `type` the hash of a type script, a Type ID; by `data` / `data1` / `data2` the hash of
@@ -424,8 +427,8 @@ canonical reference is its binary by data1, so that pair stays and data, data2 d
 data-hash reference is a binary pair, so it is both networks'). The census of every binary whose
 pairs are not registered (31: every `not_validated` and `unread` version), by data, data1 and data2,
 as a lock and as a type, for a transaction ever and its live cells (round 6, M1): mainnet (the
-local node, tip 21,102,845): none but the Shadow Lock's own data1 reference (2,439 live lock cells,
-1,074,080 CKB); testnet (a public node, tip 23,175,306): two, the Nervos DAO binary `0x32064a14…` by
+local node, tip 21,104,089): none but the Shadow Lock's own data1 reference (2,439 live lock cells,
+1,074,080 CKB); testnet (a public node, tip 23,176,817): two, the Nervos DAO binary `0x32064a14…` by
 data as a type (1 live cell, 1,000 CKB, its first transaction at block 2,891,126: `not_validated`,
 an ordinary cell) and the Shadow Lock's binary by data1 as a lock (440 live cells, 168,960 CKB, since
 block 15,002,682), the Shadow Lock's testnet deployment, which its metadata lists since round 6

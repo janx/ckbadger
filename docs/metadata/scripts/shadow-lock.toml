@@ -28,7 +28,7 @@ canonical_hash_type = "data1"
 binary_pairs = "unread"
 
 # Re-sync round E, round 6, M1: the testnet deployment the chain shows. The same binary under the
-# same `data1` reference as mainnet's: on a public testnet node at tip 23,175,306, 440 live cells
+# same `data1` reference as mainnet's: on a public testnet node at tip 23,176,817, 440 live cells
 # hold this lock (168,960 CKB), the first transaction at block 15,002,682 (the lead's census of
 # every binary whose pairs are not registered, `e13_pair_census.py`). The args layout above was
 # scanned on mainnet: testnet's cells carry the prefixes 0x00, 0x01, 0x02, 0x06, 0x07 and 0x08, and

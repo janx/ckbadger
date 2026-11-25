@@ -170,8 +170,12 @@ impl CollectionMembers {
             // row alone (a renewal, an edit, a relink), is the store
             // contradicting itself. The skip is the ring root's CREATED
             // OUTPUT: an item delta naming the root's id is written by no
-            // writer (`.cell` gives the lock owner no item), so it stays the
-            // error (round 7, P5).
+            // writer, so it stays the error (round 7, P5). The reason (round
+            // 8, T5): `.cell` item deltas are the detector's named
+            // participants', and a transition with the ring root on either
+            // side is `RingRoot` (`dotcell_detector.rs`, the transition's
+            // match), which names no party (the deltas' match), on both sync
+            // paths (one builder).
             Self::Identity(standard) => {
                 let ring_root = derive_dotcell_id("");
                 let rows = store.get_identities(*standard, &candidates)?;

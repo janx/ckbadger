@@ -2181,9 +2181,10 @@ async fn the_dotbit_feeds_list_no_transaction_that_touched_no_account_cell() {
 
 /// Re-sync round E, round 7, P5: L5's skip is for the `.cell` ring root's
 /// CREATED OUTPUT (by design no identity row); an item DELTA that names the
-/// ring root's id is written by no writer (`.cell` gives the lock owner no
-/// item), so it is the store contradicting itself and stays the error J3
-/// gave it. The registration of [`root_registration_fixture`] (block 2,
+/// ring root's id is written by no writer (a transition with the ring root
+/// on either side is `RingRoot` in `dotcell_detector.rs`, which names no
+/// party, and `.cell` item deltas are the named parties'; round 8, T5), so
+/// it is the store contradicting itself and stays the error J3 gave it. The registration of [`root_registration_fixture`] (block 2,
 /// `0x0201`: the root re-created beside the name), written by the live path;
 /// seeded in its block's journaled scope: a delta of the ring root's id on
 /// the transaction's first party. The `.cell` feeds answer an error naming

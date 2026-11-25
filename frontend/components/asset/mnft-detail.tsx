@@ -211,7 +211,10 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   const current =
     history && item.isLive ? history.data.filter((cell) => cell.isLive).at(-1) : undefined;
   // ONE chain when every version but the first is created by the transaction that consumed the
-  // version before it; else the token has, or had, several cells at once (round C, round 2, R1).
+  // version before it; else the token was issued more than once (round C, round 2, R1; round 7,
+  // P3): a second cell of an id is created with no input of its script form, by a class cell
+  // issuing that id, so a break in the chain is an issue, whether or not the earlier cell still
+  // lived (two at once, or a gap after a burn).
   const oneChain =
     !history ||
     history.data.every((cell, at) => at === 0 || history.data[at - 1].consumedByTx === cell.txHash);

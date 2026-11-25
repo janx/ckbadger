@@ -2635,7 +2635,10 @@ canonical_hash_type = "data1"
     /// `0xebafc1eb…` the BalanceCell type and `0x6c1d69a3…` the IncomeCell
     /// type (did-contracts 5186304b, `TypeIdTable`: third `balance_cell`,
     /// fourth `income_cell`; mainnet's ConfigCellMain witness holds them in
-    /// that order). The bundled import names each for what it is, label-only,
+    /// that order: the type-104 witness the transaction `0x70a94fe9…` (block
+    /// 13,858,291) carries; the live ConfigCellMain cell, since block
+    /// 15,198,998, holds its entity in its data in another layout, which was
+    /// not read as a table). The bundled import names each for what it is, label-only,
     /// with its current code cell's binary (the balance type was named
     /// ".bit Income Cell").
     #[test]
@@ -2676,7 +2679,7 @@ canonical_hash_type = "data1"
     /// Re-sync round E, round 6, M1: the Shadow Lock's testnet deployment,
     /// as the chain shows it (the same binary under the same `data1`
     /// reference as mainnet's: 440 live cells since block 15,002,682, the
-    /// lead's census at testnet tip 23,175,306). A testnet store's bundled
+    /// lead's census at testnet tip 23,176,817). A testnet store's bundled
     /// import holds its version under its family, named, with its reference
     /// registered (it held none: the metadata listed mainnet's alone).
     #[test]

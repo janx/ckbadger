@@ -122,6 +122,12 @@ describe('the channel page says who acted only where the row shows it (round 2, 
   });
 
   it('two observed parties, spent inside another channel’s force close: still no "together"', () => {
+    // Drawn (round 8, T5: the note this combination lacked): no exported channel has both, so two
+    // answers are joined to reach the two-party branch of a funding cell spent into another
+    // channel's commitment cell. The detail is the splice channel's `/fiber/channels/{S}`
+    // (`fiber-spent-into-commitment-detail`, `api_fiber`'s
+    // `every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store`, no observed party), its parties
+    // are `/fiber/channels/0x0101…01`'s (`fiber-open`, two).
     const channel: FiberChannelDetail = {
       ...(spentIntoDetail as FiberChannelDetail),
       observedParties: (twoParties as FiberChannel).observedParties,
@@ -245,8 +251,10 @@ describe('the channel page with its evidence (round 6, L6)', () => {
 
   it('two observed parties, open: its payments never touch the chain', () => {
     // Round 7, P4: a combination NO route answers, drawn to reach the two-party branch: the
-    // detail is `/fiber/channels/{B}` (`api_fiber`, one observed party), its parties are
-    // `/fiber/channels/0x01…`'s (`fiber-open`, two), the evidence is B's `/evidence`.
+    // detail is `/fiber/channels/0xf0f0…f0` (`api_fiber`'s
+    // `fiber_open_evidence_uses_canonical_node_bytes_and_party_flows`, one observed party), its
+    // parties are `/fiber/channels/0x0101…01`'s (`fiber-open`, two), the evidence is 0xf0f0…f0's
+    // `/evidence` (`fiber-evidence-open`) (round 8, T5: the channel named).
     const channel: FiberChannelDetail = {
       ...(openOne as FiberChannelDetail),
       observedParties: (twoParties as FiberChannel).observedParties,

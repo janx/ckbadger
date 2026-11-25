@@ -561,7 +561,7 @@ async fn a_lock_under_an_unread_binary_is_a_lock_the_transaction_calls() {
 /// Re-sync round E, round 6, M1: the Shadow Lock's testnet deployment, as
 /// the chain shows it (the same binary under the same `data1` reference as
 /// mainnet's: 440 live cells since block 15,002,682, the lead's census at
-/// testnet tip 23,175,306). On a testnet store, over either sync path, a cell
+/// testnet tip 23,176,817). On a testnet store, over either sync path, a cell
 /// under it is the Shadow Lock's: the creating transaction's call of it has
 /// its args read by the lock's layout. (The registry held this before the
 /// metadata listed the testnet deployment: a canonical data-hash reference is
