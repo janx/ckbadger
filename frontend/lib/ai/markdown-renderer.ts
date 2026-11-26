@@ -1846,17 +1846,21 @@ export async function renderMarkdownPage(
         '',
         '## Observed References',
         '',
+        // Every reference the family's page lists (its `references`, retired ones and a declared
+        // retired Type ID included: registry 14, fix round P5), with the version it runs now.
         markdownTable(
           ['versionHash', 'referenceHash', 'hashType', 'liveCellsCount', 'cellsCount'],
-          script.versions.flatMap((version) =>
-            version.references.map((reference) => [
-              hashShort(version.versionHash),
-              hashShort(reference.referenceHash),
-              reference.hashType,
-              reference.liveCellsCount,
-              reference.cellsCount,
-            ])
-          )
+          (script.references ?? []).map((reference) => [
+            reference.currentVersionHash
+              ? hashShort(reference.currentVersionHash)
+              : reference.custody?.class === 'retired'
+                ? 'retired'
+                : '-',
+            hashShort(reference.referenceHash),
+            reference.hashType,
+            reference.liveCellsCount,
+            reference.cellsCount,
+          ])
         ),
       ]);
       return { status: 200, body };

@@ -367,7 +367,7 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
 
 /// Which sync path writes the store the API reads.
 #[derive(Clone, Copy, Debug)]
-enum Written {
+pub(crate) enum Written {
     /// The bulk sync, then a restart of the indexer, as a store is handed to
     /// the live path.
     Bulk,
@@ -375,8 +375,8 @@ enum Written {
     Live,
 }
 
-struct App {
-    app: axum::Router,
+pub(crate) struct App {
+    pub(crate) app: axum::Router,
     chain: Chain,
     _rpc: MockServer,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -391,7 +391,7 @@ async fn app(written: Written, tip: usize) -> App {
 
 /// `chain`'s blocks `0..=tip` written by `written`, and the API over the
 /// stores and the node database.
-async fn app_over(
+pub(crate) async fn app_over(
     written: Written,
     fixture: (Chain, Vec<BlockResponseWithCycles>),
     tip: usize,

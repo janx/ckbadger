@@ -723,8 +723,9 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
 
   // The board's head(): a 20-character name at the key's 14 px (168), the 12 px between the parts
   // and the widest CKB a row's cells hold, "99,999,999,999" at 14 px (117.6) and " CKB" at the
-  // unit's 12 px (28.8): 326.4 of a 360 px phone's 328 px line. Ten of the 75 names the registry
-  // writes are longer (21 to 25 characters): beside the widest figure the figure drops under them.
+  // unit's 12 px (28.8): 326.4 of a 360 px phone's 328 px line. Eleven of the 77 names the
+  // registry writes are longer (21 to 31 characters): beside the widest figure the figure drops
+  // under them.
   it('states its first line, 326.4 of 328 px, and draws a 20-character name with the widest figure', async () => {
     atContainerWidth(PHONE_LINE_PX[360]);
     vi.mocked(api.getScripts).mockResolvedValue({

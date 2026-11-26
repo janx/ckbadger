@@ -1,6 +1,7 @@
 //! Accumulates object lifecycle events within a batch and flushes them as
 //! pre-computed `ObjectCollectionActivityEntry` rows into the
-//! `CF_OBJECT_COLLECTION_ACTIVITIES` and `CF_IDENTITY_COLLECTION_ACTIVITIES` column families.
+//! `CF_OBJECT_COLLECTION_ACTIVITIES` column family (Spore clusters, m-NFT
+//! classes).
 //!
 //! Each `record()` call captures one raw event (Create or Consume) for a
 //! single object.  `flush()` resolves per-object actions:
@@ -9,7 +10,13 @@
 //!   - Consume-only → Burn
 //!
 //! Then groups them by `(collection_id, tx_hash)` and writes one entry per
-//! unique (collection, block, tx) triple.
+//! unique (collection, block, tx) triple. That rule is a Spore's or an m-NFT
+//! token's own meaning (its item feed reads the same). It is no identity
+//! collection's: a `.bit`, did:ckb or `.bit Cell` row holds its items'
+//! recorded actions (`dotbit::IdentityTxItems`; lane "the `.bit` collection
+//! row says what its items' cells did", round 2: a did:ckb or `.bit Cell`
+//! cell created again under its own lock is an Update, which this rule
+//! called a Transfer), and a `.cell` row its names' changes.
 
 use anyhow::{anyhow, bail, Result};
 use ckbadger_store::batch::StoreBatch;
@@ -114,29 +121,6 @@ impl ObjectCollectionActivityAccumulator {
             day_of_block,
             |b, cid, block_num, tx_idx, entry| {
                 b.put_object_collection_activity(cid, block_num, tx_idx, entry);
-            },
-        )
-    }
-
-    /// Resolve raw actions into Mint/Transfer/Burn and write to the batch
-    /// using the identity collection activity CF, folding each row into its
-    /// `collection_activity_daily` day.
-    ///
-    /// Returns inserted `(collection_id, block_number, tx_idx, block_hash, tx_hash)` rows so callers
-    /// can update block-scoped reorg indexes in the domain store.
-    pub fn flush_identity(
-        self,
-        batch: &mut StoreBatch,
-        daily: &mut CollectionActivityDailyBlockDeltas,
-        day_of_block: &dyn Fn(i64) -> anyhow::Result<u32>,
-    ) -> anyhow::Result<Vec<(Vec<u8>, i64, i32, Vec<u8>, Vec<u8>)>> {
-        Self::flush_inner(
-            self.into_resolved_entries(),
-            batch,
-            daily,
-            day_of_block,
-            |b, cid, block_num, tx_idx, entry| {
-                b.put_identity_collection_activity(cid, block_num, tx_idx, entry);
             },
         )
     }
@@ -725,38 +709,43 @@ mod tests {
         assert!(matches!(results[0].2.actions[1], AssetAction::Burn));
     }
 
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did", round 2 (was `test_flush_identity_mint`, the
+    /// accumulator's identity flush, which no identity collection writes
+    /// through now): the same mint of an item of the `.bit` collection,
+    /// recorded as the item's Mint, is one row in the identity CF and none
+    /// in the object CF.
     #[test]
-    fn test_flush_identity_mint() {
+    fn test_identity_row_of_a_mint_is_written_to_the_identity_cf() {
+        use crate::db::writer::dotbit::{
+            resolve_identity_tx_activity, IdentityTxItems, ItemCellStandard,
+        };
         let (_dir, store) = test_store();
-        let mut acc = ObjectCollectionActivityAccumulator::new();
         let collection_id = *b"dotbit_collection_______________";
         let tx_hash = [2u8; 32];
         let block_hash = [0xA1u8; 32];
         let object_id = [3u8; 32];
+        let mut items = IdentityTxItems::new(ItemCellStandard::DotBit);
+        items.record_created(&object_id, AssetAction::Mint);
 
-        acc.record(
-            &collection_id,
+        index_records(&store, &[(100, 1, tx_hash, block_hash, 1000)]);
+        let mut batch = StoreBatch::new(&store);
+        let inserted = resolve_identity_tx_activity(
+            None,
+            &items,
             &tx_hash,
-            &object_id,
             &block_hash,
             100,
             1,
             1000,
-            true,
-        );
-
-        index_records(&store, &[(100, 1, tx_hash, block_hash, 1000)]);
-        let mut batch = StoreBatch::new(&store);
-        let inserted = acc
-            .flush_identity(
-                &mut batch,
-                &mut CollectionActivityDailyBlockDeltas::new(),
-                &|_| Ok(20231115),
-            )
-            .unwrap();
+            20231115,
+            &mut batch,
+            &mut CollectionActivityDailyBlockDeltas::new(),
+        )
+        .unwrap();
         batch.commit().unwrap();
 
-        assert_eq!(inserted.len(), 1);
+        assert!(inserted);
 
         // Verify it was written to identity CF, not object CF
         let identity_results = store
@@ -775,24 +764,25 @@ mod tests {
         assert_eq!(object_results.len(), 0);
     }
 
-    /// Regression test: verifies that flush_identity return value can be used
-    /// to compute activity count deltas for the collection aggregate.
-    /// This pattern is used in the pipeline bulk-sync path (T6a) where
-    /// activities are committed separately from aggregates.
+    /// Rewritten by lane "the `.bit` collection row says what its items'
+    /// cells did", round 2 (was
+    /// `test_flush_identity_returns_deltas_for_aggregate_update`, on the
+    /// accumulator's identity flush): the same two did:ckb mints in two
+    /// transactions are two rows, which give the collection's activity count
+    /// a delta of 2 (the live writer counts each written row,
+    /// `BlockCollectionActivityCounts::add_identity_row`).
     #[test]
-    fn test_flush_identity_returns_deltas_for_aggregate_update() {
+    fn test_identity_rows_of_two_transactions_give_a_delta_of_two() {
+        use crate::db::writer::dotbit::{
+            resolve_identity_tx_activity, IdentityTxItems, ItemCellStandard,
+        };
         let (_dir, store) = test_store();
-        let mut acc = ObjectCollectionActivityAccumulator::new();
         let coll = *b"did_ckb_collection______________";
         let tx1 = [10u8; 32];
         let tx2 = [11u8; 32];
         let block_hash = [0xC1u8; 32];
         let object_a = [3u8; 32];
         let object_b = [4u8; 32];
-
-        // Two mint events across two transactions
-        acc.record(&coll, &tx1, &object_a, &block_hash, 100, 1, 1000, true);
-        acc.record(&coll, &tx2, &object_b, &block_hash, 100, 2, 1000, true);
 
         index_records(
             &store,
@@ -802,23 +792,34 @@ mod tests {
             ],
         );
         let mut batch = StoreBatch::new(&store);
-        let inserted = acc
-            .flush_identity(
+        let mut daily = CollectionActivityDailyBlockDeltas::new();
+        let mut deltas: std::collections::HashMap<Vec<u8>, i64> = std::collections::HashMap::new();
+        // Two mint events across two transactions
+        for (tx_idx, tx_hash, object_id) in [(1, tx1, object_a), (2, tx2, object_b)] {
+            let mut items = IdentityTxItems::new(ItemCellStandard::DidCkb);
+            items.record_created(&object_id, AssetAction::Mint);
+            let inserted = resolve_identity_tx_activity(
+                None,
+                &items,
+                &tx_hash,
+                &block_hash,
+                100,
+                tx_idx,
+                1000,
+                20231115,
                 &mut batch,
-                &mut CollectionActivityDailyBlockDeltas::new(),
-                &|_| Ok(20231115),
+                &mut daily,
             )
             .unwrap();
+            if inserted {
+                *deltas
+                    .entry(items.standard().collection_id().to_vec())
+                    .or_insert(0) += 1;
+            }
+        }
         batch.commit().unwrap();
 
-        // Compute deltas from inserted tuples (mirrors pipeline T6a pattern)
-        let mut deltas: std::collections::HashMap<Vec<u8>, i64> = std::collections::HashMap::new();
-        for (collection_id, _, _, _, _) in &inserted {
-            *deltas.entry(collection_id.clone()).or_insert(0) += 1;
-        }
-
         // Two distinct txs → two activity entries → delta of 2
-        assert_eq!(inserted.len(), 2);
         assert_eq!(*deltas.get(coll.as_slice()).unwrap(), 2);
 
         // Verify the activities are in the DB

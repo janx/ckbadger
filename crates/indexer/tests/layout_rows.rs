@@ -79,8 +79,16 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// 0x07, `.cell` 0x08; round 2), and changes what a `.bit` account's row
 /// says of its witness-stated fields; the codecs are pinned by the store's
 /// `keys` tests, the rows below unchanged by it (no identity row or by-id
-/// row is among the picks).
-const EXPECTED_STORE_LAYOUT: u32 = 13;
+/// row is among the picks). Layout 14 (lane "the `.bit` collection row says
+/// what its items' cells did") changes which actions an identity collection
+/// activity row holds (`.bit`, did:ckb, `.bit Cell` and `.cell` alike) and
+/// how a collection's daily rows count a recycle, not a row format;
+/// re-pinned on purpose from 13, the rows below unchanged: the
+/// `identity_collection_activities` row picked (the `.bit Cell`
+/// collection's, `[Burn]`: an item consumed and not created again) holds an
+/// action layout 14 gives the same row, and no daily row is among the
+/// picks.
+const EXPECTED_STORE_LAYOUT: u32 = 14;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[
@@ -231,6 +239,42 @@ const EXPECTED_FIBER_PAIRS: &[(&str, &str, u8, &str)] = &[
     // the registered binaries, by data, data1 and data2, on both networks
     (
         "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "funding",
+    ),
+    (
+        "mainnet",
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
         0,
         "funding",
@@ -266,6 +310,96 @@ const EXPECTED_FIBER_PAIRS: &[(&str, &str, u8, &str)] = &[
         "commitment",
     ),
     (
+        "mainnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        0,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        2,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        4,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        0,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        2,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        4,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        0,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        2,
+        "commitment",
+    ),
+    (
+        "mainnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        4,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "funding",
+    ),
+    (
         "testnet",
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
         0,
@@ -298,6 +432,60 @@ const EXPECTED_FIBER_PAIRS: &[(&str, &str, u8, &str)] = &[
     (
         "testnet",
         "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+        4,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        0,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        2,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        4,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        0,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        2,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        4,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        0,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        2,
+        "commitment",
+    ),
+    (
+        "testnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
         4,
         "commitment",
     ),
@@ -416,6 +604,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0x0fb343953ee78c9986b091defb6252154e0bb51044fd2879fde5b27314506111",
         4,
         "standard lock AnyoneCanPay",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "fiber-funding-lock",
     ),
     (
         "mainnet",
@@ -596,6 +802,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212",
         4,
         "simple-udt",
+    ),
+    (
+        "mainnet",
+        "0x48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84",
+        0,
+        "standard lock PwLock",
+    ),
+    (
+        "mainnet",
+        "0x48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84",
+        2,
+        "standard lock PwLock",
+    ),
+    (
+        "mainnet",
+        "0x48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84",
+        4,
+        "standard lock PwLock",
     ),
     (
         "mainnet",
@@ -833,6 +1057,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "mainnet",
+        "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088",
+        0,
+        "dotcell-account",
+    ),
+    (
+        "mainnet",
+        "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088",
+        2,
+        "dotcell-account",
+    ),
+    (
+        "mainnet",
+        "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088",
+        4,
+        "dotcell-account",
+    ),
+    (
+        "mainnet",
         "0x9b819793a64463aed77c615d6cb226eea5487ccfc0783043a587254cda2b6f26",
         1,
         "standard lock Omnilock",
@@ -872,6 +1114,42 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0xa46c19f2262abc0d0db0de3952b7477792b36b392645e0f60e74637ae3e3f13b",
         4,
         "dotcell-account-lock",
+    ),
+    (
+        "mainnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        0,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        2,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        4,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "fiber-funding-lock",
     ),
     (
         "mainnet",
@@ -1073,30 +1351,30 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "mainnet",
+        "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98",
+        0,
+        "dotcell-account",
+    ),
+    (
+        "mainnet",
+        "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98",
+        2,
+        "dotcell-account",
+    ),
+    (
+        "mainnet",
+        "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98",
+        4,
+        "dotcell-account",
+    ),
+    (
+        "mainnet",
         "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1",
         1,
         "fiber-funding-lock",
     ),
     (
         "mainnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        0,
-        "standard lock PwLock",
-    ),
-    (
-        "mainnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        2,
-        "standard lock PwLock",
-    ),
-    (
-        "mainnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        4,
-        "standard lock PwLock",
-    ),
-    (
-        "mainnet",
         "0xf1160f64a82e3509211b2903fc54f9f15cbdc4758d058f107608d30727072a93",
         0,
         "dotcell-sale-lock",
@@ -1133,6 +1411,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "mainnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        0,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        2,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        4,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
         "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
         0,
         "m-nft",
@@ -1166,6 +1462,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0xf86bdba9ff22b5018dcb90a22cdb3720cd5ea8868ab94959ac8146a6789aae30",
         4,
         "dotcell-account",
+    ),
+    (
+        "mainnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        0,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        2,
+        "fiber-commitment-lock",
+    ),
+    (
+        "mainnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        4,
+        "fiber-commitment-lock",
     ),
     (
         "testnet",
@@ -1250,6 +1564,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a",
         1,
         "stable-asset",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "fiber-funding-lock",
     ),
     (
         "testnet",
@@ -1406,6 +1738,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0x48dbf59b4c7ee1547238021b4869bceedf4eea6b43772e5d66ef8865b6ae7212",
         4,
         "simple-udt",
+    ),
+    (
+        "testnet",
+        "0x48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84",
+        0,
+        "standard lock PwLock",
+    ),
+    (
+        "testnet",
+        "0x48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84",
+        2,
+        "standard lock PwLock",
+    ),
+    (
+        "testnet",
+        "0x48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84",
+        4,
+        "standard lock PwLock",
     ),
     (
         "testnet",
@@ -1673,6 +2023,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "testnet",
+        "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088",
+        0,
+        "dotcell-account",
+    ),
+    (
+        "testnet",
+        "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088",
+        2,
+        "dotcell-account",
+    ),
+    (
+        "testnet",
+        "0x99ea60a4369ed3d596338b66d6818710a1d047758f478dd854dd814b786aa088",
+        4,
+        "dotcell-account",
+    ),
+    (
+        "testnet",
         "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
         1,
         "standard lock DefaultLock",
@@ -1694,6 +2062,42 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0xa46c19f2262abc0d0db0de3952b7477792b36b392645e0f60e74637ae3e3f13b",
         4,
         "dotcell-account-lock",
+    ),
+    (
+        "testnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        0,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        2,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+        4,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "fiber-funding-lock",
     ),
     (
         "testnet",
@@ -1883,27 +2287,27 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "testnet",
+        "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98",
+        0,
+        "dotcell-account",
+    ),
+    (
+        "testnet",
+        "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98",
+        2,
+        "dotcell-account",
+    ),
+    (
+        "testnet",
+        "0xe44bd56626ef4d17d8a62c6819924f213e5151836a60fdbc630645cdd37c7d98",
+        4,
+        "dotcell-account",
+    ),
+    (
+        "testnet",
         "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
         1,
         "dotcell-account-lock",
-    ),
-    (
-        "testnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        0,
-        "standard lock PwLock",
-    ),
-    (
-        "testnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        2,
-        "standard lock PwLock",
-    ),
-    (
-        "testnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        4,
-        "standard lock PwLock",
     ),
     (
         "testnet",
@@ -1949,6 +2353,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "testnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        0,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        2,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        4,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
         "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
         0,
         "m-nft",
@@ -1982,6 +2404,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0xf86bdba9ff22b5018dcb90a22cdb3720cd5ea8868ab94959ac8146a6789aae30",
         4,
         "dotcell-account",
+    ),
+    (
+        "testnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        0,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        2,
+        "fiber-commitment-lock",
+    ),
+    (
+        "testnet",
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        4,
+        "fiber-commitment-lock",
     ),
 ];
 
@@ -1990,8 +2430,18 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
 /// that changes what a sync writes (a pair added or removed on a network, a
 /// pair's role) is a new `STORE_LAYOUT`: the stores of the layout before hold
 /// rows written under the other list. Round B's Fiber pin above is the Fiber
-/// part of this list. 271 rows (re-sync round E, round 5, K1: 373 before, the
-/// `unread` versions' binary pairs gone).
+/// part of this list. 313 rows (registry 14's fix round: 307 before; D2 adds the data,
+/// data1 and data2 pairs of the Fiber funding lock's two earlier builds, 148d9176 and
+/// afbdaace, on both networks, and D3 removes those of PW Lock's testnet build effe3774,
+/// now `unread`; registry 14: 271 before that, and the data, data1 and
+/// data2 pairs of the six validated builds it registers, on both networks: PW Lock's
+/// 48e13371, the Fiber commitment lock's ff746c65, f5e5879b and af248aab, the `.cell`
+/// name's 99ea60a4 and e44bd566; re-sync round E, round 5, K1: 373 before that, the
+/// `unread` versions' binary pairs gone). Layout 14 is the row-actions lane's
+/// number, which registry 14 joined, not yet released: registry 14's fix round
+/// moves these pins within it (a layout-14 store an earlier build wrote opens
+/// under this list; no transaction on the mainnet node is under any of the
+/// pairs moved).
 #[test]
 fn every_registered_pair_by_network_and_role_is_the_layouts_own() {
     use ckbadger_indexer::parser::registry::{Network, RegisteredScript, PROTOCOL_REGISTRY};

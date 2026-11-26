@@ -464,7 +464,9 @@ async fn rollback_property_with_derive(
 }
 
 /// [`rollback_property_with_derive`] on the stores of `network` (re-sync
-/// round B, round 2: the testnet P2WSH chain).
+/// round B, round 2: the testnet P2WSH chain): [`rolled_back_on`], then the
+/// replay of `fork+1..=tip` under the same plan equals the store before the
+/// rollback, the journal included.
 async fn rollback_property_with_derive_on(
     network: &str,
     chain: &[BlockResponseWithCycles],
@@ -473,6 +475,37 @@ async fn rollback_property_with_derive_on(
     fork: usize,
     derive: Option<Derive>,
 ) -> Result<(), String> {
+    let Some((rolled, at_tip)) = rolled_back_on(network, chain, plan, tip, fork, derive).await?
+    else {
+        // A reset aggregate is derived again by the scheduler; the replay
+        // check below needs the store as it was, so it is skipped.
+        return Ok(());
+    };
+    sync_prefix(&rolled, chain, plan, fork + 1, tip).await;
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &at_tip,
+        &format!("replay {} ..= {tip} after rollback to {fork}", fork + 1),
+    )
+}
+
+/// The rollback half of the property: `chain` synced to `tip` under `plan`
+/// and rolled back to `fork` equals, byte for byte (the journal included), a
+/// store that synced only to `fork` with the same batch boundaries. The
+/// rolled-back stores and the dump of the store at `tip`, for the replay;
+/// `None` when the rollback reset a derived aggregate (the replay is then
+/// skipped). Split out of [`rollback_property_with_derive_on`] by lane "the
+/// `.bit` collection row says what its items' cells did", round 4, V1, so a
+/// replay that cuts a two-day batch can be compared in its own way
+/// ([`rollback_property_across_a_day_inside_a_batch`]).
+async fn rolled_back_on(
+    network: &str,
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+    fork: usize,
+    derive: Option<Derive>,
+) -> Result<Option<(Stores, Dump)>, String> {
     let rolled = open_stores_on(network);
     sync_with_derive(&rolled, chain, plan, tip, derive).await;
     let at_tip = dump_domain(&rolled.domain);
@@ -489,22 +522,139 @@ async fn rollback_property_with_derive_on(
             &without_aggregates(dump_domain(&reference.domain)),
             &format!("rollback {tip} -> {fork} (aggregates reset)"),
         )?;
-        // A reset aggregate is derived again by the scheduler; the replay
-        // check below needs the store as it was, so it is skipped.
-        return Ok(());
+        return Ok(None);
     }
     compare_dumps(
         &dump_domain(&rolled.domain),
         &dump_domain(&reference.domain),
         &format!("rollback {tip} -> {fork}"),
     )?;
+    Ok(Some((rolled, at_tip)))
+}
 
+/// The UTC+8 day of `block` (its header's timestamp: the block's chain-time day
+/// on a chain whose timestamps rise, as `identity_row_actions_chain`'s do, the
+/// one chain it is used with; nothing in `ChainBuilder` enforces it).
+fn block_day(block: &BlockResponseWithCycles) -> u32 {
+    let time =
+        u64::from_str_radix(block.block.header.timestamp.trim_start_matches("0x"), 16).unwrap();
+    keys::stats_day_yyyymmdd(time as i64).unwrap()
+}
+
+/// The sealer block of the two-day batch of `plan` that a replay from
+/// `fork + 1` cuts: the batch holds `fork` and `fork + 1` and blocks of two
+/// UTC+8 days, and its sealer is its first block of the later day. `None`
+/// when the replay cuts no batch, or cuts a batch of one day.
+fn sealer_of_the_cut_two_day_batch(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    fork: usize,
+) -> Option<usize> {
+    let batch = plan
+        .iter()
+        .find(|batch| batch.contains(&fork) && batch.contains(&(fork + 1)))?;
+    let first_day = block_day(&chain[*batch.start()]);
+    batch
+        .clone()
+        .find(|&block| block_day(&chain[block]) != first_day)
+}
+
+/// The rollback property for a plan whose live batches may hold two UTC+8
+/// days, for a fork at every block of `forks` (lane "the `.bit` collection
+/// row says what its items' cells did", round 4, V1), with what holds of it
+/// by design:
+/// - the parser ahead of the writer writes the store the writer writes in
+///   turn, and the rollback half ([`rolled_back_on`]) byte for byte, the
+///   journal included;
+/// - the replay: for a fork whose replay cuts no two-day batch, the whole
+///   dump equals the store before the rollback, as in
+///   [`rollback_property_with_derive_on`]; for a fork whose replay cuts one
+///   (any fork inside the batch: under two blocks a batch, its block of the
+///   earlier day), every domain row
+///   outside `reorg_undo_log_by_block` equals it, and every journal row that
+///   differs is a row of the batch's sealer block.
+///
+/// The sealer's journal may differ by design (`docs/prompts/REORG_HANDLING.md`,
+/// "Numbered by key", and "Tip summaries and the counters journaled per
+/// block"): a batch that holds blocks of a day and of a later one writes the
+/// sealed day's DAO snapshot row (`stats_dao` `0x08 ‖ day`) in the sealer
+/// block's scope, journaled; the replayed batch that starts at the sealer
+/// holds one day and writes no sealed row, the row standing as the tip
+/// summary left it (`write_dao_daily_snapshots`,
+/// `refresh_latest_dao_statistics`). Held on its own by
+/// `protocol_chain_journal_is_one_byte_string_every_time_the_live_path_writes_it`
+/// and `the_open_day_dao_snapshot_is_a_function_of_the_tip`.
+async fn assert_rollback_properties_across_days_inside_batches(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+    forks: &[usize],
+) {
+    let mut failures = Vec::new();
+    if let Err(report) = parsed_ahead_property(NETWORK, chain, plan, tip).await {
+        failures.push(report);
+    }
+    for &fork in forks {
+        if let Err(report) =
+            rollback_property_across_a_day_inside_a_batch(chain, plan, tip, fork).await
+        {
+            failures.push(report);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// One fork of [`assert_rollback_properties_across_days_inside_batches`].
+async fn rollback_property_across_a_day_inside_a_batch(
+    chain: &[BlockResponseWithCycles],
+    plan: &[RangeInclusive<usize>],
+    tip: usize,
+    fork: usize,
+) -> Result<(), String> {
+    let (rolled, at_tip) = rolled_back_on(NETWORK, chain, plan, tip, fork, None)
+        .await?
+        .expect("no derivation runs, so no aggregate is reset");
     sync_prefix(&rolled, chain, plan, fork + 1, tip).await;
+    let replayed = dump_domain(&rolled.domain);
+    let context = format!("replay {} ..= {tip} after rollback to {fork}", fork + 1);
+    let Some(sealer) = sealer_of_the_cut_two_day_batch(chain, plan, fork) else {
+        return compare_dumps(&replayed, &at_tip, &context);
+    };
+    let journal = |cf: &str| cf == ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK;
+    let outside_journal = |dump: &Dump| -> Dump {
+        dump.iter()
+            .filter(|((cf, _), _)| !journal(cf))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
     compare_dumps(
-        &dump_domain(&rolled.domain),
-        &at_tip,
-        &format!("replay {} ..= {tip} after rollback to {fork}", fork + 1),
-    )
+        &outside_journal(&replayed),
+        &outside_journal(&at_tip),
+        &format!("{context} (the cut two-day batch's sealer {sealer}), outside the journal"),
+    )?;
+    let journal_keys: std::collections::BTreeSet<&Vec<u8>> = replayed
+        .keys()
+        .chain(at_tip.keys())
+        .filter(|(cf, _)| journal(cf))
+        .map(|(_, key)| key)
+        .collect();
+    let elsewhere: Vec<String> = journal_keys
+        .into_iter()
+        .filter(|key| {
+            let row = (ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK, (*key).clone());
+            replayed.get(&row) != at_tip.get(&row)
+        })
+        .filter(|key| keys::decode_reorg_undo_log_key(key).0 != sealer as i64)
+        .map(|key| format!("0x{}", hex::encode(key)))
+        .collect();
+    if elsewhere.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{context}: journal rows outside the cut batch's sealer block {sealer} differ: {}",
+            elsewhere.join(", ")
+        ))
+    }
 }
 
 async fn assert_rollback_property(
@@ -2502,8 +2652,9 @@ fn locked_by(
     )
 }
 
-/// The registered funding-lock binary, read by its data hash on either
-/// network (the registry's binary pair: data, data1, data2).
+/// The live funding-lock binary (one of its three registered binaries), read
+/// by its data hash on either network (the registry's binary pair: data,
+/// data1, data2).
 const FIBER_FUNDING_BINARY: &str =
     "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47";
 
@@ -3152,7 +3303,7 @@ async fn every_fiber_shape_is_indexed_alike_by_both_sync_paths() {
 
         // R7: a typed (UDT) funding cell opens a channel of its token, with
         // its amount; a typed one whose data holds no amount is ordinary where
-        // it is made and where it is spent; the registered binary by data1
+        // it is made and where it is spent; the live registered binary by data1
         // opens a channel on mainnet too. U and the binary pair's close.
         let u = fiber_channel_of(store, 0x0b15, 0).expect("U, the typed channel");
         assert_eq!(u.state, CooperativelyClosed, "{path}: U");
@@ -11776,15 +11927,26 @@ async fn an_account_cell_is_the_account_its_data_names_whatever_its_type_args() 
 }
 
 /// A `.cell` cell of mainnet's namespace with `next`: the ring root when
-/// `label` is empty (owner zero), else a name owned by `owner`.
+/// `label` is empty (owner zero), else a name owned and managed by `owner`.
 fn dotcell_ring_cell(label: &str, next: [u8; 20], owner: [u8; 20]) -> (CellOutput, String) {
+    dotcell_ring_cell_managed(label, next, owner, owner)
+}
+
+/// [`dotcell_ring_cell`] with a manager of its own (a name listed under a
+/// Sale Lock keeps its manager).
+fn dotcell_ring_cell_managed(
+    label: &str,
+    next: [u8; 20],
+    owner: [u8; 20],
+    manager: [u8; 20],
+) -> (CellOutput, String) {
     let (cell, _) = dotcell_name(1_000, label, owner);
     let mut bytes = vec![3u8];
     bytes.extend_from_slice(&DotCellParser::records_hash(&[0, 0]));
     bytes.extend_from_slice(&next);
     bytes.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
     bytes.extend_from_slice(&owner);
-    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(&manager);
     bytes.extend_from_slice(label.as_bytes());
     (cell, data(&bytes))
 }
@@ -12019,6 +12181,494 @@ async fn a_cell_under_an_unread_binary_is_an_ordinary_cell() {
 }
 
 // ---------------------------------------------------------------------------
+// Registry 14, fix round S5: a declared retired Type ID on both sync paths
+// ---------------------------------------------------------------------------
+
+/// The Type ID args of the copy the operator's registry declares retired.
+const DECLARED_ARGS: [u8; 32] = [0x6d; 32];
+/// The block whose transaction consumes the copy's code cell with no successor: the declared
+/// block.
+const DECLARED_AT: usize = 5;
+/// The two registered binaries the copy's code cell holds in turn (families `alpha`, `beta`).
+const BINARY_X: &[u8] = b"\x7fELF the alpha binary";
+const BINARY_Y: &[u8] = b"\x7fELF the beta binary";
+const TYPE_ID: &str = "0x00000000000000000000000000000000000000000000000000545950455f4944";
+
+fn ckb_hash(bytes: &[u8]) -> Vec<u8> {
+    let mut hasher = ckb_hash::new_blake2b();
+    hasher.update(bytes);
+    let mut out = vec![0; 32];
+    hasher.finalize(&mut out);
+    out
+}
+
+/// The copy's reference: the hash of (the Type ID code hash, `type`, its args).
+fn declared_reference() -> Vec<u8> {
+    ckbadger_indexer::parser::ScriptParser::compute_script_hash_raw(
+        &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+        1,
+        &DECLARED_ARGS,
+    )
+}
+
+fn declared_type_id() -> Script {
+    Script {
+        code_hash: TYPE_ID.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(DECLARED_ARGS)),
+    }
+}
+
+/// A cell under the copy's reference (its type script runs the copy's code).
+fn under_declared() -> Script {
+    Script {
+        code_hash: format!("0x{}", hex::encode(declared_reference())),
+        hash_type: "type".to_string(),
+        args: "0x".to_string(),
+    }
+}
+
+/// The operator's metadata overlay (`<dir>/scripts/*.toml`): `alpha` and `beta`, each a binary
+/// registered by a Type ID of its own (never deployed here), and `first-copy`, which declares
+/// the copy retired at [`DECLARED_AT`].
+fn declared_overlay() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = dir.path().join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    for (slug, name, binary, anchor) in [
+        ("alpha", "Alpha", BINARY_X, [0xa1; 32]),
+        ("beta", "Beta", BINARY_Y, [0xb2; 32]),
+    ] {
+        std::fs::write(
+            scripts.join(format!("{slug}.toml")),
+            format!(
+                "name = \"{name}\"\n\n[mainnet]\n[[mainnet.versions]]\ncanonical_ref_hash = \"0x{}\"\nversion_hash = \"0x{}\"\ncanonical_hash_type = \"type\"\nbinary_pairs = \"unread\"\n",
+                hex::encode(anchor),
+                hex::encode(ckb_hash(binary)),
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        scripts.join("first-copy.toml"),
+        format!(
+            "name = \"First copy\"\n\n[mainnet.retired]\ncode_hash = \"0x{}\"\nhash_type = \"type\"\nargs = \"0x{}\"\nretired_at = {DECLARED_AT}\n",
+            hex::encode(declared_reference()),
+            hex::encode(DECLARED_ARGS),
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+/// The copy's chain: its code cell holds alpha's binary (block 1), cells are created under it
+/// (2), its code cell is upgraded to beta's binary (3), one of its cells is consumed (4), its
+/// code cell is consumed with no successor at [`DECLARED_AT`], and a block moves nothing of it
+/// (6).
+fn declared_chain() -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(T0, (0..4).map(|owner| plain(100_000, owner)).collect());
+    let genesis = tx_hash(0xc000);
+    chain.push(
+        T0 + MINUTE,
+        vec![tx(
+            0x0101,
+            vec![input(genesis, 0)],
+            vec![
+                typed(1_000, 0x11, declared_type_id(), BINARY_X),
+                plain(98_000, 0x01),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 2 * MINUTE,
+        vec![tx(
+            0x0201,
+            vec![input(genesis, 1)],
+            vec![
+                typed(200, 0x12, under_declared(), b"state one"),
+                typed(200, 0x13, under_declared(), b"state two"),
+                plain(99_000, 0x02),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 3 * MINUTE,
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![typed(1_000, 0x11, declared_type_id(), BINARY_Y)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 4 * MINUTE,
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![plain(199, 0x12)],
+            vec![],
+        )],
+    );
+    assert_eq!(chain.next_number() as usize, DECLARED_AT);
+    chain.push(
+        T0 + 5 * MINUTE,
+        vec![tx(
+            0x0501,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![plain(999, 0x11)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 6 * MINUTE,
+        vec![tx(
+            0x0601,
+            vec![input(genesis, 2)],
+            vec![plain(99_999, 0x03)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Live stores of mainnet with the overlay imported before the first block, as a start does.
+fn declared_live_stores(overlay: &tempfile::TempDir) -> Stores {
+    let stores = open_stores_on("mainnet");
+    ckbadger_indexer::sync::live_test_support::startup_label_import_with(
+        &stores.domain,
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap();
+    stores
+}
+
+/// `chain[..=tip]` as the bulk sync builds it on a store with the overlay imported.
+fn declared_bulk_to(overlay: &tempfile::TempDir, tip: usize) -> FixtureStores {
+    let stores = open_fixture_stores();
+    ckbadger_indexer::sync::live_test_support::startup_label_import_with(
+        &stores.domain,
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap();
+    ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &stores.domain,
+        &stores._append,
+        &declared_chain()[..=tip],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap_or_else(|e| panic!("bulk build to {tip}: {e:#}"));
+    stores
+}
+
+/// A family's (cells, live cells, owned capacity) as its row holds it.
+fn family_counts(store: &CkbadgerStore, family: &str) -> (i64, i64, i128) {
+    let row = store.get_script_family(family).unwrap().unwrap();
+    (
+        row.cells_count,
+        row.live_cells_count,
+        row.owned_capacity_sum,
+    )
+}
+
+/// Fix round, S5 (read A, findings 6 and 7): a Type ID copy whose code cell holds registered
+/// binaries of two other families, cells created under it, and its code cell consumed with no
+/// successor at the block the operator's registry declares. Every way writes the same rows: the
+/// bulk sync to the tip; the live path a block a batch, the chain in one batch (the declared
+/// block in its middle), batches of 0..=3 and 4..=6 (in a batch's middle again), every batch
+/// parsed before any is written; the bulk sync to below the block, then the live path across
+/// it. Below the block the copy's cells are counted in the family of the binary it runs (beta);
+/// from the block on in the declaring family, the binaries staying their families'; the
+/// declaration stays in the row the rollup rewrites.
+#[tokio::test]
+async fn a_declared_retired_type_id_is_written_alike_by_every_way_across_its_block() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let tip = chain.len() - 1;
+    let bulk = declared_bulk_to(&overlay, tip);
+    let per_block = declared_live_stores(&overlay);
+    sync_prefix(&per_block, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let one_batch = declared_live_stores(&overlay);
+    sync_prefix(&one_batch, &chain, std::slice::from_ref(&(0..=tip)), 0, tip).await;
+    assert_three_ways_write_one_store_at("declared copy, tip 6: ", &bulk, &per_block, &one_batch);
+    let split = declared_live_stores(&overlay);
+    sync_prefix(&split, &chain, &[0..=3, 4..=tip], 0, tip).await;
+    compare_dumps(
+        &rows_both_paths_write(&split.domain),
+        &rows_both_paths_write(&per_block.domain),
+        "batches 0..=3, 4..=6 vs a block per batch",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    let ahead = declared_live_stores(&overlay);
+    write_live_batches_parsed_ahead(
+        &ahead.indexer,
+        plan_batches(&chain, &single_block_plan(chain.len()), 0, tip),
+    )
+    .await
+    .unwrap();
+    compare_dumps(
+        &dump_domain(&ahead.domain),
+        &dump_domain(&per_block.domain),
+        "every batch parsed before any is written vs block by block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    for cut in [DECLARED_AT - 2, DECLARED_AT - 1] {
+        let FixtureStores {
+            domain,
+            _append: append,
+            _dirs,
+        } = declared_bulk_to(&overlay, cut);
+        let indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+            domain.clone(),
+            append.clone(),
+            "mainnet",
+            overlay.path().to_str(),
+        )
+        .unwrap_or_else(|e| panic!("restart after the bulk build to {cut}: {e:#}"));
+        let taken_over = Stores {
+            domain,
+            _append: append,
+            indexer,
+            _dirs,
+        };
+        sync_prefix(
+            &taken_over,
+            &chain,
+            &single_block_plan(chain.len()),
+            cut + 1,
+            tip,
+        )
+        .await;
+        compare_dumps(
+            &rows_both_paths_write(&taken_over.domain),
+            &rows_both_paths_write(&per_block.domain),
+            &format!("bulk to {cut}, then live across the declared block, vs all live"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+
+    let declared = Some(ckbadger_store::types::RetiredTypeId {
+        reference_hash: declared_reference(),
+        retired_at_block: DECLARED_AT as i64,
+    });
+    for (way, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        assert_eq!(
+            family_counts(store, "first-copy"),
+            (2, 1, 200_00000000),
+            "{way}"
+        );
+        assert_eq!(
+            family_counts(store, "beta").0,
+            0,
+            "{way}: the copy runs nothing"
+        );
+        assert_eq!(
+            store
+                .get_script_family("first-copy")
+                .unwrap()
+                .unwrap()
+                .retired_type_id,
+            declared,
+            "{way}: the rollup carries the declaration"
+        );
+        for (binary, family) in [(BINARY_X, "alpha"), (BINARY_Y, "beta")] {
+            assert_eq!(
+                store
+                    .get_script_version(&ckb_hash(binary))
+                    .unwrap()
+                    .unwrap()
+                    .family_id
+                    .as_deref(),
+                Some(family),
+                "{way}: the binary stays its family's"
+            );
+        }
+    }
+    let below = declared_bulk_to(&overlay, DECLARED_AT - 1);
+    assert_eq!(
+        family_counts(&below.domain, "beta"),
+        (2, 1, 200_00000000),
+        "below the block"
+    );
+    assert_eq!(
+        family_counts(&below.domain, "first-copy").0,
+        0,
+        "below the block"
+    );
+}
+
+/// Fix round, S5: a rollback across the declared block restores the rows of a store synced only
+/// to the block before it, and the replay writes the rows at the tip again.
+#[tokio::test]
+async fn a_rollback_across_a_declared_block_and_its_redo_are_byte_equal() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let tip = chain.len() - 1;
+    let plan = single_block_plan(chain.len());
+    let rolled = declared_live_stores(&overlay);
+    sync_prefix(&rolled, &chain, &plan, 0, tip).await;
+    let at_tip = dump_domain(&rolled.domain);
+    let fork = DECLARED_AT - 1;
+    reorg_to(&rolled.indexer, fork as i64).await.unwrap();
+    let reference = declared_live_stores(&overlay);
+    sync_prefix(&reference, &chain, &plan, 0, fork).await;
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &dump_domain(&reference.domain),
+        &format!("rollback {tip} -> {fork}"),
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(family_counts(&rolled.domain, "beta"), (2, 1, 200_00000000));
+    assert_eq!(family_counts(&rolled.domain, "first-copy").0, 0);
+    sync_prefix(&rolled, &chain, &plan, fork + 1, tip).await;
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &at_tip,
+        &format!("replay {} ..= {tip} after rollback to {fork}", fork + 1),
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        family_counts(&rolled.domain, "first-copy"),
+        (2, 1, 200_00000000)
+    );
+}
+
+/// Last round, T1 (read A2, finding 3): a start (label import with the operator's overlay, S2's
+/// preflight among it, then the store's preparation) on a store the indexer wrote PAST the
+/// declared block, by the bulk sync and by the live path: S2 reads no binding there (the copy runs
+/// nothing), the start succeeds, and every row is as it was.
+#[tokio::test]
+async fn a_restart_on_a_store_written_past_a_declared_block_succeeds_and_changes_no_row() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let tip = chain.len() - 1;
+    let bulk = declared_bulk_to(&overlay, tip);
+    let before = dump_domain(&bulk.domain);
+    let _restarted = ckbadger_indexer::sync::live_test_support::restart_with(
+        bulk.domain.clone(),
+        bulk._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the bulk-written store at {tip}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&bulk.domain),
+        &before,
+        "restart on the bulk-written store past the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    let mut live = declared_live_stores(&overlay);
+    sync_prefix(&live, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let before = dump_domain(&live.domain);
+    live.indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+        live.domain.clone(),
+        live._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the live-written store at {tip}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&live.domain),
+        &before,
+        "restart on the live-written store past the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        family_counts(&live.domain, "first-copy"),
+        (2, 1, 200_00000000)
+    );
+}
+
+/// Last round, T2 (read A2, finding 4): a bulk run that ends EXACTLY at the declared block writes
+/// the rows the live path writes at that tip: the copy's cells in the declaring family. (The
+/// chain test's bulk runs end at 3, 4 and 6, which an off-by-one in the block the engine stands
+/// the script owner at would pass.)
+#[tokio::test]
+async fn a_bulk_run_ending_at_the_declared_block_writes_the_live_paths_rows() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let bulk = declared_bulk_to(&overlay, DECLARED_AT);
+    let live = declared_live_stores(&overlay);
+    sync_prefix(
+        &live,
+        &chain,
+        &single_block_plan(chain.len()),
+        0,
+        DECLARED_AT,
+    )
+    .await;
+    compare_dumps(
+        &rows_both_paths_write(&bulk.domain),
+        &rows_both_paths_write(&live.domain),
+        "bulk to the declared block vs live to it",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        family_counts(&bulk.domain, "first-copy"),
+        (2, 1, 200_00000000)
+    );
+    assert_eq!(family_counts(&bulk.domain, "beta").0, 0);
+}
+
+/// Closing commits, F1 (read A3, finding 2): a start on the stores T2 writes, standing exactly AT
+/// the declared block (S2's preflight at `synced == retired_at` reads the reference's binding
+/// there), by the bulk sync and by the live path: the start succeeds and the whole domain dump is
+/// as it was. Leaving the binding when the live path consumes the code cell with no successor
+/// turns the live half red (the preflight refuses). The bulk half has no such mutation: a bulk
+/// run whose rows still bind the reference at its last block is refused at finalize (S5), so no
+/// bulk store at the block holds a binding.
+#[tokio::test]
+async fn a_restart_on_a_store_written_at_the_declared_block_succeeds_and_changes_no_row() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let bulk = declared_bulk_to(&overlay, DECLARED_AT);
+    let before = dump_domain(&bulk.domain);
+    let _restarted = ckbadger_indexer::sync::live_test_support::restart_with(
+        bulk.domain.clone(),
+        bulk._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the bulk-written store at {DECLARED_AT}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&bulk.domain),
+        &before,
+        "restart on the bulk-written store at the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    let mut live = declared_live_stores(&overlay);
+    sync_prefix(
+        &live,
+        &chain,
+        &single_block_plan(chain.len()),
+        0,
+        DECLARED_AT,
+    )
+    .await;
+    let before = dump_domain(&live.domain);
+    live.indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+        live.domain.clone(),
+        live._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the live-written store at {DECLARED_AT}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&live.domain),
+        &before,
+        "restart on the live-written store at the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+}
+
+// ---------------------------------------------------------------------------
 // Re-sync round E, round 7, N1: the `.bit` collection activity index lists a
 // transaction only when it touched an AccountCell the index holds
 // ---------------------------------------------------------------------------
@@ -12123,4 +12773,672 @@ async fn a_das_action_without_an_account_cell_has_no_dotbit_collection_row_on_ei
         &das_action_without_an_account_cell_chain(),
     )
     .await;
+}
+
+// ---------------------------------------------------------------------------
+// Lane "the `.bit` collection row says what its items' cells did" (layout
+// 14): an identity collection activity row's actions are its items' actions,
+// on both sync paths (round 1: `.bit`; round 2: did:ckb, `.bit Cell`)
+// ---------------------------------------------------------------------------
+
+/// The accounts block 1 of [`identity_row_actions_chain`] registers, `(id
+/// byte, owner)`, by registered output index.
+const ROW_ACTION_ACCOUNTS: [(u8, u8); 8] = [
+    (0x91, 0x01), // A: a sub-account action rewrites it under its own lock
+    (0x92, 0x02), // B: `transfer_account` rewrites it under its own lock
+    (0x93, 0x03), // C: `edit_manager` moves it to another lock
+    (0x94, 0x04), // D: `confirm_proposal` rewrites it beside a new account
+    (0x95, 0x05), // E: `confirm_proposal` rewrites it alone
+    (0x96, 0x06), // F: `recycle_expired_account` removes it
+    (0x97, 0x07), // H: … and rewrites F's neighbour
+    (0x98, 0x08), // I: a DAS action no catalogue names rewrites it
+];
+
+/// An AccountCell of the account `[id; 20]` under `owner`'s lock.
+fn row_action_account(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, String) {
+    typed(capacity_ckb, owner, dotbit_type(), &dotbit_data([id; 20]))
+}
+
+/// [`row_action_account`] renewed: its `expired_at` (data bytes 72..80) a
+/// year later than [`dotbit_data`]'s.
+fn row_action_account_renewed(capacity_ckb: u64, id: u8, owner: u8) -> (CellOutput, String) {
+    let mut data = dotbit_data([id; 20]);
+    data[72..80].copy_from_slice(&(4_102_444_800u64 + 31_536_000).to_le_bytes());
+    typed(capacity_ckb, owner, dotbit_type(), &data)
+}
+
+/// The mainnet `.cell` Sale Lock instance of `seller` at a price: its args
+/// the seller's 32 bytes `[seller; 32]` and the price (u64 LE).
+fn row_action_sale_lock(seller: u8) -> Script {
+    let mut args = [seller; 32].to_vec();
+    args.extend(1_000_000_000_000u64.to_le_bytes());
+    by_type(DOTCELL_SALE_LOCK_MAINNET, &args)
+}
+
+/// The did:ckb item of [`identity_row_actions_chain`] (type args `[0x5d;
+/// 32]`) under `owner`'s lock.
+fn row_action_did(capacity_ckb: u64, owner: u8) -> (CellOutput, String) {
+    typed(capacity_ckb, owner, did_type(0x5d), b"did")
+}
+
+/// The `.bit Cell` of [`identity_row_actions_chain`] ([`BIT_CELL_DATA`],
+/// "20240507.bit") under `owner`'s lock, expiring at 1,778,140,699 or, with
+/// `renewed`, at 2,046,576,155 (the expiry's fourth byte 0x69 -> 0x79).
+fn row_action_bit_cell(capacity_ckb: u64, owner: u8, renewed: bool) -> (CellOutput, String) {
+    let data = if renewed {
+        BIT_CELL_DATA.replace("1b46fc6900000000", "1b46fc7900000000")
+    } else {
+        BIT_CELL_DATA.to_string()
+    };
+    assert_ne!(renewed, data == BIT_CELL_DATA, "the expiry is in the data");
+    (
+        output(
+            capacity_ckb,
+            lock(owner),
+            Some(create_bit_cell_type_script()),
+        ),
+        data,
+    )
+}
+
+/// The cases of the lane, each a transaction: `.bit` (round 1, each carrying
+/// its DAS action witness): block 1 registers the eight accounts of
+/// [`ROW_ACTION_ACCOUNTS`] (`confirm_proposal`); block 2: case 1 (A,
+/// `create_sub_account`, its own lock), case 2 (B, `transfer_account`, its
+/// own lock), case 3 (C, `edit_manager`, another lock); block 3, on the next
+/// UTC+8 day: case 4 (`confirm_proposal` registering G beside D, and
+/// rewriting E alone), case 5 (`recycle_expired_account` removing F and
+/// rewriting H), case 6 (I, under a DAS action no catalogue names).
+/// did:ckb and `.bit Cell` (round 2), on the second day: block 4 mints one of
+/// each (tx 1); block 5 creates each again under its lock (txs 1, 2); block
+/// 6 moves the did:ckb item to another lock (tx 1) and renews the `.bit
+/// Cell` under its lock (tx 2); block 7 burns the did:ckb item (tx 1) and
+/// moves the `.bit Cell` (tx 2); block 8 burns the `.bit Cell` (tx 1).
+/// `.cell` (round 2): block 4 creates the ring root (tx 2, no row); block 5
+/// registers `alpha.cell` after it (tx 3); block 6 registers `beta.cell`
+/// after `alpha.cell`, rewriting its `next` (tx 3); block 7 moves
+/// `beta.cell` to another owner (tx 3). Round 3, U6, on the second day:
+/// block 9 recycles `beta.cell`, rewriting its predecessor `alpha.cell`'s
+/// `next` (tx 1), and renews `.bit` account A under its lock
+/// (`renew_account`, tx 2); block 10 rewrites `alpha.cell`'s `next` alone,
+/// with no registration or recycle (an unattributed `ring_relink`, tx 1);
+/// block 11 lists `alpha.cell` under a Sale Lock instance (tx 1); block 12
+/// buys it and lists it again under the buyer's instance in one
+/// transaction (tx 1).
+fn identity_row_actions_chain() -> Vec<BlockResponseWithCycles> {
+    let alpha = ckbadger_store::types::derive_dotcell_id(ROW_ACTION_ALPHA);
+    let beta = ckbadger_store::types::derive_dotcell_id(ROW_ACTION_BETA);
+    let records = witness_with_records(&[0, 0]);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..9).map(|i| plain(FUND, 0x20 + i as u8)).collect(),
+    );
+    let mut registered: Vec<_> = ROW_ACTION_ACCOUNTS
+        .iter()
+        .map(|&(id, owner)| row_action_account(1_000, id, owner))
+        .collect();
+    registered.push(plain(FUND - 8_001, 0x20));
+    chain.push(
+        T_EVENING,
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            registered,
+            vec![das_action_witness("confirm_proposal")],
+        )],
+    );
+    let registered_cell = |index: u32| input(tx_hash(0x0101), index);
+    chain.push(
+        T_EVENING + 10 * MINUTE,
+        vec![
+            tx(
+                0x0201,
+                vec![registered_cell(0)],
+                vec![row_action_account(999, 0x91, 0x01)],
+                vec![das_action_witness("create_sub_account")],
+            ),
+            tx(
+                0x0202,
+                vec![registered_cell(1)],
+                vec![row_action_account(999, 0x92, 0x02)],
+                vec![das_action_witness("transfer_account")],
+            ),
+            tx(
+                0x0203,
+                vec![registered_cell(2)],
+                vec![row_action_account(999, 0x93, 0x13)],
+                vec![das_action_witness("edit_manager")],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 70 * MINUTE,
+        vec![
+            tx(
+                0x0301,
+                vec![registered_cell(3), funding(1)],
+                vec![
+                    row_action_account(999, 0x94, 0x04),
+                    row_action_account(1_000, 0x99, 0x09),
+                    plain(FUND - 1_000, 0x21),
+                ],
+                vec![das_action_witness("confirm_proposal")],
+            ),
+            tx(
+                0x0302,
+                vec![registered_cell(4)],
+                vec![row_action_account(999, 0x95, 0x05)],
+                vec![das_action_witness("confirm_proposal")],
+            ),
+            tx(
+                0x0303,
+                vec![registered_cell(5), registered_cell(6)],
+                vec![row_action_account(999, 0x97, 0x07), plain(999, 0x06)],
+                vec![das_action_witness("recycle_expired_account")],
+            ),
+            tx(
+                0x0304,
+                vec![registered_cell(7)],
+                vec![row_action_account(999, 0x98, 0x08)],
+                vec![das_action_witness("invented_future_action")],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 80 * MINUTE,
+        vec![
+            tx(
+                0x0401,
+                vec![funding(2)],
+                vec![
+                    row_action_did(500, 0x31),
+                    row_action_bit_cell(1_000, 0x32, false),
+                    plain(FUND - 1_501, 0x22),
+                ],
+                vec![],
+            ),
+            tx(
+                0x0402,
+                vec![funding(3)],
+                vec![
+                    dotcell_ring_cell("", [0; 20], [0; 20]),
+                    plain(FUND - 1_001, 0x23),
+                ],
+                vec![records.clone(), "0x".to_string()],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 90 * MINUTE,
+        vec![
+            tx(
+                0x0501,
+                vec![input(tx_hash(0x0401), 0)],
+                vec![row_action_did(499, 0x31)],
+                vec![],
+            ),
+            tx(
+                0x0502,
+                vec![input(tx_hash(0x0401), 1)],
+                vec![row_action_bit_cell(999, 0x32, false)],
+                vec![],
+            ),
+            tx(
+                0x0503,
+                vec![input(tx_hash(0x0402), 0), funding(4)],
+                vec![
+                    dotcell_ring_cell("", alpha, [0; 20]),
+                    dotcell_ring_cell(ROW_ACTION_ALPHA, [0; 20], [0x55; 20]),
+                    plain(FUND - 1_001, 0x24),
+                ],
+                vec![records.clone(), records.clone(), "0x".to_string()],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 100 * MINUTE,
+        vec![
+            tx(
+                0x0601,
+                vec![input(tx_hash(0x0501), 0)],
+                vec![row_action_did(498, 0x33)],
+                vec![],
+            ),
+            tx(
+                0x0602,
+                vec![input(tx_hash(0x0502), 0)],
+                vec![row_action_bit_cell(998, 0x32, true)],
+                vec![],
+            ),
+            tx(
+                0x0603,
+                vec![input(tx_hash(0x0503), 1), funding(5)],
+                vec![
+                    dotcell_ring_cell(ROW_ACTION_ALPHA, beta, [0x55; 20]),
+                    dotcell_ring_cell(ROW_ACTION_BETA, [0; 20], [0x56; 20]),
+                    plain(FUND - 1_001, 0x25),
+                ],
+                vec![records.clone(), records.clone(), "0x".to_string()],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 110 * MINUTE,
+        vec![
+            tx(
+                0x0701,
+                vec![input(tx_hash(0x0601), 0)],
+                vec![plain(497, 0x33)],
+                vec![],
+            ),
+            tx(
+                0x0702,
+                vec![input(tx_hash(0x0602), 0)],
+                vec![row_action_bit_cell(997, 0x34, true)],
+                vec![],
+            ),
+            tx(
+                0x0703,
+                vec![input(tx_hash(0x0603), 1), funding(6)],
+                vec![
+                    dotcell_ring_cell(ROW_ACTION_BETA, [0; 20], [0x66; 20]),
+                    plain(FUND - 1, 0x26),
+                ],
+                vec![records, "0x".to_string()],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 120 * MINUTE,
+        vec![tx(
+            0x0801,
+            vec![input(tx_hash(0x0702), 0)],
+            vec![plain(996, 0x34)],
+            vec![],
+        )],
+    );
+    let records = witness_with_records(&[0, 0]);
+    let alpha_owner = [0x55; 20];
+    let (sale_a, sale_b) = (row_action_sale_lock(0x55), row_action_sale_lock(0x57));
+    chain.push(
+        T_EVENING + 130 * MINUTE,
+        vec![
+            tx(
+                0x0901,
+                vec![input(tx_hash(0x0603), 0), input(tx_hash(0x0703), 0)],
+                vec![dotcell_ring_cell(ROW_ACTION_ALPHA, [0; 20], alpha_owner)],
+                vec![records.clone(), "0x".to_string()],
+            ),
+            tx(
+                0x0902,
+                vec![input(tx_hash(0x0201), 0)],
+                vec![row_action_account_renewed(998, 0x91, 0x01)],
+                vec![das_action_witness("renew_account")],
+            ),
+        ],
+    );
+    chain.push(
+        T_EVENING + 140 * MINUTE,
+        vec![tx(
+            0x0a01,
+            vec![input(tx_hash(0x0901), 0)],
+            vec![dotcell_ring_cell(ROW_ACTION_ALPHA, [0x77; 20], alpha_owner)],
+            vec![records.clone()],
+        )],
+    );
+    chain.push(
+        T_EVENING + 150 * MINUTE,
+        vec![tx(
+            0x0b01,
+            vec![input(tx_hash(0x0a01), 0), funding(7)],
+            vec![
+                dotcell_ring_cell_managed(
+                    ROW_ACTION_ALPHA,
+                    [0x77; 20],
+                    hash20(&sale_a),
+                    alpha_owner,
+                ),
+                (output(100, sale_a, None), "0x".to_string()),
+                plain(FUND - 101, 0x27),
+            ],
+            vec![records.clone(), "0x".to_string(), "0x".to_string()],
+        )],
+    );
+    chain.push(
+        T_EVENING + 160 * MINUTE,
+        vec![tx(
+            0x0c01,
+            vec![
+                input(tx_hash(0x0b01), 0),
+                input(tx_hash(0x0b01), 1),
+                funding(8),
+            ],
+            vec![
+                dotcell_ring_cell_managed(
+                    ROW_ACTION_ALPHA,
+                    [0x77; 20],
+                    hash20(&sale_b),
+                    alpha_owner,
+                ),
+                (output(100, sale_b, None), "0x".to_string()),
+                plain(FUND - 1, 0x28),
+            ],
+            vec![records, "0x".to_string(), "0x".to_string()],
+        )],
+    );
+    chain.blocks
+}
+
+/// The `.cell` names [`identity_row_actions_chain`] registers.
+const ROW_ACTION_ALPHA: &str = "alpha.cell";
+const ROW_ACTION_BETA: &str = "beta.cell";
+
+/// What `store` holds of one identity collection: its activity rows'
+/// actions by `(block, tx index)`, its daily rows by day, its activity
+/// count.
+type IdentityCollectionView = (
+    Vec<((i64, i32), Vec<ckbadger_store::AssetAction>)>,
+    Vec<(u32, ckbadger_store::CollectionActivityDailyCounts)>,
+    i64,
+);
+
+fn identity_collection_view(
+    store: &CkbadgerStore,
+    collection: &[u8; 32],
+) -> IdentityCollectionView {
+    let mut rows: Vec<_> = store
+        .list_identity_collection_activities(collection, 100, None, None)
+        .unwrap()
+        .into_iter()
+        .map(|(block, tx_index, entry)| ((block, tx_index), entry.actions))
+        .collect();
+    rows.sort_by_key(|(position, _)| *position);
+    let days = store.list_collection_activity_daily(collection).unwrap();
+    let count = store
+        .get_identity_collection_aggregate(collection)
+        .unwrap()
+        .expect("the collection has its aggregate")
+        .activities_count;
+    (rows, days, count)
+}
+
+/// What [`identity_row_actions_chain`] leaves in each identity collection
+/// at its tip: `(the collection's name, its id, its rows, days and count)`.
+fn identity_row_actions_expected() -> [(&'static str, [u8; 32], IdentityCollectionView); 4] {
+    use ckbadger_store::types::{
+        BIT_CELL_SENTINEL_COLLECTION, DID_CKB_SENTINEL_COLLECTION, DOTBIT_SENTINEL_COLLECTION,
+        DOTCELL_SENTINEL_COLLECTION,
+    };
+    use ckbadger_store::{AssetAction::*, CollectionActivityDailyCounts};
+    let day = |chain_time: u64| keys::stats_day_yyyymmdd(chain_time as i64).unwrap();
+    let counts = |mint, transfer, burn| CollectionActivityDailyCounts {
+        mint_transactions: mint,
+        transfer_transactions: transfer,
+        burn_transactions: burn,
+    };
+    let second_day = day(T_EVENING + 70 * MINUTE);
+    assert_ne!(
+        day(T_EVENING),
+        second_day,
+        "block 3 is on the next UTC+8 day"
+    );
+    assert_eq!(
+        day(T_EVENING + 160 * MINUTE),
+        second_day,
+        "blocks 3 to 12 are on one day"
+    );
+    [
+        (
+            ".bit",
+            DOTBIT_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((1, 1), vec![Mint]),
+                    ((2, 1), vec![Update]),
+                    ((2, 2), vec![Update]),
+                    ((2, 3), vec![Transfer]),
+                    ((3, 1), vec![Mint, Update]),
+                    ((3, 2), vec![Update]),
+                    ((3, 3), vec![Recycle, Update]),
+                    ((3, 4), vec![Update]),
+                    ((9, 2), vec![Renew]),
+                ],
+                vec![
+                    (day(T_EVENING), counts(1, 1, 0)),
+                    (second_day, counts(1, 0, 1)),
+                ],
+                9,
+            ),
+        ),
+        (
+            "did:ckb",
+            DID_CKB_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((4, 1), vec![Mint]),
+                    ((5, 1), vec![Update]),
+                    ((6, 1), vec![Transfer]),
+                    ((7, 1), vec![Burn]),
+                ],
+                vec![(second_day, counts(1, 1, 1))],
+                4,
+            ),
+        ),
+        (
+            ".bit Cell",
+            BIT_CELL_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((4, 1), vec![Mint]),
+                    ((5, 2), vec![Update]),
+                    ((6, 2), vec![Renew]),
+                    ((7, 2), vec![Transfer]),
+                    ((8, 1), vec![Burn]),
+                ],
+                vec![(second_day, counts(1, 1, 1))],
+                5,
+            ),
+        ),
+        (
+            ".cell",
+            DOTCELL_SENTINEL_COLLECTION,
+            (
+                vec![
+                    ((5, 3), vec![Mint]),
+                    ((6, 3), vec![Mint, Update]),
+                    ((7, 3), vec![Transfer]),
+                    ((9, 1), vec![Recycle, Update]),
+                    ((10, 1), vec![Update]),
+                    ((11, 1), vec![Update]),
+                    ((12, 1), vec![Transfer]),
+                ],
+                vec![(second_day, counts(2, 2, 1))],
+                7,
+            ),
+        ),
+    ]
+}
+
+/// Lane "the `.bit` collection row says what its items' cells did": the
+/// cases' rows hold the actions of the items their transactions created or
+/// consumed, the actions recorded on the out points (no previous cell: mint;
+/// the lock hash changed: transfer; a later expiry: renew; else update) and,
+/// for an item removed, recycle (`.bit`) or burn (did:ckb, `.bit Cell`),
+/// whatever a DAS action named; the daily rows count a recycle as a burn; on
+/// the bulk sync and the live path alike (a block a batch, the chain in one
+/// batch), and the two paths write one store at every tip and cut and roll
+/// back byte for byte. Before round 1: `.bit` case 1 and 2 were transfers,
+/// case 3 an update, case 4's registration a mint alone and its lone rewrite
+/// no row, case 5 a recycle alone counting no burn, case 6 no row. Before
+/// round 2: the did:ckb and `.bit Cell` rewrites under their lock (and the
+/// renewal) were transfers, and the `.cell` registration that rewrote its
+/// predecessor's `next` was a mint alone (a `.cell` row holds what the
+/// transaction did to every name it touched, the relinked neighbour an
+/// update). Renamed in round 2 (it was
+/// `a_dotbit_collection_row_holds_its_account_cells_actions_on_both_sync_paths`).
+#[tokio::test]
+async fn an_identity_collection_row_holds_its_items_actions_on_both_sync_paths() {
+    let chain = identity_row_actions_chain();
+    let expected = identity_row_actions_expected();
+    let tip = chain.len() - 1;
+    let (bulk, per_block, one_batch) = on_three_ways(&chain, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    let mut wrong = Vec::new();
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live, a block a batch", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        for (collection, id, expected) in &expected {
+            let held = identity_collection_view(store, id);
+            if held != *expected {
+                wrong.push(format!(
+                    "{path}, {collection}: holds {held:?}\n  expected {expected:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_written_alike_everywhere("an identity row of its items' actions", &chain).await;
+}
+
+/// Round 3, U2 (read A, F2): the rows only [`identity_row_actions_chain`]
+/// holds (the did:ckb and `.bit Cell` rows of the round-2 builder; every
+/// Update, Renew, `[Mint, Update]` and `[Recycle, Update]` row) taken over:
+/// the bulk sync built to every block and the live path writing the rest,
+/// whole store against the store either path writes alone.
+#[tokio::test]
+async fn an_identity_collection_row_is_handed_over_at_every_block() {
+    assert_handed_over_at_every_block(
+        "an identity row of its items' actions",
+        &identity_row_actions_chain(),
+    )
+    .await;
+}
+
+/// Round 3, U2: the chain's rows rolled back into multi-block live batches,
+/// byte for byte, and replayed (a fork at every block; the parser ahead of
+/// the writer): three blocks a batch, and the first day in one batch with
+/// the second day's blocks (every identity row but `.bit`'s first four, the
+/// first day's) two a batch, so a fork lands inside a batch on either day.
+/// `assert_written_alike_everywhere` rolls back under one block a batch
+/// alone. Neither plan has a batch holding both UTC+8 days (blocks 2 and 3),
+/// so the whole property holds for them.
+///
+/// Round 4, V1: and two blocks a batch from genesis, whose batch `[2, 3]`
+/// holds both days, under [`assert_rollback_properties_across_days_inside_batches`]:
+/// a live writer that journaled an identity row, a `collection_activity_daily`
+/// row or an identity count in another block's scope when its batch crosses
+/// a day fails it. Its fork at block 2 replays block 3 alone, and block 3's
+/// journal differs from the two-day batch's BY DESIGN
+/// (`docs/prompts/REORG_HANDLING.md`, "Numbered by key": a batch writes a
+/// sealed day's DAO snapshot row, `stats_dao` `0x08 ‖ day`, in the sealer
+/// block's scope only when it holds blocks of that day and of a later one;
+/// "Tip summaries …": the open day's row is recomputed after every tip
+/// change, a rollback included). Round 3 called this a finding for the
+/// owner; it is the written design, held by
+/// `protocol_chain_journal_is_one_byte_string_every_time_the_live_path_writes_it`
+/// and `the_open_day_dao_snapshot_is_a_function_of_the_tip`.
+#[tokio::test]
+async fn an_identity_collection_row_rolls_back_into_a_multi_block_batch() {
+    let chain = identity_row_actions_chain();
+    let last = chain.len() - 1;
+    let forks: Vec<usize> = (0..last).collect();
+    let second_day_in_pairs: Vec<RangeInclusive<usize>> = std::iter::once(0..=2)
+        .chain(
+            (3..chain.len())
+                .step_by(2)
+                .map(|start| start..=(start + 1).min(last)),
+        )
+        .collect();
+    for plan in [chunked_plan(chain.len(), 3), second_day_in_pairs] {
+        assert!(
+            plan.iter()
+                .all(|batch| !(batch.contains(&2) && batch.contains(&3))),
+            "no batch holds both days: {plan:?}"
+        );
+        assert_rollback_properties(&chain, &plan, last, &forks).await;
+    }
+    let two_a_batch = chunked_plan(chain.len(), 2);
+    assert!(
+        two_a_batch.contains(&(2..=3)) && block_day(&chain[2]) != block_day(&chain[3]),
+        "two blocks a batch holds both days in [2, 3]: {two_a_batch:?}"
+    );
+    assert_eq!(
+        sealer_of_the_cut_two_day_batch(&chain, &two_a_batch, 2),
+        Some(3),
+        "the fork at block 2 cuts the two-day batch; block 3 seals the first day"
+    );
+    // and no other fork of the plan gets the journal exemption (last round, T4): a chain extended
+    // past another UTC+8 midnight would otherwise grant it silently
+    for fork in forks.iter().copied().filter(|&fork| fork != 2) {
+        assert_eq!(
+            sealer_of_the_cut_two_day_batch(&chain, &two_a_batch, fork),
+            None,
+            "fork {fork} cuts no two-day batch: it is held to the whole dump"
+        );
+    }
+    assert_rollback_properties_across_days_inside_batches(&chain, &two_a_batch, last, &forks).await;
+}
+
+/// Round 3, U2: the chain's identity rows of two UTC+8 days inside ONE bulk
+/// batch (two blocks a batch, whose `[2, 3]` holds both days, and the whole
+/// chain in one batch; three blocks a batch puts the day's turn on a batch
+/// boundary, `[0..=2]` then `[3..=5]`, a day sealed at a batch's end; each
+/// against one block a batch): every day row sealed once, every row counted
+/// once, the whole store and `CF_CELLS` the one-block-a-batch bulk sync's. The case commit `1926d8cb` moved the collection days' seal for
+/// (after the object reducer's identity rows join the batch); the parity
+/// seam fed one block a batch, so no test fed it.
+#[tokio::test]
+async fn identity_rows_of_two_days_in_one_bulk_batch_are_sealed_and_counted_once() {
+    let chain = identity_row_actions_chain();
+    let day_of = |block: &BlockResponseWithCycles| {
+        let time =
+            u64::from_str_radix(block.block.header.timestamp.trim_start_matches("0x"), 16).unwrap();
+        keys::stats_day_yyyymmdd(time as i64).unwrap()
+    };
+    let days: std::collections::BTreeSet<u32> = chain[1..].iter().map(day_of).collect();
+    assert_eq!(days.len(), 2, "the chain's identity rows are on two days");
+    let bulk_in = |batch_blocks: usize| {
+        let stores = open_fixture_stores();
+        startup_label_import(&stores.domain, NETWORK).unwrap();
+        ckbadger_indexer::sync::bulk_build_into_stores_in_batches_on_network_for_test(
+            &stores.domain,
+            &stores._append,
+            &chain,
+            batch_blocks,
+            network_named(NETWORK),
+        )
+        .unwrap_or_else(|e| panic!("bulk build {batch_blocks} blocks a batch: {e:#}"));
+        stores
+    };
+    let one_a_batch = bulk_in(1);
+    let expected = identity_row_actions_expected();
+    let mut wrong = Vec::new();
+    for batch_blocks in [2, 3, chain.len()] {
+        let batched = bulk_in(batch_blocks);
+        for (collection, id, expected) in &expected {
+            let held = identity_collection_view(&batched.domain, id);
+            if held != *expected {
+                wrong.push(format!(
+                    "{batch_blocks} blocks a batch, {collection}: holds {held:?}\n  expected {expected:?}"
+                ));
+            }
+        }
+        if let Err(report) = compare_dumps(
+            &rows_both_paths_write(&batched.domain),
+            &rows_both_paths_write(&one_a_batch.domain),
+            &format!("the bulk sync {batch_blocks} blocks a batch vs one block a batch"),
+        ) {
+            wrong.push(report);
+        }
+        if cell_payloads(&batched._append) != cell_payloads(&one_a_batch._append) {
+            wrong.push(format!(
+                "CF_CELLS, {batch_blocks} blocks a batch vs one block a batch"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }

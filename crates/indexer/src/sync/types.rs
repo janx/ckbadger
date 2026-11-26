@@ -25,11 +25,14 @@ pub(crate) enum ReorgAction {
     DeepForkPaused,
 }
 
-/// Per-tx .bit activity data for direct collection activity writes.
-pub(crate) struct DotbitTxActivityData {
+/// Per-tx identity collection activity data of one item-cell standard
+/// (`.bit`, did:ckb, `.bit Cell`) for direct collection activity writes: the
+/// item cells the transaction consumed and created, each created one with
+/// the action the writer recorded on its out point; for `.bit`, the
+/// transaction's DAS action name (logged when no catalogue names it).
+pub(crate) struct IdentityTxActivityData {
     pub(crate) das_action: Option<String>,
-    pub(crate) created_account_ids: HashSet<Vec<u8>>,
-    pub(crate) consumed_account_ids: HashSet<Vec<u8>>,
+    pub(crate) items: crate::db::writer::dotbit::IdentityTxItems,
     pub(crate) block_number: i64,
     pub(crate) block_hash: Vec<u8>,
     pub(crate) tx_idx: i32,

@@ -51,6 +51,38 @@ export function typeLineage(
   return [...deployed].sort(markerOrder);
 }
 
+/**
+ * Where the family's one Type ID lineage ended, when its reference is retired: the marker of its
+ * last code cell's consumption, no code cell standing under its type id since. Decided by the
+ * reference's code class
+ * (`retired`), the one rule every reading of a lineage takes (registry 14, fix round P2): for
+ * such a lineage the page says who HELD the code cell and until which block, never who holds it
+ * now or can change it. `null` while a code cell holds the code, or with no lineage.
+ */
+export function retiredLineageEnd(
+  family: Pick<ScriptFamilyDetail, 'name' | 'references'>,
+  lineage: readonly ScriptHistoryMarkerApi[] | null,
+  markers: readonly ScriptHistoryMarkerApi[]
+): ScriptHistoryMarkerApi | null {
+  const last = lineage?.at(-1);
+  if (!last) return null;
+  const reference = (family.references ?? []).find(
+    (row) => row.hashType === 'type' && row.referenceHash === last.referenceHash
+  );
+  if (reference?.custody?.class !== 'retired') return null;
+  const end = markers.find(
+    (marker) =>
+      marker.event === 'consumed' &&
+      marker.codeCellTxHash === last.codeCellTxHash &&
+      marker.codeCellOutputIndex === last.codeCellOutputIndex
+  );
+  if (!end)
+    throw new Error(
+      `${family.name}: the retired reference ${last.referenceHash} has no consumption of its last code cell ${last.codeCellTxHash}:${last.codeCellOutputIndex}`
+    );
+  return end;
+}
+
 /** Who signed the transaction that deployed `marker`: the custody of the code cell it consumed. */
 export function signerOf(
   marker: ScriptHistoryMarkerApi,
@@ -94,7 +126,8 @@ function holderKey(custody: ScriptCustodyApi, context: string): string {
 export function codeHolders(
   lineage: readonly ScriptHistoryMarkerApi[],
   markers: readonly ScriptHistoryMarkerApi[],
-  numbers: ReadonlyMap<string, number>
+  numbers: ReadonlyMap<string, number>,
+  retiredAt: ScriptHistoryMarkerApi | null = null
 ): CodeHolder[] {
   const holders: CodeHolder[] = [];
   for (const marker of lineage) {
@@ -112,6 +145,10 @@ export function codeHolders(
       neverSigned: false,
     });
   }
+  // A retired lineage's last holder held the code cell until its consumption: no code cell stands
+  // under its type id now, so no one holds one (registry 14, fix round P2).
+  const lastHolder = holders.at(-1);
+  if (retiredAt && lastHolder) lastHolder.until = retiredAt;
   for (const holder of holders) {
     const key = holderKey(holder.custody, 'holder');
     const own = markers.filter(

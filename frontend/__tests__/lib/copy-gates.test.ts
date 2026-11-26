@@ -273,13 +273,18 @@ describe('copy gates (U-15)', () => {
     },
     {
       file: 'components/scripts/script-family-board.tsx',
-      text: '{family.name} cells name their code b',
+      text: '${family.name} cells name their code ',
       why: 'the script by name: "JoyID cells name their code by its data hash"',
     },
     {
       file: 'components/scripts/script-family-board.tsx',
       text: '{family.name} cells point at their co',
       why: 'the script by name: "JoyID cells point at their code by its type"',
+    },
+    {
+      file: 'components/scripts/script-family-board.tsx',
+      text: '{family.name} cells under its type id',
+      why: 'the script by name, its retired lineage: "JoyID cells under its type id point at …"',
     },
     {
       file: 'components/ui/cell-bar.tsx',

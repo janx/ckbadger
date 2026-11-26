@@ -62,6 +62,14 @@ export function isImmutableClass(value: ScriptCodeClassTotalApi['class']): boole
 }
 
 /**
+ * A retired reference: a type reference whose code cell is gone. Nothing can run its code, nor
+ * replace it, and it follows no upgrade; it is never "upgradable" (registry 14, D4).
+ */
+export function isRetiredClass(value: ScriptCodeClassTotalApi['class']): boolean {
+  return value === 'retired';
+}
+
+/**
  * What "deprecated" means for a script, the title of its warn tag on /scripts and the script page:
  * the registry the labels come from marks it superseded.
  */
@@ -559,7 +567,8 @@ export function ScriptCapacityEvidenceChart({
         markers={chartMarkers}
         formatValue={(value) => formatExactDecimal(value, 'script cell capacity')}
       />
-      {chart.data.length > 0 && (
+      {/* a caption is drawn with what it captions: no track, no caption (closing commits, F4) */}
+      {chart.data.length > 0 && custodyBands.length > 0 && (
         <div
           aria-label="Custodian band aligned with capacity chart days"
           className="text-meta mt-3"

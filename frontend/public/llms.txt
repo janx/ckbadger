@@ -66,7 +66,11 @@ Machine-friendly endpoints:
 - Exact live-cell inventory: `/api/{network}/v1/cells/live-summary` (constant-size JSON; verify
   `tip.block`/`tip.hash` against the local CKB node)
 - Script evidence: `/api/{network}/v1/scripts` supports `role=lock|type` with full filtered
-  lock-cell code-class totals before pagination. `/scripts/{name}` exposes family versions,
+  lock-cell code-class totals before pagination. It lists every family with a version or a retired
+  Type ID reference the registry declares as a script of its own (no version; its reference's
+  code class `retired`: its code cell is gone, nothing can run its code; the family's page
+  exposes that reference); the pseudo families Type ID and Zero Lock are not listed.
+  `/scripts/{name}` exposes family versions,
   registered references and custody evidence, and the family's `category` label as the store
   holds it (the bundled registry's, `udt` for its token families, or the operator's overlay's;
   `null` for none). A script family, a reference form and a code-cell binary are distinct.

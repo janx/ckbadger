@@ -262,8 +262,13 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   token and cluster holders, an item's owner lock, a token's supply events and issuer). The one
   naming rule (`utils::ScriptNamer`): a pseudo deployment (Zero Lock, Type ID: no code cell) is
   named by the registry's label of its own pair; every other pair is named by the family of the
-  one deployment it resolves to (by `type`: the binary its Type ID is bound to; by `data*`: the
-  binary whose data hash it is), and has no name where it resolves to none. Where the named pair
+  code it runs (by `type`: the binary its Type ID is bound to, or the binaries its live code cells
+  hold when they are all one family's, an `ambiguous` generic reference named by that family and
+  sent to its page; by `data*`: the binary whose data hash it is). A pair that runs none is named
+  only as a retired registered Type ID reference (by the family of its observed lineage) or a
+  retired Type ID reference the registry declares (by its declaring family, from its declared
+  block on; registry 14); a retired unregistered Type ID reference, and any other pair that runs
+  none, has no name. Where the named pair
   is not the registry's reference for that code (another data hash type; a Type ID where the
   registry registers the data hash, or the reverse), `lockKindBy` is the pair's hash type, which a
   page writes beside the name ("xUDT · by data2"); `null` otherwise. A name is not a role: a
@@ -314,14 +319,36 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   name id, as returned in `nextCursor` / `childrenNextCursor`)
 - `IdentityCollectionHoldersParams` — `limit`, `cursor`
 - `MnftItemActivitiesParams` (re-used from assets.rs) — `limit`, `cursor`, `action`
-- `CollectionActivitiesParams` (from assets.rs) — `limit`, `cursor`, `action`
+- `CollectionActivitiesParams` (from assets.rs) — `limit`, `cursor`, `action` (`mint`,
+  `transfer`, `burn`, `recycle`, `renew` or `update`): the rows whose stored actions hold that
+  action, by its stored name. `burn` lists the rows holding a Burn and `recycle` those holding a
+  Recycle, while the collection's calendar (its daily counts) counts both as burned: a `.bit`
+  or `.cell` collection's burns are its `recycle` rows, a did:ckb or `.bit Cell` collection's
+  its `burn` rows
 - `ObjectItemsParams` (from assets.rs) — `limit`, `cursor`, `search`, `status`
 
 **Responses**
 
 - `IdentityCollectionDetailResponse` — collection_id, standard, name, counts, owned capacity/knowledge
 - `RankedPage<CollectionHolderResponse>` (from assets.rs) — a cursor page with `firstRank`
-- `CollectionActivityResponse` (from assets.rs)
+- `CollectionActivityResponse` (from assets.rs) — `actions` are the row's stored actions
+  (`mint` / `transfer` / `burn` / `recycle` / `renew` / `update`), the actions of the items its
+  transaction touched, in every identity collection (store layout 14). A `.bit`, did:ckb or
+  `.bit Cell` row's: for each item cell its transaction created, the action recorded on its out
+  point (`mint`: no previous cell; `transfer`: the lock hash changed; `renew`: the expiry later;
+  else `update`), and for each item consumed and not created again `recycle` (`.bit`) or `burn`
+  (did:ckb, `.bit Cell`); a `.cell` row's: what the transaction did to every name it touched (a
+  name's own `dotcell` actions' coarse action, by the precedence `mint` > `recycle` > `burn` >
+  `transfer` > `renew` > `update`: `register`, `register_subname` and `takeover` are `mint`,
+  `transfer` and `buy` `transfer`, `renew` `renew`, `recycle` `recycle`, `list`, `cancel_sale`,
+  `edit_records`, `edit_manager` and `touch` `update`; or `update` for a ring neighbour the
+  transaction rewrote, named by a registration or recycle or recorded as an unattributed
+  `ring_relink`, which is a row of its own when it is the transaction's only `dotcell` action);
+  each once, in the order `mint`, `transfer`, `burn`, `recycle`, `renew`, `update` (the enum's).
+  A `.bit` transaction's DAS action name decides neither the row nor its actions. Mapped
+  through the one collection vocabulary (`AssetAction::collection_change`: `recycle` is burned,
+  `renew` updated) they are the changes the same transaction's `collectionContext` counts on
+  `…/activity-feed`, and what the collection's daily counts count
 - `CollectionItemResponse` (from assets.rs) — used for item detail and item list
 - `CursorPaginatedResponse<MnftItemActivityResponse>` — per-item activities
 - `DotCellRingResponse` — `namespaceArgs`, `rootOutPoint`, `firstId`, `liveCount`; `404` on a
@@ -792,7 +819,7 @@ handler reads. Both are always present (the route answers 503 until the store ha
 
 `/statistics/network` also states `storeLayout: number | null`: the layout the domain store was built
 with (`sync_meta` `store_layout`, stamped by the indexer; `null` on a store not stamped yet). The
-API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 13 at this
+API opens only a store of its own build's layout (`ckbadger_store::STORE_LAYOUT`, 14 at this
 writing), so a running API answers its own layout; the verify check `store_layout_matches_build`
 holds the field to the verifier's build, so a skipped re-sync or a mismatched API build is seen.
 
@@ -985,6 +1012,20 @@ network store too), no re-sync:
   (`both`), `neither` the families with no role, so the four make the whole
   (`locks + types - both + neither = all`, checked in the route; the list's
   first sentence says each).
+- `GET /scripts` — the list holds every family with a version or a declared retired Type ID
+  reference (registry 14: `[<network>.retired]` in the registry, a script whose Type ID code cell is
+  gone, such as `.bit Account (first deployment)`): a declaring family has no version
+  (`versionsCount` 0) and, from its declared block on, its reference's code class is `retired`;
+  below the block the row has no code class and no cells (there the reference ran no code, or a
+  binary of no family, or another family's binary, by the block). The site's search (`GET /search`)
+  finds it by its name and, from the declared block on, by its reference's hash while no cell uses
+  those 32 bytes under a data hash type (a `script_versions` row filed under the hash itself
+  resolves first, and the search answers that script: a bare 32-byte hash names two scripts);
+  `/scripts?search=0x…` finds it by that hash from the declared block on (fix round, P3 and S3). The
+  pseudo deployments' families (Type ID, Zero Lock), which have no version and no cell, stay out of
+  it. Its `GET /scripts/{name}` answers no version and, in `references`, its declared reference
+  (hash type `type`, `currentVersionHash` null, custody class `retired`), from the declared block
+  on; a cell under that reference is named by the family, with no `…By` beside the name.
 - `GET /dao/statistics` — `depositCellsCount` (deposits),
   `withdrawalRequestCellsCount` (withdrawal requests) and `liveCellsCount`
   (their total, the live DAO cells); `secondaryIssuance` (shannons): the
@@ -1095,6 +1136,11 @@ network store too), no re-sync:
 **Responses**
 
 - `SearchResponse` — `results: Vec<SearchResult>`, `query`, `normalized_query`, `ambiguous`
+- A script found by its name is one row a family the scripts list shows (`is_listed_family`),
+  its `id` the family id and its `url` the family's page, the first six by name; a script found
+  by a hash is its own arm (`id` the hash). A 64-hex query that resolves no binary reads the
+  script registry only when it is a declared retired Type ID reference (registry 14's last
+  round, Q1 and C1).
 
 ---
 
@@ -1470,11 +1516,16 @@ disabled or empty state. A point lookup still returns not found.
   per pair asked that the registry names or the chain has used (a pair with neither is absent);
   `hashType` is the pair's. Each entry has `resolutionState` (`resolved`: one binary; `ambiguous`:
   several live binaries; `unresolved`: no binary resolves the pair, its name and usage stand) and
-  optional `ambiguity: ScriptResolutionAmbiguityResponse`. `name` is the name of the code the
-  pair runs, by the one naming rule (see the holders' `lockKind` above), "Unknown" when it runs
-  none the registry names — never the name of the code hash by another hash type, and no other
-  pair is tried; `nameBy` is the pair's hash type where the pair is not the registry's reference
-  for that code, `null` otherwise.
+  optional `ambiguity: ScriptResolutionAmbiguityResponse`. `name` is the pair's name by the one
+  naming rule (stated at the holders' `lockKind` above), "Unknown" where that rule names none —
+  never the name of the code hash by another hash type, and no other pair is tried; `nameBy` is
+  the pair's hash type where the pair is not the registry's reference for that code, `null`
+  otherwise. `familyId` is the family the pair has, resolved or not (the
+  family of the code it runs; of a retired registered Type ID reference, its observed lineage's;
+  of a retired Type ID reference the registry declares, the declaring family), whose page
+  the reference page `/script/{codeHash}?hashType=…` goes to; `null` for a pseudo deployment (Type
+  ID, Zero Lock: named, no family page) and an unnamed pair, which stay on the reference page
+  (registry 14, fix round P1).
   Every deployment-scoped field describes **the queried pair**, never a sibling deployment
   that happens to share the same bytecode, nor the code hash by another hash type:
   `cellsCount`/`liveCellsCount`/`ownedCapacitySum`/`ownedKnowledgeSum` (cells ever and live whose

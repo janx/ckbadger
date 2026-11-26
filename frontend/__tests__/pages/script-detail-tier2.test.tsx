@@ -179,7 +179,7 @@ describe('Script page · Its cells and tier 2 (table-rows L1-5)', () => {
     );
     await waitFor(() => expect(rows[0]).toHaveTextContent('A multisig can replace'));
     expect(facts).toHaveTextContent(
-      'A type reference follows every upgrade; its data hash with hash type data1 or data2 pins this exact binary; an upgrade will not reach cells that pin it.'
+      'A type reference whose code cell is live follows every upgrade; its data hash with hash type data1 or data2 pins this exact binary; an upgrade will not reach cells that pin it.'
     );
     // the former definition list, per reference, in one fold
     const full = within(facts).getByText('Each reference in full').closest('details')!;

@@ -994,6 +994,19 @@ describe('renderMarkdownPage', () => {
           ],
         },
       ],
+      // the family's references as the route sends them (every reference its page lists, with
+      // the version each runs): the agent page's Observed References (registry 14, fix round P5)
+      references: [
+        {
+          referenceHash: '0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649',
+          hashType: 'data1',
+          liveCellsCount: 6,
+          cellsCount: 8,
+          ownedCapacitySum: '800',
+          ownedKnowledgeSum: '500',
+          currentVersionHash: '0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649',
+        },
+      ],
     } as any);
     vi.mocked(api.getScriptUsage).mockResolvedValue({
       name: 'Default Lock',
@@ -1030,9 +1043,66 @@ describe('renderMarkdownPage', () => {
     expect(result.body).toContain('## Versions');
     expect(result.body).toContain('## Deployments');
     expect(result.body).toContain('## Observed References');
-    expect(result.body).toContain('data1');
+    expect(result.body).toContain(
+      '| 0x709f3fda...cce08649 | 0x709f3fda...cce08649 | data1 | 6 | 8 |'
+    );
     expect(result.body).not.toContain('family:default-lock');
     expect(result.body).not.toContain('| isSystem |');
+  });
+
+  // Registry 14, fix round P5: the agent page lists the references the family's page lists, a
+  // retired Type ID the registry declares included (it runs no version).
+  it('lists the declared retired reference of a family with no version among its references', async () => {
+    const reference = '0xe305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2';
+    vi.mocked(api.getScriptFamilyDetail).mockResolvedValue({
+      familyId: 'bit-account-first-deployment',
+      name: '.bit Account (first deployment)',
+      description: 'The first mainnet deployment of the .bit AccountCell type.',
+      category: null,
+      scriptKind: 'type',
+      website: null,
+      liveCellsCount: 65,
+      cellsCount: 138,
+      ownedCapacitySum: '1775499940000',
+      ownedKnowledgeSum: '1702100000000',
+      versionsCount: 0,
+      versions: [],
+      references: [
+        {
+          referenceHash: reference,
+          hashType: 'type',
+          liveCellsCount: 65,
+          cellsCount: 138,
+          ownedCapacitySum: '1775499940000',
+          ownedKnowledgeSum: '1702100000000',
+          currentVersionHash: null,
+          custody: { class: 'retired' },
+        },
+      ],
+      codeClasses: [],
+      history: [],
+    } as any);
+    vi.mocked(api.getScriptUsage).mockResolvedValue({
+      name: '.bit Account (first deployment)',
+      cellsCount: 138,
+      liveCellsCount: 65,
+      capacitySum: '1775499940000',
+      ownedCapacitySum: '1775499940000',
+      commonKnowledgeSizeSum: '1702100000000',
+      ownedKnowledgeSum: '1702100000000',
+      byDeployment: [],
+    } as any);
+
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath('/scripts/.bit%20Account%20(first%20deployment)'),
+      searchParams: new URLSearchParams(),
+      origin: 'http://localhost:3000',
+    });
+
+    expect(result.status).toBe(200);
+    const references = result.body.slice(result.body.indexOf('## Observed References'));
+    expect(references).toContain('| retired | 0xe305abb0...5714fec2 | type | 65 | 138 |');
+    expect(references).not.toContain('_No rows_');
   });
 
   it('returns 404 for unknown chart slug', async () => {

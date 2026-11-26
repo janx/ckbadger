@@ -126,6 +126,25 @@ fn validate_references(path: &Path, script: &ScriptMetadata) {
         if let Some(pseudo) = &listed.pseudo {
             references.push(("pseudo code_hash", &pseudo.code_hash));
         }
+        if let Some(retired) = &listed.retired {
+            // Registry 14: a declared retired Type ID reference is by `type`
+            // and names the block that consumed its code cell.
+            if retired.hash_type.0 != "type" {
+                panic!(
+                    "{at}: {network} `retired` hash_type = {}: a declared retired Type ID \
+                     reference is by `type`",
+                    retired.hash_type.0
+                );
+            }
+            if retired.retired_at == 0 {
+                panic!("{at}: {network} `retired` retired_at = 0: name the block that consumed its code cell");
+            }
+            references.push(("retired code_hash", &retired.code_hash));
+            // The Type ID's args (32 bytes); that `code_hash` is their hash is
+            // checked by label import where the file is read (the build has no
+            // hashing dependency), and a test holds every bundled file.
+            references.push(("retired args", &retired.args));
+        }
         for (field, value) in references {
             if !is_hex_of_len(value, 32) {
                 panic!("{at}: {network} `{field}` = {value} is not 0x-hex of 32 bytes");
@@ -185,6 +204,9 @@ fn validate_layouts(path: &Path, script: &ScriptMetadata) {
 struct ScriptNetworkMetadata {
     versions: Vec<ScriptDeployment>,
     pseudo: Option<PseudoScriptDeployment>,
+    /// A retired Type ID reference declared as a script of its own (registry
+    /// 14, `[<network>.retired]`).
+    retired: Option<RetiredTypeIdDeployment>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -194,27 +216,40 @@ struct ScriptNetworkMetadataRaw {
     versions: Vec<ScriptDeployment>,
     #[serde(default)]
     pseudo: Option<PseudoScriptDeployment>,
+    #[serde(default)]
+    retired: Option<RetiredTypeIdDeployment>,
 }
 
 impl TryFrom<ScriptNetworkMetadataRaw> for ScriptNetworkMetadata {
     type Error = String;
 
     fn try_from(raw: ScriptNetworkMetadataRaw) -> Result<Self, Self::Error> {
-        let has_versions = !raw.versions.is_empty();
-        let has_pseudo = raw.pseudo.is_some();
-        match (has_versions, has_pseudo) {
-            (true, false) | (false, true) => Ok(Self {
-                versions: raw.versions,
-                pseudo: raw.pseudo,
-            }),
-            (false, false) => Err(
-                "network metadata must define exactly one of `versions` or `pseudo`".to_string(),
-            ),
-            (true, true) => {
-                Err("network metadata cannot define both `versions` and `pseudo`".to_string())
-            }
+        let shapes = usize::from(!raw.versions.is_empty())
+            + usize::from(raw.pseudo.is_some())
+            + usize::from(raw.retired.is_some());
+        if shapes != 1 {
+            return Err(format!(
+                "network metadata must define exactly one of `versions`, `pseudo` or `retired`, \
+                 it defines {shapes}"
+            ));
         }
+        Ok(Self {
+            versions: raw.versions,
+            pseudo: raw.pseudo,
+            retired: raw.retired,
+        })
     }
+}
+
+/// `[<network>.retired]`: the declared retired Type ID reference's pair and the
+/// block that consumed its code cell (checked in [`validate_references`]).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RetiredTypeIdDeployment {
+    code_hash: String,
+    hash_type: ValidatedHashType,
+    args: String,
+    retired_at: u64,
 }
 
 #[derive(Deserialize, Serialize)]

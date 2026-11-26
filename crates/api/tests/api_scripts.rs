@@ -4563,6 +4563,120 @@ async fn test_deprecated_script_labels_resolve_by_name_and_api_flag() {
     assert_eq!(items[0]["deprecated"], true);
 }
 
+/// Registry 14, P1: PW Lock's mainnet build of block 20,961,351 (`0x48e13371…`, a maintenance
+/// build) is a version of a deprecated script, so a PW Lock cell that runs it is named
+/// deprecated. The namer reads the running version's flag: before the registry registered that
+/// build, the version the Type ID lineage discovered carried `false`, and every PW Lock cell from
+/// that block on was named not deprecated.
+#[tokio::test]
+async fn the_pw_lock_live_build_is_named_deprecated() {
+    let store = test_store();
+    run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+    let pw_lock =
+        hex::decode("bf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc").unwrap();
+    let live =
+        hex::decode("48e13371dada58b708d49334dc6418d7f371ded0b550e2c9c5e8aa0a45b63d84").unwrap();
+    // The live code cell observed under PW Lock's Type ID, as the lineage records it: on the
+    // version row label import left for the binary, else on the row the lineage discovers
+    // (the registered family's identity, no flag of its own).
+    let mut version =
+        store
+            .get_script_version(&live)
+            .unwrap()
+            .unwrap_or_else(|| ScriptVersionInfo {
+                version_hash: live.clone(),
+                name: Some("PW Lock".into()),
+                family_id: Some("pw-lock".into()),
+                canonical_reference_hash: Some(pw_lock.clone()),
+                canonical_hash_type: Some(1),
+                ..Default::default()
+            });
+    version
+        .type_id_deployments
+        .push((pw_lock.clone(), 20_961_351));
+    store.put_script_version(&live, &version).unwrap();
+    store
+        .put_script_version_by_family_direct("pw-lock", &live)
+        .unwrap();
+    store
+        .put_script_reference_to_version_direct(1, &pw_lock, &live)
+        .unwrap();
+    // Fix round, D1: an address under PW Lock, whose page's flag is the namer's alone (the lookup
+    // ORs it with the version row's). The family row is as label import leaves it, before the
+    // first block's rollup: its own flag is false, so only the running version's flag can say
+    // deprecated.
+    assert!(
+        !store
+            .get_script_family("pw-lock")
+            .unwrap()
+            .unwrap()
+            .deprecated,
+        "the family row's own flag is not the version's"
+    );
+    let args = vec![0x44; 20];
+    let lock_hash = compute_script_hash(&pw_lock, 1, &args);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_lock_script(
+        &lock_hash,
+        &ckbadger_store::types::LockScriptEntry {
+            code_hash: pw_lock.clone(),
+            hash_type: 1,
+            args,
+        },
+    );
+    batch.put_addr_balance(
+        &lock_hash,
+        &ckbadger_store::types::AddressBalance {
+            balance: 100_00000000,
+            used_capacity: 61_00000000,
+            live_cells_count: 1,
+            total_cells_count: 1,
+            txs_count: 1,
+            cellbase_txs_count: 0,
+            first_seen_block: 20_961_400,
+            first_seen_tx_idx: 0,
+            last_activity_block: 20_961_400,
+            last_activity_tx_idx: 0,
+        },
+    );
+    batch.commit().unwrap();
+
+    let app = create_router(test_config(store)).await;
+    let (status, address) =
+        get_json(&app, &format!("/addresses/0x{}", hex::encode(&lock_hash))).await;
+    assert_eq!(status, StatusCode::OK, "{address}");
+    assert_eq!(address["lockScriptInfo"]["name"], "PW Lock", "{address}");
+    assert_eq!(
+        address["lockScriptInfo"]["deprecated"], true,
+        "the namer names the running version deprecated: {address}"
+    );
+    let pair = format!("0x{}", hex::encode(&pw_lock));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/scripts/lookup")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"scripts":[{{"codeHash":"{pair}","hashType":"type"}}]}}"#
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let by_type = &json[&format!("{pair}:type")];
+    assert_eq!(by_type["name"], "PW Lock", "{json}");
+    assert_eq!(
+        by_type["codeHash"],
+        format!("0x{}", hex::encode(&live)),
+        "{json}"
+    );
+    assert_eq!(by_type["deprecated"], true, "{json}");
+    // last round, Q5: a resolved pair states its family, the fact every script link's redirect
+    // stands on
+    assert_eq!(by_type["resolutionState"], "resolved", "{json}");
+    assert_eq!(by_type["familyId"], "pw-lock", "{json}");
+}
+
 #[tokio::test]
 async fn test_lookup_scripts_accepts_tx_hash_parameter() {
     let store = test_store();
@@ -6359,6 +6473,9 @@ async fn a_generic_type_reference_running_two_versions_of_one_family_is_that_fam
     assert_eq!(lookup["name"], GENERIC_FAMILY, "{lookup}");
     assert_eq!(lookup["nameBy"], "type", "{lookup}");
     assert_eq!(lookup["resolutionState"], "ambiguous", "{lookup}");
+    // last round, Q5: ambiguous, and its live code one family's: the family it states, whose page
+    // the reference page goes to
+    assert_eq!(lookup["familyId"], "pair-family", "{lookup}");
     assert_eq!(lock_info["name"], GENERIC_FAMILY, "{lock_info}");
     assert_eq!(lock_info["nameBy"], "type", "{lock_info}");
     assert_eq!(usage_status, StatusCode::OK, "{usage}");
@@ -6382,6 +6499,7 @@ async fn a_generic_type_reference_running_a_registered_and_a_foreign_binary_has_
     if !lookup.is_null() {
         assert!(lookup["nameBy"].is_null(), "{lookup}");
         assert_eq!(lookup["resolutionState"], "ambiguous", "{lookup}");
+        assert!(lookup["familyId"].is_null(), "no family: {lookup}");
     }
     assert!(lock_info.is_null(), "no name for the lock: {lock_info}");
     assert_eq!(usage_status, StatusCode::OK, "{usage}");
@@ -6937,5 +7055,644 @@ async fn a_code_cells_creation_place_and_time_are_its_code_index_rows() {
     assert_eq!(
         detail["versions"][0]["deployments"][0]["deployedAt"], 1_700_000_020_000i64,
         "{detail}"
+    );
+}
+
+/// The first `.bit` account type deployment's Type ID (registry 14).
+const FIRST_BIT_ACCOUNT: &str = "e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2";
+
+/// The first `.bit` account deployment's last binary, `.bit Account`'s (by the lineage of `.bit
+/// Account`'s registered Type ID, which deployed it at block 4,872,287).
+const BIT_ACCOUNT_BINARY: &str = "1c2884360ad0a0e25867c841985aa6761a6685c6a197f5195c4f2e1ab09cf083";
+/// `.bit Account`'s registered Type ID reference.
+const BIT_ACCOUNT_TYPE_ID: &str =
+    "4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918";
+/// The declared block.
+const FIRST_BIT_ACCOUNT_RETIRED_AT: i64 = 4_919_802;
+
+/// A mainnet store as the indexer leaves it at `synced` for the first `.bit` account
+/// deployment: the bundled registry imported; the version rows the Type ID lineage leaves for
+/// the binaries its code cell held (`63fa1a6a…`, no family; `.bit Account`'s `1c288436…`, also
+/// deployed under `.bit Account`'s own Type ID), so the reference is an observed native Type ID
+/// as on mainnet; its 138 type cells (65 live). Past the declared block the reference is bound
+/// to nothing and the declaring family's row holds what the rollup counts; below it, it is
+/// bound to `.bit Account`'s binary and the declaring family holds nothing.
+fn first_bit_account_store_at(synced: i64) -> Arc<CkbadgerStore> {
+    let store = test_store();
+    run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+    let reference = hex::decode(FIRST_BIT_ACCOUNT).unwrap();
+    let account_binary = hex::decode(BIT_ACCOUNT_BINARY).unwrap();
+    let first_binary =
+        hex::decode("63fa1a6a2c90f5ffd4557f4668b51acaebc86cefcc88ad1f105a5bdf7bcdd853").unwrap();
+    store
+        .put_script_version(
+            &first_binary,
+            &ScriptVersionInfo {
+                version_hash: first_binary.clone(),
+                type_id_deployments: vec![
+                    (reference.clone(), 4_854_213),
+                    (reference.clone(), 4_860_778),
+                    (reference.clone(), 4_861_632),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version(
+            &account_binary,
+            &ScriptVersionInfo {
+                version_hash: account_binary.clone(),
+                family_id: Some("bit-account".into()),
+                name: Some(".bit Account".into()),
+                type_id_deployments: vec![
+                    (reference.clone(), 4_872_142),
+                    (hex::decode(BIT_ACCOUNT_TYPE_ID).unwrap(), 4_872_287),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version_by_family_direct("bit-account", &account_binary)
+        .unwrap();
+    let mut account = store.get_script_family("bit-account").unwrap().unwrap();
+    account.versions_count += 1;
+    store
+        .put_script_family_direct("bit-account", &account)
+        .unwrap();
+    store
+        .put_script_reference_info_direct(
+            1,
+            &reference,
+            &ScriptReferenceInfo {
+                reference_hash: reference.clone(),
+                hash_type: 1,
+                type_cells_count: 138,
+                type_live_cells_count: 65,
+                type_capacity_sum: 1_775_499_940_000,
+                type_owned_capacity_sum: 1_775_499_940_000,
+                type_used_capacity_sum: 1_702_100_000_000,
+                type_owned_knowledge_sum: 1_702_100_000_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    if synced >= FIRST_BIT_ACCOUNT_RETIRED_AT {
+        let mut family = store
+            .get_script_family("bit-account-first-deployment")
+            .unwrap()
+            .expect("the bundled registry declares the family");
+        family.cells_count = 138;
+        family.live_cells_count = 65;
+        family.type_cells_count = 138;
+        family.owned_capacity_sum = 1_775_499_940_000;
+        family.owned_knowledge_sum = 1_702_100_000_000;
+        store
+            .put_script_family_direct("bit-account-first-deployment", &family)
+            .unwrap();
+    } else {
+        // below the block its Type ID code cell is live, holding `.bit Account`'s binary (a
+        // placeholder outpoint and lock), and the reference is bound to that binary
+        store
+            .put_script_reference_to_version_direct(1, &reference, &account_binary)
+            .unwrap();
+        let mut batch = StoreBatch::new(store.as_ref());
+        batch.put_live_code_cell(
+            &reference,
+            &[0xe3; 32],
+            0,
+            &code_cell_row(
+                &account_binary,
+                true,
+                &default_lock_code_hash(),
+                1,
+                &[0xe3; 20],
+            ),
+        );
+        batch.commit().unwrap();
+    }
+    store.update_sync_tip(synced, &[0x5a; 32], 0).unwrap();
+    store
+}
+
+/// [`first_bit_account_store_at`] at the node's tip when it was read, past the declared block.
+fn first_bit_account_store() -> Arc<CkbadgerStore> {
+    first_bit_account_store_at(21_107_598)
+}
+
+async fn get_ok(app: &axum::Router, uri: &str) -> serde_json::Value {
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{uri}: {json}");
+    json
+}
+
+/// Registry 14 (R17, D3): the first `.bit` account type deployment, a retired Type ID the
+/// registry declares as a script of its own, is a script page and a row of the scripts list.
+/// Its page answers with its reference (retired, its 65 live cells) and no version, its usage
+/// with what the rollup counted; the list holds it (no version, a type script, its reference
+/// retired) beside the families with versions, and still hides the two pseudo families, Type
+/// ID and Zero Lock; a search by its reference's prefix finds it.
+#[tokio::test]
+async fn a_declared_retired_type_id_is_a_script_page_and_a_list_row() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let page = get_ok(
+        &app,
+        "/api/v1/scripts/.bit%20Account%20(first%20deployment)",
+    )
+    .await;
+    assert_eq!(page["familyId"], "bit-account-first-deployment", "{page}");
+    assert_eq!(page["versionsCount"], 0, "{page}");
+    assert_eq!(page["versions"], serde_json::json!([]), "{page}");
+    assert_eq!(page["liveCellsCount"], 65, "{page}");
+    assert_eq!(page["cellsCount"], 138, "{page}");
+    assert_eq!(page["scriptKind"], "type", "{page}");
+    let references = page["references"].as_array().unwrap();
+    assert_eq!(references.len(), 1, "{page}");
+    assert_eq!(
+        references[0]["referenceHash"],
+        format!("0x{FIRST_BIT_ACCOUNT}")
+    );
+    assert_eq!(references[0]["hashType"], "type");
+    assert_eq!(references[0]["liveCellsCount"], 65);
+    assert!(references[0]["currentVersionHash"].is_null(), "{page}");
+    assert_eq!(references[0]["custody"]["class"], "retired", "{page}");
+    let usage = get_ok(
+        &app,
+        "/api/v1/scripts/.bit%20Account%20(first%20deployment)/usage",
+    )
+    .await;
+    assert_eq!(usage["liveCellsCount"], 65, "{usage}");
+    assert_eq!(usage["byDeployment"], serde_json::json!([]), "{usage}");
+    let list = get_ok(&app, "/api/v1/scripts?limit=100").await;
+    let rows = list["data"].as_array().unwrap();
+    let ids: Vec<&str> = rows
+        .iter()
+        .map(|row| row["familyId"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"bit-account-first-deployment"), "{ids:?}");
+    assert!(ids.contains(&"bit-account"), "{ids:?}");
+    assert!(
+        !ids.contains(&"type-id") && !ids.contains(&"zero-lock"),
+        "the pseudo families stay out: {ids:?}"
+    );
+    let row = rows
+        .iter()
+        .find(|row| row["familyId"] == "bit-account-first-deployment")
+        .unwrap();
+    assert_eq!(row["versionsCount"], 0, "{row}");
+    assert_eq!(row["scriptKind"], "type", "{row}");
+    assert_eq!(row["liveCellsCount"], 65, "{row}");
+    let classes: Vec<&str> = row["codeClasses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|class| class["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(classes, ["retired"], "{row}");
+    let found = get_ok(
+        &app,
+        &format!("/api/v1/scripts?search=0x{}", &FIRST_BIT_ACCOUNT[..8]),
+    )
+    .await;
+    let found: Vec<&str> = found["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["familyId"].as_str().unwrap())
+        .collect();
+    assert_eq!(found, ["bit-account-first-deployment"]);
+}
+
+/// Registry 14 (R17): from the declared block on, a declared retired Type ID's history is its
+/// family's: the family's capacity chart, and its bucket of the most-utilized chart; family a,
+/// whose binary the copy's code cell held, does not list the reference. Each reads the family
+/// membership at the store's synced block.
+#[tokio::test]
+async fn a_declared_retired_type_ids_history_is_its_familys_chart() {
+    let store = test_store();
+    seed_block_headers_at(
+        &store,
+        &(0..=40)
+            .map(|number| {
+                let timestamp = if number == 40 {
+                    utc_ms("2024-01-17T02:00:00Z")
+                } else if number >= 31 {
+                    utc_ms("2024-01-16T02:00:00Z") + (number - 31) * 1000
+                } else {
+                    utc_ms("2024-01-15T02:00:00Z") + number * 1000
+                };
+                (number, timestamp)
+            })
+            .collect::<Vec<_>>(),
+    );
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[0x34; 32]);
+    // family a: its binary, registered by a's own Type ID, once deployed under the copy too
+    let binary = vec![0x81; 32];
+    store
+        .put_script_version(
+            &binary,
+            &ScriptVersionInfo {
+                version_hash: binary.clone(),
+                family_id: Some("a".into()),
+                name: Some("A".into()),
+                registered_references: vec![(vec![0x51; 32], 1)],
+                canonical_reference_hash: Some(vec![0x51; 32]),
+                canonical_hash_type: Some(1),
+                type_id_deployments: vec![(vec![0x51; 32], 5), (reference.clone(), 10)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version_by_family_direct("a", &binary)
+        .unwrap();
+    store
+        .put_script_family_direct(
+            "a",
+            &ScriptFamilyInfo {
+                family_id: "a".into(),
+                name: "A".into(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.put_script_family_name_direct("A", "a").unwrap();
+    store
+        .put_script_family_direct(
+            "first",
+            &ScriptFamilyInfo {
+                family_id: "first".into(),
+                name: "First".into(),
+                retired_type_id: Some(ckbadger_store::types::RetiredTypeId {
+                    reference_hash: reference.clone(),
+                    retired_at_block: 30,
+                }),
+                cells_count: 4,
+                type_cells_count: 4,
+                live_cells_count: 2,
+                owned_capacity_sum: 800,
+                owned_knowledge_sum: 500,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_family_name_direct("First", "first")
+        .unwrap();
+    store
+        .put_script_reference_info_direct(
+            1,
+            &reference,
+            &ScriptReferenceInfo {
+                reference_hash: reference.clone(),
+                hash_type: 1,
+                type_cells_count: 4,
+                type_live_cells_count: 2,
+                type_capacity_sum: 1000,
+                type_owned_capacity_sum: 800,
+                type_used_capacity_sum: 600,
+                type_owned_knowledge_sum: 500,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (date, capacity, knowledge) in [(20240115, 1000, 600), (20240116, -200, -100)] {
+        store
+            .put_script_daily_delta(
+                &reference,
+                1,
+                true,
+                date,
+                &ScriptDailyDelta {
+                    owned_capacity_delta: capacity,
+                    owned_knowledge_delta: knowledge,
+                },
+            )
+            .unwrap();
+    }
+    store.update_sync_tip(40, &[0x5a; 32], 0).unwrap();
+    let app = create_router(test_config(store)).await;
+    let chart = get_ok(
+        &app,
+        "/api/v1/scripts/First/charts/capacity-history?from=2024-01-15&to=2024-01-16",
+    )
+    .await;
+    assert_eq!(
+        chart["data"],
+        serde_json::json!([
+            {"date": "2024-01-15", "values": {"occupiedCapacity": "600", "freeCapacity": "400", "capacity": "1000"}},
+            {"date": "2024-01-16", "values": {"occupiedCapacity": "500", "freeCapacity": "300", "capacity": "800"}},
+        ]),
+        "{chart}"
+    );
+    let chart = get_ok(&app, "/api/v1/charts/most-utilized-scripts").await;
+    for (name, expected) in [
+        ("capacityShare", ["1000", "800"]),
+        ("usedShare", ["600", "500"]),
+    ] {
+        let share = &chart[name];
+        let series = share["series"].as_array().unwrap();
+        let first = series
+            .iter()
+            .find(|series| series["label"] == "First")
+            .unwrap_or_else(|| panic!("no bucket of the declared family: {chart}"));
+        let key = first["key"].as_str().unwrap();
+        assert_eq!(share["data"][0]["values"][key], expected[0], "{chart}");
+        assert_eq!(share["data"][1]["values"][key], expected[1], "{chart}");
+        assert!(
+            series.iter().all(|series| series["label"] != "A"),
+            "{chart}"
+        );
+    }
+    let a = get_ok(&app, "/api/v1/scripts/A").await;
+    let hash = format!("0x{}", hex::encode(&reference));
+    assert!(
+        a["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["referenceHash"] != hash),
+        "{a}"
+    );
+}
+
+/// Fix round, S3 and S5 (read A, findings 4 and 7): on a store synced below the declared block
+/// the declaring family exists (the list's rule, D3: a family with a declaration is listed) and
+/// holds none of the reference's cells: no code class, no role, no cells. A search by the
+/// reference's hash does not find it: the one membership gives the reference no declared family
+/// below its block (it runs `.bit Account`'s binary there). A search by its name finds it.
+#[tokio::test]
+async fn below_its_block_a_declared_family_is_listed_with_nothing_and_not_found_by_its_hash() {
+    let app = create_router(test_config(first_bit_account_store_at(4_919_801))).await;
+    let list = get_ok(&app, "/api/v1/scripts?limit=100").await;
+    let row = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["familyId"] == "bit-account-first-deployment")
+        .unwrap_or_else(|| panic!("listed: {list}"));
+    assert_eq!(row["liveCellsCount"], 0, "{row}");
+    assert_eq!(row["cellsCount"], 0, "{row}");
+    assert_eq!(row["codeClasses"], serde_json::json!([]), "{row}");
+    assert!(row["scriptKind"].is_null(), "{row}");
+    let by_hash = get_ok(
+        &app,
+        &format!("/api/v1/scripts?search=0x{}", &FIRST_BIT_ACCOUNT[..8]),
+    )
+    .await;
+    assert!(
+        by_hash["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["familyId"] != "bit-account-first-deployment"),
+        "{by_hash}"
+    );
+    let by_name = get_ok(&app, "/api/v1/scripts?search=first%20deployment").await;
+    let found: Vec<&str> = by_name["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["familyId"].as_str().unwrap())
+        .collect();
+    assert_eq!(found, ["bit-account-first-deployment"]);
+}
+
+/// Fix round, P1 (read C, C1): the lookup's answer for the declared reference, whose every cell
+/// links `/script/0xe305…?hashType=type`: named by its family, unresolved (it runs nothing), and
+/// stating the family whose page the reference page goes to; a pseudo deployment's answer is named
+/// and states no family (no family page).
+#[tokio::test]
+async fn the_lookup_states_the_family_of_the_declared_reference_and_none_of_a_pseudo_pair() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let type_id = "0x00000000000000000000000000000000000000000000000000545950455f4944";
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/scripts/lookup")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"scripts":[{{"codeHash":"0x{FIRST_BIT_ACCOUNT}","hashType":"type"}},{{"codeHash":"{type_id}","hashType":"type"}}]}}"#
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let declared = &json[&format!("0x{FIRST_BIT_ACCOUNT}:type")];
+    assert_eq!(
+        declared["name"], ".bit Account (first deployment)",
+        "{json}"
+    );
+    assert_eq!(
+        declared["familyId"], "bit-account-first-deployment",
+        "{json}"
+    );
+    assert_eq!(declared["resolutionState"], "unresolved", "{json}");
+    assert!(declared["nameBy"].is_null(), "{json}");
+    let pseudo = &json[&format!("{type_id}:type")];
+    assert_eq!(pseudo["name"], "Type ID", "{json}");
+    assert!(pseudo["familyId"].is_null(), "{json}");
+}
+
+/// Fix round, P3 (read C, C4): the site's search finds the script the list shows: by its name
+/// (the list's rule: a family with a declaration), and by its declared reference's hash (the one
+/// naming rule: no binary resolves it, and it is named by its family past its block).
+#[tokio::test]
+async fn the_site_search_finds_a_declared_retired_type_ids_family_by_name_and_by_hash() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let by_name = get_ok(&app, "/api/v1/search?q=first%20deployment").await;
+    let scripts: Vec<&serde_json::Value> = by_name["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["resultType"] == "script")
+        .collect();
+    assert_eq!(scripts.len(), 1, "{by_name}");
+    assert_eq!(
+        scripts[0]["label"], "Script .bit Account (first deployment)",
+        "{by_name}"
+    );
+    assert_eq!(
+        scripts[0]["url"], "/scripts/.bit%20Account%20(first%20deployment)",
+        "{by_name}"
+    );
+    let by_hash = get_ok(&app, &format!("/api/v1/search?q=0x{FIRST_BIT_ACCOUNT}")).await;
+    let script = by_hash["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["resultType"] == "script")
+        .unwrap_or_else(|| panic!("a script result: {by_hash}"));
+    assert_eq!(
+        script["label"], "Script .bit Account (first deployment)",
+        "{by_hash}"
+    );
+    assert_eq!(
+        script["url"],
+        format!("/script/0x{FIRST_BIT_ACCOUNT}?hashType=type"),
+        "{by_hash}"
+    );
+}
+
+/// Last round, C1 (read A2, finding 2): a 64-hex search that is no script (a transaction's, a
+/// block's, a lock's hash: the site's commonest searches) costs what it cost before P3. It reads
+/// no family row and no `script_info` row (the registry's load), counted by the store's
+/// iterated-row counters as the read-budget tests count them; only a hash the cached name
+/// entries mark as a declared retired Type ID reference loads the registry. A declared one still
+/// finds its family (the test above).
+#[tokio::test]
+async fn a_hash_search_that_is_no_script_loads_no_script_registry() {
+    let store = first_bit_account_store();
+    let app = create_router(test_config(store.clone())).await;
+    store.reset_read_call_counters();
+    let not_a_script = format!("0x{}", "ab".repeat(32));
+    let found = get_ok(&app, &format!("/api/v1/search?q={not_a_script}")).await;
+    assert!(
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["resultType"] != "script"),
+        "{found}"
+    );
+    for cf in ["script_families", "script_info"] {
+        assert_eq!(
+            store.iterated_rows(cf),
+            0,
+            "a search by a hash that is no script walked {cf}"
+        );
+    }
+    // the declared reference's hash is one: it loads the registry, and finds its family
+    store.reset_read_call_counters();
+    let declared = get_ok(&app, &format!("/api/v1/search?q=0x{FIRST_BIT_ACCOUNT}")).await;
+    assert!(store.iterated_rows("script_families") > 0, "{declared}");
+}
+
+/// Last round, C1: a retired REGISTERED Type ID with no binding (`.bit Account`'s own reference
+/// `0x4f170a04…` in this store: the lineage deployed a binary under it, no code cell under it is
+/// live) is no script result of the site's search by hash, as before P3. P3's arm was for the
+/// declared reference alone; naming any other retired reference there would load the registry
+/// for every hash that is no script (its page is the family's, reached from the family).
+#[tokio::test]
+async fn a_retired_registered_type_id_is_no_search_hit_by_its_hash() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let found = get_ok(&app, &format!("/api/v1/search?q=0x{BIT_ACCOUNT_TYPE_ID}")).await;
+    assert!(
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["resultType"] != "script"),
+        "{found}"
+    );
+}
+
+/// Last round, C2 (read A2, finding 8): `/scripts?search=` builds the family membership once, the
+/// one the list's code classes are read by, and no second one for the search: a name search and a
+/// hash search read the sync status (the membership's block) as often as the list with no search.
+#[tokio::test]
+async fn a_scripts_list_search_builds_no_second_membership() {
+    let store = first_bit_account_store();
+    let app = create_router(test_config(store.clone())).await;
+    let mut sync_reads = Vec::new();
+    for uri in [
+        "/api/v1/scripts?limit=100".to_string(),
+        "/api/v1/scripts?limit=100&search=first%20deployment".to_string(),
+        format!(
+            "/api/v1/scripts?limit=100&search=0x{}",
+            &FIRST_BIT_ACCOUNT[..8]
+        ),
+    ] {
+        store.reset_read_call_counters();
+        let list = get_ok(&app, &uri).await;
+        assert!(
+            !list["data"].as_array().unwrap().is_empty(),
+            "{uri}: {list}"
+        );
+        sync_reads.push(store.point_reads("sync_meta"));
+    }
+    assert!(sync_reads[0] > 0, "the list reads its membership's block");
+    assert_eq!(
+        sync_reads, [sync_reads[0]; 3],
+        "no search, a name search, a hash search: one membership each"
+    );
+}
+
+/// Last round, Q1 (read C2, X1): a name search answers one row a family, never the same page twice.
+/// The name entries were one per named version, sorted and cut at six: ".bit Account" answered
+/// one row per `.bit Account` version, all one page, and could leave out the declared family whose
+/// name holds the query. Now one entry per listed family (`is_listed_family`), its row's `id` the
+/// family id: ".bit Account" finds `.bit Account` and `.bit Account (first deployment)`, each once,
+/// and "PW Lock" finds PW Lock once.
+#[tokio::test]
+async fn a_name_search_answers_one_row_a_family() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let scripts_of = |found: &serde_json::Value| -> Vec<(String, String, String)> {
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["resultType"] == "script")
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_string(),
+                    row["label"].as_str().unwrap().to_string(),
+                    row["url"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let found = get_ok(&app, "/api/v1/search?q=.bit%20Account").await;
+    assert_eq!(
+        scripts_of(&found),
+        [
+            (
+                "bit-account".to_string(),
+                "Script .bit Account".to_string(),
+                "/scripts/.bit%20Account".to_string()
+            ),
+            (
+                "bit-account-first-deployment".to_string(),
+                "Script .bit Account (first deployment)".to_string(),
+                "/scripts/.bit%20Account%20(first%20deployment)".to_string()
+            ),
+        ],
+        "{found}"
+    );
+    let found = get_ok(&app, "/api/v1/search?q=PW%20Lock").await;
+    assert_eq!(
+        scripts_of(&found),
+        [(
+            "pw-lock".to_string(),
+            "Script PW Lock".to_string(),
+            "/scripts/PW%20Lock".to_string()
+        )],
+        "{found}"
+    );
+}
+
+/// Closing commits, F5 (read A3): the warmup reads the family rows and no version row. Since Q1
+/// the named entries come from the family rows; the version scan fed only
+/// `CACHE_KEY_SCRIPT_VERSIONS_ALL`, a key nothing read, and it is gone with its key.
+#[tokio::test]
+async fn the_warmup_reads_no_script_version_row() {
+    let store = first_bit_account_store();
+    let state = test_app_state(test_config(store.clone()));
+    store.reset_read_call_counters();
+    ckbadger_api::dispatch_initial_warmup(state, false).await;
+    assert!(store.iterated_rows("script_families") > 0, "the warmup ran");
+    assert_eq!(
+        store.iterated_rows("script_versions"),
+        0,
+        "the warmup walked the version rows"
     );
 }

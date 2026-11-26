@@ -178,14 +178,21 @@ pub struct ScriptLookupInfo {
     /// The resolved binary (its code's data hash); the reference itself when
     /// the pair resolves to no one binary (`resolutionState` says which).
     pub code_hash: String,
-    /// The name of the code the pair runs (`utils::ScriptNamer`, the one
-    /// rule every route reads); "Unknown" when it runs no registered
-    /// family's code (never a name across hash kinds).
+    /// The pair's name by the one naming rule (`utils::ScriptNamer`, every
+    /// route reads it; `docs/API.md` states it once); "Unknown" where that
+    /// rule names none (never a name across hash kinds).
     pub name: String,
     /// The pair's hash type where the named pair is not the registry's
     /// reference for its code (the same code by another reference), written
     /// beside the name; `null` for a registered reference and an unnamed pair.
     pub name_by: Option<String>,
+    /// The family the pair has, whose page is `/scripts/{name}` (fix round,
+    /// P1): the family of the code it runs; of a retired registered Type ID,
+    /// its observed lineage's; of a retired Type ID the registry declares, the
+    /// declaring family; `null` for a pseudo deployment (named, no family
+    /// page) and an unnamed pair. Resolved or not, a pair with a family has
+    /// that family's page.
+    pub family_id: Option<String>,
     /// The named family's (or pseudo deployment's) description; `null` when
     /// it has none or the pair is unnamed.
     pub description: Option<String>,
@@ -1103,8 +1110,9 @@ fn family_first_deployment(
 }
 
 /// A `/scripts?search=` term: `0x` + hex digits is a code-hash prefix (any
-/// version data hash or registered reference hash of the family); anything
-/// else is a case-insensitive name substring.
+/// version data hash or registered reference hash of the family, or a
+/// declared retired Type ID reference the family has at the synced block, by
+/// the one membership); anything else is a case-insensitive name substring.
 enum ScriptSearch {
     CodeHashPrefix(String),
     Name(String),
@@ -1123,18 +1131,24 @@ impl ScriptSearch {
 
     fn matches(
         &self,
+        family_id: &str,
         info: &ckbadger_store::types::ScriptFamilyInfo,
         versions: &[&(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
+        membership: &ScriptFamilyMembershipIndex,
     ) -> bool {
         match self {
             ScriptSearch::Name(pattern) => info.name.to_lowercase().contains(pattern),
-            ScriptSearch::CodeHashPrefix(prefix) => versions.iter().any(|(hash, version)| {
-                hex::encode(hash).starts_with(prefix)
-                    || version
-                        .registered_references
-                        .iter()
-                        .any(|(reference, _)| hex::encode(reference).starts_with(prefix))
-            }),
+            ScriptSearch::CodeHashPrefix(prefix) => {
+                versions.iter().any(|(hash, version)| {
+                    hex::encode(hash).starts_with(prefix)
+                        || version
+                            .registered_references
+                            .iter()
+                            .any(|(reference, _)| hex::encode(reference).starts_with(prefix))
+                }) || membership.declared_references().any(|(reference, family)| {
+                    family == family_id && hex::encode(reference).starts_with(prefix)
+                })
+            }
         }
     }
 }
@@ -1244,10 +1258,9 @@ fn class_totals_for_members(
 fn family_classes_for_list(
     state: &AppState,
     versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
+    membership: &ScriptFamilyMembershipIndex,
     included_families: &HashSet<String>,
 ) -> Result<HashMap<String, Vec<ScriptCodeClassTotalResponse>>, ApiRouteError> {
-    let membership = ScriptFamilyMembershipIndex::new(versions.iter().map(|(_, info)| info))
-        .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
     let allowed_versions: HashSet<Vec<u8>> =
         versions.iter().map(|(hash, _)| hash.clone()).collect();
     let registered = registered_reference_set(versions);
@@ -1259,7 +1272,7 @@ fn family_classes_for_list(
     for ((reference_hash, hash_type), info) in references {
         let (family_id, member) = resolve_member_form(
             state,
-            &membership,
+            membership,
             &allowed_versions,
             &observed_type_ids,
             reference_hash,
@@ -1677,8 +1690,16 @@ fn family_member_reference_forms(
         .store
         .list_script_versions()
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let membership = ScriptFamilyMembershipIndex::new(versions.iter().map(|(_, info)| info))
+    let families = state
+        .store
+        .list_script_families()
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        &versions,
+        families.iter().map(|(_, family)| family),
+    )
+    .map_err(|e| ApiError::internal(e.to_string()))?;
     let observed_type_ids = observed_type_id_references_from_versions(&versions);
     let mut members = Vec::new();
     for ((reference_hash, hash_type), info) in state
@@ -2289,6 +2310,12 @@ impl LookupPair {
         self.named.as_ref().and_then(|named| named.by())
     }
 
+    fn family_id(&self) -> Option<String> {
+        self.named
+            .as_ref()
+            .and_then(|named| named.family_id.clone())
+    }
+
     /// An answer for a pair no single binary resolves (`ambiguous` with the
     /// candidates, or `unresolved`): its name, label and usage stand.
     fn unresolved_info(
@@ -2306,6 +2333,7 @@ impl LookupPair {
             code_hash: reference_hash_hex,
             name: self.name(),
             name_by: self.name_by(),
+            family_id: self.family_id(),
             description: self
                 .named
                 .as_ref()
@@ -2377,6 +2405,7 @@ fn build_lookup_info(
         code_hash: format!("0x{}", hex::encode(version_hash)),
         name: pair.name(),
         name_by: pair.name_by(),
+        family_id: pair.family_id(),
         description: pair
             .named
             .as_ref()
@@ -2714,6 +2743,17 @@ async fn get_code_cells(
     }
 }
 
+/// THE list's rule (registry 14, D3), read by the list and by the site's
+/// search: a family with no version and no declared retired Type ID reference
+/// is not listed (the pseudo deployments, Type ID and Zero Lock: no code cell,
+/// no usage of their own; other-network-only scripts that leaked through a
+/// prior label import). A family that declares a retired reference exists as
+/// a script: from its declared block on it has that reference's cells; below
+/// the block it has none, and is listed with none.
+pub(crate) fn is_listed_family(info: &ckbadger_store::types::ScriptFamilyInfo) -> bool {
+    info.versions_count > 0 || info.retired_type_id.is_some()
+}
+
 async fn list_scripts(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
@@ -2736,13 +2776,24 @@ async fn list_scripts(
     }
 
     let search = params.search.as_deref().map(ScriptSearch::parse);
+    // The list's one family membership, at the synced block: its code classes
+    // read it, and a search by hash resolves a declared retired Type ID
+    // reference by it (fix round, S3); no second one (last round, C2).
+    let families = state
+        .store
+        .list_script_families()
+        .map_err(|e| ApiError::internal(format!("list script families for membership: {e}")))?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        &versions,
+        families.iter().map(|(_, family)| family),
+    )
+    .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
 
     let mut filtered: Vec<_> = all_families
         .into_iter()
         .filter(|(family_id, info)| {
-            // Exclude families with zero versions (e.g. other-network-only scripts
-            // that leaked through a prior label import).
-            if info.versions_count <= 0 {
+            if !is_listed_family(info) {
                 return false;
             }
             if let Some(search) = &search {
@@ -2750,7 +2801,7 @@ async fn list_scripts(
                     .get(family_id.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                if !search.matches(info, family_versions) {
+                if !search.matches(family_id, info, family_versions, &membership) {
                     return false;
                 }
             }
@@ -2819,7 +2870,8 @@ async fn list_scripts(
 
     let total = filtered.len() as i64;
     let included_families: HashSet<String> = filtered.iter().map(|(id, _)| id.clone()).collect();
-    let mut classes_by_family = family_classes_for_list(&state, &versions, &included_families)?;
+    let mut classes_by_family =
+        family_classes_for_list(&state, &versions, &membership, &included_families)?;
     let all_items = filtered
         .iter()
         .map(|(family_id, info)| {

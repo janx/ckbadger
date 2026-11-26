@@ -17,7 +17,7 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
   ScriptCustodyEvidence,
   DEPRECATED_TITLE,
-  isImmutableClass,
+  isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
@@ -35,6 +35,9 @@ import {
   ScriptHistoryReading,
   ScriptSummarySentence,
   blockLink,
+  declaredWithoutVersions,
+  noVersionRegistered,
+  scriptCodeWord,
 } from '@/components/scripts/script-family-board';
 import type { Cell, ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
 import { CAPACITY_RANGE_OPTIONS, type CapacityRangeKey } from '@/lib/capacity-range';
@@ -63,6 +66,7 @@ import {
   codeHolders,
   holderName,
   orderedVersions,
+  retiredLineageEnd,
   signerOf,
   typeLineage,
   versionNumbers,
@@ -206,6 +210,21 @@ const ANATOMY_LEGEND = [
 
 type ReferenceRow = NonNullable<ScriptFamilyDetail['references']>[number];
 
+/** A retired reference, by its code class: its code cell is gone (registry 14, D4). */
+function isRetiredReference(reference: ReferenceRow): boolean {
+  return reference.custody ? isRetiredClass(reference.custody.class) : false;
+}
+
+/**
+ * What a reference's code follows, in the page's words: a `type` reference follows every upgrade
+ * of its code cell and a data reference pins its exact binary; a retired reference follows no
+ * upgrade and pins nothing (its code cell is gone, nothing can run its code): it is retired.
+ */
+function referenceFollows(reference: ReferenceRow): string {
+  if (isRetiredReference(reference)) return 'retired';
+  return reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary';
+}
+
 /** A reference's live code cells: the deployments of its current version that are live. */
 function liveDeployments(family: ScriptFamilyDetail, reference: ReferenceRow) {
   const version = family.versions.find((v) => v.versionHash === reference.currentVersionHash);
@@ -229,8 +248,7 @@ function ReferenceFacts({
       <dd className={value}>{reference.referenceHash}</dd>
       <dt className={term}>hash type</dt>
       <dd className={value}>
-        {reference.hashType} ·{' '}
-        {reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary'} ·{' '}
+        {reference.hashType} · {referenceFollows(reference)} ·{' '}
         {unitNode(formatCount(reference.liveCellsCount, 'live cell'))}
       </dd>
       <dt className={term}>current code</dt>
@@ -364,7 +382,7 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
   const title = (reference: ReferenceRow) => {
     const { live } = liveDeployments(family, reference);
     return [
-      `${reference.hashType} · ${reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary'}`,
+      `${reference.hashType} · ${referenceFollows(reference)}`,
       `code hash ${reference.referenceHash}`,
       `current code ${reference.currentVersionHash ?? 'retired'}`,
       formatCount(reference.liveCellsCount, 'live cell'),
@@ -457,10 +475,11 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
               />
             )}
           />
-          {references.some((r) => r.hashType === 'type') && (
+          {references.some((r) => r.hashType === 'type' && !isRetiredReference(r)) && (
             <p className="text-text max-w-measure m-0">
-              A type reference follows every upgrade; its data hash with hash type data1 or data2
-              pins this exact binary; an upgrade will not reach cells that pin it.
+              A type reference whose code cell is live follows every upgrade; its data hash with
+              hash type data1 or data2 pins this exact binary; an upgrade will not reach cells that
+              pin it.
             </p>
           )}
           {/* the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep) */}
@@ -564,12 +583,13 @@ export function ScriptFamilyPage({
   const cellRows = cells.read?.data ?? [];
   const numbers = versionNumbers(family);
   const lineage = typeLineage(history);
-  const holders = lineage ? codeHolders(lineage, history, numbers) : [];
+  // a retired lineage says who held its code cell and until which block (fix round, P2)
+  const retiredAt = retiredLineageEnd(family, lineage, history);
+  const holders = lineage ? codeHolders(lineage, history, numbers, retiredAt) : [];
   // Code no one can replace (pinned by data hash, or in a code cell no one can spend) is said in
-  // words, never drawn as a line of holders.
-  const immutable =
-    (family.codeClasses ?? []).length > 0 &&
-    (family.codeClasses ?? []).every((row) => isImmutableClass(row.class));
+  // words, never drawn as a line of holders: decided by the one function the hero and the board
+  // read (a retired reference says nothing of the others' code).
+  const immutable = scriptCodeWord(family) === 'immutable';
   const deploymentOf = new Map(
     orderedVersions(family).flatMap((version) =>
       version.deployments.map(
@@ -671,11 +691,16 @@ export function ScriptFamilyPage({
   const replacedParts = (d: Deployment | undefined): SentencePart[] =>
     !d
       ? ['no code cell observed']
-      : d.consumedAtBlock !== undefined && d.consumedAtBlock !== null
-        ? ['replaced at ', { block: d.consumedAtBlock }]
-        : d.status === 'consumed'
-          ? [deploymentStatus(d, 'row')]
-          : ['status unavailable'];
+      : retiredAt &&
+          d.codeCellTxHash === retiredAt.codeCellTxHash &&
+          d.codeCellOutputIndex === retiredAt.codeCellOutputIndex
+        ? // the retired lineage's last code cell: consumed, and no code cell under its type id since
+          ['retired at ', { block: retiredAt.blockNumber }]
+        : d.consumedAtBlock !== undefined && d.consumedAtBlock !== null
+          ? ['replaced at ', { block: d.consumedAtBlock }]
+          : d.status === 'consumed'
+            ? [deploymentStatus(d, 'row')]
+            : ['status unavailable'];
   const replacedText = (d: Deployment | undefined): string => sentenceText(replacedParts(d));
   /** Who signed a deployment, for the title: "signed by X, hands it to Y" or "first deployed into Y". */
   const signerTitle = (d: Deployment): string => {
@@ -1127,6 +1152,7 @@ export function ScriptFamilyPage({
                       lineage={lineage}
                       numbers={numbers}
                       active={active}
+                      retiredAt={retiredAt}
                     />
                   </>
                 ) : (
@@ -1142,8 +1168,8 @@ export function ScriptFamilyPage({
                 code no one can replace; several references with no single lineage run on
                 nothing (the figure says it in words). */}
             <Section
-              label="Who can change its code"
-              command="Who can change its code"
+              label={retiredAt && !immutable ? 'Who held its code' : 'Who can change its code'}
+              command={retiredAt && !immutable ? 'Who held its code' : 'Who can change its code'}
               args={
                 immutable
                   ? 'immutable'
@@ -1161,6 +1187,7 @@ export function ScriptFamilyPage({
                   holders={holders}
                   numbers={numbers}
                   now={Date.now()}
+                  retiredAt={retiredAt}
                 />
               ) : (
                 // Immutable code, or several references with no single lineage: said in words.
@@ -1170,22 +1197,30 @@ export function ScriptFamilyPage({
             <Section
               label="Code versions"
               command="Versions"
-              args={rows.length.toLocaleString('en-US')}
-              note="newest first"
+              args={
+                declaredWithoutVersions(family) ? undefined : rows.length.toLocaleString('en-US')
+              }
+              note={declaredWithoutVersions(family) ? undefined : 'newest first'}
               className="mt-[72px]"
             >
-              <ListTable
-                label="Code versions"
-                rows={rows}
-                rowKey={(row) => row.version.versionHash}
-                density="row"
-                rowTitle={versionTitle}
-                // T5: body ink for the row, the version alone bright.
-                rowClassName={() => 'text-text'}
-                columns={columns}
-                narrowColumns={narrowColumns}
-                mobileRow={versionPhoneRow}
-              />
+              {declaredWithoutVersions(family) ? (
+                <p data-role="caption" className="text-text text-body max-w-measure">
+                  {noVersionRegistered(family)}
+                </p>
+              ) : (
+                <ListTable
+                  label="Code versions"
+                  rows={rows}
+                  rowKey={(row) => row.version.versionHash}
+                  density="row"
+                  rowTitle={versionTitle}
+                  // T5: body ink for the row, the version alone bright.
+                  rowClassName={() => 'text-text'}
+                  columns={columns}
+                  narrowColumns={narrowColumns}
+                  mobileRow={versionPhoneRow}
+                />
+              )}
             </Section>
             <section
               id="its-cells"

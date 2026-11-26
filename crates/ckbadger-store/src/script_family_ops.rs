@@ -167,6 +167,7 @@ mod tests {
             type_cells_count: 0,
             owned_capacity_sum: 600,
             owned_knowledge_sum: 420,
+            retired_type_id: None,
         };
 
         store
@@ -309,6 +310,7 @@ mod tests {
             type_cells_count: 0,
             owned_capacity_sum: 600,
             owned_knowledge_sum: 420,
+            retired_type_id: None,
         };
 
         store

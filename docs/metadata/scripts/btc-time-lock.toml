@@ -15,10 +15,22 @@ codec = "btc_time_lock"
 
 [mainnet]
 [[mainnet.versions]]
+# Code cells 0x6257bf4297ee75fcebe2654d8c5f8d93bc9fc1b3dc62b8cef54ffe166162e996:0 (blocks
+# 12,583,398 to 17,659,451) and 0x3d1c26b966504b09253ad84173bf3baa7b8135c5ff520c32cf70b631c1d08b9b:0
+# (17,659,452 to 21,102,255), node-verified 2026-11-25.
 canonical_ref_hash = "0x70d64497a075bd651e98ac030455ea200637ee325a12ad08aff03f1a117e5a62"
 version_hash = "0xfac2c0484baf71419420c6abcbd4a54c4f6061eb34fe703e8f254dbeb0439699"
 canonical_hash_type = "type"
-# utxostack/rgbpp@4abd216d contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-61,92-107: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
+# utxostack/rgbpp@31dcb746 (the build of this binary: its checksums.txt:1 states the binary's sha256, 2a119c09…) contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-58,60-79,88-104: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
+binary_pairs = "not_validated"
+
+[[mainnet.versions]]
+# Code cell 0x8b0458225443dcbdb1329f742ba7f7d4cef19ba073235bb59422aa4a808eec18:0, from block
+# 21,102,256 (node-verified 2026-11-25).
+canonical_ref_hash = "0x70d64497a075bd651e98ac030455ea200637ee325a12ad08aff03f1a117e5a62"
+version_hash = "0xacf2601837ce5f47b1c465e5d3326b0f6c09c30d9213f45490fc1868ecf2decc"
+canonical_hash_type = "type"
+# RGBPlusPlus/rgbpp@590a2caf (the build of this binary: its checksums.txt:1 states the binary's sha256, 136334ed…) contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-61,63-83,92-108: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
 binary_pairs = "not_validated"
 
 # The testnet deployments (BTC Signet and BTC Testnet3) are independent
@@ -31,13 +43,21 @@ binary_pairs = "not_validated"
 canonical_ref_hash = "0x80a09eca26d77cea1f5a69471c59481be7404febf40ee90f886c36a948385b55"
 version_hash = "0xd3db94edf2a2d040fb4f0fc93f21e721ef181719717384598c536fd1cfc3ad58"
 canonical_hash_type = "type"
-# utxostack/rgbpp@4abd216d contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-61,92-107: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
-binary_pairs = "not_validated"
+# Unread: no public source read here is shown to be this build. utxostack/rgbpp@4abd216d was cited
+# before; its checksums.txt:1 states the sha256 19f53ab9… of a btc-time-lock, which needs this code
+# cell's bytes to compare, and there is no testnet node here. (The three commits read, utxostack/rgbpp
+# 31dcb746 and 4abd216d and RGBPlusPlus/rgbpp 590a2caf, each read the config, the BTC light client,
+# as the RGB++ lock's, chosen by the spender under a data hash type.)
+binary_pairs = "unread"
 
 [[testnet.versions]]
 # BTC Testnet3 deployment (registry previously had only the Signet variant).
 canonical_ref_hash = "0x00cdf8fab0f8ac638758ebf5ea5e4052b1d71e8a77b9f43139718621f6849326"
 version_hash = "0xd3db94edf2a2d040fb4f0fc93f21e721ef181719717384598c536fd1cfc3ad58"
 canonical_hash_type = "type"
-# utxostack/rgbpp@4abd216d contracts/btc-time-lock/src/main.rs:40-52 and crates/core/src/on_chain/utils.rs:34-61,92-107: the config (the BTC light client) is read as the RGB++ lock's, chosen by the spender under a data hash type
-binary_pairs = "not_validated"
+# Unread: no public source read here is shown to be this build. utxostack/rgbpp@4abd216d was cited
+# before; its checksums.txt:1 states the sha256 19f53ab9… of a btc-time-lock, which needs this code
+# cell's bytes to compare, and there is no testnet node here. (The three commits read, utxostack/rgbpp
+# 31dcb746 and 4abd216d and RGBPlusPlus/rgbpp 590a2caf, each read the config, the BTC light client,
+# as the RGB++ lock's, chosen by the spender under a data hash type.)
+binary_pairs = "unread"

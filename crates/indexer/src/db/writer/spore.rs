@@ -830,7 +830,9 @@ impl BatchWriter {
     /// (`DidCkbParser::is_item_id`; live testnet holds both 32-byte and
     /// 20-byte ids). A cell under the did:ckb type script with other type
     /// args is no item and never comes here (it is tagged no protocol at
-    /// classification, `protocol_cell::read_did_ckb`).
+    /// classification, `protocol_cell::read_did_ckb`). Returns the item's
+    /// action it records on the out point, which the transaction's did:ckb
+    /// collection activity row takes (`IdentityTxItems::record_created`).
     pub(crate) fn insert_did_ckb_cell(
         &self,
         did: &ParsedDidCkbCell,
@@ -839,7 +841,7 @@ impl BatchWriter {
         block_number: i64,
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
-    ) -> Result<()> {
+    ) -> Result<ckbadger_store::AssetAction> {
         // The id is an item's by the one rule; no chain data fails this
         // (see the guard). Checked before any write so a refused call leaves
         // no partial state. Same guard in bulk.
@@ -949,7 +951,7 @@ impl BatchWriter {
             state,
         )?;
         state.put_identity_agg(cid, agg, batch);
-        Ok(())
+        Ok(item_action)
     }
 
     pub(crate) fn insert_spore_cell(
@@ -1249,6 +1251,9 @@ impl BatchWriter {
             })
     }
 
+    /// Insert a `.bit Cell` (live sync path). Returns the item's action it
+    /// records on the out point, which the transaction's `.bit Cell`
+    /// collection activity row takes (`IdentityTxItems::record_created`).
     pub(crate) fn insert_bit_cell(
         &self,
         bit_cell: &ParsedBitCell,
@@ -1257,7 +1262,7 @@ impl BatchWriter {
         block_number: i64,
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
-    ) -> Result<()> {
+    ) -> Result<ckbadger_store::AssetAction> {
         let identity_id = bit_cell.identity_id.as_slice();
         // The `.bit Cell` row of the id (`identity_data` under (BitCell, id)):
         // another standard's item of the same id bytes is another row.
@@ -1373,7 +1378,7 @@ impl BatchWriter {
             state,
         )?;
         state.put_identity_agg(collection_id, aggregate, batch);
-        Ok(())
+        Ok(item_action)
     }
 
     /// Consume a Spore, or a did:ckb or `.bit Cell` identity.
@@ -2064,7 +2069,9 @@ mod tests {
             };
 
             write_bit_cell_block(&store, &writer, 200, |batch, state| {
-                writer.insert_bit_cell(&parsed(0xD4), &[0x92; 32], 0, 200, batch, state)
+                writer
+                    .insert_bit_cell(&parsed(0xD4), &[0x92; 32], 0, 200, batch, state)
+                    .map(|_| ())
             });
             assert_eq!(rebuilt(&store), vec![key(0xD4)], "mint at 200");
 
@@ -2077,7 +2084,9 @@ mod tests {
                     batch,
                     state,
                 )?;
-                writer.insert_bit_cell(&parsed(0xD5), &[0x93; 32], 0, 201, batch, state)
+                writer
+                    .insert_bit_cell(&parsed(0xD5), &[0x93; 32], 0, 201, batch, state)
+                    .map(|_| ())
             });
             assert_eq!(rebuilt(&store), vec![key(0xD5)], "re-pointed at 201");
 
@@ -3287,6 +3296,151 @@ mod tests {
                 .unwrap(),
             ckbadger_store::AssetAction::Mint
         );
+    }
+
+    /// The did:ckb or `.bit Cell` item a case rewrites: registered in block 1
+    /// under the lock hash `[0x22; 32]` (a `.bit Cell` expiring at
+    /// 1,900,000,000).
+    #[derive(Clone, Copy, Debug)]
+    enum RewrittenItem {
+        DidCkb,
+        BitCell,
+    }
+
+    /// The collection activity row of a transaction (block 2) that consumes
+    /// the item [`RewrittenItem`] names and, with `created` = `Some((owner,
+    /// expiry))`, creates it again under the lock hash `[owner; 32]` (a
+    /// `.bit Cell` expiring at `expiry`), as the live writer reduces it: the
+    /// item's state before the transaction is the writer's own row.
+    fn identity_row_of_a_rewrite(
+        item: RewrittenItem,
+        created: Option<(u8, u64)>,
+    ) -> Option<Vec<ckbadger_store::AssetAction>> {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(CkbadgerStore::open_domain(dir.path()).unwrap());
+        let writer = BatchWriter::new(store.clone(), store.clone());
+        let id = vec![0xE7u8; 32];
+        let bit_cell = |owner: u8, expired_at: u64| crate::parser::ParsedBitCell {
+            identity_id: id.clone(),
+            account_id: vec![0xE8; 20],
+            account: "rewritten.bit".to_string(),
+            expired_at,
+            type_script_hash: vec![0x99; 32],
+            owner_lock_hash: vec![owner; 32],
+        };
+        let insert = |owner: u8,
+                      expiry: u64,
+                      tx_hash: &[u8],
+                      block: i64,
+                      batch: &mut StoreBatch,
+                      state: &mut SporeBatchState| match item {
+            RewrittenItem::DidCkb => writer.insert_did_ckb_cell(
+                &make_parsed_did(&id, &[owner; 32]),
+                tx_hash,
+                0,
+                block,
+                batch,
+                state,
+            ),
+            RewrittenItem::BitCell => {
+                writer.insert_bit_cell(&bit_cell(owner, expiry), tx_hash, 0, block, batch, state)
+            }
+        };
+        let (standard, item_standard, by_id) = match item {
+            RewrittenItem::DidCkb => (
+                IdentityStandard::DidCkb,
+                super::super::dotbit::ItemCellStandard::DidCkb,
+                keys::ItemById::DidCkb,
+            ),
+            RewrittenItem::BitCell => (
+                IdentityStandard::BitCell,
+                super::super::dotbit::ItemCellStandard::BitCell,
+                keys::ItemById::BitCell,
+            ),
+        };
+        let mut batch = StoreBatch::new(&store);
+        let mut state = writer
+            .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
+        insert(0x22, 1_900_000_000, &[0x33; 32], 1, &mut batch, &mut state).unwrap();
+        batch.commit().unwrap();
+
+        let tx_hash = [0x44u8; 32];
+        let mut batch = StoreBatch::new(&store);
+        let mut state = writer
+            .new_spore_batch_state(SharedEntityStatsOverlay::standalone(writer.store()).unwrap());
+        let mut items = super::super::dotbit::IdentityTxItems::new(item_standard);
+        writer
+            .consume_spore(Some(standard), &id, 2, &tx_hash, &mut batch, &mut state)
+            .unwrap();
+        items.record_consumed(&id);
+        let mut recorded = None;
+        if let Some((owner, expiry)) = created {
+            let action = insert(owner, expiry, &tx_hash, 2, &mut batch, &mut state).unwrap();
+            items.record_created(&id, action);
+            recorded = Some(action);
+        }
+        batch.commit().unwrap();
+        let row = super::super::dotbit::build_identity_tx_activity_entry(
+            None,
+            &items,
+            &tx_hash,
+            &[0xbb; 32],
+            0,
+        )
+        .map(|entry| entry.actions);
+        if let Some(action) = recorded {
+            // The row took the action the writer recorded on the out point.
+            assert_eq!(
+                store
+                    .get_identity_item_action(by_id, &id, &tx_hash, 0)
+                    .unwrap(),
+                action
+            );
+            assert!(row.as_ref().is_some_and(|row| row.contains(&action)));
+        }
+        row
+    }
+
+    /// Lane "the `.bit` collection row says what its items' cells did",
+    /// round 2, R1: a did:ckb collection activity row holds its item's
+    /// recorded action. A cell consumed and created again under the same lock
+    /// is an Update, as the item's out point and the feed say (the row said
+    /// Transfer: "created and consumed"); under another lock a Transfer;
+    /// consumed alone a Burn.
+    #[test]
+    fn a_did_ckb_row_holds_its_items_recorded_action() {
+        use ckbadger_store::AssetAction::*;
+        let row = |created| identity_row_of_a_rewrite(RewrittenItem::DidCkb, created);
+        assert_eq!(row(Some((0x22, 0))), Some(vec![Update]), "same lock");
+        assert_eq!(row(Some((0x23, 0))), Some(vec![Transfer]), "another lock");
+        assert_eq!(row(None), Some(vec![Burn]), "consumed alone");
+    }
+
+    /// Round 2, R1: a `.bit Cell` collection activity row holds its item's
+    /// recorded action: created again under the same lock an Update, with a
+    /// later expiry a Renew (counted `updated` in the collection vocabulary),
+    /// under another lock a Transfer, consumed alone a Burn (the row said
+    /// Transfer for the first three).
+    #[test]
+    fn a_bit_cell_row_holds_its_items_recorded_action() {
+        use ckbadger_store::AssetAction::*;
+        let row = |created| identity_row_of_a_rewrite(RewrittenItem::BitCell, created);
+        assert_eq!(
+            row(Some((0x22, 1_900_000_000))),
+            Some(vec![Update]),
+            "same lock"
+        );
+        assert_eq!(
+            row(Some((0x22, 2_000_000_000))),
+            Some(vec![Renew]),
+            "a later expiry"
+        );
+        assert_eq!(
+            row(Some((0x23, 1_900_000_000))),
+            Some(vec![Transfer]),
+            "another lock"
+        );
+        assert_eq!(row(None), Some(vec![Burn]), "consumed alone");
     }
 
     #[test]

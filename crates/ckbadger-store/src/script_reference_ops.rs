@@ -48,18 +48,39 @@ impl ReferenceCode {
 
 /// Metadata-backed family membership is independent of current executable
 /// resolution. Build once per rollup/request, then resolve each reference form.
+///
+/// It reads the state at one block, `at_block` (the live rollup's block, bulk
+/// finalize's last block, the API's synced block): a Type
+/// ID reference the registry declares retired (registry 14, a family row's
+/// [`crate::RetiredTypeId`]) has the declaring family at or past its declared
+/// block, and the old rule below it.
 #[derive(Debug, Default)]
 pub struct ScriptFamilyMembershipIndex {
     version_families: std::collections::HashMap<Vec<u8>, String>,
     type_id_families: std::collections::HashMap<Vec<u8>, String>,
+    /// Declared retired Type ID reference -> (declaring family, retired_at_block).
+    retired_type_ids: std::collections::HashMap<Vec<u8>, (String, i64)>,
+    at_block: i64,
 }
 
 impl ScriptFamilyMembershipIndex {
-    pub fn new<'a>(
+    /// The index of `versions` and of `families`' declared retired Type ID
+    /// references, read at `at_block`. Refused, the fault named: a binary or a
+    /// registered Type ID reference in two families, a registered Type ID
+    /// whose observed binaries are another family's, a reference declared
+    /// retired by two families or also registered as a version's reference,
+    /// and a code cell deployed under a declared reference at or past its
+    /// declared block (the registry contradicting itself or the chain).
+    pub fn new<'a, 'f>(
         versions: impl IntoIterator<Item = &'a crate::ScriptVersionInfo>,
+        families: impl IntoIterator<Item = &'f crate::ScriptFamilyInfo>,
+        at_block: i64,
     ) -> anyhow::Result<Self> {
         let versions: Vec<_> = versions.into_iter().collect();
-        let mut index = Self::default();
+        let mut index = Self {
+            at_block,
+            ..Self::default()
+        };
         let mut registered = std::collections::HashMap::<Vec<u8>, String>::new();
         for version in &versions {
             let Some(family) = &version.family_id else {
@@ -85,8 +106,31 @@ impl ScriptFamilyMembershipIndex {
                 }
             }
         }
+        for family in families {
+            let Some(declared) = &family.retired_type_id else {
+                continue;
+            };
+            anyhow::ensure!(
+                declared.reference_hash.len() == 32,
+                "declared retired type-id reference is not 32 bytes: family={} reference=0x{}",
+                family.family_id,
+                bytes_to_hex(&declared.reference_hash)
+            );
+            if let Some(registered_family) = registered.get(&declared.reference_hash) {
+                anyhow::bail!("declared retired type-id reference is also a registered reference: reference=0x{} declared_family={} registered_family={registered_family}", bytes_to_hex(&declared.reference_hash), family.family_id);
+            }
+            if let Some((previous, _)) = index.retired_type_ids.insert(
+                declared.reference_hash.clone(),
+                (family.family_id.clone(), declared.retired_at_block),
+            ) {
+                anyhow::bail!("type-id reference declared retired by two families: reference=0x{} families={previous}/{}", bytes_to_hex(&declared.reference_hash), family.family_id);
+            }
+        }
         for version in versions {
             for (reference, block) in &version.type_id_deployments {
+                if let Some((family, retired_at)) = index.retired_type_ids.get(reference) {
+                    anyhow::ensure!(*block < *retired_at, "a code cell is deployed under a declared retired type-id at or past its retirement block: reference=0x{} block={block} retired_at={retired_at} binary=0x{} declared_family={family}", bytes_to_hex(reference), bytes_to_hex(&version.version_hash));
+                }
                 let Some(family) = registered.get(reference) else {
                     continue;
                 };
@@ -100,13 +144,46 @@ impl ScriptFamilyMembershipIndex {
         Ok(index)
     }
 
+    /// THE rule of a declaration in force (registry 14): a declared retired
+    /// Type ID reference's declaring family and declared block, at or past
+    /// that block; none below it (the old rule names it there) or for a
+    /// reference no family declares. Every reader of a declaration at the
+    /// index's block goes through it: the family rule ([`Self::resolve_family`],
+    /// [`Self::family_of_form`]), [`Self::declared_family`] and
+    /// [`Self::declared_references`].
+    fn declaration_in_force(&self, reference_hash: &[u8]) -> Option<(&str, i64)> {
+        self.retired_type_ids
+            .get(reference_hash)
+            .filter(|(_, retired_at)| self.at_block >= *retired_at)
+            .map(|(family, retired_at)| (family.as_str(), *retired_at))
+    }
+
+    /// The family a declared retired Type ID reference has at the index's
+    /// block: the declaring family at or past its declared block, else none
+    /// (below the block the old rule names it).
+    pub fn declared_family(&self, reference_hash: &[u8]) -> Option<&str> {
+        self.declaration_in_force(reference_hash)
+            .map(|(family, _)| family)
+    }
+
+    /// Every declared retired Type ID reference in force at the index's block,
+    /// with the family it has there (none below its declared block).
+    pub fn declared_references(&self) -> impl Iterator<Item = (&[u8], &str)> {
+        self.retired_type_ids.keys().filter_map(|reference| {
+            self.declaration_in_force(reference)
+                .map(|(family, _)| (reference.as_slice(), family))
+        })
+    }
+
     /// THE family of one reference form from what it runs (the one rule,
     /// lane rd/api-lock-names): one binary, its family (a Type ID reference's
     /// observed lineage first); several live binaries, the family they are
     /// ALL versions of, else none (several families, or any binary outside
     /// the registry: a second binary stood beside a registered one does not
     /// earn the registered family's name or count); no binary, the family of
-    /// its chain-observed `binding` (a retired reference: the code it ran).
+    /// its chain-observed `binding` (a retired reference: the code it ran),
+    /// and a retired Type ID reference the registry declares has, at or past
+    /// its declared block, the declaring family (registry 14).
     pub fn family_of_form(
         &self,
         reference_hash: &[u8],
@@ -126,6 +203,9 @@ impl ScriptFamilyMembershipIndex {
                     hash_type,
                     binaries.len()
                 );
+                if let Some((_, retired_at)) = self.declaration_in_force(reference_hash) {
+                    anyhow::bail!("declared retired type-id runs code at or past its retirement block: reference=0x{} retired_at={retired_at} at_block={} binaries={}", bytes_to_hex(reference_hash), self.at_block, binaries.len());
+                }
                 let mut families = binaries
                     .iter()
                     .map(|binary| self.version_families.get(binary).map(String::as_str));
@@ -156,6 +236,15 @@ impl ScriptFamilyMembershipIndex {
                     .map(String::as_str))
             }
             1 => {
+                // Registry 14: a retired Type ID the registry declares has, at
+                // or past its declared block, the declaring family, and runs
+                // nothing there; below the block the old rule stands.
+                if let Some((family, retired_at)) = self.declaration_in_force(reference_hash) {
+                    if let Some(binary) = current_version_hash {
+                        anyhow::bail!("declared retired type-id runs code at or past its retirement block: reference=0x{} retired_at={retired_at} at_block={} binary=0x{}", bytes_to_hex(reference_hash), self.at_block, bytes_to_hex(binary));
+                    }
+                    return Ok(Some(family));
+                }
                 let historical_family = self.type_id_families.get(reference_hash);
                 let current_family =
                     current_version_hash.and_then(|hash| self.version_families.get(hash));
@@ -498,7 +587,8 @@ mod tests {
             version(0x32, "xudt"),
             version(0x33, "omni"),
         );
-        let index = ScriptFamilyMembershipIndex::new([&v1, &v2, &other]).unwrap();
+        let index =
+            ScriptFamilyMembershipIndex::new([&v1, &v2, &other], std::iter::empty(), 0).unwrap();
         let generic = [0x77; 32];
         let several = |binaries: &[u8]| {
             ReferenceCode::of_live_binaries(binaries.iter().map(|b| vec![*b; 32]).collect())
@@ -578,7 +668,9 @@ mod tests {
             type_id_deployments: vec![],
             ..old.clone()
         };
-        let index = ScriptFamilyMembershipIndex::new([&old, &new, &metadata_only]).unwrap();
+        let index =
+            ScriptFamilyMembershipIndex::new([&old, &new, &metadata_only], std::iter::empty(), 0)
+                .unwrap();
         assert_eq!(
             index.resolve_family(&reference, 1, None).unwrap(),
             Some("family")
@@ -613,7 +705,7 @@ mod tests {
             family_id: Some("other".into()),
             ..old.clone()
         };
-        let error = ScriptFamilyMembershipIndex::new([&old, &conflicting])
+        let error = ScriptFamilyMembershipIndex::new([&old, &conflicting], std::iter::empty(), 0)
             .unwrap_err()
             .to_string();
         assert!(error.contains("conflicting families"));
@@ -642,7 +734,7 @@ mod tests {
             type_id_deployments: vec![(vec![0x61; 32], 20), (copy.clone(), 21)],
             ..Default::default()
         };
-        let index = ScriptFamilyMembershipIndex::new([&a, &b]).unwrap();
+        let index = ScriptFamilyMembershipIndex::new([&a, &b], std::iter::empty(), 0).unwrap();
         assert_eq!(
             index
                 .resolve_family(&copy, 1, Some(&a.version_hash))
@@ -971,5 +1063,257 @@ mod tests {
 
         let loaded = store.list_script_reference_infos().unwrap();
         assert_eq!(loaded, vec![((reference_hash, 2), reference)]);
+    }
+
+    /// A family row that declares `reference` retired at `retired_at` (registry 14).
+    fn declaring(family: &str, reference: &[u8], retired_at: i64) -> crate::ScriptFamilyInfo {
+        crate::ScriptFamilyInfo {
+            family_id: family.into(),
+            retired_type_id: Some(crate::RetiredTypeId {
+                reference_hash: reference.to_vec(),
+                retired_at_block: retired_at,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// Registry 14 (R1): an unregistered Type ID follows its current binary's family and, when
+    /// retired, has the family the registry declares for it, if it declares one, at or past the
+    /// declared block. Below the block the old rule stands (a store whose tip lies there reads
+    /// it as before), and a reference the registry does not declare keeps the old clause.
+    #[test]
+    fn a_declared_retired_type_id_has_its_family_only_when_retired_at_or_past_its_block() {
+        use super::ReferenceCode;
+        use crate::{ScriptFamilyMembershipIndex, ScriptVersionInfo};
+        let copy = vec![0xe3; 32];
+        let undeclared = vec![0xe4; 32];
+        let a = ScriptVersionInfo {
+            version_hash: vec![0x41; 32],
+            family_id: Some("a".into()),
+            registered_references: vec![(vec![0x51; 32], 1)],
+            type_id_deployments: vec![
+                (vec![0x51; 32], 10),
+                (copy.clone(), 12),
+                (undeclared.clone(), 13),
+            ],
+            ..Default::default()
+        };
+        let b = ScriptVersionInfo {
+            version_hash: vec![0x42; 32],
+            family_id: Some("b".into()),
+            registered_references: vec![(vec![0x61; 32], 1)],
+            type_id_deployments: vec![(vec![0x61; 32], 20), (copy.clone(), 21)],
+            ..Default::default()
+        };
+        let first = declaring("first", &copy, 30);
+        let at = |block: i64| ScriptFamilyMembershipIndex::new([&a, &b], [&first], block).unwrap();
+        let below = at(29);
+        assert_eq!(
+            below
+                .resolve_family(&copy, 1, Some(&a.version_hash))
+                .unwrap(),
+            Some("a")
+        );
+        assert_eq!(
+            below
+                .resolve_family(&copy, 1, Some(&b.version_hash))
+                .unwrap(),
+            Some("b")
+        );
+        assert_eq!(
+            below.resolve_family(&copy, 1, None).unwrap(),
+            None,
+            "the old rule below the block"
+        );
+        assert_eq!(below.declared_family(&copy), None);
+        assert_eq!(
+            below.declared_references().count(),
+            0,
+            "nothing in force below the block"
+        );
+        for block in [30, 12_000_000] {
+            let past = at(block);
+            assert_eq!(past.resolve_family(&copy, 1, None).unwrap(), Some("first"));
+            assert_eq!(
+                past.family_of_form(&copy, 1, &ReferenceCode::None, None)
+                    .unwrap(),
+                Some("first")
+            );
+            assert_eq!(past.declared_family(&copy), Some("first"));
+            assert_eq!(
+                past.declared_references().collect::<Vec<_>>(),
+                [(copy.as_slice(), "first")],
+                "the one declaration, in force"
+            );
+            // a Type ID the registry does not declare keeps the old clause
+            assert_eq!(past.resolve_family(&undeclared, 1, None).unwrap(), None);
+            assert_eq!(
+                past.resolve_family(&undeclared, 1, Some(&a.version_hash))
+                    .unwrap(),
+                Some("a")
+            );
+            // its data forms are not the declaration's
+            for kind in [0, 2, 4] {
+                assert_eq!(past.resolve_family(&copy, kind, None).unwrap(), None);
+            }
+        }
+    }
+
+    /// Registry 14 (R1): at or past its declared block a declared reference runs nothing; one
+    /// that runs code there is the registry contradicting the chain, refused with the
+    /// reference, the block and what it runs.
+    #[test]
+    fn a_declared_retired_type_id_that_runs_code_past_its_block_is_refused() {
+        use super::ReferenceCode;
+        use crate::{ScriptFamilyMembershipIndex, ScriptVersionInfo};
+        let copy = vec![0xe3; 32];
+        let b = ScriptVersionInfo {
+            version_hash: vec![0x42; 32],
+            family_id: Some("b".into()),
+            type_id_deployments: vec![(copy.clone(), 21)],
+            ..Default::default()
+        };
+        let first = declaring("first", &copy, 30);
+        let index = ScriptFamilyMembershipIndex::new([&b], [&first], 30).unwrap();
+        let error = index
+            .family_of_form(&copy, 1, &ReferenceCode::One(b.version_hash.clone()), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("runs code at or past its retirement block"),
+            "{error}"
+        );
+        assert!(
+            error.contains(&hex::encode(&copy)) && error.contains("retired_at=30"),
+            "{error}"
+        );
+        assert!(error.contains(&hex::encode(&b.version_hash)), "{error}");
+        let several = ReferenceCode::of_live_binaries([vec![0x42; 32], vec![0x43; 32]].into());
+        let error = index
+            .family_of_form(&copy, 1, &several, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("runs code at or past its retirement block"),
+            "{error}"
+        );
+        // a binding the store holds for it is code it runs
+        assert!(index
+            .family_of_form(&copy, 1, &ReferenceCode::None, Some(&b.version_hash))
+            .is_err());
+        // one block before, the same reference running b's binary is b's
+        let below = ScriptFamilyMembershipIndex::new([&b], [&first], 29).unwrap();
+        assert_eq!(
+            below
+                .family_of_form(&copy, 1, &ReferenceCode::One(b.version_hash.clone()), None)
+                .unwrap(),
+            Some("b")
+        );
+    }
+
+    /// Registry 14 (R2, R3, R4): the registry contradicting itself or the chain is refused when
+    /// the index is built, the fault named: a declared reference that a version registers, a
+    /// reference two families declare, and a code cell deployed under a declared reference at
+    /// or past its declared block. A deployment below the block is true chain data.
+    #[test]
+    fn a_declaration_the_registry_or_the_chain_contradicts_is_refused() {
+        use crate::{ScriptFamilyMembershipIndex, ScriptVersionInfo};
+        let copy = vec![0xe3; 32];
+        let a = ScriptVersionInfo {
+            version_hash: vec![0x41; 32],
+            family_id: Some("a".into()),
+            registered_references: vec![(vec![0x51; 32], 1)],
+            type_id_deployments: vec![(vec![0x51; 32], 10), (copy.clone(), 29)],
+            ..Default::default()
+        };
+        let registered = declaring("first", &[0x51; 32], 30);
+        let error = ScriptFamilyMembershipIndex::new([&a], [&registered], 40)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("also a registered reference"), "{error}");
+        assert!(
+            error.contains("declared_family=first") && error.contains("registered_family=a"),
+            "{error}"
+        );
+        let (one, two) = (declaring("one", &copy, 30), declaring("two", &copy, 30));
+        let error = ScriptFamilyMembershipIndex::new([&a], [&one, &two], 40)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("declared retired by two families"),
+            "{error}"
+        );
+        let early = declaring("first", &copy, 29);
+        let error = ScriptFamilyMembershipIndex::new([&a], [&early], 0)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "deployed under a declared retired type-id at or past its retirement block"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains("block=29") && error.contains("retired_at=29"),
+            "{error}"
+        );
+        // the block after the deployment is true: no error, at any block
+        let truthful = declaring("first", &copy, 30);
+        for block in [0, 29, 30] {
+            assert!(ScriptFamilyMembershipIndex::new([&a], [&truthful], block).is_ok());
+        }
+    }
+
+    /// Registry 14 (R5): a family row carries its declaration through the store, and a row
+    /// without one reads `None`.
+    #[test]
+    fn a_family_row_round_trips_its_declared_retired_type_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path().to_str().unwrap()).unwrap();
+        let declared = declaring("bit-account-first-deployment", &[0xe3; 32], 4_919_802);
+        store
+            .put_script_family_direct("bit-account-first-deployment", &declared)
+            .unwrap();
+        store
+            .put_script_family_direct(
+                "plain",
+                &crate::ScriptFamilyInfo {
+                    family_id: "plain".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .get_script_family("bit-account-first-deployment")
+                .unwrap(),
+            Some(declared)
+        );
+        assert_eq!(
+            store
+                .get_script_family("plain")
+                .unwrap()
+                .unwrap()
+                .retired_type_id,
+            None
+        );
+        // a row written before the field (layout 14 before registry 14) lacks its byte: refused
+        let plain = bincode::serialize(&crate::ScriptFamilyInfo {
+            family_id: "old".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        store
+            .put_cf(
+                store.cf_script_families(),
+                b"old",
+                &plain[..plain.len() - 1],
+            )
+            .unwrap();
+        let error = store.get_script_family("old").unwrap_err().to_string();
+        assert!(
+            error.contains("failed to deserialize script family"),
+            "{error}"
+        );
     }
 }

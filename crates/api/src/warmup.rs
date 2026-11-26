@@ -28,7 +28,6 @@ pub const CACHE_KEY_ADDRESSES_TOP: &str = "addresses:top";
 pub const CACHE_KEY_ADDRESSES_ACTIVE: &str = "addresses:active";
 pub const CACHE_KEY_SCRIPT_FAMILIES_ALL: &str = "scripts:families:all";
 pub const CACHE_KEY_SCRIPTS_NAMED: &str = "scripts:named";
-pub const CACHE_KEY_SCRIPT_VERSIONS_ALL: &str = "scripts:versions:all";
 const ADDRESS_CACHE_LIMIT: usize = 500;
 const SPORE_CACHE_LIMIT: usize = 100_000;
 
@@ -196,8 +195,14 @@ pub struct CachedAddressEntry {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CachedScriptEntry {
-    pub code_hash: String,
+    /// The family's id: one entry per family the scripts list shows (its one
+    /// rule, `is_listed_family`; last round, Q1), the id of its search row.
+    pub family_id: String,
     pub name: String,
+    /// The retired Type ID reference the family declares (registry 14), as
+    /// `0x` hex: the site's search by hash asks the script registry only for a
+    /// hash that is one (last round, C1).
+    pub declared_reference: Option<String>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -739,26 +744,26 @@ fn refresh_named_script_cache_sync(state: &AppState) -> anyhow::Result<()> {
         CacheTtl::ASSETS,
     );
 
-    let script_versions = state.store.list_script_versions()?;
-    state.mem_cache.set(
-        CACHE_KEY_SCRIPT_VERSIONS_ALL,
-        &script_versions,
-        CacheTtl::ASSETS,
-    );
-
-    let mut scripts: Vec<CachedScriptEntry> = script_versions
-        .into_iter()
-        .filter_map(|(version_hash, info)| {
-            info.name.map(|name| CachedScriptEntry {
-                code_hash: format!("0x{}", hex::encode(version_hash)),
-                name,
-            })
+    // One entry per family the scripts list shows (the list's one rule; a
+    // family with a version or a declared retired Type ID reference, registry
+    // 14): a name search answers a family once, never one row per version of
+    // it (last round, Q1).
+    let mut scripts: Vec<CachedScriptEntry> = script_families
+        .iter()
+        .filter(|(_, family)| crate::routes::scripts::is_listed_family(family))
+        .map(|(family_id, family)| CachedScriptEntry {
+            family_id: family_id.clone(),
+            name: family.name.clone(),
+            declared_reference: family
+                .retired_type_id
+                .as_ref()
+                .map(|declared| format!("0x{}", hex::encode(&declared.reference_hash))),
         })
         .collect();
     scripts.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
-            .then_with(|| a.code_hash.cmp(&b.code_hash))
+            .then_with(|| a.family_id.cmp(&b.family_id))
     });
     state
         .mem_cache

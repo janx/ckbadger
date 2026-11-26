@@ -520,6 +520,50 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(12));
     }
 
+    /// Lane "the `.bit` collection row says what its items' cells did"
+    /// (layout 14): a store stamped 13 holds identity collection activity
+    /// rows of another classification: `.bit` rows of the transaction's DAS
+    /// action name (and of the generic "same id on both sides is a
+    /// transfer"), no row for a transaction under an unknown DAS name;
+    /// did:ckb and `.bit Cell` rows of "created and consumed is a transfer";
+    /// `.cell` rows without the relinked ring neighbour's update; and
+    /// collection days that count a recycle as nothing; nothing in a row
+    /// tells which build wrote it. Refused before anything is written, both
+    /// layouts named, the words saying what layout 14 is for every identity
+    /// collection (round 2; the test was
+    /// `a_store_stamped_before_the_dotbit_rows_of_their_account_cells_is_refused_before_anything_is_written`,
+    /// whose words named the `.bit` rows alone).
+    #[test]
+    fn a_store_stamped_before_the_identity_rows_of_their_items_is_refused_before_anything_is_written(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("mainnet").unwrap();
+        store.set_store_layout(13).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 13")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "every identity collection activity row's actions those of its items on both \
+                     sync paths: a .bit, did:ckb or .bit Cell row the action recorded on each item \
+                     cell its transaction created and, for one it consumed and did not create \
+                     again, recycle (.bit) or burn, a .cell row what its transaction did to every \
+                     name it touched, the relinked ring neighbour included, the DAS action name \
+                     deciding none"
+                )
+                && words.contains("a recycle counted as a burn in a collection's daily counts")
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(13));
+    }
+
     #[test]
     fn a_store_of_another_layout_is_refused_naming_both() {
         let dir = tempfile::tempdir().unwrap();

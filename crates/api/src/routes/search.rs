@@ -298,6 +298,16 @@ async fn search(
         });
     }
 
+    // The named-scripts cache, read once: the name matches below, and the hash
+    // branch's test of a declared retired Type ID reference (last round, C1).
+    let cached_scripts = (scoped_query.len() >= 2)
+        .then(|| {
+            state
+                .mem_cache
+                .get::<Vec<CachedScriptEntry>>(CACHE_KEY_SCRIPTS_NAMED)
+        })
+        .flatten();
+
     // Batch all blocking store reads into spawn_blocking calls
 
     // 0) `.cell` name — a name hashes straight to its id, so this is one point
@@ -537,7 +547,41 @@ async fn search(
                             match_kind: "exact_hash".to_string(),
                         });
                     }
-                    CurrentScriptVersionResolution::NotFound => {}
+                    CurrentScriptVersionResolution::NotFound => {
+                        // No binary resolves it. It is a script result only as a retired Type
+                        // ID reference the registry declares (registry 14, fix round P3),
+                        // which the cached name entries mark: any other hash (a transaction's,
+                        // a block's, a lock's) reads nothing more (last round, C1). For a
+                        // declared one the one naming rule names it, from its declared block
+                        // on, by its family, whose page the reference page opens (P1).
+                        let cached = cached_scripts.as_ref().ok_or_else(|| {
+                            ApiError::warmup_pending(
+                                "named script cache unavailable; warmup in progress",
+                            )
+                        })?;
+                        let declared = cached
+                            .iter()
+                            .any(|entry| entry.declared_reference.as_ref() == Some(&hash_query));
+                        let named = if declared {
+                            crate::utils::ScriptRegistry::load(&state.store)
+                                .and_then(|registry| registry.name(&state.store, &hash_bytes, 1))
+                                .map_err(|e| ApiError::internal(format!("{e:#}")))?
+                                .filter(|named| named.family_id.is_some())
+                        } else {
+                            None
+                        };
+                        if let Some(named) = named {
+                            results.push(SearchResult {
+                                result_type: "script".to_string(),
+                                id: hash_query.clone(),
+                                label: format!("Script {}", named.name),
+                                // the name is the pair's by `type`: its page, which goes to
+                                // the family's (P1)
+                                url: format!("/script/{}?hashType=type", hash_query),
+                                match_kind: "exact_hash".to_string(),
+                            });
+                        }
+                    }
                 }
             }
 
@@ -685,9 +729,6 @@ async fn search(
 
     if scoped_query.len() >= 2 {
         let pattern = scoped_query.to_ascii_lowercase();
-        let cached_scripts = state
-            .mem_cache
-            .get::<Vec<CachedScriptEntry>>(CACHE_KEY_SCRIPTS_NAMED);
         let cached_tokens = state.load_token_cache();
         let cached_objects = state.load_object_cache();
         let spore_guard = state.spore_cache.load();
@@ -705,15 +746,16 @@ async fn search(
                     if !entry.name.to_ascii_lowercase().contains(&pattern) {
                         return None;
                     }
-                    Some((entry.code_hash.clone(), entry.name.clone()))
+                    Some((entry.family_id.clone(), entry.name.clone()))
                 })
                 .collect();
 
             script_matches.sort_by(|a, b| a.1.cmp(&b.1));
-            for (hash, name) in script_matches.into_iter().take(NAME_MATCH_LIMIT) {
+            // one row a family, its id the family id (last round, Q1)
+            for (family_id, name) in script_matches.into_iter().take(NAME_MATCH_LIMIT) {
                 results.push(SearchResult {
                     result_type: "script".to_string(),
-                    id: hash,
+                    id: family_id,
                     label: format!("Script {}", name),
                     url: format!("/scripts/{}", name.replace(' ', "%20")),
                     match_kind: "name_contains".to_string(),

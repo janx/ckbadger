@@ -118,7 +118,7 @@ describe('Script page · who can change immutable code (table-rows L1-3)', () =>
       'immutable'
     );
     expect(section.querySelector('[data-role="caption"]')).toHaveTextContent(
-      /^No one\. JoyID cells name their code by its data hash, or through a code cell that can never be spent/
+      /^No one\. JoyID cells name their code through a code cell that can never be spent, so the code they run cannot be replaced\.$/
     );
   });
 });

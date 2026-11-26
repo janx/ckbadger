@@ -22,7 +22,7 @@ use ckbadger_store::types::{
 };
 use ckbadger_store::CkbadgerStore;
 
-use crate::db::writer::dotbit::resolve_dotbit_tx_activity;
+use crate::db::writer::dotbit::{resolve_identity_tx_activity, ItemCellStandard};
 use crate::db::writer::object_activity_acc::{
     BlockCollectionActivityCounts, ObjectCollectionActivityAccumulator,
 };
@@ -51,7 +51,7 @@ use super::nft_helpers::*;
 use super::sync_mode::*;
 use super::token_helpers::*;
 use super::types::{
-    BatchWriteMetrics, CachedUdtCellInfo, DotbitTxActivityData, EntityDailyChanges,
+    BatchWriteMetrics, CachedUdtCellInfo, EntityDailyChanges, IdentityTxActivityData,
     InputScriptHashes, TokenDailyChanges, TxData, UndatedEntityKey, UndatedScriptKey,
     UnresolvedLocalProbeSummary, UnresolvedRpcProbeSummary,
 };
@@ -620,6 +620,35 @@ fn ensure_pipeline_bulk_path_disabled(
         );
     }
     Ok(())
+}
+
+/// The identity collection activity data of `standard`'s items for the
+/// transaction `tx_hash` (position `tx_idx` of block `parsed`), started at
+/// its first item cell: the consume pass and the output pass add to it,
+/// never replace it. `das_action` is the transaction's DAS action name,
+/// kept for `.bit` alone.
+fn identity_tx_activity<'a>(
+    data: &'a mut HashMap<(ItemCellStandard, [u8; 32]), IdentityTxActivityData>,
+    standard: ItemCellStandard,
+    tx_hash: [u8; 32],
+    das_action: Option<&String>,
+    parsed: &crate::parser::block::ParsedBlock,
+    tx_idx: usize,
+    timestamp_ms: i64,
+) -> Result<&'a mut IdentityTxActivityData> {
+    let tx_idx = checked_usize_to_i32(tx_idx, "tx_idx")?;
+    Ok(data
+        .entry((standard, tx_hash))
+        .or_insert_with(|| IdentityTxActivityData {
+            das_action: das_action
+                .filter(|_| standard == ItemCellStandard::DotBit)
+                .cloned(),
+            items: crate::db::writer::dotbit::IdentityTxItems::new(standard),
+            block_number: parsed.number,
+            block_hash: parsed.hash.clone(),
+            tx_idx,
+            timestamp_ms,
+        }))
 }
 
 fn resolve_live_dotbit_account_id_for_consume(
@@ -3007,8 +3036,9 @@ impl Indexer {
         let mut prefix_tx_counts: BTreeMap<i64, BTreeMap<[u8; 20], i64>> = BTreeMap::new();
 
         // DAS ActionData actions of every non-cellbase tx in the batch, parsed
-        // once from its witnesses: the `.bit` collection feed below and the
-        // activity builder's `dotbit:*` actions both read them from here.
+        // once from its witnesses: the activity builder's `dotbit:*` actions
+        // read them from here, and the `.bit` collection feed below logs one
+        // no catalogue names (its rows hold their AccountCells' actions).
         let mut das_action_cache: HashMap<[u8; 32], String> = HashMap::new();
         // The item id each consumed protocol cell was indexed under, resolved
         // by the consume pass from the item rows: the activity builder's
@@ -3177,9 +3207,12 @@ impl Indexer {
                 // transactions, resolved into collection activity rows at the
                 // end of the block.
                 let mut object_activity_acc = ObjectCollectionActivityAccumulator::new();
-                let mut identity_activity_acc = ObjectCollectionActivityAccumulator::new();
-                let mut dotbit_tx_activity_data: HashMap<[u8; 32], DotbitTxActivityData> =
-                    HashMap::new();
+                // Each item-cell identity standard's transactions (`.bit`,
+                // did:ckb, `.bit Cell`): their rows hold their items' actions.
+                let mut identity_tx_activity_data: HashMap<
+                    (ItemCellStandard, [u8; 32]),
+                    IdentityTxActivityData,
+                > = HashMap::new();
                 let tx_count_for_block =
                     checked_tx_count(parsed.transactions_count, parsed.number)?;
                 let tx_slice = &all_tx_data[block_tx_idx..block_tx_idx + tx_count_for_block];
@@ -3332,19 +3365,18 @@ impl Indexer {
                                                 // names (`None`: a Spore): its
                                                 // row, never another
                                                 // standard's of the same id.
-                                                let identity_standard = match consumed_tag {
-                                                    crate::sync::CellSemanticTag::BitCell => {
-                                                        Some(IdentityStandard::BitCell)
-                                                    }
-                                                    crate::sync::CellSemanticTag::DidCkb => {
-                                                        Some(IdentityStandard::DidCkb)
-                                                    }
-                                                    _ => None,
-                                                };
-                                                let identity_collection_id =
-                                                    identity_standard.map(|standard| {
-                                                        standard.sentinel_collection_id().as_slice()
-                                                    });
+                                                let (identity_standard, item_cell_standard) =
+                                                    match consumed_tag {
+                                                        crate::sync::CellSemanticTag::BitCell => (
+                                                            Some(IdentityStandard::BitCell),
+                                                            Some(ItemCellStandard::BitCell),
+                                                        ),
+                                                        crate::sync::CellSemanticTag::DidCkb => (
+                                                            Some(IdentityStandard::DidCkb),
+                                                            Some(ItemCellStandard::DidCkb),
+                                                        ),
+                                                        _ => (None, None),
+                                                    };
                                                 let object_collection_id = self
                                                     .writer
                                                     .consume_spore(
@@ -3362,18 +3394,20 @@ impl Indexer {
                                                     })?;
                                                 resolved_item_ids
                                                     .insert(key.clone(), spore_id.clone());
-                                                if let Some(collection_id) = identity_collection_id
-                                                {
-                                                    identity_activity_acc.record(
-                                                        collection_id,
-                                                        &tx_data.hash,
-                                                        spore_id,
-                                                        &parsed.hash,
-                                                        parsed.number,
-                                                        checked_usize_to_i32(tx_idx, "tx_idx")?,
+                                                if let Some(standard) = item_cell_standard {
+                                                    // The item's row, from the
+                                                    // items' own actions.
+                                                    identity_tx_activity(
+                                                        &mut identity_tx_activity_data,
+                                                        standard,
+                                                        tx_data.hash,
+                                                        None,
+                                                        parsed,
+                                                        tx_idx,
                                                         ts_ms,
-                                                        false,
-                                                    );
+                                                    )?
+                                                    .items
+                                                    .record_consumed(spore_id);
                                                 } else if let Some(coll_id) = object_collection_id {
                                                     object_activity_acc.record(
                                                         &coll_id,
@@ -3619,22 +3653,17 @@ impl Indexer {
                                     })?
                                     .is_some()
                                 {
-                                    let tx_key: [u8; 32] = tx_data.hash.as_slice()[..32]
-                                        .try_into()
-                                        .expect("tx_hash must be 32 bytes");
-                                    let activity = dotbit_tx_activity_data
-                                        .entry(tx_key)
-                                        .or_insert_with(|| DotbitTxActivityData {
-                                            das_action: das_action_cache.get(&tx_key).cloned(),
-                                            created_account_ids: HashSet::new(),
-                                            consumed_account_ids: HashSet::new(),
-                                            block_number: parsed.number,
-                                            block_hash: parsed.hash.clone(),
-                                            tx_idx: checked_usize_to_i32(tx_idx, "tx_idx")
-                                                .expect("tx_idx overflow"),
-                                            timestamp_ms: ts_ms,
-                                        });
-                                    activity.consumed_account_ids.insert(account_id.clone());
+                                    identity_tx_activity(
+                                        &mut identity_tx_activity_data,
+                                        ItemCellStandard::DotBit,
+                                        tx_data.hash,
+                                        das_action_cache.get(&tx_data.hash),
+                                        parsed,
+                                        tx_idx,
+                                        ts_ms,
+                                    )?
+                                    .items
+                                    .record_consumed(account_id);
                                 }
                             }
                         }
@@ -3742,7 +3771,9 @@ impl Indexer {
                                 hex::encode(tx_data.hash)
                             )
                         })?;
-                        self.writer.insert_did_ckb_cell(
+                        // The action recorded on the item's new out point
+                        // is the one its row takes: one call.
+                        let action = self.writer.insert_did_ckb_cell(
                             did,
                             &tx_data.hash,
                             output_index_i16,
@@ -3750,16 +3781,17 @@ impl Indexer {
                             &mut data_batch,
                             &mut spore_state,
                         )?;
-                        identity_activity_acc.record(
-                            &DID_CKB_SENTINEL_COLLECTION,
-                            &tx_data.hash,
-                            &did.did_id,
-                            &parsed.hash,
-                            parsed.number,
-                            checked_usize_to_i32(tx_idx, "tx_idx")?,
+                        identity_tx_activity(
+                            &mut identity_tx_activity_data,
+                            ItemCellStandard::DidCkb,
+                            tx_data.hash,
+                            None,
+                            parsed,
+                            tx_idx,
                             ts_ms,
-                            true,
-                        );
+                        )?
+                        .items
+                        .record_created(&did.did_id, action);
                     }
                     // A cell under the did:ckb type script whose type args
                     // are no id is no item (the classification tags it no
@@ -3776,7 +3808,7 @@ impl Indexer {
                         );
                     }
                     for bit_cell_output in &bit_cells {
-                        self.writer.insert_bit_cell(
+                        let action = self.writer.insert_bit_cell(
                             &bit_cell_output.cell,
                             &tx_data.hash,
                             bit_cell_output.output_index,
@@ -3784,22 +3816,23 @@ impl Indexer {
                             &mut data_batch,
                             &mut spore_state,
                         )?;
-                        identity_activity_acc.record(
-                            &BIT_CELL_SENTINEL_COLLECTION,
-                            &tx_data.hash,
-                            &bit_cell_output.cell.identity_id,
-                            &parsed.hash,
-                            parsed.number,
-                            checked_usize_to_i32(tx_idx, "tx_idx")?,
+                        identity_tx_activity(
+                            &mut identity_tx_activity_data,
+                            ItemCellStandard::BitCell,
+                            tx_data.hash,
+                            None,
+                            parsed,
+                            tx_idx,
                             ts_ms,
-                            true,
-                        );
+                        )?
+                        .items
+                        .record_created(&bit_cell_output.cell.identity_id, action);
                     }
-                    // `.cell` names. The collection feed is NOT accumulated
-                    // here: `identity_activity_acc` reads a create/consume pair
-                    // as a Transfer, while a `.cell` transaction's meaning comes
-                    // from the state diff (`DotCellDetector`). The feed entry is
-                    // derived from the written protocol actions below.
+                    // `.cell` names. The collection feed is not made of the
+                    // name cells created and consumed: a `.cell` transaction's
+                    // meaning comes from the state diff (`DotCellDetector`).
+                    // The feed entry is derived from the written protocol
+                    // actions below.
                     for (output_index, name, records, namespace_args) in &dotcells {
                         let output_index_i16 = checked_usize_to_i16(
                             *output_index,
@@ -3897,10 +3930,22 @@ impl Indexer {
                         );
                     }
                     if !dotbit_accounts.is_empty() {
-                        let das_action = das_action_cache.get(&tx_data.hash).cloned();
-                        let mut created_ids = HashSet::new();
+                        // The consume path may already have started this
+                        // transaction's entry with the accounts it spent: the
+                        // feed row needs both, so add to it, never replace it.
+                        let activity = identity_tx_activity(
+                            &mut identity_tx_activity_data,
+                            ItemCellStandard::DotBit,
+                            tx_data.hash,
+                            das_action_cache.get(&tx_data.hash),
+                            parsed,
+                            tx_idx,
+                            ts_ms,
+                        )?;
                         for account in &dotbit_accounts {
-                            self.writer.insert_dotbit_account_with_action(
+                            // The action recorded on the account's new out
+                            // point is the one its row takes: one call.
+                            let action = self.writer.insert_dotbit_account_with_action(
                                 account,
                                 &tx_data.hash,
                                 parsed.number,
@@ -3921,26 +3966,8 @@ impl Indexer {
                                     }
                                 })
                                 .or_insert(dotbit_create_order);
-                            created_ids.insert(account_id);
+                            activity.items.record_created(&account_id, action);
                         }
-                        // The consume path may already have started this
-                        // transaction's entry with the accounts it spent: the
-                        // feed row needs both sets, so add to it, never
-                        // replace it.
-                        let tx_idx_i32 = checked_usize_to_i32(tx_idx, "tx_idx")?;
-                        dotbit_tx_activity_data
-                            .entry(tx_data.hash)
-                            .or_insert_with(|| DotbitTxActivityData {
-                                das_action,
-                                created_account_ids: HashSet::new(),
-                                consumed_account_ids: HashSet::new(),
-                                block_number: parsed.number,
-                                block_hash: parsed.hash.clone(),
-                                tx_idx: tx_idx_i32,
-                                timestamp_ms: ts_ms,
-                            })
-                            .created_account_ids
-                            .extend(created_ids);
                     }
                 }
                 if let Some(changes) = cluster_capacity_by_block.get(&parsed.number) {
@@ -3957,12 +3984,12 @@ impl Indexer {
                 {
                     let mut object_activity_batch = object_activity_batch.at(parsed.number);
                     let mut identity_activity_batch = identity_activity_batch.at(parsed.number);
-                    // .bit collection activities, written directly (no accumulator).
-                    for (tx_hash, activity) in &dotbit_tx_activity_data {
-                        let inserted = resolve_dotbit_tx_activity(
+                    // The `.bit`, did:ckb and `.bit Cell` collection
+                    // activities, from their items' own actions.
+                    for ((standard, tx_hash), activity) in &identity_tx_activity_data {
+                        let inserted = resolve_identity_tx_activity(
                             activity.das_action.as_deref(),
-                            &activity.created_account_ids,
-                            &activity.consumed_account_ids,
+                            &activity.items,
                             tx_hash,
                             &activity.block_hash,
                             activity.block_number,
@@ -3974,7 +4001,7 @@ impl Indexer {
                         )?;
                         if inserted {
                             block_activity_counts.add_identity_row(
-                                &DOTBIT_SENTINEL_COLLECTION,
+                                standard.collection_id(),
                                 activity.block_number,
                             )?;
                         }
@@ -3988,15 +4015,6 @@ impl Indexer {
                     {
                         block_activity_counts.add_object_row(&collection_id, block_number)?;
                         derive_collection_activity_rows.push((collection_id, block_number));
-                    }
-                    for (collection_id, block_number, _tx_idx, _block_hash, _tx_hash) in
-                        identity_activity_acc.flush_identity(
-                            &mut identity_activity_batch,
-                            &mut collection_daily,
-                            &collection_day_of_block,
-                        )?
-                    {
-                        block_activity_counts.add_identity_row(&collection_id, block_number)?;
                     }
                 }
 
@@ -11485,13 +11503,23 @@ mod tests {
             );
 
             // The collection feed is derived from the protocol actions, one
-            // Mint per registering transaction — the ring relink adds nothing.
+            // row per registering transaction: its Mint, and for `joaom`'s
+            // (tx 0xd2), which rewrote its ring predecessor `maria`, the
+            // predecessor's Update. Re-asserted by lane "the `.bit` collection
+            // row says what its items' cells did", round 2, for the same
+            // blocks: both rows were the Mint alone ("the ring relink adds
+            // nothing"), where the feed reads `maria` as updated.
             let feed = store
                 .list_identity_collection_activities(&DOTCELL_SENTINEL_COLLECTION, 10, None, None)
                 .unwrap();
             assert_eq!(feed.len(), 2, "{feed:?}");
             for (_, _, entry) in &feed {
-                assert_eq!(entry.actions, vec![AssetAction::Mint]);
+                let expected = if entry.tx_hash == vec![0xd2u8; 32] {
+                    vec![AssetAction::Mint, AssetAction::Update]
+                } else {
+                    vec![AssetAction::Mint]
+                };
+                assert_eq!(entry.actions, expected, "{entry:?}");
             }
             assert_eq!(agg.activities_count, 2);
 
@@ -16367,6 +16395,7 @@ mod tests {
         use crate::parser::dotbit::fixtures::{account_cell_data, das_action_witness};
         use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
         use crate::sync::materialize_bulk_artifacts_for_test;
+        use ckbadger_store::types::DOTBIT_SENTINEL_COLLECTION;
 
         const AR: u64 = 10_000_000_000_000_000;
         const ACCOUNT_CAPACITY: u64 = 1000_00000000;
@@ -16598,7 +16627,12 @@ mod tests {
         /// create path replaced the entry its consume path had started for
         /// the same transaction, dropping the consumed accounts, so live
         /// wrote no Recycle row and its `.bit` collection days differed from
-        /// bulk build's (lane B record, bug fixes found in B-3).
+        /// bulk build's (lane B record, bug fixes found in B-3). Re-asserted
+        /// by lane "the `.bit` collection row says what its items' cells
+        /// did" for the same blocks: the row holds its AccountCells' actions,
+        /// the neighbour's Recycle and valar's Update (its cell created again
+        /// under the lock it was consumed under); it held the DAS action's
+        /// Recycle alone.
         #[tokio::test]
         async fn live_dotbit_feed_keeps_the_consumed_accounts_of_a_tx_that_also_creates_one() {
             let _guard =
@@ -16623,7 +16657,10 @@ mod tests {
                 .collect();
             assert_eq!(
                 feed.get(&vec![0xb5; 32]),
-                Some(&vec![ckbadger_store::types::AssetAction::Recycle]),
+                Some(&vec![
+                    ckbadger_store::types::AssetAction::Recycle,
+                    ckbadger_store::types::AssetAction::Update,
+                ]),
                 "the recycle keeps its consumed accounts: {feed:?}"
             );
 

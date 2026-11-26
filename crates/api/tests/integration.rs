@@ -19,6 +19,7 @@ mod api_forks;
 mod api_frontend_formats;
 mod api_graph;
 mod api_hash_validation;
+mod api_identity_collection_rows;
 mod api_identity_one_id;
 mod api_inventory_summary;
 mod api_layout_pins;

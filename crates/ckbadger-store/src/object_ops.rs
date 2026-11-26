@@ -732,9 +732,10 @@ mod tests {
         (dir, store)
     }
 
-    /// The one rule: a row adds 1 to each of Mint / Transfer / Burn it
-    /// carries; Recycle / Renew / Update add nothing and an all-zero row adds
-    /// no day. Days fold per padded collection id and seal in day order.
+    /// The one rule: a row adds 1 to each of minted / transferred / burned
+    /// it carries (`AssetAction::collection_change`: a Recycle is burned);
+    /// Renew / Update add nothing and an all-zero row adds no day. Days fold
+    /// per padded collection id and seal in day order.
     #[test]
     fn test_collection_activity_daily_rule_folds_rows_per_padded_collection_and_day() {
         use crate::types::{AssetAction::*, CollectionActivityDailyCounts};
@@ -746,7 +747,18 @@ mod tests {
                 burn_transactions: 1,
             }
         );
-        assert!(CollectionActivityDailyCounts::of_actions(&[Renew, Recycle, Update]).is_zero());
+        // Re-written by lane "the `.bit` collection row says what its items'
+        // cells did" (layout 14): this row counted nothing; its Recycle is a
+        // burn, as the collection's feed calls it.
+        assert_eq!(
+            CollectionActivityDailyCounts::of_actions(&[Renew, Recycle, Update]),
+            CollectionActivityDailyCounts {
+                mint_transactions: 0,
+                transfer_transactions: 0,
+                burn_transactions: 1,
+            }
+        );
+        assert!(CollectionActivityDailyCounts::of_actions(&[Renew, Update]).is_zero());
 
         let class_id = [0x3cu8; 24];
         let mut deltas = CollectionActivityDailyDeltas::new();

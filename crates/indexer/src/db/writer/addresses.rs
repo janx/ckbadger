@@ -309,6 +309,7 @@ pub(crate) fn build_script_reference_rollup_state_with_lineage(
     generic: &GenericTypeCodes,
     reference_info_map: HashMap<(Vec<u8>, u8), ScriptReferenceInfo>,
     lineage: &[TypeIdCodeChange],
+    at_block: i64,
 ) -> Result<ScriptReferenceRollupState> {
     let versions: HashMap<Vec<u8>, ScriptVersionInfo> =
         store.list_script_versions()?.into_iter().collect();
@@ -323,6 +324,7 @@ pub(crate) fn build_script_reference_rollup_state_with_lineage(
         generic,
         &reference_info_map,
         lineage,
+        at_block,
     )
 }
 
@@ -459,7 +461,9 @@ impl VersionUsage {
 /// the indexer writes: bulk finalize passes the rows label import left, the
 /// per-block live rollup the rows the previous block left. The rows are
 /// updated in place (no copy of the version table per call) and the result
-/// names the rows that changed.
+/// names the rows that changed. `at_block` is the block the rows stand at
+/// (the live step's block, bulk finalize's last block): the family rule
+/// reads each declared retired Type ID reference there (registry 14).
 pub(crate) fn build_script_reference_rollup_state_over(
     mut version_map: HashMap<Vec<u8>, ScriptVersionInfo>,
     mut family_map: HashMap<String, ScriptFamilyInfo>,
@@ -467,6 +471,7 @@ pub(crate) fn build_script_reference_rollup_state_over(
     generic: &GenericTypeCodes,
     reference_info_map: &HashMap<(Vec<u8>, u8), ScriptReferenceInfo>,
     lineage: &[TypeIdCodeChange],
+    at_block: i64,
 ) -> Result<ScriptReferenceRollupState> {
     let templates = type_id_family_templates(&version_map)?;
     // Type ID lineage changes the metadata of the binaries it observes (only
@@ -610,7 +615,11 @@ pub(crate) fn build_script_reference_rollup_state_over(
     // Family membership is stable provenance; a current binary mapping may be
     // absent after retirement. Sum each canonical reference form once instead
     // of summing version counters, which describe current binary resolution.
-    let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(version_map.values())?;
+    let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
+        version_map.values(),
+        family_map.values(),
+        at_block,
+    )?;
     let mut family_usage: HashMap<String, ckbadger_store::ScriptFamilyUsage> = HashMap::new();
     for (key, info) in reference_info_map {
         let (reference, hash_type) = key;
@@ -1534,11 +1543,36 @@ impl BatchWriter {
                 .iter()
                 .map(|(block, updated)| (*block, updated))
                 .collect();
+        // Registry 14: a declared retired Type ID reference takes its declared
+        // family at its declared block whether or not anything else moves
+        // there, so each block of the batch a declaration names is a step
+        // (its rows in that block's scope).
+        let declared_blocks: std::collections::BTreeSet<i64> = state
+            .families
+            .values()
+            .filter_map(|family| family.retired_type_id.as_ref())
+            .map(|declared| declared.retired_at_block)
+            .collect();
+        blocks.extend(
+            txs.iter()
+                .map(|tx| tx.block_number)
+                .filter(|block| declared_blocks.contains(block)),
+        );
         if blocks.is_empty() {
             // Nothing moved: the rollup of the committed state must equal the
             // committed rows, so this stages nothing (a difference is drift,
-            // and a journaled batch refuses an unscoped write).
-            return self.rollup_step(&mut state, &[], &[], &[], &[], batch);
+            // and a journaled batch refuses an unscoped write). The committed
+            // rows stand at the store's synced block. The family rule reads a
+            // block only for a declared retired Type ID reference: with none
+            // declared every block reads alike, so the synced block is read
+            // only when one is (the commit window's read budget,
+            // `materialize_writes_only_changed_rollup_rows`).
+            let at_block = if declared_blocks.is_empty() {
+                0
+            } else {
+                self.store.get_sync_tip()?.0
+            };
+            return self.rollup_step(&mut state, &[], &[], &[], &[], at_block, batch);
         }
         for block in blocks {
             // References this block observes for the first time.
@@ -1576,6 +1610,7 @@ impl BatchWriter {
                 &block_generic,
                 &block_type_id_cells,
                 &first_seen,
+                block,
                 &mut batch.at(block),
             )?;
         }
@@ -1660,6 +1695,7 @@ impl BatchWriter {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rollup_step(
         &self,
         state: &mut RollupSteps,
@@ -1667,6 +1703,7 @@ impl BatchWriter {
         generic: &[GenericTypeCodeChange],
         type_id_cells: &[TypeIdCodeCellChange],
         first_seen: &[(Vec<u8>, u8)],
+        at_block: i64,
         batch: &mut StoreBatch,
     ) -> Result<()> {
         // This block's Type ID code cells: their rows, in this block's scope
@@ -1803,6 +1840,7 @@ impl BatchWriter {
             &state.generic,
             &state.reference_info_map,
             lineage,
+            at_block,
         )?;
 
         for (version_hash, labels_before) in &rollups.changed_versions {
@@ -2430,6 +2468,7 @@ mod tests {
                 &GenericTypeCodes::new(),
                 infos,
                 &observations,
+                0,
             )
             .unwrap();
             // Persist the shared rollup exactly as bulk final materialization:
@@ -2550,6 +2589,8 @@ mod tests {
             );
             let membership = ckbadger_store::ScriptFamilyMembershipIndex::new(
                 versions.iter().map(|(_, version)| version),
+                std::iter::empty(),
+                0,
             )
             .unwrap();
             assert_eq!(
@@ -2597,13 +2638,43 @@ mod tests {
             &GenericTypeCodes::new(),
             HashMap::new(),
             &observations,
+            12_000_000,
         )
         .unwrap();
         let versions: HashMap<_, _> = rollup.versions.into_iter().collect();
-        let membership =
-            ckbadger_store::ScriptFamilyMembershipIndex::new(versions.values()).unwrap();
+        let families: HashMap<_, _> = rollup.families.into_iter().collect();
+        // The fixture's last block, and the block the bundled registry declares the first `.bit`
+        // account deployment retired at (registry 14): the index at either refuses a deployment
+        // under the declared reference at or past that block, so building it is the check that
+        // none of the 471 is (D6).
+        let membership_at = |block: i64| {
+            ckbadger_store::ScriptFamilyMembershipIndex::new(
+                versions.values(),
+                families.values(),
+                block,
+            )
+            .unwrap()
+        };
+        let membership = membership_at(12_000_000);
         let copy = hex::decode("e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2")
             .unwrap();
+        assert_eq!(
+            families["bit-account-first-deployment"].retired_type_id,
+            Some(ckbadger_store::types::RetiredTypeId {
+                reference_hash: copy.clone(),
+                retired_at_block: 4_919_802,
+            })
+        );
+        let latest_under_copy = observations
+            .iter()
+            .filter(|observation| observation.reference_hash == copy)
+            .map(|observation| observation.block_number)
+            .max();
+        assert_eq!(
+            latest_under_copy,
+            Some(4_872_142),
+            "no deployment at or past 4,919,802"
+        );
         assert!(versions.values().all(|version| !version
             .registered_references
             .iter()
@@ -2618,8 +2689,11 @@ mod tests {
                 .contains(&(observation.reference_hash.clone(), observation.block_number)));
             if observation.reference_hash == copy {
                 copy_observations += 1;
+                // below the declared block the copy follows the binary it runs
                 assert_eq!(
-                    membership.resolve_family(&copy, 1, Some(hash)).unwrap(),
+                    membership_at(4_919_801)
+                        .resolve_family(&copy, 1, Some(hash))
+                        .unwrap(),
                     version.family_id.as_deref()
                 );
                 if let Some(family) = &version.family_id {
@@ -2632,11 +2706,55 @@ mod tests {
             copied_families,
             std::collections::BTreeSet::from(["bit-account", "bit-lock"])
         );
+        // Registry 14: the copy the registry declares has, retired at or past its block, the
+        // declared family; one block before, the old rule (no family once retired). The other
+        // retired unregistered copies of the same binaries keep the old rule at every block.
         assert_eq!(
             membership.resolve_family(&copy, 1, None).unwrap(),
+            Some("bit-account-first-deployment")
+        );
+        assert_eq!(
+            membership_at(4_919_802)
+                .resolve_family(&copy, 1, None)
+                .unwrap(),
+            Some("bit-account-first-deployment")
+        );
+        assert_eq!(
+            membership_at(4_919_801)
+                .resolve_family(&copy, 1, None)
+                .unwrap(),
             None,
             "unregistered copy has no permanent family after retirement"
         );
+        for undeclared in [
+            "303ead37be5eebfcf3504847155538cb623a26f237609df24bd296750c123078",
+            "5ecd4a2a4a19e8d27a681783ba31da02ae21723c3f572b3a74d1a291b4608ab2",
+        ] {
+            let undeclared = hex::decode(undeclared).unwrap();
+            assert!(observations
+                .iter()
+                .any(|observation| observation.reference_hash == undeclared));
+            assert_eq!(membership.declared_family(&undeclared), None);
+            assert_eq!(
+                membership.resolve_family(&undeclared, 1, None).unwrap(),
+                None,
+                "an undeclared retired copy keeps the old clause"
+            );
+            // bound to the .bit lock binary it ran, it is that binary's family
+            let bit_lock =
+                hex::decode("e683b04139344768348499c23eb1326d5a52d6db006c0d2fece00a831f3660d7")
+                    .unwrap();
+            assert_eq!(
+                membership
+                    .resolve_family(&undeclared, 1, Some(&bit_lock))
+                    .unwrap(),
+                Some("bit-lock")
+            );
+        }
+        // the declaration registers no binary: the declared family has no version
+        assert!(versions
+            .values()
+            .all(|version| version.family_id.as_deref() != Some("bit-account-first-deployment")));
         for (hash, version) in &versions {
             match imported.get(hash) {
                 Some(seed) => {
@@ -4193,6 +4311,7 @@ mod tests {
             &GenericTypeCodes::new(),
             HashMap::from([((reference, 1), info)]),
             &[],
+            0,
         );
         assert!(
             result.is_err(),
@@ -4391,6 +4510,7 @@ mod tests {
             &GenericTypeCodes::new(),
             ref_info_map,
             &observed,
+            0,
         )
         .unwrap();
         let unlabeled_info = rollup.versions.get(&unlabeled).unwrap();
@@ -5130,6 +5250,345 @@ mod tests {
         assert!(
             err.to_string().contains(&hex::encode(&reference)),
             "{err:#}"
+        );
+    }
+
+    /// Registry 14: a store whose unregistered Type ID copy (args 0x34…) runs family a's binary
+    /// (0x81…, registered by a's own Type ID 0x51…) and holds 4 type cells (2 live), and whose
+    /// family "first" declares the copy retired at `retired_at`; the committed rollup seeded.
+    /// Headers for blocks 20 to 23, journaled.
+    struct DeclaredCopy {
+        _dir: tempfile::TempDir,
+        store: Arc<CkbadgerStore>,
+        writer: BatchWriter,
+        copy: Vec<u8>,
+        binary: Vec<u8>,
+        usage: ScriptReferenceInfo,
+    }
+
+    impl DeclaredCopy {
+        fn new(retired_at: i64) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_domain(dir.path().join("domain")).unwrap());
+            let append =
+                Arc::new(CkbadgerStore::open_append_only(dir.path().join("append")).unwrap());
+            let writer = BatchWriter::new(store.clone(), append);
+            crate::db::writer::journal_test_support::journaled_headers(&store, 20..=23);
+            let copy = crate::parser::ScriptParser::compute_script_hash_raw(
+                &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+                1,
+                &[0x34; 32],
+            );
+            let anchor = vec![0x51; 32];
+            let binary = vec![0x81; 32];
+            store
+                .put_script_version(
+                    &binary,
+                    &ScriptVersionInfo {
+                        version_hash: binary.clone(),
+                        family_id: Some("a".into()),
+                        name: Some("A".into()),
+                        registered_references: vec![(anchor.clone(), 1)],
+                        canonical_reference_hash: Some(anchor.clone()),
+                        canonical_hash_type: Some(1),
+                        type_id_deployments: vec![(anchor, 5), (copy.clone(), 10)],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            store
+                .put_script_version_by_family_direct("a", &binary)
+                .unwrap();
+            for (family, declared) in [
+                ("a", None),
+                (
+                    "first",
+                    Some(ckbadger_store::types::RetiredTypeId {
+                        reference_hash: copy.clone(),
+                        retired_at_block: retired_at,
+                    }),
+                ),
+            ] {
+                store
+                    .put_script_family_direct(
+                        family,
+                        &ScriptFamilyInfo {
+                            family_id: family.into(),
+                            name: family.to_uppercase(),
+                            retired_type_id: declared,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            store
+                .put_script_reference_to_version_direct(1, &copy, &binary)
+                .unwrap();
+            let usage = ScriptReferenceInfo {
+                reference_hash: copy.clone(),
+                hash_type: 1,
+                type_cells_count: 4,
+                type_live_cells_count: 2,
+                type_capacity_sum: 400,
+                type_owned_capacity_sum: 200,
+                type_used_capacity_sum: 160,
+                type_owned_knowledge_sum: 80,
+                ..Default::default()
+            };
+            store
+                .put_script_reference_info_direct(1, &copy, &usage)
+                .unwrap();
+            writer.commit_rollup_of_committed_state_for_test().unwrap();
+            Self {
+                _dir: dir,
+                store,
+                writer,
+                copy,
+                binary,
+                usage,
+            }
+        }
+
+        /// A family's (cells, live cells, owned capacity).
+        fn counts(&self, family: &str) -> (i64, i64, i128) {
+            let row = self.store.get_script_family(family).unwrap().unwrap();
+            (
+                row.cells_count,
+                row.live_cells_count,
+                row.owned_capacity_sum,
+            )
+        }
+
+        /// One journaled batch of the live rollup over `txs`, the copy's reference rows written
+        /// at `updated` blocks; the rollup's result and the commit's.
+        fn batch(
+            &self,
+            updated: &[i64],
+            txs: &[crate::sync::types::TxData],
+            input_cells: &HashMap<(Vec<u8>, i16), ckbadger_store::PositionedCellInfo>,
+        ) -> Result<()> {
+            let updated: Vec<_> = updated
+                .iter()
+                .map(|block| {
+                    (
+                        *block,
+                        HashMap::from([((self.copy.clone(), 1), self.usage.clone())]),
+                    )
+                })
+                .collect();
+            let mut rollup = None;
+            ckbadger_store::commit_journaled(&self.store, |batch| {
+                rollup = Some(
+                    self.writer
+                        .materialize_script_versions_and_families_with_chain(
+                            &updated,
+                            txs,
+                            input_cells,
+                            &HashMap::new(),
+                            &crate::sync::types::derive_input_script_hashes(
+                                txs,
+                                input_cells,
+                                &HashMap::new(),
+                            ),
+                            batch,
+                        ),
+                );
+            })?;
+            rollup.expect("the rollup ran")
+        }
+
+        /// A transaction at `block` that consumes the copy's code cell (0x44…:0, a's binary) and
+        /// creates no cell, with its input cell.
+        fn retiring(
+            &self,
+            block: i64,
+        ) -> (
+            crate::sync::types::TxData,
+            HashMap<(Vec<u8>, i16), ckbadger_store::PositionedCellInfo>,
+        ) {
+            let code_cell = ckbadger_store::PositionedCellInfo::new(
+                ckbadger_store::LiveCellInfo {
+                    capacity: 10000,
+                    lock_code_hash: [0x11; 32],
+                    lock_hash_type: 1,
+                    lock_args: vec![],
+                    type_code_hash: Some(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+                    type_hash_type: Some(1),
+                    type_args: Some(vec![0x34; 32]),
+                    data_size: 32,
+                    udt_amount: None,
+                    data_hash: Some(self.binary.clone().try_into().unwrap()),
+                },
+                10,
+            );
+            let mut tx = empty_tx(block);
+            tx.inputs = vec![crate::parser::transaction::ParsedInput {
+                previous_tx_hash: [0x44; 32],
+                previous_output_index: 0,
+                since: 0,
+            }];
+            tx.inputs_count = 1;
+            tx.total_input_capacity = 10000;
+            tx.fee = 10000;
+            (tx, HashMap::from([((vec![0x44; 32], 0), code_cell)]))
+        }
+    }
+
+    /// A transaction at `block` that touches no script: no input, no output.
+    fn empty_tx(block: i64) -> crate::sync::types::TxData {
+        crate::sync::types::TxData {
+            hash: [block as u8; 32],
+            block_number: block,
+            tx_index: 1,
+            inputs_count: 0,
+            outputs_count: 0,
+            is_cellbase: false,
+            inputs: vec![],
+            cells: vec![],
+            witnesses: vec![],
+            total_input_capacity: 0,
+            total_output_capacity: 0,
+            fee: 0,
+            tx_size: 0,
+            cycles: None,
+            timestamp: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            semantic_tags: 0,
+        }
+    }
+
+    /// Registry 14 (R13): the live rollup reads a declared retired Type ID reference at each
+    /// step's block. Below the declared block the copy counts in the family of the binary it
+    /// runs; the block whose transaction consumes its code cell with no successor, the block
+    /// the registry declares, moves its cells to the declaring family in that block's scope,
+    /// the binary staying a's; rolling that block back restores them. A declaration one block
+    /// early stops the rollup at that block (the copy still runs code there), naming the
+    /// reference, the block and the binary.
+    #[test]
+    fn the_live_rollup_moves_a_declared_retired_type_ids_cells_at_its_block() {
+        let fixture = DeclaredCopy::new(21);
+        assert_eq!(fixture.counts("a"), (4, 2, 200), "the copy runs a's binary");
+        assert_eq!(fixture.counts("first"), (0, 0, 0));
+        fixture.batch(&[20], &[], &HashMap::new()).unwrap();
+        assert_eq!(
+            fixture.counts("a"),
+            (4, 2, 200),
+            "below the declared block: the old rule"
+        );
+        let (retiring, input_cells) = fixture.retiring(21);
+        fixture.batch(&[], &[retiring], &input_cells).unwrap();
+        assert_eq!(
+            fixture
+                .store
+                .get_script_reference_version_hash(1, &fixture.copy)
+                .unwrap(),
+            None,
+            "the copy runs nothing"
+        );
+        assert_eq!(
+            fixture.counts("first"),
+            (4, 2, 200),
+            "at its block, the declared family"
+        );
+        assert_eq!(fixture.counts("a"), (0, 0, 0));
+        let binary = fixture
+            .store
+            .get_script_version(&fixture.binary)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            binary.family_id.as_deref(),
+            Some("a"),
+            "the binary stays a's"
+        );
+        fixture.store.rollback_to_block(20).unwrap();
+        assert_eq!(
+            fixture.counts("a"),
+            (4, 2, 200),
+            "rolled back below the block"
+        );
+        assert_eq!(fixture.counts("first"), (0, 0, 0));
+        assert_eq!(
+            fixture
+                .store
+                .get_script_reference_version_hash(1, &fixture.copy)
+                .unwrap(),
+            Some(fixture.binary.clone())
+        );
+
+        let early = DeclaredCopy::new(20);
+        let error = format!(
+            "{:#}",
+            early.batch(&[20], &[], &HashMap::new()).unwrap_err()
+        );
+        assert!(
+            error.contains("runs code at or past its retirement block")
+                && error.contains(&hex::encode(&early.copy))
+                && error.contains("retired_at=20")
+                && error.contains("at_block=20")
+                && error.contains(&hex::encode(&early.binary)),
+            "{error}"
+        );
+    }
+
+    /// Registry 14 (R15): a block declared too late (the code cell consumed at 21, the
+    /// registry saying 23) leaves the old rule in force between the true block and the
+    /// declared one (the retired copy in no family) and no wrong row at or past it: the
+    /// declared block is a step of the rollup though nothing else moves there, and its rows
+    /// are that block's (a rollback below it restores the old rule's).
+    #[test]
+    fn a_block_declared_too_late_is_a_rollup_step_of_its_own() {
+        let fixture = DeclaredCopy::new(23);
+        let (retiring, input_cells) = fixture.retiring(21);
+        fixture.batch(&[], &[retiring], &input_cells).unwrap();
+        assert_eq!(
+            fixture.counts("a"),
+            (0, 0, 0),
+            "retired, an unregistered copy: no family"
+        );
+        assert_eq!(
+            fixture.counts("first"),
+            (0, 0, 0),
+            "below the declared block: the old rule"
+        );
+        fixture
+            .batch(&[], &[empty_tx(22), empty_tx(23)], &HashMap::new())
+            .unwrap();
+        assert_eq!(
+            fixture.counts("first"),
+            (4, 2, 200),
+            "at the declared block"
+        );
+        assert_eq!(fixture.counts("a"), (0, 0, 0));
+        fixture.store.rollback_to_block(22).unwrap();
+        assert_eq!(
+            fixture.counts("first"),
+            (0, 0, 0),
+            "rolled back below the block"
+        );
+    }
+
+    /// Fix round, S5 (read A, finding 7): the forced step's own refusal. A declaration at a
+    /// block where nothing else moves, while the copy still runs code there: the declared block
+    /// is a step of its own, and it refuses, naming the reference, the block and the binary. (A
+    /// rollup without the forced step would take no step at block 22 and say nothing.)
+    #[test]
+    fn the_forced_step_at_a_declared_block_refuses_a_copy_that_still_runs_code() {
+        let fixture = DeclaredCopy::new(22);
+        fixture
+            .batch(&[], &[empty_tx(21)], &HashMap::new())
+            .unwrap();
+        let error = format!(
+            "{:#}",
+            fixture
+                .batch(&[], &[empty_tx(22)], &HashMap::new())
+                .unwrap_err()
+        );
+        assert!(
+            error.contains("runs code at or past its retirement block")
+                && error.contains(&hex::encode(&fixture.copy))
+                && error.contains("at_block=22")
+                && error.contains(&hex::encode(&fixture.binary)),
+            "{error}"
         );
     }
 }

@@ -2337,33 +2337,16 @@ struct DotcellLifecycle {
     ring_relink: Option<RingRelink>,
 }
 
-/// The one coarse action of a row whose item took several own protocol
-/// actions in one transaction (a `.cell` buy and re-list, a cancel and
-/// re-list): the most consequential step, by the fixed precedence
-/// Mint > Recycle > Burn > Transfer > Renew > Update. So buy + list is a
-/// transfer, cancel_sale + list an update, takeover + list a mint. This is the
-/// only place the precedence is decided.
-fn coarse_asset_action(
-    actions: &[ckbadger_store::AssetAction],
-) -> Option<ckbadger_store::AssetAction> {
-    use ckbadger_store::AssetAction::*;
-    let rank = |action: &ckbadger_store::AssetAction| match action {
-        Mint => 0,
-        Recycle => 1,
-        Burn => 2,
-        Transfer => 3,
-        Renew => 4,
-        Update => 5,
-    };
-    actions.iter().copied().min_by_key(rank)
-}
-
-/// What one lifecycle transaction of a `.cell` name means for that name, from
-/// the canonical `dotcell:*` actions alone:
+/// What one lifecycle transaction of a `.cell` name means for that name:
+/// the name's entry of the indexer's one reading of the transaction's
+/// `dotcell:*` actions (`ckbadger_indexer::db::dotcell_name_changes`, which
+/// the `.cell` collection row takes too: lane "the `.bit` collection row says
+/// what its items' cells did", round 2; this function held the reading, and
+/// the row read the actions another way):
 ///
 /// - its own actions (`metadata.id` is this name; never `ring_relink`), in
 ///   protocol order, take precedence; each maps through `dotcell_asset_action`
-///   and the row's coarse action is `coarse_asset_action` of them;
+///   and the row's coarse action is the coarse action of them;
 /// - otherwise the transaction rewrote only this name's ring `next` pointer
 ///   and the row is an `Update`: either a `register` / `register_subname` /
 ///   `recycle` names this name in `metadata.relinked` (when both a
@@ -2373,93 +2356,31 @@ fn coarse_asset_action(
 /// - a transaction that consumed or created this name's cell with none of
 ///   these is one the indexer did not record, and is an error — never
 ///   classified from whether the cell was created or consumed. So is a
-///   contradiction: own actions together with a `ring_relink` (which the
-///   indexer writes only for a next-only rewrite), or a relink reference from
-///   an action that cannot relink.
+///   contradiction in the transaction's actions (the reading's errors): own
+///   actions together with a `ring_relink`, a relink reference from an
+///   action that cannot relink.
 fn dotcell_lifecycle_action(
     item_id: &[u8],
     tx_hash: &[u8],
     protocol_actions: &[ckbadger_store::types::ProtocolAction],
 ) -> Result<DotcellLifecycle, ApiRouteError> {
-    use ckbadger_indexer::db::DOTCELL_RING_RELINK_ACTION;
     let item_id = format!("0x{}", hex::encode(item_id));
-    let mut own_actions = Vec::new();
-    let mut relinked_by: Vec<(&str, String)> = Vec::new();
-    let mut unattributed = false;
-    for action in protocol_actions
-        .iter()
-        .filter(|action| action.protocol == "dotcell")
-    {
-        let metadata = action
-            .metadata_value()
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-        let names_item = metadata["id"].as_str() == Some(item_id.as_str());
-        if action.action == DOTCELL_RING_RELINK_ACTION {
-            unattributed |= names_item;
-        } else if names_item {
-            own_actions.push(action.action.as_str());
-        } else if metadata["relinked"].as_str() == Some(item_id.as_str()) {
-            if !matches!(
-                action.action.as_str(),
-                "register" | "register_subname" | "recycle"
-            ) {
-                return Err(ApiError::internal(format!(
-                    ".cell action {:?} in 0x{} relinks {item_id}; only register, register_subname and recycle relink a neighbour",
-                    action.action,
-                    hex::encode(tx_hash)
-                )));
-            }
-            let by_id = metadata["id"].as_str().ok_or_else(|| {
-                ApiError::internal(format!(
-                    ".cell {} relinking {item_id} in 0x{} has no id",
-                    action.action,
-                    hex::encode(tx_hash)
-                ))
-            })?;
-            relinked_by.push((action.action.as_str(), by_id.to_string()));
-        }
-    }
-    let ring_relink = |by: &str, by_id: Option<String>| DotcellLifecycle {
-        asset_action: ckbadger_store::AssetAction::Update,
-        protocol_actions: Vec::new(),
-        ring_relink: Some(RingRelink {
-            by: by.to_string(),
-            by_id,
-        }),
-    };
-    if !own_actions.is_empty() && unattributed {
-        return Err(ApiError::internal(format!(
-            ".cell transaction 0x{} records both own actions {own_actions:?} and an unattributed ring relink for {item_id}",
+    let changes = ckbadger_indexer::db::dotcell_name_changes(tx_hash, protocol_actions)
+        .map_err(|e| ApiError::internal(format!("{e:#}")))?;
+    let change = changes.get(&item_id).ok_or_else(|| {
+        ApiError::internal(format!(
+            ".cell lifecycle transaction 0x{} touched {item_id} without a dotcell action naming it, relinking it or recording its ring relink",
             hex::encode(tx_hash)
-        )));
-    }
-    let asset_actions = own_actions
-        .iter()
-        .map(|action| {
-            ckbadger_indexer::db::dotcell_asset_action(action)
-                .map_err(|e| ApiError::internal(e.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    match coarse_asset_action(&asset_actions) {
-        Some(asset_action) => Ok(DotcellLifecycle {
-            asset_action,
-            protocol_actions: own_actions.iter().map(|a| (*a).to_string()).collect(),
-            ring_relink: None,
+        ))
+    })?;
+    Ok(DotcellLifecycle {
+        asset_action: change.asset_action,
+        protocol_actions: change.own_actions.clone(),
+        ring_relink: change.relink.as_ref().map(|relink| RingRelink {
+            by: relink.by.clone(),
+            by_id: relink.by_id.clone(),
         }),
-        None => {
-            let registration = relinked_by
-                .iter()
-                .find(|(by, _)| *by == "register" || *by == "register_subname");
-            match (registration.or(relinked_by.first()), unattributed) {
-                (Some((by, by_id)), _) => Ok(ring_relink(by, Some(by_id.clone()))),
-                (None, true) => Ok(ring_relink("unattributed", None)),
-                (None, false) => Err(ApiError::internal(format!(
-                    ".cell lifecycle transaction 0x{} touched {item_id} without a dotcell action naming it, relinking it or recording its ring relink",
-                    hex::encode(tx_hash)
-                ))),
-            }
-        }
-    }
+    })
 }
 
 /// What one transaction did to one item: the one meaning the item feeds
@@ -4596,18 +4517,14 @@ mod tests {
         );
     }
 
-    /// The coarse action of several own actions follows the one documented
-    /// precedence, whatever their order.
+    /// A name's several own actions are one coarse action (the precedence
+    /// itself is pinned beside it in the indexer,
+    /// `coarse_asset_action_precedence`; this test held both halves while the
+    /// precedence was decided here, lane "the `.bit` collection row says what
+    /// its items' cells did", round 2).
     #[test]
-    fn coarse_asset_action_precedence() {
+    fn dotcell_lifecycle_takes_the_coarse_action_of_a_names_own_actions() {
         use AssetAction::*;
-        let order = [Mint, Recycle, Burn, Transfer, Renew, Update];
-        for (i, winner) in order.iter().enumerate() {
-            let mut actions = order[i..].to_vec();
-            actions.reverse();
-            assert_eq!(coarse_asset_action(&actions), Some(*winner), "{actions:?}");
-        }
-        assert_eq!(coarse_asset_action(&[]), None);
         // cancel_sale + list (re-pricing) and takeover + list.
         let item = [0xC5u8; 20];
         let own = |actions: &[&str]| {

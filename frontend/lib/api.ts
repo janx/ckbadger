@@ -3578,11 +3578,16 @@ interface ScriptPair {
 interface ScriptLookupInfo {
   referenceHash?: string;
   codeHash: string;
-  /** The name of the code the pair runs (the family of the binary it resolves to); "Unknown"
-   *  when it runs no registered family's code — never a name across hash kinds. */
+  /** The pair's name by the one naming rule (`docs/API.md` states it); "Unknown" where that rule
+   *  names none — never a name across hash kinds. */
   name: string;
   /** The script's hash type where its named pair is not the registry's reference for its code (the same code by another reference: written beside the name, `· by data2`); null otherwise (lane rd/api-lock-names). */
   nameBy?: string | null;
+  /** The family the pair has, whose page is `/scripts/{name}`, resolved or not: the family of the
+   *  code it runs; of a retired registered Type ID, its observed lineage's; of a retired Type ID
+   *  the registry declares, the declaring family (registry 14, fix round P1). Null for a pseudo
+   *  deployment (named, no family page) and an unnamed pair. */
+  familyId?: string | null;
   /** The named family's (or pseudo deployment's) description; null when it has none. */
   description?: string | null;
   deprecated?: boolean;

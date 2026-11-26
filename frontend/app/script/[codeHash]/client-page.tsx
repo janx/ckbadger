@@ -159,11 +159,14 @@ export default function ScriptByCodeHashPage({
     // a real failure is said at once; only the API's transient states are waited through
     retry: retryTransientOnly,
   });
-  // the family the registry names for the pair asked
-  const family = knownScript && hasKnownScriptName(knownScript.name) ? knownScript : null;
+  // The family page the pair has: decided by ONE fact the lookup states, the family it names
+  // (resolved or not: a retired Type ID the registry declares, a generic reference whose live code
+  // is one family's). A pseudo deployment is named and has no family page; it, and an unnamed
+  // pair, draw the reference page (registry 14, fix round P1).
+  const family = knownScript?.familyId && hasKnownScriptName(knownScript.name) ? knownScript : null;
 
   useEffect(() => {
-    if (!isCodeHashIdentifier || !family || family.resolutionState !== 'resolved') {
+    if (!isCodeHashIdentifier || !family) {
       return;
     }
 
@@ -192,6 +195,7 @@ export default function ScriptByCodeHashPage({
     );
   }
 
+  // the placeholder only while the redirect to the family page is pending
   if (!isCodeHashIdentifier || family) {
     return (
       <div className="min-h-screen">

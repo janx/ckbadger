@@ -86,6 +86,7 @@ describe('ScriptByCodeHashPage', () => {
           referenceHash: mockGovernanceCodeHash,
           codeHash: mockGovernanceCodeHash,
           name: 'Governance Lock',
+          familyId: 'governance-lock',
           scriptKind: 'lock',
           decoderType: null,
           hashType: 'type',
@@ -219,6 +220,7 @@ describe('ScriptByCodeHashPage', () => {
         referenceHash: mockCodeHash,
         codeHash: mockCodeHash,
         name: 'Default Lock',
+        familyId: 'default-lock',
         scriptKind: 'lock',
         decoderType: null,
         hashType: 'type',
@@ -280,6 +282,7 @@ describe('ScriptByCodeHashPage', () => {
         referenceHash: mockCodeHash,
         codeHash: mockCodeHash,
         name: 'Default Lock',
+        familyId: 'default-lock',
         scriptKind: 'lock',
         decoderType: null,
         hashType: 'type',
@@ -317,6 +320,7 @@ describe('ScriptByCodeHashPage', () => {
         referenceHash: mockCodeHash,
         codeHash: mockCodeHash,
         name: 'Default Lock',
+        familyId: 'default-lock',
         scriptKind: 'lock',
         decoderType: null,
         hashType: 'type',
@@ -346,6 +350,128 @@ describe('ScriptByCodeHashPage', () => {
   // 0.6 em a glyph (the cells 13 px, units, legends and heads 12) and the 16 px gap after every
   // column but the last. A full id that breaks anywhere is a flexible column: at its minimum it
   // takes lines of 22 characters (a hash in three); its column takes the rest of the container.
+  // Registry 14, fix round P1: a pair the lookup names but no binary resolves goes to its family's
+  // page when the lookup states a family (the declared retired Type ID's cells link here); a
+  // pseudo deployment, named with no family page, draws the reference page. Before, both drew
+  // "Resolving script page…" for ever.
+  it('goes to the family page of a pair it names but no binary resolves', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        referenceHash: mockCodeHash,
+        codeHash: mockCodeHash,
+        name: '.bit Account (first deployment)',
+        familyId: 'bit-account-first-deployment',
+        scriptKind: 'type',
+        decoderType: null,
+        hashType: 'type',
+        deploymentTypeHash: mockCodeHash,
+        deploymentDataHash: null,
+        codeCellTxHash: null,
+        codeCellOutputIndex: null,
+        cellsCount: 138,
+        liveCellsCount: 65,
+        ownedCapacitySum: '1775499940000',
+        ownedKnowledgeSum: '1702100000000',
+        codeCellsLiveCount: 0,
+        codeCellsTotal: 0,
+        resolutionState: 'unresolved',
+        ambiguity: null,
+      },
+    });
+
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(
+        `/scripts/${encodeURIComponent('.bit Account (first deployment)')}?ref=${mockCodeHash}&hashType=type&kind=type`
+      );
+    });
+  });
+
+  // Last round, Q5: an ambiguous reference whose live code is all one family's is named by that
+  // family and states it: the page goes to the family's page, which lists it as ambiguous.
+  it('goes to the family page of an ambiguous reference whose live code is one family', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        referenceHash: mockCodeHash,
+        codeHash: mockCodeHash,
+        name: 'Pair Family',
+        nameBy: 'type',
+        familyId: 'pair-family',
+        scriptKind: 'lock',
+        decoderType: null,
+        hashType: 'type',
+        deploymentTypeHash: mockCodeHash,
+        deploymentDataHash: null,
+        codeCellTxHash: null,
+        codeCellOutputIndex: null,
+        cellsCount: 4,
+        liveCellsCount: 3,
+        ownedCapacitySum: '300000000000',
+        ownedKnowledgeSum: '0',
+        codeCellsLiveCount: 2,
+        codeCellsTotal: 2,
+        resolutionState: 'ambiguous',
+        ambiguity: { versionHashes: ['0x' + '61'.repeat(32), '0x' + '62'.repeat(32)] },
+      },
+    } as never);
+
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(
+        `/scripts/${encodeURIComponent('Pair Family')}?ref=${mockCodeHash}&hashType=type&kind=lock`
+      );
+    });
+  });
+
+  it('draws the reference page of a pseudo deployment, named with no family page', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        referenceHash: mockCodeHash,
+        codeHash: mockCodeHash,
+        name: 'Type ID',
+        familyId: null,
+        scriptKind: 'type',
+        decoderType: null,
+        hashType: 'type',
+        deploymentTypeHash: mockCodeHash,
+        deploymentDataHash: null,
+        codeCellTxHash: null,
+        codeCellOutputIndex: null,
+        cellsCount: 15,
+        liveCellsCount: 15,
+        ownedCapacitySum: '25000000000',
+        ownedKnowledgeSum: '14000000000',
+        codeCellsLiveCount: 0,
+        codeCellsTotal: 0,
+        resolutionState: 'unresolved',
+        ambiguity: null,
+      },
+    });
+
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+
+    // last round, Q7: a pseudo deployment has no code cell, no binary and no code version: the
+    // page says so, never "Code versions 1", a bytecode hash or a code cell
+    expect(
+      await screen.findByText(
+        'Type ID is a pseudo deployment: no code cell holds its code, so it has no binary, no code version and no code cell.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Code versions' })).toBeNull();
+    expect(screen.queryByText('Code cell deployments')).toBeNull();
+    expect(document.body).not.toHaveTextContent('bytecode hash');
+    expect(screen.getByText('none')).toBeInTheDocument();
+    // closing commits, F4: its cells' empty state names the pair (it has no version), and the
+    // custodian caption is not drawn with no track under it
+    expect(await screen.findByText('No live cells currently use this pair.')).toBeInTheDocument();
+    expect(screen.queryByText('No live cells currently use this version.')).toBeNull();
+    expect(screen.queryByText(/Custodian track/)).toBeNull();
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('Resolving script page…')).toBeNull();
+  });
+
   it('budgets every column of its tables from what it holds and changes form at their sums (F3-e)', async () => {
     const at = (text: string, px: number) => (text.length * px * 3) / 5; // 0.6 em, as textPx
     const ceil = (px: number) => Math.ceil(Math.round(px * 100) / 100);

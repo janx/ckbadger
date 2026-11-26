@@ -403,6 +403,10 @@ fn registered_pairs_by_network(
                         hash_type_byte(pseudo.hash_type.as_str(), slug),
                     ),
                 )),
+                // Registry 14: a declared retired Type ID runs no code, so it is
+                // no pair of any script the registry reads (no protocol, no
+                // lock, no layout); it is named by its family alone.
+                ImportDeployment::Retired(_) => {}
             }
         }
     }
@@ -1056,9 +1060,10 @@ mod tests {
 
     #[test]
     fn a_registered_binary_runs_by_every_data_hash_type_but_the_dao_is_its_reference() {
-        // resync/protocol-pairs: Fiber's funding-lock binary (one binary on
-        // both networks) is the funding lock by data, data1 and data2; its
-        // type reference by type; the reference by data is nothing.
+        // resync/protocol-pairs: Fiber's live funding-lock binary (one of its
+        // three registered binaries, each one binary on both networks) is the
+        // funding lock by data, data1 and data2; its type reference by type;
+        // the reference by data is nothing.
         let funding_binary = parse_hex_to_bytes(
             "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
         );
@@ -1526,8 +1531,9 @@ mod tests {
     }
 
     /// Rule 4 for Fiber, written out: the funding and commitment locks by
-    /// `type` are each network's own Type ID; the registered binary of each
-    /// (one binary on both networks) runs on both by data, data1 and data2.
+    /// `type` are each network's own Type ID; every registered binary of each
+    /// (the funding lock's three and the commitment lock's four, registry 14,
+    /// each on both networks) runs on both by data, data1 and data2.
     #[test]
     fn the_fiber_locks_type_pairs_are_each_networks_own() {
         use crate::parser::fiber::{
@@ -1535,38 +1541,46 @@ mod tests {
             FUNDING_LOCK_CODE_HASH_MAINNET, FUNDING_LOCK_CODE_HASH_TESTNET,
         };
         let r = &*PROTOCOL_REGISTRY;
-        for (protocol, mainnet, testnet, binary) in [
+        for (protocol, mainnet, testnet, binaries) in [
             (
                 ProtocolScript::FiberFunding,
                 FUNDING_LOCK_CODE_HASH_MAINNET,
                 FUNDING_LOCK_CODE_HASH_TESTNET,
-                "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+                &[
+                    "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+                    "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+                    "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
+                ][..],
             ),
             (
                 ProtocolScript::FiberCommitment,
                 COMMITMENT_LOCK_CODE_HASH_MAINNET,
                 COMMITMENT_LOCK_CODE_HASH_TESTNET,
-                "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+                &[
+                    "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+                    "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+                    "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df",
+                    "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+                ][..],
             ),
         ] {
-            let (mainnet, testnet, binary) = (
-                parse_hex_to_bytes(mainnet),
-                parse_hex_to_bytes(testnet),
-                parse_hex_to_bytes(binary),
-            );
+            let (mainnet, testnet) = (parse_hex_to_bytes(mainnet), parse_hex_to_bytes(testnet));
             assert_eq!(r.protocol_on(Network::Mainnet, &mainnet, 1), Some(protocol));
             assert_eq!(r.protocol_on(Network::Testnet, &mainnet, 1), None);
             assert_eq!(r.protocol_on(Network::Testnet, &testnet, 1), Some(protocol));
             assert_eq!(r.protocol_on(Network::Mainnet, &testnet, 1), None);
             for network in [Network::Mainnet, Network::Testnet] {
-                for hash_type in [0, 2, 4] {
-                    assert_eq!(
-                        r.protocol_on(network, &binary, hash_type),
-                        Some(protocol),
-                        "{protocol:?} binary by {hash_type} on {network:?}"
-                    );
+                for binary in binaries.iter().map(|binary| parse_hex_to_bytes(binary)) {
+                    for hash_type in [0, 2, 4] {
+                        assert_eq!(
+                            r.protocol_on(network, &binary, hash_type),
+                            Some(protocol),
+                            "{protocol:?} binary 0x{} by {hash_type} on {network:?}",
+                            hex::encode(&binary)
+                        );
+                    }
+                    assert_eq!(r.protocol_on(network, &binary, 1), None);
                 }
-                assert_eq!(r.protocol_on(network, &binary, 1), None);
                 assert_eq!(r.protocol_on(network, &mainnet, 0), None);
             }
         }
