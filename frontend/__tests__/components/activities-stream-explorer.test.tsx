@@ -981,6 +981,70 @@ describe('ActivitiesStreamExplorer', () => {
     expect(clearTimeoutSpy).toHaveBeenCalledWith(highlightTimerHandle);
   });
 
+  // Polish M2 follow-up A: the stream's head read replaces what it covers, as the blocks and
+  // transactions lists' reads do: an activity a reorg removed leaves with the next head read (it
+  // stayed until a reload).
+  it('drops an activity a reorg removed with the next head read', async () => {
+    // three kinds, so no two neighbours fold into one run (Gate B) and every row is drawn
+    const call = (code: string) => [
+      {
+        typeCodeHash: `0x${code.repeat(32)}`,
+        typeHashType: 'type' as const,
+        typeArgs: '0x00',
+        scriptHash: `0x${code.repeat(31)}00`,
+        scriptName: `Script ${code}`,
+      },
+    ];
+    const stays = makeActivity({
+      txHash: '0xstays',
+      typeCalls: call('5a'),
+      participants: [makeParticipant({ address: seededAddress('stays'), ckbDelta: '-1' })],
+      blockNumber: 900,
+    });
+    vi.mocked(api.getGlobalActivities)
+      .mockResolvedValueOnce(
+        pagedRead({
+          data: [
+            makeActivity({
+              txHash: '0xreorged',
+              participants: [makeParticipant({ address: seededAddress('gone'), ckbDelta: '-1' })],
+              blockNumber: 901,
+            }),
+            stays,
+          ],
+          limit: DEFAULT_PAGE_SIZE,
+          hasMore: false,
+          nextCursor: null,
+        })
+      )
+      // the head read after a reorg: another transaction at 901, then the one it knew
+      .mockResolvedValue(
+        pagedRead({
+          data: [
+            makeActivity({
+              txHash: '0xreplacement',
+              typeCalls: call('6b'),
+              participants: [makeParticipant({ address: seededAddress('new'), ckbDelta: '-1' })],
+              blockNumber: 901,
+            }),
+            stays,
+          ],
+          limit: DEFAULT_PAGE_SIZE,
+          hasMore: false,
+          nextCursor: null,
+        })
+      );
+    const drawn = () =>
+      Array.from(document.querySelectorAll('[data-feed-row]')).map((row) =>
+        row.getAttribute('data-feed-row')
+      );
+
+    render(<ActivitiesStreamExplorer />);
+
+    await waitFor(() => expect(drawn()).toContain('0xreorged'));
+    await waitFor(() => expect(drawn()).toEqual(['0xreplacement', '0xstays']));
+  });
+
   it('shows a soft head refresh warning without clearing visible rows', async () => {
     vi.mocked(api.getGlobalActivities)
       .mockResolvedValueOnce(

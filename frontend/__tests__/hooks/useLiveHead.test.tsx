@@ -261,7 +261,10 @@ describe('useStreamHead', () => {
   it('puts the rows its head read brings above the stream, asking with every row it holds', async () => {
     const read = vi.fn(async (known: ReadonlySet<string>) => {
       expect([...known].sort()).toEqual(['0x1', '0x2']);
-      return [row(4), row(3)];
+      // re-pinned on purpose (follow-up A): the read answers down to the first row the stream
+      // holds, that row included (it answered the new rows alone, and a read that meets no row it
+      // holds now went to the stream's end)
+      return [row(4), row(3), row(2)];
     });
     const { result } = renderHook(
       () =>
@@ -278,6 +281,44 @@ describe('useStreamHead', () => {
     );
     await waitFor(() => expect(hashes(result.current.rows)).toEqual(['0x4', '0x3', '0x2', '0x1']));
     expect(result.current.error).toBeNull();
+  });
+
+  // Polish M2 follow-up A: the stream's head read replaces what it covers, as a page's read does.
+  // It answers down to the first row the stream already holds; a row above that one which it no
+  // longer has was removed by a reorg, and leaves.
+  it('drops a row a reorg removed from above the first row its read knew', async () => {
+    const { result } = renderHook(
+      () =>
+        useStreamHead({
+          rows: [row(3), row(2), row(1)],
+          rowKey,
+          list: 'all',
+          queryKey: ['stream-head', 'reorg'],
+          // 3 was reorged out; another transaction stands at its height; 2 is the first it knew
+          read: async () => [row(4), row(3, '0x3b'), row(2)],
+          enabled: true,
+          every: 60_000,
+        }),
+      { wrapper }
+    );
+    await waitFor(() => expect(hashes(result.current.rows)).toEqual(['0x4', '0x3b', '0x2', '0x1']));
+  });
+
+  it('drops every row it held when its read reached the stream’s end knowing none of them', async () => {
+    const { result } = renderHook(
+      () =>
+        useStreamHead({
+          rows: [row(2), row(1)],
+          rowKey,
+          list: 'all',
+          queryKey: ['stream-head', 'all-gone'],
+          read: async () => [row(5, '0x5b')],
+          enabled: true,
+          every: 60_000,
+        }),
+      { wrapper }
+    );
+    await waitFor(() => expect(hashes(result.current.rows)).toEqual(['0x5b']));
   });
 
   it('leaves the rows as they were when its read fails, and says the error', async () => {

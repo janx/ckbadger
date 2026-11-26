@@ -300,7 +300,10 @@ export interface StreamHeadOptions<T> {
   list: string;
   /** The head read's cache key. */
   queryKey: QueryKey;
-  /** The rows newer than every row the stream holds (`known`), newest first. */
+  /**
+   * The stream's head as it is now, newest first, read down to the first row the stream already
+   * holds (`known`), that row included; or, meeting none of them, down to the stream's end.
+   */
   read: (known: ReadonlySet<string>) => Promise<readonly T[]>;
   /** Whether the head is read: the stream's own read has answered, without an error. */
   enabled: boolean;
@@ -308,11 +311,72 @@ export interface StreamHeadOptions<T> {
   every: number;
 }
 
+/** What the head reads put above a stream's own rows, and the rows they found removed. */
+interface StreamTop<T> {
+  /** The stream it was read for (`StreamHeadOptions.list`). */
+  list: string;
+  /** The rows read above the stream's own, newest first, each as its latest read answered it. */
+  rows: readonly T[];
+  /** The keys of the stream's rows a head read covered and no longer found (a reorg removed them). */
+  gone: ReadonlySet<string>;
+}
+
+/** The stream as its reads say it now: the head reads' rows above its own, none of the removed. */
+function streamRows<T>(
+  top: StreamTop<T>,
+  list: string,
+  rows: readonly T[],
+  rowKey: (row: T) => string
+): readonly T[] {
+  if (top.list !== list) return rows;
+  return mergeUnique(top.rows, rows, rowKey).filter((row) => !top.gone.has(rowKey(row)));
+}
+
+/**
+ * A head read's answer applied: it replaces what it covered, as a page read again replaces the
+ * page. It covers the stream from its top down to the first row of the answer the stream holds,
+ * or, holding none, the whole stream (the read went to its end). A row it covered and no longer
+ * has leaves; its rows stand at the top as it answered them.
+ */
+function applyHead<T>(
+  top: StreamTop<T>,
+  head: readonly T[],
+  list: string,
+  rows: readonly T[],
+  rowKey: (row: T) => string
+): StreamTop<T> {
+  const latest = streamRows(top, list, rows, rowKey);
+  const at = new Map(latest.map((row, index) => [rowKey(row), index]));
+  const met = head.find((row) => at.has(rowKey(row)));
+  const reach = met === undefined ? latest.length : at.get(rowKey(met))!;
+  const answered = new Set(head.map(rowKey));
+  const own = top.list === list ? top : { rows: NO_ROWS, gone: NO_KEYS };
+  // a removed row is remembered only while the stream's own pages still hold it
+  const ownKeys = new Set(rows.map(rowKey));
+  const gone = new Set(
+    [...own.gone, ...latest.slice(0, reach).map(rowKey)].filter(
+      (key) => !answered.has(key) && ownKeys.has(key)
+    )
+  );
+  const removed = new Set(
+    latest
+      .slice(0, reach)
+      .map(rowKey)
+      .filter((key) => !answered.has(key))
+  );
+  return {
+    list,
+    rows: mergeUnique(head, own.rows, rowKey).filter((row) => !removed.has(rowKey(row))),
+    gone,
+  };
+}
+
 /**
  * The head of a stream that grows at its foot page by page and so cannot read itself again whole
- * (the activities): a read of its own, every `every` ms, of the rows newer than all it holds. They
- * stand above the stream's own rows (`rows`, for `useLiveHead`). A read that fails leaves the rows
- * as they were and is said (`error`).
+ * (the activities): a read of its own, every `every` ms, down to the first row the stream holds.
+ * Its rows stand above the stream's own rows, and what it covered and no longer has leaves: the
+ * read replaces, as a page's does (`rows`, for `useLiveHead`, which decides when the reader sees
+ * it). A read that fails leaves the rows as they were and is said (`error`).
  */
 export function useStreamHead<T>({
   rows,
@@ -323,12 +387,8 @@ export function useStreamHead<T>({
   enabled,
   every,
 }: StreamHeadOptions<T>): { rows: readonly T[]; error: Error | null } {
-  const [above, setAbove] = useState<{ list: string; rows: readonly T[] }>({
-    list,
-    rows: NO_ROWS,
-  });
-  const aboveRows = above.list === list ? above.rows : NO_ROWS;
-  const merged = useMemo(() => mergeUnique(aboveRows, rows, rowKey), [aboveRows, rows, rowKey]);
+  const [top, setTop] = useState<StreamTop<T>>({ list, rows: NO_ROWS, gone: NO_KEYS });
+  const merged = useMemo(() => streamRows(top, list, rows, rowKey), [top, list, rows, rowKey]);
   const known = useMemo(() => new Set(merged.map(rowKey)), [merged, rowKey]);
 
   const head = useQuery({
@@ -338,19 +398,16 @@ export function useStreamHead<T>({
     refetchInterval: every,
   });
 
+  // each answer once: applied again, an answer would cover rows read after it
+  const applied = useRef<readonly T[] | undefined>(undefined);
   useEffect(() => {
-    if (!head.data) {
+    const answer = head.data;
+    if (answer === undefined || answer === applied.current) {
       return;
     }
-    const fresh = head.data.filter((row) => !known.has(rowKey(row)));
-    if (fresh.length === 0) {
-      return;
-    }
-    setAbove((current) => ({
-      list,
-      rows: mergeUnique(fresh, current.list === list ? current.rows : NO_ROWS, rowKey),
-    }));
-  }, [head.data, known, list, rowKey]);
+    applied.current = answer;
+    setTop((current) => applyHead(current, answer, list, rows, rowKey));
+  }, [head.data, list, rows, rowKey]);
 
   return { rows: merged, error: head.isError ? head.error : null };
 }

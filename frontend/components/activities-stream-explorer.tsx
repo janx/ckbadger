@@ -167,12 +167,17 @@ export function drawnAnchors(
   return next;
 }
 
-async function fetchFreshHeadActivities(
+/**
+ * The stream's head as it is now (useStreamHead's read): its rows from the top, page by page, down
+ * to the first row the stream already holds (`knownKeys`), that row included, so the read knows
+ * what it covered; or down to the stream's end when it holds none of them.
+ */
+async function readHeadActivities(
   filter: GlobalActivityFilter,
   knownKeys: ReadonlySet<string>
 ): Promise<GlobalActivity[]> {
   let cursor: string | undefined;
-  const fresh: GlobalActivity[] = [];
+  const head: GlobalActivity[] = [];
 
   while (true) {
     const page = await api.getGlobalActivities({
@@ -181,20 +186,18 @@ async function fetchFreshHeadActivities(
       filter,
     });
     if (page.data.length === 0) {
-      return fresh;
+      return head;
     }
 
-    let reachedKnownItem = false;
     for (const activity of page.data) {
+      head.push(activity);
       if (knownKeys.has(itemKey(activity))) {
-        reachedKnownItem = true;
-        break;
+        return head;
       }
-      fresh.push(activity);
     }
 
-    if (reachedKnownItem || !page.hasMore) {
-      return fresh;
+    if (!page.hasMore) {
+      return head;
     }
 
     if (!page.nextCursor) {
@@ -350,7 +353,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
     rowKey: itemKey,
     list: selectedFilter,
     queryKey: ['global-activities-stream-head', selectedFilter],
-    read: (known) => fetchFreshHeadActivities(selectedFilter, known),
+    read: (known) => readHeadActivities(selectedFilter, known),
     enabled: data !== undefined && !error,
     every: POLL_INTERVAL_MS,
   });
