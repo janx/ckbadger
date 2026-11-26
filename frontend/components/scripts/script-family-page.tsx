@@ -36,6 +36,8 @@ import {
   ScriptHistoryReading,
   ScriptSummarySentence,
   blockLink,
+  declaredWithoutVersions,
+  noVersionRegistered,
 } from '@/components/scripts/script-family-board';
 import type { Cell, ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
 import { CAPACITY_RANGE_OPTIONS, type CapacityRangeKey } from '@/lib/capacity-range';
@@ -1185,22 +1187,30 @@ export function ScriptFamilyPage({
             <Section
               label="Code versions"
               command="Versions"
-              args={rows.length.toLocaleString('en-US')}
-              note="newest first"
+              args={
+                declaredWithoutVersions(family) ? undefined : rows.length.toLocaleString('en-US')
+              }
+              note={declaredWithoutVersions(family) ? undefined : 'newest first'}
               className="mt-[72px]"
             >
-              <ListTable
-                label="Code versions"
-                rows={rows}
-                rowKey={(row) => row.version.versionHash}
-                density="row"
-                rowTitle={versionTitle}
-                // T5: body ink for the row, the version alone bright.
-                rowClassName={() => 'text-text'}
-                columns={columns}
-                narrowColumns={narrowColumns}
-                mobileRow={versionPhoneRow}
-              />
+              {declaredWithoutVersions(family) ? (
+                <p data-role="caption" className="text-text text-body max-w-measure">
+                  {noVersionRegistered(family)}
+                </p>
+              ) : (
+                <ListTable
+                  label="Code versions"
+                  rows={rows}
+                  rowKey={(row) => row.version.versionHash}
+                  density="row"
+                  rowTitle={versionTitle}
+                  // T5: body ink for the row, the version alone bright.
+                  rowClassName={() => 'text-text'}
+                  columns={columns}
+                  narrowColumns={narrowColumns}
+                  mobileRow={versionPhoneRow}
+                />
+              )}
             </Section>
             <section
               id="its-cells"

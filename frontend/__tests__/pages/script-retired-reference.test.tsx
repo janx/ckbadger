@@ -161,6 +161,13 @@ describe('a retired reference on the script page (registry 14, D4)', () => {
     expect(document.body).not.toHaveTextContent(/upgradable/i);
     expect(document.body).not.toHaveTextContent('follows every upgrade');
     expect(document.body).not.toHaveTextContent('pins this exact binary');
+    // Fix round, P4: no version is registered to it, its code cell is gone, and the binaries it
+    // held are no versions of it; never "0 binaries" or a table of no records
+    const words =
+      'No version is registered to .bit Account (first deployment): its code cell is gone, and the binaries it held are no versions of this script.';
+    expect(within(tier2()).getAllByText(words).length).toBeGreaterThan(0);
+    expect(document.body).not.toHaveTextContent('Code versions: 0 binaries');
+    expect(document.body).not.toHaveTextContent('No records');
   });
 
   it('says the retired reference is retired, with no pin note, in its row and in full', async () => {

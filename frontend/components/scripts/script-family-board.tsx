@@ -922,6 +922,20 @@ export function ScriptCustodyFigure({
 }
 
 /**
+ * A family that has no version and whose every reference is retired: a retired Type ID the
+ * registry declares as a script of its own (registry 14). No version is registered to it, its
+ * code cell is gone, and the binaries that code cell held are no versions of it (fix round, P4).
+ */
+export function declaredWithoutVersions(family: ScriptFamilyDetail): boolean {
+  return family.versionsCount === 0 && scriptCodeWord(family) === 'retired';
+}
+
+/** The words of [`declaredWithoutVersions`], in the page's voice. */
+export function noVersionRegistered(family: ScriptFamilyDetail): string {
+  return `No version is registered to ${family.name}: its code cell is gone, and the binaries it held are no versions of this script.`;
+}
+
+/**
  * How a type-id script's code can change (tier 2 since hierarchy v3, C2): the mechanism behind
  * "Who can change its code". Nothing for code named by its data hash.
  */
@@ -949,7 +963,13 @@ export function ScriptCustodyMechanism({
       )}
       {inline && lineage && ' '}
       {/* the code versions are values: the reading ink (R3), as the sentences around them */}
-      <NoteSentence inline={inline}>Code versions: {unitText(binaries)}.</NoteSentence>
+      <NoteSentence inline={inline}>
+        {declaredWithoutVersions(family) ? (
+          noVersionRegistered(family)
+        ) : (
+          <>Code versions: {unitText(binaries)}.</>
+        )}
+      </NoteSentence>
     </>
   );
 }
