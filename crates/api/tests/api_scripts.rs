@@ -7534,3 +7534,56 @@ async fn the_site_search_finds_a_declared_retired_type_ids_family_by_name_and_by
         "{by_hash}"
     );
 }
+
+/// Last round, C1 (read A2, finding 2): a 64-hex search that is no script (a transaction's, a
+/// block's, a lock's hash: the site's commonest searches) costs what it cost before P3. It reads
+/// no family row and no `script_info` row (the registry's load), counted by the store's
+/// iterated-row counters as the read-budget tests count them; only a hash the cached name
+/// entries mark as a declared retired Type ID reference loads the registry. A declared one still
+/// finds its family (the test above).
+#[tokio::test]
+async fn a_hash_search_that_is_no_script_loads_no_script_registry() {
+    let store = first_bit_account_store();
+    let app = create_router(test_config(store.clone())).await;
+    store.reset_read_call_counters();
+    let not_a_script = format!("0x{}", "ab".repeat(32));
+    let found = get_ok(&app, &format!("/api/v1/search?q={not_a_script}")).await;
+    assert!(
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["resultType"] != "script"),
+        "{found}"
+    );
+    for cf in ["script_families", "script_info"] {
+        assert_eq!(
+            store.iterated_rows(cf),
+            0,
+            "a search by a hash that is no script walked {cf}"
+        );
+    }
+    // the declared reference's hash is one: it loads the registry, and finds its family
+    store.reset_read_call_counters();
+    let declared = get_ok(&app, &format!("/api/v1/search?q=0x{FIRST_BIT_ACCOUNT}")).await;
+    assert!(store.iterated_rows("script_families") > 0, "{declared}");
+}
+
+/// Last round, C1: a retired REGISTERED Type ID with no binding (`.bit Account`'s own reference
+/// `0x4f170a04…` in this store: the lineage deployed a binary under it, no code cell under it is
+/// live) is no script result of the site's search by hash, as before P3. P3's arm was for the
+/// declared reference alone; naming any other retired reference there would load the registry
+/// for every hash that is no script (its page is the family's, reached from the family).
+#[tokio::test]
+async fn a_retired_registered_type_id_is_no_search_hit_by_its_hash() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let found = get_ok(&app, &format!("/api/v1/search?q=0x{BIT_ACCOUNT_TYPE_ID}")).await;
+    assert!(
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["resultType"] != "script"),
+        "{found}"
+    );
+}

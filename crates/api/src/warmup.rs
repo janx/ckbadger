@@ -198,6 +198,11 @@ pub struct CachedAddressEntry {
 pub struct CachedScriptEntry {
     pub code_hash: String,
     pub name: String,
+    /// The entry's hash is a retired Type ID reference its family declares
+    /// (registry 14); every other entry's is a named version's data hash. The
+    /// site's search by hash asks the script registry only for a hash marked
+    /// so (last round, C1).
+    pub declared_reference: bool,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -752,20 +757,24 @@ fn refresh_named_script_cache_sync(state: &AppState) -> anyhow::Result<()> {
             info.name.map(|name| CachedScriptEntry {
                 code_hash: format!("0x{}", hex::encode(version_hash)),
                 name,
+                declared_reference: false,
             })
         })
         .collect();
-    // A family the scripts list shows with no version (it declares a retired
-    // Type ID reference, registry 14) is found by its name too: the list's one
-    // rule, its declared reference the entry's hash (fix round, P3).
+    // Every declared retired Type ID reference (registry 14) is an entry, its
+    // family's name, marked: a family the scripts list shows with no version is
+    // found by its name through it (the list's one rule, fix round P3), and the
+    // site's search by hash loads the registry only for a hash marked so (last
+    // round, C1).
     for (_, family) in &script_families {
-        if family.versions_count > 0 || !crate::routes::scripts::is_listed_family(family) {
+        if !crate::routes::scripts::is_listed_family(family) {
             continue;
         }
         if let Some(declared) = &family.retired_type_id {
             scripts.push(CachedScriptEntry {
                 code_hash: format!("0x{}", hex::encode(&declared.reference_hash)),
                 name: family.name.clone(),
+                declared_reference: true,
             });
         }
     }
