@@ -9,7 +9,7 @@ import {
 } from '@/components/asset/asset-feed';
 import type { Transaction, GlobalActivity, ItemActivity } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
-import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
+import { activityRead, ITEM_TYPE, unsentRow } from '@/__tests__/utils/activity-read';
 import { MINUS } from '@/lib/chart-ticks';
 import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
@@ -739,5 +739,153 @@ describe('an item’s own feed never folds a row that acted on it (ruling 3, fol
         item: subject,
       })
     ).toThrow('item feed row has no actedOn');
+  });
+});
+
+// The lead's follow-up B to ruling 3: on a token's own feed, a row that moved the token and draws
+// no party holding it (the route draws the five largest CKB changes and the fee payer of a
+// transaction of more than six parties) still says how much of the token moved: the row's
+// `items` amount for the token (the larger of what its holders gained and gave over every party,
+// so one transfer is counted once), in the feed's own form for it, the transactions layer's
+// "dCKB moved", on the line that names the parties it does not draw.
+describe('a token feed row that draws no holder of the token says how much of it moved (follow-up B)', () => {
+  const dckb = '0x' + 'dc'.repeat(32);
+  /** A Godwoken withdrawal batch: 383 parties, the six drawn moved CKB and other tokens only. */
+  const batch = () => {
+    const drawn = Array.from({ length: 6 }, (_, i) => ({
+      lockHash: '0x' + (0x30 + i).toString(16).repeat(32),
+      address: null,
+      roles: [],
+      lockHashPrefix: null,
+      tags: 1,
+      ckbDelta: i < 3 ? `-${(9 - i) * 1_000_000_000_000}` : `${(9 - i) * 1_000_000_000_000}`,
+      usedDelta: '0',
+      itemDeltas: [],
+      sent: i < 3,
+    }));
+    return activityRead({
+      txHash: '0x' + 'd7'.repeat(32),
+      blockNumber: 21_039_809,
+      txIndex: 4,
+      timestamp: '1795100000000',
+      isCellbase: false,
+      participants: drawn,
+      participantCount: 383,
+      partyIds: [
+        ...drawn.map((p): [string, number] => [p.lockHash, p.sent ? 1 | 256 : 1]),
+        ...Array.from({ length: 377 }, (_, i): [string, number] => [
+          '0x' + i.toString(16).padStart(40, '0'),
+          1,
+        ]),
+      ],
+      feePayer: null,
+      items: [
+        {
+          kind: 'token',
+          typeScriptHash: dckb,
+          symbol: 'dCKB',
+          decimals: 8,
+          movement: 'transfer',
+          amount: '840130407394',
+          parties: 41,
+        },
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.sudt],
+      protocolActions: [],
+    });
+  };
+  const show = (rows: GlobalActivity[]) =>
+    render(
+      <AssetFeed
+        queryKey="undrawn-holders"
+        scope="Every transaction that moved dCKB"
+        plain
+        mark="tokens"
+        loadActivities={async () =>
+          pagedRead({ data: rows, total: rows.length, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        token={{ typeHash: dckb, symbol: 'dCKB', decimals: 8 }}
+      />
+    );
+
+  it('states the amount moved from the row’s items, beside the parties it does not draw', async () => {
+    show([batch()]);
+    const rest = await waitFor(() => {
+      const el = document.querySelector('[data-role="participants-rest"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    // no drawn party holds dCKB: no party line says an amount of it
+    expect(document.querySelectorAll('[data-role="participant"] [data-role="item"]')).toHaveLength(
+      0
+    );
+    // the feed's own form for it ("dCKB moved", the summary form of a feed line, four significant
+    // digits, the exact amount its title), first on the line that names the 377 parties not drawn
+    const moved = within(rest).getByText('dCKB moved');
+    expect(moved).toHaveAttribute('data-role', 'figure-label');
+    const amount = rest.querySelector('[data-token-amount]') as HTMLElement;
+    expect(amount).toHaveAttribute('data-form', 'summary');
+    expect(amount).toHaveAttribute('title', '8,401.30407394');
+    expect(rest).toHaveTextContent(
+      /^8,401 dCKB moved · 377\smore participants on the transaction page/
+    );
+  });
+
+  // a row the route cannot send (it states every party of a transaction, so a token the row moved
+  // is held by one it draws): refused in its place, never drawn as if no one held it
+  it('refuses in its place a row that draws every party and none holding the token it moved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const whole = batch();
+    show([
+      unsentRow({
+        ...whole,
+        // every party drawn, the same six, the same codes: none of them holds dCKB
+        participants: whole.participants,
+        participantCount: 6,
+        partyIds: whole.partyIds.slice(0, 6),
+        recognizedTypes: [ITEM_TYPE.sudt],
+      }),
+    ]);
+    expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+      'it draws every party, none holding the token its items say it moved'
+    );
+  });
+
+  it('says nothing more where a drawn party holds the token: its line says it', async () => {
+    const holder = (seed: number, ckbDelta: string, delta: string, sent: boolean) => ({
+      lockHash: '0x' + seed.toString(16).padStart(2, '0').repeat(32),
+      address: null,
+      roles: [],
+      lockHashPrefix: null,
+      tags: 1,
+      ckbDelta,
+      usedDelta: '0',
+      itemDeltas: [
+        { kind: 'token' as const, typeScriptHash: dckb, delta, symbol: 'dCKB', decimals: 8 },
+      ],
+      sent,
+    });
+    show([
+      activityRead({
+        txHash: '0x' + 'd8'.repeat(32),
+        blockNumber: 21_016_603,
+        txIndex: 1,
+        timestamp: '1795000000000',
+        isCellbase: false,
+        participants: [
+          holder(1, '-1000', '-23233282131', true),
+          holder(2, '0', '23233282131', false),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.sudt],
+        protocolActions: [],
+      }),
+    ]);
+    await waitFor(() => expect(document.querySelectorAll('[data-role="item"]').length).toBe(2));
+    expect(screen.queryByText('dCKB moved')).toBeNull();
   });
 });

@@ -21,14 +21,14 @@ import {
   protocolActionNoteFacts,
   type ProtocolNoteFact,
 } from '@/components/activity-event-row';
-import { CkbAmount } from '@/components/ui/ckb-amount';
+import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { LockWordsView, lockNoun, namedLockWords, partyLock } from '@/components/ui/lock-kind';
 import { lockCallFacts } from '@/lib/lock-words';
-import { Dotted, dottedGroup, type DottedGroup } from '@/components/ui/phone-row';
+import { Dotted, Labelled, dottedGroup, type DottedGroup } from '@/components/ui/phone-row';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { classifyActivity } from '@/lib/activity-classify';
-import { feePayer, participantCount } from '@/lib/activity-parties';
+import { feePayer, participantCount, rowItems } from '@/lib/activity-parties';
 import { formatOccupiedDelta } from '@/lib/occupied';
 import { PARTICIPANT_LIMIT, participantsToShow } from '@/lib/participant-order';
 import { getScriptDetailHref } from '@/lib/detail-routes';
@@ -1197,6 +1197,45 @@ function partiesShown<T extends ActivityParticipant>(
   return { focus, shown: focus === null ? shown : [focus, ...shown], hidden };
 }
 
+/** How much of the page's token a row moved, said where it draws no party holding it. */
+interface UndrawnTokenMoved {
+  /** Raw units, an exact decimal integer: the row's `items` amount. */
+  amount: string;
+  decimals: number | null;
+  symbol: string | null;
+}
+
+/**
+ * On a token's own feed (`focusTokenTypeHash`), how much of the token a row moved where it draws no
+ * party holding it (the lead's follow-up B to ruling 3 of the polish review): the route draws a
+ * transaction of more than six parties by its five largest CKB changes and its fee payer, who may
+ * hold none of the token (13 of dCKB's 100 newest rows, Godwoken withdrawal batches of 383 to 766
+ * parties). The amount is the row's own statement of the token (`items`), made by the route over
+ * every party: the larger of what its holders gained and what they gave, each party's deltas netted
+ * first, so one transfer is counted once (`ItemTotals::amount`); the feed's transactions layer says
+ * the same figure as "dCKB moved". Null on a row that did not move the token, and on one that draws
+ * a holder of it (that party's line says its amount); a token the row moved with no amount stated
+ * is refused.
+ */
+function undrawnTokenMoved(
+  activity: ActivityRowData,
+  drawn: readonly ActivityParticipant[],
+  focusTokenTypeHash: string | undefined
+): UndrawnTokenMoved | null {
+  if (focusTokenTypeHash === undefined) return null;
+  const isFocus = (i: { kind: string; typeScriptHash?: string }) =>
+    i.kind === 'token' && i.typeScriptHash === focusTokenTypeHash;
+  const item = rowItems(activity).find(isFocus);
+  if (item === undefined || item.kind !== 'token') return null;
+  if (drawn.some((p) => p.itemDeltas.some(isFocus))) return null;
+  const amount = (item as { amount?: unknown }).amount;
+  if (typeof amount !== 'string' || !/^(0|[1-9]\d*)$/.test(amount))
+    throw new Error(
+      `transaction ${activity.txHash}: the token ${focusTokenTypeHash} it moved states no amount (${String(amount)})`
+    );
+  return { amount, decimals: item.decimals ?? null, symbol: item.symbol?.trim() || null };
+}
+
 /**
  * Every participant the row draws, Layer 1 and Layer 2, one line each (D1: none is dropped). Named
  * parties with no change are listed — their zero is the fact. Over six, the five largest and an
@@ -1206,6 +1245,8 @@ function partiesShown<T extends ActivityParticipant>(
  * five largest CKB changes and the fee payer, at most six, so all are shown) names the others as
  * a way onward to the transaction's page, where every party stands ("765 more participants on the
  * transaction page"); one that draws more than six of them is refused (a fold would say "all").
+ * On a token's own feed, a row that draws no holder of the token says first on that line how much
+ * of it moved (`undrawnTokenMoved`), in the feed's form for it: "8,401.3 dCKB moved".
  */
 function Participants({
   participants,
@@ -1218,6 +1259,7 @@ function Participants({
   notes,
   feePayer,
   focusTokenTypeHash,
+  tokenMoved,
 }: {
   participants: ActivityParticipant[];
   /**
@@ -1230,6 +1272,8 @@ function Participants({
   /** The index of the party whose only movement is the fee, as the route names it (`feePayerAt`), or null. */
   feePayer: number | null;
   focusTokenTypeHash?: string;
+  /** How much of the page's token the row moved, where it draws no holder of it (`undrawnTokenMoved`). */
+  tokenMoved: UndrawnTokenMoved | null;
   foldObjects?: boolean;
   focusItemId?: string;
   itemTone: 'plain' | 'sign';
@@ -1249,7 +1293,17 @@ function Participants({
     throw new Error(
       `transaction ${txHash}: it draws ${participants.length} of its ${participantCount} parties, where a row draws at most ${PARTICIPANT_LIMIT}`
     );
+  // the token moved with no holder drawn: its holders are among the parties not drawn
+  if (tokenMoved !== null && rest === 0)
+    throw new Error(
+      `transaction ${txHash}: it draws every party, none holding the token its items say it moved`
+    );
   if (participants.length === 0) return null;
+  const onward = (
+    <Link href={`/tx/${txHash}`} look="onward">
+      {unitNode(`${formatCount(rest, 'more participant')} on the transaction page`)}
+    </Link>
+  );
   return (
     <div id={listId} data-role="participants" className="flex min-w-0 flex-col">
       {shown.map((p) => (
@@ -1283,9 +1337,24 @@ function Participants({
           page, which lists every party (the route sends them in full there) */}
       {rest > 0 && !(foldable && !expanded) && (
         <div data-role="participants-rest" className="text-small leading-row self-start pl-[18px]">
-          <Link href={`/tx/${txHash}`} look="onward">
-            {unitNode(`${formatCount(rest, 'more participant')} on the transaction page`)}
-          </Link>
+          {tokenMoved === null ? (
+            onward
+          ) : (
+            // the feed's own form for a transaction's amount of its token (the transactions
+            // layer's "dCKB moved"): the summary form of a feed line (R5), its exact value its title
+            <Dotted
+              parts={[
+                <Labelled key="moved" label={`${tokenMoved.symbol ?? 'token'} moved`} after>
+                  <TokenAmount
+                    form="summary"
+                    amount={tokenMoved.amount}
+                    decimals={tokenMoved.decimals}
+                  />
+                </Labelled>,
+                onward,
+              ]}
+            />
+          )}
         </div>
       )}
     </div>
@@ -1449,6 +1518,11 @@ export function ActivityRow({
             mode === 'cross-user' ? feePayerAt(activity, focusLockHash !== undefined) : null
           }
           focusTokenTypeHash={focusTokenTypeHash}
+          tokenMoved={
+            mode === 'cross-user'
+              ? undrawnTokenMoved(activity, shown.participants, focusTokenTypeHash)
+              : null
+          }
         />
       )}
     </RowArticle>
