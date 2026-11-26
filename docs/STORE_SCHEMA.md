@@ -398,10 +398,10 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
     it read the type's first live cell, with its payload, to learn whether the type is Type ID).
 
   A pair that resolves to no deployment has no name (the API answers "Unknown" or `null`), but a
-  retired native Type ID reference, named by the family of its observed lineage, and a retired
-  Type ID reference the registry declares, named by its declaring family from its declared block
-  on (both above); and a pair never borrows the name of the code hash by another hash type. Where
-  the named pair is not
+  retired registered Type ID reference, named by the family of its observed lineage (a retired
+  unregistered one has none), and a retired Type ID reference the registry declares, named by its
+  declaring family from its declared block on (both above); and a pair never borrows the name of
+  the code hash by another hash type. Where the named pair is not
   the registry's registered reference for that version (`ScriptVersionInfo.registered_references`),
   the response carries the pair's hash type beside the name (`nameBy`, `lockKindBy`, …). A pair
   with a label row that also resolves to code is an inconsistency, refused with its pair named.

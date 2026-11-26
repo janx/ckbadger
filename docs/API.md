@@ -262,11 +262,13 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   token and cluster holders, an item's owner lock, a token's supply events and issuer). The one
   naming rule (`utils::ScriptNamer`): a pseudo deployment (Zero Lock, Type ID: no code cell) is
   named by the registry's label of its own pair; every other pair is named by the family of the
-  one deployment it resolves to (by `type`: the binary its Type ID is bound to; by `data*`: the
-  binary whose data hash it is), and has no name where it resolves to none, but a retired native
-  Type ID reference, named by the family of its observed lineage, and a retired Type ID reference
-  the registry declares, named by its declaring family from its declared block on (registry 14).
-  Where the named pair
+  code it runs (by `type`: the binary its Type ID is bound to, or the binaries its live code cells
+  hold when they are all one family's, an `ambiguous` generic reference named by that family and
+  sent to its page; by `data*`: the binary whose data hash it is). A pair that runs none is named
+  only as a retired registered Type ID reference (by the family of its observed lineage) or a
+  retired Type ID reference the registry declares (by its declaring family, from its declared
+  block on; registry 14); a retired unregistered Type ID reference, and any other pair that runs
+  none, has no name. Where the named pair
   is not the registry's reference for that code (another data hash type; a Type ID where the
   registry registers the data hash, or the reverse), `lockKindBy` is the pair's hash type, which a
   page writes beside the name ("xUDT · by data2"); `null` otherwise. A name is not a role: a
@@ -1010,20 +1012,20 @@ network store too), no re-sync:
   (`both`), `neither` the families with no role, so the four make the whole
   (`locks + types - both + neither = all`, checked in the route; the list's
   first sentence says each).
-- `GET /scripts` — the list holds every family with a version or a declared
-  retired Type ID reference (registry 14: `[<network>.retired]` in the registry,
-  a script whose Type ID code cell is gone, such as `.bit Account (first
-deployment)`): a declaring family has no version (`versionsCount` 0) and, from
-  its declared block on, its reference's code class is `retired`; below the block
-  the row has no code class and no cells (there the reference ran no code, or a
-  binary of no family, or another family's binary, by the block). The site's search (`GET /search`) finds it by its name and, from
-  the declared block on, by its reference's hash; `/scripts?search=0x…` finds it
-  by that hash from the declared block on (fix round, P3 and S3). The pseudo deployments' families (Type
-  ID, Zero Lock), which have no version and no cell, stay out of it. Its
-  `GET /scripts/{name}` answers no version and, in `references`, its declared
-  reference (hash type `type`, `currentVersionHash` null, custody class
-  `retired`), from the declared block on; a cell under that reference is named
-  by the family, with no `…By` beside the name.
+- `GET /scripts` — the list holds every family with a version or a declared retired Type ID
+  reference (registry 14: `[<network>.retired]` in the registry, a script whose Type ID code cell is
+  gone, such as `.bit Account (first deployment)`): a declaring family has no version
+  (`versionsCount` 0) and, from its declared block on, its reference's code class is `retired`;
+  below the block the row has no code class and no cells (there the reference ran no code, or a
+  binary of no family, or another family's binary, by the block). The site's search (`GET /search`)
+  finds it by its name and, from the declared block on, by its reference's hash while no cell uses
+  those 32 bytes under a data hash type (a `script_versions` row filed under the hash itself
+  resolves first, and the search answers that script: a bare 32-byte hash names two scripts);
+  `/scripts?search=0x…` finds it by that hash from the declared block on (fix round, P3 and S3). The
+  pseudo deployments' families (Type ID, Zero Lock), which have no version and no cell, stay out of
+  it. Its `GET /scripts/{name}` answers no version and, in `references`, its declared reference
+  (hash type `type`, `currentVersionHash` null, custody class `retired`), from the declared block
+  on; a cell under that reference is named by the family, with no `…By` beside the name.
 - `GET /dao/statistics` — `depositCellsCount` (deposits),
   `withdrawalRequestCellsCount` (withdrawal requests) and `liveCellsCount`
   (their total, the live DAO cells); `secondaryIssuance` (shannons): the
@@ -1514,13 +1516,13 @@ disabled or empty state. A point lookup still returns not found.
   per pair asked that the registry names or the chain has used (a pair with neither is absent);
   `hashType` is the pair's. Each entry has `resolutionState` (`resolved`: one binary; `ambiguous`:
   several live binaries; `unresolved`: no binary resolves the pair, its name and usage stand) and
-  optional `ambiguity: ScriptResolutionAmbiguityResponse`. `name` is the name of the code the
-  pair runs, by the one naming rule (see the holders' `lockKind` above), "Unknown" when it runs
-  none the registry names — never the name of the code hash by another hash type, and no other
-  pair is tried; `nameBy` is the pair's hash type where the pair is not the registry's reference
-  for that code, `null` otherwise. `familyId` is the family the pair has, resolved or not (the
-  family of the code it runs; of a retired native Type ID reference, its observed lineage's; of a
-  retired Type ID reference the registry declares, the declaring family), whose page
+  optional `ambiguity: ScriptResolutionAmbiguityResponse`. `name` is the pair's name by the one
+  naming rule (stated at the holders' `lockKind` above), "Unknown" where that rule names none —
+  never the name of the code hash by another hash type, and no other pair is tried; `nameBy` is
+  the pair's hash type where the pair is not the registry's reference for that code, `null`
+  otherwise. `familyId` is the family the pair has, resolved or not (the
+  family of the code it runs; of a retired registered Type ID reference, its observed lineage's;
+  of a retired Type ID reference the registry declares, the declaring family), whose page
   the reference page `/script/{codeHash}?hashType=…` goes to; `null` for a pseudo deployment (Type
   ID, Zero Lock: named, no family page) and an unnamed pair, which stay on the reference page
   (registry 14, fix round P1).

@@ -178,17 +178,17 @@ pub struct ScriptLookupInfo {
     /// The resolved binary (its code's data hash); the reference itself when
     /// the pair resolves to no one binary (`resolutionState` says which).
     pub code_hash: String,
-    /// The name of the code the pair runs (`utils::ScriptNamer`, the one
-    /// rule every route reads); "Unknown" when it runs no registered
-    /// family's code (never a name across hash kinds).
+    /// The pair's name by the one naming rule (`utils::ScriptNamer`, every
+    /// route reads it; `docs/API.md` states it once); "Unknown" where that
+    /// rule names none (never a name across hash kinds).
     pub name: String,
     /// The pair's hash type where the named pair is not the registry's
     /// reference for its code (the same code by another reference), written
     /// beside the name; `null` for a registered reference and an unnamed pair.
     pub name_by: Option<String>,
     /// The family the pair has, whose page is `/scripts/{name}` (fix round,
-    /// P1): the family of the code it runs; of a retired native Type ID, its
-    /// observed lineage's; of a retired Type ID the registry declares, the
+    /// P1): the family of the code it runs; of a retired registered Type ID,
+    /// its observed lineage's; of a retired Type ID the registry declares, the
     /// declaring family; `null` for a pseudo deployment (named, no family
     /// page) and an unnamed pair. Resolved or not, a pair with a family has
     /// that family's page.

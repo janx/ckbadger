@@ -694,7 +694,7 @@ export function ScriptFamilyPage({
       : retiredAt &&
           d.codeCellTxHash === retiredAt.codeCellTxHash &&
           d.codeCellOutputIndex === retiredAt.codeCellOutputIndex
-        ? // the retired lineage's last code cell: consumed with no successor, nothing replaced it
+        ? // the retired lineage's last code cell: consumed, and no code cell under its type id since
           ['retired at ', { block: retiredAt.blockNumber }]
         : d.consumedAtBlock !== undefined && d.consumedAtBlock !== null
           ? ['replaced at ', { block: d.consumedAtBlock }]

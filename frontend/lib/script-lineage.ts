@@ -53,7 +53,8 @@ export function typeLineage(
 
 /**
  * Where the family's one Type ID lineage ended, when its reference is retired: the marker of its
- * last code cell's consumption, with no successor. Decided by the reference's code class
+ * last code cell's consumption, no code cell standing under its type id since. Decided by the
+ * reference's code class
  * (`retired`), the one rule every reading of a lineage takes (registry 14, fix round P2): for
  * such a lineage the page says who HELD the code cell and until which block, never who holds it
  * now or can change it. `null` while a code cell holds the code, or with no lineage.
@@ -144,8 +145,8 @@ export function codeHolders(
       neverSigned: false,
     });
   }
-  // A retired lineage's last holder held the code cell until its consumption with no successor:
-  // no one holds it now (registry 14, fix round P2).
+  // A retired lineage's last holder held the code cell until its consumption: no code cell stands
+  // under its type id now, so no one holds one (registry 14, fix round P2).
   const lastHolder = holders.at(-1);
   if (retiredAt && lastHolder) lastHolder.until = retiredAt;
   for (const holder of holders) {
