@@ -111,6 +111,27 @@ describe('DaoPage', () => {
     );
   });
 
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): drawn with its two histories still on their way,
+  // the board's charts came after and pushed the sections under them and the charts line down.
+  it('draws the board and the charts line once its four reads have answered', async () => {
+    let answer!: (chart: typeof history) => void;
+    vi.mocked(api.getDaoTotalDepositChart).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<DaoPage />);
+    await waitFor(() => expect(api.getDaoEvidence).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Loading indexed DAO evidence…')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Charts of these numbers' })).toBeNull();
+    answer(history);
+    expect(
+      await screen.findByRole('navigation', { name: 'Charts of these numbers' })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Loading indexed DAO evidence…')).toBeNull();
+  });
+
   it('waits for the derived DAO evidence behind the banner, never its error (L1, L0)', async () => {
     // A plain error object: this file mocks '@/lib/api' without ApiRequestError; the predicates
     // and the banner read only its fields.
