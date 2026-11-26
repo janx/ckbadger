@@ -16,10 +16,13 @@ export async function renderWarmed(
   firstReads: FirstReads,
   params: Record<string, string | undefined>,
   ui: ReactElement,
-  search = new URLSearchParams()
+  search = new URLSearchParams(),
+  /** Run once the warm-up has resolved, before the page renders: what it asked or started. */
+  onWarmed: () => void = () => {}
 ) {
   const client = createTestQueryClient();
   await firstReads(params, warmInto(client), search);
+  onWarmed();
   const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   return { client, ...view };
 }

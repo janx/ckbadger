@@ -945,7 +945,22 @@ describe('Address v3', () => {
   // Lane A3: the route warms the page's first reads (the address, then its holdings, its
   // history's first page, its names and its channels); the page then draws at once on them.
   it('draws at once on its warmed first reads, each asked once', async () => {
-    await renderWarmed(firstReads, { addr: route }, <AddressDetailPage />);
+    // Re-pinned (READ-D D6): the same request twice, on purpose. The history's first page and the
+    // tab's count keep their own entries (the page a response was asked for travels with it, the
+    // hook's rule), and the warm-up asks the one and STARTS the other: both are sent before the
+    // page mounts, so the count is there at the first draw (it came after it, and moved the tab
+    // names sideways). The chips' counts ask one row each, after the first screen.
+    const historyPages = () =>
+      vi
+        .mocked(api.getAddressActivities)
+        .mock.calls.filter(([, p]) => p?.filter === 'all' && p?.limit !== 1);
+    await renderWarmed(
+      firstReads,
+      { addr: route },
+      <AddressDetailPage />,
+      new URLSearchParams(),
+      () => expect(historyPages()).toHaveLength(2)
+    );
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
@@ -953,13 +968,7 @@ describe('Address v3', () => {
     expect(api.getAddressHoldings).toHaveBeenCalledTimes(1);
     expect(api.getAddressDotCellNames).toHaveBeenCalledTimes(1);
     expect(api.getAddressFiberChannels).toHaveBeenCalledTimes(1);
-    // the history's first page, once (the warm-up's), and the tab's count, its own read (the chips'
-    // counts ask one row each)
-    expect(
-      vi
-        .mocked(api.getAddressActivities)
-        .mock.calls.filter(([, p]) => p?.filter === 'all' && p?.limit !== 1)
-    ).toHaveLength(2);
+    expect(historyPages()).toHaveLength(2);
   });
 
   it('stands on its skeleton until the history’s first page has answered', async () => {

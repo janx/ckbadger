@@ -3,9 +3,9 @@ import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
-import { usePageSize } from '@/hooks/usePageSize';
-import { ENTITY_PAGE_SIZE, timePageAt } from '@/lib/pagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
+import { type CursorWalk, ENTITY_PAGE_SIZE, timePageAt } from '@/lib/pagination';
 import { Pager } from '@/components/ui/pager';
 import { api, isNotFoundApiError, type Token } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
@@ -72,6 +72,24 @@ function provenanceText(metadata: Token['metadata']): string {
 const tokenQuery = (typeHash: string) =>
   queryOptions({ queryKey: ['token', typeHash] as const, queryFn: () => api.getToken(typeHash) });
 
+/** The token's history (supply and holders over time). */
+const historyQuery = (typeHash: string) =>
+  queryOptions({
+    queryKey: ['token-history', typeHash] as const,
+    queryFn: () => api.getTokenHistory(typeHash),
+  });
+
+/** A page of the token's supply events, at the walk's stand. */
+const supplyEventsQuery = (
+  typeHash: string,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['token-supply-events', typeHash, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) => api.getTokenSupplyEvents(typeHash, { limit: pageSize, cursor })),
+  });
+
 /** The latest activity the head's line states. */
 const latestActivityQuery = (typeHash: string) =>
   queryOptions({
@@ -84,7 +102,12 @@ const latestActivityQuery = (typeHash: string) =>
  * commits): the token, its top holders, its distribution and its latest activity, with the same
  * query options the page's hooks use.
  */
-export const firstReads: FirstReads = async ({ typeHash = '' }, { ask }) => {
+export const firstReads: FirstReads = async ({ typeHash = '' }, { ask, start }) => {
+  // the history and its supply events' first page, started beside the awaited reads (READ-D D6):
+  // the page's first render asks them, under the first screen
+  start(historyQuery(typeHash));
+  const supplyPageSize = pageSizeNow(ENTITY_PAGE_SIZE);
+  start(supplyEventsQuery(typeHash, firstPageWalk(supplyPageSize), supplyPageSize));
   await Promise.all([
     ask(tokenQuery(typeHash)),
     ask(topHoldersQuery(typeHash)),
@@ -95,19 +118,13 @@ export const firstReads: FirstReads = async ({ typeHash = '' }, { ask }) => {
 
 export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
   const token = useQuery(tokenQuery(typeHash));
-  const history = useQuery({
-    queryKey: ['token-history', typeHash],
-    queryFn: () => api.getTokenHistory(typeHash),
-  });
+  const history = useQuery(historyQuery(typeHash));
   // F2 objects (IV-27): the supply events are paged at the source, 50 at a time.
   const supplyPageSize = usePageSize(ENTITY_PAGE_SIZE);
   // a change of page size at md starts the walk again (lane c2-finish, 1d)
   const supplyPages = useCursorPagination(supplyPageSize);
   const supplyEvents = useQuery({
-    queryKey: ['token-supply-events', typeHash, supplyPages.cursor, supplyPageSize],
-    queryFn: supplyPages.ask((cursor) =>
-      api.getTokenSupplyEvents(typeHash, { limit: supplyPageSize, cursor })
-    ),
+    ...supplyEventsQuery(typeHash, supplyPages, supplyPageSize),
     // keep the open list on screen while the next page loads
     placeholderData: keepPreviousData,
   });

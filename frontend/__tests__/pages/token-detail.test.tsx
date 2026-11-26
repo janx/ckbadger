@@ -246,7 +246,19 @@ describe('TokenDetailPage', () => {
   // Lane A3: the route warms the page's first reads before the navigation commits; the page then
   // draws at once on them, and asks none of them again.
   it('draws at once on its warmed first reads, each asked once', async () => {
-    await renderWarmed(firstReads, { typeHash: hash }, <TokenDetailPage typeHash={hash} />);
+    // READ-D D6: the history and its supply events, asked by the page's first render beside the
+    // awaited reads, are STARTED by the warm-up, so they keep the timing they had before it
+    const started = () => {
+      expect(api.getTokenHistory).toHaveBeenCalledTimes(1);
+      expect(api.getTokenSupplyEvents).toHaveBeenCalledTimes(1);
+    };
+    await renderWarmed(
+      firstReads,
+      { typeHash: hash },
+      <TokenDetailPage typeHash={hash} />,
+      new URLSearchParams(),
+      started
+    );
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
     expect(screen.getByRole('heading', { name: 'TEST' })).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
@@ -258,6 +270,7 @@ describe('TokenDetailPage', () => {
     expect(
       vi.mocked(api.getTokenActivityFeed).mock.calls.filter(([, p]) => p?.limit === 1)
     ).toHaveLength(1);
+    started();
   });
 
   it('stands on its skeleton until the holders have answered', async () => {

@@ -26,6 +26,12 @@ export interface Warm {
   askPages<TData, TKey extends QueryKey, TPageParam>(
     options: FetchInfiniteQueryOptions<TData, Error, TData, TKey, TPageParam>
   ): Promise<InfiniteData<TData, TPageParam> | undefined>;
+  /**
+   * Starts a read the page's first screen shows but its first draw does not wait for (READ-D D6),
+   * never waited for: sent beside the awaited reads, so it answers when it did before the warm-up
+   * (with them), not only once the page has mounted. A fresh entry is not read again.
+   */
+  start<TData, TKey extends QueryKey>(options: FetchQueryOptions<TData, Error, TData, TKey>): void;
 }
 
 /**
@@ -60,5 +66,9 @@ export function warmInto(client: QueryClient, mayAsk: () => boolean = () => true
             .ensureInfiniteQueryData({ ...options, revalidateIfStale: true })
             .catch(() => undefined)
         : Promise.resolve(undefined),
+    start: (options) => {
+      // `prefetchQuery` never rejects: a failure stays in the cache for the page to show
+      if (mayAsk()) void client.prefetchQuery(options);
+    },
   };
 }

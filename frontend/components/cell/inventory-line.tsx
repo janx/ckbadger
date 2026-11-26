@@ -1,11 +1,12 @@
 'use client';
 import { Fragment, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { api, type Cell } from '@/lib/api';
 import { cellInventoryItem, type CellInventoryItem } from '@/lib/cell-inventory';
 import { identityTitleParts } from '@/lib/identity-title';
 import { readErrorText } from '@/lib/read-error';
 import { retryTransientOnly } from '@/lib/query-client';
+import type { Warm } from '@/lib/first-reads';
 import type { AssetClass } from '@/lib/design-tokens';
 import type { CompositionTier } from '@/lib/asset-utils';
 import { ClassMark } from '@/components/ui/class-mark';
@@ -97,17 +98,81 @@ function TokenAmount({ amount, unit }: { amount: string; unit: string }) {
   );
 }
 
+/** A Spore object, by its id. */
+const sporeQuery = (id: string) =>
+  queryOptions({ queryKey: ['spore', id] as const, queryFn: () => api.getSporeObject(id) });
+
+/** A Spore cluster, by its id. */
+const clusterQuery = (id: string | null) =>
+  queryOptions({ queryKey: ['cluster', id] as const, queryFn: () => api.getSporeCluster(id!) });
+
+/** An m-NFT item's detail. */
+const mnftItemQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['mnft-item-detail', id] as const,
+    queryFn: () => api.getMnftItemDetail(id),
+  });
+
+/** An m-NFT class (an object collection). */
+const mnftClassQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['object-collection', id] as const,
+    queryFn: () => api.getObjectCollection(id),
+  });
+
+type IdentityItem = Extract<CellInventoryItem, { kind: 'identity' }>;
+
+/** An identity's protocol reading (did:ckb and .bit Cell are named by it when the cell is not). */
+const identityProtocolQuery = (item: IdentityItem) =>
+  queryOptions({
+    queryKey: ['item-protocol', item.standard, item.id] as const,
+    queryFn: () => api.getItemProtocol(item.standard, item.id),
+    retry: retryTransientOnly,
+  });
+const readsIdentityProtocol = (item: IdentityItem) =>
+  item.name === null && (item.standard === 'did' || item.standard === 'bit-cell');
+
+/**
+ * Starts the reads the cell's inventory line asks (READ-D D6: a route's warm-up of the cell page),
+ * by the same kinds `CellInventoryLine` draws; a cell the line cannot read asks nothing.
+ */
+export function startCellInventoryReads(cell: Cell, start: Warm['start']): void {
+  let item: CellInventoryItem | null;
+  try {
+    item = cellInventoryItem(cell, 'row');
+  } catch {
+    // the line says the error in its place; nothing to read
+    return;
+  }
+  if (item === null) return;
+  switch (item.kind) {
+    case 'spore':
+      start(sporeQuery(item.id));
+      if (item.clusterId !== null) start(clusterQuery(item.clusterId));
+      return;
+    case 'spore-cluster':
+      start(clusterQuery(item.id));
+      return;
+    case 'm-nft':
+      start(mnftItemQuery(item.id));
+      return;
+    case 'm-nft-class':
+      start(mnftClassQuery(item.id));
+      return;
+    case 'identity':
+      if (readsIdentityProtocol(item)) start(identityProtocolQuery(item));
+      return;
+    case 'token':
+    case 'token-without-amount':
+    case 'dao':
+      return;
+  }
+}
+
 /** "Nervape Mask 0x7e3bc1bc12…06216539" with the cluster's name; "a Spore object 0x…" before it. */
 function SporeLine({ item }: { item: Extract<CellInventoryItem, { kind: 'spore' }> }) {
-  const object = useQuery({
-    queryKey: ['spore', item.id],
-    queryFn: () => api.getSporeObject(item.id),
-  });
-  const cluster = useQuery({
-    queryKey: ['cluster', item.clusterId],
-    queryFn: () => api.getSporeCluster(item.clusterId!),
-    enabled: item.clusterId !== null,
-  });
+  const object = useQuery(sporeQuery(item.id));
+  const cluster = useQuery({ ...clusterQuery(item.clusterId), enabled: item.clusterId !== null });
   if (object.data && object.data.sporeId !== item.id)
     throw new Error(`Spore object read for ${item.id} answered ${object.data.sporeId}`);
   if (object.data && object.data.clusterId !== item.clusterId)
@@ -137,10 +202,7 @@ function SporeClusterLine({
 }: {
   item: Extract<CellInventoryItem, { kind: 'spore-cluster' }>;
 }) {
-  const cluster = useQuery({
-    queryKey: ['cluster', item.id],
-    queryFn: () => api.getSporeCluster(item.id),
-  });
+  const cluster = useQuery(clusterQuery(item.id));
   return (
     <Line
       mark="objects"
@@ -154,10 +216,7 @@ function SporeClusterLine({
 }
 
 function MnftLine({ item }: { item: Extract<CellInventoryItem, { kind: 'm-nft' }> }) {
-  const detail = useQuery({
-    queryKey: ['mnft-item-detail', item.id],
-    queryFn: () => api.getMnftItemDetail(item.id),
-  });
+  const detail = useQuery(mnftItemQuery(item.id));
   if (detail.data && detail.data.nftId !== item.id)
     throw new Error(`m-NFT read for ${item.id} answered ${detail.data.nftId}`);
   const d = detail.data;
@@ -183,10 +242,7 @@ function MnftLine({ item }: { item: Extract<CellInventoryItem, { kind: 'm-nft' }
 }
 
 function MnftClassLine({ item }: { item: Extract<CellInventoryItem, { kind: 'm-nft-class' }> }) {
-  const collection = useQuery({
-    queryKey: ['object-collection', item.id],
-    queryFn: () => api.getObjectCollection(item.id),
-  });
+  const collection = useQuery(mnftClassQuery(item.id));
   return (
     <Line
       mark="objects"
@@ -206,14 +262,9 @@ const IDENTITY_WORD = { dotbit: '.bit', 'bit-cell': '.bit Cell', did: 'did:ckb',
  * `.cell` by the cell's own; did:ckb, which the display names not, as its page names it
  * (`identityTitleParts` over the item's protocol read, the page's own query).
  */
-function IdentityLine({ item }: { item: Extract<CellInventoryItem, { kind: 'identity' }> }) {
-  const read = item.name === null && (item.standard === 'did' || item.standard === 'bit-cell');
-  const protocol = useQuery({
-    queryKey: ['item-protocol', item.standard, item.id],
-    queryFn: () => api.getItemProtocol(item.standard, item.id),
-    enabled: read,
-    retry: retryTransientOnly,
-  });
+function IdentityLine({ item }: { item: IdentityItem }) {
+  const read = readsIdentityProtocol(item);
+  const protocol = useQuery({ ...identityProtocolQuery(item), enabled: read });
   const expected = item.standard === 'did' ? 'did_ckb' : 'bit_cell';
   if (read && protocol.data && protocol.data.kind !== expected)
     throw new Error(`${item.id}: expected ${expected} protocol, got ${protocol.data.kind}`);

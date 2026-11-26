@@ -107,6 +107,45 @@ const blockActivitiesQuery = (
     ),
   });
 
+/** The block's proposals and its uncles' (the proposal window's evidence). */
+const proposalsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['block-proposals', id] as const,
+    queryFn: () => api.getBlockProposals(id),
+  });
+const asksProposals = (block: Block) => block.proposalsCount > 0 || block.unclesCount > 0;
+
+/** The blocks list around this block: its neighbours' tiles in the position strip. */
+const neighboursQuery = (blockNumber: number | undefined) =>
+  queryOptions({
+    queryKey: ['block-neighbours', blockNumber] as const,
+    queryFn: () => api.getBlocks({ cursor: String(blockNumber! + 3), limit: 50 }),
+  });
+
+/** The fees of the proposals this block's reward pays for. */
+const proposalFeesQuery = (blockNumber: number | undefined) =>
+  queryOptions({
+    queryKey: ['block-proposal-fees', blockNumber] as const,
+    queryFn: () => api.getBlockProposalFees(blockNumber!),
+  });
+const asksProposalFees = (block: Block) => block.rewardBreakdown !== null;
+
+/** One of the block's uncles, by its index. */
+const uncleQuery = (blockNumber: number | undefined, index: number) =>
+  queryOptions({
+    queryKey: ['block-uncle', String(blockNumber), index] as const,
+    queryFn: () => api.getBlockUncle(blockNumber!, index),
+  });
+
+/** The hardfork timeline, for a block that activates one whose resources its read does not carry. */
+const hardforksQuery = (activationId: string | undefined) =>
+  queryOptions({
+    queryKey: ['hardforks-for-block', activationId] as const,
+    queryFn: () => api.getHardforks(),
+  });
+const asksHardforks = (block: Block) =>
+  !!block.hardforkActivation && !block.hardforkActivation.resources?.length;
+
 /** The block page's list size from md (a phone's twenty below). */
 const BLOCK_PAGE_SIZE = 100;
 
@@ -114,9 +153,16 @@ const BLOCK_PAGE_SIZE = 100;
  * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
  * commits): the block, then its contents' first pages, with the same query options its hooks use.
  */
-export const firstReads: FirstReads = async ({ id = '' }, { ask }) => {
+export const firstReads: FirstReads = async ({ id = '' }, { ask, start }) => {
   const block = await ask(blockQuery(id));
   if (block === undefined) return;
+  // the first screen's other reads, started beside the awaited ones (READ-D D6): the position
+  // strip, the reward's proposal fees, the proposals, the uncles, the hardfork timeline
+  start(neighboursQuery(block.number));
+  if (asksProposalFees(block)) start(proposalFeesQuery(block.number));
+  if (asksProposals(block)) start(proposalsQuery(id));
+  block.uncles.forEach((_, index) => start(uncleQuery(block.number, index)));
+  if (asksHardforks(block)) start(hardforksQuery(block.hardforkActivation?.id));
   const pageSize = pageSizeNow(BLOCK_PAGE_SIZE);
   const walk = firstPageWalk(pageSize);
   await Promise.all([
@@ -144,32 +190,23 @@ export default function BlockDetailPage() {
     enabled: !!block,
   });
   const { data: proposals, error: proposalsError } = useQuery({
-    queryKey: ['block-proposals', id],
-    queryFn: () => api.getBlockProposals(id as string),
-    enabled: !!block && (block.proposalsCount > 0 || block.unclesCount > 0),
+    ...proposalsQuery(id as string),
+    enabled: !!block && asksProposals(block),
   });
-  // The blocks list around this block: its neighbours' tiles in the position strip.
-  const neighbours = useQuery({
-    queryKey: ['block-neighbours', block?.number],
-    queryFn: () => api.getBlocks({ cursor: String(block!.number + 3), limit: 50 }),
-    enabled: !!block,
-  });
+  const neighbours = useQuery({ ...neighboursQuery(block?.number), enabled: !!block });
   const proposalFees = useQuery({
-    queryKey: ['block-proposal-fees', block?.number],
-    queryFn: () => api.getBlockProposalFees(block!.number),
-    enabled: !!block && block.rewardBreakdown !== null,
+    ...proposalFeesQuery(block?.number),
+    enabled: !!block && asksProposalFees(block),
   });
   const uncleDetails = useQueries({
-    queries: (block?.uncles ?? []).map((uncle, index) => ({
-      queryKey: ['block-uncle', String(block!.number), index],
-      queryFn: () => api.getBlockUncle(block!.number, index),
+    queries: (block?.uncles ?? []).map((_, index) => ({
+      ...uncleQuery(block?.number, index),
       enabled: !!block,
     })),
   });
   const { data: hardforkTimeline } = useQuery({
-    queryKey: ['hardforks-for-block', block?.hardforkActivation?.id],
-    queryFn: () => api.getHardforks(),
-    enabled: !!block?.hardforkActivation && !block.hardforkActivation.resources?.length,
+    ...hardforksQuery(block?.hardforkActivation?.id),
+    enabled: !!block && asksHardforks(block),
   });
   // The page's skeleton stands until the reads that size its first screen have answered once
   // (polish 2026-11-26, lane A follow-up B; finding 1.2): the block and its contents' first pages,

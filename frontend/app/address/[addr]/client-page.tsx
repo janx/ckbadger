@@ -160,13 +160,18 @@ const fiberChannelsQuery = (lockHash: string | undefined) =>
 /**
  * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
  * commits): the address, then its holdings, its history's first page (the activities, unfiltered),
- * its .cell names and its Fiber channels, with the same query options its hooks use.
+ * its .cell names and its Fiber channels, with the same query options its hooks use; and the tab's
+ * count, started (READ-D D6). The holdings' own lists (tokens, deposits, identities) stand under the
+ * first screen and keep their timing at mount.
  */
-export const firstReads: FirstReads = async ({ addr = '' }, { ask, askPages }) => {
+export const firstReads: FirstReads = async ({ addr = '' }, { ask, askPages, start }) => {
   const address = await ask(addressQuery(addr));
   if (address === undefined) return;
   const lockHash = address.lockScriptHash;
   const pageSize = pageSizeNow(ENTITY_PAGE_SIZE);
+  // the Activities tab's count, started beside the awaited reads (READ-D D6): asked at mount, it
+  // came after the first draw and moved the tab names sideways
+  start(activityPageQuery(lockHash, undefined, 'all', pageSize));
   await Promise.all([
     ask(holdingsQuery(lockHash)),
     ask(activitiesPageQuery(lockHash, firstPageWalk(pageSize, { list: ['all'] }), 'all', pageSize)),

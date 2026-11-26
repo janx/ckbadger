@@ -738,13 +738,29 @@ describe('BlockDetailPage', () => {
   // Lane A3: the route warms the page's first reads (the block, then its contents' first pages)
   // before the navigation commits; the page then draws at once on them, asking none again.
   it('draws at once on its warmed first reads, each asked once', async () => {
-    await renderWarmed(firstReads, { id: BLOCK_ID }, <BlockDetailPage />);
+    // READ-D D6: the first screen's other reads (the neighbours' strip, the proposal fees) are
+    // STARTED by the warm-up beside the awaited ones, as they were asked before it, not at mount
+    const started = () => {
+      expect(api.getBlocks).toHaveBeenCalledTimes(1);
+      expect(api.getBlockProposalFees).toHaveBeenCalledTimes(1);
+    };
+    await renderWarmed(
+      firstReads,
+      { id: BLOCK_ID },
+      <BlockDetailPage />,
+      new URLSearchParams(),
+      started
+    );
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(api.getBlock).toHaveBeenCalledTimes(1);
     expect(api.getGlobalActivities).toHaveBeenCalledTimes(1);
     expect(api.getTransactions).toHaveBeenCalledTimes(1);
+    started();
+    // a block with no proposal and no uncle asks for neither
+    expect(api.getBlockProposals).not.toHaveBeenCalled();
+    expect(api.getBlockUncle).not.toHaveBeenCalled();
   });
 
   // Polish 2026-11-26, lane A follow-up B (finding 1.2): the contents' rows came after the page was
