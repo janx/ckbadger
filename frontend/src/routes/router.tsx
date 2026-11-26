@@ -18,8 +18,8 @@ import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
 import { networkFromPath, networkRedirect, resolveActiveNetwork } from '@/lib/active-network';
-import type { FirstReads, Warm } from '@/lib/first-reads';
-import { queryClientFor } from '@/lib/network-query-client';
+import { type FirstReads, warmInto } from '@/lib/first-reads';
+import { warmableQueryClient } from '@/lib/network-query-client';
 import { useDelayedFlag } from '@/hooks/useDelayedFlag';
 import { pageChunk } from '@/lib/page-chunk-error';
 
@@ -193,14 +193,20 @@ export const FIRST_READS_CAP_MS = 150;
 function warmFirstReads(firstReads: FirstReads): LoaderFunction {
   return async ({ params, request }) => {
     const { network } = params;
-    // Every read's API is the window's network (lib/api, `resolveActiveNetwork()`): a navigation to
-    // another network is not warmed (its reads would go to this one's API); its scope starts anew.
-    if (network === undefined || network !== resolveActiveNetwork()) return null;
-    const client = queryClientFor(network);
-    const warm: Warm = {
-      ask: (options) => client.fetchQuery(options).catch(() => undefined),
-      askPages: (options) => client.fetchInfiniteQuery(options).catch(() => undefined),
-    };
+    if (network === undefined) return null;
+    // Only the network on screen is warmed: its mounted scope's client (or, on the cold load, the
+    // client the first scope will take). A navigation to another network, by a link or by a history
+    // step, is not warmed: its scope starts anew (READ-D D2).
+    const client = warmableQueryClient(network);
+    if (client === undefined) return null;
+    // Read before EACH read is sent, not once here: the API reads the window's network when it
+    // sends, a history step moves the window before the router loads, and the router aborts an
+    // interrupted navigation's request, whose reads (a dependent one too) are then not sent.
+    const mayAsk = () =>
+      !request.signal.aborted &&
+      network === resolveActiveNetwork() &&
+      warmableQueryClient(network) === client;
+    const warm = warmInto(client, mayAsk);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cap = new Promise<void>((done) => {
       timer = setTimeout(done, FIRST_READS_CAP_MS);

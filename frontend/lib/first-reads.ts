@@ -2,6 +2,7 @@ import type {
   FetchInfiniteQueryOptions,
   FetchQueryOptions,
   InfiniteData,
+  QueryClient,
   QueryKey,
 } from '@tanstack/react-query';
 
@@ -31,3 +32,22 @@ export type FirstReads = (
   /** The URL's query: a list's first page may be one a filter in it names. */
   search: URLSearchParams
 ) => Promise<void>;
+
+/**
+ * The one builder of a `Warm` (READ-D D3): the route's loader asks through it, and so does the
+ * suite's `renderWarmed`, so a page's "drawn at once, asked once" test runs the loader's own
+ * lines. `mayAsk` is read before each read is sent: when it says no (the navigation was
+ * interrupted, or the window names another network than the page's: the API reads the window's
+ * network when it sends), the read is not sent and answers `undefined`, so the reads that depend on
+ * it are not sent either.
+ */
+export function warmInto(client: QueryClient, mayAsk: () => boolean = () => true): Warm {
+  return {
+    ask: (options) =>
+      mayAsk() ? client.fetchQuery(options).catch(() => undefined) : Promise.resolve(undefined),
+    askPages: (options) =>
+      mayAsk()
+        ? client.fetchInfiniteQuery(options).catch(() => undefined)
+        : Promise.resolve(undefined),
+  };
+}
