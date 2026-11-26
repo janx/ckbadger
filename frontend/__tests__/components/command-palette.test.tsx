@@ -105,6 +105,44 @@ describe('CommandPalette', () => {
     expect(pushMock).toHaveBeenCalledWith('/network');
   });
 
+  // Review 2026-11-26 (ruling 1, the plan's step D5): the page has one name, the footer's. The
+  // palette said `Go to Peers`; it reads the site's one list of pages, which the header's search
+  // reads too.
+  it('names the network page as the footer does, Fiber channels too', () => {
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const input = screen.getByLabelText('Command palette input');
+
+    fireEvent.change(input, { target: { value: 'network' } });
+    expect(screen.getAllByRole('button')[0]).toHaveTextContent('Go to Network');
+    expect(screen.queryByText('Go to Peers')).toBeNull();
+
+    fireEvent.change(input, { target: { value: 'fiber' } });
+    expect(screen.getByRole('button', { name: 'Go to Fiber channels' })).toBeInTheDocument();
+  });
+
+  it('names the network page as the footer does in the shortcuts help (g p)', () => {
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: '?' });
+    const row = screen.getByText('g p').closest('li') as HTMLElement;
+    expect(row).toHaveTextContent('Go to Network');
+    expect(screen.queryByText('Go to Peers')).toBeNull();
+  });
+
+  it('goes to a chart by its title once a word is typed, the chart said', () => {
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const input = screen.getByLabelText('Command palette input');
+    // the go-to list, untyped, is the pages: no chart
+    expect(screen.queryByText('chart')).toBeNull();
+
+    fireEvent.change(input, { target: { value: 'hash rate' } });
+    const chart = screen.getByRole('button', { name: /Go to Hash rate/ });
+    expect(chart).toHaveTextContent('chart');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(pushMock).toHaveBeenCalledWith('/charts/hash-rate');
+  });
+
   it('executes highlighted go-to command when query is empty', () => {
     render(<CommandPalette />);
 

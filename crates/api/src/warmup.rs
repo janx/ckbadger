@@ -199,6 +199,9 @@ pub struct CachedScriptEntry {
     /// rule, `is_listed_family`; last round, Q1), the id of its search row.
     pub family_id: String,
     pub name: String,
+    /// The family's live cells, as the scripts list states them: the fact a
+    /// search row of the family carries, which orders a name's families.
+    pub live_cells_count: i64,
     /// The retired Type ID reference the family declares (registry 14), as
     /// `0x` hex: the site's search by hash asks the script registry only for a
     /// hash that is one (last round, C1).
@@ -754,6 +757,7 @@ fn refresh_named_script_cache_sync(state: &AppState) -> anyhow::Result<()> {
         .map(|(family_id, family)| CachedScriptEntry {
             family_id: family_id.clone(),
             name: family.name.clone(),
+            live_cells_count: family.live_cells_count,
             declared_reference: family
                 .retired_type_id
                 .as_ref()

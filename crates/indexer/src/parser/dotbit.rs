@@ -538,12 +538,23 @@ fn parse_account_cell_entity(
     })
 }
 
-/// Whether `name` is the name of the account `account_id`: the account id is
-/// the first 20 bytes of the blake2b (CKB personalization) of the name,
-/// `.bit` included (the DAS definition; `parser/bit_cell.rs` reads a `.bit
-/// Cell`'s account id so).
+/// The account id of the `.bit` account `name`: the first 20 bytes of the
+/// blake2b (CKB personalization) of the name's bytes as written, `.bit`
+/// included (the DAS definition; `parser/bit_cell.rs` reads a `.bit Cell`'s
+/// account id so). No case is folded: a name in another case is another name.
+/// The one place the id is computed from a name: the read of an entity
+/// ([`names_account`]) and the site's search by name take it.
+pub fn dotbit_account_id(name: &str) -> [u8; ACCOUNT_ID_LEN] {
+    let hash = ckb_hash::blake2b_256(name.as_bytes());
+    let mut account_id = [0u8; ACCOUNT_ID_LEN];
+    account_id.copy_from_slice(&hash[..ACCOUNT_ID_LEN]);
+    account_id
+}
+
+/// Whether `name` is the name of the account `account_id`
+/// ([`dotbit_account_id`]).
 fn names_account(name: &str, account_id: &[u8]) -> bool {
-    ckb_hash::blake2b_256(name.as_bytes())[..ACCOUNT_ID_LEN] == *account_id
+    dotbit_account_id(name).as_slice() == account_id
 }
 
 /// A Uint64 field of an entity; `None` unless it is 8 bytes.
@@ -1516,6 +1527,36 @@ mod tests {
         ckb_hash::blake2b_256(account.as_bytes())[..20]
             .try_into()
             .unwrap()
+    }
+
+    /// The one computation of an account id from a name gives the ids mainnet
+    /// holds: `metastrike.bit`'s AccountCell states
+    /// [`fixtures::MAINNET_ACCOUNT_CELL_ID`] at `data[32..52]`, and the
+    /// identity row of `21523.bit` (read from the mainnet store, 2026-11-27)
+    /// is keyed `0x0000006c…fdc6`. The name's bytes as written: another case
+    /// is another id.
+    #[test]
+    fn dotbit_account_id_is_the_id_mainnet_states_for_the_name() {
+        assert_eq!(
+            format!("0x{}", hex::encode(dotbit_account_id("metastrike.bit"))),
+            fixtures::MAINNET_ACCOUNT_CELL_ID
+        );
+        assert_eq!(
+            hex::encode(dotbit_account_id("21523.bit")),
+            "0000006c18b43833ffdfbdd5aba20c28c9affdc6"
+        );
+        assert_ne!(
+            dotbit_account_id("MetaStrike.bit"),
+            dotbit_account_id("metastrike.bit")
+        );
+        assert!(names_account(
+            "metastrike.bit",
+            &dotbit_account_id("metastrike.bit")
+        ));
+        assert!(!names_account(
+            "metastrike.bit",
+            &dotbit_account_id("21523.bit")
+        ));
     }
 
     /// The AccountCellData entity a DAS witness built here holds as its

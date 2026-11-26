@@ -1794,12 +1794,29 @@ interface CellQueryParams {
   cursor?: string;
 }
 
+/**
+ * A search row's one fact (`GET /search`): for a name match the fact that tells it from a row of
+ * the same name (the rows of a kind are ordered by it), for an address the transactions its page
+ * counts (or, the chain having none, the pool's pending ones), for a cell its capacity in
+ * shannons. A number, which the site's formats write (`lib/search-result.ts`).
+ */
+type SearchFact =
+  | { kind: 'holders'; count: number }
+  | { kind: 'liveCells'; count: number }
+  | { kind: 'transactions'; count: number }
+  | { kind: 'pendingTransactions'; count: number }
+  | { kind: 'capacity'; shannons: string };
+
 interface SearchResult {
   resultType: string;
   id: string;
+  /** What the result is called, with no number in it (a number is `blockNumber` or `fact`). */
   label: string;
+  /** The block the label names last: `Block #…`, `Transaction in Block #…`. */
+  blockNumber?: number | null;
   url: string;
   matchKind?: string;
+  fact?: SearchFact | null;
 }
 
 interface SearchResponse {
@@ -4308,6 +4325,7 @@ export type {
   ActiveAddress,
   AddressTransaction,
   AddressToken,
+  SearchFact,
   SearchResult,
   SearchResponse,
   Asset,

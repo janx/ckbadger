@@ -139,6 +139,30 @@ describe('not-found identifier evidence', () => {
     expect(evidence.alternative?.label).toBe('Block #12');
   });
 
+  // Review 2026-11-26, 5.2: the route names a block `Block` and gives its number as a number; the
+  // way on names it as the search row does, the number in the site's height form.
+  it('names an exact hit as the search row writes it, its block number grouped', async () => {
+    const search = vi.fn().mockResolvedValue({
+      query: `block:${hash}`,
+      results: [
+        {
+          resultType: 'block',
+          id: '21000000',
+          label: 'Block',
+          blockNumber: 21000000,
+          url: `/blocks/${hash}`,
+          matchKind: 'exact_hash',
+          fact: null,
+        },
+      ],
+    });
+    const evidence = await resolveNotFoundEvidence(
+      { kind: 'transaction', identifier: hash, checkedEndpoint: `/transactions/${hash}/detail` },
+      search
+    );
+    expect(evidence.alternative?.label).toBe('Block #21,000,000');
+  });
+
   it('rejects a mislabeled or off-route search hit', async () => {
     const search = vi.fn().mockResolvedValue({
       query: `tx:${hash}`,
