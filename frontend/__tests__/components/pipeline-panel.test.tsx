@@ -1486,6 +1486,64 @@ describe('PipelinePanel static render', () => {
     }
   });
 
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): the loading line was a row's height at every
+  // width, and a column's canvas, at a phone's width, is three times that: the page below it was
+  // pushed down when the snapshot came. The line holds the canvas's own height at the width: a
+  // row's, fixed; a column's least (its rows all at 44 px), which most snapshots draw exactly.
+  it.each([
+    ['a row', VIEW_W],
+    ['a column, at a phone’s width', 358],
+  ])(
+    'holds the canvas’s own height while the first snapshot is on its way: %s',
+    async (_, width) => {
+      viewW = width;
+      let answer!: (response: Response) => void;
+      server.use(
+        http.get(
+          '/api/:network/v1/pipeline',
+          () =>
+            new Promise<Response>((done) => {
+              answer = done;
+            })
+        )
+      );
+      render(<PipelinePanel />);
+      const held = screen.getByTestId('pipeline-loading');
+      expect(held).toHaveTextContent('Loading pipeline…');
+      const heldH = parseFloat(held.style.height);
+      await waitFor(() => expect(answer).toBeTypeOf('function'));
+      answer(HttpResponse.json(withSmallTxs(buildPipelineSnapshot())));
+      const svg = await screen.findByTestId('pipeline-svg');
+      expect(svg).toHaveAttribute(
+        'aria-label',
+        width === VIEW_W
+          ? expect.stringMatching(/^One row/)
+          : expect.stringMatching(/^A transaction lifetime read top to bottom/)
+      );
+      expect(heldH).toBe(parseFloat(svg.style.height));
+    }
+  );
+
+  it('holds no more than a column will take: a taller row only adds to it', async () => {
+    viewW = 358;
+    let answer!: (response: Response) => void;
+    server.use(
+      http.get(
+        '/api/:network/v1/pipeline',
+        () =>
+          new Promise<Response>((done) => {
+            answer = done;
+          })
+      )
+    );
+    render(<PipelinePanel />);
+    const heldH = parseFloat(screen.getByTestId('pipeline-loading').style.height);
+    await waitFor(() => expect(answer).toBeTypeOf('function'));
+    answer(HttpResponse.json(buildPipelineSnapshot()));
+    const svg = await screen.findByTestId('pipeline-svg');
+    expect(heldH).toBeLessThanOrEqual(parseFloat(svg.style.height));
+  });
+
   it('writes --tip with a dash, never a number, until the first snapshot', async () => {
     server.use(http.get('/api/:network/v1/pipeline', () => new Promise<Response>(() => {})));
     render(<PipelinePanel />);

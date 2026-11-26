@@ -54,6 +54,7 @@ import {
   packLine,
   pickTargets,
   inWindow,
+  restingSceneH,
   pack2D,
   pick,
   rewardLink,
@@ -287,6 +288,32 @@ describe('geometry of the one-row canvas', () => {
     // The reward link turns along the lane, never into a plate.
     const link = rewardLink({ X: 380, Y: 73.5 }, { X: 500, Y: 73.5 }, { x0: 600, x1: 666 });
     expect(link.d).toContain(`H495.0Q500.0 ${G.winY}`);
+  });
+});
+
+// Polish 2026-11-26, M1 step 4: what the loading line holds before the first snapshot comes.
+describe('the canvas height before a snapshot (restingSceneH)', () => {
+  it('is a row’s fixed height wherever a row is drawn', () => {
+    for (const w of [G.minViewW, 1246, 1600])
+      expect(restingSceneH(w)).toBe(buildScene(buildPipelineSnapshot(), w, 'settled').H);
+    expect(restingSceneH(1246)).toBe(G.H);
+  });
+
+  it('is a column’s height with its rows at their least: exactly that of small txs, never more', () => {
+    for (const w of [COL.minViewW, 358, G.minViewW - 1]) {
+      const held = restingSceneH(w);
+      // at the narrowest column the fixture's uncles take a line of their own: a taller row
+      if (w > COL.minViewW)
+        expect(held).toBe(buildScene(withSmallTxs(buildPipelineSnapshot()), w, 'settled').H);
+      expect(held).toBeLessThanOrEqual(
+        buildScene(withSmallTxs(buildPipelineSnapshot()), w, 'settled').H
+      );
+      expect(held).toBeLessThanOrEqual(buildScene(buildPipelineSnapshot(), w, 'settled').H);
+      // the wells, NEXT and the four blocks at 44 px, their gaps and the strap's tail
+      expect(held).toBe(
+        COL.top + 7 * columnRowH(1) + COL.wellGap + COL.frontierGap + 4 * COL.blockGap + COL.bottom
+      );
+    }
   });
 });
 
