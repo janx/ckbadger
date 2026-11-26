@@ -86,6 +86,7 @@ describe('ScriptByCodeHashPage', () => {
           referenceHash: mockGovernanceCodeHash,
           codeHash: mockGovernanceCodeHash,
           name: 'Governance Lock',
+          familyId: 'governance-lock',
           scriptKind: 'lock',
           decoderType: null,
           hashType: 'type',
@@ -219,6 +220,7 @@ describe('ScriptByCodeHashPage', () => {
         referenceHash: mockCodeHash,
         codeHash: mockCodeHash,
         name: 'Default Lock',
+        familyId: 'default-lock',
         scriptKind: 'lock',
         decoderType: null,
         hashType: 'type',
@@ -280,6 +282,7 @@ describe('ScriptByCodeHashPage', () => {
         referenceHash: mockCodeHash,
         codeHash: mockCodeHash,
         name: 'Default Lock',
+        familyId: 'default-lock',
         scriptKind: 'lock',
         decoderType: null,
         hashType: 'type',
@@ -317,6 +320,7 @@ describe('ScriptByCodeHashPage', () => {
         referenceHash: mockCodeHash,
         codeHash: mockCodeHash,
         name: 'Default Lock',
+        familyId: 'default-lock',
         scriptKind: 'lock',
         decoderType: null,
         hashType: 'type',
@@ -346,6 +350,76 @@ describe('ScriptByCodeHashPage', () => {
   // 0.6 em a glyph (the cells 13 px, units, legends and heads 12) and the 16 px gap after every
   // column but the last. A full id that breaks anywhere is a flexible column: at its minimum it
   // takes lines of 22 characters (a hash in three); its column takes the rest of the container.
+  // Registry 14, fix round P1: a pair the lookup names but no binary resolves goes to its family's
+  // page when the lookup states a family (the declared retired Type ID's cells link here); a
+  // pseudo deployment, named with no family page, draws the reference page. Before, both drew
+  // "Resolving script page…" for ever.
+  it('goes to the family page of a pair it names but no binary resolves', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        referenceHash: mockCodeHash,
+        codeHash: mockCodeHash,
+        name: '.bit Account (first deployment)',
+        familyId: 'bit-account-first-deployment',
+        scriptKind: 'type',
+        decoderType: null,
+        hashType: 'type',
+        deploymentTypeHash: mockCodeHash,
+        deploymentDataHash: null,
+        codeCellTxHash: null,
+        codeCellOutputIndex: null,
+        cellsCount: 138,
+        liveCellsCount: 65,
+        ownedCapacitySum: '1775499940000',
+        ownedKnowledgeSum: '1702100000000',
+        codeCellsLiveCount: 0,
+        codeCellsTotal: 0,
+        resolutionState: 'unresolved',
+        ambiguity: null,
+      },
+    });
+
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(
+        `/scripts/${encodeURIComponent('.bit Account (first deployment)')}?ref=${mockCodeHash}&hashType=type&kind=type`
+      );
+    });
+  });
+
+  it('draws the reference page of a pseudo deployment, named with no family page', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        referenceHash: mockCodeHash,
+        codeHash: mockCodeHash,
+        name: 'Type ID',
+        familyId: null,
+        scriptKind: 'type',
+        decoderType: null,
+        hashType: 'type',
+        deploymentTypeHash: mockCodeHash,
+        deploymentDataHash: null,
+        codeCellTxHash: null,
+        codeCellOutputIndex: null,
+        cellsCount: 15,
+        liveCellsCount: 15,
+        ownedCapacitySum: '25000000000',
+        ownedKnowledgeSum: '14000000000',
+        codeCellsLiveCount: 0,
+        codeCellsTotal: 0,
+        resolutionState: 'unresolved',
+        ambiguity: null,
+      },
+    });
+
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+
+    expect(await screen.findByRole('table', { name: 'Code versions' })).toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('Resolving script page…')).toBeNull();
+  });
+
   it('budgets every column of its tables from what it holds and changes form at their sums (F3-e)', async () => {
     const at = (text: string, px: number) => (text.length * px * 3) / 5; // 0.6 em, as textPx
     const ceil = (px: number) => Math.ceil(Math.round(px * 100) / 100);

@@ -1506,7 +1506,11 @@ disabled or empty state. A point lookup still returns not found.
   pair runs, by the one naming rule (see the holders' `lockKind` above), "Unknown" when it runs
   none the registry names — never the name of the code hash by another hash type, and no other
   pair is tried; `nameBy` is the pair's hash type where the pair is not the registry's reference
-  for that code, `null` otherwise.
+  for that code, `null` otherwise. `familyId` is the family the pair has, resolved or not (the
+  family of the code it runs, or of a retired Type ID reference the registry declares), whose page
+  the reference page `/script/{codeHash}?hashType=…` goes to; `null` for a pseudo deployment (Type
+  ID, Zero Lock: named, no family page) and an unnamed pair, which stay on the reference page
+  (registry 14, fix round P1).
   Every deployment-scoped field describes **the queried pair**, never a sibling deployment
   that happens to share the same bytecode, nor the code hash by another hash type:
   `cellsCount`/`liveCellsCount`/`ownedCapacitySum`/`ownedKnowledgeSum` (cells ever and live whose

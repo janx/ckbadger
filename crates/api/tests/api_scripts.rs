@@ -7458,3 +7458,39 @@ async fn below_its_block_a_declared_family_is_listed_with_nothing_and_not_found_
         .collect();
     assert_eq!(found, ["bit-account-first-deployment"]);
 }
+
+/// Fix round, P1 (read C, C1): the lookup's answer for the declared reference, whose every cell
+/// links `/script/0xe305…?hashType=type`: named by its family, unresolved (it runs nothing), and
+/// stating the family whose page the reference page goes to; a pseudo deployment's answer is named
+/// and states no family (no family page).
+#[tokio::test]
+async fn the_lookup_states_the_family_of_the_declared_reference_and_none_of_a_pseudo_pair() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let type_id = "0x00000000000000000000000000000000000000000000000000545950455f4944";
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/scripts/lookup")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"scripts":[{{"codeHash":"0x{FIRST_BIT_ACCOUNT}","hashType":"type"}},{{"codeHash":"{type_id}","hashType":"type"}}]}}"#
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let declared = &json[&format!("0x{FIRST_BIT_ACCOUNT}:type")];
+    assert_eq!(
+        declared["name"], ".bit Account (first deployment)",
+        "{json}"
+    );
+    assert_eq!(
+        declared["familyId"], "bit-account-first-deployment",
+        "{json}"
+    );
+    assert_eq!(declared["resolutionState"], "unresolved", "{json}");
+    assert!(declared["nameBy"].is_null(), "{json}");
+    let pseudo = &json[&format!("{type_id}:type")];
+    assert_eq!(pseudo["name"], "Type ID", "{json}");
+    assert!(pseudo["familyId"].is_null(), "{json}");
+}

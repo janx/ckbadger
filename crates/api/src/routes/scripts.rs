@@ -186,6 +186,12 @@ pub struct ScriptLookupInfo {
     /// reference for its code (the same code by another reference), written
     /// beside the name; `null` for a registered reference and an unnamed pair.
     pub name_by: Option<String>,
+    /// The family the pair has, whose page is `/scripts/{name}` (fix round,
+    /// P1): the family of the code it runs, or of a retired Type ID the
+    /// registry declares; `null` for a pseudo deployment (named, no family
+    /// page) and an unnamed pair. Resolved or not, a pair with a family has
+    /// that family's page.
+    pub family_id: Option<String>,
     /// The named family's (or pseudo deployment's) description; `null` when
     /// it has none or the pair is unnamed.
     pub description: Option<String>,
@@ -2312,6 +2318,12 @@ impl LookupPair {
         self.named.as_ref().and_then(|named| named.by())
     }
 
+    fn family_id(&self) -> Option<String> {
+        self.named
+            .as_ref()
+            .and_then(|named| named.family_id.clone())
+    }
+
     /// An answer for a pair no single binary resolves (`ambiguous` with the
     /// candidates, or `unresolved`): its name, label and usage stand.
     fn unresolved_info(
@@ -2329,6 +2341,7 @@ impl LookupPair {
             code_hash: reference_hash_hex,
             name: self.name(),
             name_by: self.name_by(),
+            family_id: self.family_id(),
             description: self
                 .named
                 .as_ref()
@@ -2400,6 +2413,7 @@ fn build_lookup_info(
         code_hash: format!("0x{}", hex::encode(version_hash)),
         name: pair.name(),
         name_by: pair.name_by(),
+        family_id: pair.family_id(),
         description: pair
             .named
             .as_ref()
