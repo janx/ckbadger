@@ -38,7 +38,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { useState } from 'react';
 import { FRESH_ROW_CLASS, useLiveHead } from '@/hooks/useLiveHead';
-import { NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
+import { NewRowsOver, NewRowsTop } from '@/components/ui/new-rows-line';
 import { unitNode } from '@/components/ui/units';
 import { PHONE_PART_GAP_PX, charPx, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { BAR_FIGURE_GAP, COUNT_TRACK_PX } from '@/components/ui/aligned-bar';
@@ -300,16 +300,9 @@ export default function BlocksPage() {
             <>
               {/* B5: the limits that give the Size and Cycles bars their meaning, above them. */}
               <BlocksLimitsNote blocks={blocks} />
-              {/* one box for the list and its line, so the line sticks over the list while it
-                  is in view and, of no height, moves no row when it comes */}
-              <div>
-                {/* the blocks that came while the reader was down the page */}
-                <NewRowsLine
-                  over
-                  count={live.waiting}
-                  noun={['block', 'blocks']}
-                  onShow={live.show}
-                />
+              {/* the list with its line: the blocks that came while the reader was down the
+                  page, the column heads stuck right under it */}
+              <NewRowsOver count={live.waiting} noun={['block', 'blocks']} onShow={live.show}>
                 <ListTable
                   label="Latest blocks"
                   columns={columns}
@@ -321,7 +314,7 @@ export default function BlocksPage() {
                   mobileRow={(block) => <BlockPhoneRow block={block} />}
                   onForm={setForm}
                 />
-              </div>
+              </NewRowsOver>
               {/* The controls board's cursor in time: newest first, the page of the pages the
                   served total makes at the served page size. A list with no row has no page to
                   be on, and draws none. */}

@@ -513,10 +513,13 @@ export function TransactionListTable({
 export function CellbaseListTable({
   transactions,
   formWidth = CELLBASE_LIST_MIN_PX,
+  fresh = NONE_FRESH,
 }: {
   transactions: readonly Transaction[];
   /** As `TransactionListTable`'s: Pays keeps what this is over the list's own sum. */
   formWidth?: number;
+  /** As `TransactionListTable`'s: the rows that just entered at the list's top. */
+  fresh?: ReadonlySet<string>;
 }) {
   const label = 'Cellbases';
   const sameWidth = checkedFormWidth(label, formWidth, CELLBASE_LIST_MIN_PX);
@@ -532,6 +535,7 @@ export function CellbaseListTable({
       rows={transactions}
       columns={cellbaseColumns(sameWidth)}
       rowKey={(tx) => tx.hash}
+      rowClassName={(tx) => (fresh.has(tx.hash) ? FRESH_ROW_CLASS : '')}
       empty="No cellbases."
       mobileRow={(tx, wide) => <TransactionPhoneRow tx={tx} wide={wide} />}
     />

@@ -32,7 +32,7 @@ import { DEFAULT_PAGE_SIZE, timePageAt } from '@/lib/pagination';
 import { KIND_FILTER_LABEL, kindColor, kindFilterValues, kindWords } from '@/lib/kind-filter';
 import { usePageSize } from '@/hooks/usePageSize';
 import { useLiveHead } from '@/hooks/useLiveHead';
-import { NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
+import { NewRowsOver, NewRowsTop } from '@/components/ui/new-rows-line';
 import { parseShannons } from '@/lib/ckb-decimal';
 import { cn } from '@/lib/utils';
 import {
@@ -91,7 +91,7 @@ function kindFromUrl(raw: string | null): TransactionKind {
 }
 type PoolRow = Awaited<ReturnType<typeof api.getPoolTransactions>>['data'][number];
 type CommittedRow = Awaited<ReturnType<typeof api.getTransactions>>['data'][number];
-/** A committed transaction row's key: its hash. */
+/** A committed transaction row's key (a user transaction's or a cellbase's): its hash. */
 const committedKey = (tx: CommittedRow) => tx.hash;
 /**
  * Pool squares (TX-38): pending cyan, proposed gold (gold's "proposed" meaning), and a committed
@@ -470,18 +470,6 @@ export default function TransactionsPage() {
     ),
     staleTime: 30_000,
   });
-  // The one clock (polish M2): the user transactions' first page, newest first, is the chain's
-  // head. It is read again when the tip the page already knows moves (the status line's vitals; no
-  // read of its own): a new transaction enters at the top, highlighted; down the page one line
-  // counts them and the rows in view stay. A later page, the cellbases and the pool do not follow
-  // it (the pool keeps its own five-second read).
-  const committedLive = useLiveHead({
-    rows: committed.data?.data,
-    rowKey: committedKey,
-    list: `${committedType}:${limit}`,
-    follow: tab === 'committed' && committedPage.page === 1 && committed.data !== undefined,
-    readOnTip: committed.refetch,
-  });
   const cellbases = useQuery({
     queryKey: ['transactions', cellbasePage.cursor, limit, 'cellbase'],
     queryFn: cellbasePage.ask((cursor: string | undefined) =>
@@ -489,6 +477,20 @@ export default function TransactionsPage() {
     ),
     enabled: tab === 'cellbases',
     staleTime: 30_000,
+  });
+  // The one clock (polish M2): the committed list the tab shows, the user transactions or the
+  // cellbases, is the chain's head on its first page, newest first. It is read again when the tip
+  // the page already knows moves (the status line's vitals; no read of its own): a new row enters
+  // at the top, highlighted; down the page one line counts them and the rows in view stay. A later
+  // page does not follow, nor does the pool, which keeps its own five-second read.
+  const shown = tab === 'committed' ? committed : tab === 'cellbases' ? cellbases : null;
+  const shownPage = tab === 'committed' ? committedPage : cellbasePage;
+  const live = useLiveHead({
+    rows: shown?.data?.data,
+    rowKey: committedKey,
+    list: `${tab}:${committedType}:${limit}`,
+    follow: shown !== null && shownPage.page === 1 && shown.data !== undefined,
+    readOnTip: shown?.refetch,
   });
   const pool = useQuery({
     // asked by its walk (lane cd-fixes-controls, item 1), so its cache entry is its own beside the
@@ -565,8 +567,8 @@ export default function TransactionsPage() {
     : null;
   return (
     <div className="min-h-screen">
-      {/* where the committed list's line takes the reader: the top of the page */}
-      <NewRowsTop ref={committedLive.topRef} />
+      {/* where the committed lists' line takes the reader: the top of the page */}
+      <NewRowsTop ref={live.topRef} />
       <main className="container mx-auto min-w-0 py-8">
         <DetailLayout
           title="Transactions"
@@ -741,22 +743,19 @@ export default function TransactionsPage() {
                   <p className="text-text text-small max-w-measure">
                     Value is what the participants received.
                   </p>
-                  {/* one box for the list and its line, so the line sticks over the list while it
-                      is in view and, of no height, moves no row when it comes */}
-                  <div>
-                    {/* the transactions that came while the reader was down the page */}
-                    <NewRowsLine
-                      over
-                      count={committedLive.waiting}
-                      noun={['transaction', 'transactions']}
-                      onShow={committedLive.show}
-                    />
+                  {/* the list with its line: the transactions that came while the reader was
+                      down the page, the column heads stuck right under it */}
+                  <NewRowsOver
+                    count={live.waiting}
+                    noun={['transaction', 'transactions']}
+                    onShow={live.show}
+                  >
                     <TransactionListTable
-                      transactions={committedLive.rows}
-                      fresh={committedLive.fresh}
+                      transactions={live.rows}
+                      fresh={live.fresh}
                       formWidth={TRANSACTIONS_FORM_PX}
                     />
-                  </div>
+                  </NewRowsOver>
                   {/* The controls board's cursor in time. */}
                   {committedAt && (
                     <Pager
@@ -775,10 +774,17 @@ export default function TransactionsPage() {
                     A block’s cellbase pays the miner of an earlier block its reward; block 0’s
                     issued the first CKB.
                   </p>
-                  <CellbaseListTable
-                    transactions={cellbases.data.data}
-                    formWidth={TRANSACTIONS_FORM_PX}
-                  />
+                  <NewRowsOver
+                    count={live.waiting}
+                    noun={['cellbase', 'cellbases']}
+                    onShow={live.show}
+                  >
+                    <CellbaseListTable
+                      transactions={live.rows}
+                      fresh={live.fresh}
+                      formWidth={TRANSACTIONS_FORM_PX}
+                    />
+                  </NewRowsOver>
                   {cellbasesAt && (
                     <Pager mode="time" label="cellbases" order="newest first" {...cellbasesAt} />
                   )}

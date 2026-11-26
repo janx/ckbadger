@@ -1941,6 +1941,61 @@ describe('TransactionsPage · the one clock (polish M2)', () => {
     expect(blocks()).toEqual(['#1,008', '#1,007', '#1,006']);
   });
 
+  // Follow-up C: the cellbases, one in every block and newest first, are a live list too.
+  it('reads the cellbases tab again when the tip moves: the new cellbase enters at the top', async () => {
+    const cellbase = (n: number) => ({
+      hash: hashOf(500 + n),
+      blockNumber: 2_000 + n,
+      blockHash: hashOf(9_500 + n),
+      index: 0,
+      inputsCount: 1,
+      outputsCount: 1,
+      fee: '0',
+      value: '0',
+      outputCapacity: '56136576541',
+      txSize: 360,
+      cycles: 0,
+      cyclesStatus: 'complete' as const,
+      activity: null,
+      isCellbase: true,
+      timestamp: '2026-11-19T00:00:00Z',
+      pays: { number: 1_989 + n, hash: hashOf(8_000 + n) },
+    });
+    let cellbases = [6, 5, 4].map(cellbase);
+    vi.mocked(api.getTransactions).mockImplementation(async (params = {}) =>
+      params.activityType === 'cellbase'
+        ? pagedRead({ data: cellbases, limit: 3, hasMore: true, nextCursor: hashOf(503) })
+        : pageAt(params.cursor)
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(['network-stats'], tipAt(2_006));
+    render(
+      <QueryClientProvider client={client}>
+        <TransactionsPage />
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'cellbases' }));
+    const paid = () =>
+      within(screen.getByRole('table', { name: 'Cellbases' }))
+        .getAllByRole('row')
+        .slice(1)
+        .map((tr) => /reward for (#\d{1,3}(?:,\d{3})*)/.exec(tr.textContent ?? '')?.[1]);
+    await waitFor(() => expect(paid()).toEqual(['#1,995', '#1,994', '#1,993']));
+    const reads = () =>
+      vi.mocked(api.getTransactions).mock.calls.filter(([p]) => p?.activityType === 'cellbase')
+        .length;
+    expect(reads()).toBe(1);
+    act(() => {
+      cellbases = [7, 6, 5].map(cellbase);
+      client.setQueryData(['network-stats'], tipAt(2_007));
+    });
+    await waitFor(() => expect(paid()).toEqual(['#1,996', '#1,995', '#1,994']));
+    expect(reads()).toBe(2);
+    const rows = within(screen.getByRole('table', { name: 'Cellbases' })).getAllByRole('row');
+    expect(rows[1]).toHaveClass(FRESH_ROW_CLASS);
+    expect(rows[2]).not.toHaveClass(FRESH_ROW_CLASS);
+  });
+
   it('does not move on page 2 when the tip moves', async () => {
     const advance = renderAtTip(2_006);
     await waitFor(() => expect(blocks()).toEqual(['#1,006', '#1,005', '#1,004']));
