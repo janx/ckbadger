@@ -263,9 +263,10 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   naming rule (`utils::ScriptNamer`): a pseudo deployment (Zero Lock, Type ID: no code cell) is
   named by the registry's label of its own pair; every other pair is named by the family of the
   one deployment it resolves to (by `type`: the binary its Type ID is bound to; by `data*`: the
-  binary whose data hash it is), and has no name where it resolves to none, but a retired Type ID
-  reference the registry declares, named by its declaring family from its declared block on
-  (registry 14). Where the named pair
+  binary whose data hash it is), and has no name where it resolves to none, but a retired native
+  Type ID reference, named by the family of its observed lineage, and a retired Type ID reference
+  the registry declares, named by its declaring family from its declared block on (registry 14).
+  Where the named pair
   is not the registry's reference for that code (another data hash type; a Type ID where the
   registry registers the data hash, or the reverse), `lockKindBy` is the pair's hash type, which a
   page writes beside the name ("xUDT · by data2"); `null` otherwise. A name is not a role: a
@@ -1014,8 +1015,8 @@ network store too), no re-sync:
   a script whose Type ID code cell is gone, such as `.bit Account (first
 deployment)`): a declaring family has no version (`versionsCount` 0) and, from
   its declared block on, its reference's code class is `retired`; below the block
-  the row has no code class and no cells (the reference runs another family's
-  binary there). The site's search (`GET /search`) finds it by its name and, from
+  the row has no code class and no cells (there the reference ran no code, or a
+  binary of no family, or another family's binary, by the block). The site's search (`GET /search`) finds it by its name and, from
   the declared block on, by its reference's hash; `/scripts?search=0x…` finds it
   by that hash from the declared block on (fix round, P3 and S3). The pseudo deployments' families (Type
   ID, Zero Lock), which have no version and no cell, stay out of it. Its
@@ -1513,7 +1514,8 @@ disabled or empty state. A point lookup still returns not found.
   none the registry names — never the name of the code hash by another hash type, and no other
   pair is tried; `nameBy` is the pair's hash type where the pair is not the registry's reference
   for that code, `null` otherwise. `familyId` is the family the pair has, resolved or not (the
-  family of the code it runs, or of a retired Type ID reference the registry declares), whose page
+  family of the code it runs; of a retired native Type ID reference, its observed lineage's; of a
+  retired Type ID reference the registry declares, the declaring family), whose page
   the reference page `/script/{codeHash}?hashType=…` goes to; `null` for a pseudo deployment (Type
   ID, Zero Lock: named, no family page) and an unnamed pair, which stay on the reference page
   (registry 14, fix round P1).

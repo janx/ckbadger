@@ -6,6 +6,12 @@
 # reference has this family; below that block the old rule stands (it follows the family of the
 # binary it runs, and has none when retired).
 #
+# Declare only a Type ID whose cell was consumed with no successor. Label import and the family
+# rule prove that the reference runs no code at the store's tip, not that no cell under it lives
+# on: a Type ID whose cell was replaced by one holding data that is not code passes too, and its
+# holder can put code in that cell again, from which block the family rule refuses every live
+# batch. For this one, the node shows the consuming transaction's one output untyped.
+#
 # What is checked of `retired_at`, and what is not (the lead's ruling D2): the block a binding
 # retired at is not a stored fact, so no exact check is made at the retirement event. Two checks
 # are the rule: at a tip at or past the block the reference runs nothing, and no code cell is

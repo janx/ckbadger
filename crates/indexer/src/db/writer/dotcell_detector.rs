@@ -890,8 +890,9 @@ pub(crate) fn coarse_asset_action(actions: &[AssetAction]) -> Option<AssetAction
 ///   points at), or the indexer recorded the rewrite as an unattributed
 ///   `ring_relink` naming it in `metadata.id`.
 ///
-/// A contradiction is an error naming the name and the transaction: a
-/// `dotcell` action whose metadata is not JSON, own actions together with a
+/// A contradiction is an error naming the transaction, and the name where the
+/// action names one: a `dotcell` action whose metadata is not JSON, own
+/// actions together with a
 /// `ring_relink` (which the indexer writes only for a next-only rewrite), a
 /// relink reference from an action that cannot relink, a relinking action
 /// with no id, a `dotcell` action naming no name, an action no mapping

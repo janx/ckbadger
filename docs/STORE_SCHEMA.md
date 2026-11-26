@@ -248,7 +248,8 @@ activity rows (`object_collection_activities` / `identity_collection_activities`
   holding a Recycle, while the calendar's burns count both (a `.bit` or `.cell` collection's
   burns are its `recycle` rows, a did:ckb or `.bit Cell` collection's its `burn` rows). The
   object collections' and Spore clusters' lists take `mint`, `transfer` and `burn` alone
-  (`normalize_activity_action_filter`; `recycle` there is refused), whose rows hold no Recycle.
+  (`normalize_activity_action_filter` and the clusters' `normalize_cluster_activity_action_filter`;
+  `recycle` there is refused), whose rows hold no Recycle.
   `CollectionActivityDailyDeltas::add_row` folds a row into its `(collection, day)`; both sync paths
   and the API test fixtures call it.
 - **Write.** Live: every site that writes a collection activity row folds it in the same place
@@ -337,29 +338,37 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
   by its `script_info` row above), or (registry 14) a `retired` Type ID reference declared as a
   script of its own (`[<network>.retired]`: `code_hash`, `hash_type = "type"`, `args`, the Type ID's
   args, and `retired_at`, the block whose transaction consumed its Type ID code cell with no
-  successor). `build.rs` and `label_import` refuse a file with none or two, a `retired` pair that is
-  not by `type`, and a `retired_at` of 0; `label_import` refuses a `code_hash` that is not the hash
-  of the Type ID script with those `args` (`build.rs` has no hashing dependency; a test holds every
-  bundled file). A declaration registers no pair (no protocol, lock or layout reads it), no label
-  row and no version: label import writes it into its family's `script_families` row
-  (`retired_type_id`) and clears it from a row whose file no longer declares it on the store's
-  network. It registers none of the binaries its code cell held, and none of them is a registered
-  version: a binary has the family the registry or a registered Type ID's lineage gives it, or none
-  (of the first `.bit` account deployment's three, `63fa1a6a` has no family, and `e683b041` and
-  `1c288436` have theirs by the lineage of `.bit Lock`'s and `.bit Account`'s registered Type IDs).
-  Label import refuses, before any write, a declared reference that a version registers or a pseudo
-  deployment names, one two families declare, one under which a code cell is observed deployed at or
-  past its `retired_at`, and, on a store synced at or past its `retired_at`, one whose Type ID is
-  still bound to a binary (it still runs code at the synced block; below the block nothing is known
-  yet, and the live rollup's forced step at the block refuses then); of these, the family membership
-  index (`ScriptFamilyMembershipIndex::new`) refuses, in the rows it is built from, a declared
-  reference that a version registers, one two families declare, and a deployment under one at or
-  past its declared block; it never sees a pseudo deployment's pair, a declaration's `args` or the
-  store's tip, which label import alone checks. What is checked of `retired_at` (the lead's ruling
-  D2): the block a binding retired at is not a stored fact, so no exact check is made at the
-  retirement event. Two checks are the rule: at a tip at or past the block the reference runs
-  nothing, and no deployment under it is at or past the block. A block declared too late leaves the
-  old rule in force between the true block and the declared one and no wrong row at or past it.
+  successor). Declare only a Type ID whose cell was consumed with no successor: what label import
+  and the family rule prove is that the reference runs no code at the store's tip, not that no cell
+  under it lives on. A Type ID whose cell was replaced by one holding data that is not code runs no
+  code too, and passes; its holder can put code in that cell again, and from that block the family
+  rule refuses every live batch (a deployment under a declared reference at or past its block).
+  `build.rs` and `label_import` refuse a file with none or two, a `retired` pair that is not by
+  `type`, and a `retired_at` of 0; `label_import` refuses a `code_hash` that is not the hash of the
+  Type ID script with those `args` (`build.rs` has no hashing dependency; a test holds every bundled
+  file). A declaration registers no pair (no protocol, lock or layout reads it), no label row and no
+  version: label import writes it into its family's `script_families` row (`retired_type_id`) and
+  clears it from a row whose file no longer declares it on the store's network. It registers none of
+  the binaries its code cell held, and none of them is a registered version: a binary has the family
+  the registry or a registered Type ID's lineage gives it, or none (of the first `.bit` account
+  deployment's three, `63fa1a6a` has no family, and `e683b041` and `1c288436` have theirs by the
+  lineage of `.bit Lock`'s and `.bit Account`'s registered Type IDs). Label import refuses, before
+  any write, a declared reference that a version registers or a pseudo deployment names, one two
+  families declare, one under which a code cell is observed deployed at or past its `retired_at`,
+  and, on a store synced at or past its `retired_at`, one whose Type ID is still bound to a binary
+  (it still runs code at the synced block; below the block nothing is known yet, and the live
+  rollup's forced step at the block refuses then); of these, the family membership index
+  (`ScriptFamilyMembershipIndex::new`) refuses, in the rows it is built from, a declared reference
+  that a version registers, one two families declare, and a deployment under one at or past its
+  declared block; it never sees a pseudo deployment's pair or a declaration's `args`, which label
+  import alone checks. Built at a block (the synced block, in the API), it refuses a declared
+  reference that runs code at or past its declared block whenever it resolves one of its forms, on
+  every rollup step, at bulk finalize and on every API read that names it; label import's preflight
+  reads the same contradiction once, at start, before any write. What is checked of `retired_at`
+  (the lead's ruling D2): the block a binding retired at is not a stored fact, so no exact check is
+  made at the retirement event. Two checks are the rule: at a tip at or past the block the reference
+  runs nothing, and no deployment under it is at or past the block. A block declared too late leaves
+  the old rule in force between the true block and the declared one and no wrong row at or past it.
 - **The one naming rule** (`crates/api/src/utils/script_naming.rs`, `ScriptRegistry::name`): a
   pseudo pair is named by its row; every other pair is named by the family of what it runs
   (`ckbadger_store::ReferenceCode`, decided by `ScriptFamilyMembershipIndex::family_of_form`, the
@@ -389,9 +398,10 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
     it read the type's first live cell, with its payload, to learn whether the type is Type ID).
 
   A pair that resolves to no deployment has no name (the API answers "Unknown" or `null`), but a
-  retired Type ID reference the registry declares, named by its declaring family from its
-  declared block on (above); and a pair never borrows the name of the code hash by another hash
-  type. Where the named pair is not
+  retired native Type ID reference, named by the family of its observed lineage, and a retired
+  Type ID reference the registry declares, named by its declaring family from its declared block
+  on (both above); and a pair never borrows the name of the code hash by another hash type. Where
+  the named pair is not
   the registry's registered reference for that version (`ScriptVersionInfo.registered_references`),
   the response carries the pair's hash type beside the name (`nameBy`, `lockKindBy`, …). A pair
   with a label row that also resolves to code is an inconsistency, refused with its pair named.

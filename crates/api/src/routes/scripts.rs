@@ -187,8 +187,9 @@ pub struct ScriptLookupInfo {
     /// beside the name; `null` for a registered reference and an unnamed pair.
     pub name_by: Option<String>,
     /// The family the pair has, whose page is `/scripts/{name}` (fix round,
-    /// P1): the family of the code it runs, or of a retired Type ID the
-    /// registry declares; `null` for a pseudo deployment (named, no family
+    /// P1): the family of the code it runs; of a retired native Type ID, its
+    /// observed lineage's; of a retired Type ID the registry declares, the
+    /// declaring family; `null` for a pseudo deployment (named, no family
     /// page) and an unnamed pair. Resolved or not, a pair with a family has
     /// that family's page.
     pub family_id: Option<String>,

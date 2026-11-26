@@ -2437,8 +2437,11 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
 /// data2 pairs of the six validated builds it registers, on both networks: PW Lock's
 /// 48e13371, the Fiber commitment lock's ff746c65, f5e5879b and af248aab, the `.cell`
 /// name's 99ea60a4 and e44bd566; re-sync round E, round 5, K1: 373 before that, the
-/// `unread` versions' binary pairs gone). Layout 14 is registry 14's own, not yet
-/// released: its fix round moves these pins within it.
+/// `unread` versions' binary pairs gone). Layout 14 is the row-actions lane's
+/// number, which registry 14 joined, not yet released: registry 14's fix round
+/// moves these pins within it (a layout-14 store an earlier build wrote opens
+/// under this list; no transaction on the mainnet node is under any of the
+/// pairs moved).
 #[test]
 fn every_registered_pair_by_network_and_role_is_the_layouts_own() {
     use ckbadger_indexer::parser::registry::{Network, RegisteredScript, PROTOCOL_REGISTRY};

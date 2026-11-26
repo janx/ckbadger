@@ -23,8 +23,12 @@ pub(crate) mod bundled {
     }
 
     pub fn script_labels() -> Vec<ScriptMetadata> {
-        serde_json::from_slice(BUNDLED_SCRIPT_LABELS)
-            .expect("bundled script labels JSON is invalid — build.rs bug")
+        serde_json::from_slice(BUNDLED_SCRIPT_LABELS).unwrap_or_else(|e| {
+            panic!(
+                "bundled script labels are invalid: {e} (build.rs checks their shape; a retired \
+                 declaration's args are checked against its code_hash only here)"
+            )
+        })
     }
 }
 
@@ -158,10 +162,14 @@ impl TryFrom<ScriptNetworkMetadataRaw> for ScriptNetworkMetadata {
 /// was consumed with no successor at `retired_at`, declared as a script of its
 /// own. Its pair is by `type`, a Type ID's, and it proves it is a Type ID: its
 /// `code_hash` is the hash of the script (the Type ID code hash, `type`, its
-/// `args`), so no transaction can create a code cell under it again (consensus
+/// `args`), so only the Type ID's holder can create a cell under it (consensus
 /// runs the Type ID script on any cell under it). Anything else is refused
 /// where the file is read (fix round, S1: a generic type reference, under
-/// which anyone can create a code cell, would stop every live batch).
+/// which anyone can create a code cell, would stop every live batch). What
+/// is proved, here and by S2's preflight, is that it runs no code at the
+/// store's tip, not that no cell under it lives on: declare only a Type ID
+/// whose cell was consumed with no successor (a holder who puts code back in
+/// a living cell stops every live batch from that block).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RetiredTypeIdDeploymentRaw")]
 pub(crate) struct RetiredTypeIdDeployment {

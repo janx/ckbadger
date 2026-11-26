@@ -1705,8 +1705,9 @@ impl CoreOwners {
         drop(address);
 
         let ctx = owners::ReducerContext::new(identities);
-        // The script rows stand at the engine's last block: the one record the
-        // run's tip is written from (fix round, S4).
+        // The script rows stand at the engine's last block, its last live-cell
+        // summary's tip, which `finalize_success` checks equal to the sync
+        // totals' last block the tip is written from (fix round, S4).
         script.stand_at(
             sequencer
                 .last_live_cell_summary()

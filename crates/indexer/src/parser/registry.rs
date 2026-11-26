@@ -1060,9 +1060,10 @@ mod tests {
 
     #[test]
     fn a_registered_binary_runs_by_every_data_hash_type_but_the_dao_is_its_reference() {
-        // resync/protocol-pairs: Fiber's funding-lock binary (one binary on
-        // both networks) is the funding lock by data, data1 and data2; its
-        // type reference by type; the reference by data is nothing.
+        // resync/protocol-pairs: Fiber's live funding-lock binary (one of its
+        // three registered binaries, each one binary on both networks) is the
+        // funding lock by data, data1 and data2; its type reference by type;
+        // the reference by data is nothing.
         let funding_binary = parse_hex_to_bytes(
             "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
         );

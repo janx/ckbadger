@@ -47,10 +47,10 @@ pub(crate) struct ScriptOwner {
     daily_deltas: FxHashMap<(Vec<u8>, u8, bool, u32), ScriptDailyDelta>,
     /// The block the run's final rows stand at, where the family rule reads
     /// each declared retired Type ID reference (registry 14): the engine's
-    /// last block, the one record the run's tip is written from (its live-cell
-    /// summary's, checked equal to the sync status tip before the commit), set
-    /// at finalize by [`Self::stand_at`]. The owner derives no block of its
-    /// own (fix round, S4).
+    /// last block, its last live-cell summary's tip, which `finalize_success`
+    /// checks equal to the sync totals' last block the tip is written from;
+    /// set at finalize by [`Self::stand_at`]. The owner derives no block of
+    /// its own (fix round, S4).
     rows_block: Option<i64>,
 }
 

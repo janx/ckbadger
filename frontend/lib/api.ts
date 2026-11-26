@@ -3583,8 +3583,10 @@ interface ScriptLookupInfo {
   name: string;
   /** The script's hash type where its named pair is not the registry's reference for its code (the same code by another reference: written beside the name, `· by data2`); null otherwise (lane rd/api-lock-names). */
   nameBy?: string | null;
-  /** The family the pair has, whose page is `/scripts/{name}`, resolved or not (registry 14, fix
-   *  round P1); null for a pseudo deployment (named, no family page) and an unnamed pair. */
+  /** The family the pair has, whose page is `/scripts/{name}`, resolved or not: the family of the
+   *  code it runs; of a retired native Type ID, its observed lineage's; of a retired Type ID the
+   *  registry declares, the declaring family (registry 14, fix round P1). Null for a pseudo
+   *  deployment (named, no family page) and an unnamed pair. */
   familyId?: string | null;
   /** The named family's (or pseudo deployment's) description; null when it has none. */
   description?: string | null;

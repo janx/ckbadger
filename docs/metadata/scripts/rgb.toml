@@ -45,9 +45,10 @@ version_hash = "0x7e458568bc12ba00bfb10ec1805a485ee1c14b16f4a6930ce1498e2e36e637
 canonical_hash_type = "type"
 # Unread: no public source read here is shown to be this build. utxostack/rgbpp@4abd216d was cited
 # before; its checksums.txt:2 states the sha256 33b270b1… of an rgbpp-lock, which needs this code
-# cell's bytes to compare, and there is no testnet node here. (Whatever the build, the RGB++ lock
-# reads its config from output 1 of the transaction holding the code cell its own pair names: under
-# a data hash type that cell is not bound to its BTC UTXO.)
+# cell's bytes to compare, and there is no testnet node here. (The three commits read, utxostack/rgbpp
+# 31dcb746 and 4abd216d and RGBPlusPlus/rgbpp 590a2caf, each read the RGB++ lock's config from
+# output 1 of the transaction holding the code cell its own pair names: under a data hash type that
+# cell is not bound to its BTC UTXO.)
 binary_pairs = "unread"
 
 [[testnet.versions]]
@@ -57,7 +58,8 @@ version_hash = "0x7e458568bc12ba00bfb10ec1805a485ee1c14b16f4a6930ce1498e2e36e637
 canonical_hash_type = "type"
 # Unread: no public source read here is shown to be this build. utxostack/rgbpp@4abd216d was cited
 # before; its checksums.txt:2 states the sha256 33b270b1… of an rgbpp-lock, which needs this code
-# cell's bytes to compare, and there is no testnet node here. (Whatever the build, the RGB++ lock
-# reads its config from output 1 of the transaction holding the code cell its own pair names: under
-# a data hash type that cell is not bound to its BTC UTXO.)
+# cell's bytes to compare, and there is no testnet node here. (The three commits read, utxostack/rgbpp
+# 31dcb746 and 4abd216d and RGBPlusPlus/rgbpp 590a2caf, each read the RGB++ lock's config from
+# output 1 of the transaction holding the code cell its own pair names: under a data hash type that
+# cell is not bound to its BTC UTXO.)
 binary_pairs = "unread"

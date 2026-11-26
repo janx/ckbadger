@@ -532,8 +532,9 @@ async fn rolled_back_on(
     Ok(Some((rolled, at_tip)))
 }
 
-/// The UTC+8 day of `block` (its header's timestamp; the chains of this file
-/// keep their timestamps rising, so it is the block's chain-time day).
+/// The UTC+8 day of `block` (its header's timestamp: the block's chain-time day
+/// on a chain whose timestamps rise, as `identity_row_actions_chain`'s do, the
+/// one chain it is used with; nothing in `ChainBuilder` enforces it).
 fn block_day(block: &BlockResponseWithCycles) -> u32 {
     let time =
         u64::from_str_radix(block.block.header.timestamp.trim_start_matches("0x"), 16).unwrap();
@@ -568,7 +569,8 @@ fn sealer_of_the_cut_two_day_batch(
 /// - the replay: for a fork whose replay cuts no two-day batch, the whole
 ///   dump equals the store before the rollback, as in
 ///   [`rollback_property_with_derive_on`]; for a fork whose replay cuts one
-///   (the fork the batch's last block of the earlier day), every domain row
+///   (any fork inside the batch: under two blocks a batch, its block of the
+///   earlier day), every domain row
 ///   outside `reorg_undo_log_by_block` equals it, and every journal row that
 ///   differs is a row of the batch's sealer block.
 ///
@@ -2650,8 +2652,9 @@ fn locked_by(
     )
 }
 
-/// The registered funding-lock binary, read by its data hash on either
-/// network (the registry's binary pair: data, data1, data2).
+/// The live funding-lock binary (one of its three registered binaries), read
+/// by its data hash on either network (the registry's binary pair: data,
+/// data1, data2).
 const FIBER_FUNDING_BINARY: &str =
     "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47";
 
@@ -3300,7 +3303,7 @@ async fn every_fiber_shape_is_indexed_alike_by_both_sync_paths() {
 
         // R7: a typed (UDT) funding cell opens a channel of its token, with
         // its amount; a typed one whose data holds no amount is ordinary where
-        // it is made and where it is spent; the registered binary by data1
+        // it is made and where it is spent; the live registered binary by data1
         // opens a channel on mainnet too. U and the binary pair's close.
         let u = fiber_channel_of(store, 0x0b15, 0).expect("U, the typed channel");
         assert_eq!(u.state, CooperativelyClosed, "{path}: U");

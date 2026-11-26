@@ -1933,8 +1933,9 @@ mod tests {
         assert!(rows.by_commitment.is_empty());
     }
 
-    /// The registered Fiber funding binary (`fiber-funding-lock.toml`
-    /// `version_hash`), one binary on both networks.
+    /// The live Fiber funding binary (`fiber-funding-lock.toml`
+    /// `version_hash`, one of its three registered binaries), one binary on
+    /// both networks.
     const FUNDING_BINARY: &str =
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47";
 

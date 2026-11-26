@@ -890,8 +890,9 @@ mod tests {
         fiber_cell_role(network, &code(code_hash), hash_type, args, typed, data_size).unwrap()
     }
 
-    /// The registered binaries (`docs/metadata/scripts/fiber-*.toml`
-    /// `version_hash`), one binary on both networks.
+    /// The live builds of the two locks (`docs/metadata/scripts/fiber-*.toml`
+    /// `version_hash`), each one binary on both networks; every registered
+    /// binary of each is in [`FUNDING_BINARIES`] and [`COMMITMENT_BINARIES`].
     const FUNDING_BINARY: &str =
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47";
 
@@ -968,8 +969,8 @@ mod tests {
     }
 
     /// The first step is the registry's pair rule: a Type ID code hash by a
-    /// data hash type names no binary (no Fiber cell), and the registered
-    /// binary by data, data1 or data2 runs the lock (a Fiber cell) on either
+    /// data hash type names no binary (no Fiber cell), and every registered
+    /// binary by data, data1 or data2 runs its lock (a Fiber cell) on either
     /// network.
     #[test]
     fn role_reads_the_lock_by_its_registered_pair() {
