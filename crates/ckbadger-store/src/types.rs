@@ -1949,7 +1949,8 @@ pub struct ScriptFamilyInfo {
 /// A Type ID reference the registry declares retired, as a script of its own (registry 14): its
 /// code cell was consumed with no successor at `retired_at_block`, so from that block on it runs
 /// nothing and has the declaring family ([`crate::ScriptFamilyMembershipIndex`]). It registers
-/// none of the binaries its code cell held: each keeps the family its own registration gives it.
+/// none of the binaries its code cell held: a binary has the family the registry or a registered
+/// Type ID's lineage gives it, or none.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RetiredTypeId {
     /// The Type ID reference (its type script's hash), 32 bytes.

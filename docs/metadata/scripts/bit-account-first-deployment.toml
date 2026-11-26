@@ -1,8 +1,10 @@
 # A retired Type ID reference declared as a script of its own (`[<network>.retired]`, registry
 # 14): its Type ID code cell was consumed with no successor, so no transaction can run it again.
-# It registers none of the binaries its code cell held: each keeps the family its own registration
-# gives it. From `retired_at` on the reference has this family; below that block the old rule
-# stands (it follows the family of the binary it runs, and has none when retired).
+# It registers none of the binaries its code cell held, and none of them is a registered version:
+# 0x63fa1a6a… has no family, and 0xe683b041… and 0x1c288436… have theirs (.bit Lock, .bit Account)
+# by the Type ID lineage of those families' registered references. From `retired_at` on the
+# reference has this family; below that block the old rule stands (it follows the family of the
+# binary it runs, and has none when retired).
 #
 # What is checked of `retired_at`, and what is not (the lead's ruling D2): the block a binding
 # retired at is not a stored fact, so no exact check is made at the retirement event. Two checks
