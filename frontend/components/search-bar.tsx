@@ -7,10 +7,15 @@ import { isAwaited } from '@/lib/query-state';
 import { api, type SearchResult } from '@/lib/api';
 import { normalizeHash32 } from '@/lib/search-intent';
 import { resolveSearchRoute } from '@/lib/search-routing';
+import { searchFactText, searchResultIdText, searchResultTitle } from '@/lib/search-result';
+import { matchSitePages, type SitePage } from '@/lib/site-pages';
+import type { ShortSize } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
 import { cssVars, SEARCH_RESULT_COLORS } from '@/lib/design-tokens';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import { SEARCH_PLACEHOLDER, SEARCH_PLACEHOLDER_SHORT } from '@/lib/header-fit';
+import { useTightBelowSm } from '@/hooks/useTightBelowSm';
+import { Comment } from '@/components/ui/comment';
 import { WELL_MATERIAL } from '@/components/ui/text-field';
 
 interface SearchBarProps {
@@ -76,6 +81,53 @@ interface CaretPosition {
   scrollLeft: number;
 }
 
+/**
+ * A row of the results (review 2026-11-26, 5.2): a page of the site, from the one list the Ctrl+K
+ * palette reads too (`lib/site-pages.ts`), or a result of the API. Its first line is its name and
+ * its kind; its second its one fact and its id, each whole (the line wraps between them, never
+ * inside one).
+ */
+interface SearchRow {
+  key: string;
+  /** Its kind: the tag at its right, and its icon. */
+  kind: string;
+  title: string;
+  /** Its one fact in the site's formats, or what the page is (a chart's subtitle). */
+  fact: string | null;
+  /** Its id as the row writes it (shortened by the one rule), or a page's path. */
+  ident: string | null;
+  url: string;
+}
+
+/** The pages a word finds, at most: the site's pages and charts come before the API's rows. */
+export const PAGE_RESULT_LIMIT = 6;
+
+/** What a search takes, said when it finds nothing (the `#` voice, one line). */
+export const SEARCH_EMPTY_LINE =
+  'nothing found. search takes a block number or hash, a transaction, an address, an out point, a token, script or collection name, a .cell or .bit name, or a page.';
+
+function pageRow(page: SitePage): SearchRow {
+  return {
+    key: page.id,
+    kind: page.kind,
+    title: page.name,
+    fact: page.kind === 'chart' ? page.note : null,
+    ident: page.kind === 'page' ? page.href : null,
+    url: page.href,
+  };
+}
+
+function resultRow(result: SearchResult, idSize: ShortSize): SearchRow {
+  return {
+    key: `${result.resultType}-${result.id}`,
+    kind: result.resultType,
+    title: searchResultTitle(result),
+    fact: result.fact ? searchFactText(result.fact) : null,
+    ident: searchResultIdText(result, idSize),
+    url: result.url,
+  };
+}
+
 export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -107,10 +159,23 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
   // results"
   const searching = isAwaited(search);
   const results = useMemo(() => searchResults?.results ?? [], [searchResults?.results]);
+  // the site's pages a word finds, at once, before the API's rows (they need no read)
+  const pages = useMemo(
+    () => (query.trim().length >= 2 ? matchSitePages(query).slice(0, PAGE_RESULT_LIMIT) : []),
+    [query]
+  );
+  const idSize = useTightBelowSm();
+  const rows = useMemo(
+    () => [
+      ...pages.map(pageRow),
+      ...(searching ? [] : results.map((result) => resultRow(result, idSize))),
+    ],
+    [pages, results, searching, idSize]
+  );
 
   useEffect(() => {
     setSelectedIndex(-1);
-  }, [results]);
+  }, [rows]);
 
   useEffect(() => {
     setSubmitFeedback(null);
@@ -144,8 +209,17 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
     const trimmed = query.trim();
     if (!trimmed) return;
 
-    if (selectedIndex >= 0 && results[selectedIndex]) {
-      router.push(results[selectedIndex].url);
+    if (selectedIndex >= 0 && rows[selectedIndex]) {
+      router.push(rows[selectedIndex].url);
+      resetSearchState();
+      return;
+    }
+
+    // a word that is a page's name is that page (`network`), whatever else it finds: the pages
+    // are known without the API, and a page's name is never an id the API answers exactly
+    const namedPage = pages.find((page) => page.name.toLowerCase() === trimmed.toLowerCase());
+    if (namedPage) {
+      router.push(namedPage.href);
       resetSearchState();
       return;
     }
@@ -167,13 +241,13 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
       }
     }
 
-    if (results.length === 1) {
-      router.push(results[0].url);
+    if (rows.length === 1) {
+      router.push(rows[0].url);
       resetSearchState();
       return;
     }
 
-    if (results.length > 1) {
+    if (rows.length > 1) {
       setIsOpen(true);
       setSubmitFeedback('Multiple matches found. Please choose one result.');
       return;
@@ -192,7 +266,7 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex((prev) => Math.min(prev + 1, results.length - 1));
+      setSelectedIndex((prev) => Math.min(prev + 1, rows.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setSelectedIndex((prev) => Math.max(prev - 1, -1));
@@ -202,8 +276,8 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
     }
   };
 
-  const handleResultClick = (result: SearchResult) => {
-    router.push(result.url);
+  const handleRowClick = (row: SearchRow) => {
+    router.push(row.url);
     resetSearchState();
   };
 
@@ -245,6 +319,11 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
             onBlur={() => setIsInputFocused(false)}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
+            // ids and names are typed as they are: a phone's keyboard capitalises no first letter
+            // (a `.bit` name is hashed as written) and corrects no hash
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             className={cn(
               // Midnight, continued (move 4): the field is a prompt — the cinnabar square before
               // the text (U-01; a jade ">" before it), a block cursor after it while focused (the
@@ -318,26 +397,28 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
       )}
 
       {isOpen && query.trim().length >= 2 && (
+        // As wide as the field, and at least the page's content width up to 28 rem (review
+        // 2026-11-26, 5.2: on a phone the field is 212 px at 390 and cut every row to `Token RG…`):
+        // it hangs from the field's right edge, which is the row's on a phone, so there it spans
+        // the content box inside the 16 px gutter (358 px at 390, 328 at 360).
         <div
           ref={dropdownRef}
           data-testid="search-results-dropdown"
           className={cn(
-            'absolute z-50 mt-1 w-full border',
+            'absolute right-0 z-50 mt-1 w-full min-w-[min(calc(100vw_-_2rem),28rem)] border',
             !isCompact && 'border-base-border bg-base-surface shadow-lg'
           )}
           style={isCompact ? { backgroundColor: SEARCH_RESULT_COLORS.panel } : undefined}
         >
-          {searching ? (
-            <div className="text-text px-4 py-3">Searching…</div>
-          ) : results.length > 0 ? (
+          {rows.length > 0 && (
             <ul className="max-h-80 overflow-auto py-1">
-              {results.map((result, index) => (
-                <li key={`${result.resultType}-${result.id}`}>
+              {rows.map((row, index) => (
+                <li key={row.key}>
                   <button
                     type="button"
-                    onClick={() => handleResultClick(result)}
+                    onClick={() => handleRowClick(row)}
                     className={cn(
-                      'flex w-full items-center gap-3 px-4 py-2 text-left transition-colors',
+                      'flex w-full items-start gap-3 px-4 py-2 text-left transition-colors',
                       isCompact
                         ? selectedIndex === index
                           ? 'text-jade'
@@ -354,20 +435,50 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
                         : undefined
                     }
                   >
-                    <SearchResultIcon type={result.resultType} />
+                    <SearchResultIcon type={row.kind} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">{result.label}</div>
-                      <div className="text-text-dim text-small truncate font-mono">{result.id}</div>
+                      <div className="flex items-center gap-3">
+                        <span
+                          data-testid="search-row-title"
+                          className="min-w-0 flex-1 truncate font-medium"
+                          title={row.title}
+                        >
+                          {row.title}
+                        </span>
+                        <span className="bg-base-elevated text-text-dim text-small shrink-0 px-2 py-0.5 font-mono">
+                          {row.kind}
+                        </span>
+                      </div>
+                      {(row.fact !== null || row.ident !== null) && (
+                        // the fact first, then the id, each one unit: where the row cannot hold
+                        // both on one line the id goes under the fact
+                        <div className="text-text-dim text-small flex flex-wrap gap-x-3">
+                          {row.fact !== null && (
+                            <span data-testid="search-row-fact" className="whitespace-nowrap">
+                              {row.fact}
+                            </span>
+                          )}
+                          {row.ident !== null && (
+                            <span
+                              data-testid="search-row-id"
+                              className="max-w-full truncate font-mono"
+                              title={row.ident}
+                            >
+                              {row.ident}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <span className="bg-base-elevated text-text-dim text-small shrink-0 px-2 py-0.5 font-mono">
-                      {result.resultType}
-                    </span>
                   </button>
                 </li>
               ))}
             </ul>
+          )}
+          {searching ? (
+            <div className="text-text px-4 py-3">Searching…</div>
           ) : (
-            <div className="text-text px-4 py-3">No results.</div>
+            rows.length === 0 && <Comment lines={[SEARCH_EMPTY_LINE]} className="px-4 py-3" />
           )}
         </div>
       )}
@@ -421,6 +532,8 @@ function SearchResultIcon({ type }: { type: string }) {
     cluster: 'text-lavender-dim',
     object: 'text-lavender-dim',
     identity: 'text-lavender-dim',
+    page: 'text-text-bright',
+    chart: 'text-aqua',
     default: 'text-text-dim',
   };
 
@@ -485,6 +598,20 @@ function SearchResultIcon({ type }: { type: string }) {
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        );
+      case 'page':
+        // a page of the site: a sheet with its lines
+        return (
+          <path
+            d="M7 4h7l3 3v13H7V4Zm7 0v3h3M10 11h4M10 14h4M10 17h2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      case 'chart':
+        // a chart: its axes and a line over them
+        return (
+          <path d="M5 5v14h14M8 15l3-4 3 2 4-6" strokeLinecap="round" strokeLinejoin="round" />
         );
       default:
         return (

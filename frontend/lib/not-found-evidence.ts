@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type SearchResponse } from '@/lib/api';
 import { resolveActiveNetwork } from '@/lib/active-network';
 import { readErrorText } from '@/lib/read-error';
+import { searchResultTitle } from '@/lib/search-result';
 
 export type EntityKind =
   | 'block'
@@ -111,8 +112,8 @@ export async function resolveNotFoundEvidence(
     if (hit) {
       return {
         ...base,
-        finding: `/search lists it as “${hit.label}”, so this 404 does not prove the cell never existed`,
-        reason: `search knows it as “${hit.label}”, so it may yet be indexed.`,
+        finding: `/search lists it as “${searchResultTitle(hit)}”, so this 404 does not prove the cell never existed`,
+        reason: `search knows it as “${searchResultTitle(hit)}”, so it may yet be indexed.`,
       };
     }
   } else {
@@ -133,7 +134,8 @@ export async function resolveNotFoundEvidence(
         finding: `/search: this hash is a ${plan.kind}`,
         reason: `this hash is a ${plan.kind}’s.`,
         alternative: {
-          label: hit.label,
+          // its name as the search row writes it: `Block #12`, the number in the site's form
+          label: searchResultTitle(hit),
           href: hit.url,
           resultType: plan.kind,
           matchKind: 'exact_hash',
