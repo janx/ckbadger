@@ -535,11 +535,10 @@ async fn test_search_valid_address_with_no_presence_returns_one_address_result()
         "a valid address must yield exactly one result so the search bar navigates: {json:?}"
     );
     assert_eq!(results[0]["resultType"], "address");
-    assert_eq!(results[0]["label"], "Address");
-    assert_eq!(
-        results[0]["fact"],
-        serde_json::json!({ "kind": "transactions", "count": 0 })
-    );
+    // nothing knows it: the label says so in the route's old words, and the row carries no
+    // number (a `0 transactions` read like a count that failed)
+    assert_eq!(results[0]["label"], "Address (no on-chain activity)");
+    assert!(results[0]["fact"].is_null(), "{json}");
     assert_eq!(results[0]["url"], format!("/address/{UNUSED_ADDRESS}"));
 }
 

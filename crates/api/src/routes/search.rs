@@ -103,7 +103,9 @@ pub enum SearchFact {
 /// transactions, the page's figure) or else what the node's pool has. Never a
 /// count of the cells it ever owned, which no page states (the label once
 /// read `Address (3441770 cells)` for an address whose page counts 1,827 live
-/// cells and 3,441,770 transactions).
+/// cells and 3,441,770 transactions). An address neither knows has no number
+/// to state: its label says so, and it carries no fact (`0 transactions`
+/// read like a count that failed).
 fn address_result(
     presence: AddressPresence,
     id: String,
@@ -113,7 +115,15 @@ fn address_result(
     let fact = match presence {
         AddressPresence::OnChain { txs } => SearchFact::Transactions { count: txs },
         AddressPresence::PoolOnly { pending } => SearchFact::PendingTransactions { count: pending },
-        AddressPresence::None => SearchFact::Transactions { count: 0 },
+        AddressPresence::None => {
+            return SearchResult::new(
+                "address",
+                id,
+                "Address (no on-chain activity)",
+                url,
+                match_kind,
+            );
+        }
     };
     SearchResult::new("address", id, "Address", url, match_kind).with_fact(fact)
 }
@@ -1119,14 +1129,16 @@ mod tests {
         let on_chain = row(AddressPresence::OnChain { txs: 5 });
         assert_eq!(on_chain.label, "Address");
         assert_eq!(on_chain.fact, Some(SearchFact::Transactions { count: 5 }));
+        let pool_only = row(AddressPresence::PoolOnly { pending: 1 });
+        assert_eq!(pool_only.label, "Address");
         assert_eq!(
-            row(AddressPresence::PoolOnly { pending: 1 }).fact,
+            pool_only.fact,
             Some(SearchFact::PendingTransactions { count: 1 })
         );
-        assert_eq!(
-            row(AddressPresence::None).fact,
-            Some(SearchFact::Transactions { count: 0 })
-        );
+        // nothing knows it: no number to state, and the label says why
+        let unseen = row(AddressPresence::None);
+        assert_eq!(unseen.label, "Address (no on-chain activity)");
+        assert_eq!(unseen.fact, None);
     }
 
     #[test]
