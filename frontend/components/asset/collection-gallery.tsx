@@ -1,6 +1,7 @@
 'use client';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { isAwaited } from '@/lib/query-state';
 import { api, type CollectionItem, type ItemStatusFilter } from '@/lib/api';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { usePageSize } from '@/hooks/usePageSize';
@@ -34,6 +35,11 @@ export interface CollectionItemsProps {
    * on every row of an object list); null where they do not share one, so no row can say its own.
    */
   tier?: CompositionTier | null;
+  /**
+   * Told once the first page has answered (its rows or its failure): the page draws what stands
+   * under the list then, so the rows do not push it down (polish 2026-11-26, M1 step 4).
+   */
+  onFirstAnswer?: () => void;
 }
 // ── F2 identities (round 2): R3 owners on item rows (ID-COL-2 / ID-COL-3) ──
 /**
@@ -243,7 +249,7 @@ const STATUS_VALUES: readonly FilterValue<ItemStatusFilter>[] = (
   ['all', 'live', 'recycled'] as const
 ).map((key) => ({ key, label: STATUS_WORDS[key] }));
 
-export function CollectionItems({ id, kind, tier = null }: CollectionItemsProps) {
+export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: CollectionItemsProps) {
   const [search, setSearch] = useState(''),
     // Live first: live cells are the state (DATA_DESIGN); a .bit collection is 97 % recycled names,
     // so 'all' opened on a screen of names with no live owner (review 2026-11-03, item 3).
@@ -270,6 +276,10 @@ export function CollectionItems({ id, kind, tier = null }: CollectionItemsProps)
           })
     ),
   });
+  const answered = !isAwaited(query);
+  useEffect(() => {
+    if (answered) onFirstAnswer?.();
+  }, [answered, onFirstAnswer]);
   const itemsAt = query.data
     ? rankedPageAt(kind === 'identity' ? 'identities' : 'objects', query.data, pages)
     : null;

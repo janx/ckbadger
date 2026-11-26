@@ -341,3 +341,24 @@ it('heads the collection once its reads have answered: never the id first', asyn
   watch.disconnect();
   expect(texts).toEqual(['.bit']);
 });
+
+// Polish 2026-11-26, M1 step 4 (finding 1.2): the names' rows came after the history and the
+// holders were drawn under them, and pushed them down the first screen.
+it('draws the history and the holders once the names’ first page has answered', async () => {
+  let answer!: (page: Awaited<ReturnType<typeof api.getIdentityCollectionItems>>) => void;
+  const page = await api.getIdentityCollectionItems('dotbit', { limit: 24, status: 'live' });
+  vi.mocked(api.getIdentityCollectionItems).mockReturnValue(
+    new Promise((done) => {
+      answer = done;
+    })
+  );
+  render(<Page collectionId="dotbit" />);
+  await screen.findByRole('heading', { level: 1, name: '.bit' });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.getByRole('region', { name: 'Collection items' })).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'History' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Who holds it' })).toBeNull();
+  answer(page);
+  expect(await screen.findByRole('region', { name: 'History' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Who holds it' })).toBeInTheDocument();
+});

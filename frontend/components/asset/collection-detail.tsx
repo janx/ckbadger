@@ -1,4 +1,5 @@
 'use client';
+import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -251,6 +252,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           ? api.getIdentityCollectionCapacityChart(id)
           : api.getObjectCollectionCapacityChart(id),
   });
+  // An identity collection's names stand above its history, its servers and its holders: those are
+  // drawn once the names' first page has answered, so its rows do not push them down the first
+  // screen (polish 2026-11-26, M1 step 4; 0.13–0.15 on the gate's baseline). The names' read is
+  // the list's own (CollectionItems), a fast one (60–71 ms on the review's run).
+  const [namesAnswered, setNamesAnswered] = useState(false);
+  const namesDrawn = useCallback(() => setNamesAnswered(true), []);
   const pds = useQuery({
     queryKey: ['did-pds'],
     queryFn: () => api.getDidPdsDistribution(),
@@ -747,9 +754,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           read={insights}
         />
       )}
-      {kind === 'identity' && <CollectionItems id={id} kind={kind} />}
-      {kind === 'identity' && history}
-      {kind === 'identity' && isDidCkbCollectionAlias(id) && (
+      {kind === 'identity' && <CollectionItems id={id} kind={kind} onFirstAnswer={namesDrawn} />}
+      {kind === 'identity' && namesAnswered && history}
+      {kind === 'identity' && namesAnswered && isDidCkbCollectionAlias(id) && (
         <section aria-label="PDS distribution" className="space-y-4">
           <PromptHeading command="Personal data servers" />
           {pds.data ? (
@@ -779,7 +786,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           )}
         </section>
       )}
-      {!objectsKind && holdersRegion}
+      {!objectsKind && namesAnswered && holdersRegion}
     </AssetDetailShell>
   );
 }
