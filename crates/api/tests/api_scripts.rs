@@ -4601,8 +4601,55 @@ async fn the_pw_lock_live_build_is_named_deprecated() {
     store
         .put_script_reference_to_version_direct(1, &pw_lock, &live)
         .unwrap();
+    // Fix round, D1: an address under PW Lock, whose page's flag is the namer's alone (the lookup
+    // ORs it with the version row's). The family row is as label import leaves it, before the
+    // first block's rollup: its own flag is false, so only the running version's flag can say
+    // deprecated.
+    assert!(
+        !store
+            .get_script_family("pw-lock")
+            .unwrap()
+            .unwrap()
+            .deprecated,
+        "the family row's own flag is not the version's"
+    );
+    let args = vec![0x44; 20];
+    let lock_hash = compute_script_hash(&pw_lock, 1, &args);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_lock_script(
+        &lock_hash,
+        &ckbadger_store::types::LockScriptEntry {
+            code_hash: pw_lock.clone(),
+            hash_type: 1,
+            args,
+        },
+    );
+    batch.put_addr_balance(
+        &lock_hash,
+        &ckbadger_store::types::AddressBalance {
+            balance: 100_00000000,
+            used_capacity: 61_00000000,
+            live_cells_count: 1,
+            total_cells_count: 1,
+            txs_count: 1,
+            cellbase_txs_count: 0,
+            first_seen_block: 20_961_400,
+            first_seen_tx_idx: 0,
+            last_activity_block: 20_961_400,
+            last_activity_tx_idx: 0,
+        },
+    );
+    batch.commit().unwrap();
 
     let app = create_router(test_config(store)).await;
+    let (status, address) =
+        get_json(&app, &format!("/addresses/0x{}", hex::encode(&lock_hash))).await;
+    assert_eq!(status, StatusCode::OK, "{address}");
+    assert_eq!(address["lockScriptInfo"]["name"], "PW Lock", "{address}");
+    assert_eq!(
+        address["lockScriptInfo"]["deprecated"], true,
+        "the namer names the running version deprecated: {address}"
+    );
     let pair = format!("0x{}", hex::encode(&pw_lock));
     let request = Request::builder()
         .method("POST")
