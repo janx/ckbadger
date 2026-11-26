@@ -579,6 +579,58 @@ describe('TransactionDetailPage', () => {
   // carries it (an activity the API cannot build fails the one read, as the page's read failure).
   // A committed answer that does not carry it (an API that does not know `activity=true`) is the
   // failure the page can still meet: it keeps its word and says so in the summary's place.
+  // READ-C C3 (after lane A2): a pool transaction that leaves the pool without committing (evicted,
+  // rejected, replaced) is answered 404 by the next poll. The query kept the old pending answer as
+  // its data, so the poll went on every 3 s for ever and the page went on saying "Waiting in the
+  // pool". What the page shows is what the API answers now: the poll's 404 stops the polling and
+  // the page is what this URL shows on a fresh load, the not-found page for a transaction hash.
+  it('stops polling a pool transaction the next poll does not find, and is the not-found page a fresh load is', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.getTransactionWithActivity)
+      .mockResolvedValueOnce(createPendingTransactionDetail())
+      .mockRejectedValue(new ApiRequestError(404, 'not_found', 'transaction absent'));
+    render(<TransactionDetailPage />);
+    await screen.findByRole('heading', { level: 1, name: 'Waiting in the pool' });
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
+    // the fresh load's page (the 404 test below): its words and its checked endpoint, once
+    expect(await screen.findByText('no transaction with this hash.')).toBeInTheDocument();
+    expect(document.querySelector('.error-facts [data-endpoint]')).toHaveTextContent(
+      `/transactions/${TX_HASH.slice(0, 10)}…${TX_HASH.slice(-6)}/detail`
+    );
+    // nothing of the pool answer stays on screen
+    expect(screen.queryByText('Waiting in the pool')).toBeNull();
+    expect(screen.queryByText(/Unable to refresh transaction/)).toBeNull();
+    expect(screen.queryByTestId('tx-witness-tab')).toBeNull();
+    // and it asks no more
+    await act(() => vi.advanceTimersByTimeAsync(5 * 3000));
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2);
+  });
+
+  // READ-C C3's neighbour (a): a poll the node or the API cannot answer for now (a 5xx, the
+  // awaiting-inputs 503 has its own test below) is no answer about the transaction: the page keeps
+  // what it shows, says the refresh failed, and keeps asking.
+  it('keeps a pool transaction and keeps polling through a poll that fails with a 5xx', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.getTransactionWithActivity)
+      .mockResolvedValueOnce(createPendingTransactionDetail())
+      .mockRejectedValueOnce(new ApiRequestError(502, 'bad_gateway', 'the node did not answer'))
+      .mockResolvedValue(createPendingTransactionDetail());
+    render(<TransactionDetailPage />);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Waiting in the pool' });
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Unable to refresh transaction/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByText(/Unable to refresh transaction/)).toBeNull());
+    expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
+  });
+
   it('heads a committed transaction answered without its activity with its word, the failure said in its place', async () => {
     const { activity: _carried, ...answer } = createCommittedTransactionDetail();
     vi.mocked(api.getTransactionWithActivity).mockResolvedValue(

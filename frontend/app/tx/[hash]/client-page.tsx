@@ -132,6 +132,18 @@ function provisional(tx: TransactionDetail | undefined): boolean {
       tx.poolStatus === 'committed_awaiting_index')
   );
 }
+/**
+ * Whether the page asks its read again, decided on the read's CURRENT answer (READ-C C3). A
+ * transaction not indexed yet is asked until it is; the awaiting-inputs 503 until the node knows
+ * the parents; a poll the node or the API could not answer for now (a 5xx, the network) keeps the
+ * polling it interrupted, the page keeping what it shows. A 404 is the answer now, whatever data
+ * the query kept beside it: no such transaction (a pool transaction that left the pool without
+ * committing), nothing to ask again.
+ */
+function pollsAgain(state: { data?: TransactionDetail; error: unknown }): boolean {
+  if (isNotFoundApiError(state.error)) return false;
+  return provisional(state.data) || isServiceUnavailableError(state.error);
+}
 function required<T>(value: T | null | undefined, hash: string, field: string): T {
   if (value === null || value === undefined)
     throw new Error(`Transaction ${hash} missing required field "${field}"`);
@@ -887,8 +899,7 @@ export default function TransactionDetailPage() {
   const read = useQuery<TransactionDetailWithActivity>({
     queryKey: ['transaction', hash],
     queryFn: () => api.getTransactionWithActivity(hash),
-    refetchInterval: (q) =>
-      provisional(q.state.data) || isServiceUnavailableError(q.state.error) ? POLL_MS : false,
+    refetchInterval: (q) => (pollsAgain(q.state) ? POLL_MS : false),
     refetchIntervalInBackground: true,
   });
   const { data: tx, error } = read;
@@ -1045,7 +1056,11 @@ export default function TransactionDetailPage() {
         </div>
       </DetailLayout>
     );
-  if (error && !tx && isNotFoundApiError(error)) {
+  // The read's current answer, not what it answered before (READ-C C3): a 404 says no such
+  // transaction NOW, even after a pool answer (a pool transaction that left the pool without
+  // committing: evicted, rejected, replaced), and the page is then what a fresh load of this URL
+  // shows. The query keeps its last data beside a failed refetch; a 404 does not leave it on screen.
+  if (isNotFoundApiError(error)) {
     return (
       <NotFoundPage
         entity={{
