@@ -1103,8 +1103,9 @@ fn family_first_deployment(
 }
 
 /// A `/scripts?search=` term: `0x` + hex digits is a code-hash prefix (any
-/// version data hash or registered reference hash of the family); anything
-/// else is a case-insensitive name substring.
+/// version data hash or registered reference hash of the family, or a
+/// declared retired Type ID reference the family has at the synced block, by
+/// the one membership); anything else is a case-insensitive name substring.
 enum ScriptSearch {
     CodeHashPrefix(String),
     Name(String),
@@ -1123,8 +1124,10 @@ impl ScriptSearch {
 
     fn matches(
         &self,
+        family_id: &str,
         info: &ckbadger_store::types::ScriptFamilyInfo,
         versions: &[&(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
+        membership: &ScriptFamilyMembershipIndex,
     ) -> bool {
         match self {
             ScriptSearch::Name(pattern) => info.name.to_lowercase().contains(pattern),
@@ -1135,8 +1138,8 @@ impl ScriptSearch {
                             .registered_references
                             .iter()
                             .any(|(reference, _)| hex::encode(reference).starts_with(prefix))
-                }) || info.retired_type_id.as_ref().is_some_and(|declared| {
-                    hex::encode(&declared.reference_hash).starts_with(prefix)
+                }) || membership.declared_references().any(|(reference, family)| {
+                    family == family_id && hex::encode(reference).starts_with(prefix)
                 })
             }
         }
@@ -2756,6 +2759,19 @@ async fn list_scripts(
     }
 
     let search = params.search.as_deref().map(ScriptSearch::parse);
+    // A search resolves a declared retired Type ID reference by the one
+    // membership, at the synced block (fix round, S3).
+    let search_membership = match &search {
+        Some(_) => Some(
+            crate::utils::script_membership(
+                &state.store,
+                &versions,
+                all_families.iter().map(|(_, family)| family),
+            )
+            .map_err(|e| ApiError::internal(format!("script search membership: {e}")))?,
+        ),
+        None => None,
+    };
 
     let mut filtered: Vec<_> = all_families
         .into_iter()
@@ -2764,16 +2780,18 @@ async fn list_scripts(
             // reference is not listed: the pseudo deployments (Type ID, Zero
             // Lock: no code cell, no usage of their own) and other-network-only
             // scripts that leaked through a prior label import. A family that
-            // declares a retired reference has its cells (registry 14, D3).
+            // declares a retired reference exists as a script (registry 14,
+            // D3): from its declared block on it has that reference's cells;
+            // below the block it has none, and is listed with none.
             if info.versions_count <= 0 && info.retired_type_id.is_none() {
                 return false;
             }
-            if let Some(search) = &search {
+            if let (Some(search), Some(membership)) = (&search, &search_membership) {
                 let family_versions = versions_by_family
                     .get(family_id.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                if !search.matches(info, family_versions) {
+                if !search.matches(family_id, info, family_versions, membership) {
                     return false;
                 }
             }

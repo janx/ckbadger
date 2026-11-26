@@ -154,6 +154,15 @@ impl ScriptFamilyMembershipIndex {
             .map(|(family, _)| family.as_str())
     }
 
+    /// Every declared retired Type ID reference in force at the index's block,
+    /// with the family it has there (none below its declared block).
+    pub fn declared_references(&self) -> impl Iterator<Item = (&[u8], &str)> {
+        self.retired_type_ids
+            .iter()
+            .filter(|(_, (_, retired_at))| self.at_block >= *retired_at)
+            .map(|(reference, (family, _))| (reference.as_slice(), family.as_str()))
+    }
+
     /// THE family of one reference form from what it runs (the one rule,
     /// lane rd/api-lock-names): one binary, its family (a Type ID reference's
     /// observed lineage first); several live binaries, the family they are

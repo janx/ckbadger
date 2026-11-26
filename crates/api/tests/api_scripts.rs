@@ -7006,14 +7006,66 @@ async fn a_code_cells_creation_place_and_time_are_its_code_index_rows() {
 /// The first `.bit` account type deployment's Type ID (registry 14).
 const FIRST_BIT_ACCOUNT: &str = "e305abb02155db4393497ac45377808b7210bee5a0fe9b28f3e793d35714fec2";
 
-/// A mainnet store as the indexer leaves it past block 4,919,802, the block whose transaction
-/// consumed the first `.bit` account deployment's code cell with no successor: the bundled
-/// registry imported, the reference's 138 type cells (65 live), no binding (it runs nothing),
-/// and the declaring family's row holding what the rollup counts.
-fn first_bit_account_store() -> Arc<CkbadgerStore> {
+/// The first `.bit` account deployment's last binary, `.bit Account`'s (by the lineage of `.bit
+/// Account`'s registered Type ID, which deployed it at block 4,872,287).
+const BIT_ACCOUNT_BINARY: &str = "1c2884360ad0a0e25867c841985aa6761a6685c6a197f5195c4f2e1ab09cf083";
+/// `.bit Account`'s registered Type ID reference.
+const BIT_ACCOUNT_TYPE_ID: &str =
+    "4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918";
+/// The declared block.
+const FIRST_BIT_ACCOUNT_RETIRED_AT: i64 = 4_919_802;
+
+/// A mainnet store as the indexer leaves it at `synced` for the first `.bit` account
+/// deployment: the bundled registry imported; the version rows the Type ID lineage leaves for
+/// the binaries its code cell held (`63fa1a6a…`, no family; `.bit Account`'s `1c288436…`, also
+/// deployed under `.bit Account`'s own Type ID), so the reference is an observed native Type ID
+/// as on mainnet; its 138 type cells (65 live). Past the declared block the reference is bound
+/// to nothing and the declaring family's row holds what the rollup counts; below it, it is
+/// bound to `.bit Account`'s binary and the declaring family holds nothing.
+fn first_bit_account_store_at(synced: i64) -> Arc<CkbadgerStore> {
     let store = test_store();
     run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
     let reference = hex::decode(FIRST_BIT_ACCOUNT).unwrap();
+    let account_binary = hex::decode(BIT_ACCOUNT_BINARY).unwrap();
+    let first_binary =
+        hex::decode("63fa1a6a2c90f5ffd4557f4668b51acaebc86cefcc88ad1f105a5bdf7bcdd853").unwrap();
+    store
+        .put_script_version(
+            &first_binary,
+            &ScriptVersionInfo {
+                version_hash: first_binary.clone(),
+                type_id_deployments: vec![
+                    (reference.clone(), 4_854_213),
+                    (reference.clone(), 4_860_778),
+                    (reference.clone(), 4_861_632),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version(
+            &account_binary,
+            &ScriptVersionInfo {
+                version_hash: account_binary.clone(),
+                family_id: Some("bit-account".into()),
+                name: Some(".bit Account".into()),
+                type_id_deployments: vec![
+                    (reference.clone(), 4_872_142),
+                    (hex::decode(BIT_ACCOUNT_TYPE_ID).unwrap(), 4_872_287),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version_by_family_direct("bit-account", &account_binary)
+        .unwrap();
+    let mut account = store.get_script_family("bit-account").unwrap().unwrap();
+    account.versions_count += 1;
+    store
+        .put_script_family_direct("bit-account", &account)
+        .unwrap();
     store
         .put_script_reference_info_direct(
             1,
@@ -7031,20 +7083,47 @@ fn first_bit_account_store() -> Arc<CkbadgerStore> {
             },
         )
         .unwrap();
-    let mut family = store
-        .get_script_family("bit-account-first-deployment")
-        .unwrap()
-        .expect("the bundled registry declares the family");
-    family.cells_count = 138;
-    family.live_cells_count = 65;
-    family.type_cells_count = 138;
-    family.owned_capacity_sum = 1_775_499_940_000;
-    family.owned_knowledge_sum = 1_702_100_000_000;
+    if synced >= FIRST_BIT_ACCOUNT_RETIRED_AT {
+        let mut family = store
+            .get_script_family("bit-account-first-deployment")
+            .unwrap()
+            .expect("the bundled registry declares the family");
+        family.cells_count = 138;
+        family.live_cells_count = 65;
+        family.type_cells_count = 138;
+        family.owned_capacity_sum = 1_775_499_940_000;
+        family.owned_knowledge_sum = 1_702_100_000_000;
+        store
+            .put_script_family_direct("bit-account-first-deployment", &family)
+            .unwrap();
+    } else {
+        // below the block its Type ID code cell is live, holding `.bit Account`'s binary (a
+        // placeholder outpoint and lock), and the reference is bound to that binary
+        store
+            .put_script_reference_to_version_direct(1, &reference, &account_binary)
+            .unwrap();
+        let mut batch = StoreBatch::new(store.as_ref());
+        batch.put_live_code_cell(
+            &reference,
+            &[0xe3; 32],
+            0,
+            &code_cell_row(
+                &account_binary,
+                true,
+                &default_lock_code_hash(),
+                1,
+                &[0xe3; 20],
+            ),
+        );
+        batch.commit().unwrap();
+    }
+    store.update_sync_tip(synced, &[0x5a; 32], 0).unwrap();
     store
-        .put_script_family_direct("bit-account-first-deployment", &family)
-        .unwrap();
-    store.update_sync_tip(21_107_598, &[0x5a; 32], 0).unwrap();
-    store
+}
+
+/// [`first_bit_account_store_at`] at the node's tip when it was read, past the declared block.
+fn first_bit_account_store() -> Arc<CkbadgerStore> {
+    first_bit_account_store_at(21_107_598)
 }
 
 async fn get_ok(app: &axum::Router, uri: &str) -> serde_json::Value {
@@ -7289,4 +7368,46 @@ async fn a_declared_retired_type_ids_history_is_its_familys_chart() {
             .all(|row| row["referenceHash"] != hash),
         "{a}"
     );
+}
+
+/// Fix round, S3 and S5 (read A, findings 4 and 7): on a store synced below the declared block
+/// the declaring family exists (the list's rule, D3: a family with a declaration is listed) and
+/// holds none of the reference's cells: no code class, no role, no cells. A search by the
+/// reference's hash does not find it: the one membership gives the reference no declared family
+/// below its block (it runs `.bit Account`'s binary there). A search by its name finds it.
+#[tokio::test]
+async fn below_its_block_a_declared_family_is_listed_with_nothing_and_not_found_by_its_hash() {
+    let app = create_router(test_config(first_bit_account_store_at(4_919_801))).await;
+    let list = get_ok(&app, "/api/v1/scripts?limit=100").await;
+    let row = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["familyId"] == "bit-account-first-deployment")
+        .unwrap_or_else(|| panic!("listed: {list}"));
+    assert_eq!(row["liveCellsCount"], 0, "{row}");
+    assert_eq!(row["cellsCount"], 0, "{row}");
+    assert_eq!(row["codeClasses"], serde_json::json!([]), "{row}");
+    assert!(row["scriptKind"].is_null(), "{row}");
+    let by_hash = get_ok(
+        &app,
+        &format!("/api/v1/scripts?search=0x{}", &FIRST_BIT_ACCOUNT[..8]),
+    )
+    .await;
+    assert!(
+        by_hash["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["familyId"] != "bit-account-first-deployment"),
+        "{by_hash}"
+    );
+    let by_name = get_ok(&app, "/api/v1/scripts?search=first%20deployment").await;
+    let found: Vec<&str> = by_name["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["familyId"].as_str().unwrap())
+        .collect();
+    assert_eq!(found, ["bit-account-first-deployment"]);
 }
