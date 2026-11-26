@@ -306,6 +306,7 @@ describe('BlocksPage · Blocks v3 board', () => {
     data: [
       row(20_828_894, {
         size: 3917,
+        sizeWithoutUncleProposals: 3917,
         overheadSize: 640,
         userTransactionsSize: 3277,
         cycles: '6831940',
@@ -314,6 +315,7 @@ describe('BlocksPage · Blocks v3 board', () => {
       }),
       row(20_828_893, {
         size: 641,
+        sizeWithoutUncleProposals: 641,
         overheadSize: 641,
         userTransactionsSize: 0,
         cycles: '0',
@@ -985,6 +987,7 @@ describe('BlocksPage · Blocks v3 board', () => {
           pageOf([
             row(100_000_000, {
               size: 641,
+              sizeWithoutUncleProposals: 641,
               overheadSize: 641,
               userTransactionsSize: 0,
               cycles: '0',

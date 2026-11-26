@@ -186,7 +186,14 @@ interface Block {
   maxBlockBytes: number;
   maxBlockCycles: string;
   minerMessageText: string | null;
+  /** The whole serialized block, in bytes (`block.data()`): what `overheadSize` and `userTransactionsSize` split. */
   size: number;
+  /**
+   * The size consensus limits (`maxBlockBytes`): ckb's `serialized_size_without_uncle_proposals`, the
+   * whole block less every uncle's proposal ids (10 bytes each); equal to `size` when its uncles
+   * propose nothing. A share of the byte limit is a share of this, never of `size` (polish lane C).
+   */
+  sizeWithoutUncleProposals: number;
   userTransactionsSize: number;
   overheadSize: number;
   totalFees: string;

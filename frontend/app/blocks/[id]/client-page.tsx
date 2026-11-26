@@ -230,6 +230,12 @@ export default function BlockDetailPage() {
   // two) is shown as text, not linked by a guessed position (#6).
   const uncleIndex = (hash: string) => block.uncles.findIndex((uncle) => uncle.hash === hash);
   const listed = neighbours.data?.data;
+  // What the byte limit counts is the block less its uncles' proposals: never more than the block.
+  if (block.sizeWithoutUncleProposals > block.size)
+    throw new Error(
+      `Block ${block.number}: the API counts ${block.sizeWithoutUncleProposals} bytes against the limit, more than the block's ${block.size}`
+    );
+  const wholeSizeDiffers = block.sizeWithoutUncleProposals !== block.size;
   // Block and proposals are two reads (a reorg may fall between them, #6): the summary counts
   // the proposals read itself.
   const ownProposals = proposals?.filter((p) => p.uncle === null);
@@ -455,18 +461,29 @@ export default function BlockDetailPage() {
                 {/* Size and cycles on the consensus limits (polish 2026-11-26, lane C; finding
                     3.1): each bar is drawn on the limit its line states, and prints that share
                     itself (`LimitBar`); they were drawn on the blocks list's scale of the ~50
-                    blocks around this one, named only in a hover title. */}
+                    blocks around this one, named only in a hover title. The size is what the
+                    limit counts (READ-B B1): the block less its uncles' proposals, ckb's own
+                    measure, which the API serves beside the whole size; where the two differ,
+                    one line says which is which. A block other than genesis over its limit is a
+                    state consensus rejects: the bar refuses it. */}
                 <div>
                   <dt className="text-text-dim mb-1">Size, bytes</dt>
                   <dd>
                     <LimitBar
                       label="Size, bytes"
-                      value={BigInt(block.size)}
+                      subject={`Block ${block.number.toLocaleString('en-US')}`}
+                      value={BigInt(block.sizeWithoutUncleProposals)}
                       limit={BigInt(block.maxBlockBytes)}
-                      overhead={BigInt(block.overheadSize)}
-                      detail={` · overhead ${block.overheadSize.toLocaleString('en-US')} · transactions ${block.userTransactionsSize.toLocaleString('en-US')}`}
+                      transactions={BigInt(block.userTransactionsSize)}
+                      exempt={block.number === 0}
                     />
                   </dd>
+                  {wholeSizeDiffers && (
+                    <dd data-testid="block-size-whole" className="text-text max-w-measure mt-1">
+                      {unitNode(formatCount(block.size, 'byte'))} in full; the limit does not count
+                      its uncles’ proposals.
+                    </dd>
+                  )}
                   {block.number === 0 && (
                     // the chain's rule (ckb-verification: `GenesisVerifier`, "not limited by block
                     // size"; `BlockBytesVerifier` returns early for block 0), so genesis stands
@@ -489,8 +506,10 @@ export default function BlockDetailPage() {
                     ) : (
                       <LimitBar
                         label="Cycles"
+                        subject={`Block ${block.number.toLocaleString('en-US')}`}
                         value={BigInt(block.cycles)}
                         limit={BigInt(block.maxBlockCycles)}
+                        exempt={block.number === 0}
                       />
                     )}
                   </dd>

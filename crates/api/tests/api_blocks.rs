@@ -855,6 +855,8 @@ async fn block_list_and_detail_share_exact_evidence_and_reward_breakdown() {
         detail["size"].as_u64().unwrap(),
         detail["userTransactionsSize"].as_u64().unwrap() + detail["overheadSize"].as_u64().unwrap()
     );
+    // its one uncle proposes nothing: the size consensus limits is the whole size
+    assert_eq!(detail["sizeWithoutUncleProposals"], detail["size"]);
     assert_eq!(detail["transactionSizes"].as_array().unwrap().len(), 2);
     assert_eq!(
         detail["userTransactionsSize"],
@@ -1260,6 +1262,74 @@ async fn an_uncle_time_is_a_date_only_with_a_four_digit_year() {
     assert_eq!(json["timestampMs"], "253402300800000", "{json}");
     assert_eq!(json["sameParentAs"], 439, "{json}");
     assert!(json["msAfterSibling"].is_null(), "{json}");
+}
+
+/// Polish 2026-11-26, lane C (READ-B B1): a block answers the size consensus
+/// limits beside its whole serialized size. `BlockBytesVerifier` compares
+/// ckb's `serialized_size_without_uncle_proposals` with `max_block_bytes`: the
+/// block less every uncle's proposal ids, 10 bytes each. A share of the limit
+/// drawn from `size` overstated every block whose uncle proposes something.
+/// A block whose uncle proposes three transactions answers the two sizes 30
+/// bytes apart, in its detail and its list row alike; a block with no uncle
+/// answers them equal.
+#[tokio::test]
+async fn a_block_answers_the_size_consensus_limits_beside_its_whole_size() {
+    use ckb_types::{core, packed, prelude::*};
+    let store = test_store();
+    seed_proposer_header(&store, 500, &[0x50; 32]);
+    seed_proposer_header(&store, 489, &[0x48; 32]);
+    seed_proposer_header(&store, 600, &[0x60; 32]);
+    seed_proposer_header(&store, 589, &[0x58; 32]);
+    let mut header = store.get_block_header(600).unwrap().unwrap();
+    header.uncles_count = 0;
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(600, &header);
+    batch.commit().unwrap();
+    let server = MockServer::start().await;
+    mount_block_economic_state_not_finalized(&server).await;
+    let mut config = test_config(store);
+    config.ckb_rpc_url = server.uri();
+    let app = create_router(attach_block_evidence_with_uncles(
+        config,
+        &[500, 600],
+        b"ckb 0.210.0",
+        &|number, _| {
+            core::BlockBuilder::default()
+                .number(((number - 1) as u64).pack())
+                .epoch(core::EpochNumberWithFraction::new(1, 0, 1800).pack())
+                .proposal(packed::ProposalShortId::new([0x01; 10]))
+                .proposal(packed::ProposalShortId::new([0x02; 10]))
+                .proposal(packed::ProposalShortId::new([0x03; 10]))
+                .build()
+                .as_uncle()
+        },
+    ))
+    .await;
+
+    let (status, detail) = get_json(&app, "/blocks/500").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["uncles"][0]["proposalIds"].as_array().unwrap().len(),
+        3
+    );
+    let size = detail["size"].as_u64().unwrap();
+    let counted = detail["sizeWithoutUncleProposals"].as_u64().unwrap();
+    assert_eq!(size - counted, 3 * 10, "{detail}");
+    // the whole size keeps its own split
+    assert_eq!(
+        size,
+        detail["userTransactionsSize"].as_u64().unwrap() + detail["overheadSize"].as_u64().unwrap()
+    );
+    let (status, page) = get_json(&app, "/blocks?cursor=501&limit=1").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["data"][0]["number"], 500, "{page}");
+    assert_eq!(page["data"][0]["size"], size);
+    assert_eq!(page["data"][0]["sizeWithoutUncleProposals"], counted);
+
+    let (status, alone) = get_json(&app, "/blocks/600").await;
+    assert_eq!(status, StatusCode::OK, "{alone}");
+    assert_eq!(alone["uncles"].as_array().unwrap().len(), 0, "{alone}");
+    assert_eq!(alone["sizeWithoutUncleProposals"], alone["size"], "{alone}");
 }
 
 /// R6 (lane J, J5): the block page lists its uncles with their header time;

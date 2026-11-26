@@ -93,6 +93,7 @@ const block = {
   rewardFinalizesAt: N + 11,
   totalFees: '5060000',
   size: 3205,
+  sizeWithoutUncleProposals: 3205,
   overheadSize: 883,
   userTransactionsSize: 2322,
   cycles: '5091148',
@@ -115,6 +116,7 @@ const neighbour = (number: number, over: Record<string, unknown> = {}) => ({
   uncles: [],
   unclesCount: 0,
   size: 641,
+  sizeWithoutUncleProposals: 641,
   cycles: '0',
   transactionSizes: [355],
   proposalsCount: 0,
@@ -122,7 +124,11 @@ const neighbour = (number: number, over: Record<string, unknown> = {}) => ({
 });
 const neighbours = pagedRead({
   data: [
-    neighbour(N + 2, { size: 3917, transactionSizes: [355, 500, 977] }),
+    neighbour(N + 2, {
+      size: 3917,
+      sizeWithoutUncleProposals: 3917,
+      transactionSizes: [355, 500, 977],
+    }),
     neighbour(N + 1),
     block,
     neighbour(N - 1),
@@ -701,6 +707,49 @@ describe('Block board · second tier', () => {
       expect(cell.querySelector('[title]')).toBeNull();
       expect(cell).not.toHaveTextContent(/ of (597,000|3,500,000,000)/);
     }
+  });
+
+  // Polish 2026-11-26, lane C (READ-B B1): the byte limit counts the block less its uncles'
+  // proposals (ckb's `serialized_size_without_uncle_proposals`, the API's
+  // `sizeWithoutUncleProposals`); the bar and its share are drawn from that, and where it differs
+  // from the whole size one line says which is which. It was drawn from `size`: an uncle's
+  // proposals made the block nearer its limit than consensus counted it (here 32.15 %, not 32.05 %).
+  it('draws the size bar from what the limit counts, and says the whole size where they differ', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...block,
+      maxBlockBytes: 10_000,
+      size: 3_215,
+      overheadSize: 893,
+      sizeWithoutUncleProposals: 3_205,
+      uncles: [{ ...block.uncles[0], proposalIds: [`0x${'01'.repeat(10)}`] }],
+    });
+    render(<BlockDetailPage />);
+    const facts = await screen.findByTestId('block-tier2-facts');
+    const cell = within(facts).getByText('Size, bytes').parentElement as HTMLElement;
+    expect(
+      within(cell).getByRole('img', {
+        name: 'Size, bytes: 3,205 of the 10,000 limit, 32.05%: 883 overhead, 2,322 user transactions',
+      })
+    ).toBeInTheDocument();
+    const track = cell.querySelector('[data-limit-track]') as HTMLElement;
+    const fill = Array.from(track.querySelectorAll<HTMLElement>('[data-part]')).reduce(
+      (sum, part) => sum + parseFloat(part.style.width),
+      0
+    );
+    expect(fill).toBeCloseTo(32.05, 9);
+    expect(cell).toHaveTextContent('32.05% of the limit · overhead 883 · transactions 2,322');
+    expect(within(cell).getByTestId('block-size-whole')).toHaveTextContent(
+      /^3,215 bytes in full; the limit does not count its uncles’ proposals\.$/
+    );
+  });
+
+  it('says no whole size apart when the limit counts the whole block', async () => {
+    render(<BlockDetailPage />);
+    const facts = await screen.findByTestId('block-tier2-facts');
+    expect(within(facts).getByText('Size, bytes').parentElement).toHaveTextContent(
+      '0.53% of the limit'
+    );
+    expect(screen.queryByTestId('block-size-whole')).toBeNull();
   });
 
   // A later block's cellbase message is always served as its bytes (`0x` when empty); its text is

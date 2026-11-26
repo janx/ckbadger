@@ -3,7 +3,9 @@
 // bars were drawn on the blocks list's scale of ~50 neighbours (named only in a hover title) while
 // the line under them stated a share of the consensus limit: 6,782 bytes drawn 90 % full over
 // "1.13% of 597,000", genesis drawn 82 % full over "207.08%". `LimitBar` draws a resource on the
-// consensus limit, marks the limit, writes its scale, and prints its own share.
+// consensus limit, marks the limit, writes its scale, and prints its own share. Its value is what
+// consensus measures against the limit (READ-B B1): a block over its limit is refused, genesis
+// alone exempt.
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { LimitBar } from '@/components/blocks/block-visual';
@@ -30,16 +32,17 @@ const cut = (pct: number) => Math.floor(pct * 100 + 1e-9) / 100;
 describe('LimitBar', () => {
   it.each([
     // an ordinary block (#21,114,655), the fullest of 6,000 recent ones (#21,111,437), a full one
-    ['ordinary', 6_782, 635, 1.13],
-    ['the fullest recent', 237_487, 635, 39.78],
-    ['full', 597_000, 635, 100],
-  ])('draws %s block on the limit, the share it writes', (_, size, overhead, share) => {
+    ['ordinary', 6_782, 6_147, 1.13],
+    ['the fullest recent', 237_487, 236_852, 39.78],
+    ['full', 597_000, 596_365, 100],
+  ])('draws %s block on the limit, the share it writes', (_, size, transactions, share) => {
     const { container } = render(
       <LimitBar
         label="Size, bytes"
+        subject="Block 1"
         value={BigInt(size)}
         limit={BigInt(597_000)}
-        overhead={BigInt(overhead)}
+        transactions={BigInt(transactions)}
       />
     );
     expect(writtenShare(container)).toBe(share);
@@ -48,13 +51,15 @@ describe('LimitBar', () => {
     expect((container.querySelector('[data-limit-mark]') as HTMLElement).style.left).toBe('100%');
   });
 
-  it('draws a block over the limit past its mark, never as a part of a full track (genesis)', () => {
+  it('draws genesis over the limit past its mark, never as a part of a full track', () => {
     const { container } = render(
       <LimitBar
         label="Size, bytes"
+        subject="Block 0"
         value={BigInt(1_236_271)}
         limit={BigInt(597_000)}
-        overhead={BigInt(1_235_678)}
+        transactions={BigInt(593)}
+        exempt
       />
     );
     expect(writtenShare(container)).toBe(207.08);
@@ -68,9 +73,42 @@ describe('LimitBar', () => {
     expect(left).toBeCloseTo((597_000 / 1_236_271) * 100, 6);
   });
 
+  // READ-B B1: consensus rejects any block but genesis over its limit, so the page never draws
+  // one as a fact: the bar refuses it, naming the block and both figures.
+  it('refuses a block other than genesis over its limit, naming the block and both figures', () => {
+    expect(() =>
+      render(
+        <LimitBar
+          label="Size, bytes"
+          subject="Block 21,114,673"
+          value={BigInt(597_010)}
+          limit={BigInt(597_000)}
+          transactions={BigInt(1_000)}
+        />
+      )
+    ).toThrow(
+      /^Block 21,114,673: Size, bytes 597,010 exceeds the consensus limit 597,000, a block consensus rejects/
+    );
+    expect(() =>
+      render(
+        <LimitBar
+          label="Cycles"
+          subject="Block 5"
+          value={BigInt(3_500_000_001)}
+          limit={BigInt(3_500_000_000)}
+        />
+      )
+    ).toThrow(/^Block 5: Cycles 3,500,000,001 exceeds the consensus limit 3,500,000,000/);
+  });
+
   it('writes its scale where it stands, in the tick form, and its figure exactly', () => {
     const { container } = render(
-      <LimitBar label="Cycles" value={BigInt(11_235_570)} limit={BigInt(3_500_000_000)} />
+      <LimitBar
+        label="Cycles"
+        subject="Block 1"
+        value={BigInt(11_235_570)}
+        limit={BigInt(3_500_000_000)}
+      />
     );
     const ticks = container.querySelector('[data-limit-ticks]') as HTMLElement;
     expect(ticks).toHaveTextContent(/^0\s*3\.5B limit$/);
@@ -84,48 +122,38 @@ describe('LimitBar', () => {
     expect(cut(drawnShareOfLimit(container))).toBe(0.32);
   });
 
-  it('names its parts, overhead and user transactions, in its accessible name', () => {
-    render(
+  it('names its parts, overhead and user transactions, in its accessible name and after its share', () => {
+    const { container } = render(
       <LimitBar
         label="Size, bytes"
+        subject="Block 1"
         value={BigInt(3_205)}
         limit={BigInt(597_000)}
-        overhead={BigInt(883)}
+        transactions={BigInt(2_322)}
       />
     );
     expect(screen.getByRole('img')).toHaveAccessibleName(
       'Size, bytes: 3,205 of the 597,000 limit, 0.53%: 883 overhead, 2,322 user transactions'
     );
-  });
-
-  it('prints what follows its share on the same line, after it', () => {
-    const { container } = render(
-      <LimitBar
-        label="Size, bytes"
-        value={BigInt(6_782)}
-        limit={BigInt(597_000)}
-        overhead={BigInt(635)}
-        detail=" · overhead 635 · transactions 6,147"
-      />
-    );
     expect(container.querySelector('[data-limit-share]')).toHaveTextContent(
-      /^1\.13% of the limit · overhead 635 · transactions 6,147$/
+      /^0\.53% of the limit · overhead 883 · transactions 2,322$/
     );
   });
 
-  it('refuses a limit of zero and an overhead larger than the value', () => {
-    expect(() => render(<LimitBar label="Cycles" value={BigInt(1)} limit={BigInt(0)} />)).toThrow(
-      /limit/
-    );
+  it('refuses a limit of zero and user transactions larger than the value', () => {
+    expect(() =>
+      render(<LimitBar label="Cycles" subject="Block 1" value={BigInt(1)} limit={BigInt(0)} />)
+    ).toThrow(/limit/);
     expect(() =>
       render(
         <LimitBar
           label="Size, bytes"
+          subject="Block 1"
           value={BigInt(600)}
           limit={BigInt(597_000)}
-          overhead={BigInt(601)}
+          transactions={BigInt(601)}
         />
       )
-    ).toThrow(/overhead/);
+    ).toThrow(/user transactions 601 exceed the counted 600/);
   });
 });
