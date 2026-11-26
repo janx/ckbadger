@@ -346,14 +346,14 @@ describe('a route warms its page’s first reads (lane A3)', () => {
     await screen.findByText('dao page');
     await wait(150); // past the stale time
     const page = watchPage();
-    const started = performance.now();
     await act(async () => {
       void router.navigate(1);
     });
     const heading = await screen.findByRole('heading', { level: 1 });
-    // committed without a round of reads (two would be 100 ms), drawn from the cache
-    expect(performance.now() - started).toBeLessThan(40);
+    // committed before the reads asked again had answered (waiting for them, it drew #2 first),
+    // drawn from the cache; a wall-clock bound would be the machine's load, not the rule
     expect(heading).toHaveTextContent('hardforks answered #1');
+    expect(reads.answers.get('hardforks')).toBe(1);
     // each read asked exactly once more, behind the page, which then shows the newer answer
     await waitFor(() => expect(heading).toHaveTextContent('hardforks answered #2'));
     await wait(80);
