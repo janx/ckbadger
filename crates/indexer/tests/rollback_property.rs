@@ -12535,6 +12535,84 @@ async fn a_rollback_across_a_declared_block_and_its_redo_are_byte_equal() {
     );
 }
 
+/// Last round, T1 (read A2, finding 3): a start (label import with the operator's overlay, S2's
+/// preflight among it, then the store's preparation) on a store the indexer wrote PAST the
+/// declared block, by the bulk sync and by the live path: S2 reads no binding there (the copy runs
+/// nothing), the start succeeds, and every row is as it was.
+#[tokio::test]
+async fn a_restart_on_a_store_written_past_a_declared_block_succeeds_and_changes_no_row() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let tip = chain.len() - 1;
+    let bulk = declared_bulk_to(&overlay, tip);
+    let before = dump_domain(&bulk.domain);
+    let _restarted = ckbadger_indexer::sync::live_test_support::restart_with(
+        bulk.domain.clone(),
+        bulk._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the bulk-written store at {tip}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&bulk.domain),
+        &before,
+        "restart on the bulk-written store past the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    let mut live = declared_live_stores(&overlay);
+    sync_prefix(&live, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let before = dump_domain(&live.domain);
+    live.indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+        live.domain.clone(),
+        live._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the live-written store at {tip}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&live.domain),
+        &before,
+        "restart on the live-written store past the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        family_counts(&live.domain, "first-copy"),
+        (2, 1, 200_00000000)
+    );
+}
+
+/// Last round, T2 (read A2, finding 4): a bulk run that ends EXACTLY at the declared block writes
+/// the rows the live path writes at that tip: the copy's cells in the declaring family. (The
+/// chain test's bulk runs end at 3, 4 and 6, which an off-by-one in the block the engine stands
+/// the script owner at would pass.)
+#[tokio::test]
+async fn a_bulk_run_ending_at_the_declared_block_writes_the_live_paths_rows() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let bulk = declared_bulk_to(&overlay, DECLARED_AT);
+    let live = declared_live_stores(&overlay);
+    sync_prefix(
+        &live,
+        &chain,
+        &single_block_plan(chain.len()),
+        0,
+        DECLARED_AT,
+    )
+    .await;
+    compare_dumps(
+        &rows_both_paths_write(&bulk.domain),
+        &rows_both_paths_write(&live.domain),
+        "bulk to the declared block vs live to it",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        family_counts(&bulk.domain, "first-copy"),
+        (2, 1, 200_00000000)
+    );
+    assert_eq!(family_counts(&bulk.domain, "beta").0, 0);
+}
+
 // ---------------------------------------------------------------------------
 // Re-sync round E, round 7, N1: the `.bit` collection activity index lists a
 // transaction only when it touched an AccountCell the index holds
