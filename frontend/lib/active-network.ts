@@ -17,7 +17,8 @@ export function networkFromPath(pathname: string): string | null {
 /**
  * Where a URL that names no known network goes: the default network, the WHOLE path kept after it
  * (an old un-prefixed deep link, `/tx/0x…` → `/<default>/tx/0x…`; the root `/` → `/<default>`),
- * its query and fragment kept as they are. Null for a URL that names a known network. The one rule:
+ * its query and fragment kept as they are. Null for a URL that names a known network. A default
+ * that is not one of the configured networks is a broken config, refused (it looped). The one rule:
  * the app's entry applies it before the router is created (src/app/root.tsx), and the router's
  * redirects apply it to a navigation inside the app (src/routes/router.tsx).
  */
@@ -27,8 +28,15 @@ export function networkRedirect(location: {
   hash: string;
 }): string | null {
   if (networkFromPath(location.pathname) !== null) return null;
+  const fallback = resolveDefaultNetwork();
+  // a default that names no configured network would be redirected again, for ever:
+  // `/` → `/<d>` → `/<d>/<d>` …
+  if (!isKnownNetwork(fallback))
+    throw new Error(
+      `The default network "${fallback}" is not one of the configured networks (${resolveNetworks().join(', ')}): ${location.pathname} cannot be redirected`
+    );
   const path = location.pathname === '/' ? '' : location.pathname;
-  return `/${resolveDefaultNetwork()}${path}${location.search}${location.hash}`;
+  return `/${fallback}${path}${location.search}${location.hash}`;
 }
 
 export function resolveActiveNetwork(
