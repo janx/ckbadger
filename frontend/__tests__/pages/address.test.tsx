@@ -20,7 +20,8 @@ import {
   addressProducerCells,
   addressProducerHoldings,
 } from '@/__tests__/msw/fixtures/address-producer';
-import AddressDetailPage from '@/app/address/[addr]/client-page';
+import AddressDetailPage, { firstReads } from '@/app/address/[addr]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import fiberOpenDetail from '@/__tests__/fixtures/fiber-open-detail.json';
 import {
   api,
@@ -941,6 +942,26 @@ describe('Address v3', () => {
   // the counts added in place).
   // Polish 2026-11-26, M1 step 4 (finding 1.2): the history's rows, the names and the channels
   // came after the page was drawn and pushed the evidence tier down the first screen.
+  // Lane A3: the route warms the page's first reads (the address, then its holdings, its
+  // history's first page, its names and its channels); the page then draws at once on them.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(firstReads, { addr: route }, <AddressDetailPage />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getAddress).toHaveBeenCalledTimes(1);
+    expect(api.getAddressHoldings).toHaveBeenCalledTimes(1);
+    expect(api.getAddressDotCellNames).toHaveBeenCalledTimes(1);
+    expect(api.getAddressFiberChannels).toHaveBeenCalledTimes(1);
+    // the history's first page, once (the warm-up's), and the tab's count, its own read (the chips'
+    // counts ask one row each)
+    expect(
+      vi
+        .mocked(api.getAddressActivities)
+        .mock.calls.filter(([, p]) => p?.filter === 'all' && p?.limit !== 1)
+    ).toHaveLength(2);
+  });
+
   it('stands on its skeleton until the history’s first page has answered', async () => {
     const pending: (() => void)[] = [];
     vi.mocked(api.getAddressActivities).mockImplementation((_lock, params) =>

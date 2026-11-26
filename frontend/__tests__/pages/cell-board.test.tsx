@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import CellDetailPage from '@/app/cell/[outpoint]/client-page';
+import CellDetailPage, { firstReads } from '@/app/cell/[outpoint]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api, type Cell } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import sporeCell from '@/__tests__/fixtures/d5/cell-spore-board.json';
@@ -83,6 +84,16 @@ describe('Cell page against the Cell board', () => {
   // created, the block that created it and its capacity stand in the status strip under the id
   // line (the state was on the kind line, the rest in the facts after the lede); the other facts
   // stay in the cell's facts section, none deleted.
+  // Lane A3: the route warms the page's read before the navigation commits; the page then draws
+  // at once on it, and asks it no more.
+  it('draws at once on its warmed read, asked once', async () => {
+    await renderWarmed(firstReads, { outpoint }, <CellDetailPage />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getCell).toHaveBeenCalledTimes(1);
+  });
+
   it('states status, created, block and capacity in one strip under the id line (lane D2)', async () => {
     const { container } = view();
     const strip = await screen.findByRole('group', { name: 'Cell status' });
