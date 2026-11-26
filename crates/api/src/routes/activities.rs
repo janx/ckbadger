@@ -2165,16 +2165,30 @@ async fn get_transaction_activity(
         .get_tx_by_hash(&hash)
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| ApiError::not_found("Committed transaction not found"))?;
+    let activity = committed_transaction_activity(&state, block, index, &tx)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    ok(Some(activity))
+}
+
+/// The activity of the committed transaction `tx` at `(block, index)`, every party drawn: what
+/// `/transactions/{hash}/activity` answers, and what `/transactions/{hash}/detail?activity=true`
+/// carries (lane A2: the transaction page reads once). One computation for both routes; a
+/// cellbase's too ([`canonical_transaction_actions`]).
+pub(crate) fn committed_transaction_activity(
+    state: &AppState,
+    block: i64,
+    index: i32,
+    tx: &ckbadger_store::TxIndexEntry,
+) -> anyhow::Result<GlobalActivityResponse> {
     let actions = canonical_transaction_actions(
         &state.store,
         state.ckb_store.as_deref(),
         state.network(),
         block,
         index,
-        &tx,
-    )
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    let activity = build_global_activity_response(
+        tx,
+    )?;
+    build_global_activity_response(
         &state.store,
         &state.ckb_network,
         &actions,
@@ -2182,8 +2196,6 @@ async fn get_transaction_activity(
         &mut crate::utils::ScriptNamer::new(&state.store),
         &mut HashMap::new(),
     )
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    ok(Some(activity))
 }
 
 async fn get_global_activities(
