@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
 import { FiberChannelBoard } from '@/components/fiber/fiber-channel-board';
 import { api, isNotFoundApiError } from '@/lib/api';
@@ -34,7 +35,7 @@ export default function FiberChannelDetailPage() {
   // 2026-11-26, M1 step 4; finding 1.2): drawn with the evidence and the token still on their way,
   // its sections grew under the first screen and pushed the evidence tier down (0.12 on the
   // review's run). All three are fast reads (5–28 ms there); a read not asked is not awaited.
-  const waiting = [channel, evidence, token].some(isAwaited);
+  const waiting = !useAnsweredOnce([channel, evidence, token].some(isAwaited));
   if (!channel.data && isNotFoundApiError(channel.error)) {
     return (
       <NotFoundPage

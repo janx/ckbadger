@@ -3,6 +3,7 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
 import { DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
@@ -467,7 +468,7 @@ export default function ForksPage() {
   // pushed the branch switches and the evidence down the first screen, and the switches' rows
   // pushed the evidence again (0.28 on the review's run). Both are fast reads (62 and 20 ms
   // there); a later page of the list keeps its rows while the next loads (keepPreviousData).
-  const firstAnswer = isAwaited(overview) || isAwaited(events);
+  const firstAnswer = !useAnsweredOnce(isAwaited(overview) || isAwaited(events));
   const data = overview.data;
   const switches = data?.days.reduce((sum, day) => sum + day.nodeSwitches, 0);
   if (data && switches !== data.nodeSwitchesInWindow)

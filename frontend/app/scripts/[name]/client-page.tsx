@@ -34,6 +34,7 @@ import { distinctScriptPairs, scriptLookupKey } from '@/lib/script-pair';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { ReadFailure } from '@/components/read-failure';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import {
   CAPACITY_RANGE_OPTIONS,
   getCapacityRangeParams,
@@ -1117,9 +1118,14 @@ export default function ScriptDetailPage({
   // merged page counts none), null for one page.
   const versionCellsAt =
     selectedVersionCellsData && rankedPageAt('cells', selectedVersionCellsData, cellsPagination);
-  const isAwaiting = isCodeHashMode
-    ? isAwaited(codeHashLookupRead) || isAwaited(codeHashCodeCellsRead)
-    : isAwaited(namedScriptDetailRead) || isAwaited(usageRead);
+  // Once (polish 2026-11-26, the independent reading A6: one rule for a page's first draw): a
+  // later refetch of a read that holds no data goes back to pending and would drop the drawn page
+  // to its skeleton.
+  const isAwaiting = !useAnsweredOnce(
+    isCodeHashMode
+      ? isAwaited(codeHashLookupRead) || isAwaited(codeHashCodeCellsRead)
+      : isAwaited(namedScriptDetailRead) || isAwaited(usageRead)
+  );
   if (isAwaiting) {
     return (
       <div className="min-h-screen">

@@ -4,6 +4,7 @@ import { TopicCharts } from '@/components/charts/topic-charts';
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { AppLink } from '@/components/ui/app-link';
 import { Pager } from '@/components/ui/pager';
 import { Select } from '@/components/ui/select';
@@ -538,7 +539,7 @@ export default function ScriptsPage() {
   // both answered (polish 2026-11-26, M1 step 4; finding 1.2): drawn as each came, the figure and
   // then the rows pushed the list, the evidence and the charts line down the first screen (0.25).
   // Both are fast reads (5 and 47 ms on the review's run); a later page or tab keeps its rows.
-  const firstAnswer = isAwaited(read) || isAwaited(summary);
+  const firstAnswer = !useAnsweredOnce(isAwaited(read) || isAwaited(summary));
   const rows = data?.data ?? [];
   // the shown page's figures (lib/pagination.ts), at the page it was asked as; nothing for one page,
   // an empty page past the end its place and a way back (lane c2-finish, 1b)

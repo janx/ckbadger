@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { DaoBoard, DaoHeading, DaoLede } from '@/components/dao/dao-board';
 import { api } from '@/lib/api';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { useDocumentTitle } from '@/lib/use-document-title';
 
 const DAO_TITLE = ['Nervos DAO'] as const;
@@ -26,7 +27,7 @@ export default function DaoPage() {
   // 1.2): drawn with the two histories still on their way, their charts came after and pushed
   // "Where secondary issuance goes" and the charts line down the first screen (0.21 on the gate's
   // baseline). A failed history is the board's to say, as before.
-  const waiting = [statistics, evidence, deposited, ratio].some(isAwaited);
+  const waiting = !useAnsweredOnce([statistics, evidence, deposited, ratio].some(isAwaited));
   const drawn = !waiting && statistics.data && evidence.data;
 
   // Hierarchy v3 (R13): the board opens with the title row and one short sentence; while the DAO
