@@ -1,6 +1,7 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
@@ -13,24 +14,47 @@ import { NotFoundPage } from '@/components/not-found-page';
 import { useParams } from '@/src/navigation';
 import { DocumentTitle, titleHash } from '@/lib/use-document-title';
 
+/** The channel: its parties, its funding and its state. */
+const channelQuery = (channelId: string) =>
+  queryOptions({
+    queryKey: ['fiber-channel', channelId] as const,
+    queryFn: () => api.getFiberChannel(channelId),
+  });
+
+/** The channel's on-chain evidence: its funding, its commitments and its closing. */
+const evidenceQuery = (channelId: string) =>
+  queryOptions({
+    queryKey: ['fiber-channel-evidence', channelId] as const,
+    queryFn: () => api.getFiberChannelEvidence(channelId),
+  });
+
+/** The token a channel is funded in. */
+const fundingTokenQuery = (udtTypeHash: string | null) =>
+  queryOptions({
+    queryKey: ['token', udtTypeHash] as const,
+    queryFn: () => api.getToken(udtTypeHash!),
+  });
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the channel, then its evidence and its funding token.
+ */
+export const firstReads: FirstReads = async ({ id = '' }, { ask }) => {
+  const channel = await ask(channelQuery(id));
+  if (channel === undefined) return;
+  await Promise.all([
+    ask(evidenceQuery(id)),
+    channel.udtTypeHash === null ? undefined : ask(fundingTokenQuery(channel.udtTypeHash)),
+  ]);
+};
+
 export default function FiberChannelDetailPage() {
   const { id } = useParams();
   const channelId = String(id);
-  const channel = useQuery({
-    queryKey: ['fiber-channel', channelId],
-    queryFn: () => api.getFiberChannel(channelId),
-  });
-  const evidence = useQuery({
-    queryKey: ['fiber-channel-evidence', channelId],
-    queryFn: () => api.getFiberChannelEvidence(channelId),
-    enabled: Boolean(channel.data),
-  });
+  const channel = useQuery(channelQuery(channelId));
+  const evidence = useQuery({ ...evidenceQuery(channelId), enabled: Boolean(channel.data) });
   const udtTypeHash = channel.data?.udtTypeHash ?? null;
-  const token = useQuery({
-    queryKey: ['token', udtTypeHash],
-    queryFn: () => api.getToken(udtTypeHash!),
-    enabled: udtTypeHash !== null,
-  });
+  const token = useQuery({ ...fundingTokenQuery(udtTypeHash), enabled: udtTypeHash !== null });
   // The board is drawn once the channel, its evidence and its funding token have answered (polish
   // 2026-11-26, M1 step 4; finding 1.2): drawn with the evidence and the token still on their way,
   // its sections grew under the first screen and pushed the evidence tier down (0.12 on the

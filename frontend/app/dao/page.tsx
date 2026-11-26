@@ -1,7 +1,8 @@
 'use client';
 
 import { TopicCharts } from '@/components/charts/topic-charts';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { DaoBoard, DaoHeading, DaoLede } from '@/components/dao/dao-board';
 import { api } from '@/lib/api';
 import { isAwaited } from '@/lib/query-state';
@@ -10,18 +11,40 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 
 const DAO_TITLE = ['Nervos DAO'] as const;
 
+/** The board's four reads: the statistics, the evidence and the two histories. */
+const statisticsQuery = queryOptions({
+  queryKey: ['dao-statistics'] as const,
+  queryFn: api.getDaoStatistics,
+});
+const evidenceQuery = queryOptions({
+  queryKey: ['dao-evidence'] as const,
+  queryFn: api.getDaoEvidence,
+});
+const depositedQuery = queryOptions({
+  queryKey: ['dao-total-deposit-history'] as const,
+  queryFn: api.getDaoTotalDepositChart,
+});
+const ratioQuery = queryOptions({
+  queryKey: ['dao-circulation-ratio-history'] as const,
+  queryFn: api.getDaoCirculationRatioChart,
+});
+
+/** The reads the page's first draw waits for, warmed by its route (lane A3). */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  await Promise.all([
+    ask(statisticsQuery),
+    ask(evidenceQuery),
+    ask(depositedQuery),
+    ask(ratioQuery),
+  ]);
+};
+
 export default function DaoPage() {
   useDocumentTitle(DAO_TITLE);
-  const statistics = useQuery({ queryKey: ['dao-statistics'], queryFn: api.getDaoStatistics });
-  const evidence = useQuery({ queryKey: ['dao-evidence'], queryFn: api.getDaoEvidence });
-  const deposited = useQuery({
-    queryKey: ['dao-total-deposit-history'],
-    queryFn: api.getDaoTotalDepositChart,
-  });
-  const ratio = useQuery({
-    queryKey: ['dao-circulation-ratio-history'],
-    queryFn: api.getDaoCirculationRatioChart,
-  });
+  const statistics = useQuery(statisticsQuery);
+  const evidence = useQuery(evidenceQuery);
+  const deposited = useQuery(depositedQuery);
+  const ratio = useQuery(ratioQuery);
 
   // The board is drawn once all four reads have answered (polish 2026-11-26, M1 step 4; finding
   // 1.2): drawn with the two histories still on their way, their charts came after and pushed

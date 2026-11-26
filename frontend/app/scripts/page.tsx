@@ -2,7 +2,7 @@
 
 import { TopicCharts } from '@/components/charts/topic-charts';
 import { useEffect, useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { AppLink } from '@/components/ui/app-link';
@@ -30,12 +30,14 @@ import {
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
 import { CkbAmount } from '@/components/ui/ckb-amount';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { api, type KnownScript, type ScriptsListApi } from '@/lib/api';
 import { sentField } from '@/lib/api-fields';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { getScriptRefBadgeLabel, normalizeScriptRefHashType } from '@/lib/script-ref';
 import { formatCkbAmount, formatUtc8Date } from '@/lib/utils';
 import { shortenHash } from '@/lib/shorten';
@@ -477,6 +479,59 @@ function ScriptsSummary({ summary }: { summary: ScriptsListApi }) {
 
 const SCRIPTS_TITLE = ['Scripts'] as const;
 
+/** What the list shows: its page size, its search, its role tab and its sort. */
+interface ScriptsList {
+  pageSize: number;
+  search: string | undefined;
+  role: 'lock' | 'type' | undefined;
+  sortKey: SortKey;
+  sortDirection: SortDirection;
+}
+
+/** How the list opens: no search, every role, the most capacity first. */
+const OPENING = {
+  search: undefined,
+  role: undefined,
+  sortKey: 'capacity',
+  sortDirection: 'desc',
+} as const satisfies Omit<ScriptsList, 'pageSize'>;
+
+/** A page of the scripts at the walk's stand, as the list shows them. */
+const scriptsQuery = (
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  { pageSize, search, role, sortKey, sortDirection }: ScriptsList
+) =>
+  queryOptions({
+    queryKey: ['scripts', walk.cursor, pageSize, search, role, sortKey, sortDirection] as const,
+    queryFn: walk.ask((cursor) =>
+      api.getScripts({
+        limit: pageSize,
+        cursor,
+        decoderType: undefined,
+        search,
+        role,
+        sortKey,
+        sortDirection,
+      })
+    ),
+  });
+
+/** The hero's figure and bar: every script the search matches, so one row is enough. */
+const summaryQuery = (search: string | undefined) =>
+  queryOptions({
+    queryKey: ['scripts-summary', search] as const,
+    queryFn: () => api.getScripts({ limit: 1, search }),
+  });
+
+/** The reads the page's first draw waits for, warmed by its route (lane A3): the list as it opens. */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  const opening: ScriptsList = { pageSize: pageSizeNow(DEFAULT_PAGE_SIZE), ...OPENING };
+  const walk = firstPageWalk(opening.pageSize, {
+    list: [opening.search, opening.role, opening.sortKey, opening.sortDirection],
+  });
+  await Promise.all([ask(scriptsQuery(walk, opening)), ask(summaryQuery(opening.search))]);
+};
+
 export default function ScriptsPage() {
   useDocumentTitle(SCRIPTS_TITLE);
   const pageSize = usePageSize(DEFAULT_PAGE_SIZE);
@@ -492,9 +547,9 @@ export default function ScriptsPage() {
     }, 250);
     return () => clearTimeout(timer);
   }, [searchInput, search]);
-  const [role, setRole] = useState<'lock' | 'type' | undefined>();
-  const [sortKey, setSortKey] = useState<SortKey>('capacity');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+  const [role, setRole] = useState<'lock' | 'type' | undefined>(OPENING.role);
+  const [sortKey, setSortKey] = useState<SortKey>(OPENING.sortKey);
+  const [sortDirection, setSortDirection] = useState<SortDirection>(OPENING.sortDirection);
   // a change of page size at md starts the walk again (lane c2-finish, 1d), and so does a change of the list it pages (lane cd-fixes-controls): its search,
   // role and sort
   const pagination = useCursorPagination(pageSize, {
@@ -505,30 +560,14 @@ export default function ScriptsPage() {
   // next one loads (keepPreviousData), and the pager writes that page's figures, not the next's.
   // The walk's `ask` stamps it, the one owner of that rule (lane cd-fixes-controls, item 1: this
   // page carried its own `page` field, a second owner).
-  const askScripts = pagination.ask((cursor) =>
-    api.getScripts({
-      limit: pageSize,
-      cursor,
-      decoderType: undefined,
-      search,
-      role,
-      sortKey,
-      sortDirection,
-    })
-  );
   const read = useQuery({
-    queryKey: ['scripts', pagination.cursor, pageSize, search, role, sortKey, sortDirection],
-    queryFn: askScripts,
+    ...scriptsQuery(pagination, { pageSize, search, role, sortKey, sortDirection }),
     placeholderData: keepPreviousData,
   });
   const { data, isError, error } = read;
   // The hero's figure and bar (hierarchy v3): every script the search matches, never the role tab
   // under it (the API's class summary follows the role filter), so one row is enough.
-  const summary = useQuery({
-    queryKey: ['scripts-summary', search],
-    queryFn: () => api.getScripts({ limit: 1, search }),
-    placeholderData: keepPreviousData,
-  });
+  const summary = useQuery({ ...summaryQuery(search), placeholderData: keepPreviousData });
 
   function sortBy(next: SortKey, direction: SortDirection) {
     setSortKey(next);

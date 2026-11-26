@@ -3,7 +3,8 @@ import { renderPaused } from '@/__tests__/utils/paused-read';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { render } from '../utils/test-utils';
-import ScriptDetailPage from '@/app/scripts/[name]/client-page';
+import ScriptDetailPage, { firstReads } from '@/app/scripts/[name]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { DEPRECATED_TITLE } from '@/components/scripts/script-code-evidence';
 import { api, type Cell } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
@@ -497,6 +498,20 @@ describe('ScriptDetailPage', () => {
         codeCellsTotal: 0,
       },
     });
+  });
+
+  // Lane A3: the route warms a family's detail and usage; the page then draws at once on them.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(
+      firstReads,
+      { name: 'SECP256K1_BLAKE160' },
+      <ScriptDetailPage name="SECP256K1_BLAKE160" />
+    );
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'SECP256K1_BLAKE160' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getScriptFamilyDetail).toHaveBeenCalledTimes(1);
+    expect(api.getScriptUsage).toHaveBeenCalledTimes(1);
   });
 
   // Visual finish V8: the page loads as the shared detail skeleton, not three bare pulsing blocks.

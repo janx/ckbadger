@@ -1,8 +1,10 @@
 import { render, screen, fireEvent, waitFor } from '@/__tests__/utils/test-utils';
 import {
   IdentityItemDetail,
+  identityItemFirstReads,
   type IdentityItemDetailConfig,
 } from '@/components/identity/identity-item-detail';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api, ApiRequestError } from '@/lib/api';
 import { mockItemReads, identityItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import {
@@ -70,6 +72,29 @@ it('uses the canonical item outpoint and protocol instead of resolving an owner 
   ).toBe(true);
   expect(api.getItemProtocol).toHaveBeenCalledWith('dotbit', dotbitV4ProtocolProducer.itemId);
 });
+// Lane A3: the route warms the item's detail, then its identity's protocol and versions (a
+// did:ckb's servers too); the page then draws at once on them, asking none again.
+it.each([
+  ['dotbit', () => dotbitConfig, dotbitV4ProtocolProducer.itemId],
+  ['did', () => didCkbConfig, didProtocolProducer.itemId],
+] as const)(
+  'draws a %s item at once on its warmed first reads, each asked once',
+  async (kind, config, itemId) => {
+    if (kind === 'did') mockFetchDetail.mockResolvedValue(identityItem('did'));
+    await renderWarmed(
+      identityItemFirstReads(config()),
+      { identityId: itemId },
+      <IdentityItemDetail config={config()} identityId={itemId} />
+    );
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mockFetchDetail).toHaveBeenCalledTimes(1);
+    expect(api.getItemProtocol).toHaveBeenCalledTimes(1);
+    expect(api.getItemCellVersions).toHaveBeenCalledTimes(1);
+    expect(api.getDidPdsDistribution).toHaveBeenCalledTimes(kind === 'did' ? 1 : 0);
+  }
+);
 it('supports did:ckb document identity without fabricating expiry fields', async () => {
   mockFetchDetail.mockResolvedValue(identityItem('did'));
   render(<IdentityItemDetail config={didCkbConfig} identityId={didProtocolProducer.itemId} />);

@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueries, keepPreviousData } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { useSearchParams } from '@/src/navigation';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
@@ -426,6 +427,37 @@ function collectObservedUsageReferences(
     });
   }
 }
+/** A script family's detail: its versions and their deployments. */
+const familyDetailQuery = (name: string | null) =>
+  queryOptions({
+    queryKey: ['script-family-detail', name] as const,
+    queryFn: () => {
+      if (!name) throw new Error('script name is required');
+      return api.getScriptFamilyDetail(name);
+    },
+  });
+
+/** A script family's usage: its cells, its capacity and its users. */
+const usageQuery = (name: string | null) =>
+  queryOptions({
+    queryKey: ['script-usage', name] as const,
+    queryFn: () => {
+      if (!name) throw new Error('script name is required');
+      return api.getScriptUsage(name);
+    },
+  });
+
+/**
+ * The reads a family page's first draw waits for (lane A3: warmed by its route before the
+ * navigation commits): the family's detail and its usage. The reference page by code hash
+ * (`/script/:codeHash`) resolves its pair first and is not warmed.
+ */
+export const firstReads: FirstReads = async ({ name: routeName }, { ask }) => {
+  if (!routeName) return;
+  const name = decodeURIComponent(routeName);
+  await Promise.all([ask(familyDetailQuery(name)), ask(usageQuery(name))]);
+};
+
 export interface ScriptDetailPageProps {
   name?: string;
   codeHash?: string;
@@ -469,22 +501,11 @@ export default function ScriptDetailPage({
   });
   const capacityRangeParams = getCapacityRangeParams(capacityRange);
   const namedScriptDetailRead = useQuery({
-    queryKey: ['script-family-detail', name],
-    queryFn: () => {
-      if (!name) throw new Error('script name is required');
-      return api.getScriptFamilyDetail(name);
-    },
+    ...familyDetailQuery(name),
     enabled: Boolean(name) && !isCodeHashMode,
   });
   const { data: namedScriptDetail, error: namedScriptDetailError } = namedScriptDetailRead;
-  const usageRead = useQuery({
-    queryKey: ['script-usage', name],
-    queryFn: () => {
-      if (!name) throw new Error('script name is required');
-      return api.getScriptUsage(name);
-    },
-    enabled: Boolean(name) && !isCodeHashMode,
-  });
+  const usageRead = useQuery({ ...usageQuery(name), enabled: Boolean(name) && !isCodeHashMode });
   const { data: usage, error: usageError } = usageRead;
   const familyCapacityChartRead = useQuery({
     queryKey: ['script-capacity-chart', 'family', name, capacityRange],

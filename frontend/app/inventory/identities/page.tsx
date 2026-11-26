@@ -1,5 +1,12 @@
 import { Suspense } from 'react';
-import { InventoryPageClient, InventoryPageFallback } from '../inventory-page-client';
+import {
+  InventoryPageClient,
+  InventoryPageFallback,
+  inventoryFirstReads,
+} from '../inventory-page-client';
+
+/** The reads its first draw waits for, warmed by its route (lane A3). */
+export const firstReads = inventoryFirstReads('identity');
 
 export default function IdentitiesInventoryPage() {
   return (

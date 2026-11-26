@@ -12,7 +12,8 @@ import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { render } from '../utils/test-utils';
-import ScriptsPage from '@/app/scripts/page';
+import ScriptsPage, { firstReads } from '@/app/scripts/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { DEPRECATED_TITLE } from '@/components/scripts/script-code-evidence';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { api, type KnownScript } from '@/lib/api';
@@ -118,6 +119,22 @@ const response = pagedRead({
 describe('Scripts list against the Scripts board', () => {
   beforeEach(() => {
     vi.mocked(api.getScripts).mockResolvedValue(response);
+  });
+
+  // Lane A3: the route warms the list's first page and the hero's summary, as the list opens; the
+  // page then draws at once on them, asking neither again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(firstReads, {}, <ScriptsPage />);
+    expect(screen.getByRole('table', { name: 'Scripts' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    const calls = vi.mocked(api.getScripts).mock.calls.map(([params]) => params);
+    // the summary's one row and the list's first page, once each
+    expect(calls.filter((p) => p?.limit === 1)).toHaveLength(1);
+    expect(calls.filter((p) => p?.limit !== 1)).toHaveLength(1);
+    expect(calls.find((p) => p?.limit !== 1)).toMatchObject({
+      sortKey: 'capacity',
+      sortDirection: 'desc',
+    });
   });
 
   // Responsive fix plan 2026-11-01 (A12d, report C#12): one clamped line cut the description

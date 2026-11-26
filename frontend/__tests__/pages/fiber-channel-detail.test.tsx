@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/__tests__/msw/server';
-import FiberChannelDetailPage from '@/app/fiber/channels/[id]/client-page';
+import FiberChannelDetailPage, { firstReads } from '@/app/fiber/channels/[id]/client-page';
+import { askedRequests, askedTwice, renderWarmed } from '@/__tests__/utils/warmed';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { scriptLookupKey } from '@/lib/script-pair';
 import fixture from '@/__tests__/fixtures/fiber-channel-c07e.json';
@@ -110,6 +111,26 @@ describe('Fiber channel page (FiberChannel board V66)', () => {
 // Polish 2026-11-26, M1 step 4 (finding 1.2): the board was drawn with the evidence still on its
 // way; its sections grew under the first screen and pushed the evidence tier down.
 describe('Fiber channel page while its evidence is on its way', () => {
+  // Lane A3: the route warms the channel, then its evidence; the page then draws at once on them.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    server.use(
+      http.get('/api/:network/v1/fiber/channels/:id', () => HttpResponse.json(fixture.channel)),
+      http.get('/api/:network/v1/fiber/channels/:id/evidence', () =>
+        HttpResponse.json(fixture.evidence)
+      )
+    );
+    const asked = askedRequests(server);
+    await renderWarmed(firstReads, { id }, <FiberChannelDetailPage />);
+    expect(screen.queryByText('Loading channel evidence…')).toBeNull();
+    expect(screen.getByText('force-closed · settled')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(asked.filter((a) => a.startsWith('/fiber/channels/'))).toEqual([
+      `/fiber/channels/${id}`,
+      `/fiber/channels/${id}/evidence`,
+    ]);
+    expect(askedTwice(asked)).toEqual([]);
+  });
+
   it('draws the board once the channel and its evidence have both answered', async () => {
     let answerEvidence!: () => void;
     const evidenceAnswered = new Promise<void>((done) => {
