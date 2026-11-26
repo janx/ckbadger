@@ -221,6 +221,19 @@ describe('script code evidence', () => {
     ).toBeInTheDocument();
   });
 
+  // Closing commits, F4: a caption is drawn with what it captions; with no marker there is no
+  // custodian track, so no caption (every page reached by a code hash passes none).
+  it('draws no custodian caption with no track under it', () => {
+    const chart: StackedAreaChartResponse = {
+      title: 'Capacity',
+      series: [{ key: 'occupied', label: 'Occupied', color: '#fff' }],
+      data: [{ date: '2024-01-01', values: { occupied: '100000000' } }],
+    };
+    render(<ScriptCapacityEvidenceChart chart={chart} markers={[]} />);
+    expect(screen.queryByLabelText('Custodian band aligned with capacity chart days')).toBeNull();
+    expect(screen.queryByText(/Custodian track/)).toBeNull();
+  });
+
   it('keeps nearby plot marker labels compact while retaining complete event links', () => {
     stubChartWidth(390);
     const seed = multisigFixture.history[0] as ScriptHistoryMarkerApi;

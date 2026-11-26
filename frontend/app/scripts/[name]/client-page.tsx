@@ -1792,7 +1792,11 @@ export default function ScriptDetailPage({
                           <CellAnatomyBar cell={cell} />
                         </div>
                       )}
-                      empty="No live cells currently use this version."
+                      empty={
+                        pseudoPair
+                          ? 'No live cells currently use this pair.'
+                          : 'No live cells currently use this version.'
+                      }
                     />
                   )}
                   {/* The cells oldest first, paged by their rows and their "more" (the usage

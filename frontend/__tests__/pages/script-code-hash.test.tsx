@@ -463,6 +463,11 @@ describe('ScriptByCodeHashPage', () => {
     expect(screen.queryByText('Code cell deployments')).toBeNull();
     expect(document.body).not.toHaveTextContent('bytecode hash');
     expect(screen.getByText('none')).toBeInTheDocument();
+    // closing commits, F4: its cells' empty state names the pair (it has no version), and the
+    // custodian caption is not drawn with no track under it
+    expect(await screen.findByText('No live cells currently use this pair.')).toBeInTheDocument();
+    expect(screen.queryByText('No live cells currently use this version.')).toBeNull();
+    expect(screen.queryByText(/Custodian track/)).toBeNull();
     expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByText('Resolving script page…')).toBeNull();
   });

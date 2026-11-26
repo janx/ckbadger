@@ -567,7 +567,8 @@ export function ScriptCapacityEvidenceChart({
         markers={chartMarkers}
         formatValue={(value) => formatExactDecimal(value, 'script cell capacity')}
       />
-      {chart.data.length > 0 && (
+      {/* a caption is drawn with what it captions: no track, no caption (closing commits, F4) */}
+      {chart.data.length > 0 && custodyBands.length > 0 && (
         <div
           aria-label="Custodian band aligned with capacity chart days"
           className="text-meta mt-3"

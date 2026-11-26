@@ -168,13 +168,12 @@ describe('a retired reference on the script page (registry 14, D4)', () => {
     expect(within(tier2()).getAllByText(words).length).toBeGreaterThan(0);
     expect(document.body).not.toHaveTextContent('Code versions: 0 binaries');
     expect(document.body).not.toHaveTextContent('No records');
-    // last round, Q5: the Versions heading carries no count and no order note
-    const versions = within(screen.getByRole('region', { name: 'Code versions' })).getByRole(
-      'heading',
-      { level: 2 }
-    );
-    expect(versions).not.toHaveTextContent('0');
-    expect(versions).not.toHaveTextContent('newest first');
+    // last round, Q5: the Versions heading carries no count and no order note; the note is the
+    // heading's sibling (`PromptHeading`), so it is asked of itself (closing commits, F2)
+    const versionsRegion = screen.getByRole('region', { name: 'Code versions' });
+    expect(within(versionsRegion).getByRole('heading', { level: 2 })).not.toHaveTextContent('0');
+    expect(versionsRegion.querySelector('[data-prompt-note]')).toBeNull();
+    expect(versionsRegion).not.toHaveTextContent('newest first');
   });
 
   it('says the retired reference is retired, with no pin note, in its row and in full', async () => {
@@ -289,8 +288,13 @@ describe('a retired type reference with a lineage (registry 14, fix round P2, P7
       { class: 'fixed', lockCellsCount: 3, lockOwnedCapacitySum: '0', referenceCount: 1 },
     ] as ScriptFamilyDetail['codeClasses'];
     serve(family, []);
+    vi.mocked(api.getScriptCapacityChart).mockResolvedValue(fixture.chart as never);
     await renderFamily(family);
     expect(screen.getByRole('region', { name: 'JoyID' })).toHaveTextContent('immutable');
+    // closing commits, F3: the reading speaks of the type id, beside the data reference
+    expect(await screen.findByLabelText('History reading')).toHaveTextContent(
+      'none under its type id since #18,000,000'
+    );
     // the page says what the hero says: no holder of code that can change
     expect(document.body).toHaveTextContent('Who can change its code');
     // and of each class the family has what is true (last round, Q4)
@@ -316,7 +320,7 @@ describe('a retired lineage as the history and the summary read it (registry 14,
     vi.mocked(api.getScriptCapacityChart).mockResolvedValue(fixture.chart as never);
     await renderFamily(family);
     const reading = await screen.findByLabelText('History reading');
-    expect(reading).toHaveTextContent('no code cell since #18,000,000');
+    expect(reading).toHaveTextContent('none under its type id since #18,000,000');
     expect(reading).not.toHaveTextContent('held by');
   });
 
@@ -338,8 +342,13 @@ describe('a retired lineage as the history and the summary read it (registry 14,
       { class: 'one_key', lockCellsCount: 2, lockOwnedCapacitySum: '0', referenceCount: 1 },
     ] as ScriptFamilyDetail['codeClasses'];
     serve(family, []);
+    vi.mocked(api.getScriptCapacityChart).mockResolvedValue(fixture.chart as never);
     await renderFamily(family);
     const summary = screen.getByTestId('script-summary');
+    // closing commits, F3: the reading speaks of the type id, beside the live reference
+    const reading = await screen.findByLabelText('History reading');
+    expect(reading).toHaveTextContent('none under its type id since #18,000,000');
+    expect(reading).not.toHaveTextContent('no code cell since');
     expect(summary).toHaveTextContent(
       /Its type id's last code cell, held by .*, was consumed at #18,000,000, and no code cell stands under it now\./
     );

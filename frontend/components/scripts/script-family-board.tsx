@@ -629,8 +629,8 @@ export function ScriptHistoryReading({
   lineage: readonly ScriptHistoryMarkerApi[] | null;
   numbers: ReadonlyMap<string, number>;
   active: number | null;
-  /** A retired lineage's end (`retiredLineageEnd`): from its day on no code cell stands under the
-   *  type id, and the reading says so, never a holder (last round, Q2). */
+  /** A retired lineage's end (`retiredLineageEnd`): from its day on no code cell stands under its
+   *  type id, and the reading says so of the type id, never a holder (last round, Q2; F3). */
   retiredAt?: ScriptHistoryMarkerApi | null;
 }) {
   const index = active ?? chart.data.length - 1;
@@ -702,7 +702,11 @@ export function ScriptHistoryReading({
               ? [
                   {
                     label: 'code',
-                    value: <>no code cell since {formatBlockNumber(retiredAt.blockNumber)}</>,
+                    // scoped as the caption, the mechanism and the summary are (closing commits,
+                    // F3): beside a live or a data reference only the type id has none
+                    value: (
+                      <>none under its type id since {formatBlockNumber(retiredAt.blockNumber)}</>
+                    ),
                   },
                 ]
               : deployment
