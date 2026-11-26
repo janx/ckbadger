@@ -47,9 +47,8 @@ vi.mock('@/lib/api', async () => {
   return {
     ...actual,
     api: {
-      getTransactionDetail: vi.fn(),
+      getTransactionWithActivity: vi.fn(),
       getTransactionGraph: vi.fn(),
-      getTransactionActivity: vi.fn(),
       getTransactionCellDeps: vi.fn(),
       getTransactionLifecycle: vi.fn(),
       lookupScripts: vi.fn(),
@@ -300,12 +299,23 @@ function expectTxSeals(
   return { head, seam: stamps[0] };
 }
 
+/**
+ * What the page's one read answers (lane A2: `activity=true`), set as the tests set it: the
+ * transaction, and the activity it carries (the activity route's answer for it).
+ */
+let readTx: TransactionDetail;
+let readActivity: GlobalActivity | null;
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockSearchParams = new URLSearchParams();
-  vi.mocked(api.getTransactionDetail).mockResolvedValue(committed());
+  readTx = committed();
+  readActivity = objectActivity();
+  vi.mocked(api.getTransactionWithActivity).mockImplementation(async () => ({
+    ...readTx,
+    activity: readActivity,
+  }));
   vi.mocked(api.lookupScripts).mockResolvedValue(lookup);
-  vi.mocked(api.getTransactionActivity).mockResolvedValue(objectActivity());
   vi.mocked(api.getTransactionGraph).mockResolvedValue({ nodes: [], links: [] });
   vi.mocked(api.getTransactionCellDeps).mockResolvedValue([
     {
@@ -749,7 +759,7 @@ describe('Transaction board, the status strip (lane D2)', () => {
     const tx = { ...committed(), status: 'pending', pendingSince: '2026-10-30T08:14:17Z' };
     for (const key of ['blockNumber', 'blockHash', 'index', 'timestamp', 'confirmations'] as const)
       delete (tx as Partial<TransactionDetail>)[key];
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx as TransactionDetail);
+    readTx = tx as TransactionDetail;
     render(<TransactionDetailPage />);
     const strip = await screen.findByRole('group', { name: 'Transaction status' });
     const facts = factsOf(strip);
@@ -948,36 +958,34 @@ describe('Transaction variants (D4)', () => {
       { blockHash: `0x${'55'.repeat(32)}`, blockNumber: 5 },
       { blockHash: `0x${'66'.repeat(32)}`, blockNumber: 9 },
     ];
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.daoWithdrawRequest,
-        txHash: TX_HASH,
-        protocolActions: [
-          {
-            protocol: 'dao',
-            protocolName: 'Nervos DAO',
-            action: 'withdraw_complete',
-            // each DAO action names its cell's owner (lane exactness, part B6): the withdrawn deposit's
-            metadata: {
-              capacity: '2605000000000',
-              compensation: '17530634165',
-              lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
-            },
+    readTx = tx;
+    readActivity = activityRead({
+      ...feedSamples.daoWithdrawRequest,
+      txHash: TX_HASH,
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_complete',
+          // each DAO action names its cell's owner (lane exactness, part B6): the withdrawn deposit's
+          metadata: {
+            capacity: '2605000000000',
+            compensation: '17530634165',
+            lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
           },
-        ],
-        participants: [
-          // the owner of the withdrawn deposit: the API tags it DAO (TAG_DAO, bit 3), as the indexer
-          // does the party whose cells hold the step (lane P1 follow-up: the fixture carried no tag)
-          {
-            ...feedSamples.daoWithdrawRequest.participants[1],
-            ckbDelta: '-2605000000000',
-            tags: 8,
-          },
-          { ...feedSamples.daoWithdrawRequest.participants[2], ckbDelta: '2622530633229' },
-        ],
-      })
-    );
+        },
+      ],
+      participants: [
+        // the owner of the withdrawn deposit: the API tags it DAO (TAG_DAO, bit 3), as the indexer
+        // does the party whose cells hold the step (lane P1 follow-up: the fixture carried no tag)
+        {
+          ...feedSamples.daoWithdrawRequest.participants[1],
+          ckbDelta: '-2605000000000',
+          tags: 8,
+        },
+        { ...feedSamples.daoWithdrawRequest.participants[2], ckbDelta: '2622530633229' },
+      ],
+    });
     render(<TransactionDetailPage />);
     // Lane P1 follow-up (the review's standing cause, What moved and the lede on a DAO step): the
     // lede says what happened from the activity's own kind, a withdrawal with its compensation
@@ -1012,36 +1020,34 @@ describe('Transaction variants (D4)', () => {
   // What moved writes that party's end as the deposit; the payer is not its holder here.
   it('says a deposit went into the Nervos DAO and who holds it, the figure too', async () => {
     const tx = committed();
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.daoWithdrawRequest,
-        txHash: TX_HASH,
-        protocolActions: [
-          {
-            protocol: 'dao',
-            protocolName: 'Nervos DAO',
-            action: 'deposit',
-            // the deposit's owner (lane exactness, part B6)
-            metadata: {
-              capacity: '12200000000000',
-              lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
-            },
+    readTx = tx;
+    readActivity = activityRead({
+      ...feedSamples.daoWithdrawRequest,
+      txHash: TX_HASH,
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          // the deposit's owner (lane exactness, part B6)
+          metadata: {
+            capacity: '12200000000000',
+            lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
           },
-        ],
-        participants: [
-          {
-            ...feedSamples.daoWithdrawRequest.participants[2],
-            ckbDelta: `-${BigInt('12200000000000') + BigInt(tx.fee)}`,
-          },
-          {
-            ...feedSamples.daoWithdrawRequest.participants[1],
-            ckbDelta: '12200000000000',
-            tags: 8,
-          },
-        ],
-      })
-    );
+        },
+      ],
+      participants: [
+        {
+          ...feedSamples.daoWithdrawRequest.participants[2],
+          ckbDelta: `-${BigInt('12200000000000') + BigInt(tx.fee)}`,
+        },
+        {
+          ...feedSamples.daoWithdrawRequest.participants[1],
+          ckbDelta: '12200000000000',
+          tags: 8,
+        },
+      ],
+    });
     render(<TransactionDetailPage />);
     expect(await screen.findByTestId('tx-summary')).toHaveTextContent(
       `122,000 CKB went into a Nervos DAO deposit held by ${row('r4p74p')}.`
@@ -1067,32 +1073,30 @@ describe('Transaction variants (D4)', () => {
       ckbDelta: (fee: bigint) => string
     ) => {
       const tx = committed();
-      vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
-      vi.mocked(api.getTransactionActivity).mockResolvedValue(
-        activityRead({
-          ...feedSamples.daoWithdrawRequest,
-          txHash: TX_HASH,
-          // the step's owner, the one party (lane exactness, part B6)
-          protocolActions: [
-            {
-              protocol: 'dao',
-              protocolName: 'Nervos DAO',
-              action,
-              metadata: {
-                ...metadata,
-                lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
-              },
+      readTx = tx;
+      readActivity = activityRead({
+        ...feedSamples.daoWithdrawRequest,
+        txHash: TX_HASH,
+        // the step's owner, the one party (lane exactness, part B6)
+        protocolActions: [
+          {
+            protocol: 'dao',
+            protocolName: 'Nervos DAO',
+            action,
+            metadata: {
+              ...metadata,
+              lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
             },
-          ],
-          participants: [
-            {
-              ...feedSamples.daoWithdrawRequest.participants[1],
-              ckbDelta: ckbDelta(BigInt(tx.fee)),
-              tags: 8,
-            },
-          ],
-        })
-      );
+          },
+        ],
+        participants: [
+          {
+            ...feedSamples.daoWithdrawRequest.participants[1],
+            ckbDelta: ckbDelta(BigInt(tx.fee)),
+            tags: 8,
+          },
+        ],
+      });
       return tx;
     };
     const expectStep = async (lede: string, step: string) => {
@@ -1136,28 +1140,26 @@ describe('Transaction variants (D4)', () => {
       tx.outputsCapacity = '2622530633229';
       tx.outputs![0].capacity = '2622530633229';
       tx.fee = '936';
-      vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
-      vi.mocked(api.getTransactionActivity).mockResolvedValue(
-        activityRead({
-          ...feedSamples.daoWithdrawRequest,
-          txHash: TX_HASH,
-          protocolActions: [
-            {
-              protocol: 'dao',
-              protocolName: 'Nervos DAO',
-              action: 'withdraw_complete',
-              metadata: {
-                capacity: '2605000000000',
-                compensation: '17530634165',
-                lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
-              },
+      readTx = tx;
+      readActivity = activityRead({
+        ...feedSamples.daoWithdrawRequest,
+        txHash: TX_HASH,
+        protocolActions: [
+          {
+            protocol: 'dao',
+            protocolName: 'Nervos DAO',
+            action: 'withdraw_complete',
+            metadata: {
+              capacity: '2605000000000',
+              compensation: '17530634165',
+              lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
             },
-          ],
-          participants: [
-            { ...feedSamples.daoWithdrawRequest.participants[1], ckbDelta: '17530633229', tags: 8 },
-          ],
-        })
-      );
+          },
+        ],
+        participants: [
+          { ...feedSamples.daoWithdrawRequest.participants[1], ckbDelta: '17530633229', tags: 8 },
+        ],
+      });
       await expectStep(
         `${row('r4p74p')} withdrew 26,050 CKB from the Nervos DAO, with 175.3 CKB of compensation.`,
         'Nervos DAO withdrawal 26,050 CKB'
@@ -1176,46 +1178,44 @@ describe('Transaction variants (D4)', () => {
     tx.outputsCapacity = '2622530633229';
     tx.outputs![0].capacity = '2622530633229';
     tx.fee = '936';
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead<GlobalActivity>({
-        ...feedSamples.daoWithdrawRequest,
-        txHash: TX_HASH,
-        protocolActions: [
-          {
-            protocol: 'dao',
-            protocolName: 'Nervos DAO',
-            action: 'deposit',
-            metadata: {
-              capacity: '12200000000000',
-              lockHash: feedSamples.daoWithdrawRequest.participants[2].lockHash!.slice(2),
-            },
+    readTx = tx;
+    readActivity = activityRead<GlobalActivity>({
+      ...feedSamples.daoWithdrawRequest,
+      txHash: TX_HASH,
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          metadata: {
+            capacity: '12200000000000',
+            lockHash: feedSamples.daoWithdrawRequest.participants[2].lockHash!.slice(2),
           },
-          {
-            protocol: 'dao',
-            protocolName: 'Nervos DAO',
-            action: 'withdraw_complete',
-            metadata: {
-              capacity: '2605000000000',
-              compensation: '17530634165',
-              lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
-            },
+        },
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_complete',
+          metadata: {
+            capacity: '2605000000000',
+            compensation: '17530634165',
+            lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
           },
-        ],
-        participants: [
-          {
-            ...feedSamples.daoWithdrawRequest.participants[1],
-            ckbDelta: '-12182469366771',
-            tags: 8,
-          },
-          {
-            ...feedSamples.daoWithdrawRequest.participants[2],
-            ckbDelta: '12200000000000',
-            tags: 8,
-          },
-        ],
-      })
-    );
+        },
+      ],
+      participants: [
+        {
+          ...feedSamples.daoWithdrawRequest.participants[1],
+          ckbDelta: '-12182469366771',
+          tags: 8,
+        },
+        {
+          ...feedSamples.daoWithdrawRequest.participants[2],
+          ckbDelta: '12200000000000',
+          tags: 8,
+        },
+      ],
+    });
     render(<TransactionDetailPage />);
     const summary = await screen.findByTestId('tx-summary');
     expect(summary).toHaveTextContent(
@@ -1280,7 +1280,7 @@ describe('Transaction variants (D4)', () => {
     };
 
     it('says the genesis cellbase created the chain’s first cells', async () => {
-      vi.mocked(api.getTransactionDetail).mockResolvedValue(cellbase(0));
+      readTx = cellbase(0);
       render(<TransactionDetailPage />);
       const summary = await screen.findByTestId('tx-summary');
       expect(summary).toHaveTextContent(
@@ -1295,7 +1295,7 @@ describe('Transaction variants (D4)', () => {
     });
 
     it('says block 5’s cellbase pays no reward because genesis earns none', async () => {
-      vi.mocked(api.getTransactionDetail).mockResolvedValue(cellbase(5));
+      readTx = cellbase(5);
       render(<TransactionDetailPage />);
       const summary = await screen.findByTestId('tx-summary');
       expect(summary).toHaveTextContent(
@@ -1310,7 +1310,7 @@ describe('Transaction variants (D4)', () => {
 
   it('shows a cellbase with its block reward source, decoded witness and no proposal (TX-23, TX-35)', async () => {
     const message = `0x${Buffer.from('0.210.0 (860c9bb 2026-09-21) ').toString('hex')}0011223344556677`;
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    readTx = {
       ...committed(),
       isCellbase: true,
       fee: '0',
@@ -1362,7 +1362,7 @@ describe('Transaction variants (D4)', () => {
       cellbaseWitness: { lock: lockScript(`0x${'ab'.repeat(20)}`), message },
       feePaidBy: [],
       pays: { number: 89, hash: '0x' + '89'.repeat(32) },
-    } as TransactionDetail);
+    } as TransactionDetail;
     vi.mocked(api.getBlock).mockResolvedValue({
       number: 101,
       minerMessage: message,
@@ -1438,7 +1438,10 @@ describe('Transaction variants (D4)', () => {
       )
     );
     expect(screen.getByTestId('tx-groups-ran')).toHaveTextContent('a cellbase runs no script');
-    expect(api.getTransactionActivity).not.toHaveBeenCalled();
+    // its answer carries its activity too (lane A2: the activity route answers a cellbase), and the
+    // page does not draw it: a cellbase's head is the block it pays (it read none before)
+    expect(screen.queryByRole('heading', { name: 'What moved' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
     expect(api.getTransactionLifecycle).not.toHaveBeenCalled();
   });
 
@@ -1499,7 +1502,7 @@ describe('Transaction variants (D4)', () => {
       feePaidBy: [],
       pays: { number: 89, hash: '0x' + '89'.repeat(32) },
     } as TransactionDetail;
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(cellbase);
+    readTx = cellbase;
     vi.mocked(api.getBlock).mockResolvedValue({
       number: 101,
       minerMessage: message,
@@ -1518,7 +1521,7 @@ describe('Transaction variants (D4)', () => {
     const tx = { ...committed(), status: 'pending', pendingSince: '2026-10-30T08:14:17Z' };
     for (const key of ['blockNumber', 'blockHash', 'index', 'timestamp', 'confirmations'] as const)
       delete (tx as Partial<TransactionDetail>)[key];
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx as TransactionDetail);
+    readTx = tx as TransactionDetail;
     render(<TransactionDetailPage />);
     expect(await screen.findByTestId('tx-groups-ran')).toHaveTextContent('will run when committed');
     expect(screen.queryByText(/0 ran/)).not.toBeInTheDocument();
@@ -1579,7 +1582,7 @@ describe('Transaction variants (D4)', () => {
     const tx = { ...committed(), status: 'pending', pendingSince: '2026-10-30T08:14:17Z' };
     for (const key of ['blockNumber', 'blockHash', 'index', 'timestamp', 'confirmations'] as const)
       delete (tx as Partial<TransactionDetail>)[key];
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx as TransactionDetail);
+    readTx = tx as TransactionDetail;
     render(<TransactionDetailPage />);
     await screen.findByTestId('tx-groups-ran');
     expect(screen.getAllByRole('heading', { name: /script groups/i })).toHaveLength(1);
@@ -1609,7 +1612,7 @@ describe('Transaction board, R2b-a fields', () => {
   it('names an output lock on the default code hash by data as its tile does', async () => {
     const base = committed();
     const lock = { codeHash: LOCK_CODE_HASH, hashType: 'data', args: `0x${'22'.repeat(20)}` };
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    readTx = {
       ...base,
       outputs: [
         {
@@ -1620,7 +1623,7 @@ describe('Transaction board, R2b-a fields', () => {
           lockArgsDecodeError: 'args not read for this hash type',
         },
       ],
-    } as TransactionDetail);
+    } as TransactionDetail;
     render(<TransactionDetailPage />);
     const tile = await screen.findByTestId('tx-io-output-0');
     await waitFor(() => expect(tile).toHaveTextContent('lock 0x9bd7e06f…a3cce8 by data'));
@@ -1635,12 +1638,12 @@ describe('Transaction board, R2b-a fields', () => {
   it('fails the Cells section and the output’s lock fact in place, the page drawn', async () => {
     const base = committed();
     const joy = seededAddress('joyout', JOYID_CODE_HASH);
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    readTx = {
       ...base,
       outputs: [
         { ...base.outputs![0], address: joy, lockArgsDecoded: null, lockArgsDecodeError: 'odd' },
       ],
-    } as TransactionDetail);
+    } as TransactionDetail;
     render(<TransactionDetailPage />);
     const cells = await screen.findByRole('heading', { name: /^Cells/ });
     expect(cells.closest('section')).toHaveTextContent(
@@ -1656,7 +1659,7 @@ describe('Transaction board, R2b-a fields', () => {
     const base = committed();
     const shadow = `0x31da${'00'.repeat(28)}5d74`;
     const joyidReason = 'JoyID: args are 23 bytes, layout subType(2) + pubkeyHash(20) expects 22';
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    readTx = {
       ...base,
       inputs: [
         {
@@ -1687,7 +1690,7 @@ describe('Transaction board, R2b-a fields', () => {
           lockArgsDecodeError: null,
         },
       ],
-    } as TransactionDetail);
+    } as TransactionDetail;
     render(<TransactionDetailPage />);
     await screen.findByTestId('tx-io-output-0');
     // A misfit lock says why its args were not decoded, quietly, in place of the fields.
@@ -1707,7 +1710,7 @@ describe('Transaction board, R2b-a fields', () => {
 
   it('names a CoBuild proxy action and shows the script info hash of an undeclared one (R-7, TX-36)', async () => {
     const base = committed();
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    readTx = {
       ...base,
       witnessDetails: [
         base.witnessDetails![0],
@@ -1731,7 +1734,7 @@ describe('Transaction board, R2b-a fields', () => {
           ],
         },
       ],
-    } as TransactionDetail);
+    } as TransactionDetail;
     render(<TransactionDetailPage />);
     const w1 = await screen.findByTestId('tx-witness-item-1');
     await waitFor(() =>
@@ -1742,38 +1745,36 @@ describe('Transaction board, R2b-a fields', () => {
   });
 
   it('names the type scripts a plain script call ran (TX-11)', async () => {
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.objectTransfer,
-        recognizedTypes: [],
-        txHash: TX_HASH,
-        typeCalls: [
-          {
-            typeCodeHash: '0xtime',
-            typeHashType: 'type',
-            typeArgs: '0x02',
-            scriptHash: '0xs1',
-            scriptName: '.bit Time Index State',
-          },
-          {
-            typeCodeHash: '0xinfo',
-            typeHashType: 'type',
-            typeArgs: '0x02',
-            scriptHash: '0xs2',
-            scriptName: '.bit Time Info',
-          },
-        ],
-        lockCalls: [],
-        participants: [
-          {
-            ...feedSamples.objectTransfer.participants[0],
-            ckbDelta: '-64119',
-            usedDelta: '0',
-            itemDeltas: [],
-          },
-        ],
-      })
-    );
+    readActivity = activityRead({
+      ...feedSamples.objectTransfer,
+      recognizedTypes: [],
+      txHash: TX_HASH,
+      typeCalls: [
+        {
+          typeCodeHash: '0xtime',
+          typeHashType: 'type',
+          typeArgs: '0x02',
+          scriptHash: '0xs1',
+          scriptName: '.bit Time Index State',
+        },
+        {
+          typeCodeHash: '0xinfo',
+          typeHashType: 'type',
+          typeArgs: '0x02',
+          scriptHash: '0xs2',
+          scriptName: '.bit Time Info',
+        },
+      ],
+      lockCalls: [],
+      participants: [
+        {
+          ...feedSamples.objectTransfer.participants[0],
+          ckbDelta: '-64119',
+          usedDelta: '0',
+          itemDeltas: [],
+        },
+      ],
+    });
     render(<TransactionDetailPage />);
     // re-pinned on purpose (lane D2, gate D0′'s "said once"): the fee sentence ("ckb1…xxxxxxxx
     // paid a 0.00064119 CKB fee.") is gone; the payer and the fee stand in the status strip
@@ -1796,29 +1797,27 @@ describe('Transaction board, R2b-a fields', () => {
   // the amount"): the summary states how much moved, from the flows the figure draws, in the
   // summary form, its exact value in its title and in the balance table.
   it('states how much CKB moved, cut to the summary form, its exact value in its title (P1)', async () => {
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.objectTransfer,
-        recognizedTypes: [],
-        txHash: TX_HASH,
-        typeCalls: [],
-        lockCalls: [],
-        participants: [
-          {
-            ...feedSamples.objectTransfer.participants[0],
-            ckbDelta: '-66959187575',
-            usedDelta: '0',
-            itemDeltas: [],
-          },
-          {
-            ...feedSamples.objectTransfer.participants[1],
-            ckbDelta: '66959123456',
-            usedDelta: '0',
-            itemDeltas: [],
-          },
-        ],
-      })
-    );
+    readActivity = activityRead({
+      ...feedSamples.objectTransfer,
+      recognizedTypes: [],
+      txHash: TX_HASH,
+      typeCalls: [],
+      lockCalls: [],
+      participants: [
+        {
+          ...feedSamples.objectTransfer.participants[0],
+          ckbDelta: '-66959187575',
+          usedDelta: '0',
+          itemDeltas: [],
+        },
+        {
+          ...feedSamples.objectTransfer.participants[1],
+          ckbDelta: '66959123456',
+          usedDelta: '0',
+          itemDeltas: [],
+        },
+      ],
+    });
     render(<TransactionDetailPage />);
     const summary = await screen.findByTestId('tx-summary');
     // what reached the receiver, 669.59123456 CKB, cut to two places; the fee is the strip's
@@ -1836,15 +1835,15 @@ describe('Transaction board, R2b-a fields', () => {
   });
 
   it('states a token’s amount in its own units, in the summary form (P1)', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    readTx = {
       ...committed(),
       fee: '8888',
       outputsCapacity: '55499991112',
-    });
-    vi.mocked(api.getTransactionActivity).mockResolvedValue({
+    };
+    readActivity = {
       ...feedSamples.tokenTransfer,
       txHash: TX_HASH,
-    });
+    };
     render(<TransactionDetailPage />);
     const summary = await screen.findByTestId('tx-summary');
     // 36,583.46853885 Seal, cut to whole tokens from 1,000 up; re-pinned (lane P1, third round,
@@ -1882,8 +1881,8 @@ describe('Transaction board, R2b-a fields', () => {
       });
     };
     const lede = async (activity: GlobalActivity) => {
-      vi.mocked(api.getTransactionDetail).mockResolvedValue({ ...committed(), fee: '8888' });
-      vi.mocked(api.getTransactionActivity).mockResolvedValue(activity);
+      readTx = { ...committed(), fee: '8888' };
+      readActivity = activity;
       render(<TransactionDetailPage />);
       return screen.findByTestId('tx-summary');
     };
@@ -1915,24 +1914,22 @@ describe('Transaction board, R2b-a fields', () => {
   // Lane P1, third round (review p-logic-chain NOTE 2): the DAO sentences were skipped when an item
   // moved (an iCKB deposit said only its iCKB); they are said beside the item.
   it('says a Nervos DAO step beside an item that moved', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({ ...committed(), fee: '8888' });
+    readTx = { ...committed(), fee: '8888' };
     const [to, from] = feedSamples.tokenTransfer.participants;
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.tokenTransfer,
-        txHash: TX_HASH,
-        recognizedTypes: [ITEM_TYPE.xudt, ITEM_TYPE.dao],
-        protocolActions: [
-          {
-            protocol: 'dao',
-            protocolName: 'Nervos DAO',
-            action: 'deposit',
-            metadata: { capacity: '12200000000000', lockHash: to.lockHash!.slice(2) },
-          },
-        ],
-        participants: [{ ...to, tags: 1 | 8 }, { ...from }],
-      })
-    );
+    readActivity = activityRead({
+      ...feedSamples.tokenTransfer,
+      txHash: TX_HASH,
+      recognizedTypes: [ITEM_TYPE.xudt, ITEM_TYPE.dao],
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          metadata: { capacity: '12200000000000', lockHash: to.lockHash!.slice(2) },
+        },
+      ],
+      participants: [{ ...to, tags: 1 | 8 }, { ...from }],
+    });
     render(<TransactionDetailPage />);
     const summary = await screen.findByTestId('tx-summary');
     expect(summary).toHaveTextContent(
@@ -1948,23 +1945,21 @@ describe('Transaction board, R2b-a fields', () => {
   // it): the lede says it once, and the figure and the one-party table, which said nothing else,
   // are not drawn.
   it('says in one line that only the fee moved, and draws no figure or table that restates it (P1)', async () => {
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.objectTransfer,
-        recognizedTypes: [],
-        txHash: TX_HASH,
-        typeCalls: [],
-        lockCalls: [],
-        participants: [
-          {
-            ...feedSamples.objectTransfer.participants[0],
-            ckbDelta: '-64119',
-            usedDelta: '0',
-            itemDeltas: [],
-          },
-        ],
-      })
-    );
+    readActivity = activityRead({
+      ...feedSamples.objectTransfer,
+      recognizedTypes: [],
+      txHash: TX_HASH,
+      typeCalls: [],
+      lockCalls: [],
+      participants: [
+        {
+          ...feedSamples.objectTransfer.participants[0],
+          ckbDelta: '-64119',
+          usedDelta: '0',
+          itemDeltas: [],
+        },
+      ],
+    });
     render(<TransactionDetailPage />);
     const summary = await screen.findByTestId('tx-summary');
     expect(summary).toHaveTextContent(
@@ -1977,29 +1972,27 @@ describe('Transaction board, R2b-a fields', () => {
   });
 
   it('keeps the balance table when several locks shared the fee, and says "their" (P1)', async () => {
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(
-      activityRead({
-        ...feedSamples.objectTransfer,
-        recognizedTypes: [],
-        txHash: TX_HASH,
-        typeCalls: [],
-        lockCalls: [],
-        participants: [
-          {
-            ...feedSamples.objectTransfer.participants[0],
-            ckbDelta: '-60000',
-            usedDelta: '0',
-            itemDeltas: [],
-          },
-          {
-            ...feedSamples.objectTransfer.participants[1],
-            ckbDelta: '-4119',
-            usedDelta: '0',
-            itemDeltas: [],
-          },
-        ],
-      })
-    );
+    readActivity = activityRead({
+      ...feedSamples.objectTransfer,
+      recognizedTypes: [],
+      txHash: TX_HASH,
+      typeCalls: [],
+      lockCalls: [],
+      participants: [
+        {
+          ...feedSamples.objectTransfer.participants[0],
+          ckbDelta: '-60000',
+          usedDelta: '0',
+          itemDeltas: [],
+        },
+        {
+          ...feedSamples.objectTransfer.participants[1],
+          ckbDelta: '-4119',
+          usedDelta: '0',
+          itemDeltas: [],
+        },
+      ],
+    });
     render(<TransactionDetailPage />);
     const summary = await screen.findByTestId('tx-summary');
     expect(summary).toHaveTextContent(
@@ -2049,7 +2042,7 @@ describe('What moved (the asset flows, review 2026-11-03 v2)', () => {
     const giverAddress = feedSamples.objectTransfer.participants[0].address!;
     tx.inputs![0].address = giverAddress;
     tx.inputs![0].lock = addressScript(giverAddress);
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    readTx = tx;
     render(<TransactionDetailPage />);
     const frame = await screen.findByTestId('tx-what-moved');
     const [object] = within(frame).getAllByRole('group');

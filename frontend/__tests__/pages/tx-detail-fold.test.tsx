@@ -27,9 +27,8 @@ vi.mock('@/lib/api', async () => {
   return {
     ...actual,
     api: {
-      getTransactionDetail: vi.fn(),
+      getTransactionWithActivity: vi.fn(),
       getTransactionGraph: vi.fn(),
-      getTransactionActivity: vi.fn(),
       getTransactionCellDeps: vi.fn(),
       getTransactionLifecycle: vi.fn(),
       lookupScripts: vi.fn(),
@@ -64,9 +63,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockSearchParams = new URLSearchParams();
   mockHash = '';
-  vi.mocked(api.getTransactionDetail).mockResolvedValue(longDeposit());
+  // the page's one read (lane A2); its activity null, as these tests read it before
+  vi.mocked(api.getTransactionWithActivity).mockResolvedValue({ ...longDeposit(), activity: null });
   vi.mocked(api.lookupScripts).mockResolvedValue({});
-  vi.mocked(api.getTransactionActivity).mockResolvedValue(null);
   vi.mocked(api.getTransactionGraph).mockResolvedValue({ nodes: [], links: [] });
   vi.mocked(api.getTransactionCellDeps).mockResolvedValue([]);
   vi.mocked(api.getTransactionLifecycle).mockResolvedValue({
