@@ -13316,6 +13316,15 @@ async fn an_identity_collection_row_rolls_back_into_a_multi_block_batch() {
         Some(3),
         "the fork at block 2 cuts the two-day batch; block 3 seals the first day"
     );
+    // and no other fork of the plan gets the journal exemption (last round, T4): a chain extended
+    // past another UTC+8 midnight would otherwise grant it silently
+    for fork in forks.iter().copied().filter(|&fork| fork != 2) {
+        assert_eq!(
+            sealer_of_the_cut_two_day_batch(&chain, &two_a_batch, fork),
+            None,
+            "fork {fork} cuts no two-day batch: it is held to the whole dump"
+        );
+    }
     assert_rollback_properties_across_days_inside_batches(&chain, &two_a_batch, last, &forks).await;
 }
 
