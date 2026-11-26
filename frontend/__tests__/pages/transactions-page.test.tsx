@@ -16,6 +16,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { createTestQueryClient, render } from '@/__tests__/utils/test-utils';
 import { QueryClientProvider } from '@tanstack/react-query';
+import userEvent from '@testing-library/user-event';
 import { FRESH_ROW_CLASS } from '@/hooks/useLiveHead';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { dailyActivities, feedSamples } from '@/__tests__/msw/fixtures/home';
@@ -1994,6 +1995,21 @@ describe('TransactionsPage · the one clock (polish M2)', () => {
     const rows = within(screen.getByRole('table', { name: 'Cellbases' })).getAllByRole('row');
     expect(rows[1]).toHaveClass(FRESH_ROW_CLASS);
     expect(rows[2]).not.toHaveClass(FRESH_ROW_CLASS);
+  });
+
+  // READ-A A3: focus stands at the list's top after the line, and Tab goes into the first row.
+  it('puts focus at the list’s top when the line lets the transactions in, and Tab reaches the first row', async () => {
+    Object.defineProperty(window, 'scrollY', { value: 900, writable: true, configurable: true });
+    const user = userEvent.setup();
+    const advance = renderAtTip(2_006);
+    await waitFor(() => expect(blocks()).toEqual(['#1,006', '#1,005', '#1,004']));
+    advance(7);
+    await user.click(await screen.findByRole('button', { name: '1 new transaction' }));
+    const top = screen.getByTestId('new-rows-focus');
+    expect(document.activeElement).toBe(top);
+    expect(top).toHaveTextContent('1 new transaction entered at the top of the list');
+    await user.tab();
+    expect(document.activeElement).toHaveAttribute('href', `/mainnet/tx/${hashOf(7)}`);
   });
 
   it('does not move on page 2 when the tip moves', async () => {

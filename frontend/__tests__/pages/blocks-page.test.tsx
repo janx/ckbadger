@@ -13,6 +13,7 @@ import {
 import { contentPx, gapPx } from '@/__tests__/utils/tailwind-box';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
+import userEvent from '@testing-library/user-event';
 import { resourceScale } from '@/components/blocks/block-visual';
 import { formatTick } from '@/lib/chart-ticks';
 import { createTestQueryClient, render } from '../utils/test-utils';
@@ -1561,6 +1562,23 @@ describe('BlocksPage · the one clock (polish M2)', () => {
     expect(rows()[0]).toHaveClass(FRESH_ROW_CLASS);
     expect(rows()[1]).toHaveClass(FRESH_ROW_CLASS);
     expect(screen.queryByRole('button', { name: /new block/ })).toBeNull();
+  });
+
+  // READ-A A3: the line unmounts when it is used; focus stands at the list's top, which says what
+  // entered, and the next Tab goes into the first row.
+  it('puts focus at the list’s top when the line lets the blocks in, and Tab reaches the first row', async () => {
+    Object.defineProperty(window, 'scrollY', { value: 600, writable: true, configurable: true });
+    const user = userEvent.setup();
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    advance(105);
+    advance(106);
+    await user.click(await screen.findByRole('button', { name: '2 new blocks' }));
+    const top = screen.getByTestId('new-rows-focus');
+    expect(document.activeElement).toBe(top);
+    expect(top).toHaveTextContent('2 new blocks entered at the top of the list');
+    await user.tab();
+    expect(document.activeElement).toHaveAttribute('href', '/mainnet/blocks/106');
   });
 
   it('does not move on page 2 when the tip moves', async () => {

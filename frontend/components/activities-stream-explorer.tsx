@@ -24,7 +24,7 @@ import { DEFAULT_PAGE_SIZE } from '@/lib/pagination';
 import { usePageSize } from '@/hooks/usePageSize';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { useClockTime } from '@/components/ui/utc8-date';
-import { NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
+import { NewRowsFocus, NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 const POLL_INTERVAL_MS = 10_000;
@@ -91,6 +91,15 @@ function safeWindowScrollTo(options: ScrollToOptions) {
 
 function itemKey(activity: GlobalActivity): string {
   return activity.txHash;
+}
+
+/**
+ * Where an activity stands in the stream (READ-A A8): its transaction at its place, the block and
+ * the index the stream's cursor names (`block:index`; a row carries no block hash). A reorged
+ * block's transactions are mostly mined again in another block, and are then at another place.
+ */
+function activityAt(activity: GlobalActivity): string {
+  return `${activity.txHash}@${activity.blockNumber}:${activity.txIndex}`;
 }
 
 function toActivityDate(timestamp: string): Date {
@@ -169,12 +178,13 @@ export function drawnAnchors(
 
 /**
  * The stream's head as it is now (useStreamHead's read): its rows from the top, page by page, down
- * to the first row the stream already holds (`knownKeys`), that row included, so the read knows
- * what it covered; or down to the stream's end when it holds none of them.
+ * to the first row that still stands where the stream holds it (`knownPlaces`, by `activityAt`),
+ * that row included, so the read knows what it covered; or down to the stream's end when it meets
+ * none of them.
  */
 async function readHeadActivities(
   filter: GlobalActivityFilter,
-  knownKeys: ReadonlySet<string>
+  knownPlaces: ReadonlySet<string>
 ): Promise<GlobalActivity[]> {
   let cursor: string | undefined;
   const head: GlobalActivity[] = [];
@@ -191,7 +201,7 @@ async function readHeadActivities(
 
     for (const activity of page.data) {
       head.push(activity);
-      if (knownKeys.has(itemKey(activity))) {
+      if (knownPlaces.has(activityAt(activity))) {
         return head;
       }
     }
@@ -351,6 +361,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
   const head = useStreamHead({
     rows: baseItems,
     rowKey: itemKey,
+    rowAt: activityAt,
     list: selectedFilter,
     queryKey: ['global-activities-stream-head', selectedFilter],
     read: (known) => readHeadActivities(selectedFilter, known),
@@ -436,7 +447,12 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
         >
           {/* the one line of a list that follows the head (the blocks and transactions lists'
               too): the rows that came above while the reader was down the stream */}
-          <NewRowsLine count={live.waiting} noun={['activity', 'activities']} onShow={live.show} />
+          <NewRowsLine
+            count={live.waiting}
+            more={live.more}
+            noun={['activity', 'activities']}
+            onShow={live.show}
+          />
 
           <ActivityStreamToolbar
             selectedFilter={selectedFilter}
@@ -464,6 +480,14 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
             <div data-role="list-period" className="text-text-dim text-small pt-3">
               the latest · newest first · by day (UTC+8)
             </div>
+            {/* the stream's top, right before its first row: focus stands here once the line has
+                let the rows in, so the next Tab goes into the first row (past the filter) */}
+            <NewRowsFocus
+              ref={live.rowsTop.ref}
+              said={live.rowsTop.said}
+              onBlur={live.rowsTop.onBlur}
+              noun={['activity', 'activities']}
+            />
             {/* Readability B4: each day's rows, under its divider, with their runs folded; a run
                 folds within its day and across the older pages appended to it. */}
             {groups.map(({ key, label, items }, at) => (

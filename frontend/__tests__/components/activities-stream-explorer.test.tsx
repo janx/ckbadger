@@ -15,6 +15,7 @@ import { formatTimeAgo, formatUtc8DateTime } from '@/lib/utils';
 import { BELOW_STICKY_HEADER } from '@/components/layout/sticky-header';
 import { loadUnderStillClock, tick } from '@/__tests__/utils/still-clock';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import {
   activityRead,
@@ -803,6 +804,65 @@ describe('ActivitiesStreamExplorer', () => {
     expect(screen.getByText(exactAmount('+4 CKB'))).toBeInTheDocument();
   });
 
+  // READ-A A3: the line unmounts when it is used; focus stands at the stream's top, right before
+  // its first row (past the filter), and the next Tab goes into the first row.
+  it('puts focus at the stream’s top when the line lets the activities in, and Tab reaches the first row', async () => {
+    Object.defineProperty(window, 'scrollY', { value: 500, writable: true, configurable: true });
+    vi.mocked(api.getGlobalActivities)
+      .mockResolvedValueOnce(
+        pagedRead({
+          data: [
+            makeActivity({
+              txHash: '0xolder-head',
+              participants: [makeParticipant({ address: seededAddress('old'), ckbDelta: '-1' })],
+              blockNumber: 900,
+            }),
+          ],
+          limit: DEFAULT_PAGE_SIZE,
+          hasMore: false,
+          nextCursor: null,
+        })
+      )
+      .mockResolvedValue(
+        pagedRead({
+          data: [
+            makeActivity({
+              txHash: '0xnew-head',
+              typeCalls: [
+                {
+                  typeCodeHash: `0x${'6b'.repeat(32)}`,
+                  typeHashType: 'type',
+                  typeArgs: '0x00',
+                  scriptHash: `0x${'6b'.repeat(31)}00`,
+                  scriptName: 'Script 6b',
+                },
+              ],
+              participants: [makeParticipant({ address: seededAddress('new'), ckbDelta: '-1' })],
+              blockNumber: 901,
+            }),
+            makeActivity({
+              txHash: '0xolder-head',
+              participants: [makeParticipant({ address: seededAddress('old'), ckbDelta: '-1' })],
+              blockNumber: 900,
+            }),
+          ],
+          limit: DEFAULT_PAGE_SIZE,
+          hasMore: false,
+          nextCursor: null,
+        })
+      );
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    render(<ActivitiesStreamExplorer />);
+    await user.click(await screen.findByRole('button', { name: '1 new activity' }));
+    const top = screen.getByTestId('new-rows-focus');
+    expect(document.activeElement).toBe(top);
+    expect(top).toHaveTextContent('1 new activity entered at the top of the list');
+    await user.tab();
+    const first = document.querySelector('[data-feed-row="0xnew-head"]') as HTMLElement;
+    expect(first.contains(document.activeElement)).toBe(true);
+  });
+
   it('drains more than one head page before buffering new activities', async () => {
     Object.defineProperty(window, 'scrollY', {
       value: 500,
@@ -1043,6 +1103,87 @@ describe('ActivitiesStreamExplorer', () => {
 
     await waitFor(() => expect(drawn()).toContain('0xreorged'));
     await waitFor(() => expect(drawn()).toEqual(['0xreplacement', '0xstays']));
+  });
+
+  // READ-A A8: a two-block reorg. Blocks 100 and 101 were replaced; 0xremined (101) was mined
+  // again in 102, 0xdropped (100) was not. The head read stopped at the first transaction it knew
+  // by hash, so 0xdropped stayed, and 0xremined kept its orphaned block. A row is known only at its
+  // place: the same transaction in the same block at the same index.
+  it('drops a transaction a two-block reorg dropped and moves one it mined again', async () => {
+    const call = (code: string) => [
+      {
+        typeCodeHash: `0x${code.repeat(32)}`,
+        typeHashType: 'type' as const,
+        typeArgs: '0x00',
+        scriptHash: `0x${code.repeat(31)}00`,
+        scriptName: `Script ${code}`,
+      },
+    ];
+    const stays = makeActivity({
+      txHash: '0xstays',
+      typeCalls: call('5a'),
+      participants: [makeParticipant({ address: seededAddress('stays'), ckbDelta: '-1' })],
+      blockNumber: 99,
+      txIndex: 1,
+    });
+    const remined = (blockNumber: number) =>
+      makeActivity({
+        txHash: '0xremined',
+        participants: [makeParticipant({ address: seededAddress('remined'), ckbDelta: '-1' })],
+        blockNumber,
+        txIndex: 1,
+      });
+    vi.mocked(api.getGlobalActivities)
+      .mockResolvedValueOnce(
+        pagedRead({
+          data: [
+            remined(101),
+            makeActivity({
+              txHash: '0xdropped',
+              typeCalls: call('7c'),
+              participants: [
+                makeParticipant({ address: seededAddress('dropped'), ckbDelta: '-1' }),
+              ],
+              blockNumber: 100,
+              txIndex: 1,
+            }),
+            stays,
+          ],
+          limit: DEFAULT_PAGE_SIZE,
+          hasMore: false,
+          nextCursor: null,
+        })
+      )
+      .mockResolvedValue(
+        pagedRead({
+          data: [
+            makeActivity({
+              txHash: '0xnew',
+              typeCalls: call('6b'),
+              participants: [makeParticipant({ address: seededAddress('new'), ckbDelta: '-1' })],
+              blockNumber: 102,
+              txIndex: 2,
+            }),
+            remined(102),
+            stays,
+          ],
+          limit: DEFAULT_PAGE_SIZE,
+          hasMore: false,
+          nextCursor: null,
+        })
+      );
+    const drawn = () =>
+      Array.from(document.querySelectorAll('[data-feed-row]')).map((row) =>
+        row.getAttribute('data-feed-row')
+      );
+
+    render(<ActivitiesStreamExplorer />);
+
+    await waitFor(() => expect(drawn()).toEqual(['0xremined', '0xdropped', '0xstays']));
+    await waitFor(() => expect(drawn()).toEqual(['0xnew', '0xremined', '0xstays']));
+    const moved = document.querySelector('[data-feed-row="0xremined"]') as HTMLElement;
+    expect(within(moved).getByText('#102')).toBeInTheDocument();
+    expect(within(moved).queryByText('#101')).toBeNull();
   });
 
   it('shows a soft head refresh warning without clearing visible rows', async () => {
