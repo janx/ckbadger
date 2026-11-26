@@ -3,6 +3,7 @@ import { TopicCharts } from '@/components/charts/topic-charts';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { DetailLayout } from '@/components/ui/detail-layout';
 import { FilterChips, type FilterValue } from '@/components/ui/filter-chips';
@@ -165,9 +166,7 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
   // the charts line down the first screen (0.06 on the review's run). Both are fast reads (69 and
   // 10 ms there). Only the page's first draw waits: a later class, filter, sort, search or page
   // says it is loading in the list's place, as before.
-  const [listAnswered, setListAnswered] = useState(false);
-  if (!listAnswered && !isAwaited(assets)) setListAnswered(true);
-  const firstAnswer = isAwaited(summary) || !listAnswered;
+  const firstAnswer = !useAnsweredOnce(isAwaited(summary) || isAwaited(assets));
   const classLabel = INVENTORY_CLASSES.find((c) => c.key === assetType)!.label;
   // the shown page's figures (lib/pagination.ts); nothing for one page, an empty page past the
   // end its place and a way back (lane c2-finish, 1b)

@@ -6,6 +6,7 @@ import { NotFoundPage } from '@/components/not-found-page';
 import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeleton } from '@/components/ui/detail-skeleton';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
 import Link from '@/components/ui/link';
@@ -223,10 +224,10 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
   // loads.
   const historyRead =
     tab === 'activities' ? activities : tab === 'transactions' ? transactions : cells;
-  const [historyAnswered, setHistoryAnswered] = useState(false);
-  if (!historyAnswered && lockHash && !isAwaited(historyRead)) setHistoryAnswered(true);
-  const firstScreenAwaited =
-    !historyAnswered || isAwaited(holdings) || isAwaited(names) || isAwaited(fiber);
+  // the address read first: the others are asked once it has answered
+  const firstScreenAwaited = !useAnsweredOnce(
+    [address, historyRead, holdings, names, fiber].some(isAwaited)
+  );
   // C14 (Address.dc.html): every filter chip carries its count — one one-row page per filter.
   // Asked once the first screen has answered: a filter's count is a slow read on an address with
   // many activities (1.1–1.5 s each for ckb1…hqqsv05e, 2026-11-27), and seven of them at once held

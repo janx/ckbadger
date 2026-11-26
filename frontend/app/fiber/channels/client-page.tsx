@@ -3,6 +3,7 @@
 import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
 import {
   FiberPartiesNote,
@@ -359,9 +360,7 @@ export default function FiberChannelsPage() {
   // pushed the channels and the evidence down the first screen (0.50 on the review's run). Both
   // are fast reads (52 and 12 ms there). Only the page's first draw waits: a later state or page of
   // the list says it is loading in the list's place, as before.
-  const [listAnswered, setListAnswered] = useState(false);
-  if (!listAnswered && !isAwaited(channels)) setListAnswered(true);
-  const firstAnswer = isAwaited(network) || !listAnswered;
+  const firstAnswer = !useAnsweredOnce(isAwaited(network) || isAwaited(channels));
   const summary = firstAnswer ? undefined : network.data?.summary;
   // where the ranked list stands (lib/pagination.ts): the rows shown of the response's total at
   // its page size, the page the response was asked as (the list keeps no previous page while the
