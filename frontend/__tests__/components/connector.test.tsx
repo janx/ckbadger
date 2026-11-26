@@ -3,11 +3,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { CONNECTOR, Connector, connectorPath, connectorRoute } from '@/components/ui/connector';
-import { connectorEnd, inBox, stubBoxes, type StubBox } from '@/__tests__/utils/layout-boxes';
+import {
+  addSpaceYRule,
+  boxOf,
+  connectorEnd,
+  inBox,
+  stubBoxes,
+  type StubBox,
+} from '@/__tests__/utils/layout-boxes';
 
-function Frame({ target = true }: { target?: boolean }) {
+function Frame({ target = true, stack = false }: { target?: boolean; stack?: boolean }) {
   return (
-    <div data-box="frame" className="relative">
+    <div data-box="frame" className={stack ? 'relative space-y-8' : 'relative'}>
       <div data-box="tile" />
       <p data-box="above" />
       {target && <div data-box="target" />}
@@ -20,11 +27,14 @@ function Frame({ target = true }: { target?: boolean }) {
   );
 }
 
-/** The frame at 100, 50 (the svg over it), a tile at its right, a line, and a box under them. */
+/**
+ * The frame at 100, 50, a tile at its right, a line, and a box under them; the svg is not stubbed:
+ * it is laid over the frame as the browser lays it (`stubBoxes`' overlay rule).
+ */
 const FRAME: StubBox = { left: 100, top: 50, width: 600, height: 400 };
 const boxes = (target: StubBox, above: StubBox = { left: 100, top: 150, width: 200, height: 18 }) =>
   stubBoxes([
-    ['[data-box="frame"], [data-connector]', FRAME],
+    ['[data-box="frame"]', FRAME],
     ['[data-box="tile"]', { left: 400, top: 70, width: 280, height: 60 }],
     ['[data-box="above"]', above],
     ['[data-box="target"]', target],
@@ -145,6 +155,28 @@ describe('Connector', () => {
     expect(inBox(end, container.querySelector('[data-box="target"]')!)).toBe(true);
   });
 
+  // READ-B B3: placed last in a spaced stack (the cell page's `relative space-y-8`), the svg took
+  // the stack's margin, and an absolute box with top and bottom 0 and a height of 100 % keeps it:
+  // it lay 32 px below its frame and ran 32 px past its bottom. It carries no margin in any stack.
+  it('covers exactly its frame, whatever stack it is placed in', () => {
+    const removeRule = addSpaceYRule(8, 2);
+    try {
+      boxes({ left: 100, top: 180, width: 400, height: 70 });
+      const { container } = render(<Frame stack />);
+      const frame = container.querySelector('[data-box="frame"]')!;
+      const svg = container.querySelector('[data-connector]')!;
+      // the stack's rule reaches the svg (its last child) …
+      expect(svg.matches('.space-y-8 > :not([hidden]) ~ :not([hidden])')).toBe(true);
+      // … and the svg lies exactly over its frame
+      expect(boxOf(svg)).toEqual(boxOf(frame));
+      expect(boxOf(svg)).toEqual(FRAME);
+      // the line as before: from the tile's right edge, 580, 50 in the svg's box
+      expect(strokes(container)[0].getAttribute('d')!.startsWith('M580 50')).toBe(true);
+    } finally {
+      removeRule();
+    }
+  });
+
   it('draws nothing while an end is not drawn, and the line once it is', () => {
     boxes({ left: 100, top: 180, width: 400, height: 70 });
     const { container, rerender } = render(<Frame target={false} />);
@@ -159,7 +191,7 @@ describe('Connector', () => {
   it('runs above the frame it enters, under whatever is laid out before that frame', () => {
     // the target in a frame of its own (a transaction's structure), the line before the frame
     stubBoxes([
-      ['[data-box="frame"], [data-connector]', FRAME],
+      ['[data-box="frame"]', FRAME],
       ['[data-box="tile"]', { left: 400, top: 70, width: 280, height: 60 }],
       ['[data-box="above"]', { left: 100, top: 150, width: 200, height: 18 }],
       ['[data-box="enter"]', { left: 100, top: 190, width: 600, height: 200 }],
