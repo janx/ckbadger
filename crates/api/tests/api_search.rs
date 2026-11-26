@@ -116,12 +116,26 @@ async fn test_search_name_matches_script_token_and_cluster_assets() {
     let cluster_id = vec![0x33; 32];
     let popular_cluster_id = vec![0x35; 32];
 
+    // a family as label import leaves it: its row (one version) and its named version; the name
+    // search answers the family once (last round, Q1)
     store
         .put_script_version(
             &script_hash,
             &ScriptVersionInfo {
                 version_hash: script_hash.clone(),
                 name: Some("Alpha Lock".to_string()),
+                family_id: Some("alpha-lock".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_family_direct(
+            "alpha-lock",
+            &ckbadger_store::types::ScriptFamilyInfo {
+                family_id: "alpha-lock".to_string(),
+                name: "Alpha Lock".to_string(),
+                versions_count: 1,
                 ..Default::default()
             },
         )

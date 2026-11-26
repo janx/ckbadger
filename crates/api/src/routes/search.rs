@@ -561,7 +561,7 @@ async fn search(
                         })?;
                         let declared = cached
                             .iter()
-                            .any(|entry| entry.declared_reference && entry.code_hash == hash_query);
+                            .any(|entry| entry.declared_reference.as_ref() == Some(&hash_query));
                         let named = if declared {
                             crate::utils::ScriptRegistry::load(&state.store)
                                 .and_then(|registry| registry.name(&state.store, &hash_bytes, 1))
@@ -746,15 +746,16 @@ async fn search(
                     if !entry.name.to_ascii_lowercase().contains(&pattern) {
                         return None;
                     }
-                    Some((entry.code_hash.clone(), entry.name.clone()))
+                    Some((entry.family_id.clone(), entry.name.clone()))
                 })
                 .collect();
 
             script_matches.sort_by(|a, b| a.1.cmp(&b.1));
-            for (hash, name) in script_matches.into_iter().take(NAME_MATCH_LIMIT) {
+            // one row a family, its id the family id (last round, Q1)
+            for (family_id, name) in script_matches.into_iter().take(NAME_MATCH_LIMIT) {
                 results.push(SearchResult {
                     result_type: "script".to_string(),
-                    id: hash,
+                    id: family_id,
                     label: format!("Script {}", name),
                     url: format!("/scripts/{}", name.replace(' ', "%20")),
                     match_kind: "name_contains".to_string(),

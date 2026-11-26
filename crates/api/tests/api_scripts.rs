@@ -7618,3 +7618,56 @@ async fn a_scripts_list_search_builds_no_second_membership() {
         "no search, a name search, a hash search: one membership each"
     );
 }
+
+/// Last round, Q1 (read C2, X1): a name search answers one row a family, never the same page twice.
+/// The name entries were one per named version, sorted and cut at six: ".bit Account" answered
+/// one row per `.bit Account` version, all one page, and could leave out the declared family whose
+/// name holds the query. Now one entry per listed family (`is_listed_family`), its row's `id` the
+/// family id: ".bit Account" finds `.bit Account` and `.bit Account (first deployment)`, each once,
+/// and "PW Lock" finds PW Lock once.
+#[tokio::test]
+async fn a_name_search_answers_one_row_a_family() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let scripts_of = |found: &serde_json::Value| -> Vec<(String, String, String)> {
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["resultType"] == "script")
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_string(),
+                    row["label"].as_str().unwrap().to_string(),
+                    row["url"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let found = get_ok(&app, "/api/v1/search?q=.bit%20Account").await;
+    assert_eq!(
+        scripts_of(&found),
+        [
+            (
+                "bit-account".to_string(),
+                "Script .bit Account".to_string(),
+                "/scripts/.bit%20Account".to_string()
+            ),
+            (
+                "bit-account-first-deployment".to_string(),
+                "Script .bit Account (first deployment)".to_string(),
+                "/scripts/.bit%20Account%20(first%20deployment)".to_string()
+            ),
+        ],
+        "{found}"
+    );
+    let found = get_ok(&app, "/api/v1/search?q=PW%20Lock").await;
+    assert_eq!(
+        scripts_of(&found),
+        [(
+            "pw-lock".to_string(),
+            "Script PW Lock".to_string(),
+            "/scripts/PW%20Lock".to_string()
+        )],
+        "{found}"
+    );
+}
