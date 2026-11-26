@@ -12,7 +12,7 @@ import { tintOfPath } from '@/lib/page-tint';
 import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
-import { isKnownNetwork, resolveDefaultNetwork } from '@/lib/active-network';
+import { networkRedirect } from '@/lib/active-network';
 
 type PageModule<TProps extends object = object> = {
   default: ComponentType<TProps>;
@@ -80,32 +80,29 @@ function AppFrame() {
   );
 }
 
-/** `/` → `/<default-network>`, keeping any deep-link search/hash (as NetworkGuard does). */
+/**
+ * `/` → `/<default-network>`, keeping the query and the fragment (`networkRedirect`). A cold load
+ * of `/` is redirected before the router is created (src/app/root.tsx), so this answers a
+ * navigation to `/` inside the app.
+ */
 function RootNetworkRedirect() {
   const location = useLocation();
-
-  return <Navigate to={`/${resolveDefaultNetwork()}${location.search}${location.hash}`} replace />;
+  const to = networkRedirect(location);
+  if (to === null) throw new Error(`RootNetworkRedirect: ${location.pathname} names a network`);
+  return <Navigate to={to} replace />;
 }
 
 /**
- * Validates the `:network` path segment. When it is missing or unknown, PREPEND
- * the default network to the ENTIRE original path (preserving old un-prefixed deep
- * links, e.g. `/tx/0x…` → `/mainnet/tx/0x…`) rather than stripping the segment.
- * A valid `/<network>/…` passes through unchanged, so there is no redirect loop.
+ * Validates the `:network` path segment. When it is unknown, the default network is PREPENDED to
+ * the ENTIRE original path (old un-prefixed deep links, `/tx/0x…` → `/mainnet/tx/0x…`), the query
+ * and the fragment kept (`networkRedirect`, the one rule; a cold load is redirected before the
+ * router is created, src/app/root.tsx, so this answers a navigation inside the app). A valid
+ * `/<network>/…` passes through unchanged, so there is no redirect loop.
  */
 function NetworkGuard({ children }: { children: ReactElement }): ReactElement {
-  const { network } = useParams();
   const location = useLocation();
-
-  if (!network || !isKnownNetwork(network)) {
-    return (
-      <Navigate
-        to={`/${resolveDefaultNetwork()}${location.pathname}${location.search}${location.hash}`}
-        replace
-      />
-    );
-  }
-
+  const to = networkRedirect(location);
+  if (to !== null) return <Navigate to={to} replace />;
   return children;
 }
 

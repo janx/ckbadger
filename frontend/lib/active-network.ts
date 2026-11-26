@@ -17,6 +17,23 @@ export function networkFromPath(pathname: string): string | null {
   return seg && isKnownNetwork(seg) ? seg : null;
 }
 
+/**
+ * Where a URL that names no known network goes: the default network, the WHOLE path kept after it
+ * (an old un-prefixed deep link, `/tx/0x…` → `/<default>/tx/0x…`; the root `/` → `/<default>`),
+ * its query and fragment kept as they are. Null for a URL that names a known network. The one rule:
+ * the app's entry applies it before the router is created (src/app/root.tsx), and the router's
+ * redirects apply it to a navigation inside the app (src/routes/router.tsx).
+ */
+export function networkRedirect(location: {
+  pathname: string;
+  search: string;
+  hash: string;
+}): string | null {
+  if (networkFromPath(location.pathname) !== null) return null;
+  const path = location.pathname === '/' ? '' : location.pathname;
+  return `/${resolveDefaultNetwork()}${path}${location.search}${location.hash}`;
+}
+
 export function resolveActiveNetwork(
   pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
 ): string {
