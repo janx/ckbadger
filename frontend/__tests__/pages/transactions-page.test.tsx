@@ -23,7 +23,8 @@ import { dailyActivities, feedSamples } from '@/__tests__/msw/fixtures/home';
 import TransactionsPage, { firstReads, TRANSACTIONS_FORM_PX } from '@/app/transactions/page';
 import { renderWarmed } from '@/__tests__/utils/warmed';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { api } from '@/lib/api';
+import { api, ApiRequestError } from '@/lib/api';
+import { createAppQueryClient } from '@/lib/query-client';
 import { formatTimeAgo, formatUtc8DateTime } from '@/lib/utils';
 import { poolStatusLabel } from '@/components/ui/pool-status';
 import {
@@ -1664,6 +1665,32 @@ describe('TransactionsPage · its first draw (lane A3)', () => {
     expect(await screen.findByTestId('pool-banner')).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'Committed transactions' })).toBeInTheDocument();
     expect(screen.queryByText('Loading transactions…')).toBeNull();
+  });
+
+  // READ-D D1: the pool answers 503 service_unavailable whenever the API's mirror is off or the
+  // node does not answer, an ordinary local-first state. With the app's own retry rule the first
+  // draw waited 3 s (two retries, 1 s and 2 s) behind it. The pool's line is read again every 5 s:
+  // that poll is its retry, so it says at once that the pool is unreadable, with the list.
+  it('draws the list and the unreadable pool’s sentence within one answer, and the poll asks again', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.mocked(api.getTransactions).mockResolvedValue(committedPage);
+    vi.mocked(api.getPoolTransactions).mockRejectedValue(
+      new ApiRequestError(503, 'service_unavailable', 'pool mirror unavailable: not enabled')
+    );
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <TransactionsPage />
+      </QueryClientProvider>
+    );
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByRole('table', { name: 'Committed transactions' })).toBeInTheDocument();
+    expect(screen.getByText(/^Could not read the pool:/)).toBeInTheDocument();
+    expect(api.getPoolTransactions).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(api.getPoolTransactions).toHaveBeenCalledTimes(2);
   });
 
   it('draws at once on its warmed first reads, each asked once', async () => {

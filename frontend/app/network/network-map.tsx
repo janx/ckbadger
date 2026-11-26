@@ -2,6 +2,7 @@
 
 import type { RefObject } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { isAwaited } from '@/lib/query-state';
 import { api, type NetworkMap } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -450,6 +451,8 @@ export const networkMapQuery = queryOptions({
   queryKey: ['network', 'map'] as const,
   queryFn: api.getNetworkMap,
   refetchInterval: 30000,
+  // the dashboard's first draw waits for it, and the 30 s poll is its retry (READ-D D1)
+  ...POLLED_RETRY,
 });
 
 /**

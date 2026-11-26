@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import type { FirstReads } from '@/lib/first-reads';
 import type { CursorWalk } from '@/lib/pagination';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
@@ -113,6 +114,8 @@ const poolHeadQuery = (limit: number) =>
     queryKey: ['pool-transactions', undefined, limit, undefined] as const,
     queryFn: () => api.getPoolTransactions({ cursor: undefined, limit }),
     refetchInterval: 5000,
+    // the first draw waits for it, and the 5 s poll is its retry (`POLLED_RETRY`, READ-D D1)
+    ...POLLED_RETRY,
   });
 
 /** Yesterday's activity counts: the lede and the kind filter's counts. */
@@ -555,8 +558,10 @@ export default function TransactionsPage() {
   // The page draws its lists and what stands above them once yesterday's counts, the pool's line
   // and the committed list's first page have answered, once (polish 2026-11-26, lane A3; finding
   // 1.2): drawn as each came, the pool's line answered after the list and pushed the whole list
-  // down (0.46 on the gate). All three are fast reads; a later tab, kind or page says it is loading
-  // in the list's place.
+  // down (0.46 on the gate). All three are fast reads, and a pool the API cannot read (503 with its
+  // mirror off or its node down) answers at once: the pool's line takes no retry, its 5 s poll is
+  // one (`POLLED_RETRY`, READ-D D1). A later tab, kind or page says it is loading in the list's
+  // place.
   const firstDraw = useAnsweredOnce([dailyRead, poolHead, committed].some(isAwaited));
   const yesterday = previousChainDay();
   const day = daily ? completedYesterdayActivities(daily) : undefined;

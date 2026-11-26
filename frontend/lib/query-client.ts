@@ -97,11 +97,24 @@ export function createAppQueryClient(options: CreateAppQueryClientOptions = {}):
  * waits through the API's transient 503 kinds (contracts S / L0), so a store that is catching up or
  * an aggregate being derived never shows that page's error screen. Delays come from the client's
  * default `retryDelay`.
+ *
+ * The rule for a read that a page's first draw waits for beside others AND that is read again on
+ * an interval (the pool's line on /transactions, /network's tier-1 reads; READ-D D1): its next
+ * poll is its retry. So its first read takes this rule, not the default two retries, and a part
+ * that mounts on its failure does not ask again either (`retryOnMount: false`): `POLLED_RETRY`.
+ * The default held such a page's whole first draw 3 s (1 s, then 2 s) behind a read that had
+ * already given its answer, the pool's 503 `service_unavailable` of a deployment without its node;
+ * and on /network, whose parts mount after the page's wait, each part's mount asked the failed read
+ * again, its place going from the failure to a loading line and back. The page now draws at once
+ * and says that read is unavailable until its poll reads it.
  */
 export function retryTransientOnly(failureCount: number, error: Error): boolean {
   if (isWarmupPendingError(error)) return failureCount < DEFAULT_WARMUP_RETRY_LIMIT;
   return isTransientApiError(error);
 }
+
+/** A polled first-draw read's retry rule (see `retryTransientOnly`): its next poll is its retry. */
+export const POLLED_RETRY = { retry: retryTransientOnly, retryOnMount: false } as const;
 
 function firstQueryError<T>(
   queryClient: QueryClient,
