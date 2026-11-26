@@ -899,9 +899,58 @@ const transactionQuery = (hash: string) =>
     refetchIntervalInBackground: true,
   });
 
-/** The read the page's first draw waits for, warmed by its route (lane A3). */
-export const firstReads: FirstReads = async ({ hash = '' }, { ask }) => {
-  await ask(transactionQuery(hash));
+/** The cell deps of a committed transaction. */
+const cellDepsQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['txCellDeps', hash] as const,
+    queryFn: () => api.getTransactionCellDeps(hash),
+  });
+
+/** A cellbase's block (what it pays). */
+const cellbaseBlockQuery = (blockNumber: number | undefined) =>
+  queryOptions({
+    queryKey: ['block', blockNumber] as const,
+    queryFn: () => api.getBlock(blockNumber!),
+  });
+const asksCellbaseBlock = (tx: TransactionDetailWithActivity) =>
+  tx.isCellbase && !provisional(tx) && tx.blockNumber !== undefined;
+
+/** A committed transaction's lifecycle: its proposal and its commitment. */
+const lifecycleQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['txLifecycle', hash] as const,
+    queryFn: () => api.getTransactionLifecycle(hash),
+  });
+
+/** Each script of the transaction, by its pair (code hash, hash type): lane rd/api-lock-names. */
+const scriptPairsOf = (tx: TransactionDetailWithActivity | undefined) =>
+  distinctScriptPairs(
+    [...(tx?.inputs ?? []), ...(tx?.outputs ?? [])]
+      .flatMap((c) => [c.lock, c.type])
+      .concat(tx?.cellbaseWitness ? [tx.cellbaseWitness.lock] : [])
+  );
+
+/** The scripts' names, in one read. */
+const scriptLookupQuery = (scripts: ReturnType<typeof distinctScriptPairs>, hash: string) =>
+  queryOptions({
+    queryKey: ['scriptLookup', scripts, hash] as const,
+    queryFn: () => api.lookupScripts(scripts, hash),
+    staleTime: Infinity,
+  });
+
+/**
+ * The read the page's first draw waits for, warmed by its route (lane A3), and the first screen's
+ * other reads, started beside it (READ-D D6): the scripts' names, the cell deps, the lifecycle, a
+ * cellbase's block.
+ */
+export const firstReads: FirstReads = async ({ hash = '' }, { ask, start }) => {
+  const tx = await ask(transactionQuery(hash));
+  if (tx === undefined) return;
+  const scripts = scriptPairsOf(tx);
+  if (scripts.length > 0) start(scriptLookupQuery(scripts, hash));
+  if (!provisional(tx)) start(cellDepsQuery(hash));
+  if (asksCellbaseBlock(tx)) start(cellbaseBlockQuery(tx.blockNumber));
+  if (!provisional(tx) && !tx.isCellbase) start(lifecycleQuery(hash));
 };
 
 export default function TransactionDetailPage() {
@@ -919,18 +968,15 @@ export default function TransactionDetailPage() {
   const isProvisional = provisional(tx);
   const awaitingInputs = isServiceUnavailableError(error);
   const { data: deps, error: depsError } = useQuery({
-    queryKey: ['txCellDeps', hash],
-    queryFn: () => api.getTransactionCellDeps(hash),
+    ...cellDepsQuery(hash),
     enabled: !!tx && !isProvisional,
   });
   const { data: cellbaseBlock } = useQuery({
-    queryKey: ['block', tx?.blockNumber],
-    queryFn: () => api.getBlock(tx!.blockNumber!),
-    enabled: !!tx && tx.isCellbase && !provisional(tx) && tx.blockNumber !== undefined,
+    ...cellbaseBlockQuery(tx?.blockNumber),
+    enabled: !!tx && asksCellbaseBlock(tx),
   });
   const { data: lifecycle } = useQuery({
-    queryKey: ['txLifecycle', hash],
-    queryFn: () => api.getTransactionLifecycle(hash),
+    ...lifecycleQuery(hash),
     enabled: !!tx && !isProvisional && !tx.isCellbase,
   });
   // Each disclosure owns what it shows (lane cd-fixes-controls, the lead's ruling on the sweep):
@@ -946,21 +992,10 @@ export default function TransactionDetailPage() {
     queryFn: () => api.getTransactionGraph(hash),
     enabled: !!tx && !isProvisional && graphOpen && rawOpen,
   });
-  // Each script by its pair (code hash, hash type): lane rd/api-lock-names.
-  const scripts = useMemo(
-    () =>
-      distinctScriptPairs(
-        [...(tx?.inputs ?? []), ...(tx?.outputs ?? [])]
-          .flatMap((c) => [c.lock, c.type])
-          .concat(tx?.cellbaseWitness ? [tx.cellbaseWitness.lock] : [])
-      ),
-    [tx]
-  );
+  const scripts = useMemo(() => scriptPairsOf(tx), [tx]);
   const { data: lookup } = useQuery({
-    queryKey: ['scriptLookup', scripts, hash],
-    queryFn: () => api.lookupScripts(scripts, hash),
+    ...scriptLookupQuery(scripts, hash),
     enabled: scripts.length > 0,
-    staleTime: Infinity,
   });
   const { cycles, hasCycles, isCalculating, hasFailed, isPaused } = useCyclesCalculation(
     hash,

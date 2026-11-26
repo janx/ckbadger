@@ -18,8 +18,8 @@ import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
 import { networkFromPath, networkRedirect, resolveActiveNetwork } from '@/lib/active-network';
-import type { FirstReads, Warm } from '@/lib/first-reads';
-import { queryClientFor } from '@/lib/network-query-client';
+import { type FirstReads, warmInto } from '@/lib/first-reads';
+import { warmableQueryClient } from '@/lib/network-query-client';
 import { useDelayedFlag } from '@/hooks/useDelayedFlag';
 import { pageChunk } from '@/lib/page-chunk-error';
 
@@ -101,10 +101,14 @@ function AppFrame() {
 }
 
 /**
- * How long a navigation stands before the status line says it is on its way: past every local one.
- * On this laptop a navigation commits 50–70 ms after the click with the chunk already there, and a
- * chunk loaded on demand commits by 150–230 ms (charts → a chart, the heaviest, under load; the
- * blank gate's `left`, 2026-11-27), so 300 ms never shows locally and does on a slow link.
+ * How long a navigation stands before the status line says it is on its way: past every local one
+ * whose page's chunk is there. A navigation's wait is its page's chunk, when it was not preloaded,
+ * THEN its first reads (the loader runs after the chunk: the page module names the reads), at most
+ * `FIRST_READS_CAP_MS`. On this laptop (2026-11-27, Chrome, from the home page with its idle
+ * preload done) a preloaded page commits 8–140 ms after the click: the DAO 100–122 and the network
+ * 112–140, their reads alone (148–170 and 160–194 while each loaded its chunk first; READ-D D7). A
+ * page whose chunk loads on demand (an asset's, a chart's) adds its chunk, 30–100 ms, to its reads,
+ * so a slow one can pass 300 ms and the words show for the rest; on a slow link they do.
  */
 const NAVIGATION_WORDS_DELAY_MS = 300;
 
@@ -178,9 +182,17 @@ interface LazyPageRoute {
  * page stays on screen meanwhile (polish 2026-11-26, lane A3; the plan's step "decided after the
  * gate"). The pages' first reads answer in 20–90 ms on this laptop (the API itself in 0.3–2.7 ms;
  * the skeleton the blank gate measured stood 70–190 ms, its render included), so 150 ms covers
- * them; it stays well under the 300 ms after which the status line says a navigation is on its
- * way, so the two never meet on a local load, and a slow read never holds a reader longer than it
- * before the page changes (the page then shows its skeleton for the rest, as without a warm-up).
+ * them, and a slow read never holds a reader longer than it before the page changes (the page then
+ * shows its skeleton for the rest, as without a warm-up). The cap counts from the loader's start,
+ * which is after the page's chunk (READ-D D7): a preloaded page (the next pages and the header's and
+ * footer's destinations, `NEXT_PAGES`) waits at most the cap, under the status line's 300 ms; a page
+ * whose chunk loads on demand waits its chunk plus the cap, which can pass 300 ms (see
+ * `NAVIGATION_WORDS_DELAY_MS`).
+ *
+ * A read that FAILS inside the cap is asked twice: by the warm-up, then by the page's hook, which
+ * asks again for an entry in error with no data when it mounts (the library's `retryOnMount`), so
+ * a not-found page shows its skeleton for that second answer (READ-D D5). Kept: a page that never
+ * asked again would stand on an old failure.
  */
 export const FIRST_READS_CAP_MS = 150;
 
@@ -188,14 +200,20 @@ export const FIRST_READS_CAP_MS = 150;
 function warmFirstReads(firstReads: FirstReads): LoaderFunction {
   return async ({ params, request }) => {
     const { network } = params;
-    // Every read's API is the window's network (lib/api, `resolveActiveNetwork()`): a navigation to
-    // another network is not warmed (its reads would go to this one's API); its scope starts anew.
-    if (network === undefined || network !== resolveActiveNetwork()) return null;
-    const client = queryClientFor(network);
-    const warm: Warm = {
-      ask: (options) => client.fetchQuery(options).catch(() => undefined),
-      askPages: (options) => client.fetchInfiniteQuery(options).catch(() => undefined),
-    };
+    if (network === undefined) return null;
+    // Only the network on screen is warmed: its mounted scope's client (or, on the cold load, the
+    // client the first scope will take). A navigation to another network, by a link or by a history
+    // step, is not warmed: its scope starts anew (READ-D D2).
+    const client = warmableQueryClient(network);
+    if (client === undefined) return null;
+    // Read before EACH read is sent, not once here: the API reads the window's network when it
+    // sends, a history step moves the window before the router loads, and the router aborts an
+    // interrupted navigation's request, whose reads (a dependent one too) are then not sent.
+    const mayAsk = () =>
+      !request.signal.aborted &&
+      network === resolveActiveNetwork() &&
+      warmableQueryClient(network) === client;
+    const warm = warmInto(client, mayAsk);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cap = new Promise<void>((done) => {
       timer = setTimeout(done, FIRST_READS_CAP_MS);
@@ -419,8 +437,13 @@ const identityCollectionRoute = lazyParamPage(
 
 /**
  * The pages a reader goes to next (polish 2026-11-26, M1 step 2): a block, a transaction, an
- * address, a cell, the three lists, a token, a script (by its name or by its code hash). The one
- * list of them; their chunks are loaded through the routes' own `lazy`, so each is asked for once.
+ * address, a cell, the three lists, a token, a script (by its name or by its code hash); and the
+ * destinations of the header's navigation and of the footer's, the likeliest next pages from
+ * anywhere (READ-D D7: the DAO, forks, the three inventory classes, scripts, charts, the network,
+ * Fiber channels, hardforks; 234 KiB of scripts more, 1,374 → 1,608 KiB, with no long task at idle,
+ * measured 2026-11-27; none of them a chart library: that is in the chunks already preloaded). The
+ * one list of them; their chunks are loaded through the routes' own `lazy`, so each is asked for
+ * once.
  */
 const NEXT_PAGES: readonly LazyPage[] = [
   blockDetailPage,
@@ -433,6 +456,16 @@ const NEXT_PAGES: readonly LazyPage[] = [
   tokenDetailRoute,
   scriptDetailRoute,
   scriptByCodeHashRoute,
+  daoPage,
+  forksPage,
+  inventoryTokensPage,
+  inventoryObjectsPage,
+  inventoryIdentitiesPage,
+  scriptsPage,
+  chartsPage,
+  networkPage,
+  fiberChannelsPage,
+  hardforksPage,
 ];
 
 /** Loads the chunks of the pages a reader goes to next; answers once all are there. */

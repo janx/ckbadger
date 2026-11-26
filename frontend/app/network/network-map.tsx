@@ -2,6 +2,7 @@
 
 import type { RefObject } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { isAwaited } from '@/lib/query-state';
 import { api, type NetworkMap } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -445,18 +446,20 @@ export interface NetworkMapState {
   selected: Point | null;
 }
 
-/**
- * The map's state, for a page that places the picture and the lines under it apart (the hero's
- * section holds the picture; its reading follows the section). A refetched map without the pinned
- * (or hovered) node lets it go: a reading names a drawn node.
- */
 /** The verified peers at their GeoIP places, read again every 30 s; one read the page's parts share. */
 export const networkMapQuery = queryOptions({
   queryKey: ['network', 'map'] as const,
   queryFn: api.getNetworkMap,
   refetchInterval: 30000,
+  // the dashboard's first draw waits for it, and the 30 s poll is its retry (READ-D D1)
+  ...POLLED_RETRY,
 });
 
+/**
+ * The map's state, for a page that places the picture and the lines under it apart (the hero's
+ * section holds the picture; its reading follows the section). A refetched map without the pinned
+ * (or hovered) node lets it go: a reading names a drawn node.
+ */
 export function useNetworkMap(neverVerified: number): NetworkMapState {
   // A named node stays named until the pointer leaves the map (sticky), as before R6.
   const readout = usePinnedReadout<string>(String, { sticky: true });

@@ -445,8 +445,9 @@ const isDashboard = (summary: NetworkSummary | undefined) =>
 /**
  * The reads the dashboard's first draw waits for besides the summary: the map, the distributions
  * (the hosting bar, the versions) and the peer histories ("Over time"), what tier 1 draws. Each
- * answers in about 5 ms on a warm API. Tier 2's reads (who named whom, the peers, the daily
- * shares) are below the first screen and keep their own loading forms.
+ * answers in about 5 ms on a warm API, and one that fails answers at once: each is polled, and its
+ * poll is its retry (`POLLED_RETRY`, READ-D D1). Tier 2's reads (who named whom, the peers, the
+ * daily shares) are below the first screen and keep their own loading forms.
  */
 const TIER_ONE_READS = [
   networkMapQuery,

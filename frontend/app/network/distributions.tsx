@@ -1,6 +1,7 @@
 'use client';
 
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { sentField } from '@/lib/api-fields';
 import { readPart } from '@/components/read-failure';
 import { isAwaited } from '@/lib/query-state';
@@ -45,6 +46,8 @@ export const networkDistributionsQuery = queryOptions({
   queryKey: ['network', 'distributions'] as const,
   queryFn: api.getNetworkDistributions,
   refetchInterval: 30000,
+  // the dashboard's first draw waits for it, and the 30 s poll is its retry (READ-D D1)
+  ...POLLED_RETRY,
 });
 
 /**

@@ -447,14 +447,28 @@ const usageQuery = (name: string | null) =>
     },
   });
 
+/** A family's capacity history over a range (tier 1, the owner's rule for every script page). */
+const familyCapacityChartQuery = (name: string | null, range: CapacityRangeKey) =>
+  queryOptions({
+    queryKey: ['script-capacity-chart', 'family', name, range] as const,
+    queryFn: () => api.getScriptCapacityChart(name!, getCapacityRangeParams(range) ?? undefined),
+  });
+
+/** The range the capacity history opens on. */
+const OPENING_RANGE: CapacityRangeKey = 'all';
+
 /**
  * The reads a family page's first draw waits for (lane A3: warmed by its route before the
- * navigation commits): the family's detail and its usage. The reference page by code hash
- * (`/script/:codeHash`) resolves its pair first and is not warmed.
+ * navigation commits): the family's detail and its usage; and its capacity history, started beside
+ * them (READ-D D6). The reads derived from the detail and the usage (the deployments' names and
+ * code cells, the versions' and the newest cells) are left at mount: they are the page's own
+ * derivations, not a read a route can name. The reference page by code hash (`/script/:codeHash`)
+ * resolves its pair first and is not warmed.
  */
-export const firstReads: FirstReads = async ({ name: routeName }, { ask }) => {
+export const firstReads: FirstReads = async ({ name: routeName }, { ask, start }) => {
   if (!routeName) return;
   const name = decodeURIComponent(routeName);
+  start(familyCapacityChartQuery(name, OPENING_RANGE));
   await Promise.all([ask(familyDetailQuery(name)), ask(usageQuery(name))]);
 };
 
@@ -480,7 +494,7 @@ export default function ScriptDetailPage({
       ? `0x${selectedRefParam.trim().slice(2).toLowerCase()}`
       : null;
   const selectedRefHashType = normalizeScriptRefHashType(searchParams.get('hashType'));
-  const [capacityRange, setCapacityRange] = useState<CapacityRangeKey>('all');
+  const [capacityRange, setCapacityRange] = useState<CapacityRangeKey>(OPENING_RANGE);
   const [selectedVersion, setSelectedVersion] = useState<SelectedVersion | null>(null);
   const [selectedDeploymentOutpoint, setSelectedDeploymentOutpoint] = useState<string | null>(null);
   // The board pages a family's cells 12 at a time; a raw reference page keeps the list size.
@@ -508,8 +522,7 @@ export default function ScriptDetailPage({
   const usageRead = useQuery({ ...usageQuery(name), enabled: Boolean(name) && !isCodeHashMode });
   const { data: usage, error: usageError } = usageRead;
   const familyCapacityChartRead = useQuery({
-    queryKey: ['script-capacity-chart', 'family', name, capacityRange],
-    queryFn: () => api.getScriptCapacityChart(name!, capacityRangeParams ?? undefined),
+    ...familyCapacityChartQuery(name, capacityRange),
     enabled: Boolean(name) && !isCodeHashMode,
   });
   const { data: familyCapacityChart, error: familyCapacityChartError } = familyCapacityChartRead;

@@ -502,16 +502,22 @@ describe('ScriptDetailPage', () => {
 
   // Lane A3: the route warms a family's detail and usage; the page then draws at once on them.
   it('draws at once on its warmed first reads, each asked once', async () => {
+    // READ-D D6: the capacity history (tier 1), asked by the page's first render beside the awaited
+    // reads, is STARTED by the warm-up, so it keeps the timing it had before it
+    const started = () => expect(api.getScriptCapacityChart).toHaveBeenCalledTimes(1);
     await renderWarmed(
       firstReads,
       { name: 'SECP256K1_BLAKE160' },
-      <ScriptDetailPage name="SECP256K1_BLAKE160" />
+      <ScriptDetailPage name="SECP256K1_BLAKE160" />,
+      new URLSearchParams(),
+      started
     );
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
     expect(screen.getByRole('heading', { name: 'SECP256K1_BLAKE160' })).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(api.getScriptFamilyDetail).toHaveBeenCalledTimes(1);
     expect(api.getScriptUsage).toHaveBeenCalledTimes(1);
+    started();
   });
 
   // Visual finish V8: the page loads as the shared detail skeleton, not three bare pulsing blocks.

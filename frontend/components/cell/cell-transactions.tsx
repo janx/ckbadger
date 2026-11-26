@@ -1,6 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { Warm } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
 import { Connector } from '@/components/ui/connector';
@@ -35,29 +36,61 @@ type Role = 'Created' | 'Spent';
  * embed in tier 1 and the script groups in tier 2 share the reads).
  */
 function useCellTransaction(hash: string) {
-  const transaction = useQuery({
-    queryKey: ['cell-transaction-detail', hash],
+  const transaction = useQuery(transactionQuery(hash));
+  const scripts = scriptsOf(transaction.data);
+  const lookup = useQuery({ ...lookupQuery(scripts, hash), enabled: scripts.length > 0 });
+  const dependencies = useQuery(depsQuery(hash));
+  return { transaction, lookup, dependencies };
+}
+
+/** One of the cell's transactions, its detail. */
+const transactionQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['cell-transaction-detail', hash] as const,
     queryFn: () => api.getTransactionDetail(hash),
   });
-  // Each script by its pair (code hash, hash type): lane rd/api-lock-names.
-  const scripts = distinctScriptPairs(
-    [...(transaction.data?.inputs ?? []), ...(transaction.data?.outputs ?? [])]
+
+/** Each script of a transaction by its pair (code hash, hash type): lane rd/api-lock-names. */
+const scriptsOf = (tx: TransactionDetail | undefined) =>
+  distinctScriptPairs(
+    [...(tx?.inputs ?? []), ...(tx?.outputs ?? [])]
       .flatMap((cell) => [cell.lock, cell.type])
-      .concat((transaction.data?.scriptGroups ?? []).map((group) => group.script))
+      .concat((tx?.scriptGroups ?? []).map((group) => group.script))
       .filter((script) => script && script.codeHash !== TYPE_ID_CODE_HASH)
   );
-  // The transaction page's naming path: one lookup of the tx's script references.
-  const lookup = useQuery({
-    queryKey: ['scriptLookup', scripts, hash],
+
+/** The transaction page's naming path: one lookup of the tx's script references. */
+const lookupQuery = (scripts: ReturnType<typeof distinctScriptPairs>, hash: string) =>
+  queryOptions({
+    queryKey: ['scriptLookup', scripts, hash] as const,
     queryFn: () => api.lookupScripts(scripts, hash),
-    enabled: scripts.length > 0,
     staleTime: Infinity,
   });
-  const dependencies = useQuery({
-    queryKey: ['cell-transaction-deps', hash],
+
+/** A transaction's cell deps. */
+const depsQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['cell-transaction-deps', hash] as const,
     queryFn: () => api.getTransactionCellDeps(hash),
   });
-  return { transaction, lookup, dependencies };
+
+/**
+ * Starts the reads of the cell's transactions (READ-D D6: a route's warm-up of the cell page): the
+ * one that created it and, once spent, the one that spent it, each its detail, its cell deps and,
+ * once its detail answers, its scripts' names; never waited for.
+ */
+export function startCellTransactionReads(cell: Cell, { ask, start }: Warm): void {
+  const hashes = [
+    cell.txHash,
+    ...(cell.status === 'dead' && cell.consumedByTx ? [cell.consumedByTx] : []),
+  ];
+  for (const hash of hashes) {
+    start(depsQuery(hash));
+    void ask(transactionQuery(hash)).then((tx) => {
+      const scripts = scriptsOf(tx);
+      if (tx !== undefined && scripts.length > 0) start(lookupQuery(scripts, hash));
+    });
+  }
 }
 
 /**

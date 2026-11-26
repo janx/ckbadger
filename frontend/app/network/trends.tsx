@@ -2,6 +2,7 @@
 
 import { ReactNode } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { api, type LabelCount, type NetworkHistory } from '@/lib/api';
 import { Chart, type ChartGap, type ChartPoint, type ChartSeries } from '@/components/ui/chart';
 import {
@@ -390,6 +391,8 @@ export const peerHistoryQuery = (metric: 'verifiedPeers' | 'reachablePeers') =>
     queryKey: ['network', 'history', metric, 'day'] as const,
     queryFn: () => api.getNetworkHistory(metric, 'day', undefined, nowSeconds()),
     refetchInterval: 60000,
+    // the dashboard's first draw waits for it, and the minute's poll is its retry (READ-D D1)
+    ...POLLED_RETRY,
   });
 
 /** The board: reachable an area in the data colour, verified a line in the bright ink over it (CH-58). */

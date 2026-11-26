@@ -6,6 +6,7 @@ import { server } from '../msw/server';
 import { firstReads, NetworkClientPage } from '@/app/network/client-page';
 import { renderWarmed } from '@/__tests__/utils/warmed';
 import { render as renderWithClient } from '@/__tests__/utils/test-utils';
+import { createAppQueryClient } from '@/lib/query-client';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 
 const API_BASE = '/api/:network/v1';
@@ -330,6 +331,42 @@ describe('NetworkClientPage · its first draw (lane A3)', () => {
     expect(screen.queryByText('Loading crawler locations…')).toBeNull();
     expect(screen.queryByText('Loading verified peer history…')).toBeNull();
     expect(screen.getByRole('heading', { name: /^Over time/ })).toBeInTheDocument();
+  });
+
+  // READ-D D1: a tier-1 read the API cannot answer (here the map, 503 service_unavailable) held
+  // the skeleton 3 s with the app's own retry rule (two retries, 1 s and 2 s). Each tier-1 read is
+  // read again every 30 s or every minute: that poll is its retry, so the dashboard draws within
+  // one answer and the map says it is unavailable.
+  it('draws the dashboard within one answer when a tier-1 read fails, and its poll asks again', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    let mapAsks = 0;
+    server.use(
+      http.get(`${API_BASE}/network/summary`, () => HttpResponse.json(DASHBOARD_SUMMARY)),
+      http.get(`${API_BASE}/network/map`, () => {
+        mapAsks++;
+        return HttpResponse.json(
+          { error: 'service_unavailable', message: 'crawler store not open' },
+          { status: 503 }
+        );
+      })
+    );
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <NetworkClientPage />
+      </QueryClientProvider>
+    );
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByText('Reachable now')).toBeInTheDocument();
+    // the map's place and its tier-2 notes each say so
+    expect(screen.getAllByText(/^Crawler locations unavailable:/)).toHaveLength(2);
+    expect(mapAsks).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(mapAsks).toBe(2);
   });
 
   it('draws at once on its warmed first reads, each asked once', async () => {

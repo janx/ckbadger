@@ -666,11 +666,25 @@ describe('TransactionDetailPage', () => {
   // Lane A3: the route warms the page's one read before the navigation commits; the page then
   // draws at once on it, and asks it no more.
   it('draws at once on its warmed read, asked once', async () => {
-    await renderWarmed(firstReads, { hash: TX_HASH }, <TransactionDetailPage />);
+    // READ-D D6: the first screen's other reads (the scripts' names, the cell deps, the lifecycle)
+    // are STARTED by the warm-up beside the awaited one, as they were asked before it
+    const started = () => {
+      expect(api.lookupScripts).toHaveBeenCalledTimes(1);
+      expect(api.getTransactionCellDeps).toHaveBeenCalledTimes(1);
+      expect(api.getTransactionLifecycle).toHaveBeenCalledTimes(1);
+    };
+    await renderWarmed(
+      firstReads,
+      { hash: TX_HASH },
+      <TransactionDetailPage />,
+      new URLSearchParams(),
+      started
+    );
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(1);
+    started();
   });
 
   it('requests missing executed-group cycles without discarding the measured transaction total', async () => {

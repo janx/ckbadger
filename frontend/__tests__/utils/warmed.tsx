@@ -4,25 +4,25 @@ import { render } from '@/__tests__/utils/test-utils';
 import { createTestQueryClient } from '@/__tests__/utils/test-utils';
 import type { SetupServerApi } from 'msw/node';
 import { onTestFinished } from 'vitest';
-import type { FirstReads, Warm } from '@/lib/first-reads';
+import { type FirstReads, warmInto } from '@/lib/first-reads';
 
 /**
- * A page drawn on its warmed first reads (lane A3): `firstReads` asked through a client as the
- * route's loader asks them (a failure answered as `undefined`), then the page rendered on that
- * client, so a test sees what a navigation whose reads answered inside the cap draws.
+ * A page drawn on its warmed first reads (lane A3): `firstReads` asked through a client by the
+ * route's loader's own builder (`warmInto`, READ-D D3: a failure answered as `undefined`), then the
+ * page rendered on that client, so a test sees what a navigation whose reads answered inside the
+ * cap draws.
  */
 export async function renderWarmed(
   firstReads: FirstReads,
   params: Record<string, string | undefined>,
   ui: ReactElement,
-  search = new URLSearchParams()
+  search = new URLSearchParams(),
+  /** Run once the warm-up has resolved, before the page renders: what it asked or started. */
+  onWarmed: () => void = () => {}
 ) {
   const client = createTestQueryClient();
-  const warm: Warm = {
-    ask: (options) => client.fetchQuery(options).catch(() => undefined),
-    askPages: (options) => client.fetchInfiniteQuery(options).catch(() => undefined),
-  };
-  await firstReads(params, warm, search);
+  await firstReads(params, warmInto(client), search);
+  onWarmed();
   const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   return { client, ...view };
 }
