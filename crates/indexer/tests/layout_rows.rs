@@ -239,6 +239,42 @@ const EXPECTED_FIBER_PAIRS: &[(&str, &str, u8, &str)] = &[
     // the registered binaries, by data, data1 and data2, on both networks
     (
         "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "funding",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "funding",
+    ),
+    (
+        "mainnet",
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47",
         0,
         "funding",
@@ -326,6 +362,42 @@ const EXPECTED_FIBER_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
         4,
         "commitment",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "funding",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "funding",
     ),
     (
         "testnet",
@@ -532,6 +604,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0x0fb343953ee78c9986b091defb6252154e0bb51044fd2879fde5b27314506111",
         4,
         "standard lock AnyoneCanPay",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "fiber-funding-lock",
     ),
     (
         "mainnet",
@@ -1045,6 +1135,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "fiber-funding-lock",
+    ),
+    (
+        "mainnet",
         "0xb274adecfb9c1cc07838359fabff1956bbe202239e77961b84aa617758ec7337",
         0,
         "m-nft-issuer",
@@ -1474,6 +1582,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
         "0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a",
         1,
         "stable-asset",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        4,
+        "fiber-funding-lock",
     ),
     (
         "testnet",
@@ -1975,6 +2101,24 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        0,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        2,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        4,
+        "fiber-funding-lock",
+    ),
+    (
+        "testnet",
         "0xb1837b5ad01a88558731953062d1f5cb547adf89ece01e8934a9f0aeed2d959f",
         1,
         "m-nft",
@@ -2322,11 +2466,14 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
 /// that changes what a sync writes (a pair added or removed on a network, a
 /// pair's role) is a new `STORE_LAYOUT`: the stores of the layout before hold
 /// rows written under the other list. Round B's Fiber pin above is the Fiber
-/// part of this list. 307 rows (registry 14: 271 before, and the data, data1 and
+/// part of this list. 319 rows (registry 14's fix round, D2: 307 before, and the data,
+/// data1 and data2 pairs of the Fiber funding lock's two earlier builds, 148d9176 and
+/// afbdaace, on both networks; registry 14: 271 before that, and the data, data1 and
 /// data2 pairs of the six validated builds it registers, on both networks: PW Lock's
 /// 48e13371, the Fiber commitment lock's ff746c65, f5e5879b and af248aab, the `.cell`
 /// name's 99ea60a4 and e44bd566; re-sync round E, round 5, K1: 373 before that, the
-/// `unread` versions' binary pairs gone).
+/// `unread` versions' binary pairs gone). Layout 14 is registry 14's own, not yet
+/// released: its fix round moves these pins within it.
 #[test]
 fn every_registered_pair_by_network_and_role_is_the_layouts_own() {
     use ckbadger_indexer::parser::registry::{Network, RegisteredScript, PROTOCOL_REGISTRY};
