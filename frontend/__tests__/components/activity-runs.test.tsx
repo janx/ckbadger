@@ -1164,3 +1164,52 @@ describe('a run whose count is not final (older rows unread)', () => {
     expect(said()).toEqual(['all 2 transactions ↓ · 1 sender']);
   });
 });
+
+// Polish 2026-11-26, the owner's ruling 3 (finding 2.2). The rule of "the same" does not move; what
+// a feed tells the runs does: on an asset's own feed, a row that moved that asset (`movedAsset`) is
+// never folded, and the rows around it that did not move it fold as before.
+describe('what a feed tells its runs (polish ruling 3)', () => {
+  const asRows = (rows: GlobalActivity[], moved: readonly string[] = []) =>
+    rows.map((a) => ({
+      key: a.txHash,
+      subject: runSubject(a, activityTitleText(a)),
+      activity: a,
+      title: <ActivityTitle activity={a} />,
+      movedAsset: moved.includes(a.txHash),
+      row: <ActivityRow activity={a} />,
+    }));
+  /** Each part the feed draws, a row by its transaction, a folded run by its count. */
+  const parts = () =>
+    [...document.querySelectorAll('[data-role="activity-run"], article[data-feed-row]')].map(
+      (el) =>
+        el.getAttribute('data-role') === 'activity-run'
+          ? `run of ${el.getAttribute('data-run-count')}: ${el.querySelector('[data-role="run-count"]')!.textContent!.replace(/\s+/g, ' ')}`
+          : `row ${el.getAttribute('data-feed-row')!.slice(2, 4)}`
+    );
+  const oracles = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => oracle(from + i, 'q3q7ue', '0x00', (from + i) * 49));
+
+  it('draws a row that moved the feed’s asset alone, and folds the rows around it that did not', () => {
+    const rows = oracles(1, 5);
+    render(<ActivityRuns more={false} rows={asRows(rows, [rows[2].txHash])} />);
+    expect(parts()).toEqual([
+      'run of 2: all 2 transactions ↓ · 1 sender',
+      'row 03',
+      'run of 2: all 2 transactions ↓ · 1 sender',
+    ]);
+  });
+
+  it('never folds two rows that moved it, though they say the same', () => {
+    const rows = oracles(1, 3);
+    render(
+      <ActivityRuns
+        more={false}
+        rows={asRows(
+          rows,
+          rows.map((a) => a.txHash)
+        )}
+      />
+    );
+    expect(parts()).toEqual(['row 01', 'row 02', 'row 03']);
+  });
+});

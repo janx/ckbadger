@@ -35,6 +35,14 @@ export interface FeedRow {
   className?: string;
   /** Just arrived (a live feed's highlight). */
   fresh?: boolean;
+  /**
+   * The row moved the asset its feed is about (the owner's ruling 3 of the polish review,
+   * 2026-11-26: a token's, a collection's or an m-NFT class's own feed): it is never folded, but
+   * drawn whole, who moved how much and when, and it ends the run before it. The feed reads it from
+   * what the route states of the row (`asset-feed.tsx`), never from its words. Absent on a feed
+   * that is about no asset.
+   */
+  movedAsset?: boolean;
   /** The ordinary row. */
   row: ReactNode;
 }
@@ -116,6 +124,15 @@ function subjectOf(r: FeedRow): RunSubject {
 }
 
 /**
+ * Whether a row is never compared with its neighbours (`foldRuns`'s `alone`): a row the feed could
+ * not read, which reports itself in its place (lane B4 fix round, review NOTE 1), and a row that
+ * moved the asset its feed is about (ruling 3).
+ */
+function standsAlone(r: FeedRow): boolean {
+  return r.subject === null || r.movedAsset === true;
+}
+
+/**
  * A feed's rows with its runs folded (readability lane B4, §7 point 6; the rule is
  * `lib/activity-runs.ts`, the owner's of Gate B): a run of two or more rows that did the same thing
  * and called the same script code is one `FoldedActivityRow`, opened in place to the ordinary rows;
@@ -158,9 +175,7 @@ export function ActivityRuns({
   // a row's run's head, by the row's key: the first of its rows the run was drawn with
   const heads = useRef(new Map<string, string>());
   const taken = new Set<string>();
-  const runs = foldRuns(rows, (r) =>
-    r.subject === null ? JSON.stringify(['unread', r.key]) : runKey(r.subject)
-  ).map((run) => {
+  const runs = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone).map((run) => {
     if (run.length === 1) return { run, head: null, isOpen: true };
     const head =
       run.map((r) => heads.current.get(r.key)).find((h) => h !== undefined && !taken.has(h)) ??

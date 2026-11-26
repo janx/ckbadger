@@ -329,6 +329,49 @@ describe('foldRuns: consecutive rows with one key', () => {
   });
 });
 
+// Polish 2026-11-26, ruling 3: on an asset's own feed a row that moved that asset never folds. The
+// fact is the feed's (`alone`), not a sixth point of the key: the five points do not move.
+describe('foldRuns: a row that stands alone (ruling 3)', () => {
+  const key = (row: string) => row[0];
+  // a row whose name ends in "*" moved the asset the feed is about
+  const moved = (row: string) => row.endsWith('*');
+
+  it('draws a moved-this-asset row as its own run, though its key is its neighbours’', () => {
+    expect(foldRuns(['a1*', 'a2*', 'a3*'], key, moved)).toEqual([['a1*'], ['a2*'], ['a3*']]);
+  });
+
+  it('still folds two rows with one key that did not move it', () => {
+    expect(foldRuns(['a1', 'a2', 'b1*', 'b2', 'b3'], key, moved)).toEqual([
+      ['a1', 'a2'],
+      ['b1*'],
+      ['b2', 'b3'],
+    ]);
+  });
+
+  it('ends the run before it: the rows on either side are not consecutive', () => {
+    expect(foldRuns(['a1', 'a2*', 'a3'], key, moved)).toEqual([['a1'], ['a2*'], ['a3']]);
+  });
+
+  it('never asks the key of a row that stands alone', () => {
+    const asked: string[] = [];
+    foldRuns(
+      ['a1', 'b1*', 'a2'],
+      (row) => {
+        asked.push(row);
+        return row[0];
+      },
+      moved
+    );
+    expect(asked).toEqual(['a1', 'a2']);
+  });
+
+  it('folds as before when no row stands alone', () => {
+    expect(foldRuns(['a1', 'a2', 'b1'], key, () => false)).toEqual(
+      foldRuns(['a1', 'a2', 'b1'], key)
+    );
+  });
+});
+
 // The live feeds (re-captured for the P3 follow-up, and again at the third read's head, 574cb27d,
 // after the item resolver of 0ab62b48 (T NOTE-7); the capture is said in the fixture: the first
 // page of /activities and of its token, object, identity and DAO filters, read through this lane's

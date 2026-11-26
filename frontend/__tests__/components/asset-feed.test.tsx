@@ -3,11 +3,13 @@ import {
   AssetFeed,
   AssetTransactions,
   itemFeedHeadline,
+  movedFeedAsset,
   tokenMoved,
 } from '@/components/asset/asset-feed';
 import type { Transaction, GlobalActivity, ItemActivity } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
+import { MINUS } from '@/lib/chart-ticks';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -471,5 +473,143 @@ describe('Shared asset feeds', () => {
       )
     );
     expect(screen.queryByRole('button', { name: '← newer' })).toBeNull();
+  });
+});
+
+// Polish 2026-11-26, the owner's ruling 3 (finding 2.2): on a token's, a collection's or an m-NFT
+// class's own feed, a row that moved that asset never folds: it is listed, who moved how much and
+// when; rows that did not move it fold as before (the fold rule's five points do not move). The
+// fact is what the route states of the row: the token among the row's `items`, an item of the
+// collection in its `collectionContext`.
+describe('an asset’s own feed never folds a row that moved it (ruling 3)', () => {
+  const dckb = '0x' + 'dc'.repeat(32);
+  const party = (seed: number, ckbDelta: string, tokenDelta: string, sent: boolean) => ({
+    lockHash: '0x' + seed.toString(16).padStart(2, '0').repeat(32),
+    address: null,
+    roles: [],
+    lockHashPrefix: null,
+    tags: 1,
+    ckbDelta,
+    usedDelta: '0',
+    itemDeltas: [
+      {
+        kind: 'token' as const,
+        typeScriptHash: dckb,
+        delta: tokenDelta,
+        symbol: 'dCKB',
+        decimals: 8,
+      },
+    ],
+    sent,
+  });
+  /** A dCKB transfer of `whole` tokens from one holder to another: the same sentence each time. */
+  const transfer = (n: number, whole: number) =>
+    activityRead({
+      txHash: `0x${(0x900 + n).toString(16).padStart(64, '0')}`,
+      blockNumber: 21_039_809 - n,
+      txIndex: 1,
+      timestamp: String(1_795_700_000_000 - n * 60_000),
+      isCellbase: false,
+      participants: [
+        party(2 * n + 1, '-1000', `-${whole}00000000`, true),
+        party(2 * n + 2, '0', `${whole}00000000`, false),
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.sudt],
+      protocolActions: [],
+    });
+  const nine = Array.from({ length: 9 }, (_, n) => transfer(n, n + 1));
+  const feed = (rows: GlobalActivity[], props: Partial<Parameters<typeof AssetFeed>[0]> = {}) =>
+    render(
+      <AssetFeed
+        queryKey={`moved-${props.queryKey ?? 'token'}`}
+        scope="Every transaction that moved dCKB"
+        plain
+        mark="tokens"
+        loadActivities={async () =>
+          pagedRead({ data: rows, total: rows.length, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        token={{ typeHash: dckb, symbol: 'dCKB', decimals: 8 }}
+        {...props}
+      />
+    );
+
+  it('lists a token feed’s nine transfers of the token as nine rows, each with its amounts', async () => {
+    feed(nine);
+    await waitFor(() =>
+      expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(9)
+    );
+    expect(document.querySelector('[data-role="activity-run"]')).toBeNull();
+    const rows = [...document.querySelectorAll<HTMLElement>('article[data-feed-row]')];
+    expect(rows.map((r) => r.getAttribute('data-feed-row'))).toEqual(nine.map((a) => a.txHash));
+    // who moved how much: each row's two holders, the token's amount leading each line
+    rows.forEach((row, n) => {
+      expect(row.querySelectorAll('[data-role="party"]')).toHaveLength(2);
+      const amounts = [...row.querySelectorAll('[data-role="item"]')].map((e) => e.textContent);
+      expect(amounts).toEqual([`${MINUS}${n + 1} dCKB`, `+${n + 1} dCKB`]);
+    });
+  });
+
+  it('folds, as before, rows of the same sentence that did not move the token', async () => {
+    // the token feed of another token: the rows moved dCKB, not it
+    feed(nine, { token: { typeHash: '0x' + 'ee'.repeat(32), symbol: 'X', decimals: 0 } });
+    const run = await screen.findByRole('button', { name: /^all 9\stransactions ↓$/ });
+    expect(run.closest('[data-role="activity-run"]')).toHaveAttribute('data-run-count', '9');
+  });
+
+  it('reads the fact from the row the route sent, never from its words', () => {
+    expect(movedFeedAsset(nine[0], { collection: false, focusTokenTypeHash: dckb })).toBe(true);
+    expect(
+      movedFeedAsset(nine[0], { collection: false, focusTokenTypeHash: '0x' + 'ee'.repeat(32) })
+    ).toBe(false);
+    // a feed the ruling does not name (an item's, an identity's) says nothing of it
+    expect(movedFeedAsset(nine[0], { collection: false })).toBeUndefined();
+    const inCollection = (items: { id: string; change: 'transferred' }[]) =>
+      ({
+        ...nine[0],
+        collectionContext: {
+          action: 'transfer',
+          minted: 0,
+          burned: 0,
+          transferred: items.length,
+          updated: 0,
+          items,
+        },
+      }) as GlobalActivity;
+    expect(
+      movedFeedAsset(inCollection([{ id: '0x' + '11'.repeat(32), change: 'transferred' }]), {
+        collection: true,
+      })
+    ).toBe(true);
+    expect(movedFeedAsset(inCollection([]), { collection: true })).toBe(false);
+    expect(() => movedFeedAsset(nine[0], { collection: true })).toThrow(
+      `${nine[0].txHash}: collection feed row has no collection context`
+    );
+  });
+
+  it('lists a collection’s rows that changed its items, one row each', async () => {
+    const rows = nine.map((a, n) => ({
+      ...a,
+      collectionContext: {
+        action: 'transfer',
+        minted: 0,
+        burned: 0,
+        transferred: 1,
+        updated: 0,
+        items: [{ id: `0x${n.toString(16).padStart(64, '0')}`, change: 'transferred' }],
+      },
+    }));
+    feed(rows as GlobalActivity[], {
+      queryKey: 'collection',
+      token: undefined,
+      collection: true,
+      mark: 'objects',
+    });
+    await waitFor(() =>
+      expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(9)
+    );
+    expect(document.querySelector('[data-role="activity-run"]')).toBeNull();
   });
 });
