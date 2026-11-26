@@ -1,5 +1,5 @@
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CellScriptGroups, CellTransactions } from '@/components/cell/cell-transactions';
@@ -8,6 +8,7 @@ import { scriptLookupKey } from '@/lib/script-pair';
 import sporeCell from '@/__tests__/fixtures/d5/cell-spore-board.json';
 import { canvasLines, seamLines } from '@/__tests__/utils/tx-lines';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
+import { connectorEnd, inBox, stubBoxes } from '@/__tests__/utils/layout-boxes';
 
 const getTransactionDetail = vi.fn();
 const getTransactionCellDeps = vi.fn();
@@ -229,14 +230,14 @@ describe('Its transactions against the Cell board', () => {
       )
     ).toEqual(['in:2', 'out:1']);
     // C11 round 3: the link is the only line between the sheets (no row-aligned connector
-    // suggests that input N became output N)
+    // suggests that input N became output N). Re-pinned on purpose (polish lane G, 4.1): the line
+    // that carries the board's live cell on is the page's connector, not a bridge in the canvas
+    // (which ended at the page's edge); the canvas draws the link alone
     expect(seamLines(structure)).toHaveLength(1);
-    // and beyond the created sheet, the onward bridge that carries the board's live cell on
-    expect(canvasLines(structure)).toEqual([
-      ...seamLines(structure),
-      ...Array.from(structure.querySelectorAll('[data-onward-bridge] path')),
-    ]);
-    expect(structure.querySelectorAll('[data-onward-bridge] path')).toHaveLength(1);
+    expect(canvasLines(structure)).toEqual(seamLines(structure));
+    expect(
+      document.querySelectorAll('[data-connector="this cell, not spent yet"] path[fill="none"]')
+    ).toHaveLength(1);
     const out1 = structure.querySelector('[data-cell-id="out:1"]') as HTMLElement;
     await within(out1).findByText('Nervape Shadow Lock');
     // B4 fix round (re-pinned on purpose): a tile names its owner's lock only when it is not the
@@ -274,9 +275,10 @@ describe('Its transactions against the Cell board', () => {
   it('carries the live cell past its transaction into a dashed "Not spent yet" box (SC-C7)', async () => {
     view(cell, { lockLabel: 'Nervape Shadow Lock', typeName: 'Spore' });
     const structure = await screen.findByLabelText(`Transaction ${cell.txHash} structure`);
-    expect(
-      structure.querySelector('[data-onward-bridge][data-onward-from="out:1"]')
-    ).not.toBeNull();
+    // re-pinned on purpose (polish lane G, 4.1): the cell's onward legend (the bridge is gone)
+    expect(structure.querySelector('[data-onward-legend="out:1"]')).toHaveTextContent(
+      'this cell, onward: not spent yet'
+    );
     const box = screen.getByTestId('not-spent-yet');
     expect(box).toHaveTextContent('Not spent yet');
     expect(box).toHaveTextContent('3d 10h · as of #20,834,844');
@@ -398,5 +400,125 @@ describe('Its transactions · visual pass', () => {
     expect(box.compareDocumentPosition(groups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const onward = screen.getByText('this cell, onward: not spent yet');
     expect(onward.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+// Polish lane G (4.1): the page's one line, "this cell, where it went next", ran from the cell's
+// tile to the page's right edge and ended there; the spending input had no line coming in, and the
+// two transactions were two widths (1240 against 1336). It is one path from the tile that arrives
+// on the box that says it is not spent yet, or on the input that spent it, and the two
+// transactions are one canvas: the same two sheets and seam.
+describe('Its transactions · the line onward', () => {
+  const SPEND = `0x${'5d'.repeat(32)}`;
+  const spentCell = {
+    ...cell,
+    status: 'dead',
+    consumedByTx: SPEND,
+    consumingInputIndex: 2,
+  } as unknown as Cell;
+  const spendTx = { ...sporeTx, hash: SPEND } as unknown as TransactionDetail;
+  /** The 1440 layout, as Chrome measures it on the cell page. */
+  const createdTile = {
+    selector: '[data-cell-evidence="Created"] [data-cell-id="out:1"]',
+    box: { left: 758, top: 861, width: 565, height: 131 },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getTransactionDetail.mockImplementation(async (hash: string) =>
+      hash === SPEND ? spendTx : sporeTx
+    );
+    getTransactionCellDeps.mockResolvedValue([]);
+    lookupScripts.mockResolvedValue({});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('runs from the live cell’s tile and arrives on the "Not spent yet" box', async () => {
+    stubBoxes([
+      [
+        '[data-cell-transactions], [data-connector]',
+        { left: 104, top: 700, width: 1232, height: 700 },
+      ],
+      [createdTile.selector, createdTile.box],
+      ['[data-onward-legend]', { left: 104, top: 1150, width: 300, height: 18 }],
+      ['[data-testid="not-spent-yet"]', { left: 104, top: 1186, width: 640, height: 180 }],
+    ]);
+    view(cell, { lockLabel: 'Nervape Shadow Lock', typeName: 'Spore' });
+    const box = await screen.findByTestId('not-spent-yet');
+    const svg = document.querySelector('[data-connector="this cell, not spent yet"]')!;
+    // the svg lies over the section's two parts, outside either transaction's canvas
+    expect(svg.parentElement).toHaveAttribute('data-cell-transactions');
+    expect(svg.closest('[data-tx-canvas]')).toBeNull();
+    const path = svg.querySelector('path[fill="none"]')!;
+    // it leaves the tile from its right edge, level with its middle (1323, 926.5 on the page)
+    expect(path.getAttribute('d')!.startsWith('M1219 226.5')).toBe(true);
+    // and its last point lies on the box (its top, 24 px inside its right end)
+    const end = connectorEnd(svg);
+    expect(end).toEqual([744 - 24, 1186]);
+    expect(inBox(end, box)).toBe(true);
+  });
+
+  it('runs from the cell’s tile and arrives on the input that spent it', async () => {
+    stubBoxes([
+      [
+        '[data-cell-transactions], [data-connector]',
+        { left: 104, top: 700, width: 1232, height: 1000 },
+      ],
+      [createdTile.selector, createdTile.box],
+      [
+        '[data-cell-evidence="Spent"] [data-testid="cell-transaction-line"]',
+        { left: 104, top: 1180, width: 592, height: 20 },
+      ],
+      [
+        '[data-cell-evidence="Spent"] [data-tx-structure]',
+        { left: 104, top: 1212, width: 1232, height: 300 },
+      ],
+      [
+        '[data-cell-evidence="Spent"] [data-cell-id="in:2"]',
+        { left: 117, top: 1300, width: 565, height: 131 },
+      ],
+    ]);
+    view(spentCell, { lockLabel: 'Nervape Shadow Lock', typeName: 'Spore' });
+    await screen.findByLabelText(`Transaction ${SPEND} structure`);
+    const svg = document.querySelector('[data-connector="this cell, spent by"]')!;
+    const input = document.querySelector('[data-cell-evidence="Spent"] [data-cell-id="in:2"]')!;
+    expect(input).toHaveAttribute('data-highlighted', 'true');
+    const end = connectorEnd(svg);
+    expect(inBox(end, input)).toBe(true);
+    expect(end).toEqual([682 - 24, 1300]);
+    // it crosses into the second transaction above its canvas, in the middle of the 12 px between
+    // the line that names it and its sheets (y 1206 on the page, 506 in the svg's box), and comes
+    // down into the input at x 658 (554 in the svg's box), never through its created sheet
+    expect(svg.querySelector('path[fill="none"]')!.getAttribute('d')).toMatch(/ 506Q554 506 554 /);
+    // the legend under the first says where the line goes
+    expect(screen.getByText('this cell, onward: spent below')).toBeInTheDocument();
+  });
+
+  it('draws the two transactions as one canvas: the same sheets and seam, nothing beside them', async () => {
+    view(spentCell);
+    await screen.findByLabelText(`Transaction ${SPEND} structure`);
+    const canvases = Array.from(document.querySelectorAll<HTMLElement>('[data-tx-canvas]'));
+    expect(canvases).toHaveLength(2);
+    expect(canvases[0].className).toBe(canvases[1].className);
+    expect(canvases[0]).toHaveClass('lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)]');
+    for (const canvas of canvases)
+      expect(
+        Array.from(canvas.children).map((part) =>
+          part.hasAttribute('data-sheet') ? 'sheet' : part.hasAttribute('data-seam') ? 'seam' : '?'
+        )
+      ).toEqual(['sheet', 'seam', 'sheet']);
+  });
+
+  it('draws no line while the input that spent it is not drawn', async () => {
+    getTransactionDetail.mockImplementation((hash: string) =>
+      hash === SPEND ? new Promise(() => {}) : Promise.resolve(sporeTx)
+    );
+    view(spentCell);
+    await screen.findByLabelText(`Transaction ${cell.txHash} structure`);
+    expect(screen.getByText('Loading spent transaction evidence…')).toBeInTheDocument();
+    const svg = document.querySelector('[data-connector="this cell, spent by"]')!;
+    expect(svg.querySelectorAll('path')).toHaveLength(0);
   });
 });

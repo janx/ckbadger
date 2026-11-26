@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
+import { Connector } from '@/components/ui/connector';
 import { BlockLink } from '@/components/ui/block-link';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { TxStructure } from '@/components/transaction/tx-structure';
@@ -127,9 +128,9 @@ export function TransactionEvidence({
   focus: string;
   /** This cell's out point: the link opens the transaction at it (`transactionAtCellHref`). */
   cell: { txHash: string; index: number };
-  /** Drawn under the onward bridge (the dashed "Not spent yet" box). */
+  /** Drawn under the onward legend (the dashed "Not spent yet" box, where the line arrives). */
   afterOnward?: ReactNode;
-  /** The focused output's txviz bridge label (the cell carries on past this transaction). */
+  /** The focused output's onward legend (the cell carries on past this transaction). */
   onward?: string;
 }) {
   const read = useCellTransaction(hash);
@@ -146,7 +147,8 @@ export function TransactionEvidence({
   const side = label === 'Created' ? tx.outputs! : tx.inputs!;
   const verb = label === 'Created' ? 'created' : 'consumed';
   return (
-    <div className="space-y-3">
+    // which of the cell's transactions this is: the page's connector finds this cell's tile in it
+    <div data-cell-evidence={label} className="space-y-3">
       {/* "one of 2 cells created by 0x1422d49b…6e4c02 · 2026-11-14 12:54:57 UTC+8 · open the
           transaction →": a sentence, the reading ink (R3) */}
       <p data-testid="cell-transaction-line" className="text-text text-small max-w-measure">
@@ -357,7 +359,7 @@ export function CellTransactions({
     // Rubbing × Song print, phase 5 (D11): the transactions it shows — the one that created it,
     // and the one that spent it once it is spent (its consumedByTx, required above).
     <DetailSection title="Transactions" args={spent ? '2' : '1'}>
-      <div className="space-y-8">
+      <div data-cell-transactions="" className="relative space-y-8">
         <TransactionEvidence
           hash={cell.txHash}
           label="Created"
@@ -378,6 +380,29 @@ export function CellTransactions({
             cell={outPoint}
           />
         )}
+        {/* Polish 4.1: the page's one line, this cell → where it went next, drawn from its tile to
+            the input that spent it, or to the box that says it is not spent yet; not drawn until
+            both are (the two transactions, one width and one seam, are read apart). */}
+        <Connector
+          relation={spent ? 'this cell, spent by' : 'this cell, not spent yet'}
+          from={(frame) =>
+            frame.querySelector(
+              `[data-cell-evidence="Created"] [data-cell-id="out:${cell.outputIndex}"]`
+            )
+          }
+          to={(frame) =>
+            frame.querySelector(
+              spent
+                ? `[data-cell-evidence="Spent"] [data-cell-id="in:${cell.consumingInputIndex}"]`
+                : '[data-testid="not-spent-yet"]'
+            )
+          }
+          enter={
+            spent
+              ? (frame) => frame.querySelector('[data-cell-evidence="Spent"] [data-tx-structure]')
+              : undefined
+          }
+        />
       </div>
     </DetailSection>
   );

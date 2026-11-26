@@ -416,37 +416,69 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
   });
 });
 
-describe('TxStructure onward bridge on the sheets (C11)', () => {
+describe('TxStructure onward line on the sheets (C11; polish lane G, 4.1)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the 96 px bridge right of the created sheet, from the followed tile’s edge out of the sheet', () => {
-    layout({ 'in:0': [13, 98], 'out:0': [13, 98], 'out:1': [123, 98] });
+  // Re-pinned on purpose (polish lane G, 4.1): the 96 px bridge column right of the created sheet
+  // drew a line from the followed tile to the page's edge, where it ended; the line is now the
+  // page's connector, from the tile to what it went on to. The canvas is the two sheets and the
+  // seam, whether or not a tile is followed, so the cell page's two transactions are one width.
+  it('keeps no column right of the created sheet: the onward line is the page’s, not the sheets’', () => {
     const { container } = structure({ meOut: 'out:1', onward: 'the channel, onward' });
     const { root, created, rest } = canvas(container);
-    expect(root).toHaveClass('lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)_96px]');
-    expect(rest).toHaveLength(1);
-    const [bridge] = rest;
-    expect(created.nextElementSibling).toBe(bridge);
-    expect(bridge).toHaveAttribute('data-onward-bridge');
-    expect(bridge).toHaveAttribute('data-onward-from', 'out:1');
-    expect(bridge).toHaveAttribute('aria-hidden', 'true');
-    expect(bridge).toHaveClass('relative', 'hidden', 'self-stretch', 'lg:block');
-    const svg = bridge.querySelector('svg')!;
-    expect(svg).toHaveClass('absolute', 'inset-0', 'overflow-visible', 'z-20');
-    // from the tile's right edge (the sheet's 12 px padding and 1 px border inside it) to 96
-    const path = svg.querySelector('path')!;
-    expect(path).toHaveAttribute('d', 'M-13 172H96');
-    expect(path).toHaveAttribute('stroke-dasharray', '3 3');
+    expect(root).toHaveClass('lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)]');
+    expect(rest).toHaveLength(0);
+    expect(created.nextElementSibling).toBeNull();
     expect(screen.getByText('the channel, onward')).toBeInTheDocument();
     expect(container.querySelector('[data-cell-id="out:1"]')).toHaveAttribute(
       'data-highlighted',
       'true'
     );
     // round 3: no connector stub to the followed tile (none to any tile); with no continuity the
-    // bridge is the canvas's only line
+    // canvas draws no line at all
     expect(seamOverlay(container)).toBeNull();
-    expect(canvasLines(container)).toEqual([path]);
+    expect(canvasLines(container)).toEqual([]);
+    // the same canvas as a transaction no page follows
+    const plain = structure();
+    expect(plain.container.querySelector('[data-tx-canvas]')!.className).toBe(root.className);
+  });
+});
+
+describe('TxStructure: a sheet that draws no cell (polish lane G, 4.1)', () => {
+  // The cell page's embed folds every cell but its own and its partner's: a sheet left with the
+  // fold's one line ("3 cells consumed") stood in a 566 × 340 frame, stretched to its pair, a
+  // place for cells that holds none. It is as tall as its rows; a sheet that draws a cell, and
+  // every sheet of the transaction page, stretches to its pair as before.
+  const embed = { head: 0, keep: ['out:1'], open: { consumed: false, created: false } };
+
+  it('is as tall as its rows from lg, not stretched to the sheet beside it', () => {
+    const { container } = structure({
+      inputs: [tile('in:0'), tile('in:1'), tile('in:2')],
+      fold: embed,
+    });
+    const { consumed, created } = canvas(container);
+    expect(within(consumed).queryAllByRole('article')).toHaveLength(0);
+    expect(consumed.querySelector('[data-fold="consumed"]')).toHaveTextContent('3 cells consumed');
+    expect(consumed).toHaveAttribute('data-sheet-bare');
+    expect(consumed).toHaveClass('lg:self-start');
+    // the sheet with this cell's tile stretches as every sheet does
+    expect(created).not.toHaveAttribute('data-sheet-bare');
+    expect(created).not.toHaveClass('lg:self-start');
+  });
+
+  it('leaves every sheet that draws a cell, and a cellbase’s inflow, stretched to its pair', () => {
+    const whole = structure();
+    for (const sheet of whole.container.querySelectorAll('[data-sheet]'))
+      expect(sheet).not.toHaveClass('lg:self-start');
+    whole.unmount();
+    const cellbase = structure({
+      inputs: [],
+      inflow: { tone: 'reward', label: 'Block reward', amount: '100000000000' },
+    });
+    const { consumed } = canvas(cellbase.container);
+    expect(consumed).not.toHaveAttribute('data-sheet-bare');
+    expect(consumed).not.toHaveClass('lg:self-start');
   });
 });

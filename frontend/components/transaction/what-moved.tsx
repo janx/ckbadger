@@ -1,5 +1,5 @@
 'use client';
-import { useState, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import Link from '@/components/ui/link';
 import { ClassMark } from '@/components/ui/class-mark';
 import { CompositionBadge } from '@/components/ui/composition-mark';
@@ -42,9 +42,36 @@ export type WhatMovedHover =
 
 /** The ribbon form needs this much width; narrower, each flow is a list (RESPONSIVE_LAYOUT rule 4). */
 export const RIBBON_FORM_MIN_W = 700;
-/** A party end: two row lines (lib/type-metrics.ts, 18 px) and 4 px; the pitch leaves 10 px between neighbours. */
+/**
+ * An end's slot (polish 4.2): at least two row lines (lib/type-metrics.ts, 20 px) and 4 px — a
+ * party and the amount its ribbon carries, a terminal and its amount — and as tall as the end's
+ * lines when it states more (a Nervos DAO step under its amount, an amount or a step its column
+ * wraps), so a third line is its own party's, never under the next one's. Its bar is as tall as
+ * the slot; the ribbon lands level with the slot's first two lines.
+ */
 export const NODE_H = 2 * ROW_LINE_PX + 4;
-export const PITCH = NODE_H + 10;
+/** The space between two ends' slots. */
+export const SLOT_GAP = 10;
+
+/**
+ * The slots of one side (polish 4.2): each end's slot as tall as its measured lines and never
+ * under `NODE_H`, stacked `SLOT_GAP` apart from the top; `total` the side's height. The ribbons and
+ * the ends read the same numbers. A height not yet measured is 0: its slot is `NODE_H`.
+ */
+export function endSlots(heights: readonly number[]): {
+  tops: number[];
+  heights: number[];
+  total: number;
+} {
+  const slotHeights = heights.map((h) => Math.max(NODE_H, h));
+  const tops: number[] = [];
+  let y = 0;
+  for (const h of slotHeights) {
+    tops.push(y);
+    y += h + SLOT_GAP;
+  }
+  return { tops, heights: slotHeights, total: Math.max(0, y - SLOT_GAP) };
+}
 /** The ribbons stack on the name plate 3 px apart. */
 const STACK_GAP = 3;
 
@@ -86,6 +113,13 @@ function endStroke(end: FlowEnd): { opacity: number | null; dashed: boolean } {
     opacity: end.t === 'more' || end.t === 'burnt' || end.t === 'minted' ? 0.28 : null,
     dashed: end.t === 'miner',
   };
+}
+
+/** An end's identity in its side: a party by its lock, a terminal by its kind. */
+function endKey(end: FlowEnd): string {
+  return end.t === 'party'
+    ? `party:${end.party.lockHash ?? end.party.lockHashPrefix ?? end.party.address}`
+    : end.t;
 }
 
 /**
@@ -310,17 +344,50 @@ function Plate({
 interface Side {
   ends: FlowEnd[];
   weights: number[];
-  /** The side's vertical offset: a lone end sits at the strip's middle. */
-  offset: number;
+  /** Each end's slot: its top (the side's offset in) and its height. */
+  tops: number[];
+  heights: number[];
 }
 
-function side(ends: FlowEnd[], height: number): Side {
+/** A side of the strip: its ends' weights and slots; a lone end sits at the strip's middle. */
+function side(ends: FlowEnd[], slots: ReturnType<typeof endSlots>, height: number): Side {
   const total = ends.reduce((acc, e) => acc + e.amount, BigInt(0));
+  const offset = ends.length === 1 ? (height - slots.heights[0]) / 2 : 0;
   return {
     ends,
     weights: ends.map((e) => ribbonWeight(e.amount, total)),
-    offset: ends.length === 1 ? (height - NODE_H) / 2 : 0,
+    tops: slots.tops.map((top) => offset + top),
+    heights: slots.heights,
   };
+}
+
+/**
+ * The rendered heights of a side's ends' lines (polish 4.2), measured before paint and kept
+ * current as their column's width wraps them; 0 for an end not measured yet.
+ */
+function useEndHeights(
+  count: number,
+  key: string
+): [(i: number) => (el: HTMLElement | null) => void, number[]] {
+  const elements = useRef<(HTMLElement | null)[]>([]);
+  const [heights, setHeights] = useState<number[]>([]);
+  useLayoutEffect(() => {
+    const read = () => {
+      const next = Array.from({ length: count }, (_, i) =>
+        elements.current[i] ? elements.current[i]!.getBoundingClientRect().height : 0
+      );
+      setHeights((previous) =>
+        previous.length === next.length && previous.every((h, i) => Math.abs(h - next[i]) < 0.5)
+          ? previous
+          : next
+      );
+    };
+    read();
+    const observer = new ResizeObserver(read);
+    elements.current.slice(0, count).forEach((el) => el && observer.observe(el));
+    return () => observer.disconnect();
+  }, [count, key]);
+  return [(i) => (el) => void (elements.current[i] = el), heights];
 }
 
 /** The flow in its ribbon form: givers, the field with the ribbons and the plate, receivers. */
@@ -341,9 +408,14 @@ function RibbonStrip({
   const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>();
   const from = foldEnds(flow.from, expanded.from);
   const to = foldEnds(flow.to, expanded.to);
-  const height = Math.max(from.length, to.length) * PITCH - (PITCH - NODE_H);
-  const left = side(from, height);
-  const right = side(to, height);
+  const keyOf = (ends: FlowEnd[]) => ends.map((e) => endKey(e)).join(',');
+  const [fromRef, fromHeights] = useEndHeights(from.length, keyOf(from));
+  const [toRef, toHeights] = useEndHeights(to.length, keyOf(to));
+  const fromSlots = endSlots(from.map((_, i) => fromHeights[i] ?? 0));
+  const toSlots = endSlots(to.map((_, i) => toHeights[i] ?? 0));
+  const height = Math.max(fromSlots.total, toSlots.total);
+  const left = side(from, fromSlots, height);
+  const right = side(to, toSlots, height);
   const W = fieldWidth ?? 0;
   // The plate is measured in place; until then, or in a box too narrow, a nominal width.
   const pw = Math.min(plateWidth ?? 120, Math.max(0, W - 80));
@@ -355,7 +427,8 @@ function RibbonStrip({
     let y = height / 2 - stack(s) / 2;
     return s.ends.map((end, i) => {
       const w = s.weights[i];
-      const yNode = s.offset + i * PITCH + NODE_H / 2;
+      // level with the slot's first two lines: the party and the amount its ribbon carries
+      const yNode = s.tops[i] + NODE_H / 2;
       const yPlate = y + w / 2;
       y += w + STACK_GAP;
       const { opacity, dashed } = endStroke(end);
@@ -365,12 +438,8 @@ function RibbonStrip({
       const yA = towardsPlate ? yNode : yPlate;
       const yB = towardsPlate ? yPlate : yNode;
       const cx = (x1 + x2) / 2;
-      const key =
-        end.t === 'party'
-          ? `${end.t}:${end.party.lockHash ?? end.party.lockHashPrefix ?? i}`
-          : end.t;
       return (
-        <g key={key} data-ribbon={end.t}>
+        <g key={`${endKey(end)}:${i}`} data-ribbon={end.t}>
           <path
             d={`M ${x1} ${yA} C ${cx} ${yA} ${cx} ${yB} ${x2} ${yB}`}
             fill="none"
@@ -397,14 +466,14 @@ function RibbonStrip({
         const terminal = end.t !== 'party';
         return (
           <div
-            key={end.t === 'party' ? (end.party.address ?? end.party.lockHashPrefix ?? i) : end.t}
+            key={`${endKey(end)}:${i}`}
             data-flow-end={end.t}
             data-weight={s.weights[i]}
             className={cn(
               'absolute inset-x-0 flex items-stretch gap-3',
               which === 'from' ? 'flex-row-reverse' : 'flex-row'
             )}
-            style={{ top: s.offset + i * PITCH, height: NODE_H }}
+            style={{ top: s.tops[i], height: s.heights[i] }}
             onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
             onMouseLeave={() => end.t === 'party' && onHover?.(null)}
             onFocus={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
@@ -415,7 +484,12 @@ function RibbonStrip({
               className={cn('w-1 shrink-0', terminal && 'border border-dashed')}
               style={terminal ? { borderColor: color } : { background: color, opacity: 0.9 }}
             />
-            <div className="min-w-0 flex-1 py-0.5">
+            {/* its lines, measured (not stretched to the slot): the slot is as tall as they are */}
+            <div
+              ref={(which === 'from' ? fromRef : toRef)(i)}
+              data-end-lines=""
+              className="min-w-0 flex-1 self-start py-0.5"
+            >
               <EndText
                 asset={flow.asset}
                 end={end}

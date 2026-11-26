@@ -276,10 +276,13 @@ describe('CellTransactions', () => {
     expect(structures.map((s) => seamLines(s).length)).toEqual([0, 1]);
     expect(seamOverlay(structures[0])).toBeNull();
     expect(seamLines(structures[1])[0]).toHaveAttribute('data-continuity-kind', 'type-id');
-    // beyond them, only the onward bridge that carries the cell from its creating cellbase on
-    const bridge = structures[0].querySelector('[data-onward-bridge] path');
-    expect(canvasLines(structures[0].parentElement!)).toEqual([bridge]);
+    // Re-pinned on purpose (polish lane G, 4.1): beyond them, no line in either canvas; the one that
+    // carries the cell from its creating cellbase on to the input that spent it is the section's
+    // connector (it was a bridge in the first canvas that ended at the page's edge)
+    expect(canvasLines(structures[0].parentElement!)).toEqual([]);
     expect(canvasLines(structures[1].parentElement!)).toEqual(seamLines(structures[1]));
+    const onward = document.querySelector('[data-connector="this cell, spent by"]')!;
+    expect(onward.querySelectorAll('path[fill="none"]')).toHaveLength(1);
   });
   it('uses the real Cell API spent producer and focuses its exact spending input', async () => {
     const cell = spentFixture as unknown as Cell;

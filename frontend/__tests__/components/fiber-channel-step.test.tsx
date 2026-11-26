@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '../utils/test-utils';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
@@ -6,6 +6,7 @@ import { FiberChannelStep } from '@/components/fiber/fiber-channel-step';
 import { scriptLookupKey } from '@/lib/script-pair';
 import fixture from '../fixtures/fiber-channel-c07e.json';
 import { canvasLines, seamLines } from '@/__tests__/utils/tx-lines';
+import { connectorEnd, inBox, stubBoxes } from '@/__tests__/utils/layout-boxes';
 
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 
@@ -77,19 +78,20 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
     expect(within(input).getByText('Fiber funding')).toBeInTheDocument();
     const output = container.querySelector('[data-cell-id="out:0"]') as HTMLElement;
     expect(within(output).getByText('Fiber commitment')).toBeInTheDocument();
-    expect(container.querySelector('[data-onward-bridge]')).toHaveAttribute(
-      'data-onward-from',
-      'out:0'
+    expect(container.querySelector('[data-onward-legend="out:0"]')).toHaveTextContent(
+      'the channel, onward'
     );
     expect(screen.getByText(/in:0 → out:0 · the channel continues/)).toBeInTheDocument();
     // C11 round 3: across the seam, only that link (the funding cell continuing as the
-    // commitment); the bridge carries the channel on past the sheet
+    // commitment). Re-pinned on purpose (polish lane G, 4.1): the line that carries the channel on
+    // is the step's connector, from the commitment cell's tile to the step's box (it was a bridge
+    // in the canvas that stopped 17 px short of the box); the canvas draws the link alone
     const links = seamLines(container);
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('data-continuity-kind', 'file');
-    const bridge = Array.from(container.querySelectorAll('[data-onward-bridge] path'));
-    expect(bridge).toHaveLength(1);
-    expect(canvasLines(container)).toEqual([...links, ...bridge]);
+    expect(canvasLines(container)).toEqual(links);
+    const onward = container.querySelector('[data-connector="the channel, onward"]')!;
+    expect(onward.querySelectorAll('path[fill="none"]')).toHaveLength(1);
     // C11: the step's two sheets end their heads with the API's exact totals (inputsCapacity,
     // outputsCapacity), and the fee closes the created sheet; round 2: the consumed total is no
     // longer repeated as a "Capacity entering the pool" line under the sheets
@@ -125,6 +127,63 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
       borderColor: 'var(--c-ink-quiet)',
     });
     expect(container.innerHTML).not.toMatch(/(text|bg|border)-\[#/);
+  });
+
+  // Polish lane G (4.1): the line that carries the channel on stopped 17 px short of the box that
+  // says where it went; it is one path from the channel cell's tile that arrives on the box.
+  describe('the channel, onward', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const step = (carries?: { index: number; role: string }) => (
+      <FiberChannelStep
+        n={2}
+        title="Force close"
+        txHash={channel.closeTxHash}
+        blockNumber={channel.closeBlock}
+        timestamp={channel.closeTimestamp}
+        description="One side posted the commitment."
+        consumes={{ txHash: channel.fundingTxHash, index: 0, role: 'Fiber funding' }}
+        carries={carries}
+        box={{ head: '→ step 3, after 6\u00a0epochs', lines: ['the commitment lock waits'] }}
+      />
+    );
+
+    it('draws one line from the channel cell onto the step’s box beside it (from lg)', async () => {
+      serve();
+      // the 1440 layout: the transaction, then the box in its 300 px column, its top at the step's
+      stubBoxes([
+        ['[data-step-body], [data-connector]', { left: 104, top: 1342, width: 1232, height: 985 }],
+        ['[data-cell-id="out:0"]', { left: 600, top: 1427, width: 407, height: 131 }],
+        ['[data-step-box]', { left: 1036, top: 1342, width: 300, height: 108 }],
+      ]);
+      const { container } = render(
+        step({ index: evidence.currentCommitment.outputIndex, role: 'Fiber commitment' })
+      );
+      await screen.findByText('Fiber Commitment Lock');
+      const svg = container.querySelector('[data-connector="the channel, onward"]')!;
+      // the svg lies over the step's body: the transaction and its box
+      expect(svg.parentElement).toHaveAttribute('data-step-body');
+      expect(svg.querySelectorAll('path[fill="none"]')).toHaveLength(1);
+      const box = container.querySelector('[data-step-box]')!;
+      expect(box).toHaveTextContent('→ step 3, after 6 epochs');
+      // it arrives on the box: its last point on the box's left side, at the point nearest the
+      // tile's middle (the box ends above it)
+      const end = connectorEnd(svg);
+      expect(inBox(end, box)).toBe(true);
+      expect(end).toEqual([1036, 1342 + 108 - 12]);
+      // and leaves the tile from its right edge, level with its middle (in the svg's box)
+      expect(svg.querySelector('path')!.getAttribute('d')!.startsWith('M903 150.5')).toBe(true);
+    });
+
+    it('draws no line from a step that carries the channel nowhere', async () => {
+      serve();
+      const { container } = render(step());
+      await screen.findByText('Fiber Funding Lock');
+      expect(container.querySelector('[data-connector]')).toBeNull();
+      expect(container.querySelector('[data-onward-legend]')).toBeNull();
+      expect(container.querySelector('[data-step-box]')).toHaveTextContent('→ step 3');
+    });
   });
 
   it('fails loudly when the channel cell it follows is not an input of the step', async () => {

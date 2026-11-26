@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
 import { TxStructure, type TxContinuity } from '@/components/transaction/tx-structure';
+import { Connector } from '@/components/ui/connector';
 import { cellTiles, sheetTotals } from '@/components/transaction/transaction-cell-tiles';
 import { api, type ScriptPair, type TransactionDetail } from '@/lib/api';
 import { distinctScriptPairs } from '@/lib/script-pair';
@@ -70,7 +71,7 @@ export function stepLookupQuery(tx: TransactionDetail | undefined, txHash: strin
 
 /**
  * One on-chain step of a Fiber channel in the approved txviz structure (FiberChannel board V66):
- * lock names on the tiles, the channel cell named by its role, and the `onward` bridge.
+ * lock names on the tiles, the channel cell named by its role, and the `onward` line to the box.
  */
 export function FiberChannelStep({
   n,
@@ -165,7 +166,10 @@ export function FiberChannelStep({
             ]
           : [];
       body = (
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(200px,300px)]">
+        <div
+          data-step-body=""
+          className="relative grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(200px,300px)]"
+        >
           <TxStructure
             txHash={txHash}
             inputs={inputs}
@@ -178,6 +182,7 @@ export function FiberChannelStep({
             onward="the channel, onward"
           />
           <div
+            data-step-box=""
             className="text-small flex flex-col items-start gap-1 border border-dashed px-3 py-2.5"
             style={{ borderColor: BOARD_INKS.quiet }}
           >
@@ -188,6 +193,16 @@ export function FiberChannelStep({
               </span>
             ))}
           </div>
+          {/* Polish 4.1: the channel cell this step carries, drawn on to the box that says what
+              came next (beside the transaction from lg, under it below); a step that carries the
+              channel nowhere draws no line. */}
+          {carries && (
+            <Connector
+              relation="the channel, onward"
+              from={(frame) => frame.querySelector(`[data-cell-id="out:${carries.index}"]`)}
+              to={(frame) => frame.querySelector('[data-step-box]')}
+            />
+          )}
         </div>
       );
     }
