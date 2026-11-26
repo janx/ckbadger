@@ -1375,24 +1375,6 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "mainnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        0,
-        "standard lock PwLock",
-    ),
-    (
-        "mainnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        2,
-        "standard lock PwLock",
-    ),
-    (
-        "mainnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        4,
-        "standard lock PwLock",
-    ),
-    (
-        "mainnet",
         "0xf1160f64a82e3509211b2903fc54f9f15cbdc4758d058f107608d30727072a93",
         0,
         "dotcell-sale-lock",
@@ -2329,24 +2311,6 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
     ),
     (
         "testnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        0,
-        "standard lock PwLock",
-    ),
-    (
-        "testnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        2,
-        "standard lock PwLock",
-    ),
-    (
-        "testnet",
-        "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878",
-        4,
-        "standard lock PwLock",
-    ),
-    (
-        "testnet",
         "0xf1160f64a82e3509211b2903fc54f9f15cbdc4758d058f107608d30727072a93",
         0,
         "dotcell-sale-lock",
@@ -2466,9 +2430,10 @@ const EXPECTED_REGISTRY_PAIRS: &[(&str, &str, u8, &str)] = &[
 /// that changes what a sync writes (a pair added or removed on a network, a
 /// pair's role) is a new `STORE_LAYOUT`: the stores of the layout before hold
 /// rows written under the other list. Round B's Fiber pin above is the Fiber
-/// part of this list. 319 rows (registry 14's fix round, D2: 307 before, and the data,
+/// part of this list. 313 rows (registry 14's fix round: 307 before; D2 adds the data,
 /// data1 and data2 pairs of the Fiber funding lock's two earlier builds, 148d9176 and
-/// afbdaace, on both networks; registry 14: 271 before that, and the data, data1 and
+/// afbdaace, on both networks, and D3 removes those of PW Lock's testnet build effe3774,
+/// now `unread`; registry 14: 271 before that, and the data, data1 and
 /// data2 pairs of the six validated builds it registers, on both networks: PW Lock's
 /// 48e13371, the Fiber commitment lock's ff746c65, f5e5879b and af248aab, the `.cell`
 /// name's 99ea60a4 and e44bd566; re-sync round E, round 5, K1: 373 before that, the

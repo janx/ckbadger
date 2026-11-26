@@ -42,6 +42,9 @@ deprecated = true
 canonical_ref_hash = "0x58c5f491aba6d61678b7cf7edf4910b1f5e00ec0cde2f42e0abb4fd9aff25a63"
 version_hash = "0xeffe377419256d150d68368d7cb5731edad39d1805a8c2c73ce8e9615b9f9878"
 canonical_hash_type = "type"
-# lay2dev/pw-lock@9445db0a c/common.h:110, c/anyone_can_pay_lock.h:44-73 check its own group (CKB_SOURCE_GROUP_INPUT)
-binary_pairs = "validated"
+# Unread: no public source read here names this binary's build. lay2dev/pw-lock@9445db0a was cited
+# before, a commit no source ties to it (on mainnet it is not the build either); the project's
+# README at b681c0a0 names mainnet's builds only; the project publishes no checksum, and there is no
+# testnet node here to read the code cell's bytes.
+binary_pairs = "unread"
 deprecated = true
