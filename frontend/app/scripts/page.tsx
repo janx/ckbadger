@@ -534,6 +534,11 @@ export default function ScriptsPage() {
     setSortDirection(direction);
   }
 
+  // The page draws what is under its lede once the hero's summary and the list's first page have
+  // both answered (polish 2026-11-26, M1 step 4; finding 1.2): drawn as each came, the figure and
+  // then the rows pushed the list, the evidence and the charts line down the first screen (0.25).
+  // Both are fast reads (5 and 47 ms on the review's run); a later page or tab keeps its rows.
+  const firstAnswer = isAwaited(read) || isAwaited(summary);
   const rows = data?.data ?? [];
   // the shown page's figures (lib/pagination.ts), at the page it was asked as; nothing for one page,
   // an empty page past the end its place and a way back (lane c2-finish, 1b)
@@ -668,7 +673,9 @@ export default function ScriptsPage() {
                   How it works
                 </AppLink>
               </p>
-              {summary.isError ? (
+              {firstAnswer ? (
+                <div className="text-text text-small mt-6">Loading scripts…</div>
+              ) : summary.isError ? (
                 <div role="alert" className="text-negative text-small mt-9">
                   <strong>Failed to load the script summary</strong>:{' '}
                   {summary.error instanceof Error ? summary.error.message : 'Unknown error'}
@@ -679,110 +686,114 @@ export default function ScriptsPage() {
                 <div className="text-text text-small mt-6">Loading the script summary…</div>
               )}
             </section>
-            {summary.data?.classSummary && (
+            {!firstAnswer && summary.data?.classSummary && (
               <div className="mt-2.5">
                 <ScriptCodeClassLegend classes={summary.data.classSummary} />
               </div>
             )}
             {/* the list 40 px under the summary (it stood 64 under a figure and a caption) */}
-            <section aria-label="Script list" className="mt-10 min-w-0">
-              {/* The section's command line (the controls board's tab row): the role the table
+            {!firstAnswer && (
+              <section aria-label="Script list" className="mt-10 min-w-0">
+                {/* The section's command line (the controls board's tab row): the role the table
                   lists; the hero above never follows it. */}
-              <Tabs
-                label="Role"
-                command
-                tabs={[
-                  { key: 'all', label: 'all', count: data?.roleCounts?.all },
-                  { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
-                  { key: 'type', label: 'types', count: data?.roleCounts?.types },
-                ]}
-                value={role ?? 'all'}
-                onChange={(next: Role) => {
-                  setRole(next === 'all' ? undefined : next);
-                }}
-              >
-                <div className="text-text-dim text-small mb-3 mt-[18px] flex flex-wrap items-center gap-2">
-                  <Select
-                    label="sorted by"
-                    value={sortKey}
-                    options={SORTS}
-                    onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
-                  />
-                  {/* the direction, the inventory's one form (the placement lane's note): an
+                <Tabs
+                  label="Role"
+                  command
+                  tabs={[
+                    { key: 'all', label: 'all', count: data?.roleCounts?.all },
+                    { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
+                    { key: 'type', label: 'types', count: data?.roleCounts?.types },
+                  ]}
+                  value={role ?? 'all'}
+                  onChange={(next: Role) => {
+                    setRole(next === 'all' ? undefined : next);
+                  }}
+                >
+                  <div className="text-text-dim text-small mb-3 mt-[18px] flex flex-wrap items-center gap-2">
+                    <Select
+                      label="sorted by"
+                      value={sortKey}
+                      options={SORTS}
+                      onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
+                    />
+                    {/* the direction, the inventory's one form (the placement lane's note): an
                       arrow and, from sm, its words */}
-                  <button
-                    type="button"
-                    aria-label="Reverse sort direction"
-                    onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
-                    className="text-text hover:text-text-bright whitespace-nowrap"
-                  >
-                    {sortDirection === 'desc' ? '↓' : '↑'}
-                    <span className="hidden sm:inline">
-                      {sortKey === 'name'
-                        ? sortDirection === 'asc'
-                          ? ' a to z'
-                          : ' z to a'
-                        : sortDirection === 'desc'
-                          ? ' largest first'
-                          : ' smallest first'}
-                    </span>
-                  </button>
-                  {data?.total !== undefined && data.total !== null && (
-                    <span className="ml-auto">{unitNode(formatCount(data.total, 'script'))}</span>
-                  )}
-                </div>
-                {isAwaited(read) ? (
-                  <div className="text-text text-small py-8">Loading scripts…</div>
-                ) : isError ? (
-                  <div role="alert" className="text-negative text-small py-8">
-                    <strong>Failed to load scripts</strong>:{' '}
-                    {error instanceof Error ? error.message : 'Unknown error'}
+                    <button
+                      type="button"
+                      aria-label="Reverse sort direction"
+                      onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
+                      className="text-text hover:text-text-bright whitespace-nowrap"
+                    >
+                      {sortDirection === 'desc' ? '↓' : '↑'}
+                      <span className="hidden sm:inline">
+                        {sortKey === 'name'
+                          ? sortDirection === 'asc'
+                            ? ' a to z'
+                            : ' z to a'
+                          : sortDirection === 'desc'
+                            ? ' largest first'
+                            : ' smallest first'}
+                      </span>
+                    </button>
+                    {data?.total !== undefined && data.total !== null && (
+                      <span className="ml-auto">{unitNode(formatCount(data.total, 'script'))}</span>
+                    )}
                   </div>
-                ) : (
-                  <ListTable
-                    label="Scripts"
-                    columns={columns}
-                    rows={rows}
-                    rowKey={(s) => s.codeHash}
-                    empty="No scripts."
-                    density="row"
-                    rowTitle={scriptRowTitle}
-                    // T5: body ink for the row, the name alone bright.
-                    rowClassName={() => 'text-text'}
-                    mobileRow={(s) => <ScriptPhoneRow script={s} />}
+                  {isAwaited(read) ? (
+                    <div className="text-text text-small py-8">Loading scripts…</div>
+                  ) : isError ? (
+                    <div role="alert" className="text-negative text-small py-8">
+                      <strong>Failed to load scripts</strong>:{' '}
+                      {error instanceof Error ? error.message : 'Unknown error'}
+                    </div>
+                  ) : (
+                    <ListTable
+                      label="Scripts"
+                      columns={columns}
+                      rows={rows}
+                      rowKey={(s) => s.codeHash}
+                      empty="No scripts."
+                      density="row"
+                      rowTitle={scriptRowTitle}
+                      // T5: body ink for the row, the name alone bright.
+                      rowClassName={() => 'text-text'}
+                      mobileRow={(s) => <ScriptPhoneRow script={s} />}
+                    />
+                  )}
+                  {data && (data.data.length > 0 || scriptsAt) && (
+                    <div className="border-base-border mt-4 border-t pt-4">
+                      {scriptsAt && <Pager mode="pages" label="scripts" {...scriptsAt} />}
+                    </div>
+                  )}
+                </Tabs>
+              </section>
+            )}
+          </div>
+          {!firstAnswer && (
+            <div id="evidence" className="scroll-mt-4">
+              <DetailTier2 className="grid items-start gap-x-14 gap-y-10 space-y-0 lg:grid-cols-2">
+                <DetailSection title="How scripts work">
+                  <Prose>
+                    <p>{LEAD}</p>
+                    {/* the bar's rule in words: it stood in tier 1, under the bar (readability P3) */}
+                    <p data-role="caption">
+                      Code pinned by its data hash, or held in a code cell no one can spend, can
+                      never change; whoever can spend any other code cell can replace its code.
+                    </p>
+                  </Prose>
+                </DetailSection>
+                {summary.data?.classSummary && summary.data.roleCounts && (
+                  <ScriptCodeClassSummary
+                    title="Who can change the code, class by class"
+                    classes={summary.data.classSummary}
+                    lockScriptCount={summary.data.roleCounts.locks}
                   />
                 )}
-                {data && (data.data.length > 0 || scriptsAt) && (
-                  <div className="border-base-border mt-4 border-t pt-4">
-                    {scriptsAt && <Pager mode="pages" label="scripts" {...scriptsAt} />}
-                  </div>
-                )}
-              </Tabs>
-            </section>
-          </div>
-          <div id="evidence" className="scroll-mt-4">
-            <DetailTier2 className="grid items-start gap-x-14 gap-y-10 space-y-0 lg:grid-cols-2">
-              <DetailSection title="How scripts work">
-                <Prose>
-                  <p>{LEAD}</p>
-                  {/* the bar's rule in words: it stood in tier 1, under the bar (readability P3) */}
-                  <p data-role="caption">
-                    Code pinned by its data hash, or held in a code cell no one can spend, can never
-                    change; whoever can spend any other code cell can replace its code.
-                  </p>
-                </Prose>
-              </DetailSection>
-              {summary.data?.classSummary && summary.data.roleCounts && (
-                <ScriptCodeClassSummary
-                  title="Who can change the code, class by class"
-                  classes={summary.data.classSummary}
-                  lockScriptCount={summary.data.roleCounts.locks}
-                />
-              )}
-            </DetailTier2>
-          </div>
+              </DetailTier2>
+            </div>
+          )}
         </div>
-        <TopicCharts topic="/scripts" />
+        {!firstAnswer && <TopicCharts topic="/scripts" />}
       </main>
     </div>
   );
