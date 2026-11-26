@@ -208,8 +208,9 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
     expect(comp).toHaveTextContent('444 Spore clusters · 5,209 m-NFT classes');
     expect(
       within(comp).getByRole('img', {
-        // C8: the shared composition block names its set bar by the set.
-        name: /Composition of the 5,653 collections: BTC\+CKB 35, Pure CKB 322/,
+        // C8: the shared composition block names its set bar by the set. Re-pinned on purpose
+        // (polish lane C, READ-B B2): the bar's order is its legend's, Pure CKB first.
+        name: /Composition of the 5,653 collections: Pure CKB 322, BTC\+CKB 35/,
       })
     ).toBeInTheDocument();
     const chips = within(comp).getByRole('group', { name: 'Filter by composition' });
