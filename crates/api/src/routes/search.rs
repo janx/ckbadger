@@ -869,12 +869,12 @@ async fn search(
                 })
                 .collect();
 
-            // the most used first, as tokens and collections are by their holders; a name's
-            // families (two `RGB++` rows) told apart by their live cells
+            // by name, as before; the families of one name (two `RGB++` rows) the most used
+            // first, told apart by their live cells
             script_matches.sort_by(|a, b| {
-                b.live_cells_count
-                    .cmp(&a.live_cells_count)
-                    .then_with(|| a.name.cmp(&b.name))
+                a.name
+                    .cmp(&b.name)
+                    .then_with(|| b.live_cells_count.cmp(&a.live_cells_count))
                     .then_with(|| a.family_id.cmp(&b.family_id))
             });
             // one row a family, its id the family id (last round, Q1)

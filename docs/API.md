@@ -1145,11 +1145,11 @@ network store too), no re-sync:
   decimal string); `null` where the route has none at hand (an exact hash's token, cluster or
   spore, a spore by name, an identity). The client writes the numbers (`frontend/lib/search-result.ts`).
 - A script found by its name is one row a family the scripts list shows (`is_listed_family`),
-  its `id` the family id and its `url` the family's page, the first six by live cells (then by
-  name); tokens, clusters and collections found by name are the first six by holders; a script found
-  by a hash is its own arm (`id` the hash). A 64-hex query that resolves no binary reads the
-  script registry only when it is a declared retired Type ID reference (registry 14's last
-  round, Q1 and C1).
+  its `id` the family id and its `url` the family's page, the first six by name, the families of
+  one name by their live cells; tokens, clusters and collections found by name are the first six
+  by holders; a script found by a hash is its own arm (`id` the hash). A 64-hex query that
+  resolves no binary reads the script registry only when it is a declared retired Type ID
+  reference (registry 14's last round, Q1 and C1).
 
 ---
 
