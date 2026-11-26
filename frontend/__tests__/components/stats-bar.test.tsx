@@ -194,7 +194,8 @@ describe('VitalsStrip', () => {
   it('makes each vital’s value its link, in the inline look; its label a label beside it', async () => {
     vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
     render(<VitalsStrip />);
-    const tip = await screen.findByRole('link', { name: 'Tip #20,819,143' });
+    // re-pinned (polish 2026-11-26, 2.1): a vital's name says its window too
+    const tip = await screen.findByRole('link', { name: 'Tip #20,819,143, now' });
     expect(tip).toHaveTextContent(/^#20,819,143$/);
     expect(tip).toHaveClass('underline');
     expect(inkOf(tip)).toBe(BRIGHT);
@@ -204,8 +205,8 @@ describe('VitalsStrip', () => {
     expect(label).toHaveClass('text-meta', 'md:text-small');
     expect(inkOf(label)).toBe(QUIET);
     for (const [name, words] of [
-      ['Hash rate 93.91 PH/s', '93.91 PH/s'],
-      ['Difficulty 850.46 P', '850.46 P'],
+      ['Hash rate 93.91 PH/s, 600 blocks', '93.91 PH/s'],
+      ['Difficulty 850.46 P, this epoch', '850.46 P'],
     ] as const) {
       const link = screen.getByRole('link', { name });
       expect(link).toHaveTextContent(words);
@@ -455,8 +456,9 @@ describe('VitalsStrip', () => {
     expect(bar).toHaveClass('shrink-0');
     expect(bar.querySelector('[data-cells="5"]')).toHaveClass('sm:hidden');
     expect(bar.querySelector('[data-cells="10"]')).toHaveClass('hidden', 'sm:inline');
-    // Line 3: block time, hash rate, difficulty, one track each, label over value below 640 and
-    // label beside value from 640 up.
+    // Line 3: block time, hash rate, difficulty, one track each, label over value over window
+    // below 640 and label beside value, the window under the value, from 640 up (re-pinned,
+    // polish 2.1: the pair is a two-column grid, so the window stands under its value).
     const mining = [
       screen.getByText('Block time').parentElement as HTMLElement,
       vital(/Hash rate/),
@@ -464,7 +466,7 @@ describe('VitalsStrip', () => {
     ];
     for (const m of mining) {
       expect(m.className).not.toMatch(/col-span|col-start|row-start/);
-      expect(m).toHaveClass('flex-col', 'sm:flex-row', 'sm:items-baseline');
+      expect(m).toHaveClass('flex-col', 'sm:grid', 'sm:items-baseline');
     }
     // Document order is the md-up reading order: Live closes the row there.
     expect(Array.from(strip.children)).toEqual([block, epoch, ...mining, live]);
@@ -482,7 +484,7 @@ describe('VitalsStrip', () => {
     );
     const blockTime = screen.getByTestId('vitals-block-time-error');
     expect(blockTime.className).not.toMatch(/col-span/);
-    expect(blockTime).toHaveClass('flex-col', 'sm:flex-row');
+    expect(blockTime).toHaveClass('flex-col', 'sm:grid');
   });
 
   it('gives a failed fetch the whole first line', async () => {
@@ -513,8 +515,18 @@ describe('VitalsStrip', () => {
     expect(block).toHaveClass('col-span-2', 'sm:col-span-3');
     expect(epoch).toHaveTextContent('Epoch');
     expect(epoch).toHaveClass('col-span-3', 'sm:col-span-4');
-    expect(mining.map((m) => m.textContent)).toEqual(['Block time', 'Hash rate', 'Difficulty']);
-    for (const m of mining) expect(m).toHaveClass('flex-col', 'sm:flex-row');
+    // re-pinned (polish 2026-11-26, 2.1): each with its window, which it knows before its value
+    expect(mining.map((m) => m.firstElementChild!.textContent)).toEqual([
+      'Block time',
+      'Hash rate',
+      'Difficulty',
+    ]);
+    expect(mining.map((m) => m.querySelector('[data-window]')!.textContent)).toEqual([
+      '600 blocks',
+      '600 blocks',
+      'this epoch',
+    ]);
+    for (const m of mining) expect(m).toHaveClass('flex-col', 'sm:grid');
   });
 
   it('keeps every vital whole: each is one element, and the epoch never stacks', async () => {
@@ -683,7 +695,86 @@ describe('VitalsStrip below md: three lines on the home page, one line elsewhere
     expect(block).toHaveTextContent('Tip');
     expect(epoch).toHaveTextContent('Epoch');
     for (const el of [block, epoch]) expect(el.className).not.toMatch(/max-md:hidden|col-span/);
-    expect(mining.map((m) => m.textContent)).toEqual(['Block time', 'Hash rate', 'Difficulty']);
+    expect(mining.map((m) => m.firstElementChild!.textContent)).toEqual([
+      'Block time',
+      'Hash rate',
+      'Difficulty',
+    ]);
     for (const m of mining) expect(m).toHaveClass('max-md:hidden');
+  });
+});
+
+/**
+ * The classes that set a line's box: its step, its line height, its weight, its display. Two
+ * elements with the same of these lay the same line box (jsdom lays nothing out: the classes are
+ * what the component gives).
+ */
+const lineBox = (el: Element) =>
+  [...el.classList].filter((c) =>
+    /^(?:(?:sm|md):)?(?:text-(?:meta|small|body|section|hero|index|entity)|leading-.+|font-(?:normal|medium|semibold)|block|inline|inline-block|flex|grid|flex-col|hidden)$/.test(
+      c
+    )
+  );
+
+// Lane A's finding (polish 2026-11-26): the strip grew 45 → 48 px when the stats answered, every
+// page under it moving 3 px — the loading items were 20 px, the loaded 22 (a 12 px pulse bar where
+// the value's 14 px line stands). A loading vital is the loaded vital's markup: the same box, the
+// same parts in the same places, each part's line box the loaded part's, the window the loaded
+// window (a vital knows its window before its value), so the strip's height holds at every width.
+describe('VitalsStrip while the stats load: the loaded strip’s boxes (polish 2026-11-26)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    nav.pathname = '/';
+    useRealtimeStore.setState({ socketStatus: 'down', isConnected: false, socketHeld: false });
+  });
+  afterEach(() => act(() => useRealtimeStore.getState().reset()));
+
+  for (const pathname of ['/', '/tx/0xabc']) {
+    it(`draws each loading vital in the loaded vital's box and line boxes (${pathname})`, async () => {
+      nav.pathname = pathname;
+      vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
+      const loading = render(<VitalsStrip />);
+      const loadingItems = Array.from(
+        loading.getByRole('region', { name: 'Chain vitals' }).children
+      );
+      const shapes = (items: Element[]) =>
+        items.map((item) => ({
+          box: item.className,
+          parts: Array.from(item.children).map((part) => ({
+            line: lineBox(part),
+            // a group's own parts (the epoch's two groups) that set a line box of their own (a
+            // value's link sets none: it takes its value's)
+            inner: Array.from(part.children)
+              .map((inner) =>
+                inner.matches('[data-testid="vitals-epoch-bar"], .invisible.shrink-0')
+                  ? 'bar'
+                  : lineBox(inner)
+              )
+              .filter((x) => x === 'bar' || x.length > 0),
+          })),
+        }));
+      const before = shapes(loadingItems);
+      loading.unmount();
+
+      vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
+      render(<VitalsStrip />);
+      const strip = await screen.findByRole('region', { name: 'Chain vitals' });
+      await waitFor(() => expect(strip).toHaveTextContent('#20,819,143'));
+      const after = shapes(Array.from(strip.children));
+      expect(before.map((v) => v.box)).toEqual(after.map((v) => v.box));
+      before.forEach((vital, i) => expect(vital.parts, `vital ${i}`).toEqual(after[i].parts));
+    });
+  }
+
+  it('gives a loading value the value’s voice, its words a pulsing run of figure spaces', () => {
+    vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
+    render(<VitalsStrip />);
+    const values = document.querySelectorAll('[data-loading-value]');
+    expect(values).toHaveLength(5);
+    for (const v of values) {
+      expect(v).toHaveClass('text-body', 'font-medium', 'bg-base-elevated', 'animate-pulse');
+      expect(v.textContent).toMatch(/^\u2007+$/);
+      expect(v).toHaveAttribute('aria-hidden', 'true');
+    }
   });
 });

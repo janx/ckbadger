@@ -14,6 +14,7 @@ import {
   type HeaderRowForm,
 } from '@/lib/header-fit';
 import type { ChainMode } from '@/lib/chain-mode';
+import { LAST_RECENT_BLOCKS, NOW, THIS_EPOCH, windowWords } from '@/lib/figure-window';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import type { TypeStep } from '@/lib/type-scale';
 import { contentPx as drawnContentPx } from './tailwind-box';
@@ -176,10 +177,23 @@ export function wrapLines(
   return lines;
 }
 
-/** A vital's label and value: the label at `label`, the value at the body step, `gap` apart. */
+/**
+ * A vital's label and value: the label at `label`, the value at the body step, `gap` apart. The
+ * value's column is as wide as the value or the window under it (polish 2026-11-26, 2.1: the
+ * window, `WindowNote`, at the meta step), whichever is wider.
+ */
 function pairPx(label: string, value: string, labelStep: TypeStep, gap: number): number {
-  return runPx(label, labelStep) + gap + runPx(value, 'body');
+  const window = windowWords(WINDOWS[label as keyof typeof WINDOWS]);
+  return runPx(label, labelStep) + gap + Math.max(runPx(value, 'body'), runPx(window, 'meta'));
 }
+
+/** Each vital's window, as components/stats-bar.tsx gives it. */
+const WINDOWS = {
+  Tip: NOW,
+  'Block time': LAST_RECENT_BLOCKS,
+  'Hash rate': LAST_RECENT_BLOCKS,
+  Difficulty: THIS_EPOCH,
+} as const;
 
 /** The epoch's two groups: its number with its bar, and its position with the time left. */
 export function epochGroupsPx(
@@ -239,11 +253,15 @@ export function stripLine(
   return wrapLines(items, 12, contentPx(viewport));
 }
 
-/** A mining figure below md: label over value below 640 (its width the wider), beside it from 640. */
+/**
+ * A mining figure below md: label over value over window below 640 (its width the widest), beside
+ * it from 640.
+ */
 function miningPx(label: string, value: string, sm: boolean): number {
+  const window = windowWords(WINDOWS[label as keyof typeof WINDOWS]);
   return sm
     ? pairPx(label, value, 'meta', 6)
-    : Math.max(runPx(label, 'meta'), runPx(value, 'body'));
+    : Math.max(runPx(label, 'meta'), runPx(value, 'body'), runPx(window, 'meta'));
 }
 
 export interface StripLines {

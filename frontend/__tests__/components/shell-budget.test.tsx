@@ -532,20 +532,24 @@ describe('the header as drawn is the header its budget counts', () => {
 // 299.8 → 285.4 with the live dot. No other line wraps differently.
 describe('the vitals strip per width, at its widest real content', () => {
   it('is one row at 1280 and wraps as before at 1024 and 768, each item whole', () => {
+    // re-pinned (polish 2026-11-26, 2.1): a vital's value column is as wide as the window under it
+    // where the window is the wider (`600 blocks` under `99.99 s`, `this epoch` under `999.99 P`):
+    // 1,217.8 of 1,232 at 1280, still one row
     expect(stripFromMd(1280)).toEqual([
       {
         items: ['block', 'epoch', 'block time', 'hash rate', 'difficulty', 'live'],
-        px: 1199.8,
+        px: 1217.8,
       },
     ]);
     expect(stripFromMd(1024)).toEqual([
-      { items: ['block', 'epoch', 'block time', 'hash rate'], px: 921.2 },
-      { items: ['difficulty', 'live'], px: 254.6 },
+      { items: ['block', 'epoch', 'block time', 'hash rate'], px: 934.4 },
+      { items: ['difficulty', 'live'], px: 259.4 },
     ]);
-    // at 768 the block time now joins the first line (557.8 + 24 + 144.8 = 726.6 of 736)
+    // at 768 the block time no longer joins the first line (557.8 + 24 + 158 = 739.8 of 736): the
+    // three mining figures and Live share the second
     expect(stripFromMd(768)).toEqual([
-      { items: ['block', 'epoch', 'block time'], px: 726.6 },
-      { items: ['hash rate', 'difficulty', 'live'], px: 449.2 },
+      { items: ['block', 'epoch'], px: 557.8 },
+      { items: ['block time', 'hash rate', 'difficulty', 'live'], px: 636 },
     ]);
     for (const w of [1280, 1024, 768])
       for (const line of stripFromMd(w)) expect(line.px).toBeLessThanOrEqual(contentPx(w));
@@ -591,7 +595,8 @@ describe('the vitals strip per width, at its widest real content', () => {
     // keeps it and the other two share the rest, 81.8 each
     expect(at[320].mining.tracks).toEqual([81.8, 92.4, 81.8]);
     expect(at[360].mining.tracks).toEqual([98.67, 98.67, 98.67]);
-    expect(at[640].mining.tracks).toEqual([136.8, 163.2, 145.2]);
+    // re-pinned (polish 2.1): from 640 a figure's value column holds its window (`600 blocks`)
+    expect(at[640].mining.tracks).toEqual([150, 163.2, 150]);
   });
 });
 
@@ -706,7 +711,9 @@ describe('the classes and sources the budget reads', () => {
     const [label, value] = Array.from(block.children);
     expect(label).toHaveClass('text-meta', 'md:text-small');
     expect(value).toHaveClass('text-body');
-    expect(block).toHaveClass('gap-1.5', 'md:gap-2');
+    // re-pinned (polish 2026-11-26, 2.1): a vital is a two-column grid, its window under its
+    // value; the label and the value keep their gap as the grid's column gap
+    expect(block).toHaveClass('gap-x-1.5', 'md:gap-x-2');
     const epoch = screen.getByTestId('vitals-epoch');
     expect(epoch).toHaveClass('gap-x-1.5', 'md:gap-x-2');
     expect(screen.getByTestId('vitals-epoch-bar')).toHaveClass('text-meta', 'md:text-small');

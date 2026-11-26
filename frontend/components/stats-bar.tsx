@@ -12,6 +12,14 @@ import { isGenesisEpoch, parseEpoch, type EpochInfo } from '@/lib/epoch';
 import { formatBlockNumber } from '@/lib/format-block';
 import { vitalsVerdict, type SyncVerdict } from '@/lib/sync-verdict';
 import { cn } from '@/lib/utils';
+import {
+  LAST_RECENT_BLOCKS,
+  NOW,
+  THIS_EPOCH,
+  windowWords,
+  type FigureWindow,
+} from '@/lib/figure-window';
+import { WindowNote } from '@/components/ui/window-note';
 
 /**
  * The chain vitals strip under the header, on every page: block, epoch progress, block time, hash
@@ -88,9 +96,18 @@ const PLACE: Record<PhoneForm, { block: string; line: string; live: string; home
   line: { block: '', line: '', live: '', homeOnly: 'max-md:hidden' },
 };
 
-/** A mining figure: label over value below 640 px, label beside value from 640 px up. */
-const STACKED = 'flex flex-col gap-px sm:flex-row sm:items-baseline sm:gap-1.5 md:gap-2';
-const INLINE = 'flex items-baseline gap-1.5 md:gap-2';
+/**
+ * A vital's three parts: its label, its value and, under the value, the window the value covers
+ * (polish 2026-11-26, 2.1: `WindowNote`). `INLINE` is a pair, the label beside the value, the window
+ * under the value (a two-column grid: its baseline the first line's); a mining figure (`STACKED`)
+ * stacks the three below 640 px and is the same pair from 640 px up. The strip's row keeps one
+ * height from the first paint: a loading vital is drawn in the same parts (`LoadingVital`).
+ */
+const INLINE = 'grid grid-cols-[auto_auto] items-baseline justify-start gap-x-1.5 md:gap-x-2';
+const STACKED =
+  'flex flex-col gap-px sm:grid sm:grid-cols-[auto_auto] sm:items-baseline sm:justify-start sm:gap-x-1.5 sm:gap-y-0 md:gap-x-2';
+/** The window's place: under the value, in the value's column where the vital is a pair. */
+const WINDOW_PLACE = 'col-start-2';
 
 /**
  * A vital's name: a label (the shared lane's ruling, the ink and size round: decided, the label of a
@@ -114,11 +131,12 @@ const POSITION = 'text-text text-meta md:text-small tabular-nums';
  * were one link, so the label was link text in the quiet ink, on every page): in the inline look,
  * underlined at rest so a reader sees it is a link, named by the label and the value.
  */
-function Vital({
+export function Vital({
   label,
   href,
   layout,
   value,
+  window,
   form,
 }: {
   label: string;
@@ -126,25 +144,44 @@ function Vital({
   /** `block` is line 1's inline pair; a mining figure stacks below 640 px. */
   layout: 'block' | 'mining';
   value: string;
+  /** What the value covers, printed under it: required, as every figure's (lib/figure-window). */
+  window: FigureWindow;
   form: PhoneForm;
 }) {
   const flare = usePhosphor(value);
-  const cls = layout === 'block' ? [INLINE, PLACE[form].block] : [STACKED, PLACE[form].homeOnly];
   return (
-    <div data-vital={label} className={cn(cls)}>
+    <div data-vital={label} className={vitalClass(layout, form)}>
       <span className={LABEL}>{label}</span>
       <span className={cn(VALUE, flare)}>
         {href ? (
-          <Link href={href} look="inline" aria-label={`${label} ${value}`}>
+          <Link href={href} look="inline" aria-label={`${label} ${value}, ${windowWords(window)}`}>
             {value}
           </Link>
         ) : (
           value
         )}
       </span>
+      <WindowNote window={window} className={WINDOW_PLACE} />
     </div>
   );
 }
+
+function vitalClass(layout: 'block' | 'mining', form: PhoneForm): string {
+  return layout === 'block' ? cn(INLINE, PLACE[form].block) : cn(STACKED, PLACE[form].homeOnly);
+}
+
+/**
+ * Each vital's window (polish 2026-11-26, 2.1), read from what `/statistics/network` computes
+ * (crates/api/src/routes/statistics.rs, `fetch_network_stats_from_db`): the tip is now; the block
+ * time and the hash rate are the last `RECENT_BLOCKS` blocks' (their span, their work); the
+ * difficulty is the tip header's compact target, which the epoch fixes.
+ */
+const WINDOWS = {
+  Tip: NOW,
+  'Block time': LAST_RECENT_BLOCKS,
+  'Hash rate': LAST_RECENT_BLOCKS,
+  Difficulty: THIS_EPOCH,
+} as const satisfies Record<string, FigureWindow>;
 
 const DOT_BOX = 'h-[7px] w-[7px] shrink-0 self-center rounded-full';
 
@@ -153,7 +190,16 @@ const DOT_BOX = 'h-[7px] w-[7px] shrink-0 self-center rounded-full';
  * ("8.43 s", TX-05). Anything else is refused, not reshaped.
  */
 function BlockTime({ value, form }: { value: string | null; form: PhoneForm }) {
-  if (value === null) return <Vital label="Block time" layout="mining" value="—" form={form} />;
+  if (value === null)
+    return (
+      <Vital
+        label="Block time"
+        layout="mining"
+        value="—"
+        window={WINDOWS['Block time']}
+        form={form}
+      />
+    );
   const seconds = /^(\d+(?:\.\d+)?)s$/.exec(value);
   if (!seconds)
     return (
@@ -166,7 +212,15 @@ function BlockTime({ value, form }: { value: string | null; form: PhoneForm }) {
         <span className="text-rouge text-small">{`block time ${JSON.stringify(value)} is not <seconds>s`}</span>
       </div>
     );
-  return <Vital label="Block time" layout="mining" value={`${seconds[1]} s`} form={form} />;
+  return (
+    <Vital
+      label="Block time"
+      layout="mining"
+      value={`${seconds[1]} s`}
+      window={WINDOWS['Block time']}
+      form={form}
+    />
+  );
 }
 
 function Vitals({ stats, form }: { stats: NetworkStats; form: PhoneForm }) {
@@ -177,6 +231,7 @@ function Vitals({ stats, form }: { stats: NetworkStats; form: PhoneForm }) {
         href={`/blocks/${stats.latestBlock}`}
         layout="block"
         value={formatBlockNumber(stats.latestBlock)}
+        window={WINDOWS.Tip}
         form={form}
       />
       <EpochVital
@@ -191,6 +246,7 @@ function Vitals({ stats, form }: { stats: NetworkStats; form: PhoneForm }) {
         href="/charts/hash-rate"
         layout="mining"
         value={stats.hashRate ?? '—'}
+        window={WINDOWS['Hash rate']}
         form={form}
       />
       <Vital
@@ -198,6 +254,7 @@ function Vitals({ stats, form }: { stats: NetworkStats; form: PhoneForm }) {
         href="/charts/difficulty"
         layout="mining"
         value={stats.difficulty}
+        window={WINDOWS.Difficulty}
         form={form}
       />
     </>
@@ -257,11 +314,7 @@ function EpochVital({
     ? 'the genesis block: its header states no epoch length'
     : `block ${index} of ${length}`;
   return (
-    <div
-      data-testid="vitals-epoch"
-      data-vital="Epoch"
-      className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-1 md:gap-x-2', PLACE[form].line)}
-    >
+    <div data-testid="vitals-epoch" data-vital="Epoch" className={cn(EPOCH_ROW, PLACE[form].line)}>
       <span className={EPOCH_GROUP}>
         <span className={LABEL}>Epoch</span>
         {/* the epoch's number is its link (the shared lane's ruling), named with its position and
@@ -297,6 +350,8 @@ function EpochVital({
 
 /** One of the epoch's two groups: never broken inside, its parts as far apart as the epoch's. */
 const EPOCH_GROUP = 'flex items-center gap-x-1.5 whitespace-nowrap md:gap-x-2';
+/** The epoch's row: its two groups, the second beside the first where the line holds both. */
+const EPOCH_ROW = 'flex flex-wrap items-center gap-x-1.5 gap-y-1 md:gap-x-2';
 
 /** The epoch bar's cells: ten from 640 px; five on a phone, where the epoch with its bar is 134.4
  * px at its widest (170.4 with ten), so the home page's epoch line holds the bar, the position and
@@ -309,12 +364,12 @@ const EPOCH_CELLS = { narrow: 5, wide: 10 } as const;
  * celadon, the rest `░` in the dim ink (lib/blocks-text). Drawn for the eye only: the link's
  * label says the numbers.
  */
-function EpochBar({ fraction }: { fraction: number }) {
+function EpochBar({ fraction, pending = false }: { fraction: number; pending?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      data-testid="vitals-epoch-bar"
-      className="text-meta md:text-small shrink-0 leading-none"
+      data-testid={pending ? undefined : 'vitals-epoch-bar'}
+      className={cn('text-meta md:text-small shrink-0 leading-none', pending && 'invisible')}
     >
       {(['narrow', 'wide'] as const).map((form) => {
         const width = EPOCH_CELLS[form];
@@ -354,31 +409,80 @@ function VitalsError({ message, form }: { message: string; form: PhoneForm }) {
   );
 }
 
-/** The labels in the places their figures will take. */
-const LOADING_SLOTS = [
-  { label: 'Tip', cls: (form: PhoneForm) => cn(INLINE, PLACE[form].block) },
-  { label: 'Epoch', cls: (form: PhoneForm) => cn(INLINE, PLACE[form].line) },
-  { label: 'Block time', cls: (form: PhoneForm) => cn(STACKED, PLACE[form].homeOnly) },
-  { label: 'Hash rate', cls: (form: PhoneForm) => cn(STACKED, PLACE[form].homeOnly) },
-  { label: 'Difficulty', cls: (form: PhoneForm) => cn(STACKED, PLACE[form].homeOnly) },
-] as const;
-
-function LoadingVital({ label, cls }: { label: string; cls: string }) {
+/**
+ * The vitals while the stats load, in the parts and the places the figures will take (lane A's
+ * finding, polish 2026-11-26: the loading items were 20 px, the loaded 22, so the strip grew 45 →
+ * 48 px when the stats answered and every page below it moved 3 px). Each is the loaded vital's
+ * own markup — its label, its value's line in the value's voice, its window, which the vital
+ * knows before its value — with the value's words a pulsing run of figure spaces as long as the
+ * value as mainnet writes it today (`#21,116,610`, `15,367` with its bar, `467 / 1,800`,
+ * `≈ 3h 18m left`, `10.55 s`, `66.02 PH/s`, `526.84 P`), so the line boxes, the widths, the row's
+ * wrap and the strip's height are the loaded ones at every width.
+ */
+function VitalsLoading({ form }: { form: PhoneForm }) {
   return (
-    <div className={cls}>
+    <>
+      <LoadingVital label="Tip" layout="block" figures={11} form={form} />
+      <EpochLoading form={form} />
+      <LoadingVital label="Block time" layout="mining" figures={7} form={form} />
+      <LoadingVital label="Hash rate" layout="mining" figures={10} form={form} />
+      <LoadingVital label="Difficulty" layout="mining" figures={8} form={form} />
+    </>
+  );
+}
+
+/** A value's place while it loads: the value's voice, its words a pulsing run of figure spaces. */
+function LoadingValue({ figures }: { figures: number }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-loading-value=""
+      className={cn(VALUE, 'bg-base-elevated animate-pulse text-transparent')}
+    >
+      {FIGURE_SPACE.repeat(figures)}
+    </span>
+  );
+}
+
+const FIGURE_SPACE = '\u2007';
+
+function LoadingVital({
+  label,
+  layout,
+  figures,
+  form,
+}: {
+  label: keyof typeof WINDOWS;
+  layout: 'block' | 'mining';
+  /** The value's length as mainnet writes it today, in figures. */
+  figures: number;
+  form: PhoneForm;
+}) {
+  return (
+    <div data-vital-loading={label} className={vitalClass(layout, form)}>
       <span className={LABEL}>{label}</span>
-      <span aria-hidden="true" className="bg-base-elevated inline-block h-3 w-16 animate-pulse" />
+      <LoadingValue figures={figures} />
+      <WindowNote window={WINDOWS[label]} className={WINDOW_PLACE} />
     </div>
   );
 }
 
-function VitalsLoading({ form }: { form: PhoneForm }) {
+/** The epoch while it loads: its two groups, its number's and its position's places. */
+function EpochLoading({ form }: { form: PhoneForm }) {
   return (
-    <>
-      {LOADING_SLOTS.map((slot) => (
-        <LoadingVital key={slot.label} label={slot.label} cls={slot.cls(form)} />
-      ))}
-    </>
+    <div data-vital-loading="Epoch" className={cn(EPOCH_ROW, PLACE[form].line)}>
+      <span className={EPOCH_GROUP}>
+        <span className={LABEL}>Epoch</span>
+        <LoadingValue figures={6} />
+        <EpochBar fraction={0} pending />
+      </span>
+      <span aria-hidden="true" className={cn(EPOCH_GROUP, 'invisible', PLACE[form].homeOnly)}>
+        {/* an index under 1,000, as for 1,000 of an epoch's 1,800 blocks: at 360 and below an
+            index of four digits wraps the loaded line (lane E's hand-back) */}
+        <span className={POSITION}>000 / 0,000</span>
+        <span className={POSITION}>≈ 0h 00m left</span>
+      </span>
+    </div>
   );
 }
 

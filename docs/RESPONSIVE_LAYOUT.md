@@ -87,11 +87,15 @@ The 640–767 band has one content width to design for. Below 640 the container 
   widest block number the lists budget (`lib/list-bounds.ts` `WIDEST_BLOCK_NUMBER`, `#99,999,999`:
   one bound for one quantity) that line is 266.4 of 328 px at 360 and 266.4 of 288 at 320 (its
   first label is "Tip": the strip's figures are the tip's, never read against a block page's own);
-  it is 44 px tall at 390. On the home page the epoch's line breaks between its two groups, the epoch
+  it is 60 px tall at 390 (44 before each vital stated its window, below). On the home page the epoch's line breaks between its two groups, the epoch
   with its bar and its position with the time left, never inside either, where the line cannot
-  hold both (340.8 px at the widest content: at 360 and below). From `md` the row wraps by whole items: one line at 1280 (1,215.4 of 1,232 px at the
+  hold both (340.8 px at the widest content: at 360 and below). From `md` the row wraps by whole items: one line at 1280 (1,217.8 of 1,232 px at the
   widest), the difficulty and the live mark on a second line at 1024, the block and the epoch on
-  the first and the mining figures and the live mark on the second at 768.
+  the first and the mining figures and the live mark on the second at 768. Each vital states its
+  window under its value (polish 2026-11-26, 2.1: `now`, `600 blocks`, `this epoch`; the value's
+  column as wide as the wider of the two), and a loading vital is drawn in the loaded vital's
+  parts and line boxes, so the strip's height never changes when the figures arrive: 64 px at
+  1440, 115 at 1024 and 768, 159 on the home page at 390.
 - **Status line** (every page; `components/layout/status-line.tsx`): the terminal session's last
   row, fixed at the foot of the window, 26 px on the elevated ground under a 1 px line; `body`
   keeps 26 px of bottom padding so no page ends under it. From `md` up it is one row — the mode
