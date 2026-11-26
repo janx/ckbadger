@@ -31,12 +31,21 @@ const BAR: readonly CompositionTier[] = [
   'centralized_mixture',
   'decode_pending',
 ];
-/** The off-chain tiers share the dim ink, told apart by how much of it shows. */
-const OFFCHAIN_SHADE: Record<string, number> = {
-  decentralized_mixture: 0.55,
-  unknown: 0.35,
-  centralized_mixture: 0.22,
-  decode_pending: 0.15,
+/**
+ * The off-chain tiers share the dim ink, told apart by how much of it shows. Every one is a fill
+ * a reader cannot take for an empty track (polish 2026-11-26, lane C; finding 3.1): laid over the
+ * page ground it stands at least 1.5 : 1 from the bar track's tone and from the ground, in both
+ * themes (`__tests__/components/composition-set.test.tsx`). Centralized mix stood at 0.22, the
+ * track's own tone (1.19 : 1 by night, 1.02 by day): a class of 2,408 objects, all Centralized
+ * mix, read "0 of 2,408 fully on-chain" over what looked like an empty rail.
+ */
+export const OFFCHAIN_SHADE: Readonly<
+  Record<Exclude<CompositionTier, 'btc_ckb' | 'pure_ckb'>, number>
+> = {
+  decentralized_mixture: 0.85,
+  unknown: 0.7,
+  centralized_mixture: 0.6,
+  decode_pending: 0.55,
 };
 const onchain = (tier: CompositionTier) => tier === 'btc_ckb' || tier === 'pure_ckb';
 const n = (v: number) => v.toLocaleString('en-US');
@@ -170,17 +179,17 @@ export function CompositionSet({
         </span>
         {aside && <span className="text-text-dim text-meta">{aside}</span>}
       </div>
-      <div
-        role="img"
-        aria-label={`Composition of the ${n(total)} ${noun}: ${
-          shares.length
-            ? shares.map((t) => `${COMPOSITION_TIER_LABELS[t]} ${n(counts[t])}`).join(', ')
-            : 'none'
-        }`}
-        className="bg-base-surface mt-2 flex h-2 gap-0.5 overflow-hidden"
-      >
-        {total > 0 &&
-          shares.map((t) => (
+      {/* an empty set has no bar: nothing to draw, and no empty container in its place */}
+      {total > 0 && (
+        <div
+          role="img"
+          aria-label={`Composition of the ${n(total)} ${noun}: ${shares
+            .map((t) => `${COMPOSITION_TIER_LABELS[t]} ${n(counts[t])}`)
+            .join(', ')}`}
+          // no track: a composition fills its whole bar, so nothing under it can show as empty
+          className="mt-2 flex h-2 gap-0.5 overflow-hidden"
+        >
+          {shares.map((t) => (
             <span
               key={t}
               data-tier-share={t}
@@ -190,11 +199,15 @@ export function CompositionSet({
                 minWidth: 2,
                 ...(onchain(t)
                   ? { backgroundImage: COMPOSITION_BADGES[t as 'btc_ckb' | 'pure_ckb'].bar }
-                  : { backgroundColor: COMPOSITION_COLORS.offchain, opacity: OFFCHAIN_SHADE[t] }),
+                  : {
+                      backgroundColor: COMPOSITION_COLORS.offchain,
+                      opacity: OFFCHAIN_SHADE[t as keyof typeof OFFCHAIN_SHADE],
+                    }),
               }}
             />
           ))}
-      </div>
+        </div>
+      )}
       {filter ? (
         <div
           role="group"
