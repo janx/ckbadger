@@ -37,6 +37,8 @@ import { Utc8Age } from '@/components/ui/utc8-date';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { useState } from 'react';
+import { FRESH_ROW_CLASS, useLiveHead } from '@/hooks/useLiveHead';
+import { NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
 import { unitNode } from '@/components/ui/units';
 import { PHONE_PART_GAP_PX, charPx, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { BAR_FIGURE_GAP, COUNT_TRACK_PX } from '@/components/ui/aligned-bar';
@@ -65,6 +67,9 @@ const CYCLES_SCALE = resourceScale([MAX_BLOCK_CYCLES]).toLocaleString('en-US');
 const SIZE_TRACK = COUNT_TRACK_PX;
 const CYCLES_TRACK = COUNT_TRACK_PX;
 
+/** A block row's key: its hash (a block a reorg replaced at its height is another row). */
+const blockKey = (block: Block) => block.hash;
+
 export default function BlocksPage() {
   const limit = usePageSize(DEFAULT_PAGE_SIZE);
   // a change of page size at md starts the walk again (lane c2-finish, 1d)
@@ -84,12 +89,26 @@ export default function BlocksPage() {
       query.state.data?.data.some((block) => block.cyclesStatus === 'pending') ? 3000 : false,
   });
   const { data, error } = read;
+  // The one clock (polish M2): the first page, newest first, is the chain's head. It is read again
+  // when the tip the page already knows moves (the status line's vitals; no read of its own), and
+  // a new block enters at the top, highlighted; down the page one line counts them and the rows in
+  // view stay. A later page, or the page before kept while the first loads, does not move.
+  const live = useLiveHead({
+    rows: data?.data,
+    rowKey: blockKey,
+    list: String(limit),
+    follow: walk.page === 1 && data !== undefined && !read.isPlaceholderData,
+    readOnTip: read.refetch,
+  });
+  const blocks = live.rows;
   // where the list stands in time (lib/pagination.ts): its page and the pages its served total
   // makes at the served page size; nothing for a list on one page, an empty one too
   const blocksAt = data ? timePageAt('blocks', data, walk) : null;
-  const sizeScale = resourceScale(data ? data.data.map((block) => block.size) : []);
+  // the scales of the rows drawn: a block that enters may change one, and its head says the new
+  // scale with the bars (one truth), not animated
+  const sizeScale = resourceScale(blocks.map((block) => block.size));
   const cyclesScale = resourceScale(
-    data ? data.data.flatMap((block) => (block.cycles === null ? [] : [Number(block.cycles)])) : []
+    blocks.flatMap((block) => (block.cycles === null ? [] : [Number(block.cycles)]))
   );
   const columns: ListColumn<Block>[] = [
     {
@@ -259,6 +278,8 @@ export default function BlocksPage() {
   ];
   return (
     <div className="min-h-screen">
+      {/* where the line takes the reader: the top of the page */}
+      <NewRowsTop ref={live.topRef} />
       <main className="container mx-auto min-w-0 py-8">
         <DetailLayout
           title="Blocks"
@@ -278,17 +299,29 @@ export default function BlocksPage() {
           {data && (
             <>
               {/* B5: the limits that give the Size and Cycles bars their meaning, above them. */}
-              <BlocksLimitsNote blocks={data.data} />
-              <ListTable
-                label="Latest blocks"
-                columns={columns}
-                rows={data.data}
-                rowKey={(block) => block.hash}
-                empty="No blocks indexed."
-                narrowColumns={NARROW_COLUMNS}
-                mobileRow={(block) => <BlockPhoneRow block={block} />}
-                onForm={setForm}
-              />
+              <BlocksLimitsNote blocks={blocks} />
+              {/* one box for the list and its line, so the line sticks over the list while it
+                  is in view and, of no height, moves no row when it comes */}
+              <div>
+                {/* the blocks that came while the reader was down the page */}
+                <NewRowsLine
+                  over
+                  count={live.waiting}
+                  noun={['block', 'blocks']}
+                  onShow={live.show}
+                />
+                <ListTable
+                  label="Latest blocks"
+                  columns={columns}
+                  rows={blocks}
+                  rowKey={blockKey}
+                  rowClassName={(block) => (live.fresh.has(block.hash) ? FRESH_ROW_CLASS : '')}
+                  empty="No blocks indexed."
+                  narrowColumns={NARROW_COLUMNS}
+                  mobileRow={(block) => <BlockPhoneRow block={block} />}
+                  onForm={setForm}
+                />
+              </div>
               {/* The controls board's cursor in time: newest first, the page of the pages the
                   served total makes at the served page size. A list with no row has no page to
                   be on, and draws none. */}
