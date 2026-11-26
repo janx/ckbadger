@@ -42,6 +42,8 @@ import { sequencingGenes } from '@/lib/dob-genes';
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { formatPercent } from '@/lib/ckb-decimal';
 import { retryTransientOnly } from '@/lib/query-client';
+import { isAwaited } from '@/lib/query-state';
+import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
@@ -127,6 +129,15 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         if (!colors.has(g.name)) colors.set(g.name, g.color);
     return colors;
   }, [genetics.data, title, cluster.data?.description]);
+  // The page's skeleton stands until the reads that decide its head and its first screen have
+  // answered (polish 2026-11-26, M1 step 4; finding 1.2): the h1 is the collection's name, else the
+  // DOB's number (`Spore object` was drawn first, then renamed), and the facts, the lede, the
+  // traits, the media and the history are the versions', the protocol's, the collection's and the
+  // DNA's. Drawn as each came, the h1 changed and the sections below were pushed down (0.26). All
+  // are fast reads (46–60 ms on the review's run); a read not asked (no collection, not a DOB) is
+  // not awaited.
+  if ([versions, protocol, cluster, collection, collectionGenes, genetics, decoded].some(isAwaited))
+    return <DetailSkeletonPage />;
   const moves = history ? history.length - 1 : null;
   // Consistency round C7: the rail's facts as the metrics row under the hero (R13 — a value and
   // its inline note; a time of day and the minter's full address stay in the item's title).

@@ -436,3 +436,31 @@ it('renders not found for both absent namespaces or an unrecognized identifier',
   expect(screen.getByText('that is not an object id.')).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Invalid object identifier' })).toBeNull();
 });
+
+// Polish 2026-11-26, M1 step 4 (finding 1.2): the h1 is the collection's name, and it was drawn
+// `Spore object` while the collection was on its way, then renamed, the facts and the history
+// pushed down under it.
+it('heads the object once its collection has answered: never `Spore object` first', async () => {
+  let answer!: (cluster: Awaited<ReturnType<typeof api.getSporeCluster>>) => void;
+  const cluster = await api.getSporeCluster(sporeDetailProducer.clusterId!);
+  vi.mocked(api.getSporeCluster).mockReturnValue(
+    new Promise((done) => {
+      answer = done;
+    })
+  );
+  const texts: string[] = [];
+  const watch = new MutationObserver(() => {
+    const h1 = document.querySelector('h1')?.textContent;
+    if (h1 && h1 !== texts.at(-1)) texts.push(h1);
+  });
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  render(<SporeDetailPage sporeId={id} />);
+  await waitFor(() => expect(api.getSporeCluster).toHaveBeenCalledTimes(2));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  answer(cluster);
+  expect(await screen.findByRole('heading', { level: 1, name: cluster.name! })).toBeInTheDocument();
+  watch.disconnect();
+  expect(texts).toEqual([cluster.name]);
+});
