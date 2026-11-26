@@ -6,12 +6,13 @@
  * names it; each chart by its own title, from the chart catalogue.
  */
 import { CHARTS } from '@/components/charts/chart-catalogue';
+import { isCkbAddress, parseOutpoint, parseSearchIntent } from '@/lib/search-intent';
 
 export interface SitePage {
   id: string;
   /** The page's name: the nav's or the footer's word for it, a chart's title. */
   name: string;
-  /** Words it is also found by. */
+  /** Words it is also found by, declared: never a sentence about it (a chart's subtitle is its note). */
   keywords: readonly string[];
   href: string;
   /** A page of the site, or one chart of the charts page. */
@@ -97,7 +98,9 @@ export const SITE_PAGES: readonly SitePage[] = [
   ...CHARTS.map((chart) => ({
     id: `chart-${chart.slug}`,
     name: chart.title,
-    keywords: ['chart', ...chart.slug.split('-'), chart.subtitle.toLowerCase()],
+    // its slug's words, which the catalogue declares; its subtitle is prose ("Trailing 365 days"),
+    // the row's note, never a keyword (READ-C C2: `365` found the inflation chart)
+    keywords: ['chart', ...chart.slug.split('-')],
     href: `/charts/${chart.slug}`,
     kind: 'chart' as const,
     note: chart.subtitle,
@@ -105,18 +108,57 @@ export const SITE_PAGES: readonly SitePage[] = [
 ];
 
 /**
- * The pages a query finds: those whose name or a keyword holds the query, case aside; those whose
- * name holds it first (`network` is the Network page before Hardforks, which a network upgrade
- * finds), each group in the list's order. An empty query finds the pages but not the charts: the
- * palette's go-to list, which a typed word widens to the charts.
+ * Whether a query names an id rather than a page: a number (a block's), a hash or any `0x` hex, an
+ * address, an out point, a `.bit` or `.cell` name (a label before the suffix: `.cell` alone is
+ * the collection's page), or a scoped query (`tx:…`, `block:…`). Such a query finds no page: it is
+ * the API's, and the palette's `resolveSearchRoute`.
  */
-export function matchSitePages(query: string): SitePage[] {
-  const q = query.trim().toLowerCase();
-  if (q === '') return SITE_PAGES.filter((page) => page.kind === 'page');
-  const byName = SITE_PAGES.filter((page) => page.name.toLowerCase().includes(q));
+export function isIdShaped(query: string): boolean {
+  const intent = parseSearchIntent(query);
+  if (intent.prefix !== null) return true;
+  const body = intent.body;
+  return (
+    /^\d+$/.test(body) ||
+    /^0x/i.test(body) ||
+    /^[0-9a-f]{64}$/i.test(body) ||
+    isCkbAddress(body.toLowerCase()) ||
+    parseOutpoint(body) !== null ||
+    /^[^\s.]\S*\.(bit|cell)$/i.test(body)
+  );
+}
+
+/** A text's words, lowercased: its runs of letters and digits (`DAO / circulation` → dao, circulation). */
+function words(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/** Every query word starts one of `haystack`'s words. */
+function startsWords(query: readonly string[], haystack: readonly string[]): boolean {
+  return query.every((q) => haystack.some((word) => word.startsWith(q)));
+}
+
+/**
+ * The pages a query finds, by one rule (READ-C C2): every word of the query starts a word of the
+ * words the page's row shows (its name in the header's search; `Go to <name>` in the palette,
+ * `shown`) or of its declared keywords; case aside, a word being a run of letters and digits. The
+ * pages the shown words find come first, then those only a keyword finds (`net` is the Network page
+ * before Hardforks, which a network upgrade finds), each group in the list's order. A query that
+ * names an id ({@link isIdShaped}) finds none, nor does one with no word. An empty query finds the
+ * pages but not the charts: the palette's go-to list, which a typed word widens to the charts.
+ */
+export function matchSitePages(
+  query: string,
+  shown: (page: SitePage) => string = (page) => page.name
+): SitePage[] {
+  if (query.trim() === '') return SITE_PAGES.filter((page) => page.kind === 'page');
+  if (isIdShaped(query)) return [];
+  const q = words(query);
+  if (q.length === 0) return [];
+  const byShown = SITE_PAGES.filter((page) => startsWords(q, words(shown(page))));
   const byKeyword = SITE_PAGES.filter(
     (page) =>
-      !page.name.toLowerCase().includes(q) && page.keywords.join(' ').toLowerCase().includes(q)
+      !startsWords(q, words(shown(page))) &&
+      startsWords(q, [...words(shown(page)), ...page.keywords.flatMap(words)])
   );
-  return [...byName, ...byKeyword];
+  return [...byShown, ...byKeyword];
 }

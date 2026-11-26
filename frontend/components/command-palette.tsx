@@ -12,7 +12,7 @@ import { resolveSearchRoute } from '@/lib/search-routing';
 import { zoned } from '@/lib/clock';
 import { releaseOf, resolveBuildVersion } from '@/lib/runtime-config';
 import { SHORTCUT_HINTS } from '@/lib/shortcuts';
-import { matchSitePages, type SitePage } from '@/lib/site-pages';
+import { isIdShaped, matchSitePages, type SitePage } from '@/lib/site-pages';
 import { cn } from '@/lib/utils';
 import { WELL_MATERIAL } from '@/components/ui/text-field';
 
@@ -37,7 +37,8 @@ function normalize(value: string): string {
 
 /**
  * A command goes to a page: the site's one list of pages (`lib/site-pages.ts`, which the header's
- * search reads too), each by its one name, `Go to Network` as the footer names it.
+ * search reads too), each by its one name, `Go to Network` as the footer names it. A command is
+ * found by the words it shows (`go to dao`), by the list's one rule (`matchSitePages`).
  */
 function commandLabel(page: SitePage): string {
   return `Go to ${page.name}`;
@@ -55,7 +56,10 @@ export function CommandPalette() {
 
   const normalizedQuery = normalize(query);
 
-  const matchingCommands = useMemo(() => matchSitePages(normalizedQuery), [normalizedQuery]);
+  const matchingCommands = useMemo(
+    () => matchSitePages(normalizedQuery, commandLabel),
+    [normalizedQuery]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -198,6 +202,16 @@ export function CommandPalette() {
 
   const execute = () => {
     if (mode !== 'commands') return;
+
+    // an id (a block number, a hash, an address, an out point) is the search's, as the field's
+    // placeholder says: it goes where the search routes it, never to a page (READ-C C2)
+    if (isIdShaped(query)) {
+      const route = resolveSearchRoute(query);
+      if (!route) return;
+      router.push(route);
+      closePalette();
+      return;
+    }
 
     const command =
       matchingCommands[selectedIndex] ?? (matchingCommands.length > 0 ? matchingCommands[0] : null);

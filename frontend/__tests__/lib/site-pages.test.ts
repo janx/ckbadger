@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CHARTS } from '@/components/charts/chart-catalogue';
-import { matchSitePages, SITE_PAGES } from '@/lib/site-pages';
+import { isIdShaped, matchSitePages, SITE_PAGES } from '@/lib/site-pages';
 
 const read = (path: string) => readFileSync(resolve(__dirname, '../..', path), 'utf8');
 
@@ -73,5 +73,77 @@ describe('matchSitePages', () => {
 
   it('finds nothing for a word no page is known by', () => {
     expect(matchSitePages('0x1c629e18b5b072b44c8befe045ce78ea662bac8d')).toEqual([]);
+  });
+});
+
+// READ-C C2: a chart's subtitle was a keyword and matching was `includes`, so digits found pages
+// ("365" → the inflation chart, "42" → the block-time chart, "2" → /network through "p2p") and the
+// palette sent block 42 to a chart. One rule now: a page is found when every word of the query
+// starts a word of its name (or of what its row shows) or of its declared keywords; a query that
+// names an id finds no page.
+describe('matchSitePages: one rule, word starts, no id', () => {
+  const goTo = (page: { name: string }) => `Go to ${page.name}`;
+
+  it('finds no page for any number 0 to 9999, in the search or in the palette', () => {
+    const found: string[] = [];
+    for (let n = 0; n <= 9999; n += 1) {
+      for (const shown of [undefined, goTo]) {
+        const pages = matchSitePages(String(n), shown);
+        if (pages.length > 0) found.push(`${n} → ${pages.map((p) => p.href).join(', ')}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
+  it('finds no page for the numbers the reader typed', () => {
+    for (const q of ['3', '5', '6', '36', '65', '365', '4', '42', '7', '2'])
+      expect(matchSitePages(q), q).toEqual([]);
+  });
+
+  it('takes a chart’s subtitle as its note, never a keyword', () => {
+    // "Trailing 365 days, %, real dashed" is the inflation chart's subtitle
+    expect(matchSitePages('trailing')).toEqual([]);
+    expect(matchSitePages('epochs')).toEqual([]);
+    const inflation = SITE_PAGES.find((page) => page.href === '/charts/inflation-rate')!;
+    expect(inflation.note).toMatch(/365/);
+    expect(inflation.keywords.join(' ')).not.toMatch(/\d/);
+  });
+
+  it('names no id shape a page: a hash, hex, an address, an out point, a .bit or .cell name, a scope', () => {
+    const hash = `0x${'ab'.repeat(32)}`;
+    for (const q of [
+      '42',
+      hash,
+      'ab'.repeat(32),
+      '0x1c62',
+      'ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq22xdj8q4jdql98qkdhnqzgrsk4nqyavdcratvu9',
+      `${hash}-0`,
+      `${hash}:1`,
+      '21523.bit',
+      'support.cell',
+      'tx:abc',
+      'block:42',
+    ]) {
+      expect(isIdShaped(q), q).toBe(true);
+      expect(matchSitePages(q), q).toEqual([]);
+    }
+    for (const q of ['dao', 'network', '.cell', 'hash rate', 'go to dao'])
+      expect(isIdShaped(q), q).toBe(false);
+  });
+
+  it('finds what a word names: dao, net, hash', () => {
+    const hrefs = (q: string) => matchSitePages(q).map((page) => page.href);
+    expect(hrefs('dao')[0]).toBe('/dao');
+    expect(hrefs('dao')).toContain('/charts/total-deposit');
+    expect(hrefs('net')[0]).toBe('/network');
+    expect(hrefs('net')).toContain('/hardforks');
+    expect(hrefs('hash')).toEqual(['/charts/hash-rate']);
+    expect(hrefs('hash rate')).toEqual(['/charts/hash-rate']);
+  });
+
+  it('finds a palette row by the words it shows: go to dao', () => {
+    const found = matchSitePages('go to dao', goTo);
+    expect(found[0]).toMatchObject({ name: 'DAO', href: '/dao' });
+    expect(matchSitePages('go to dao')).toEqual([]);
   });
 });
