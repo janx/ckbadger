@@ -888,11 +888,16 @@ export default function TransactionDetailPage() {
   const { data: tx, error } = read;
   const isProvisional = provisional(tx);
   const awaitingInputs = isServiceUnavailableError(error);
-  const { data: activity, error: activityError } = useQuery({
+  // A committed transaction's head is its activity's (the h1 is the headline, the summary its
+  // sentence, what moved its flows): the skeleton stands until this read has answered too. It is
+  // asked once the transaction has answered: by the hash alone the route answers a pool
+  // transaction with a 404 (it reads committed transactions), and a cellbase's head is its own.
+  const activityRead = useQuery({
     queryKey: ['transaction-activity', hash],
     queryFn: () => api.getTransactionActivity(hash),
     enabled: !!tx && !isProvisional && !tx.isCellbase,
   });
+  const { data: activity, error: activityError } = activityRead;
   const { data: deps, error: depsError } = useQuery({
     queryKey: ['txCellDeps', hash],
     queryFn: () => api.getTransactionCellDeps(hash),
@@ -1023,8 +1028,11 @@ export default function TransactionDetailPage() {
     </div>
   );
   // Awaited, fetching or paused (offline, or a hidden tab between retries): isLoading is pending
-  // AND fetching, so a paused read would fall through as if it had completed.
-  if (isAwaited(read)) return shell(<DetailSkeleton />);
+  // AND fetching, so a paused read would fall through as if it had completed. The page's head
+  // waits for the reads that decide it (polish 2026-11-26, M1 step 3; finding 1.2): the
+  // transaction, and a committed one's activity (a disabled read is not awaited), so its h1 never
+  // says `Transaction` and then its headline, and what moved is not inserted above the cells.
+  if (isAwaited(read) || isAwaited(activityRead)) return shell(<DetailSkeleton />);
   if (awaitingInputs && !tx)
     return shell(
       <DetailLayout
