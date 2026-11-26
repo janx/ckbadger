@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
-import { NetworkClientPage } from '@/app/network/client-page';
+import { firstReads, NetworkClientPage } from '@/app/network/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { render as renderWithClient } from '@/__tests__/utils/test-utils';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 
@@ -26,6 +27,52 @@ function createWrapper() {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
 }
+
+/** A summary with a completed round: the page draws its dashboard. */
+const DASHBOARD_SUMMARY = {
+  enabled: true,
+  hasData: true,
+  lastRound: {
+    candidatePeers: 2,
+    verifiedRetainedPeers: 2,
+    reachablePeers: 1,
+    verifiedUnavailablePeers: 1,
+    exhaustedCandidates: 1,
+    roundId: 5,
+    startedAt: 0,
+    finishedAt: 0,
+    addressAttempts: 2,
+    nonSuccessfulAddressAttempts: 1,
+    foreignPeers: 0,
+    malformedAddresses: 0,
+    newVerifiedPeers: 0,
+    peerOutcomes: {
+      sameNetworkIdentified: 1,
+      exhausted: { withRetainedVerification: 1, withoutRetainedVerification: 0 },
+      foreignNetwork: { withRetainedVerification: 0, withoutRetainedVerification: 0 },
+    },
+    addressObservations: {
+      dialRequestFailed: 1,
+      noAuthenticatedSessionBeforeDeadline: 0,
+      authenticatedSessionWithoutIdentifyBeforeDeadline: 0,
+      malformedIdentify: 0,
+      foreignNetwork: 0,
+      sameNetworkIdentified: 1,
+    },
+    discovery: {
+      validNodesMessages: 1,
+      validResponseMessages: 1,
+      validAnnounceMessages: 0,
+      malformedMessages: 0,
+      unexpectedMessages: 0,
+      normalizedAdvertisedAddresses: 2,
+      rejectedAdvertisedAddresses: 0,
+    },
+    localObserver: null,
+    directSessionObservations: { observerInitiated: 0, peerInitiated: 0 },
+  },
+  activeRound: null,
+};
 
 describe('NetworkClientPage', () => {
   it('shows the onboarding empty state when the crawler is off / has no data', async () => {
@@ -65,54 +112,7 @@ describe('NetworkClientPage', () => {
   });
 
   it('shows the dashboard summary cards when crawl data exists', async () => {
-    server.use(
-      http.get(`${API_BASE}/network/summary`, () =>
-        HttpResponse.json({
-          enabled: true,
-          hasData: true,
-          lastRound: {
-            candidatePeers: 2,
-            verifiedRetainedPeers: 2,
-            reachablePeers: 1,
-            verifiedUnavailablePeers: 1,
-            exhaustedCandidates: 1,
-            roundId: 5,
-            startedAt: 0,
-            finishedAt: 0,
-            addressAttempts: 2,
-            nonSuccessfulAddressAttempts: 1,
-            foreignPeers: 0,
-            malformedAddresses: 0,
-            newVerifiedPeers: 0,
-            peerOutcomes: {
-              sameNetworkIdentified: 1,
-              exhausted: { withRetainedVerification: 1, withoutRetainedVerification: 0 },
-              foreignNetwork: { withRetainedVerification: 0, withoutRetainedVerification: 0 },
-            },
-            addressObservations: {
-              dialRequestFailed: 1,
-              noAuthenticatedSessionBeforeDeadline: 0,
-              authenticatedSessionWithoutIdentifyBeforeDeadline: 0,
-              malformedIdentify: 0,
-              foreignNetwork: 0,
-              sameNetworkIdentified: 1,
-            },
-            discovery: {
-              validNodesMessages: 1,
-              validResponseMessages: 1,
-              validAnnounceMessages: 0,
-              malformedMessages: 0,
-              unexpectedMessages: 0,
-              normalizedAdvertisedAddresses: 2,
-              rejectedAdvertisedAddresses: 0,
-            },
-            localObserver: null,
-            directSessionObservations: { observerInitiated: 0, peerInitiated: 0 },
-          },
-          activeRound: null,
-        })
-      )
-    );
+    server.use(http.get(`${API_BASE}/network/summary`, () => HttpResponse.json(DASHBOARD_SUMMARY)));
 
     const { container } = render(<NetworkClientPage />, { wrapper: createWrapper() });
 
@@ -296,5 +296,65 @@ describe('NetworkClientPage', () => {
     expect(await screen.findByText(/round #1 blocked/i)).toHaveTextContent(
       'frontier capacity exceeded: limit=3'
     );
+  });
+});
+
+// Polish 2026-11-26, lane A3 (the shift gate: /network 0.061 at 255 ms and 0.143 at 1,790 ms):
+// the dashboard was drawn once the summary answered, and the map, the hosting bar and the peer
+// history each arrived after it, in place of a line or of nothing, and pushed every section under
+// them down ("Where they run", "Which software they run", "Over time"). They are fast reads (5 ms
+// on both APIs, warm); the page now stands on its skeleton until they have answered, once.
+describe('NetworkClientPage · its first draw (lane A3)', () => {
+  it.each([
+    ['map', '/network/map'],
+    ['distributions', '/network/distributions'],
+    ['peer history', '/network/history'],
+  ])('stands on its skeleton until the %s has answered, then draws tier 1 whole', async (_, at) => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    server.use(
+      http.get(`${API_BASE}/network/summary`, () => HttpResponse.json(DASHBOARD_SUMMARY)),
+      // held, then on to the default handler
+      http.get(`${API_BASE}${at}`, async () => {
+        await gate;
+      })
+    );
+    render(<NetworkClientPage />, { wrapper: createWrapper() });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 80)));
+    expect(screen.queryByText('Reachable now')).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^Over time/ })).toBeNull();
+    open();
+    expect(await screen.findByText('Reachable now')).toBeInTheDocument();
+    // drawn whole: the map, the hosting and the history are there, no loading line in their place
+    expect(screen.getByRole('img', { name: /Approximate GeoIP locations/i })).toBeInTheDocument();
+    expect(screen.queryByText('Loading crawler locations…')).toBeNull();
+    expect(screen.queryByText('Loading verified peer history…')).toBeNull();
+    expect(screen.getByRole('heading', { name: /^Over time/ })).toBeInTheDocument();
+  });
+
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    server.use(http.get(`${API_BASE}/network/summary`, () => HttpResponse.json(DASHBOARD_SUMMARY)));
+    const asked: string[] = [];
+    const count = ({ request }: { request: Request }) => {
+      const url = new URL(request.url);
+      asked.push(url.pathname.replace(/.*\/v1/, '') + (url.searchParams.get('metric') ?? ''));
+    };
+    server.events.on('request:start', count);
+    onTestFinished(() => {
+      server.events.removeListener('request:start', count);
+    });
+    await renderWarmed(firstReads, {}, <NetworkClientPage />);
+    expect(screen.getByText('Reachable now')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Approximate GeoIP locations/i })).toBeInTheDocument();
+    expect(screen.queryByText('Loading verified peer history…')).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 80)));
+    for (const read of [
+      '/network/summary',
+      '/network/map',
+      '/network/distributions',
+      '/network/historyverifiedPeers',
+      '/network/historyreachablePeers',
+    ])
+      expect(asked.filter((a) => a === read)).toEqual([read]);
   });
 });

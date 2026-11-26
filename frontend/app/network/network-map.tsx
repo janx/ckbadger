@@ -1,7 +1,7 @@
 'use client';
 
 import type { RefObject } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import { api, type NetworkMap } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -443,15 +443,18 @@ export interface NetworkMapState {
  * section holds the picture; its reading follows the section). A refetched map without the pinned
  * (or hovered) node lets it go: a reading names a drawn node.
  */
+/** The verified peers at their GeoIP places, read again every 30 s; one read the page's parts share. */
+export const networkMapQuery = queryOptions({
+  queryKey: ['network', 'map'] as const,
+  queryFn: api.getNetworkMap,
+  refetchInterval: 30000,
+});
+
 export function useNetworkMap(neverVerified: number): NetworkMapState {
   // A named node stays named until the pointer leaves the map (sticky), as before R6.
   const readout = usePinnedReadout<string>(String, { sticky: true });
   const [ref, measured] = useElementWidth<HTMLDivElement>();
-  const read = useQuery({
-    queryKey: ['network', 'map'],
-    queryFn: api.getNetworkMap,
-    refetchInterval: 30000,
-  });
+  const read = useQuery(networkMapQuery);
   if (!Number.isSafeInteger(neverVerified) || neverVerified < 0)
     throw new Error(`invalid never-verified peer count ${neverVerified}`);
   const width = measured ?? 720;
@@ -693,11 +696,7 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
  * place, why close dots move, and why no link is drawn. Shares the map's query (one fetch).
  */
 export function NetworkMapNotes() {
-  const read = useQuery({
-    queryKey: ['network', 'map'],
-    queryFn: api.getNetworkMap,
-    refetchInterval: 30000,
-  });
+  const read = useQuery(networkMapQuery);
   const { data, error } = read;
   // awaited, not isLoading: a read paused offline or between retries is still awaited
   if (isAwaited(read)) return null;
