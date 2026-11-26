@@ -175,15 +175,6 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
     enabled: !!lockHash,
     select: (page) => page.total,
   });
-  // C14 (Address.dc.html): every filter chip carries its count — one one-row page per filter.
-  const chipPages = useQueries({
-    queries: activityFilters
-      .filter(([value]) => value !== 'all')
-      .map(([value]) => ({
-        ...activityPageQuery(lockHash, undefined, value, 1),
-        enabled: !!lockHash,
-      })),
-  });
   const transactions = useQuery({
     queryKey: ['address-transactions', lockHash, txPage.cursor, pageSize],
     queryFn: txPage.ask((cursor) =>
@@ -227,15 +218,29 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
   // The page's skeleton stands until the reads that decide its first screen have answered (polish
   // 2026-11-26, M1 step 4; finding 1.2): the holdings (the balance and its partition), the .cell
   // names, the Fiber channels and the history's first page. Drawn as each came, they stood above the
-  // evidence tier and pushed it down (0.11–0.13 on the review's run). All are fast on the review's
-  // run but the miner's (3.4 M transactions), whose slowest read took 0.9 s there. Only the first
-  // draw waits for the history: a later tab, filter or page keeps its rows while the next loads.
+  // evidence tier and pushed it down (0.11–0.13 on the review's run). They are fast reads. Only the
+  // first draw waits for the history: a later tab, filter or page keeps its rows while the next
+  // loads.
   const historyRead =
     tab === 'activities' ? activities : tab === 'transactions' ? transactions : cells;
   const [historyAnswered, setHistoryAnswered] = useState(false);
   if (!historyAnswered && lockHash && !isAwaited(historyRead)) setHistoryAnswered(true);
   const firstScreenAwaited =
     !historyAnswered || isAwaited(holdings) || isAwaited(names) || isAwaited(fiber);
+  // C14 (Address.dc.html): every filter chip carries its count — one one-row page per filter.
+  // Asked once the first screen has answered: a filter's count is a slow read on an address with
+  // many activities (1.1–1.5 s each for ckb1…hqqsv05e, 2026-11-27), and seven of them at once held
+  // the browser's six connections, so the names and the channels the page waits for queued behind
+  // them (answered at 2.0 s where they take 20 ms). The chips stand from the first draw; each count
+  // is added in place.
+  const chipPages = useQueries({
+    queries: activityFilters
+      .filter(([value]) => value !== 'all')
+      .map(([value]) => ({
+        ...activityPageQuery(lockHash, undefined, value, 1),
+        enabled: !!lockHash && !firstScreenAwaited,
+      })),
+  });
   const pool =
     tab === 'activities' && !activityPage.cursor
       ? activities.data?.pool

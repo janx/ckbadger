@@ -961,6 +961,32 @@ describe('Address v3', () => {
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
   });
 
+  // Polish 2026-11-26, M1 step 4: a filter's count is a slow read on an address with many
+  // activities, and seven at once held the browser's six connections: the reads the first screen
+  // waits for queued behind them. The counts are asked once the first screen has answered.
+  it('asks the filter chips’ counts once its first screen has answered', async () => {
+    let answer: (h: typeof holdingsFixture) => void = () => {};
+    vi.mocked(api.getAddressHoldings).mockReturnValue(
+      new Promise<typeof holdingsFixture>((resolve) => {
+        answer = resolve;
+      })
+    );
+    const counts = () =>
+      vi.mocked(api.getAddressActivities).mock.calls.filter(([, p]) => p?.limit === 1);
+    render(<AddressDetailPage />);
+    await waitFor(() => expect(api.getAddressHoldings).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(counts()).toHaveLength(0);
+    answer(holdingsFixture);
+    await loaded();
+    // one count a filter but "all": ckb, token, object, identity, dao, script, RGB++
+    await waitFor(() =>
+      expect(new Set(counts().map(([, p]) => p?.filter))).toEqual(
+        new Set(['ckb', 'token', 'object', 'identity', 'dao', 'script', 'protocol:rgbpp'])
+      )
+    );
+  });
+
   it('draws the class filter once, with its counts: the page waits for the holdings (P1)', async () => {
     let answer: (h: typeof holdingsFixture) => void = () => {};
     vi.mocked(api.getAddressHoldings).mockReturnValue(
