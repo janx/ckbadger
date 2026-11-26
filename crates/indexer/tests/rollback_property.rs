@@ -12616,6 +12616,58 @@ async fn a_bulk_run_ending_at_the_declared_block_writes_the_live_paths_rows() {
     assert_eq!(family_counts(&bulk.domain, "beta").0, 0);
 }
 
+/// Closing commits, F1 (read A3, finding 2): a start on the stores T2 writes, standing exactly AT
+/// the declared block (S2's preflight at `synced == retired_at` reads the reference's binding
+/// there), by the bulk sync and by the live path: the start succeeds and the whole domain dump is
+/// as it was. Leaving the binding when the live path consumes the code cell with no successor
+/// turns the live half red (the preflight refuses). The bulk half has no such mutation: a bulk
+/// run whose rows still bind the reference at its last block is refused at finalize (S5), so no
+/// bulk store at the block holds a binding.
+#[tokio::test]
+async fn a_restart_on_a_store_written_at_the_declared_block_succeeds_and_changes_no_row() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let bulk = declared_bulk_to(&overlay, DECLARED_AT);
+    let before = dump_domain(&bulk.domain);
+    let _restarted = ckbadger_indexer::sync::live_test_support::restart_with(
+        bulk.domain.clone(),
+        bulk._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the bulk-written store at {DECLARED_AT}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&bulk.domain),
+        &before,
+        "restart on the bulk-written store at the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    let mut live = declared_live_stores(&overlay);
+    sync_prefix(
+        &live,
+        &chain,
+        &single_block_plan(chain.len()),
+        0,
+        DECLARED_AT,
+    )
+    .await;
+    let before = dump_domain(&live.domain);
+    live.indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+        live.domain.clone(),
+        live._append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("restart on the live-written store at {DECLARED_AT}: {e:#}"));
+    compare_dumps(
+        &dump_domain(&live.domain),
+        &before,
+        "restart on the live-written store at the declared block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+}
+
 // ---------------------------------------------------------------------------
 // Re-sync round E, round 7, N1: the `.bit` collection activity index lists a
 // transaction only when it touched an AccountCell the index holds
