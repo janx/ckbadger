@@ -1601,7 +1601,7 @@ export function FoldedActivityRow({
     'onward' in way ? (
       // the count, a way onward to the list where the run opens: "17 transactions →"
       <Link href={way.onward} look="onward" data-role="run-onward">
-        {transactions}
+        {unitNode(transactions)}
       </Link>
     ) : (
       <FoldToggle
