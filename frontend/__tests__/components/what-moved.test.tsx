@@ -9,7 +9,14 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
-import { WhatMoved, type WhatMovedHover } from '@/components/transaction/what-moved';
+import {
+  endSlots,
+  NODE_H,
+  SLOT_GAP,
+  WhatMoved,
+  type WhatMovedHover,
+} from '@/components/transaction/what-moved';
+import { ROW_LINE_PX } from '@/lib/type-metrics';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity, ItemDelta } from '@/lib/api';
 import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
@@ -112,6 +119,45 @@ function renderAt(width: number, a = sale(), onHover?: (h: WhatMovedHover | null
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+/**
+ * `stubChartWidth`, and an end's lines measured as a browser lays them: each of its lines one row
+ * line, and the 4 px of its padding (jsdom has no layout).
+ */
+function stubEndLines(width: number) {
+  stubChartWidth(width);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    const height =
+      this.dataset.endLines === undefined
+        ? 0
+        : (this.firstElementChild?.children.length ?? 0) * ROW_LINE_PX + 4;
+    return {
+      width,
+      height,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: height,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+  });
+}
+
+describe('endSlots', () => {
+  it('makes each slot as tall as its lines, never under two, SLOT_GAP apart', () => {
+    // an end not measured yet (0), a holder with a Nervos DAO step (three lines), a party
+    expect(endSlots([0, 3 * ROW_LINE_PX + 4, 2 * ROW_LINE_PX + 4])).toEqual({
+      tops: [0, NODE_H + SLOT_GAP, NODE_H + SLOT_GAP + 3 * ROW_LINE_PX + 4 + SLOT_GAP],
+      heights: [NODE_H, 3 * ROW_LINE_PX + 4, NODE_H],
+      total: 2 * NODE_H + 3 * ROW_LINE_PX + 4 + 2 * SLOT_GAP,
+    });
+    expect(endSlots([])).toEqual({ tops: [], heights: [], total: 0 });
+  });
 });
 
 describe('WhatMoved, the ribbon form', () => {
@@ -370,6 +416,43 @@ describe('WhatMoved, a Nervos DAO step', () => {
       unmount();
       vi.unstubAllGlobals();
     }
+  });
+
+  // Polish lane G (4.2): a slot was two lines tall, so the holder's third, gold line fell under
+  // its bar, 15 px from the NEXT party and farther from its own. A slot is as tall as its lines.
+  it('gives the holder a slot as tall as its three lines, its gold line its own', () => {
+    stubEndLines(1000);
+    render(<WhatMoved hash={HASH} activity={deposit()} fee="88888" compensation={null} />);
+    const frame = screen.getByTestId('tx-what-moved');
+    const ckb = frame.querySelector('[data-flow="ckb"]')!;
+    const to = ckb.querySelector('[data-flow-side="to"]') as HTMLElement;
+    const [holder, miner] = Array.from(to.querySelectorAll<HTMLElement>('[data-flow-end]'));
+    expect(holder.querySelector('[data-dao-step]')).toHaveTextContent('Nervos DAO deposit');
+    expect(miner).toHaveAttribute('data-flow-end', 'miner');
+    const px = (v: string) => parseFloat(v);
+    // the layout the strip computed: the holder three lines and its 4 px, the miner two
+    const holderSlot = { top: px(holder.style.top), height: px(holder.style.height) };
+    const minerSlot = { top: px(miner.style.top), height: px(miner.style.height) };
+    expect(holderSlot).toEqual({ top: 0, height: 3 * ROW_LINE_PX + 4 });
+    expect(minerSlot).toEqual({ top: 3 * ROW_LINE_PX + 4 + SLOT_GAP, height: NODE_H });
+    // the column is as tall as its slots
+    expect(px(to.style.height)).toBe(minerSlot.top + minerSlot.height);
+    // the gold line, the holder's third (2 px of padding, two lines above it), lies in its slot …
+    const line = (slot: { top: number }, i: number) => slot.top + 2 + i * ROW_LINE_PX;
+    const gold = { top: line(holderSlot, 2), bottom: line(holderSlot, 3) };
+    expect(gold.bottom).toBeLessThanOrEqual(holderSlot.top + holderSlot.height);
+    // … nearer its own party (the amount line right above it) than the next party's first line
+    const middle = (top: number) => top + ROW_LINE_PX / 2;
+    const toOwn = middle(gold.top) - middle(line(holderSlot, 1));
+    const toNext = middle(line(minerSlot, 0)) - middle(gold.top);
+    expect(toOwn).toBeLessThan(toNext);
+    // and the next party's slot begins below it, SLOT_GAP clear
+    expect(minerSlot.top - gold.bottom).toBeGreaterThanOrEqual(SLOT_GAP);
+    // the ribbons still end on their party: each chevron level with its slot's first two lines
+    const chevrons = Array.from(ckb.querySelectorAll('[data-ribbon] path:not([fill="none"])')).map(
+      (p) => Number(p.getAttribute('d')!.split(' ')[5])
+    );
+    expect(chevrons).toEqual([holderSlot.top + NODE_H / 2, minerSlot.top + NODE_H / 2]);
   });
 
   // Lane P1, the lead's look after the third round (tx 0xcb481014…610a at 1280): a deposit from the
