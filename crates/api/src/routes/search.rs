@@ -537,7 +537,26 @@ async fn search(
                             match_kind: "exact_hash".to_string(),
                         });
                     }
-                    CurrentScriptVersionResolution::NotFound => {}
+                    CurrentScriptVersionResolution::NotFound => {
+                        // No binary resolves it, and the one naming rule can still name it by
+                        // a family: a retired Type ID the registry declares (registry 14, fix
+                        // round P3), whose page the reference page opens (P1).
+                        let named = crate::utils::ScriptRegistry::load(&state.store)
+                            .and_then(|registry| registry.name(&state.store, &hash_bytes, 1))
+                            .map_err(|e| ApiError::internal(format!("{e:#}")))?
+                            .filter(|named| named.family_id.is_some());
+                        if let Some(named) = named {
+                            results.push(SearchResult {
+                                result_type: "script".to_string(),
+                                id: hash_query.clone(),
+                                label: format!("Script {}", named.name),
+                                // the name is the pair's by `type`: its page, which goes to
+                                // the family's (P1)
+                                url: format!("/script/{}?hashType=type", hash_query),
+                                match_kind: "exact_hash".to_string(),
+                            });
+                        }
+                    }
                 }
             }
 

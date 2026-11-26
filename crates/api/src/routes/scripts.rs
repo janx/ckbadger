@@ -2751,6 +2751,17 @@ async fn get_code_cells(
     }
 }
 
+/// THE list's rule (registry 14, D3), read by the list and by the site's
+/// search: a family with no version and no declared retired Type ID reference
+/// is not listed (the pseudo deployments, Type ID and Zero Lock: no code cell,
+/// no usage of their own; other-network-only scripts that leaked through a
+/// prior label import). A family that declares a retired reference exists as
+/// a script: from its declared block on it has that reference's cells; below
+/// the block it has none, and is listed with none.
+pub(crate) fn is_listed_family(info: &ckbadger_store::types::ScriptFamilyInfo) -> bool {
+    info.versions_count > 0 || info.retired_type_id.is_some()
+}
+
 async fn list_scripts(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
@@ -2790,14 +2801,7 @@ async fn list_scripts(
     let mut filtered: Vec<_> = all_families
         .into_iter()
         .filter(|(family_id, info)| {
-            // A family with no version and no declared retired Type ID
-            // reference is not listed: the pseudo deployments (Type ID, Zero
-            // Lock: no code cell, no usage of their own) and other-network-only
-            // scripts that leaked through a prior label import. A family that
-            // declares a retired reference exists as a script (registry 14,
-            // D3): from its declared block on it has that reference's cells;
-            // below the block it has none, and is listed with none.
-            if info.versions_count <= 0 && info.retired_type_id.is_none() {
+            if !is_listed_family(info) {
                 return false;
             }
             if let (Some(search), Some(membership)) = (&search, &search_membership) {

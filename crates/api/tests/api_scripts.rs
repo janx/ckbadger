@@ -7494,3 +7494,43 @@ async fn the_lookup_states_the_family_of_the_declared_reference_and_none_of_a_ps
     assert_eq!(pseudo["name"], "Type ID", "{json}");
     assert!(pseudo["familyId"].is_null(), "{json}");
 }
+
+/// Fix round, P3 (read C, C4): the site's search finds the script the list shows: by its name
+/// (the list's rule: a family with a declaration), and by its declared reference's hash (the one
+/// naming rule: no binary resolves it, and it is named by its family past its block).
+#[tokio::test]
+async fn the_site_search_finds_a_declared_retired_type_ids_family_by_name_and_by_hash() {
+    let app = create_router(test_config(first_bit_account_store())).await;
+    let by_name = get_ok(&app, "/api/v1/search?q=first%20deployment").await;
+    let scripts: Vec<&serde_json::Value> = by_name["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["resultType"] == "script")
+        .collect();
+    assert_eq!(scripts.len(), 1, "{by_name}");
+    assert_eq!(
+        scripts[0]["label"], "Script .bit Account (first deployment)",
+        "{by_name}"
+    );
+    assert_eq!(
+        scripts[0]["url"], "/scripts/.bit%20Account%20(first%20deployment)",
+        "{by_name}"
+    );
+    let by_hash = get_ok(&app, &format!("/api/v1/search?q=0x{FIRST_BIT_ACCOUNT}")).await;
+    let script = by_hash["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["resultType"] == "script")
+        .unwrap_or_else(|| panic!("a script result: {by_hash}"));
+    assert_eq!(
+        script["label"], "Script .bit Account (first deployment)",
+        "{by_hash}"
+    );
+    assert_eq!(
+        script["url"],
+        format!("/script/0x{FIRST_BIT_ACCOUNT}?hashType=type"),
+        "{by_hash}"
+    );
+}
