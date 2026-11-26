@@ -252,10 +252,10 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           ? api.getIdentityCollectionCapacityChart(id)
           : api.getObjectCollectionCapacityChart(id),
   });
-  // An identity collection's names stand above its history, its servers and its holders: those are
-  // drawn once the names' first page has answered, so its rows do not push them down the first
-  // screen (polish 2026-11-26, M1 step 4; 0.13–0.15 on the gate's baseline). The names' read is
-  // the list's own (CollectionItems), a fast one (60–71 ms on the review's run).
+  // An identity collection's names stand above its history, its servers, its holders and its
+  // feed: those are drawn once the names' first page has answered, so its rows do not push them
+  // down the first screen (polish 2026-11-26, M1 step 4; 0.13–0.15 on the gate's baseline). The
+  // names' read is the list's own (CollectionItems), a fast one (60–71 ms on the review's run).
   const [namesAnswered, setNamesAnswered] = useState(false);
   const namesDrawn = useCallback(() => setNamesAnswered(true), []);
   const pds = useQuery({
@@ -639,29 +639,32 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             />
           </div>
         ) : (
-          <AssetFeed
-            queryKey={`${kind}:${id}`}
-            scope="This collection"
-            collection
-            plain={false}
-            // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
-            // last five and the ways onward to the whole feed, opened in place
-            recent={{ rows: 5, transactions: data.activitiesCount }}
-            loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
-            loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
-            context={{
-              label: title,
-              placement: 'after-cells',
-              render: (tx) => (
-                <span className="text-text-bright">
-                  {collectionFeedHeadline(
-                    (tx as CollectionFeedTransaction).collectionContext,
-                    tx.hash
-                  )}
-                </span>
-              ),
-            }}
-          />
+          // an identity collection's feed stands under its names: drawn once they have answered
+          namesAnswered && (
+            <AssetFeed
+              queryKey={`${kind}:${id}`}
+              scope="This collection"
+              collection
+              plain={false}
+              // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
+              // last five and the ways onward to the whole feed, opened in place
+              recent={{ rows: 5, transactions: data.activitiesCount }}
+              loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
+              loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
+              context={{
+                label: title,
+                placement: 'after-cells',
+                render: (tx) => (
+                  <span className="text-text-bright">
+                    {collectionFeedHeadline(
+                      (tx as CollectionFeedTransaction).collectionContext,
+                      tx.hash
+                    )}
+                  </span>
+                ),
+              }}
+            />
+          )
         )
       }
       tier2={
