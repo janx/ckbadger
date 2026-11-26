@@ -239,28 +239,69 @@ it('names each identity owner by address, a .cell owner by its prefix when unres
   expect(carol).toHaveTextContent('address not indexed');
 });
 // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is — the eyebrow over
-// its one figure, the live count with what was minted and what is gone beside it and the CKB its
-// cells hold at the right, then the bar of what that CKB is (occupied and free) — and states "CKB
+// its one figure, the live count with what was minted and what is gone beside it — and states "CKB
 // held" once: the metrics row said it with its share, and the partition under it said it again.
-it('heads the collection as a cluster or class is headed, CKB held said once (lane D2, PB-13)', async () => {
-  const { container } = render(<Page collectionId="dotbit" />);
+// Re-pinned for polish 2026-11-26, lane C (finding 3.1): a bar under a figure measures that
+// figure. The head drew the live count over a full-width bar of the occupied / free CKB (titled far
+// away at the top right): 2.3 % live read as 95 %. The figure's bar is now its own share (live of
+// minted); the CKB its cells hold has a cell of its own, its title over its figure over its bar.
+it('heads the collection with its figure over the figure’s own bar, and the CKB held in a cell of its own (lane C, 3.1)', async () => {
+  render(<Page collectionId="dotbit" />);
   const eyebrow = await screen.findByText('identities live');
   expect(eyebrow).toHaveClass('eyebrow', 'text-meta', 'text-text-dim');
   const figure = eyebrow.closest('[data-role="figure"]') as HTMLElement;
   expect(figure).toHaveTextContent(
     /^identities live1 of 2 minted \/ created · 1 inactive \/ burned$/
   );
-  // the CKB held beside the figure, then the bar of what it is, before the metrics
-  const head = figure.parentElement!.parentElement as HTMLElement;
-  expect(head).toHaveTextContent('1,000 CKB held in their cells');
-  const partition = within(container).getByLabelText('.bit capacity partition');
-  expect(head).toContainElement(partition);
-  expect(partition.querySelector('[data-part="occupied"]')).not.toBeNull();
-  // CKB held said once in the head: the partition states no total of its own, the metrics none
-  expect(partition).not.toHaveTextContent('CKB held');
+  // the bar under the figure: its numerator the figure (1 live), its whole the figure's own
+  // denominator (2 minted)
+  const live = within(figure).getByRole('img', {
+    name: 'identities live: live 50.00% of minted / created',
+  });
+  const parts = Array.from(live.querySelectorAll<HTMLElement>('[data-part]'));
+  expect(parts).toHaveLength(1);
+  expect(parseFloat(parts[0].style.width)).toBeCloseTo(50, 9);
+  // the CKB held: its own cell, its title over its own figure, its bar a partition of that figure
+  const held = screen.getByRole('group', { name: 'CKB held in their cells' });
+  expect(figure).not.toContainElement(held);
+  expect(held).toHaveTextContent(/^CKB held in their cells1,000 CKB/);
+  const partition = within(held).getByRole('img', {
+    name: 'CKB held in their cells: occupied 20.40%, free 79.60%',
+  });
+  expect(
+    Array.from(partition.querySelectorAll<HTMLElement>('[data-part]')).reduce(
+      (sum, part) => sum + parseFloat(part.style.width),
+      0
+    )
+  ).toBeCloseTo(100, 9);
+  // CKB held said once in the head: the metrics say neither it nor what was minted
+  expect(screen.getAllByText(/CKB held/)).toHaveLength(1);
   const metrics = screen.getByRole('region', { name: 'Metrics' });
   expect(metrics).not.toHaveTextContent('CKB held');
   expect(metrics).not.toHaveTextContent('minted');
+});
+
+it('draws a collection with every identity live as a whole bar under its figure (lane C, 3.1)', async () => {
+  vi.mocked(api.getIdentityCollection).mockResolvedValue({
+    collectionId: 'did:ckb',
+    standard: 'did_ckb',
+    name: 'did:ckb',
+    totalCount: 2,
+    liveCount: 2,
+    holdersCount: 1,
+    activitiesCount: 3,
+    ownedCapacity: '100000000000',
+    ownedKnowledge: '20400000000',
+  });
+  render(<Page collectionId="did:ckb" />);
+  const figure = (await screen.findByText('identities live')).closest(
+    '[data-role="figure"]'
+  ) as HTMLElement;
+  expect(figure).toHaveTextContent(/^identities live2 all live · none inactive \/ burned$/);
+  const live = within(figure).getByRole('img', {
+    name: 'identities live: live 100.00% of minted / created',
+  });
+  expect(parseFloat((live.querySelector('[data-part]') as HTMLElement).style.width)).toBe(100);
 });
 
 it('opens with what the standard is, not its route alias or a placeholder (ID-COL-5)', async () => {
