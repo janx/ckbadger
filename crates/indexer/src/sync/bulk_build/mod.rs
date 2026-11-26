@@ -1705,6 +1705,13 @@ impl CoreOwners {
         drop(address);
 
         let ctx = owners::ReducerContext::new(identities);
+        // The script rows stand at the engine's last block: the one record the
+        // run's tip is written from (fix round, S4).
+        script.stand_at(
+            sequencer
+                .last_live_cell_summary()
+                .map(|summary| summary.tip_block_number),
+        );
         script.settle_generic_type_codes(
             materializer.domain_store(),
             |outpoint| match sequencer.live_slot(outpoint) {
@@ -11238,6 +11245,13 @@ mod tests {
         }
 
         // -- ScriptOwner --
+        // its rows stand at the engine's last block, as `materialize_all` stands them (fix
+        // round, S4)
+        let last_block = runtime
+            .sequencer
+            .last_live_cell_summary()
+            .map(|summary| summary.tip_block_number);
+        runtime.owners.script.stand_at(last_block);
         let script_final = runtime
             .owners
             .script

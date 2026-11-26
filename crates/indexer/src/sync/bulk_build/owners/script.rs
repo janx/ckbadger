@@ -45,10 +45,13 @@ pub(crate) struct ScriptOwner {
     live_code_cells: Vec<(Vec<u8>, Vec<u8>)>,
     type_id_lineage: FxHashMap<(Vec<u8>, Vec<u8>), Vec<i64>>,
     daily_deltas: FxHashMap<(Vec<u8>, u8, bool, u32), ScriptDailyDelta>,
-    /// The last block the run applied: the block its final rows stand at,
-    /// where the family rule reads each declared retired Type ID reference
-    /// (registry 14).
-    last_block: Option<i64>,
+    /// The block the run's final rows stand at, where the family rule reads
+    /// each declared retired Type ID reference (registry 14): the engine's
+    /// last block, the one record the run's tip is written from (its live-cell
+    /// summary's, checked equal to the sync status tip before the commit), set
+    /// at finalize by [`Self::stand_at`]. The owner derives no block of its
+    /// own (fix round, S4).
+    rows_block: Option<i64>,
 }
 
 enum TypeIdReferenceResolution {
@@ -566,12 +569,18 @@ impl ScriptOwner {
         Ok(all_rows)
     }
 
+    /// The block the run's final rows stand at: the engine's last block (one
+    /// source, fix round S4), `None` for a run that applied no block.
+    pub(crate) fn stand_at(&mut self, block: Option<i64>) {
+        self.rows_block = block;
+    }
+
     /// The block the run's final rows stand at: its last block. A run that
-    /// applied no transaction holds no reference and resolves none, so it
-    /// stands before genesis; one that holds a reference with no block is a
-    /// state no run leaves, refused.
+    /// applied no block holds no reference and resolves none, so it stands
+    /// before genesis; one that holds a reference with no block is a state no
+    /// run leaves, refused.
     fn rows_at_block(&self) -> Result<i64> {
-        match self.last_block {
+        match self.rows_block {
             Some(block) => Ok(block),
             None => {
                 anyhow::ensure!(
@@ -603,10 +612,6 @@ impl ScriptOwner {
 
 impl BulkReducer for ScriptOwner {
     fn apply_tx(&mut self, tx: &ResolvedTxFacts<'_>, ctx: &ReducerContext<'_>) -> Result<()> {
-        self.last_block = Some(
-            self.last_block
-                .map_or(tx.block_number, |last| last.max(tx.block_number)),
-        );
         let mut reference_deltas: FxHashMap<(Vec<u8>, u8), ScriptReferenceDelta> =
             FxHashMap::default();
 
@@ -1428,7 +1433,7 @@ mod tests {
             .put_cf(domain_store.cf_script_info(), &key, b"garbage")
             .unwrap();
         let mut owner = ScriptOwner {
-            last_block: Some(300),
+            rows_block: Some(300),
             ..Default::default()
         };
         owner.reference_infos.insert(
@@ -1482,7 +1487,7 @@ mod tests {
             .unwrap();
 
         let mut owner = ScriptOwner {
-            last_block: Some(300),
+            rows_block: Some(300),
             ..Default::default()
         };
         owner.reference_infos.insert(
@@ -1617,6 +1622,7 @@ mod tests {
 
         let mut owner = ScriptOwner::default();
         owner.apply_tx(&tx, &ctx).unwrap();
+        owner.stand_at(Some(tx.block_number)); // the engine's last block (fix round, S4)
 
         let mut materializer = Materializer::new(&domain_store, &append_store);
         owner.materialize_final(&mut materializer).unwrap();
@@ -1780,6 +1786,7 @@ mod tests {
 
         let mut owner = ScriptOwner::default();
         owner.apply_tx(&tx, &ctx).unwrap();
+        owner.stand_at(Some(tx.block_number)); // the engine's last block (fix round, S4)
 
         let mut materializer = Materializer::new(&domain_store, &append_store);
         owner.materialize_final(&mut materializer).unwrap();
@@ -1866,7 +1873,7 @@ mod tests {
             .unwrap();
 
         let mut owner = ScriptOwner {
-            last_block: Some(300),
+            rows_block: Some(300),
             ..Default::default()
         };
         owner.reference_infos.insert(
@@ -2026,6 +2033,7 @@ mod tests {
         };
         let mut owner = ScriptOwner::default();
         owner.apply_tx(&tx, &ctx).unwrap();
+        owner.stand_at(Some(tx.block_number)); // the engine's last block (fix round, S4)
         let mut materializer = Materializer::new(&domain_store, &append_store);
         owner.materialize_final(&mut materializer).unwrap();
         let _ = materializer.finish();
@@ -2161,6 +2169,7 @@ mod tests {
             };
             let mut owner = ScriptOwner::default();
             owner.apply_tx(&tx, &ctx).unwrap();
+            owner.stand_at(Some(tx.block_number)); // the engine's last block (fix round, S4)
             assert!(
                 !owner
                     .reference_infos
@@ -2497,6 +2506,7 @@ mod tests {
         let mut owner = ScriptOwner::default();
         owner.apply_tx(&tx0, &ctx).unwrap();
         owner.apply_tx(&tx1, &ctx).unwrap();
+        owner.stand_at(Some(tx1.block_number)); // the engine's last block (fix round, S4)
 
         let mut materializer = Materializer::new(&domain_store, &append_store);
         owner.materialize_final(&mut materializer).unwrap();
@@ -2812,6 +2822,7 @@ mod tests {
         let mut owner = ScriptOwner::default();
         owner.apply_tx(&tx0, &ctx).unwrap();
         owner.apply_tx(&tx1, &ctx).unwrap();
+        owner.stand_at(Some(tx1.block_number)); // the engine's last block (fix round, S4)
 
         let mut materializer = Materializer::new(&domain_store, &append_store);
         owner.materialize_final(&mut materializer).unwrap();
@@ -2972,8 +2983,9 @@ mod tests {
             };
             let mut owner = ScriptOwner::default();
             owner.apply_tx(&tx, &ctx).unwrap();
-            // What finalize reads: the code-cell index the block history
-            // rows file, and the run's live set (every code cell here live).
+            owner.stand_at(Some(tx.block_number)); // the engine's last block (fix round, S4)
+                                                   // What finalize reads: the code-cell index the block history
+                                                   // rows file, and the run's live set (every code cell here live).
             let mut batch = ckbadger_store::batch::StoreBatch::new(&domain_store);
             for (index, binary) in binaries.iter().enumerate() {
                 batch.put_cell_by_data_hash(
@@ -3091,6 +3103,7 @@ mod tests {
         };
         let mut owner = ScriptOwner::default();
         owner.apply_tx(&tx, &ctx).unwrap();
+        owner.stand_at(Some(tx.block_number)); // the engine's last block (fix round, S4)
         let mut materializer = Materializer::new(&domain_store, &append_store);
         owner.materialize_final(&mut materializer).unwrap();
         let _ = materializer.finish();
@@ -3118,7 +3131,7 @@ mod tests {
     }
 
     /// Registry 14 (R14): bulk finalize reads a declared retired Type ID reference at the run's
-    /// last block, the block its rows stand at. A run whose last block lies below the declared
+    /// last block (the engine's, fix round S4), the block its rows stand at. A run whose last block lies below the declared
     /// block leaves the retired copy's cells in no family (the old rule: an unregistered Type
     /// ID, retired), one that reaches the block counts them in the declaring family; the binary
     /// its code cell held stays its own family's, and the family row keeps its declaration.
@@ -3161,9 +3174,6 @@ mod tests {
                     )
                     .unwrap();
             }
-            let interner = IdentityInterner::default();
-            let frozen = interner.snapshot_for_reads();
-            let ctx = ReducerContext::new(&frozen);
             let mut owner = ScriptOwner::default();
             // the copy's cells, counted by its pair; no code cell under it is live (retired)
             owner.reference_infos.insert(
@@ -3178,22 +3188,8 @@ mod tests {
                     ..Default::default()
                 },
             );
-            // the run's transactions, the last at `last_block`
-            for block in [300, last_block] {
-                let tx = ResolvedTxFacts {
-                    tx_hash: [block as u8; 32],
-                    block_number: block,
-                    block_hash: [0x0a; 32],
-                    timestamp_ms: 1_700_000_200_000,
-                    chain_time_ms: 1_700_000_200_000,
-                    block_dao_ar: 1,
-                    tx_index: 0,
-                    dotbit_action: None,
-                    resolved_inputs: Vec::new(),
-                    cells: Vec::<CellFacts>::new().into(),
-                };
-                owner.apply_tx(&tx, &ctx).unwrap();
-            }
+            // the engine's last block, the block the run's rows stand at
+            owner.stand_at(Some(last_block));
             let mut materializer = Materializer::new(&domain_store, &append_store);
             owner.materialize_final(&mut materializer).unwrap();
             let _ = materializer.finish();
@@ -3216,6 +3212,8 @@ mod tests {
 
     /// Registry 14: a bulk run's rows stand at its last block; rows that hold a reference with
     /// no block applied are a state no run leaves, refused rather than read at a made-up block.
+    /// Fix round, S5: and a declared reference still bound at that block is the registry
+    /// contradicting the chain, refused with the reference, the block and the binary.
     #[test]
     fn bulk_finalize_refuses_references_with_no_block_applied() {
         let dir = tempfile::tempdir().unwrap();
@@ -3244,5 +3242,69 @@ mod tests {
         ScriptOwner::default()
             .materialize_final(&mut materializer)
             .unwrap();
+
+        let copy = vec![0xe3; 32];
+        let binary = vec![0x81; 32];
+        domain_store
+            .put_script_version(
+                &binary,
+                &ScriptVersionInfo {
+                    version_hash: binary.clone(),
+                    family_id: Some("a".into()),
+                    name: Some("A".into()),
+                    type_id_deployments: vec![(copy.clone(), 10)],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        for (family, declaration) in [
+            ("a", None),
+            (
+                "first",
+                Some(ckbadger_store::types::RetiredTypeId {
+                    reference_hash: copy.clone(),
+                    retired_at_block: 400,
+                }),
+            ),
+        ] {
+            domain_store
+                .put_script_family_direct(
+                    family,
+                    &ScriptFamilyInfo {
+                        family_id: family.into(),
+                        name: family.to_uppercase(),
+                        retired_type_id: declaration,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut bound = ScriptOwner::default();
+        bound.reference_infos.insert(
+            (copy.clone(), 1),
+            ScriptReferenceInfo {
+                reference_hash: copy.clone(),
+                hash_type: 1,
+                type_cells_count: 1,
+                type_live_cells_count: 1,
+                ..Default::default()
+            },
+        );
+        bound
+            .type_id_reference_versions
+            .insert(copy.clone(), Some(binary.clone()));
+        bound.stand_at(Some(400));
+        let mut materializer = Materializer::new(&domain_store, &append_store);
+        let error = format!(
+            "{:#}",
+            bound.materialize_final(&mut materializer).unwrap_err()
+        );
+        assert!(
+            error.contains("runs code at or past its retirement block")
+                && error.contains(&hex::encode(&copy))
+                && error.contains("at_block=400")
+                && error.contains(&hex::encode(&binary)),
+            "{error}"
+        );
     }
 }
