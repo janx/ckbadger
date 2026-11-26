@@ -14,7 +14,9 @@ import { expectBefore, expectOneRowSeal } from '@/__tests__/utils/seals';
 import { ROW_SEAL } from '@/components/ui/row-seal';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { render } from '@/__tests__/utils/test-utils';
+import { createTestQueryClient, render } from '@/__tests__/utils/test-utils';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { FRESH_ROW_CLASS } from '@/hooks/useLiveHead';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { dailyActivities, feedSamples } from '@/__tests__/msw/fixtures/home';
 import TransactionsPage, { TRANSACTIONS_FORM_PX } from '@/app/transactions/page';
@@ -1841,4 +1843,170 @@ it('refuses yesterday without activityCount by name, never a chip with no count'
     )
   ).toHaveAttribute('role', 'alert');
   log.mockRestore();
+});
+
+// Polish M2, the one clock (finding 1.3): the committed list's first page follows the chain's tip
+// the page already knows (the vitals the status line reads, `['network-stats']`); a later page
+// does not move, and the pool keeps its own five-second read.
+describe('TransactionsPage · the one clock (polish M2)', () => {
+  const hashOf = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
+  const tx = (n: number) => ({
+    hash: hashOf(n),
+    blockNumber: 1_000 + n,
+    blockHash: hashOf(9_000 + n),
+    index: 1,
+    inputsCount: 2,
+    outputsCount: 3,
+    fee: '100000000',
+    value: '123456789012',
+    txSize: 226,
+    cycles: 1000000,
+    cyclesStatus: 'complete' as const,
+    activity: feedSamples.eightParties,
+    isCellbase: false,
+    timestamp: '2026-02-20T00:00:00Z',
+  });
+  let chain: ReturnType<typeof tx>[] = [];
+  const pageAt = (cursor: string | undefined) => {
+    const from = cursor === undefined ? 0 : chain.findIndex((t) => t.hash === cursor);
+    const data = chain.slice(from, from + 3);
+    const next = chain[from + 3];
+    return pagedRead({
+      data,
+      total: chain.length,
+      limit: 3,
+      hasMore: next !== undefined,
+      nextCursor: next === undefined ? null : next.hash,
+    });
+  };
+  const tipAt = (n: number) => ({ latestBlock: n, latestBlockHash: hashOf(n) });
+  const table = () => screen.getByRole('table', { name: 'Committed transactions' });
+  const rows = () => within(table()).getAllByRole('row').slice(1);
+  const blocks = () =>
+    rows().map(
+      (tr) =>
+        within(tr)
+          .getAllByRole('link')
+          .find((a) => a.textContent?.startsWith('#'))!.textContent
+    );
+
+  beforeEach(() => {
+    chain = [6, 5, 4, 3, 2, 1].map(tx);
+    vi.mocked(api.getTransactions).mockImplementation(async ({ cursor } = {}) => pageAt(cursor));
+    Object.defineProperty(window, 'scrollY', { value: 0, writable: true, configurable: true });
+  });
+
+  function renderAtTip(tip: number) {
+    const client = createTestQueryClient();
+    client.setQueryData(['network-stats'], tipAt(tip));
+    render(
+      <QueryClientProvider client={client}>
+        <TransactionsPage />
+      </QueryClientProvider>
+    );
+    const advance = (n: number) =>
+      act(() => {
+        chain = [tx(n), ...chain];
+        client.setQueryData(['network-stats'], tipAt(2_000 + n));
+      });
+    return advance;
+  }
+
+  it('reads its first page again when the tip moves: the new transaction enters at the top, highlighted', async () => {
+    const advance = renderAtTip(2_006);
+    await waitFor(() => expect(blocks()).toEqual(['#1,006', '#1,005', '#1,004']));
+    expect(api.getTransactions).toHaveBeenCalledTimes(1);
+    advance(7);
+    await waitFor(() => expect(blocks()).toEqual(['#1,007', '#1,006', '#1,005']));
+    expect(api.getTransactions).toHaveBeenCalledTimes(2);
+    expect(api.getTransactions).toHaveBeenLastCalledWith({
+      cursor: undefined,
+      limit: 50,
+      activityType: 'user',
+    });
+    expect(rows()[0]).toHaveClass(FRESH_ROW_CLASS);
+    expect(rows()[1]).not.toHaveClass(FRESH_ROW_CLASS);
+  });
+
+  it('down the page, counts the new transactions on one line and keeps the rows in view', async () => {
+    Object.defineProperty(window, 'scrollY', { value: 900, writable: true, configurable: true });
+    const advance = renderAtTip(2_006);
+    await waitFor(() => expect(blocks()).toEqual(['#1,006', '#1,005', '#1,004']));
+    advance(7);
+    advance(8);
+    const line = await screen.findByRole('button', { name: '2 new transactions' });
+    expect(line).toHaveTextContent('2 new transactions ↑');
+    expect(blocks()).toEqual(['#1,006', '#1,005', '#1,004']);
+    fireEvent.click(line);
+    expect(blocks()).toEqual(['#1,008', '#1,007', '#1,006']);
+  });
+
+  // Follow-up C: the cellbases, one in every block and newest first, are a live list too.
+  it('reads the cellbases tab again when the tip moves: the new cellbase enters at the top', async () => {
+    const cellbase = (n: number) => ({
+      hash: hashOf(500 + n),
+      blockNumber: 2_000 + n,
+      blockHash: hashOf(9_500 + n),
+      index: 0,
+      inputsCount: 1,
+      outputsCount: 1,
+      fee: '0',
+      value: '0',
+      outputCapacity: '56136576541',
+      txSize: 360,
+      cycles: 0,
+      cyclesStatus: 'complete' as const,
+      activity: null,
+      isCellbase: true,
+      timestamp: '2026-11-19T00:00:00Z',
+      pays: { number: 1_989 + n, hash: hashOf(8_000 + n) },
+    });
+    let cellbases = [6, 5, 4].map(cellbase);
+    vi.mocked(api.getTransactions).mockImplementation(async (params = {}) =>
+      params.activityType === 'cellbase'
+        ? pagedRead({ data: cellbases, limit: 3, hasMore: true, nextCursor: hashOf(503) })
+        : pageAt(params.cursor)
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(['network-stats'], tipAt(2_006));
+    render(
+      <QueryClientProvider client={client}>
+        <TransactionsPage />
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'cellbases' }));
+    const paid = () =>
+      within(screen.getByRole('table', { name: 'Cellbases' }))
+        .getAllByRole('row')
+        .slice(1)
+        .map((tr) => /reward for (#\d{1,3}(?:,\d{3})*)/.exec(tr.textContent ?? '')?.[1]);
+    await waitFor(() => expect(paid()).toEqual(['#1,995', '#1,994', '#1,993']));
+    const reads = () =>
+      vi.mocked(api.getTransactions).mock.calls.filter(([p]) => p?.activityType === 'cellbase')
+        .length;
+    expect(reads()).toBe(1);
+    act(() => {
+      cellbases = [7, 6, 5].map(cellbase);
+      client.setQueryData(['network-stats'], tipAt(2_007));
+    });
+    await waitFor(() => expect(paid()).toEqual(['#1,996', '#1,995', '#1,994']));
+    expect(reads()).toBe(2);
+    const rows = within(screen.getByRole('table', { name: 'Cellbases' })).getAllByRole('row');
+    expect(rows[1]).toHaveClass(FRESH_ROW_CLASS);
+    expect(rows[2]).not.toHaveClass(FRESH_ROW_CLASS);
+  });
+
+  it('does not move on page 2 when the tip moves', async () => {
+    const advance = renderAtTip(2_006);
+    await waitFor(() => expect(blocks()).toEqual(['#1,006', '#1,005', '#1,004']));
+    fireEvent.click(screen.getByRole('button', { name: /^older/i }));
+    await waitFor(() => expect(blocks()).toEqual(['#1,003', '#1,002', '#1,001']));
+    const reads = vi.mocked(api.getTransactions).mock.calls.length;
+    advance(7);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(vi.mocked(api.getTransactions).mock.calls.length).toBe(reads);
+    expect(blocks()).toEqual(['#1,003', '#1,002', '#1,001']);
+  });
 });

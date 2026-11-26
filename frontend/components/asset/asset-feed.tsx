@@ -645,9 +645,54 @@ interface FeedRowOptions {
 }
 
 /**
+ * Whether a row of an asset's own feed moved, or acted on, that asset (the owner's ruling 3 of the
+ * polish review, 2026-11-26, and the lead's follow-up A: an item's own feed too), read from what the
+ * route states of the row, never from its words:
+ *
+ * - a token's feed (`focusTokenTypeHash`): the token is among the items the transaction moved (the
+ *   row's `items`, stated from every party: a token by its type script's hash, with the amount
+ *   moved);
+ * - a collection's or an m-NFT class's feed (`collection`): the transaction changed an item of the
+ *   collection (its `collectionContext`'s items, of this collection only: minted, transferred,
+ *   updated or burned);
+ * - an item's own feed (`item`: a Spore, an m-NFT token, a .bit, did:ckb, .bit Cell or .cell name):
+ *   the transaction acted on that item (its `itemContext.actedOn` is `self`). The route states it
+ *   on every item feed's row: `self` on every row of a Spore, an m-NFT token, a did:ckb and a .bit
+ *   Cell; `neighbour` on a .bit name's row whose .bit actions all name other accounts, and on a
+ *   .cell name's ring relink, the rows that only rewrote its cell for another name.
+ *
+ * Undefined on a feed about no asset: its rows fold by the rule alone.
+ */
+export function movedFeedAsset(
+  a: GlobalActivity,
+  {
+    collection,
+    focusTokenTypeHash,
+    item,
+  }: Pick<FeedRowOptions, 'collection' | 'focusTokenTypeHash' | 'item'>
+): boolean | undefined {
+  if (focusTokenTypeHash !== undefined)
+    return rowItems(a).some((i) => i.kind === 'token' && i.typeScriptHash === focusTokenTypeHash);
+  if (collection) {
+    const context = (a as CollectionFeedActivity).collectionContext;
+    if (!context) throw new Error(`${a.txHash}: collection feed row has no collection context`);
+    return context.items.length > 0;
+  }
+  if (item) {
+    const context = (a as ItemActivity).itemContext;
+    if (!context) throw new Error(`${a.txHash}: item feed row has no item context`);
+    if (context.actedOn !== 'self' && context.actedOn !== 'neighbour')
+      throw new Error(`${a.txHash}: item feed row has no actedOn`);
+    return context.actedOn === 'self';
+  }
+  return undefined;
+}
+
+/**
  * One activity row of an asset feed, its headline from the item or collection context, with what
  * its run is compared on (readability B4: the title in words, a neighbour's set-back rows apart
- * from the item's own). A row the feed cannot read reports itself in place and never folds.
+ * from the item's own) and, on an asset's own feed, whether it moved or acted on the asset (ruling
+ * 3: such a row never folds). A row the feed cannot read reports itself in place and never folds.
  */
 function feedActivityRow(
   a: GlobalActivity,
@@ -655,6 +700,7 @@ function feedActivityRow(
 ): FeedRow {
   let headline: ItemFeedHeadline | undefined;
   let notes: ReadonlyMap<string, string> | undefined;
+  let movedAsset: boolean | undefined;
   try {
     notes = item ? classCellNote(a as ItemActivity) : undefined;
     headline = item
@@ -665,6 +711,7 @@ function feedActivityRow(
             neighbour: false,
           }
         : undefined;
+    movedAsset = movedFeedAsset(a, { collection, focusTokenTypeHash, item });
   } catch (error) {
     // A row that breaks the feed contract is reported in place; the page stays up.
     return {
@@ -693,6 +740,7 @@ function feedActivityRow(
     activity: a,
     title: <ActivityTitle activity={a} headline={headlineNode} mark={rowMark} />,
     className: setBack,
+    movedAsset,
     row: (
       <ActivityRow
         activity={a}

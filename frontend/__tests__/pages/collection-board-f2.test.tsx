@@ -257,15 +257,12 @@ it('opens Recent activity with five rows and two links that open the full feed i
   }));
   await page();
   const recent = screen.getByRole('region', { name: 'Recent activity' });
-  // B4 (re-pinned on purpose): the five rows say the same thing (one fixture activity five times),
-  // so they are one run, folded, its count the five rows it holds (was five articles)
-  await waitFor(() => expect(within(recent).getAllByRole('article')).toHaveLength(1));
-  expect(within(recent).getByRole('article')).toHaveAttribute('data-run-count', '5');
-  // re-pinned on purpose (the lead's finding, the exactness lane's B9): the five newest of a feed
-  // with more, so the run's count is so far (it said "all 5 transactions ↓")
-  expect(
-    within(recent).getByRole('button', { name: /^5\stransactions so far ↓$/ })
-  ).toBeInTheDocument();
+  // re-pinned on purpose (polish 2026-11-26, the owner's ruling 3): the five rows say the same
+  // thing (one fixture activity five times), and each transferred an object of this cluster (its
+  // collectionContext), so on the cluster's own feed none of them folds: five rows, as before B4
+  // (B4 had folded them into one run, "5 transactions so far ↓")
+  await waitFor(() => expect(within(recent).getAllByRole('article')).toHaveLength(5));
+  expect(recent.querySelector('[data-role="activity-run"]')).toBeNull();
   expect(api.getCollectionActivityFeed).toHaveBeenCalledWith('spore', NERVAPE3X_CLUSTER, {
     limit: 5,
   });

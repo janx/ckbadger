@@ -49,6 +49,14 @@
  * run that goes on into the next page is a second run there; a feed that appends older pages to
  * the rows it shows (the activities stream) folds across what it has appended, because those rows
  * are consecutive on the screen.
+ *
+ * A row a feed says stands alone is never folded, whatever its key: its own run, and the end of the
+ * run before it (`foldRuns`'s `alone`). That is a fact the feed has of the row, not a sixth point of
+ * the key: on an asset's own feed (a token's, a collection's, an m-NFT class's), a row that moved
+ * that asset (the owner's ruling 3 of the polish review, 2026-11-26: the reader came to see who
+ * moved how much of it, and when), and on an item's own feed a row that acted on that item (its
+ * life: folding its transfers hid who held it), read from what the route states of the row; and on
+ * every feed a row the feed could not read, which reports itself in its place.
  */
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
@@ -145,14 +153,26 @@ export function runTokens(subjects: readonly RunSubject[]): number | null {
 
 /**
  * The feed's rows in runs, in order: consecutive rows with one key are one run (a run of one is an
- * ordinary row). Every row is in exactly one run, in its place.
+ * ordinary row). Every row is in exactly one run, in its place. A row `alone` says stands alone is
+ * a run of its own and is never compared (its key is not asked): the rows before and after it are
+ * not consecutive, so they never fold across it.
  */
-export function foldRuns<T>(rows: readonly T[], keyOf: (row: T) => string): T[][] {
+export function foldRuns<T>(
+  rows: readonly T[],
+  keyOf: (row: T) => string,
+  alone: (row: T) => boolean = () => false
+): T[][] {
   const runs: T[][] = [];
+  // the key of the run the next row may continue; null after a row that stands alone
   let last: string | null = null;
   for (const row of rows) {
+    if (alone(row)) {
+      runs.push([row]);
+      last = null;
+      continue;
+    }
     const key = keyOf(row);
-    if (runs.length > 0 && key === last) runs[runs.length - 1].push(row);
+    if (last !== null && key === last) runs[runs.length - 1].push(row);
     else runs.push([row]);
     last = key;
   }

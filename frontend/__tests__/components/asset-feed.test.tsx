@@ -2,12 +2,16 @@ import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/te
 import {
   AssetFeed,
   AssetTransactions,
+  type AssetFeedProps,
   itemFeedHeadline,
+  movedFeedAsset,
   tokenMoved,
 } from '@/components/asset/asset-feed';
 import type { Transaction, GlobalActivity, ItemActivity } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
-import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
+import { activityRead, ITEM_TYPE, unsentRow } from '@/__tests__/utils/activity-read';
+import { MINUS } from '@/lib/chart-ticks';
+import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -471,5 +475,417 @@ describe('Shared asset feeds', () => {
       )
     );
     expect(screen.queryByRole('button', { name: '← newer' })).toBeNull();
+  });
+});
+
+// Polish 2026-11-26, the owner's ruling 3 (finding 2.2): on a token's, a collection's or an m-NFT
+// class's own feed, a row that moved that asset never folds: it is listed, who moved how much and
+// when; rows that did not move it fold as before (the fold rule's five points do not move). The
+// fact is what the route states of the row: the token among the row's `items`, an item of the
+// collection in its `collectionContext`.
+describe('an asset’s own feed never folds a row that moved it (ruling 3)', () => {
+  const dckb = '0x' + 'dc'.repeat(32);
+  const party = (seed: number, ckbDelta: string, tokenDelta: string, sent: boolean) => ({
+    lockHash: '0x' + seed.toString(16).padStart(2, '0').repeat(32),
+    address: null,
+    roles: [],
+    lockHashPrefix: null,
+    tags: 1,
+    ckbDelta,
+    usedDelta: '0',
+    itemDeltas: [
+      {
+        kind: 'token' as const,
+        typeScriptHash: dckb,
+        delta: tokenDelta,
+        symbol: 'dCKB',
+        decimals: 8,
+      },
+    ],
+    sent,
+  });
+  /** A dCKB transfer of `whole` tokens from one holder to another: the same sentence each time. */
+  const transfer = (n: number, whole: number) =>
+    activityRead({
+      txHash: `0x${(0x900 + n).toString(16).padStart(64, '0')}`,
+      blockNumber: 21_039_809 - n,
+      txIndex: 1,
+      timestamp: String(1_795_700_000_000 - n * 60_000),
+      isCellbase: false,
+      participants: [
+        party(2 * n + 1, '-1000', `-${whole}00000000`, true),
+        party(2 * n + 2, '0', `${whole}00000000`, false),
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.sudt],
+      protocolActions: [],
+    });
+  const nine = Array.from({ length: 9 }, (_, n) => transfer(n, n + 1));
+  const feed = (rows: GlobalActivity[], props: Partial<Parameters<typeof AssetFeed>[0]> = {}) =>
+    render(
+      <AssetFeed
+        queryKey={`moved-${props.queryKey ?? 'token'}`}
+        scope="Every transaction that moved dCKB"
+        plain
+        mark="tokens"
+        loadActivities={async () =>
+          pagedRead({ data: rows, total: rows.length, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        token={{ typeHash: dckb, symbol: 'dCKB', decimals: 8 }}
+        {...props}
+      />
+    );
+
+  it('lists a token feed’s nine transfers of the token as nine rows, each with its amounts', async () => {
+    feed(nine);
+    await waitFor(() =>
+      expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(9)
+    );
+    expect(document.querySelector('[data-role="activity-run"]')).toBeNull();
+    const rows = [...document.querySelectorAll<HTMLElement>('article[data-feed-row]')];
+    expect(rows.map((r) => r.getAttribute('data-feed-row'))).toEqual(nine.map((a) => a.txHash));
+    // who moved how much: each row's two holders, the token's amount leading each line
+    rows.forEach((row, n) => {
+      expect(row.querySelectorAll('[data-role="party"]')).toHaveLength(2);
+      const amounts = [...row.querySelectorAll('[data-role="item"]')].map((e) => e.textContent);
+      expect(amounts).toEqual([`${MINUS}${n + 1} dCKB`, `+${n + 1} dCKB`]);
+    });
+  });
+
+  it('folds, as before, rows of the same sentence that did not move the token', async () => {
+    // the token feed of another token: the rows moved dCKB, not it
+    feed(nine, { token: { typeHash: '0x' + 'ee'.repeat(32), symbol: 'X', decimals: 0 } });
+    const run = await screen.findByRole('button', { name: /^all 9\stransactions ↓$/ });
+    expect(run.closest('[data-role="activity-run"]')).toHaveAttribute('data-run-count', '9');
+  });
+
+  it('reads the fact from the row the route sent, never from its words', () => {
+    expect(movedFeedAsset(nine[0], { collection: false, focusTokenTypeHash: dckb })).toBe(true);
+    expect(
+      movedFeedAsset(nine[0], { collection: false, focusTokenTypeHash: '0x' + 'ee'.repeat(32) })
+    ).toBe(false);
+    // a feed the ruling does not name (an item's, an identity's) says nothing of it
+    expect(movedFeedAsset(nine[0], { collection: false })).toBeUndefined();
+    const inCollection = (items: { id: string; change: 'transferred' }[]) =>
+      ({
+        ...nine[0],
+        collectionContext: {
+          action: 'transfer',
+          minted: 0,
+          burned: 0,
+          transferred: items.length,
+          updated: 0,
+          items,
+        },
+      }) as GlobalActivity;
+    expect(
+      movedFeedAsset(inCollection([{ id: '0x' + '11'.repeat(32), change: 'transferred' }]), {
+        collection: true,
+      })
+    ).toBe(true);
+    expect(movedFeedAsset(inCollection([]), { collection: true })).toBe(false);
+    expect(() => movedFeedAsset(nine[0], { collection: true })).toThrow(
+      `${nine[0].txHash}: collection feed row has no collection context`
+    );
+  });
+
+  it('lists a collection’s rows that changed its items, one row each', async () => {
+    const rows = nine.map((a, n) => ({
+      ...a,
+      collectionContext: {
+        action: 'transfer',
+        minted: 0,
+        burned: 0,
+        transferred: 1,
+        updated: 0,
+        items: [{ id: `0x${n.toString(16).padStart(64, '0')}`, change: 'transferred' }],
+      },
+    }));
+    feed(rows as GlobalActivity[], {
+      queryKey: 'collection',
+      token: undefined,
+      collection: true,
+      mark: 'objects',
+    });
+    await waitFor(() =>
+      expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(9)
+    );
+    expect(document.querySelector('[data-role="activity-run"]')).toBeNull();
+  });
+});
+
+// The lead's follow-up A to ruling 3: an item's own feed is its life, so a row that acted on THAT
+// item never folds (folding its transfers hid who held it). The fact is the route's
+// `itemContext.actedOn`, which every item feed states: `self` on every row of a Spore, an m-NFT
+// token, a did:ckb and a .bit Cell; on a .bit name `neighbour` where the transaction's .bit
+// actions all name other accounts; on a .cell name `neighbour` on a ring relink. A neighbour's rows
+// fold as before.
+describe('an item’s own feed never folds a row that acted on it (ruling 3, follow-up A)', () => {
+  const itemId = '0x' + 'a7'.repeat(20);
+  /** Row `n` of an item's feed: the same sentence each time, this context. */
+  const itemRow = (n: number, context: Partial<ItemActivity['itemContext']>, extra = {}) =>
+    activityRead({
+      ...activity,
+      txHash: `0x${(0xb00 + n).toString(16).padStart(64, '0')}`,
+      blockNumber: 20_000_000 - n,
+      participants: [{ ...activity.participants[0], itemDeltas: [] }],
+      recognizedTypes: [],
+      ...extra,
+      itemContext: {
+        itemId,
+        action: 'transfer',
+        protocolActions: [],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+        ...context,
+      },
+    }) as ItemActivity;
+  const feed = (rows: ItemActivity[], props: Partial<AssetFeedProps>) =>
+    render(
+      <AssetFeed
+        queryKey={`item-life-${String(props.queryKey)}`}
+        scope="Its whole life"
+        loadActivities={async () =>
+          pagedRead({ data: rows, total: rows.length, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        {...props}
+      />
+    );
+  const drawn = () =>
+    [...document.querySelectorAll('[data-role="activity-run"], article[data-feed-row]')].map(
+      (el) =>
+        el.getAttribute('data-role') === 'activity-run'
+          ? `run of ${el.getAttribute('data-run-count')}`
+          : 'row'
+    );
+
+  // each item page's feed subject and props, as the page passes them
+  const itemFeeds: [string, Partial<AssetFeedProps>, Partial<ItemActivity['itemContext']>][] = [
+    [
+      'a Spore',
+      { item: { kind: 'object' }, plain: true, mark: 'objects', focusItemId: itemId },
+      {},
+    ],
+    [
+      'an m-NFT token',
+      { item: { kind: 'object' }, plain: true, mark: 'objects', focusItemId: itemId },
+      {},
+    ],
+    [
+      'a .bit name',
+      { item: { kind: 'identity', protocol: 'dotbit' } },
+      { protocolActions: ['dotbit:transfer_account'] },
+    ],
+    ['a did:ckb', { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.did_ckb } }, {}],
+    [
+      'a .bit Cell',
+      { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell } },
+      {},
+    ],
+    [
+      'a .cell name',
+      { item: { kind: 'identity', protocolName: '.cell' } },
+      { protocolActions: ['transfer'] },
+    ],
+  ];
+  it.each(itemFeeds)('lists every transfer of %s as its own row', async (kind, props, context) => {
+    const rows = [0, 1, 2].map((n) => itemRow(n, context));
+    feed(rows, { ...props, queryKey: kind });
+    await waitFor(() => expect(drawn()).toEqual(['row', 'row', 'row']));
+  });
+
+  it('folds a .bit name’s neighbour rows as before, its own rows apart', async () => {
+    const neighbour = (n: number) =>
+      itemRow(
+        n,
+        { actedOn: 'neighbour' },
+        {
+          protocolActions: [
+            {
+              protocol: 'dotbit',
+              protocolName: '.bit',
+              action: 'recycle_expired_account',
+              metadata: { accountId: '0x' + 'da'.repeat(20) },
+            },
+          ],
+        }
+      );
+    const own = (n: number) => itemRow(n, { protocolActions: ['dotbit:renew_account'] });
+    feed([neighbour(0), neighbour(1), own(2), own(3)], {
+      queryKey: 'dotbit-neighbours',
+      item: { kind: 'identity', protocol: 'dotbit' },
+    });
+    await waitFor(() => expect(drawn()).toEqual(['run of 2', 'row', 'row']));
+    expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('quiet');
+  });
+
+  it('reads the fact from the row’s item context, and refuses a row that states none', () => {
+    const subject = { kind: 'object' } as const;
+    expect(movedFeedAsset(itemRow(0, {}), { collection: false, item: subject })).toBe(true);
+    expect(
+      movedFeedAsset(itemRow(0, { actedOn: 'neighbour' }), { collection: false, item: subject })
+    ).toBe(false);
+    expect(() => movedFeedAsset(activity, { collection: false, item: subject })).toThrow(
+      `${activity.txHash}: item feed row has no item context`
+    );
+    expect(() =>
+      movedFeedAsset(itemRow(0, { actedOn: 'other' as never }), {
+        collection: false,
+        item: subject,
+      })
+    ).toThrow('item feed row has no actedOn');
+  });
+});
+
+// The lead's follow-up B to ruling 3: on a token's own feed, a row that moved the token and draws
+// no party holding it (the route draws the five largest CKB changes and the fee payer of a
+// transaction of more than six parties) still says how much of the token moved: the row's
+// `items` amount for the token (the larger of what its holders gained and gave over every party,
+// so one transfer is counted once), in the feed's own form for it, the transactions layer's
+// "dCKB moved", on the line that names the parties it does not draw.
+describe('a token feed row that draws no holder of the token says how much of it moved (follow-up B)', () => {
+  const dckb = '0x' + 'dc'.repeat(32);
+  /** A Godwoken withdrawal batch: 383 parties, the six drawn moved CKB and other tokens only. */
+  const batch = () => {
+    const drawn = Array.from({ length: 6 }, (_, i) => ({
+      lockHash: '0x' + (0x30 + i).toString(16).repeat(32),
+      address: null,
+      roles: [],
+      lockHashPrefix: null,
+      tags: 1,
+      ckbDelta: i < 3 ? `-${(9 - i) * 1_000_000_000_000}` : `${(9 - i) * 1_000_000_000_000}`,
+      usedDelta: '0',
+      itemDeltas: [],
+      sent: i < 3,
+    }));
+    return activityRead({
+      txHash: '0x' + 'd7'.repeat(32),
+      blockNumber: 21_039_809,
+      txIndex: 4,
+      timestamp: '1795100000000',
+      isCellbase: false,
+      participants: drawn,
+      participantCount: 383,
+      partyIds: [
+        ...drawn.map((p): [string, number] => [p.lockHash, p.sent ? 1 | 256 : 1]),
+        ...Array.from({ length: 377 }, (_, i): [string, number] => [
+          '0x' + i.toString(16).padStart(40, '0'),
+          1,
+        ]),
+      ],
+      feePayer: null,
+      items: [
+        {
+          kind: 'token',
+          typeScriptHash: dckb,
+          symbol: 'dCKB',
+          decimals: 8,
+          movement: 'transfer',
+          amount: '840130407394',
+          parties: 41,
+        },
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.sudt],
+      protocolActions: [],
+    });
+  };
+  const show = (rows: GlobalActivity[]) =>
+    render(
+      <AssetFeed
+        queryKey="undrawn-holders"
+        scope="Every transaction that moved dCKB"
+        plain
+        mark="tokens"
+        loadActivities={async () =>
+          pagedRead({ data: rows, total: rows.length, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        token={{ typeHash: dckb, symbol: 'dCKB', decimals: 8 }}
+      />
+    );
+
+  it('states the amount moved from the row’s items, beside the parties it does not draw', async () => {
+    show([batch()]);
+    const rest = await waitFor(() => {
+      const el = document.querySelector('[data-role="participants-rest"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    // no drawn party holds dCKB: no party line says an amount of it
+    expect(document.querySelectorAll('[data-role="participant"] [data-role="item"]')).toHaveLength(
+      0
+    );
+    // the feed's own form for it ("dCKB moved", the summary form of a feed line, four significant
+    // digits, the exact amount its title), first on the line that names the 377 parties not drawn
+    const moved = within(rest).getByText('dCKB moved');
+    expect(moved).toHaveAttribute('data-role', 'figure-label');
+    const amount = rest.querySelector('[data-token-amount]') as HTMLElement;
+    expect(amount).toHaveAttribute('data-form', 'summary');
+    expect(amount).toHaveAttribute('title', '8,401.30407394');
+    expect(rest).toHaveTextContent(
+      /^8,401 dCKB moved · 377\smore participants on the transaction page/
+    );
+  });
+
+  // a row the route cannot send (it states every party of a transaction, so a token the row moved
+  // is held by one it draws): refused in its place, never drawn as if no one held it
+  it('refuses in its place a row that draws every party and none holding the token it moved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const whole = batch();
+    show([
+      unsentRow({
+        ...whole,
+        // every party drawn, the same six, the same codes: none of them holds dCKB
+        participants: whole.participants,
+        participantCount: 6,
+        partyIds: whole.partyIds.slice(0, 6),
+        recognizedTypes: [ITEM_TYPE.sudt],
+      }),
+    ]);
+    expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+      'it draws every party, none holding the token its items say it moved'
+    );
+  });
+
+  it('says nothing more where a drawn party holds the token: its line says it', async () => {
+    const holder = (seed: number, ckbDelta: string, delta: string, sent: boolean) => ({
+      lockHash: '0x' + seed.toString(16).padStart(2, '0').repeat(32),
+      address: null,
+      roles: [],
+      lockHashPrefix: null,
+      tags: 1,
+      ckbDelta,
+      usedDelta: '0',
+      itemDeltas: [
+        { kind: 'token' as const, typeScriptHash: dckb, delta, symbol: 'dCKB', decimals: 8 },
+      ],
+      sent,
+    });
+    show([
+      activityRead({
+        txHash: '0x' + 'd8'.repeat(32),
+        blockNumber: 21_016_603,
+        txIndex: 1,
+        timestamp: '1795000000000',
+        isCellbase: false,
+        participants: [
+          holder(1, '-1000', '-23233282131', true),
+          holder(2, '0', '23233282131', false),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.sudt],
+        protocolActions: [],
+      }),
+    ]);
+    await waitFor(() => expect(document.querySelectorAll('[data-role="item"]').length).toBe(2));
+    expect(screen.queryByText('dCKB moved')).toBeNull();
   });
 });

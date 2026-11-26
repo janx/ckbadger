@@ -8,6 +8,8 @@ import {
   CELL_GAP_PX,
   CELL_HORIZONTAL_CLASSES,
   ListTable,
+  LIST_HEAD_OVER_VAR,
+  LIST_HEAD_TOP,
   WIDE_ROW_MIN_WIDTH,
   cellClassOwner,
   listTableForm,
@@ -245,8 +247,10 @@ describe('ListTable keeps its head in view (readability B5)', () => {
     const heads = headsOf(screen.getByRole('table', { name: 'Holdings' }));
     expect(heads).toHaveLength(2);
     for (const th of heads) {
-      // the offset the header publishes (row + strip from md, the row alone below it)
-      expect(th).toHaveClass('sticky', BELOW_STICKY_HEADER);
+      // the offset the header publishes (row + strip from md, the row alone below it), and what
+      // stands over the list while it is drawn (re-pinned on purpose, polish M2 follow-up B: the
+      // new-rows line; it was the header's offset alone, BELOW_STICKY_HEADER)
+      expect(th).toHaveClass('sticky', LIST_HEAD_TOP);
       // the vitals strip's own ground (opaque by palette.test): a row never shows through
       expect(th).toHaveClass('bg-[var(--m-header-strip)]');
       for (const header of headerLayers()) expect(layerOf(th)).toBeLessThan(header);
@@ -269,7 +273,7 @@ describe('ListTable keeps its head in view (readability B5)', () => {
     stubChartWidth(300);
     const { unmount } = render(table({ narrowColumns: NARROW }));
     for (const th of headsOf(screen.getByRole('table', { name: 'Holdings' })))
-      expect(th).toHaveClass('sticky', BELOW_STICKY_HEADER, 'bg-[var(--m-header-strip)]');
+      expect(th).toHaveClass('sticky', LIST_HEAD_TOP, 'bg-[var(--m-header-strip)]');
     unmount();
     vi.restoreAllMocks();
     stubChartWidth(200);
@@ -284,8 +288,19 @@ describe('ListTable keeps its head in view (readability B5)', () => {
     render(table({ headSticksTo: 'box' }));
     for (const th of headsOf(screen.getByRole('table', { name: 'Holdings' }))) {
       expect(th).toHaveClass('sticky', 'top-0', 'bg-[var(--m-header-strip)]');
-      expect(th).not.toHaveClass(BELOW_STICKY_HEADER);
+      expect(th).not.toHaveClass(LIST_HEAD_TOP);
     }
+  });
+
+  // Polish M2 follow-up B: while the new-rows line is drawn over a list, its heads stick right
+  // under the line, not under it: the box around the list sets the variable, the heads add it.
+  it('sticks a page head under the header and what stands over the list, nothing when unset', () => {
+    expect(LIST_HEAD_OVER_VAR).toBe('--list-head-over');
+    // the header's own offset (the one BELOW_STICKY_HEADER reads), plus the variable, 0 unset
+    expect(BELOW_STICKY_HEADER).toBe('top-[var(--sticky-header-h)]');
+    expect(LIST_HEAD_TOP).toBe(
+      `top-[calc(var(--sticky-header-h)_+_var(${LIST_HEAD_OVER_VAR},0px))]`
+    );
   });
 });
 

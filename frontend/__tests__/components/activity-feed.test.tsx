@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/uti
 import { server } from '@/__tests__/msw/server';
 import { feedSamples, latestActivities } from '@/__tests__/msw/fixtures/home';
 import { MINUS } from '@/lib/chart-ticks';
-import { ActivityFeed, FEED_ROWS } from '@/components/home/activity-feed';
+import { ActivityFeed, FEED_READ, FEED_ROWS } from '@/components/home/activity-feed';
 import { formatOccupiedDelta } from '@/lib/occupied';
 import { ACTIVITY_HEAD_CLASS } from '@/components/home/section';
 import { usePipelineHoverStore } from '@/hooks/usePipelineHoverStore';
@@ -57,6 +57,17 @@ function serveTransactions(txs: Transaction[]) {
 }
 
 const rows = () => screen.getByTestId('feed-rows').querySelectorAll('[data-feed-row]');
+
+/**
+ * What the activity tab draws, in order (polish ruling 2: runs of the same activity fold, a run one
+ * row): each ordinary row and each folded run. The home fixture's nine rows are four: three rows
+ * alone, then its last six, one .bit time oracle call, folded.
+ */
+const drawn = () =>
+  screen
+    .getByTestId('feed-rows')
+    .querySelectorAll('article[data-feed-row], article[data-role="activity-run"]');
+const FIXTURE_PARTS = 4;
 
 /**
  * A feed sample's party as its row writes it, by the seed the fixture spells its args from: `ckb1…`
@@ -114,7 +125,10 @@ describe('ActivityFeed', () => {
       '/mainnet/activities'
     );
     expect(screen.getByTestId('feed-loading').children).toHaveLength(FEED_ROWS);
-    await waitFor(() => expect(rows()).toHaveLength(FEED_ROWS));
+    // re-pinned on purpose (polish 2026-11-26, ruling 2): the activity tab folds runs, so the
+    // fixture's nine rows draw as four, fewer than FEED_ROWS: the feed shows what there is (it drew
+    // eight of the nine rows, the six oracle calls among them one under another)
+    await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
   });
 
   // Rubbing × Song print, phase 5 (H4, the Main board's convention): the feed is a command on its
@@ -159,10 +173,12 @@ describe('ActivityFeed', () => {
   });
 
   // Re-pinned on purpose and renamed (BRIEF-ink-size-roles items 1 and 2: the evidence's block link and age are a link and a
-  // value, the reading ink at 13 px; it was "… the raw evidence quiet on the right")
-  it('shows 8 activities: the narrative left, the evidence on the right in the reading ink', async () => {
+  // value, the reading ink at 13 px; it was "… the raw evidence quiet on the right"). Renamed and
+  // re-pinned on purpose again (polish 2026-11-26, ruling 2): the feed draws runs, the fixture's
+  // nine rows four of them (it was "shows 8 activities: …", waiting for eight rows)
+  it('shows the latest activities: the narrative left, the evidence on the right in the reading ink', async () => {
     render(<ActivityFeed />);
-    await waitFor(() => expect(rows()).toHaveLength(8));
+    await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
     const first = rows()[0] as HTMLElement;
     const a = latestActivities[0];
     expect(first.tagName).toBe('ARTICLE');
@@ -195,7 +211,8 @@ describe('ActivityFeed', () => {
 
   it('names the calls inline after the headline, args in the hover, no count prefix, no gold', async () => {
     render(<ActivityFeed />);
-    await waitFor(() => expect(rows()).toHaveLength(8));
+    // re-pinned on purpose (polish ruling 2): the fixture's rows draw as four (it waited for eight)
+    await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
     const first = rows()[0] as HTMLElement;
     // T7 (option A): the type names follow the headline on its line; each call with its args
     // is the name's hover.
@@ -453,7 +470,9 @@ describe('ActivityFeed', () => {
     const served = Array.from({ length: 10 }, (_, i) => tx(i));
     serveTransactions(served);
     render(<ActivityFeed />);
-    await waitFor(() => expect(rows()).toHaveLength(8));
+    // re-pinned on purpose (polish ruling 2): the activity tab's fixture draws as four (it waited
+    // for eight rows)
+    await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
 
     // re-pinned (lane C2 topics): a tab of the board's tab row, selected (it was a pressed button)
     await user.click(screen.getByRole('tab', { name: 'Transactions' }));
@@ -613,6 +632,112 @@ describe('ActivityFeed', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Failed to load the latest activity/
     );
+  });
+});
+
+// Polish 2026-11-26, the owner's ruling 2 (finding 2.2): the home feed's eight rows were one
+// sentence, the .bit time oracles' heartbeat, unfolded. It folds runs by the one rule, as
+// /activities does: it reads FEED_READ rows at once and draws the first FEED_ROWS runs, a run one
+// row whose count goes on to /activities.
+describe('the feed folds runs of the same activity (ruling 2)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
+
+  /** The fixture's .bit time oracle call and its CKB transfer, as row `n` of a read. */
+  const at = (a: GlobalActivity, n: number) =>
+    activityRead({
+      ...a,
+      txHash: `0x${(0x7000 + n).toString(16).padStart(64, '0')}`,
+      blockNumber: 21_000_000 - n,
+      timestamp: String(Date.now() - (n + 1) * 8000),
+    });
+  const [oracleCall, , ckbTransfer] = latestActivities;
+  /** A read whose first 20 rows are one run, then a transfer and an oracle call in turn. */
+  const read = Array.from({ length: 40 }, (_, n) =>
+    at(n < 20 || n % 2 === 1 ? oracleCall : ckbTransfer, n)
+  );
+  const serve = (rows: GlobalActivity[], asked: string[] = []) =>
+    server.use(
+      http.get(`${API}/activities/latest`, ({ request }) => {
+        const limit = new URL(request.url).searchParams.get('limit')!;
+        asked.push(limit);
+        return HttpResponse.json(rows.slice(0, Number(limit)));
+      })
+    );
+  /** What a drawn part says: its head's words (the title and the calls), the same for a run. */
+  const sentence = (part: Element) =>
+    part.querySelector('[data-role="head-main"]')!.textContent!.replace(/\s+/g, ' ');
+
+  it('reads 64 rows at once and draws 8 rows after folding, the first 20 rows one of them', async () => {
+    const asked: string[] = [];
+    serve(read, asked);
+    render(<ActivityFeed />);
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    expect(FEED_READ).toBe(64);
+    expect(asked).toEqual([String(FEED_READ)]);
+    const parts = [...drawn()];
+    // the first is the run of twenty, folded, its count a way onward to the whole stream
+    expect(parts[0]).toHaveAttribute('data-role', 'activity-run');
+    expect(parts[0]).toHaveAttribute('data-run-count', '20');
+    const onward = within(parts[0] as HTMLElement).getByRole('link', {
+      name: /^20\stransactions$/,
+    });
+    expect(onward).toHaveAttribute('href', '/mainnet/activities');
+    // the next seven are the transfers and oracle calls in turn, each a row
+    expect(parts.slice(1).map((p) => p.getAttribute('data-feed-row'))).toEqual(
+      read.slice(20, 27).map((a) => a.txHash)
+    );
+    // no two neighbours say the same sentence, and nothing is opened in place
+    for (let i = 1; i < parts.length; i++)
+      expect(sentence(parts[i])).not.toBe(sentence(parts[i - 1]));
+    expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
+  });
+
+  it('shows what there is when the read holds fewer runs, the last counted so far', async () => {
+    // 64 oracle calls: one run, and older rows stand behind the read
+    serve(Array.from({ length: FEED_READ }, (_, n) => at(oracleCall, n)));
+    render(<ActivityFeed />);
+    await waitFor(() => expect(drawn()).toHaveLength(1));
+    expect(screen.getByRole('link', { name: /^64\stransactions so far$/ })).toHaveAttribute(
+      'href',
+      '/mainnet/activities'
+    );
+  });
+
+  it('counts the last run whole when the route answered fewer rows than asked: there are no more', async () => {
+    render(<ActivityFeed />);
+    await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
+    expect(screen.getByRole('link', { name: /^6\stransactions$/ })).toBeInTheDocument();
+  });
+
+  // The home feed's own new-rows flash (useFreshKeys) stays: a row that just arrived is lit for
+  // 2 s; a run is lit when one of its rows is. The feed keeps its eight rows: a row that joins the
+  // run on screen lights the run, and a new run at the top pushes the last run drawn out.
+  it('lights the run a new row joins, and keeps 8 rows when a new run comes', async () => {
+    serve(read);
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityFeed />
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    expect(drawn()[0]).not.toHaveClass('bg-jade/5');
+    // a new oracle call at the top joins the run of twenty
+    const joined = [at(oracleCall, -1), ...read];
+    act(() => client.setQueryData(['latest-activities', FEED_READ], joined));
+    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-run-count', '21'));
+    expect(drawn()).toHaveLength(FEED_ROWS);
+    expect(drawn()[0]).toHaveClass('bg-jade/5');
+    expect([...drawn()].slice(1).filter((p) => p.classList.contains('bg-jade/5'))).toEqual([]);
+    // a new transfer at the top is a new run: lit, first, and the eighth run drawn before leaves
+    const pushed = [at(ckbTransfer, -2), ...joined];
+    act(() => client.setQueryData(['latest-activities', FEED_READ], pushed));
+    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-feed-row', pushed[0].txHash));
+    expect(drawn()).toHaveLength(FEED_ROWS);
+    expect(drawn()[0]).toHaveClass('bg-jade/5');
+    expect(drawn()[1]).toHaveAttribute('data-run-count', '21');
+    expect([...drawn()].map((p) => p.getAttribute('data-feed-row'))).not.toContain(read[26].txHash);
   });
 });
 
