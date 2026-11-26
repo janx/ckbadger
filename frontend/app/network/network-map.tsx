@@ -133,15 +133,22 @@ export function layoutCountryClusters(
     })
   );
   const centre = new Map(countries.map((country) => [country, [...home.get(country)!]]));
-  /** A cluster's footprint: its dots plus the label under it, when it has one. */
-  const extent = (country: string) => {
-    const r = radius(groups.get(country)!.length);
-    if (!labelled(country)) return { r, half: r, below: r };
-    // a place's label, at the tick size
-    const label = `${country} ${groups.get(country)!.length.toLocaleString('en-US')}`;
-    const half = Math.max(r, textPx(label.length, SVG_TEXT.tick) / 2);
-    return { r, half, below: r + PLACE_FOOT };
-  };
+  /**
+   * A cluster's footprint: its dots plus the label under it, when it has one. Measured once per
+   * country, before the rounds (lane A3): measured in each round of pairs, the label's count was
+   * formatted 2 × 231 × 400 times for 22 countries, 1.1 s a layout in Chrome.
+   */
+  const footprints = new Map(
+    countries.map((country) => {
+      const r = radius(groups.get(country)!.length);
+      if (!labelled(country)) return [country, { r, half: r, below: r }];
+      // a place's label, at the tick size
+      const label = `${country} ${groups.get(country)!.length.toLocaleString('en-US')}`;
+      const half = Math.max(r, textPx(label.length, SVG_TEXT.tick) / 2);
+      return [country, { r, half, below: r + PLACE_FOOT }];
+    })
+  );
+  const extent = (country: string) => footprints.get(country)!;
   for (let round = 0; round < 400; round++) {
     for (let i = 0; i < countries.length; i++)
       for (let j = i + 1; j < countries.length; j++) {
