@@ -263,7 +263,9 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
   naming rule (`utils::ScriptNamer`): a pseudo deployment (Zero Lock, Type ID: no code cell) is
   named by the registry's label of its own pair; every other pair is named by the family of the
   one deployment it resolves to (by `type`: the binary its Type ID is bound to; by `data*`: the
-  binary whose data hash it is), and has no name where it resolves to none. Where the named pair
+  binary whose data hash it is), and has no name where it resolves to none, but a retired Type ID
+  reference the registry declares, named by its declaring family from its declared block on
+  (registry 14). Where the named pair
   is not the registry's reference for that code (another data hash type; a Type ID where the
   registry registers the data hash, or the reverse), `lockKindBy` is the pair's hash type, which a
   page writes beside the name ("xUDT · by data2"); `null` otherwise. A name is not a role: a
@@ -1010,8 +1012,12 @@ network store too), no re-sync:
 - `GET /scripts` — the list holds every family with a version or a declared
   retired Type ID reference (registry 14: `[<network>.retired]` in the registry,
   a script whose Type ID code cell is gone, such as `.bit Account (first
-deployment)`): a declaring family has no version (`versionsCount` 0) and its
-  reference's code class is `retired`. The pseudo deployments' families (Type
+deployment)`): a declaring family has no version (`versionsCount` 0) and, from
+  its declared block on, its reference's code class is `retired`; below the block
+  the row has no code class and no cells (the reference runs another family's
+  binary there). The site's search (`GET /search`) finds it by its name and, from
+  the declared block on, by its reference's hash; `/scripts?search=0x…` finds it
+  by that hash from the declared block on (fix round, P3 and S3). The pseudo deployments' families (Type
   ID, Zero Lock), which have no version and no cell, stay out of it. Its
   `GET /scripts/{name}` answers no version and, in `references`, its declared
   reference (hash type `type`, `currentVersionHash` null, custody class

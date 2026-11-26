@@ -203,10 +203,10 @@ function codeStatusText(script: KnownScript): string {
  * 14 px (168), the 12 px between the parts and the widest CKB a row's cells hold at the key's step,
  * "99,999,999,999" (WIDEST_CKB_HELD, 117.6) and " CKB" at the unit's 12 px (28.8): 326.4 of a 360 px
  * phone's 328 px line, 356.4 at 390 leaving 23 characters. The role's tag stands on line 2, where
- * the board drew it beside the name: beside the widest figure it left a name 7 characters. Ten of
- * the 75 names the registry writes are longer than 20 (21 to 25 characters, "Godwoken ETH Account
- * Lock" the longest): beside a figure that wide the figure drops under the name, whole and
- * right-aligned (PhoneRow's rule).
+ * the board drew it beside the name: beside the widest figure it left a name 7 characters. Eleven
+ * of the 77 names the registry writes are longer than 20 (21 to 31 characters, ".bit Account
+ * (first deployment)" the longest): beside a figure that wide the figure drops under the name,
+ * whole and right-aligned (PhoneRow's rule).
  */
 const SCRIPT_PHONE_HEAD_PX = phoneHead(
   'scripts',

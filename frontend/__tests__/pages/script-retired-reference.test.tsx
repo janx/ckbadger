@@ -180,7 +180,7 @@ describe('a retired reference on the script page (registry 14, D4)', () => {
     expect(dd(facts, 'hash type')).toHaveTextContent(/^type · retired · 65 live cells$/);
     expect(dd(facts, 'current code')).toHaveTextContent('Retired · no current code cell');
     expect(dd(facts, 'pin instead')).toBeUndefined();
-    expect(scriptFacts()).not.toHaveTextContent('A type reference follows every upgrade');
+    expect(scriptFacts()).not.toHaveTextContent('follows every upgrade');
   });
 
   it('says a retired reference beside a live one is retired, the live one still follows upgrades', async () => {
@@ -200,6 +200,8 @@ describe('a retired reference on the script page (registry 14, D4)', () => {
       /^type · follows every upgrade · /
     );
     // the note speaks of the live type reference, which still follows every upgrade
-    expect(scriptFacts()).toHaveTextContent('A type reference follows every upgrade');
+    expect(scriptFacts()).toHaveTextContent(
+      'A type reference whose code cell is live follows every upgrade'
+    );
   });
 });

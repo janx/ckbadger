@@ -351,13 +351,15 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
   deployment names, one two families declare, one under which a code cell is observed deployed at or
   past its `retired_at`, and, on a store synced at or past its `retired_at`, one whose Type ID is
   still bound to a binary (it still runs code at the synced block; below the block nothing is known
-  yet, and the live rollup's forced step at the block refuses then); the family membership index
-  (`ScriptFamilyMembershipIndex::new`) refuses the first, the second and the last of these in the
-  rows it is built from. What is checked of `retired_at` (the lead's ruling D2): the block a binding
-  retired at is not a stored fact, so no exact check is made at the retirement event. Two checks are
-  the rule: at a tip at or past the block the reference runs nothing, and no deployment under it is
-  at or past the block. A block declared too late leaves the old rule in force between the true
-  block and the declared one and no wrong row at or past it.
+  yet, and the live rollup's forced step at the block refuses then); of these, the family membership
+  index (`ScriptFamilyMembershipIndex::new`) refuses, in the rows it is built from, a declared
+  reference that a version registers, one two families declare, and a deployment under one at or
+  past its declared block; it never sees a pseudo deployment's pair, a declaration's `args` or the
+  store's tip, which label import alone checks. What is checked of `retired_at` (the lead's ruling
+  D2): the block a binding retired at is not a stored fact, so no exact check is made at the
+  retirement event. Two checks are the rule: at a tip at or past the block the reference runs
+  nothing, and no deployment under it is at or past the block. A block declared too late leaves the
+  old rule in force between the true block and the declared one and no wrong row at or past it.
 - **The one naming rule** (`crates/api/src/utils/script_naming.rs`, `ScriptRegistry::name`): a
   pseudo pair is named by its row; every other pair is named by the family of what it runs
   (`ckbadger_store::ReferenceCode`, decided by `ScriptFamilyMembershipIndex::family_of_form`, the
@@ -386,8 +388,10 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
     nothing else: a Type ID reference's live code cell is a row too, flagged (lane "scripts list";
     it read the type's first live cell, with its payload, to learn whether the type is Type ID).
 
-  A pair that resolves to no deployment has no name (the API answers "Unknown" or `null`), and
-  never borrows the name of the code hash by another hash type. Where the named pair is not
+  A pair that resolves to no deployment has no name (the API answers "Unknown" or `null`), but a
+  retired Type ID reference the registry declares, named by its declaring family from its
+  declared block on (above); and a pair never borrows the name of the code hash by another hash
+  type. Where the named pair is not
   the registry's registered reference for that version (`ScriptVersionInfo.registered_references`),
   the response carries the pair's hash type beside the name (`nameBy`, `lockKindBy`, …). A pair
   with a label row that also resolves to code is an inconsistency, refused with its pair named.

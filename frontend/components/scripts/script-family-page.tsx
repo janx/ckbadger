@@ -476,8 +476,9 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
           />
           {references.some((r) => r.hashType === 'type' && !isRetiredReference(r)) && (
             <p className="text-text max-w-measure m-0">
-              A type reference follows every upgrade; its data hash with hash type data1 or data2
-              pins this exact binary; an upgrade will not reach cells that pin it.
+              A type reference whose code cell is live follows every upgrade; its data hash with
+              hash type data1 or data2 pins this exact binary; an upgrade will not reach cells that
+              pin it.
             </p>
           )}
           {/* the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep) */}
