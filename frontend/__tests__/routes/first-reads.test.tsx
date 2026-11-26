@@ -142,6 +142,11 @@ describe('a route warms its page’s first reads (lane A3)', () => {
       void router.navigate('/mainnet/hardforks');
     });
     expect(await screen.findByRole('alert')).toHaveTextContent('hardforks: the read failed');
+    // asked twice, on purpose (READ-D D5): by the loader, then by the page's hook when it mounts
+    // on an entry in error with no data (the library's `retryOnMount`); the page shows its
+    // skeleton for that second answer. Turning `retryOnMount` off would leave a page on an old
+    // failure; one more request for a page that failed is the cheaper cost.
+    expect(reads.asked).toEqual(['hardforks', 'hardforks']);
   });
 
   it('lands on the page asked for last when a second navigation starts during the warm-up', async () => {

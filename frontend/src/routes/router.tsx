@@ -181,6 +181,11 @@ interface LazyPageRoute {
  * them; it stays well under the 300 ms after which the status line says a navigation is on its
  * way, so the two never meet on a local load, and a slow read never holds a reader longer than it
  * before the page changes (the page then shows its skeleton for the rest, as without a warm-up).
+ *
+ * A read that FAILS inside the cap is asked twice: by the warm-up, then by the page's hook, which
+ * asks again for an entry in error with no data when it mounts (the library's `retryOnMount`), so
+ * a not-found page shows its skeleton for that second answer (READ-D D5). Kept: a page that never
+ * asked again would stand on an old failure.
  */
 export const FIRST_READS_CAP_MS = 150;
 
