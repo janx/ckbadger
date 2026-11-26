@@ -1125,9 +1125,9 @@ network store too), no re-sync:
 
 ### search (crates/api/src/routes/search.rs)
 
-| Method | Path             | Handler  | Purpose                                                                                                                                                                                                                  |
-| ------ | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/api/v1/search` | `search` | Universal search across blocks/tx/address/cell/script/token/spore/cluster/asset (supports `scope:term` prefixes). A `.cell` name (`alice` or `alice.cell`) hashes straight to its id and returns an exact `identity` hit |
+| Method | Path             | Handler  | Purpose                                                                                                                                                                                                                                                                                                                  |
+| ------ | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/search` | `search` | Universal search across blocks/tx/address/cell/script/token/spore/cluster/asset (supports `scope:term` prefixes). A `.cell` name (`alice` or `alice.cell`) hashes straight to its id and returns an exact `identity` hit; so does a `.bit` name (`21523.bit`, by `parser::dotbit::dotbit_account_id`, the name as typed) |
 
 **Params**
 
@@ -1136,8 +1136,17 @@ network store too), no re-sync:
 **Responses**
 
 - `SearchResponse` — `results: Vec<SearchResult>`, `query`, `normalized_query`, `ambiguous`
+- `SearchResult` — `result_type`, `id`, `label`, `block_number`, `url`, `match_kind`, `fact`. The
+  label carries no number: a block's number and a committed transaction's block are
+  `block_number` (`Block`, `Transaction in Block`), and `fact` is the row's one number, tagged by
+  `kind`: `holders` (a token, a cluster, a collection), `liveCells` (a script family),
+  `transactions` (an address: its page's figure, `0` for one the chain has not seen),
+  `pendingTransactions` (an address only the pool holds), `capacity` (a cell, `shannons` as a
+  decimal string); `null` where the route has none at hand (an exact hash's token, cluster or
+  spore, a spore by name, an identity). The client writes the numbers (`frontend/lib/search-result.ts`).
 - A script found by its name is one row a family the scripts list shows (`is_listed_family`),
-  its `id` the family id and its `url` the family's page, the first six by name; a script found
+  its `id` the family id and its `url` the family's page, the first six by live cells (then by
+  name); tokens, clusters and collections found by name are the first six by holders; a script found
   by a hash is its own arm (`id` the hash). A 64-hex query that resolves no binary reads the
   script registry only when it is a declared retired Type ID reference (registry 14's last
   round, Q1 and C1).
