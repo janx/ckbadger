@@ -20,7 +20,8 @@ import userEvent from '@testing-library/user-event';
 import { FRESH_ROW_CLASS } from '@/hooks/useLiveHead';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { dailyActivities, feedSamples } from '@/__tests__/msw/fixtures/home';
-import TransactionsPage, { TRANSACTIONS_FORM_PX } from '@/app/transactions/page';
+import TransactionsPage, { firstReads, TRANSACTIONS_FORM_PX } from '@/app/transactions/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { api } from '@/lib/api';
 import { formatTimeAgo, formatUtc8DateTime } from '@/lib/utils';
@@ -72,6 +73,9 @@ describe('TransactionsPage', () => {
 
   // Lane L (charts ↔ topics).
   it('links the chart drawn from transactions (lane L)', async () => {
+    vi.mocked(api.getTransactions).mockResolvedValue(
+      pagedRead({ data: [], total: 0, limit: 50, hasMore: false, nextCursor: null })
+    );
     render(<TransactionsPage />);
     const charts = await screen.findByRole('navigation', { name: 'Charts of these numbers' });
     const hrefs = within(charts)
@@ -208,7 +212,7 @@ describe('Transactions pool view', () => {
       ],
     });
     render(<TransactionsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const table = await screen.findByRole('table', { name: 'Transactions in the pool' });
     // re-pinned with readability R4 (lane F3, step 2): the table text 13 px (7.8 a glyph, was 7.2), the hash 14 px (8.4, was 7.8): the table is drawn from 1,272 px (was within 1,248)
     // re-pinned on purpose (readability F3-e): every column its content, 1,220 px, which the
@@ -301,7 +305,7 @@ describe('Transactions pool view', () => {
       })),
     });
     render(<TransactionsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const table = await screen.findByRole('table', { name: 'Transactions in the pool' });
     const heads = within(table).getAllByRole('columnheader');
     const at = heads.findIndex((th) => th.textContent === 'Status · waiting');
@@ -392,7 +396,7 @@ describe('Transactions pool view', () => {
       ],
     });
     render(<TransactionsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const table = await screen.findByRole('table', { name: 'Transactions in the pool' });
     const sentence = within(table).getByText(CLOCK_BEHIND);
     expect(sentence.closest('[data-nobreak], .whitespace-nowrap')).toBeNull();
@@ -436,7 +440,7 @@ describe('Transactions pool view', () => {
       ],
     });
     render(<TransactionsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const table = await screen.findByRole('table', { name: 'Transactions in the pool' });
     const at = within(table)
       .getAllByRole('columnheader')
@@ -505,7 +509,7 @@ describe('Transactions pool view', () => {
       vi.mocked(api.getPoolTransactions).mockResolvedValue(poolPage);
       atContainerWidth(width);
       const { unmount } = render(<TransactionsPage />);
-      fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+      fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
       const shown = await screen.findByRole(form === 'table' ? 'table' : 'list', {
         name: form === 'table' ? 'Transactions in the pool' : 'Transactions in the pool, compact',
       });
@@ -852,7 +856,7 @@ describe('Transactions pool view', () => {
       })
     );
     render(<TransactionsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const partial = await screen.findByRole('table', { name: 'Transactions in the pool' });
     expect(partial).toHaveTextContent('Interpretation partial');
     // BRIEF-ink-size-roles item 1: the interpretation's state is a cell's content, the reading ink,
@@ -1247,7 +1251,7 @@ describe('Transactions notes a reader needs, above the table (readability B5)', 
       ],
     });
     render(<TransactionsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const table = await screen.findByRole('table', { name: 'Transactions in the pool' });
     for (const note of [
       screen.getByText(/^Newest first, 50 a page\. A proposed transaction enters a block/),
@@ -1375,11 +1379,13 @@ describe('Transactions kind in the URL (D11)', () => {
     );
   });
 
-  function renderAt(url: string) {
+  /** The page at `url`, once drawn: its controls stand with its lists (lane A3, the first draw). */
+  async function renderAt(url: string) {
     const router = createMemoryRouter([{ path: '*', element: <TransactionsPage /> }], {
       initialEntries: [url],
     });
-    render(<RouterProvider router={router} />);
+    const view = render(<RouterProvider router={router} />);
+    await within(view.container).findByRole('region', { name: 'Yesterday and the pool' });
     return router;
   }
   // Re-pinned on purpose (controls lane C2): the kind filter is the controls board's chips, a
@@ -1390,13 +1396,13 @@ describe('Transactions kind in the URL (D11)', () => {
     within(screen.getByRole('radiogroup', { name: 'kind' })).getByRole('radio', { name });
 
   it('starts on the kind its URL names and asks for it (?kind=dao)', async () => {
-    renderAt('/mainnet/transactions?kind=dao');
+    await renderAt('/mainnet/transactions?kind=dao');
     expect(chip('nervos dao')).toHaveAttribute('aria-checked', 'true');
     expect(chip('all')).toHaveAttribute('aria-checked', 'false');
     // The phone's form of the filter, the select after "kind", names the same kind (controls
     // lane C2: it was the page's own select, always drawn and hidden from sm by its class).
     atViewportWidth(390);
-    renderAt('/mainnet/transactions?kind=dao');
+    await renderAt('/mainnet/transactions?kind=dao');
     expect(screen.getByRole('combobox', { name: 'kind' })).toHaveValue('dao');
     vi.unstubAllGlobals();
     await waitFor(() =>
@@ -1416,7 +1422,7 @@ describe('Transactions kind in the URL (D11)', () => {
   it.each(['?kind=interest', ''])(
     'starts on All when the URL names an unknown kind or none (%s)',
     async (search) => {
-      renderAt(`/mainnet/transactions${search}`);
+      await renderAt(`/mainnet/transactions${search}`);
       expect(chip('all')).toHaveAttribute('aria-checked', 'true');
       await waitFor(() =>
         expect(api.getTransactions).toHaveBeenCalledWith({
@@ -1430,7 +1436,7 @@ describe('Transactions kind in the URL (D11)', () => {
   );
 
   it('writes a chosen kind back to the URL by replace, and All drops it', async () => {
-    const router = renderAt('/mainnet/transactions?kind=dao');
+    const router = await renderAt('/mainnet/transactions?kind=dao');
     fireEvent.click(chip('tokens'));
     await waitFor(() => expect(router.state.location.search).toBe('?kind=token'));
     expect(router.state.location.pathname).toBe('/mainnet/transactions');
@@ -1451,7 +1457,7 @@ describe('Transactions kind in the URL (D11)', () => {
   // pressed, and in the URL, over a list of every cellbase, which no kind filters (no cellbase is a
   // DAO transaction). Opening the cellbases sets the kind back to "all", here and in the URL.
   it('sets the kind back to all, in the URL too, when the cellbases are opened', async () => {
-    const router = renderAt('/mainnet/transactions?kind=dao');
+    const router = await renderAt('/mainnet/transactions?kind=dao');
     expect(chip('nervos dao')).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByRole('tab', { name: /^cellbases/ }));
     await waitFor(() => expect(router.state.location.search).toBe(''));
@@ -1468,7 +1474,7 @@ describe('Transactions kind in the URL (D11)', () => {
   });
 
   it('follows the URL when it changes under the mounted page', async () => {
-    const router = renderAt('/mainnet/transactions?kind=dao');
+    const router = await renderAt('/mainnet/transactions?kind=dao');
     expect(chip('nervos dao')).toHaveAttribute('aria-checked', 'true');
     await act(async () => {
       await router.navigate('/mainnet/transactions?kind=object');
@@ -1609,6 +1615,84 @@ describe('Transactions paging and kind (what the controls ask for)', () => {
 
 // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still
 // awaited; the section says it is loading, never "no …" or "failed", and resumes with the data.
+// Polish 2026-11-26, lane A3 (the shift gate, /transactions 0.459 at 290 ms): the pool's line above
+// the lists answered after the committed list was drawn and pushed the whole list down. The page now
+// draws its lists and what stands above them once yesterday's counts, the pool's line and the
+// committed list's first page have all answered: one loading line until then, then all of it.
+describe('TransactionsPage · its first draw (lane A3)', () => {
+  const row = {
+    hash: '0x' + 'ab'.repeat(32),
+    blockNumber: 123456,
+    blockHash: '0x' + 'cd'.repeat(32),
+    index: 1,
+    inputsCount: 2,
+    outputsCount: 3,
+    fee: '100000000',
+    value: '123456789012',
+    txSize: 226,
+    cycles: 1000000,
+    cyclesStatus: 'complete' as const,
+    activity: feedSamples.eightParties,
+    isCellbase: false,
+    timestamp: '2026-02-20T00:00:00Z',
+  };
+  const committedPage = pagedRead({
+    data: [row],
+    total: 1,
+    limit: 50,
+    hasMore: false,
+    nextCursor: null,
+  });
+
+  it('draws the committed list only with the pool’s line: never the list first, pushed down after', async () => {
+    vi.mocked(api.getTransactions).mockResolvedValue(committedPage);
+    let answerPool!: (value: typeof emptyPool) => void;
+    vi.mocked(api.getPoolTransactions).mockReturnValue(
+      new Promise((resolve) => (answerPool = resolve))
+    );
+    render(<TransactionsPage />);
+    await waitFor(() => expect(api.getTransactions).toHaveBeenCalled());
+    // the committed list has answered; the pool has not: one loading line, no list, no pool line
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toEqual([
+      'Loading transactions…',
+    ]);
+    expect(screen.queryByRole('table', { name: 'Committed transactions' })).toBeNull();
+    expect(screen.queryByText('Reading the pool…')).toBeNull();
+    await act(async () => answerPool(emptyPool));
+    // then both, in one render
+    expect(await screen.findByTestId('pool-banner')).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Committed transactions' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading transactions…')).toBeNull();
+  });
+
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    vi.mocked(api.getTransactions).mockResolvedValue(committedPage);
+    // outside a router the page reads the window's URL: the route's warm-up reads the same query
+    const before = window.location.href;
+    window.history.replaceState(null, '', '/mainnet/transactions?kind=dao');
+    onTestFinished(() => window.history.replaceState(null, '', before));
+    await renderWarmed(
+      firstReads,
+      {},
+      <TransactionsPage />,
+      new URL(window.location.href).searchParams
+    );
+    expect(screen.queryByText('Loading transactions…')).toBeNull();
+    expect(screen.getByTestId('pool-banner')).toBeInTheDocument();
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(api.getDailyActivityStats).toHaveBeenCalledTimes(1);
+    expect(api.getPoolTransactions).toHaveBeenCalledTimes(1);
+    // the committed list of the kind the URL names, once
+    expect(api.getTransactions).toHaveBeenCalledTimes(1);
+    expect(api.getTransactions).toHaveBeenCalledWith({
+      cursor: undefined,
+      limit: 50,
+      activityType: 'dao',
+    });
+  });
+});
+
 describe('TransactionsPage while its read is paused', () => {
   it('says it is loading, not nothing; a real empty answer still says so once back online', async () => {
     vi.mocked(api.getTransactions).mockResolvedValue(
@@ -1742,7 +1826,7 @@ describe('the pool on a phone (lane D4, PA-20)', () => {
       'hidden',
       'sm:inline-flex'
     );
-    fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const [row] = await screen.findAllByTestId('pool-row-mobile');
     expect(dottedItems(row.querySelector('[data-line="figures"]')!)).toEqual([
       '2 → 3\u00a0cells',
@@ -1786,7 +1870,7 @@ describe('Transactions: the cellbases, one tab away (lists lane P3)', () => {
       })
     );
     render(<TransactionsPage />);
-    expect(screen.getByRole('tab', { name: 'transactions' })).toHaveAttribute(
+    expect(await screen.findByRole('tab', { name: 'transactions' })).toHaveAttribute(
       'aria-selected',
       'true'
     );
@@ -1975,7 +2059,7 @@ describe('TransactionsPage · the one clock (polish M2)', () => {
         <TransactionsPage />
       </QueryClientProvider>
     );
-    fireEvent.click(screen.getByRole('tab', { name: 'cellbases' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'cellbases' }));
     const paid = () =>
       within(screen.getByRole('table', { name: 'Cellbases' }))
         .getAllByRole('row')

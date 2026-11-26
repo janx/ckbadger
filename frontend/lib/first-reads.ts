@@ -27,5 +27,7 @@ export interface Warm {
  */
 export type FirstReads = (
   params: Readonly<Record<string, string | undefined>>,
-  warm: Warm
+  warm: Warm,
+  /** The URL's query: a list's first page may be one a filter in it names. */
+  search: URLSearchParams
 ) => Promise<void>;

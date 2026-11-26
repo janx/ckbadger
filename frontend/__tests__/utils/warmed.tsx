@@ -12,14 +12,15 @@ import type { FirstReads, Warm } from '@/lib/first-reads';
 export async function renderWarmed(
   firstReads: FirstReads,
   params: Record<string, string | undefined>,
-  ui: ReactElement
+  ui: ReactElement,
+  search = new URLSearchParams()
 ) {
   const client = createTestQueryClient();
   const warm: Warm = {
     ask: (options) => client.fetchQuery(options).catch(() => undefined),
     askPages: (options) => client.fetchInfiniteQuery(options).catch(() => undefined),
   };
-  await firstReads(params, warm);
+  await firstReads(params, warm, search);
   const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   return { client, ...view };
 }

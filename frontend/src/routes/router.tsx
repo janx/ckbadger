@@ -186,7 +186,7 @@ export const FIRST_READS_CAP_MS = 150;
 
 /** A page's route data: its first reads, warmed into the network's client, at most for the cap. */
 function warmFirstReads(firstReads: FirstReads): LoaderFunction {
-  return async ({ params }) => {
+  return async ({ params, request }) => {
     const { network } = params;
     // Every read's API is the window's network (lib/api, `resolveActiveNetwork()`): a navigation to
     // another network is not warmed (its reads would go to this one's API); its scope starts anew.
@@ -200,7 +200,7 @@ function warmFirstReads(firstReads: FirstReads): LoaderFunction {
     const cap = new Promise<void>((done) => {
       timer = setTimeout(done, FIRST_READS_CAP_MS);
     });
-    await Promise.race([firstReads(params, warm), cap]);
+    await Promise.race([firstReads(params, warm, new URL(request.url).searchParams), cap]);
     clearTimeout(timer);
     return null;
   };
