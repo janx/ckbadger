@@ -133,8 +133,11 @@ pub struct ScriptRegistry {
 /// THE family membership the API reads by, one construction for every site:
 /// the registry's versions and families (a family's declared retired Type ID
 /// reference, registry 14) at the store's synced block, all from the
-/// request's pinned view: the block the indexer's rollup last wrote the family
-/// rows at.
+/// request's pinned view. The family rows stand at that block: the live
+/// rollup writes the rows that changed in the batch that writes the tip (a
+/// row it does not rewrite was written at an earlier block and stands at this
+/// one); a bulk run writes its rows at finalize, before its tip, and until
+/// the tip is written the synced block lags the rows.
 pub fn script_membership<'f>(
     store: &CkbadgerStore,
     versions: &[(Vec<u8>, ScriptVersionInfo)],

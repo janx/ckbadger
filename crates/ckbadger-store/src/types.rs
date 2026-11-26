@@ -1940,8 +1940,9 @@ pub struct ScriptFamilyInfo {
     pub owned_knowledge_sum: i128,
     /// The retired Type ID reference the registry declares as this script (registry 14,
     /// `[<network>.retired]`); `None` for every other family. Label import is its one writer;
-    /// the rollup carries it as it found it.
-    #[serde(default)]
+    /// the rollup carries it as it found it. A row written without the field (a layout-14 store
+    /// written before registry 14) lacks its byte and is refused when read: bincode reads every
+    /// field in order, so nothing defaults it (`get_script_family` fails, naming the family).
     pub retired_type_id: Option<RetiredTypeId>,
 }
 
