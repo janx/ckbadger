@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
 import { useParams, useRouter } from '@/src/navigation';
@@ -126,6 +127,14 @@ export default function BlockDetailPage() {
     queryFn: () => api.getHardforks(),
     enabled: !!block?.hardforkActivation && !block.hardforkActivation.resources?.length,
   });
+  // The page's skeleton stands until the reads that size its first screen have answered once
+  // (polish 2026-11-26, lane A follow-up B; finding 1.2): the block and its contents' first pages,
+  // the activities shown and the transactions (the line above the list counts their proposals).
+  // Drawn as each came, the contents' rows pushed the evidence tier down (block-busy 0.064 in one
+  // load of two on the gate). Both are fast reads (8–20 ms on 2026-11-27). The bars' scale (the
+  // blocks around it) is not waited for: its pending line holds the bar's place. Once: a later tab
+  // or page says it is loading in the list's place.
+  const firstScreen = useAnsweredOnce([read, activities, transactions].some(isAwaited));
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
@@ -155,7 +164,7 @@ export default function BlockDetailPage() {
 
   // Awaited, fetching or paused (offline, or a hidden tab between retries): isLoading is pending
   // AND fetching, so a paused read would fall through as if it had completed.
-  if (isAwaited(read))
+  if (isAwaited(read) || !firstScreen)
     return (
       <div>
         <main className="container mx-auto py-8">

@@ -733,14 +733,38 @@ describe('BlockDetailPage', () => {
   // A1 review fix, round 2: the block has answered; its sections' reads paused offline, or in a
   // hidden tab between retries, are still awaited: each says it is loading, never a blank, and a
   // real empty answer still says so once back online.
-  it('says its activities and transactions are loading while their reads are paused', async () => {
+  // Polish 2026-11-26, lane A follow-up B (finding 1.2): the contents' rows came after the page was
+  // drawn and pushed the evidence tier down the first screen.
+  it('stands on its skeleton until its contents’ first pages have answered', async () => {
+    const page = await api.getGlobalActivities({ blockNumber: 1, limit: 100 });
+    let answer!: (p: typeof page) => void;
+    vi.mocked(api.getGlobalActivities).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<BlockDetailPage />);
+    await waitFor(() => expect(api.getGlobalActivities).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByTestId('block-tier2-facts')).toBeNull();
+    answer(page);
+    expect(await screen.findByTestId('block-tier2-facts')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+  });
+
+  // Re-pinned on purpose (polish 2026-11-26, lane A follow-up B): the page's skeleton stands until
+  // its contents' first pages have answered, so while they are paused the page says it is loading
+  // as a whole (each list said it in its place, under a page drawn without them, and the rows then
+  // pushed the evidence down); a later tab or page still says it in the list's place.
+  it('says it is loading while its contents’ reads are paused, then draws them', async () => {
     const { resume } = renderPaused(<BlockDetailPage />, (client) =>
       client.setQueryData(['block', BLOCK_ID], mockBlock)
     );
-    expect(await screen.findByText('Loading activities…')).toHaveAttribute('role', 'status');
-    fireEvent.click(screen.getByRole('tab', { name: /^transactions/ }));
-    expect(await screen.findByText('Loading transactions…')).toHaveAttribute('role', 'status');
+    expect(await screen.findByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^transactions/ })).toBeNull();
     resume();
+    fireEvent.click(await screen.findByRole('tab', { name: /^transactions/ }));
     expect(
       await screen.findByRole('table', { name: 'Transactions in this block' })
     ).toBeInTheDocument();
