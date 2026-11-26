@@ -1,5 +1,7 @@
 'use client';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { usePageSize } from '@/hooks/usePageSize';
 import { ENTITY_PAGE_SIZE, timePageAt } from '@/lib/pagination';
@@ -13,7 +15,7 @@ import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { AssetHistory } from '@/components/asset/asset-history';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { AssetCount } from '@/components/asset/inventory-table';
-import { TokenHolders } from '@/components/asset/token-holders';
+import { TokenHolders, topHoldersQuery } from '@/components/asset/token-holders';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
@@ -87,6 +89,18 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
     queryKey: ['token-distribution', typeHash],
     queryFn: () => api.getTokenDistribution(typeHash),
   });
+  // the holders' table's own first read, the page's first section (TokenHolders reads it too)
+  const topHolders = useQuery(topHoldersQuery(typeHash));
+  // The page's skeleton stands until the reads that decide its first screen have answered once
+  // (polish 2026-11-26, M1 step 4; finding 1.2): the holders (the first section), the
+  // concentration, the latest activity, the history and its supply events. Drawn as each came, the
+  // holders' rows and the history pushed what stood under them down the first screen (token-sudt
+  // 0.13, token-old-sample 0.06 on the gates). All are fast reads. Once: the holders' table reads
+  // the concentration and the top holders too, and asks again for one that failed when it mounts;
+  // the page does not fall back to its skeleton then (it would unmount the table, for ever).
+  const firstScreen = useAnsweredOnce(
+    [topHolders, concentration, latest, history, supplyEvents].some(isAwaited)
+  );
   // where the open page of supply events stands (the route always counts them)
   const supplyAt = supplyEvents.data
     ? timePageAt(
@@ -121,6 +135,7 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
       </AssetDetailShell>
     );
   }
+  if (!firstScreen) return <DetailSkeletonPage />;
   // the issuer's lock beside its address, or null where none is written (the one decision, B4);
   // a lock the decision refuses fails the note's part in its place, not the page (D7)
   const issuerLock = t.issuer ? readPart(() => rowLock(t.issuer!, 'inline')) : null;
