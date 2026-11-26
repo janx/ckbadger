@@ -36,11 +36,12 @@ export interface FeedRow {
   /** Just arrived (a live feed's highlight). */
   fresh?: boolean;
   /**
-   * The row moved the asset its feed is about (the owner's ruling 3 of the polish review,
-   * 2026-11-26: a token's, a collection's or an m-NFT class's own feed): it is never folded, but
-   * drawn whole, who moved how much and when, and it ends the run before it. The feed reads it from
-   * what the route states of the row (`asset-feed.tsx`), never from its words. Absent on a feed
-   * that is about no asset.
+   * The row moved, or acted on, the asset its feed is about (the owner's ruling 3 of the polish
+   * review, 2026-11-26: a token's, a collection's or an m-NFT class's own feed, and an item's own
+   * feed, the lead's follow-up A): it is never folded, but drawn whole, who moved how much and
+   * when, and it ends the run before it. The feed reads it from what the route states of the row
+   * (`asset-feed.tsx`, `movedFeedAsset`), never from its words. Absent on a feed that is about no
+   * asset.
    */
   movedAsset?: boolean;
   /** The ordinary row. */

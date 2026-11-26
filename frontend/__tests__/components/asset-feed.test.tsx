@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/te
 import {
   AssetFeed,
   AssetTransactions,
+  type AssetFeedProps,
   itemFeedHeadline,
   movedFeedAsset,
   tokenMoved,
@@ -10,6 +11,7 @@ import type { Transaction, GlobalActivity, ItemActivity } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
 import { MINUS } from '@/lib/chart-ticks';
+import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -611,5 +613,131 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
       expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(9)
     );
     expect(document.querySelector('[data-role="activity-run"]')).toBeNull();
+  });
+});
+
+// The lead's follow-up A to ruling 3: an item's own feed is its life, so a row that acted on THAT
+// item never folds (folding its transfers hid who held it). The fact is the route's
+// `itemContext.actedOn`, which every item feed states: `self` on every row of a Spore, an m-NFT
+// token, a did:ckb and a .bit Cell; on a .bit name `neighbour` where the transaction's .bit
+// actions all name other accounts; on a .cell name `neighbour` on a ring relink. A neighbour's rows
+// fold as before.
+describe('an item’s own feed never folds a row that acted on it (ruling 3, follow-up A)', () => {
+  const itemId = '0x' + 'a7'.repeat(20);
+  /** Row `n` of an item's feed: the same sentence each time, this context. */
+  const itemRow = (n: number, context: Partial<ItemActivity['itemContext']>, extra = {}) =>
+    activityRead({
+      ...activity,
+      txHash: `0x${(0xb00 + n).toString(16).padStart(64, '0')}`,
+      blockNumber: 20_000_000 - n,
+      participants: [{ ...activity.participants[0], itemDeltas: [] }],
+      recognizedTypes: [],
+      ...extra,
+      itemContext: {
+        itemId,
+        action: 'transfer',
+        protocolActions: [],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+        ...context,
+      },
+    }) as ItemActivity;
+  const feed = (rows: ItemActivity[], props: Partial<AssetFeedProps>) =>
+    render(
+      <AssetFeed
+        queryKey={`item-life-${String(props.queryKey)}`}
+        scope="Its whole life"
+        loadActivities={async () =>
+          pagedRead({ data: rows, total: rows.length, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        {...props}
+      />
+    );
+  const drawn = () =>
+    [...document.querySelectorAll('[data-role="activity-run"], article[data-feed-row]')].map(
+      (el) =>
+        el.getAttribute('data-role') === 'activity-run'
+          ? `run of ${el.getAttribute('data-run-count')}`
+          : 'row'
+    );
+
+  // each item page's feed subject and props, as the page passes them
+  const itemFeeds: [string, Partial<AssetFeedProps>, Partial<ItemActivity['itemContext']>][] = [
+    [
+      'a Spore',
+      { item: { kind: 'object' }, plain: true, mark: 'objects', focusItemId: itemId },
+      {},
+    ],
+    [
+      'an m-NFT token',
+      { item: { kind: 'object' }, plain: true, mark: 'objects', focusItemId: itemId },
+      {},
+    ],
+    [
+      'a .bit name',
+      { item: { kind: 'identity', protocol: 'dotbit' } },
+      { protocolActions: ['dotbit:transfer_account'] },
+    ],
+    ['a did:ckb', { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.did_ckb } }, {}],
+    [
+      'a .bit Cell',
+      { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell } },
+      {},
+    ],
+    [
+      'a .cell name',
+      { item: { kind: 'identity', protocolName: '.cell' } },
+      { protocolActions: ['transfer'] },
+    ],
+  ];
+  it.each(itemFeeds)('lists every transfer of %s as its own row', async (kind, props, context) => {
+    const rows = [0, 1, 2].map((n) => itemRow(n, context));
+    feed(rows, { ...props, queryKey: kind });
+    await waitFor(() => expect(drawn()).toEqual(['row', 'row', 'row']));
+  });
+
+  it('folds a .bit name’s neighbour rows as before, its own rows apart', async () => {
+    const neighbour = (n: number) =>
+      itemRow(
+        n,
+        { actedOn: 'neighbour' },
+        {
+          protocolActions: [
+            {
+              protocol: 'dotbit',
+              protocolName: '.bit',
+              action: 'recycle_expired_account',
+              metadata: { accountId: '0x' + 'da'.repeat(20) },
+            },
+          ],
+        }
+      );
+    const own = (n: number) => itemRow(n, { protocolActions: ['dotbit:renew_account'] });
+    feed([neighbour(0), neighbour(1), own(2), own(3)], {
+      queryKey: 'dotbit-neighbours',
+      item: { kind: 'identity', protocol: 'dotbit' },
+    });
+    await waitFor(() => expect(drawn()).toEqual(['run of 2', 'row', 'row']));
+    expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('quiet');
+  });
+
+  it('reads the fact from the row’s item context, and refuses a row that states none', () => {
+    const subject = { kind: 'object' } as const;
+    expect(movedFeedAsset(itemRow(0, {}), { collection: false, item: subject })).toBe(true);
+    expect(
+      movedFeedAsset(itemRow(0, { actedOn: 'neighbour' }), { collection: false, item: subject })
+    ).toBe(false);
+    expect(() => movedFeedAsset(activity, { collection: false, item: subject })).toThrow(
+      `${activity.txHash}: item feed row has no item context`
+    );
+    expect(() =>
+      movedFeedAsset(itemRow(0, { actedOn: 'other' as never }), {
+        collection: false,
+        item: subject,
+      })
+    ).toThrow('item feed row has no actedOn');
   });
 });

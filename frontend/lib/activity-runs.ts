@@ -54,8 +54,9 @@
  * run before it (`foldRuns`'s `alone`). That is a fact the feed has of the row, not a sixth point of
  * the key: on an asset's own feed (a token's, a collection's, an m-NFT class's), a row that moved
  * that asset (the owner's ruling 3 of the polish review, 2026-11-26: the reader came to see who
- * moved how much of it, and when), read from what the route states of the row; and on every feed a
- * row the feed could not read, which reports itself in its place.
+ * moved how much of it, and when), and on an item's own feed a row that acted on that item (its
+ * life: folding its transfers hid who held it), read from what the route states of the row; and on
+ * every feed a row the feed could not read, which reports itself in its place.
  */
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
