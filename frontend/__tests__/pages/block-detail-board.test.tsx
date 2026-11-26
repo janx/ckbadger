@@ -5,7 +5,6 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import { expectBefore, expectNamePlate, expectOnePageSeal } from '@/__tests__/utils/seals';
 import BlockDetailPage from '@/app/blocks/[id]/client-page';
-import { resourceScale } from '@/components/blocks/block-visual';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { PAGE_SEAL_HEIGHTS } from '@/components/ui/page-seal';
 import { api, type Block, type GlobalActivity, type Transaction } from '@/lib/api';
@@ -656,24 +655,52 @@ describe('Block board · second tier', () => {
     expect(section).toHaveTextContent('the rest goes to DAO depositors or is burnt');
   });
 
-  it('shows the facts without a "Block evidence" title: difficulty, epoch bar, list-scale bars, client (BA-17)', async () => {
+  it('shows the facts without a "Block evidence" title: difficulty, epoch bar, the bars on the consensus limits, client (BA-17)', async () => {
     render(<BlockDetailPage />);
     const facts = await screen.findByTestId('block-tier2-facts');
     expect(screen.queryByText('Block evidence')).not.toBeInTheDocument();
     expect(facts).toHaveTextContent('961.16 P');
     expect(facts).toHaveTextContent('961,164,519,177,266,765');
     expect(within(facts).getByRole('img', { name: 'Epoch 15,173: 1,002 of 1,472' })).toBeTruthy();
-    const scale = resourceScale(neighbours.data.map((b) => b.size));
+    // re-pinned for polish 2026-11-26, lane C (finding 3.1): the bar is drawn on the consensus
+    // limit, the scale written under it and in its line (it was drawn on the blocks list's scale
+    // of its neighbours, named in a hover title only, under a line stating the limit's share)
     const bar = await within(facts).findByRole('img', {
-      name: 'Size, bytes: 3,205, 883 overhead, 2,322 user transactions',
+      name: 'Size, bytes: 3,205 of the 597,000 limit, 0.53%: 883 overhead, 2,322 user transactions',
     });
-    expect((bar.querySelector('[data-segment="overhead"]') as HTMLElement).style.width).toBe(
-      `${Math.round((883 / scale) * 120 * 100) / 100}px`
+    expect((bar.querySelector('[data-part="overhead"]') as HTMLElement).style.width).toBe(
+      `${(883 / 597_000) * 100}%`
     );
-    // re-pinned for lane exactness, part B2 (one percentage, cut): 3,205 of 597,000 bytes is 0.5368…%, 0.53% (half up 0.54%)
-    expect(facts).toHaveTextContent('0.53% of 597,000 · overhead 883 · transactions 2,322');
+    // lane exactness, part B2 (one percentage, cut): 3,205 of 597,000 bytes is 0.5368…%, 0.53%
+    expect(facts).toHaveTextContent('0.53% of the limit · overhead 883 · transactions 2,322');
     expect(facts).toHaveTextContent('Miner client');
     expect(facts).toHaveTextContent('decoded from the cellbase message');
+  });
+
+  // Polish 2026-11-26, lane C (finding 3.1): the share a bar draws is the share written under it,
+  // and nothing under it states another denominator. The bars were drawn on the round maximum of
+  // the ~50 blocks around this one (4k bytes here: 3,205 drawn 80 % full over "0.53% of 597,000").
+  it('draws each bar at the share of the limit its line states, and states no other scale', async () => {
+    render(<BlockDetailPage />);
+    const facts = await screen.findByTestId('block-tier2-facts');
+    for (const [label, share] of [
+      ['Size, bytes', 0.53],
+      ['Cycles', 0.14], // 5,091,148 of 3,500,000,000 cycles: 0.1454…%, cut
+    ] as const) {
+      const cell = within(facts).getByText(label).parentElement as HTMLElement;
+      const track = cell.querySelector('[data-limit-track]') as HTMLElement;
+      const mark = cell.querySelector('[data-limit-mark]') as HTMLElement;
+      const fill = Array.from(track.querySelectorAll<HTMLElement>('[data-part]')).reduce(
+        (sum, part) => sum + parseFloat(part.style.width),
+        0
+      );
+      const drawn = (fill / parseFloat(mark.style.left)) * 100;
+      expect(Math.floor(drawn * 100 + 1e-9) / 100).toBe(share);
+      expect(cell).toHaveTextContent(`${share.toFixed(2)}% of the limit`);
+      // the scale is written where the bar is: no hover title, no other denominator
+      expect(cell.querySelector('[title]')).toBeNull();
+      expect(cell).not.toHaveTextContent(/ of (597,000|3,500,000,000)/);
+    }
   });
 
   // A later block's cellbase message is always served as its bytes (`0x` when empty); its text is

@@ -1,4 +1,5 @@
-import { AlignedBar } from '@/components/ui/aligned-bar';
+import type { ReactNode } from 'react';
+import { AlignedBar, tickForm } from '@/components/ui/aligned-bar';
 import { niceTicks } from '@/lib/chart-ticks';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
@@ -218,6 +219,104 @@ export function ResourceBar({
         {value.toLocaleString('en-US')}
       </span>
     </span>
+  );
+}
+
+interface LimitBarProps {
+  /** What the bar measures, its cell's label ("Size, bytes", "Cycles"). */
+  label: string;
+  /** The block's exact resource. */
+  value: bigint;
+  /** The consensus limit the bar is drawn on, as the API reports it. */
+  limit: bigint;
+  /** The block's overhead (header, cellbase, uncles, proposals): the size bar's first part. */
+  overhead?: bigint;
+  /** What follows the bar's share on its line (" · overhead 635 · transactions 6,147"). */
+  detail?: ReactNode;
+}
+
+const fmtBig = (v: bigint) => v.toLocaleString('en-US');
+
+/**
+ * A block's resource drawn on the consensus limit (polish 2026-11-26, lane C; finding 3.1, M4): ONE
+ * scale, written where the bar stands, and the bar prints its own share of it, so what is drawn
+ * and what is written are one number. The track ends at the limit, or at the block where the block
+ * is larger (genesis, which the limit does not bind), and the limit is always marked: a 1 px line
+ * through the bar, its tick "597k limit" under it, ending at the mark. An ordinary block is a
+ * sliver of its track, which is the truth; nothing is widened to be seen (no least fill). The
+ * figure beside the track is the fill's end, exact, in a box as wide as the longer of the limit and
+ * the value, so the track keeps one length from block to block. The blocks LIST keeps its
+ * neighbours' scale and its `ScaleHeader` (a column compares rows; this bar measures one block).
+ */
+export function LimitBar({ label, value, limit, overhead, detail }: LimitBarProps) {
+  if (limit <= BigInt(0)) throw new Error(`${label}: invalid consensus limit ${limit}`);
+  if (value < BigInt(0)) throw new Error(`${label}: invalid value ${value}`);
+  if (overhead !== undefined && (overhead < BigInt(0) || overhead > value))
+    throw new Error(`${label}: overhead ${overhead} exceeds the value ${value}`);
+  const end = value > limit ? value : limit;
+  // geometry in numbers (a share of the track, in %); every printed figure stays exact
+  const pct = (part: bigint) => (Number(part) / Number(end)) * 100;
+  const limitAt = pct(limit);
+  const share = percentOf(value, limit);
+  const parts =
+    overhead === undefined
+      ? [{ key: 'value', value, color: DATA_COLOR }]
+      : [
+          { key: 'overhead', value: overhead, color: CLASS_COLORS.ckb },
+          { key: 'user', value: value - overhead, color: DATA_COLOR },
+        ];
+  const named =
+    overhead === undefined
+      ? ''
+      : `: ${fmtBig(overhead)} overhead, ${fmtBig(value - overhead)} user transactions`;
+  const figureCh = Math.max(fmtBig(limit).length, fmtBig(value).length);
+  return (
+    <div data-limit-bar>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-[3px]">
+        <span className="relative block h-2 min-w-0">
+          <span
+            data-limit-track
+            role="img"
+            aria-label={`${label}: ${fmtBig(value)} of the ${fmtBig(limit)} limit, ${share}${named}`}
+            className="bg-bar-track flex h-full w-full overflow-hidden"
+          >
+            {parts.map((p) => (
+              <span
+                key={p.key}
+                data-part={p.key}
+                className="scan-fill h-full shrink-0"
+                style={{ width: `${pct(p.value)}%`, backgroundColor: p.color }}
+              />
+            ))}
+          </span>
+          {/* the limit: a rule through the bar, 3 px past it above and below, centred on its x */}
+          <span
+            data-limit-mark
+            aria-hidden="true"
+            className="bg-text-dim absolute -bottom-[3px] -top-[3px] w-px -translate-x-1/2"
+            style={{ left: `${limitAt}%` }}
+          />
+        </span>
+        <span className="text-text tabular-nums" style={{ width: `${figureCh}ch` }}>
+          {fmtBig(value)}
+        </span>
+        {/* the scale, as wide as the track: 0 at its start, the limit's tick ending at its mark
+            (tick form, the rule at `trackPx`). Over the limit only genesis stands, at 2.07 times
+            its 597,000 bytes: its tick ends at 48 % of a track never narrower than 180 px, clear of
+            the "0". */}
+        <span data-limit-ticks aria-hidden="true" className="text-meta relative h-[18px]">
+          <span className="absolute left-0">0</span>
+          <span className="absolute whitespace-nowrap" style={{ right: `${100 - limitAt}%` }}>
+            {tickForm(Number(limit))} limit
+          </span>
+        </span>
+      </div>
+      {/* its own share, the scale's: nothing under the bar states another denominator */}
+      <div data-limit-share className="text-text mt-1">
+        {share} of the limit
+        {detail}
+      </div>
+    </div>
   );
 }
 

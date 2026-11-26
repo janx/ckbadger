@@ -75,8 +75,9 @@ const SCAN_SITES: Readonly<Record<string, { fills: number; masks: number }>> = {
   'components/asset/token-holders.tsx': { fills: 1, masks: 0 },
   // a collection's fully on-chain share
   'components/asset/spore-detail.tsx': { fills: 1, masks: 0 },
-  // the stacked resource bar of a narrow column: overhead, user transactions
-  'components/blocks/block-visual.tsx': { fills: 2, masks: 0 },
+  // the stacked resource bar of a narrow column: overhead, user transactions; the block page's
+  // bar on the consensus limit (`LimitBar`, polish lane C): its parts
+  'components/blocks/block-visual.tsx': { fills: 3, masks: 0 },
   // a chart page's and a chart card's share rows
   'components/charts/chart-detail.tsx': { fills: 1, masks: 0 },
   'components/charts/chart-small-multiple.tsx': { fills: 1, masks: 0 },
