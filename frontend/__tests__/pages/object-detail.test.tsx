@@ -464,3 +464,42 @@ it('heads the object once its collection has answered: never `Spore object` firs
   watch.disconnect();
   expect(texts).toEqual([cluster.name]);
 });
+
+// Polish 2026-11-26, the independent reading A6: the page's first draw waited on the DNA read's
+// current state, and a refetch of a read that holds no data goes back to pending (query-core
+// 5.90): when the DOB decode finished after the DNA read had failed, the decode's invalidation
+// asked for the DNA again and the whole page fell back to its skeleton.
+it('stays drawn when the finished decode asks again for a DNA read that failed', async () => {
+  // the first DNA read fails; the second, asked by the decode, takes its time
+  vi.mocked(api.getObjectGenetics)
+    .mockRejectedValueOnce(new ApiRequestError(500, 'internal', 'genetics broke'))
+    .mockReturnValue(new Promise(() => {}));
+  let decode!: (d: Awaited<ReturnType<typeof api.getSporeObjectDecoded>>) => void;
+  const decoded = await api.getSporeObjectDecoded(id);
+  vi.mocked(api.getSporeObjectDecoded).mockReturnValue(
+    new Promise((done) => {
+      decode = done;
+    })
+  );
+  const states: string[] = [];
+  const note = () => {
+    const now = document.querySelector('[aria-label="Loading …"]')
+      ? 'skeleton'
+      : document.querySelector('h1')
+        ? 'page'
+        : 'none';
+    if (states.at(-1) !== now) states.push(now);
+  };
+  const watch = new MutationObserver(note);
+  watch.observe(document.body, { childList: true, subtree: true });
+  render(<SporeDetailPage sporeId={id} />);
+  await waitFor(() => expect(api.getObjectGenetics).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 20));
+  decode(decoded);
+  await waitFor(() => expect(api.getObjectGenetics).toHaveBeenCalledTimes(2));
+  await new Promise((r) => setTimeout(r, 50));
+  watch.disconnect();
+  note();
+  expect(states.at(-1)).toBe('page');
+  expect(states.slice(states.indexOf('page'))).toEqual(['page']);
+});

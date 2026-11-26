@@ -43,6 +43,7 @@ import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { formatPercent } from '@/lib/ckb-decimal';
 import { retryTransientOnly } from '@/lib/query-client';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
@@ -136,8 +137,10 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
   // DNA's. Drawn as each came, the h1 changed and the sections below were pushed down (0.26). All
   // are fast reads (46–60 ms on the review's run); a read not asked (no collection, not a DOB) is
   // not awaited.
-  if ([versions, protocol, cluster, collection, collectionGenes, genetics, decoded].some(isAwaited))
-    return <DetailSkeletonPage />;
+  const firstDraw = useAnsweredOnce(
+    [versions, protocol, cluster, collection, collectionGenes, genetics, decoded].some(isAwaited)
+  );
+  if (!firstDraw) return <DetailSkeletonPage />;
   const moves = history ? history.length - 1 : null;
   // Consistency round C7: the rail's facts as the metrics row under the hero (R13 — a value and
   // its inline note; a time of day and the minter's full address stay in the item's title).

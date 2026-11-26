@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
+import { act, fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import { createAppRouter } from '@/src/routes/router';
 
 const gates = vi.hoisted(() => {
@@ -28,7 +28,18 @@ const gates = vi.hoisted(() => {
     activities,
     openActivities: () => openActivities(),
     frameFails: { on: false },
+    /** A chunk that arrives when the test says so, for the pending words. */
+    network: deferred(),
+    /** A chunk that fails when the test says so. */
+    forks: deferred(),
   };
+  function deferred() {
+    let open!: () => void;
+    const arrived = new Promise<void>((done) => {
+      open = done;
+    });
+    return { arrived, open };
+  }
 });
 
 // The real router hooks (setup.ts stubs this module for page tests).
@@ -64,6 +75,14 @@ vi.mock('@/app/blocks/page', async () => {
 vi.mock('@/app/transactions/page', async () => {
   await gates.transactions;
   return { default: () => <div>transactions page</div> };
+});
+vi.mock('@/app/network/page', async () => {
+  await gates.network.arrived;
+  return { default: () => <div>network page</div> };
+});
+vi.mock('@/app/forks/page', async () => {
+  await gates.forks.arrived;
+  throw new Error('forks: the chunk did not load');
 });
 vi.mock('@/app/activities/page', async () => {
   await gates.activities;
@@ -248,6 +267,27 @@ describe('the header is part of the frame (visual finish V6)', () => {
     expect(document.querySelector('[data-tint]')).toContainElement(screen.getByRole('main'));
   });
 
+  // The independent reading A4: the router keeps a route's failed `lazy` for the session, so a
+  // chunk that did not load is said as such, and the way out is a reload of the site.
+  it('says a part of the page did not load, and offers a reload', async () => {
+    const reload = vi.fn();
+    const location = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...location, reload },
+    });
+    try {
+      mount('/mainnet/hardforks');
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /^✗ a part of this page did not load: /
+      );
+      fireEvent.click(screen.getByRole('button', { name: '↻ reload the page' }));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: location });
+    }
+  });
+
   it('when the frame itself fails, the error page draws its own header and footer, once each', async () => {
     gates.frameFails.on = true;
     mount('/mainnet/dao');
@@ -377,5 +417,46 @@ describe('no page mounts the header (visual finish V6)', () => {
       .map((file) => relative(root, file))
       .sort();
     expect(mounts).toEqual(['components/error-page-shell.tsx', 'src/routes/router.tsx']);
+  });
+});
+
+// The independent reading A2: with the router holding the old page until the next page's chunk is
+// there, a click on a page not yet loaded changed nothing at all while its chunk downloaded (a dead
+// click on a slow link). Past a short delay, the status line says so in its own voice, in the
+// release's place, and the page's region is busy; a local load (tens of ms) never shows it.
+describe('a navigation on its way says so, past a short delay (reading A2)', () => {
+  const statusLine = () => screen.getByRole('status', { name: 'Status line' });
+  const page = () => document.getElementById('page-content')!;
+  const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+
+  it('shows the words after the delay, not before, until the navigation commits', async () => {
+    const router = mount('/mainnet/dao');
+    await screen.findByText('dao page');
+    await act(async () => {
+      void router.navigate('/mainnet/network');
+    });
+    await wait(150);
+    expect(statusLine()).not.toHaveTextContent(/loading/);
+    expect(page()).not.toHaveAttribute('aria-busy', 'true');
+    await waitFor(() => expect(statusLine()).toHaveTextContent('loading /network …'));
+    expect(page()).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('dao page')).toBeInTheDocument();
+
+    gates.network.open();
+    expect(await screen.findByText('network page')).toBeInTheDocument();
+    expect(statusLine()).not.toHaveTextContent(/loading/);
+    expect(page()).not.toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('takes the words away when the navigation fails', async () => {
+    const router = mount('/mainnet/dao');
+    await screen.findByText('dao page');
+    await act(async () => {
+      void router.navigate('/mainnet/forks');
+    });
+    await waitFor(() => expect(statusLine()).toHaveTextContent('loading /forks …'));
+    gates.forks.open();
+    expect(await screen.findByText('Error · not a 404')).toBeInTheDocument();
+    expect(statusLine()).not.toHaveTextContent(/loading/);
   });
 });

@@ -36,6 +36,20 @@ describe('active-network', () => {
     expect(networkRedirect({ pathname: '/mainnet', search: '', hash: '' })).toBeNull();
   });
 
+  // Polish 2026-11-26, the independent reading A5: a default the networks do not hold redirected
+  // `/` → `/<d>` → `/<d>/<d>` … for ever; it is a broken config, said with both.
+  it('networkRedirect refuses a default network that is not a configured one, naming both', () => {
+    window.__CKBADGER_RUNTIME_CONFIG__ = {
+      networks: [{ name: 'mainnet' }, { name: 'testnet' }],
+      defaultNetwork: 'devnet',
+    };
+    expect(() => networkRedirect({ pathname: '/', search: '', hash: '' })).toThrow(
+      'The default network "devnet" is not one of the configured networks (mainnet, testnet): / cannot be redirected'
+    );
+    // a URL that names a network needs no default
+    expect(networkRedirect({ pathname: '/testnet/blocks', search: '', hash: '' })).toBeNull();
+  });
+
   it('networkFromPath returns the first segment when it is a known network', () => {
     expect(networkFromPath('/testnet/tx/0x1')).toBe('testnet');
   });

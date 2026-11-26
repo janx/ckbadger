@@ -56,6 +56,7 @@ import { readErrorText } from '@/lib/read-error';
 import { IdentityPositioning, type IdentityStandard } from '@/components/identity/identity-header';
 import { retryTransientOnly } from '@/lib/query-client';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
@@ -376,6 +377,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     title,
     kind === 'spore' ? 'cluster' : kind === 'object' ? 'class' : 'collection',
   ];
+  // the first draw's wait (see where the skeleton is returned), counted once: computed before the
+  // not-found answers, which return early
+  const firstDraw = useAnsweredOnce(
+    (!data && !detail.error) ||
+      (!!data && [cluster, protocol, insights, chart, pds].some(isAwaited))
+  );
   if (!data && isNotFoundApiError(detail.error)) {
     const path = kind === 'identity' ? 'identities' : 'objects';
     return (
@@ -396,11 +403,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   // cluster's metadata and cell, a did:ckb collection's servers. Drawn as each came, the h1
   // changed and the sections were pushed down (0.19–0.20 on the review's run). All are fast reads
   // (8–71 ms there); a read not asked for this kind is not awaited. A paused read is awaited too.
-  if (
-    (!data && !detail.error) ||
-    (data && [cluster, protocol, insights, chart, pds].some(isAwaited))
-  )
-    return <DetailSkeletonPage />;
+  // (and while the collection itself holds no answer: without it there is no head to draw)
+  if (!firstDraw || (!data && !detail.error)) return <DetailSkeletonPage />;
   if (!data)
     return (
       <AssetDetailShell

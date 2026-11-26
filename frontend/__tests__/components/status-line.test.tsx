@@ -9,7 +9,7 @@ import { server } from '../msw/server';
 import { stubChartWidth } from '../utils/chart-width';
 import { drawnStatusLinePx } from '../utils/shell-budget';
 import { atViewportWidth } from '../utils/viewport';
-import { StatusClock, StatusLine } from '@/components/layout/status-line';
+import { StatusClock, StatusLine, loadingWords } from '@/components/layout/status-line';
 import { useRealtimeStore } from '@/hooks/useRealtimeStore';
 import { formatBlockNumber } from '@/lib/format-block';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
@@ -593,5 +593,38 @@ describe('StatusClock', () => {
     const { unmount } = render(<StatusClock />);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// The independent reading A2: a navigation that stands past a short delay is said in the release's
+// place (below md, the tip's), in no more characters than what it stands in for, so no other part
+// of the line moves or gives way.
+describe('StatusLine while a navigation is on its way', () => {
+  function mountNavigating(navigating: string) {
+    return render(
+      <MemoryRouter initialEntries={['/mainnet/blocks']}>
+        <Routes>
+          <Route path="/:network/*" element={<StatusLine navigating={navigating} />} />
+        </Routes>
+      </MemoryRouter>
+    );
+  }
+
+  it('says where it goes in the release’s place, in the release’s own segment', async () => {
+    mountNavigating('/dao');
+    await waitFor(() => expect(mode()).toHaveTextContent('LIVE'));
+    const segments = Array.from(line().children) as HTMLElement[];
+    expect(segments[2]).toHaveTextContent('tip#1,000,000');
+    expect(segments[3]).toHaveTextContent(/^loading \/dao …$/);
+    expect(segments[3]).toHaveAttribute('title', 'ckbadger 0.1.0+feature/foo@abcdef123456');
+    expect(line()).not.toHaveTextContent('synced');
+  });
+
+  it('never takes more characters than what it stands in for', async () => {
+    expect(loadingWords('/dao', 'ckbadger 0.1.0 · synced')).toBe('loading /dao …');
+    expect(loadingWords('/identities', 'ckbadger 0.1.0 · synced')).toBe('loading /identities …');
+    expect(loadingWords('/identities', 'tip #1,000,000')).toBe('loading …');
+    expect(loadingWords('/tx', '#1,000,000')).toBe('loading …');
+    expect(loadingWords('/tx', '#42')).toBe('…');
   });
 });

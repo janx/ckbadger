@@ -163,7 +163,7 @@ export default function BlockDetailPage() {
 
   // Awaited, fetching or paused (offline, or a hidden tab between retries): isLoading is pending
   // AND fetching, so a paused read would fall through as if it had completed.
-  if (isAwaited(read) || !firstScreen)
+  if (!firstScreen)
     return (
       <div>
         <main className="container mx-auto py-8">

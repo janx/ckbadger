@@ -94,8 +94,14 @@ function Segment({
  *
  * It is a polite live region for the mode and the release; the tip (every block) and the clock
  * (every second) are `aria-live="off"`, so a screen reader is not read the time.
+ *
+ * A navigation that stands past a short delay (`navigating`, its route kind, from the frame's
+ * router navigation) is said in the release's place, `loading /dao …` (below md, where there is no
+ * release, in the tip's): its words never take more room than what they stand in for (`loading …`
+ * where the route's would), so the line's other parts neither move nor give way (the independent
+ * reading A2).
  */
-export function StatusLine() {
+export function StatusLine({ navigating = null }: { navigating?: string | null } = {}) {
   const { data: stats, error } = useNetworkStats();
   const socketHeld = useRealtimeStore((s) => s.socketHeld);
   const socket = useRealtimeStore((s) => s.socketStatus);
@@ -112,6 +118,11 @@ export function StatusLine() {
     { mode: mode ?? '—', network, tip, release, hints: STATUS_KEY_HINTS },
     width
   );
+  const tipText = parts.tip === 'labelled' ? `${TIP_WORD} ${tip}` : tip;
+  // the slot the navigation's words stand in: the release, else the tip
+  const wordsIn = navigating === null ? null : parts.release ? 'release' : parts.tip ? 'tip' : null;
+  const words =
+    wordsIn === null ? null : loadingWords(navigating!, wordsIn === 'release' ? release : tipText);
 
   return (
     <div
@@ -137,14 +148,28 @@ export function StatusLine() {
       {parts.network && <Segment>{network}</Segment>}
       {parts.tip !== null && (
         <Segment>
-          {/* the number alone where the line cannot hold the word: its `#` says it is a block */}
-          {parts.tip === 'labelled' ? TIP_WORD : <span className="sr-only">{`${TIP_WORD} `}</span>}
-          <span aria-live="off" className="text-text-bright tabular-nums">
-            {tip}
-          </span>
+          {wordsIn === 'tip' ? (
+            <span data-testid="status-navigating">{words}</span>
+          ) : (
+            <>
+              {/* the number alone where the line cannot hold the word: its `#` says it is a block */}
+              {parts.tip === 'labelled' ? (
+                TIP_WORD
+              ) : (
+                <span className="sr-only">{`${TIP_WORD} `}</span>
+              )}
+              <span aria-live="off" className="text-text-bright tabular-nums">
+                {tip}
+              </span>
+            </>
+          )}
         </Segment>
       )}
-      {parts.release && <Segment title={`ckbadger ${buildVersion}`}>{release}</Segment>}
+      {parts.release && (
+        <Segment title={`ckbadger ${buildVersion}`}>
+          {wordsIn === 'release' ? <span data-testid="status-navigating">{words}</span> : release}
+        </Segment>
+      )}
       <span className="ml-auto flex">
         {STATUS_KEY_HINTS.slice(0, parts.hints).map((hint) => (
           <Segment key={hint.keys} side="right">
@@ -158,6 +183,15 @@ export function StatusLine() {
       </span>
     </div>
   );
+}
+
+/**
+ * A navigation's words, in no more characters than the text they stand in for (the line's parts
+ * are fitted to that text): `loading /dao …`, else `loading …`, else `…` (a tip of a few digits).
+ */
+export function loadingWords(route: string, replaced: string): string {
+  const fitting = [`loading ${route} …`, 'loading …'].find((w) => w.length <= replaced.length);
+  return fitting ?? '…';
 }
 
 /** What the mode block means, on hover. */

@@ -4,6 +4,7 @@ import { useSearchParams, usePathname, useRouter } from '@/src/navigation';
 import { parseActivityCursor } from '@/lib/asset-utils';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSection } from '@/components/ui/detail-layout';
@@ -209,7 +210,8 @@ export function CanonicalIdentityDetail({
   // records, tier 2) and the cell's versions (CKB held); a did:ckb's servers too. Drawn as each
   // came, they pushed the feed and the evidence down the first screen (0.25–0.35). All three are
   // fast reads (43–72 ms on the review's run).
-  if (isAwaited(protocol) || isAwaited(versions) || isAwaited(pds)) return <DetailSkeletonPage />;
+  const firstDraw = useAnsweredOnce([protocol, versions, pds].some(isAwaited));
+  if (!firstDraw) return <DetailSkeletonPage />;
   const state = identityState(kind, isLive, term, now, dotcell);
   const parts = identityTitleParts(kind, title, p);
   const subject = parts.full;

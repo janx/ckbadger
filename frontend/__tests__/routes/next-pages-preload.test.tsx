@@ -1,13 +1,14 @@
 // Polish 2026-11-26, M1 step 2: once the first page stands, at idle, the router loads the chunks of
 // the pages a reader goes to next, through the routes' own `lazy`, so each chunk is asked for once.
+//
+// Each test sets up its own state (the independent reading A4: the second test passed only after
+// the first had run the preload): the router module is loaded fresh for each (`vi.resetModules`),
+// so its chunks' `once` state and the page modules start anew, and so do the counters and gates.
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@/__tests__/utils/test-utils';
-import { createAppRouter, preloadNextPagesAtIdle } from '@/src/routes/router';
 
 const chunks = vi.hoisted(() => {
-  /** Each page module, named when its chunk is asked for (a module is evaluated once per load). */
-  const asked: string[] = [];
   const gate = () => {
     let open!: () => void;
     const arrived = new Promise<void>((done) => {
@@ -15,14 +16,24 @@ const chunks = vi.hoisted(() => {
     });
     return { arrived, open };
   };
-  return {
-    asked,
+  const state = {
+    /** Each page module, named when its chunk is asked for (a module is evaluated once per load). */
+    asked: [] as string[],
     blocks: gate(),
     dao: gate(),
     forks: gate(),
     forksLoads: { n: 0 },
     cellLoads: { n: 0 },
+    reset() {
+      state.asked = [];
+      state.blocks = gate();
+      state.dao = gate();
+      state.forks = gate();
+      state.forksLoads = { n: 0 };
+      state.cellLoads = { n: 0 };
+    },
   };
+  return state;
 });
 
 vi.mock('@/components/layout/header', () => ({ Header: () => <header>header</header> }));
@@ -97,8 +108,16 @@ const NEXT = [
   'script by code hash',
 ];
 
-function mount(path: string) {
-  const router = createMemoryRouter(createAppRouter(), { initialEntries: [path] });
+/** The router module, loaded fresh: its chunks' `once` state and the page modules start anew. */
+async function freshRouter() {
+  vi.resetModules();
+  return import('@/src/routes/router');
+}
+
+type RouterModule = Awaited<ReturnType<typeof freshRouter>>;
+
+function mount(app: RouterModule, path: string) {
+  const router = createMemoryRouter(app.createAppRouter(), { initialEntries: [path] });
   render(<RouterProvider router={router} />);
   return router;
 }
@@ -118,6 +137,7 @@ function idleQueue() {
 const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
 
 beforeEach(() => {
+  chunks.reset();
   window.__CKBADGER_RUNTIME_CONFIG__ = {
     networks: [{ name: 'mainnet' }],
     defaultNetwork: 'mainnet',
@@ -133,9 +153,10 @@ afterEach(() => {
 
 describe('the next pages are loaded at idle (M1 step 2)', () => {
   it('waits for the first page to stand and for the browser to be idle, then asks for every next page', async () => {
-    const router = mount('/mainnet/dao');
+    const app = await freshRouter();
+    const router = mount(app, '/mainnet/dao');
     const idle = idleQueue();
-    preloadNextPagesAtIdle(router, idle.whenIdle);
+    app.preloadNextPagesAtIdle(router, idle.whenIdle);
 
     // idle, but the first page's chunk is still on its way: nothing is asked for
     idle.runIdle();
@@ -163,15 +184,22 @@ describe('the next pages are loaded at idle (M1 step 2)', () => {
     expect(screen.getByText('dao page')).toBeInTheDocument();
   });
 
-  it('opens a preloaded page from its chunk, and asks again for one that failed to load', async () => {
-    const router = mount('/mainnet/hardforks');
-    await screen.findByText('hardforks page');
+  it('opens a preloaded page from its chunk, and asks again for one whose preload failed', async () => {
+    const app = await freshRouter();
+    // the preload: every next page's chunk, the cell page's failing (its first load)
+    chunks.blocks.open();
+    await expect(app.preloadNextPages()).rejects.toThrow('a part of this page did not load');
+    expect(chunks.cellLoads.n).toBe(1);
     const asked = chunks.asked.length;
+    const router = mount(app, '/mainnet/hardforks');
+    await screen.findByText('hardforks page');
+    // a preloaded page: drawn from its chunk, not asked for again
     await act(async () => {
       void router.navigate('/mainnet/blocks/1');
     });
     expect(await screen.findByText('block page')).toBeInTheDocument();
-    // the cell page's chunk: asked for again, once, by its route
+    expect(chunks.asked.slice(asked)).toEqual([]);
+    // the cell page's chunk: its failed preload is not kept, so its route asks again, once
     await act(async () => {
       void router.navigate('/mainnet/cell/0xab-0');
     });
@@ -181,13 +209,16 @@ describe('the next pages are loaded at idle (M1 step 2)', () => {
   });
 
   it('asks for a chunk once, however many ask while it is on its way', async () => {
-    const first = mount('/mainnet/hardforks');
+    const app = await freshRouter();
+    const first = mount(app, '/mainnet/hardforks');
     await screen.findByText('hardforks page');
     await act(async () => {
       void first.navigate('/mainnet/forks');
     });
     // a second router, cold, at the same page
-    const second = createMemoryRouter(createAppRouter(), { initialEntries: ['/mainnet/forks'] });
+    const second = createMemoryRouter(app.createAppRouter(), {
+      initialEntries: ['/mainnet/forks'],
+    });
     render(<RouterProvider router={second} />);
     await settle();
     chunks.forks.open();
@@ -197,7 +228,8 @@ describe('the next pages are loaded at idle (M1 step 2)', () => {
   });
 
   it('opens a preloaded page with its params mapped', async () => {
-    const router = mount('/mainnet/hardforks');
+    const app = await freshRouter();
+    const router = mount(app, '/mainnet/hardforks');
     await screen.findByText('hardforks page');
     await act(async () => {
       void router.navigate('/mainnet/scripts/SECP256K1_BLAKE160');
