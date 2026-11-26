@@ -8,7 +8,13 @@ import { scriptLookupKey } from '@/lib/script-pair';
 import sporeCell from '@/__tests__/fixtures/d5/cell-spore-board.json';
 import { canvasLines, seamLines } from '@/__tests__/utils/tx-lines';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
-import { connectorEnd, inBox, stubBoxes } from '@/__tests__/utils/layout-boxes';
+import {
+  addSpaceYRule,
+  boxOf,
+  connectorEnd,
+  inBox,
+  stubBoxes,
+} from '@/__tests__/utils/layout-boxes';
 
 const getTransactionDetail = vi.fn();
 const getTransactionCellDeps = vi.fn();
@@ -430,17 +436,19 @@ describe('Its transactions · the line onward', () => {
     );
     getTransactionCellDeps.mockResolvedValue([]);
     lookupScripts.mockResolvedValue({});
+    // the section's stack (`relative space-y-8`) as the app's stylesheet draws it: the svg is its
+    // last child (READ-B B3)
+    removeStackRule = addSpaceYRule(8, 2);
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    removeStackRule();
   });
+  let removeStackRule: () => void;
 
   it('runs from the live cell’s tile and arrives on the "Not spent yet" box', async () => {
     stubBoxes([
-      [
-        '[data-cell-transactions], [data-connector]',
-        { left: 104, top: 700, width: 1232, height: 700 },
-      ],
+      ['[data-cell-transactions]', { left: 104, top: 700, width: 1232, height: 700 }],
       [createdTile.selector, createdTile.box],
       ['[data-onward-legend]', { left: 104, top: 1150, width: 300, height: 18 }],
       ['[data-testid="not-spent-yet"]', { left: 104, top: 1186, width: 640, height: 180 }],
@@ -448,9 +456,12 @@ describe('Its transactions · the line onward', () => {
     view(cell, { lockLabel: 'Nervape Shadow Lock', typeName: 'Spore' });
     const box = await screen.findByTestId('not-spent-yet');
     const svg = document.querySelector('[data-connector="this cell, not spent yet"]')!;
-    // the svg lies over the section's two parts, outside either transaction's canvas
+    // the svg lies over the section's two parts, outside either transaction's canvas, and covers
+    // exactly that frame: the stack's margin does not move it (READ-B B3: it lay 32 px lower)
     expect(svg.parentElement).toHaveAttribute('data-cell-transactions');
     expect(svg.closest('[data-tx-canvas]')).toBeNull();
+    expect(boxOf(svg)).toEqual(boxOf(svg.parentElement!));
+    expect(boxOf(svg)).toEqual({ left: 104, top: 700, width: 1232, height: 700 });
     const path = svg.querySelector('path[fill="none"]')!;
     // it leaves the tile from its right edge, level with its middle (1323, 926.5 on the page)
     expect(path.getAttribute('d')!.startsWith('M1219 226.5')).toBe(true);
@@ -462,10 +473,7 @@ describe('Its transactions · the line onward', () => {
 
   it('runs from the cell’s tile and arrives on the input that spent it', async () => {
     stubBoxes([
-      [
-        '[data-cell-transactions], [data-connector]',
-        { left: 104, top: 700, width: 1232, height: 1000 },
-      ],
+      ['[data-cell-transactions]', { left: 104, top: 700, width: 1232, height: 1000 }],
       [createdTile.selector, createdTile.box],
       [
         '[data-cell-evidence="Spent"] [data-testid="cell-transaction-line"]',

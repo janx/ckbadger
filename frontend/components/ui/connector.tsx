@@ -258,6 +258,10 @@ export function Connector({ from, to, enter, relation }: ConnectorProps) {
       data-connector={relation}
       data-connector-end={drawn ? `${n(drawn.end[0])} ${n(drawn.end[1])}` : undefined}
       className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
+      // it covers exactly its frame, in whatever stack it is placed: a stack's margin on its children
+      // (`space-y-*`) would be kept by this absolute box and move it past the frame's foot (READ-B
+      // B3: 32 px on the cell page); the inline style is over every class in the cascade
+      style={{ margin: 0 }}
     >
       {drawn && (
         <>

@@ -6,7 +6,7 @@ import { FiberChannelStep } from '@/components/fiber/fiber-channel-step';
 import { scriptLookupKey } from '@/lib/script-pair';
 import fixture from '../fixtures/fiber-channel-c07e.json';
 import { canvasLines, seamLines } from '@/__tests__/utils/tx-lines';
-import { connectorEnd, inBox, stubBoxes } from '@/__tests__/utils/layout-boxes';
+import { boxOf, connectorEnd, inBox, stubBoxes } from '@/__tests__/utils/layout-boxes';
 
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 
@@ -153,7 +153,7 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
       serve();
       // the 1440 layout: the transaction, then the box in its 300 px column, its top at the step's
       stubBoxes([
-        ['[data-step-body], [data-connector]', { left: 104, top: 1342, width: 1232, height: 985 }],
+        ['[data-step-body]', { left: 104, top: 1342, width: 1232, height: 985 }],
         ['[data-cell-id="out:0"]', { left: 600, top: 1427, width: 407, height: 131 }],
         ['[data-step-box]', { left: 1036, top: 1342, width: 300, height: 108 }],
       ]);
@@ -162,8 +162,10 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
       );
       await screen.findByText('Fiber Commitment Lock');
       const svg = container.querySelector('[data-connector="the channel, onward"]')!;
-      // the svg lies over the step's body: the transaction and its box
+      // the svg lies over the step's body, the transaction and its box, and covers exactly it
+      // (READ-B B3: it carries no margin of its own)
       expect(svg.parentElement).toHaveAttribute('data-step-body');
+      expect(boxOf(svg)).toEqual(boxOf(svg.parentElement!));
       expect(svg.querySelectorAll('path[fill="none"]')).toHaveLength(1);
       const box = container.querySelector('[data-step-box]')!;
       expect(box).toHaveTextContent('→ step 3, after 6 epochs');
