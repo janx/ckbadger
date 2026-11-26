@@ -823,6 +823,124 @@ describe('SearchBar', () => {
     expect(screen.getByTestId('search-row-fact')).not.toHaveClass('truncate');
   });
 
+  // READ-C C1: the site's pages stand while the API is still searching; its answer gave the list a
+  // new identity, which cleared the highlight although the page rows had not moved, and Enter went
+  // to `/dao` (the word's page), not the chart the reader had chosen.
+  describe('the highlighted row, held by its key', () => {
+    const token = {
+      resultType: 'token',
+      id: `0x${'d0'.repeat(32)}`,
+      label: 'Token DAO',
+      blockNumber: null,
+      url: `/tokens/0x${'d0'.repeat(32)}`,
+      matchKind: 'name_contains',
+      fact: { kind: 'holders', count: 7 },
+    } satisfies SearchResult;
+    const row = (title: string) =>
+      screen
+        .getAllByTestId('search-row-title')
+        .find((el) => el.textContent === title)!
+        .closest('button') as HTMLElement;
+    const highlighted = () =>
+      screen
+        .getAllByTestId('search-row-title')
+        .filter((el) => (el.closest('button') as HTMLElement).classList.contains('text-jade'))
+        .map((el) => el.textContent);
+
+    async function chooseDaoDepositsBeforeTheAnswer() {
+      let answer: (value: { query: string; results: SearchResult[] }) => void = () => {};
+      vi.mocked(api.search).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          })
+      );
+      render(<SearchBar variant="compact" />);
+      const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: 'dao' } });
+      await screen.findByText('DAO deposits');
+      expect(screen.getByText('Searching…')).toBeInTheDocument();
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(highlighted()).toEqual(['DAO deposits']);
+      return { input, answer: (results: SearchResult[]) => answer({ query: 'dao', results }) };
+    }
+
+    it('keeps it when the API answers with rows below it, and Enter opens it', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      await screen.findByText('Token DAO');
+      expect(screen.queryByText('Searching…')).toBeNull();
+      expect(highlighted()).toEqual(['DAO deposits']);
+      expect(row('DAO deposits')).toHaveStyle({ backgroundColor: 'var(--c-search-selected)' });
+      fireEvent.submit(input.closest('form')!);
+      expect(pushMock).toHaveBeenCalledWith('/charts/total-deposit');
+      expect(pushMock).not.toHaveBeenCalledWith('/dao');
+    });
+
+    it('moves on from it by the keys after the answer, through the rows the answer added', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      await screen.findByText('Token DAO');
+      for (let i = 0; i < 10; i += 1) fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(highlighted()).toEqual(['Token DAO']);
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(highlighted()).not.toEqual(['Token DAO']);
+      expect(highlighted()).toHaveLength(1);
+    });
+
+    it('clears it when the query changes', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      fireEvent.change(input, { target: { value: 'dao deposits' } });
+      await screen.findByText('DAO deposits');
+      expect(highlighted()).toEqual([]);
+    });
+
+    it('keeps Escape and the return of focus as they were: closed, then the same row lit', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      await screen.findByText('Token DAO');
+      fireEvent.keyDown(input, { key: 'Escape' });
+      expect(screen.queryByTestId('search-results-dropdown')).toBeNull();
+      fireEvent.focus(input);
+      expect(await screen.findByTestId('search-results-dropdown')).toBeInTheDocument();
+      expect(highlighted()).toEqual(['DAO deposits']);
+      fireEvent.submit(input.closest('form')!);
+      expect(pushMock).toHaveBeenCalledWith('/charts/total-deposit');
+    });
+  });
+
+  // READ-C C2: "42" added the block-time chart beside block 42, so Enter said "Multiple matches";
+  // a number finds no page, and Enter opens the block.
+  it('opens block 42 for "42": a number finds no page', async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: '42',
+      results: [
+        {
+          resultType: 'block',
+          id: '42',
+          label: 'Block',
+          blockNumber: 42,
+          url: '/blocks/42',
+          matchKind: 'exact_number',
+          fact: null,
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '42' } });
+    await screen.findByText('Block #42');
+    expect(screen.getAllByTestId('search-row-title').map((el) => el.textContent)).toEqual([
+      'Block #42',
+    ]);
+    fireEvent.submit(input.closest('form')!);
+    expect(pushMock).toHaveBeenCalledWith('/blocks/42');
+  });
+
   it('takes what is typed as typed: no capital, no correction', () => {
     render(<SearchBar variant="compact" />);
     const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
