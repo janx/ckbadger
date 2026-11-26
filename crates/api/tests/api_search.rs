@@ -535,11 +535,10 @@ async fn test_search_valid_address_with_no_presence_returns_one_address_result()
         "a valid address must yield exactly one result so the search bar navigates: {json:?}"
     );
     assert_eq!(results[0]["resultType"], "address");
-    assert_eq!(results[0]["label"], "Address");
-    assert_eq!(
-        results[0]["fact"],
-        serde_json::json!({ "kind": "transactions", "count": 0 })
-    );
+    // nothing knows it: the label says so in the route's old words, and the row carries no
+    // number (a `0 transactions` read like a count that failed)
+    assert_eq!(results[0]["label"], "Address (no on-chain activity)");
+    assert!(results[0]["fact"].is_null(), "{json}");
     assert_eq!(results[0]["url"], format!("/address/{UNUSED_ADDRESS}"));
 }
 
@@ -1107,5 +1106,72 @@ async fn test_search_same_named_rows_carry_their_fact_and_order_by_it() {
                 serde_json::json!({ "kind": "liveCells", "count": 9 })
             ),
         ]
+    );
+}
+
+/// A script family found by its name keeps the name order across names, and the families of one
+/// name are ordered by their live cells, the most used first (`7bc98367`). `d6d103ca` ordered
+/// every match by live cells (`Order Beta`, 10,000, first); the name order alone left one name's
+/// two families in their id order.
+#[tokio::test]
+async fn test_search_script_families_keep_name_order_and_a_names_families_order_by_live_cells() {
+    let store = test_store();
+    for (version, family_id, name, live) in [
+        (0x81u8, "order-alpha-a", "Order Alpha", 5i64),
+        (0x82, "order-alpha-b", "Order Alpha", 500),
+        (0x83, "order-beta", "Order Beta", 10_000),
+    ] {
+        store
+            .put_script_version(
+                &[version; 32],
+                &ScriptVersionInfo {
+                    version_hash: vec![version; 32],
+                    name: Some(name.to_string()),
+                    family_id: Some(family_id.to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .put_script_family_direct(
+                family_id,
+                &ckbadger_store::types::ScriptFamilyInfo {
+                    family_id: family_id.to_string(),
+                    name: name.to_string(),
+                    versions_count: 1,
+                    live_cells_count: live,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let app = create_router(test_config(store)).await;
+
+    let (status, json) = get_json(&app, "/search?q=order").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let scripts: Vec<(String, serde_json::Value)> = json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["resultType"] == "script")
+        .map(|row| (row["id"].as_str().unwrap().to_string(), row["fact"].clone()))
+        .collect();
+    assert_eq!(
+        scripts,
+        vec![
+            (
+                "order-alpha-b".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 500 })
+            ),
+            (
+                "order-alpha-a".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 5 })
+            ),
+            (
+                "order-beta".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 10_000 })
+            ),
+        ],
+        "{json}"
     );
 }

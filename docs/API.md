@@ -1140,10 +1140,11 @@ network store too), no re-sync:
   label carries no number: a block's number and a committed transaction's block are
   `block_number` (`Block`, `Transaction in Block`), and `fact` is the row's one number, tagged by
   `kind`: `holders` (a token, a cluster, a collection), `liveCells` (a script family),
-  `transactions` (an address: its page's figure, `0` for one the chain has not seen),
-  `pendingTransactions` (an address only the pool holds), `capacity` (a cell, `shannons` as a
-  decimal string); `null` where the route has none at hand (an exact hash's token, cluster or
-  spore, a spore by name, an identity). The client writes the numbers (`frontend/lib/search-result.ts`).
+  `transactions` (an address: its page's figure), `pendingTransactions` (an address only the
+  pool holds), `capacity` (a cell, `shannons` as a decimal string); `null` where the route has
+  none at hand (an exact hash's token, cluster or spore, a spore by name, an identity) and for an
+  address neither the chain nor the pool knows, whose label says so:
+  `Address (no on-chain activity)`. The client writes the numbers (`frontend/lib/search-result.ts`).
 - A script found by its name is one row a family the scripts list shows (`is_listed_family`),
   its `id` the family id and its `url` the family's page, the first six by name, the families of
   one name by their live cells; tokens, clusters and collections found by name are the first six

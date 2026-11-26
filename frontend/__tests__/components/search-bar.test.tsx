@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '../utils/test-utils';
 import { stubViewportFromMd } from '@/__tests__/utils/viewport';
-import { api } from '@/lib/api';
+import { api, type SearchFact, type SearchResult } from '@/lib/api';
 
 /** U-01 / R2 (the boards' header, lib.js `header()`): lowercase, no dots. */
 const SHARED_PLACEHOLDER = 'search block / tx / address / cell';
@@ -479,8 +479,11 @@ describe('SearchBar', () => {
         {
           resultType: 'address',
           id: address,
-          label: 'Address (0 cells, 1 pending)',
+          label: 'Address',
+          blockNumber: null,
           url: `/address/${address}`,
+          matchKind: 'exact_address',
+          fact: { kind: 'pendingTransactions', count: 1 },
         },
       ],
     });
@@ -492,11 +495,58 @@ describe('SearchBar', () => {
     fireEvent.change(input, { target: { value: address } });
 
     await waitFor(() => {
-      expect(screen.getByText('Address (0 cells, 1 pending)')).toBeInTheDocument();
+      expect(screen.getByText('1 pending transaction')).toBeInTheDocument();
     });
 
     fireEvent.submit(input.closest('form')!);
     expect(pushMock).toHaveBeenCalledWith(`/address/${address}`);
+  });
+
+  // Follow-up A (lane D): the three address rows as the route gives them since dda3438b. One the
+  // chain knows states its transactions, one only the pool knows its pending ones, and one neither
+  // knows says so in its label and carries no number: never `0 transactions`.
+  it('writes the three address rows: transactions, pending ones, or no activity and no number', async () => {
+    const row = (id: string, label: string, fact: SearchFact | null): SearchResult => ({
+      resultType: 'address',
+      id,
+      label,
+      blockNumber: null,
+      url: `/address/${id}`,
+      matchKind: 'exact_address',
+      fact,
+    });
+    const known = `ckb1${'q'.repeat(40)}known1`;
+    const pooled = `ckb1${'q'.repeat(40)}pool01`;
+    const unseen = `ckb1${'q'.repeat(40)}unseen`;
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: 'ckb1',
+      results: [
+        row(known, 'Address', { kind: 'transactions', count: 3442051 }),
+        row(pooled, 'Address', { kind: 'pendingTransactions', count: 1 }),
+        row(unseen, 'Address (no on-chain activity)', null),
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'ckb1' } });
+
+    const rows = await screen.findAllByRole('button', { name: /^Address/ });
+    expect(rows).toHaveLength(3);
+    const [knownRow, pooledRow, unseenRow] = rows;
+    expect(within(knownRow).getByTestId('search-row-title')).toHaveTextContent(/^Address$/);
+    expect(within(knownRow).getByTestId('search-row-fact')).toHaveTextContent(
+      '3,442,051 transactions'
+    );
+    expect(within(pooledRow).getByTestId('search-row-fact')).toHaveTextContent(
+      '1 pending transaction'
+    );
+    expect(within(unseenRow).getByTestId('search-row-title')).toHaveTextContent(
+      'Address (no on-chain activity)'
+    );
+    expect(within(unseenRow).queryByTestId('search-row-fact')).toBeNull();
+    expect(within(unseenRow).getByTestId('search-row-id')).toHaveTextContent('ckb1…qqunseen');
+    expect(unseenRow).not.toHaveTextContent(/0\s+transactions/);
   });
 
   it('shows no-match feedback instead of navigating on empty result set', async () => {
