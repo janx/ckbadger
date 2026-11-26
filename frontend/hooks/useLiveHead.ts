@@ -1,0 +1,306 @@
+'use client';
+
+import { useQuery, type QueryKey } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+
+/** How far down the page the reader still stands at its top, where new rows enter at once. */
+const NEAR_TOP_THRESHOLD_PX = 120;
+/** How long a row that just entered stays highlighted. */
+const ROW_HIGHLIGHT_DURATION_MS = 2_000;
+
+const NO_ROWS: readonly never[] = [];
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/**
+ * Each row once, in order, the first of two rows with one key kept: rows read above a list come
+ * before its own, and a row both hold is drawn as the first holds it.
+ */
+function mergeUnique<T>(
+  first: readonly T[],
+  second: readonly T[],
+  rowKey: (row: T) => string
+): readonly T[] {
+  const merged: T[] = [];
+  const seen = new Set<string>();
+  for (const row of [...first, ...second]) {
+    const key = rowKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(row);
+  }
+  return merged;
+}
+
+function safeScrollIntoView(element: HTMLDivElement | null, options?: ScrollIntoViewOptions) {
+  if (
+    !element ||
+    typeof element.scrollIntoView !== 'function' ||
+    /jsdom/i.test(navigator.userAgent)
+  ) {
+    return;
+  }
+
+  try {
+    element.scrollIntoView(options);
+  } catch {
+    // jsdom does not implement scrolling.
+  }
+}
+
+/** What a list draws, its rows `held` in view or none, from the rows it has now (`latest`). */
+interface Drawn<T> {
+  /** The rows drawn, newest first. */
+  rows: readonly T[];
+  /** The rows the list has above the drawn ones, which the reader has not let in: the count. */
+  waiting: readonly T[];
+}
+
+/**
+ * The rows drawn while the reader is away from the top (`held`, what was drawn when new rows came):
+ * each held row where it stood, as the list has it now (a row the list no longer has, one a reorg
+ * removed or one pushed off a page's foot, as it was drawn), then the rows the list has below the
+ * lowest of them (a stream's older page, read while the reader was down it). The list's rows above
+ * that row which are not held wait. Never more rows than the list has: a page keeps its row count.
+ * With nothing held, the list's rows as they are.
+ */
+function drawnRows<T>(
+  latest: readonly T[],
+  held: readonly T[] | null,
+  rowKey: (row: T) => string
+): Drawn<T> {
+  if (held === null) return { rows: latest, waiting: NO_ROWS };
+  const at = new Map(latest.map((row, index) => [rowKey(row), index]));
+  let lowest = -1;
+  for (const row of held) lowest = Math.max(lowest, at.get(rowKey(row)) ?? -1);
+  // none of the held rows is in the list any more: every row it has is above them
+  if (lowest === -1) return { rows: held, waiting: latest };
+  const heldKeys = new Set(held.map(rowKey));
+  const rows = [
+    ...held.map((row) => {
+      const index = at.get(rowKey(row));
+      return index === undefined ? row : latest[index];
+    }),
+    ...latest.slice(lowest + 1).filter((row) => !heldKeys.has(rowKey(row))),
+  ].slice(0, latest.length);
+  return {
+    rows,
+    waiting: latest.slice(0, lowest + 1).filter((row) => !heldKeys.has(rowKey(row))),
+  };
+}
+
+interface View<T> {
+  /** The list it was decided for (`LiveHeadOptions.list`). */
+  list: string;
+  /** Whether the list followed its head then. */
+  follow: boolean;
+  /** The list's rows it was decided on. */
+  latest: readonly T[];
+  /** The rows held in view while the reader is away from the top, or none. */
+  held: readonly T[] | null;
+  /** The keys drawn highlighted: rows that just entered. */
+  fresh: ReadonlySet<string>;
+  /** How many times rows were highlighted: each time starts the highlight's clock again. */
+  lit: number;
+}
+
+/**
+ * The view of a list whose rows changed (`latest`). Another list, or one that does not follow its
+ * head or has just begun to, is drawn as it is, nothing held or highlighted. Otherwise, against
+ * what was drawn: rows that came above it, or a drawn row the list no longer has, move the rows in
+ * view. At the top they enter, the new ones highlighted, and a removed row leaves; away from it,
+ * what was drawn is held and the new rows wait. A change that moves nothing (a row's content, an
+ * older page at the foot) is drawn as it comes.
+ */
+function decide<T>(
+  prev: View<T>,
+  next: { list: string; follow: boolean; latest: readonly T[]; nearTop: boolean },
+  rowKey: (row: T) => string
+): View<T> {
+  if (next.list !== prev.list || !next.follow || !prev.follow)
+    return {
+      ...prev,
+      list: next.list,
+      follow: next.follow,
+      latest: next.latest,
+      held: null,
+      fresh: NO_KEYS,
+    };
+  const drawn = drawnRows(prev.latest, prev.held, rowKey).rows;
+  const after = drawnRows(next.latest, drawn, rowKey);
+  const now = new Set(next.latest.map(rowKey));
+  const moved = after.waiting.length > 0 || drawn.some((row) => !now.has(rowKey(row)));
+  if (!moved) return { ...prev, latest: next.latest };
+  if (!next.nearTop) return { ...prev, latest: next.latest, held: drawn };
+  return enter({ ...prev, latest: next.latest }, after.waiting, rowKey);
+}
+
+/** The view with nothing held: the rows that waited (`entering`) enter, highlighted. */
+function enter<T>(view: View<T>, entering: readonly T[], rowKey: (row: T) => string): View<T> {
+  if (entering.length === 0) return { ...view, held: null };
+  return {
+    ...view,
+    held: null,
+    fresh: new Set([...view.fresh, ...entering.map(rowKey)]),
+    lit: view.lit + 1,
+  };
+}
+
+/** A list that follows its head: what it draws, and what waits above while the reader is away. */
+export interface LiveHead<T> {
+  /** The rows to draw, newest first. */
+  rows: readonly T[];
+  /** The keys of the rows that just entered at the top, drawn highlighted for two seconds. */
+  fresh: ReadonlySet<string>;
+  /** How many rows the list has above the drawn ones, read while the reader was away from the top. */
+  waiting: number;
+  /** The line's act: the waiting rows enter, highlighted, and the reader goes to `topRef`. */
+  show: () => void;
+  /** Where `show` takes the reader: an element the list draws at its top. */
+  topRef: RefObject<HTMLDivElement | null>;
+}
+
+export interface LiveHeadOptions<T> {
+  /** The list's rows as its reads answer them now, newest first; none before its read answers. */
+  rows: readonly T[] | undefined;
+  /** A row's key: one function, the same in every render. */
+  rowKey: (row: T) => string;
+  /** Which list it is (a filter, a page size): another starts anew, nothing held or highlighted. */
+  list: string;
+  /**
+   * Whether the list follows its head: its own read has answered and it is the head, newest
+   * first. A list that does not (a later page) is drawn as read, and nothing waits.
+   */
+  follow: boolean;
+}
+
+/**
+ * The one clock's list (polish M2): a list that follows the chain's head. When its rows change
+ * and new ones stand above the drawn ones, a reader at the top of the page sees them enter,
+ * highlighted for two seconds, and a row a reorg removed leave; a reader down the page keeps the
+ * rows in view where they are, in order, and the new rows wait, counted (`waiting`), until the
+ * reader lets them in (`show`) or is at the top when the next ones come. The list's reads are its
+ * own (`useStreamHead` for a stream that reads its head apart); this decides only what is drawn.
+ */
+export function useLiveHead<T>({ rows, rowKey, list, follow }: LiveHeadOptions<T>): LiveHead<T> {
+  const latest = rows ?? NO_ROWS;
+  const [nearTop, setNearTop] = useState(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    return window.scrollY <= NEAR_TOP_THRESHOLD_PX;
+  });
+  useEffect(() => {
+    const onScroll = () => {
+      setNearTop(window.scrollY <= NEAR_TOP_THRESHOLD_PX);
+    };
+
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const [state, setState] = useState<View<T>>(() => ({
+    list,
+    follow,
+    latest,
+    held: null,
+    fresh: NO_KEYS,
+    lit: 0,
+  }));
+  // decided in the render that sees the new rows, so no frame draws them before they are held
+  let view = state;
+  if (state.list !== list || state.follow !== follow || state.latest !== latest) {
+    view = decide(state, { list, follow, latest, nearTop }, rowKey);
+    setState(view);
+  }
+
+  // the highlight goes two seconds after the last rows entered
+  useEffect(() => {
+    if (view.lit === 0) return;
+    const timer = window.setTimeout(
+      () => setState((current) => ({ ...current, fresh: NO_KEYS })),
+      ROW_HIGHLIGHT_DURATION_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [view.lit]);
+
+  const drawn = useMemo(
+    () => drawnRows(view.latest, view.held, rowKey),
+    [view.latest, view.held, rowKey]
+  );
+  const topRef = useRef<HTMLDivElement | null>(null);
+  const waiting = drawn.waiting.length;
+  const show = useCallback(() => {
+    if (waiting === 0) return;
+    setState((current) =>
+      enter(current, drawnRows(current.latest, current.held, rowKey).waiting, rowKey)
+    );
+    safeScrollIntoView(topRef.current, { behavior: 'smooth', block: 'start' });
+  }, [waiting, rowKey]);
+
+  return { rows: drawn.rows, fresh: view.fresh, waiting, show, topRef };
+}
+
+export interface StreamHeadOptions<T> {
+  /** The stream's own rows, its pages, newest first. */
+  rows: readonly T[];
+  /** A row's key: one function, the same in every render. */
+  rowKey: (row: T) => string;
+  /** Which stream it is (a filter): rows read above another are not its own. */
+  list: string;
+  /** The head read's cache key. */
+  queryKey: QueryKey;
+  /** The rows newer than every row the stream holds (`known`), newest first. */
+  read: (known: ReadonlySet<string>) => Promise<readonly T[]>;
+  /** Whether the head is read: the stream's own read has answered, without an error. */
+  enabled: boolean;
+  /** How often the head is read, in milliseconds. */
+  every: number;
+}
+
+/**
+ * The head of a stream that grows at its foot page by page and so cannot read itself again whole
+ * (the activities): a read of its own, every `every` ms, of the rows newer than all it holds. They
+ * stand above the stream's own rows (`rows`, for `useLiveHead`). A read that fails leaves the rows
+ * as they were and is said (`error`).
+ */
+export function useStreamHead<T>({
+  rows,
+  rowKey,
+  list,
+  queryKey,
+  read,
+  enabled,
+  every,
+}: StreamHeadOptions<T>): { rows: readonly T[]; error: Error | null } {
+  const [above, setAbove] = useState<{ list: string; rows: readonly T[] }>({
+    list,
+    rows: NO_ROWS,
+  });
+  const aboveRows = above.list === list ? above.rows : NO_ROWS;
+  const merged = useMemo(() => mergeUnique(aboveRows, rows, rowKey), [aboveRows, rows, rowKey]);
+  const known = useMemo(() => new Set(merged.map(rowKey)), [merged, rowKey]);
+
+  const head = useQuery({
+    queryKey,
+    queryFn: () => read(known),
+    enabled,
+    refetchInterval: every,
+  });
+
+  useEffect(() => {
+    if (!head.data) {
+      return;
+    }
+    const fresh = head.data.filter((row) => !known.has(rowKey(row)));
+    if (fresh.length === 0) {
+      return;
+    }
+    setAbove((current) => ({
+      list,
+      rows: mergeUnique(fresh, current.list === list ? current.rows : NO_ROWS, rowKey),
+    }));
+  }, [head.data, known, list, rowKey]);
+
+  return { rows: merged, error: head.isError ? head.error : null };
+}

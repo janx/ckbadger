@@ -9,9 +9,10 @@ import { Pager } from '@/components/ui/pager';
 import { cssVars, STREAM_COLORS } from '@/lib/design-tokens';
 import { KIND_FILTER_LABEL, kindColor, kindFilterValues, kindWords } from '@/lib/kind-filter';
 import { activityFilterCounts, previousChainDay } from '@/lib/activity-stats';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveHead, useStreamHead } from '@/hooks/useLiveHead';
 import { useInRouterContext } from 'react-router-dom';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import {
@@ -28,8 +29,6 @@ import { countNoun } from '@/lib/format-count';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 const POLL_INTERVAL_MS = 10_000;
-const NEAR_TOP_THRESHOLD_PX = 120;
-const ROW_HIGHLIGHT_DURATION_MS = 2_000;
 
 /**
  * The Activities board's kinds, in its order (TX-30): the kind filter's values (lib/kind-filter.ts,
@@ -86,22 +85,6 @@ function safeWindowScrollTo(options: ScrollToOptions) {
 
   try {
     window.scrollTo(options);
-  } catch {
-    // jsdom does not implement scrolling.
-  }
-}
-
-function safeScrollIntoView(element: HTMLDivElement | null, options?: ScrollIntoViewOptions) {
-  if (
-    !element ||
-    typeof element.scrollIntoView !== 'function' ||
-    /jsdom/i.test(navigator.userAgent)
-  ) {
-    return;
-  }
-
-  try {
-    element.scrollIntoView(options);
   } catch {
     // jsdom does not implement scrolling.
   }
@@ -185,28 +168,9 @@ export function drawnAnchors(
   return next;
 }
 
-function mergeUniqueActivities(
-  incoming: GlobalActivity[],
-  existing: GlobalActivity[]
-): GlobalActivity[] {
-  const merged: GlobalActivity[] = [];
-  const seen = new Set<string>();
-
-  for (const activity of [...incoming, ...existing]) {
-    const key = itemKey(activity);
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    merged.push(activity);
-  }
-
-  return merged;
-}
-
 async function fetchFreshHeadActivities(
   filter: GlobalActivityFilter,
-  knownKeys: Set<string>
+  knownKeys: ReadonlySet<string>
 ): Promise<GlobalActivity[]> {
   let cursor: string | undefined;
   const fresh: GlobalActivity[] = [];
@@ -358,33 +322,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
   // D11: the stream follows its URL, also when a link or history entry changes it under this page.
   useEffect(() => setSelectedFilter(urlFilter), [urlFilter]);
   const pageSize = usePageSize(PAGE_SIZE);
-  const [prependedItems, setPrependedItems] = useState<GlobalActivity[]>([]);
-  const [pendingNewItems, setPendingNewItems] = useState<GlobalActivity[]>([]);
-  const [highlightedKeys, setHighlightedKeys] = useState<Set<string>>(new Set());
-  const [isNearTop, setIsNearTop] = useState(() => {
-    if (typeof window === 'undefined') {
-      return true;
-    }
-    return window.scrollY <= NEAR_TOP_THRESHOLD_PX;
-  });
-  const topAnchorRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const highlightTimerRef = useRef<number | null>(null);
-
-  const clearHighlightTimer = () => {
-    if (highlightTimerRef.current !== null) {
-      window.clearTimeout(highlightTimerRef.current);
-      highlightTimerRef.current = null;
-    }
-  };
-
-  const scheduleHighlightReset = () => {
-    clearHighlightTimer();
-    highlightTimerRef.current = window.setTimeout(() => {
-      setHighlightedKeys(new Set());
-      highlightTimerRef.current = null;
-    }, ROW_HIGHLIGHT_DURATION_MS);
-  };
 
   const stream = useInfiniteQuery({
     queryKey: ['global-activities-stream', selectedFilter, pageSize],
@@ -406,66 +344,28 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
 
   const baseItems = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data?.pages]);
 
-  const knownKeys = useMemo(() => {
-    const keys = new Set<string>();
-    for (const activity of [...prependedItems, ...baseItems, ...pendingNewItems]) {
-      keys.add(itemKey(activity));
-    }
-    return keys;
-  }, [prependedItems, baseItems, pendingNewItems]);
-
-  const visibleItems = useMemo(
-    () => mergeUniqueActivities(prependedItems, baseItems),
-    [prependedItems, baseItems]
-  );
-
-  const headQuery = useQuery({
+  // the head, read every 10 s apart from the stream's pages, above them; what is drawn of it, and
+  // when, is the live list's (hooks/useLiveHead.ts, the one clock's)
+  const head = useStreamHead({
+    rows: baseItems,
+    rowKey: itemKey,
+    list: selectedFilter,
     queryKey: ['global-activities-stream-head', selectedFilter],
-    queryFn: () => fetchFreshHeadActivities(selectedFilter, knownKeys),
+    read: (known) => fetchFreshHeadActivities(selectedFilter, known),
     enabled: data !== undefined && !error,
-    refetchInterval: POLL_INTERVAL_MS,
+    every: POLL_INTERVAL_MS,
   });
+  const live = useLiveHead({
+    rows: head.rows,
+    rowKey: itemKey,
+    list: selectedFilter,
+    follow: data !== undefined,
+  });
+  const visibleItems = live.rows;
 
   useEffect(() => {
-    const onScroll = () => {
-      setIsNearTop(window.scrollY <= NEAR_TOP_THRESHOLD_PX);
-    };
-
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
-
-  useEffect(() => () => clearHighlightTimer(), []);
-
-  useEffect(() => {
-    setPrependedItems([]);
-    setPendingNewItems([]);
-    setHighlightedKeys(new Set());
-    clearHighlightTimer();
     safeWindowScrollTo({ top: 0 });
   }, [selectedFilter]);
-
-  useEffect(() => {
-    if (!headQuery.data) {
-      return;
-    }
-
-    const fresh = headQuery.data.filter((activity) => !knownKeys.has(itemKey(activity)));
-    if (fresh.length === 0) {
-      return;
-    }
-
-    const freshKeys = new Set(fresh.map(itemKey));
-    if (isNearTop) {
-      setPrependedItems((current) => mergeUniqueActivities(fresh, current));
-      setHighlightedKeys((current) => new Set([...current, ...freshKeys]));
-      scheduleHighlightReset();
-      return;
-    }
-
-    setPendingNewItems((current) => mergeUniqueActivities(fresh, current));
-  }, [headQuery.data, isNearTop, knownKeys]);
 
   useEffect(() => {
     if (!sentinelRef.current || !hasNextPage || isFetchingNextPage) {
@@ -499,19 +399,6 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
     }
   };
 
-  const handleMergePending = () => {
-    if (pendingNewItems.length === 0) {
-      return;
-    }
-
-    const freshKeys = new Set(pendingNewItems.map(itemKey));
-    setPrependedItems((current) => mergeUniqueActivities(pendingNewItems, current));
-    setPendingNewItems([]);
-    setHighlightedKeys((current) => new Set([...current, ...freshKeys]));
-    scheduleHighlightReset();
-    safeScrollIntoView(topAnchorRef.current, { behavior: 'smooth', block: 'start' });
-  };
-
   // each drawn row's day group key, as first drawn (`dayGroups`): a prepend or an older page never
   // re-keys a group that already holds a drawn row; only the rows drawn now are kept (`drawnAnchors`)
   const groupAnchors = useRef<ReadonlyMap<string, string>>(new Map());
@@ -522,17 +409,17 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
 
   const initialError = !awaited && !!error && visibleItems.length === 0;
   const emptyState = !awaited && !error && visibleItems.length === 0;
-  const hasPending = pendingNewItems.length > 0;
+  const hasPending = live.waiting > 0;
 
   return (
     <div className="space-y-4">
-      <div ref={topAnchorRef} />
+      <div ref={live.topRef} />
 
-      {headQuery.isError && visibleItems.length > 0 && (
+      {head.error && visibleItems.length > 0 && (
         <div className="border-base-border bg-base-surface/90 text-text-dim text-small border px-3 py-2 font-mono">
           Could not refresh:{' '}
-          {headQuery.error instanceof Error
-            ? headQuery.error.message
+          {head.error instanceof Error
+            ? head.error.message
             : 'unable to refresh head stream right now'}
         </div>
       )}
@@ -549,8 +436,8 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
           {hasPending && (
             <button
               type="button"
-              onClick={handleMergePending}
-              aria-label={`${pendingNewItems.length} new ${countNoun(pendingNewItems.length, 'activity', 'activities')}`}
+              onClick={live.show}
+              aria-label={`${live.waiting} new ${countNoun(live.waiting, 'activity', 'activities')}`}
               className="border-jade/10 w-full border-y bg-[color:var(--bar)] px-4 py-1.5 text-left transition-colors hover:bg-[color:var(--bar-hover)] sm:py-2"
               style={cssVars({
                 '--bar': STREAM_COLORS.pending,
@@ -558,8 +445,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
               })}
             >
               <span className="text-text text-small">
-                {pendingNewItems.length} new{' '}
-                {countNoun(pendingNewItems.length, 'activity', 'activities')} · Show at top
+                {live.waiting} new {countNoun(live.waiting, 'activity', 'activities')} · Show at top
               </span>
             </button>
           )}
@@ -608,8 +494,8 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
                       subject: runSubject(activity, activityTitleText(activity)),
                       activity,
                       title: <ActivityTitle activity={activity} />,
-                      fresh: highlightedKeys.has(key),
-                      row: <ActivityRow activity={activity} fresh={highlightedKeys.has(key)} age />,
+                      fresh: live.fresh.has(key),
+                      row: <ActivityRow activity={activity} fresh={live.fresh.has(key)} age />,
                     };
                   })}
                 />
