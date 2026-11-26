@@ -74,6 +74,8 @@ describe('LimitBar', () => {
     );
     const ticks = container.querySelector('[data-limit-ticks]') as HTMLElement;
     expect(ticks).toHaveTextContent(/^0\s*3\.5B limit$/);
+    // ticks are labels, in the quiet ink (R3); the figure and the share are values
+    expect(ticks).toHaveClass('text-meta', 'text-text-dim');
     expect(container).toHaveTextContent('11,235,570');
     expect(screen.getByRole('img')).toHaveAccessibleName(
       'Cycles: 11,235,570 of the 3,500,000,000 limit, 0.32%'

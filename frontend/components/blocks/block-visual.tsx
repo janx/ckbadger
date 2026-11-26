@@ -304,7 +304,12 @@ export function LimitBar({ label, value, limit, overhead, detail }: LimitBarProp
             (tick form, the rule at `trackPx`). Over the limit only genesis stands, at 2.07 times
             its 597,000 bytes: its tick ends at 48 % of a track never narrower than 180 px, clear of
             the "0". */}
-        <span data-limit-ticks aria-hidden="true" className="text-meta relative h-[18px]">
+        <span
+          data-limit-ticks
+          aria-hidden="true"
+          // axis ticks are labels: the quiet ink (R3), as the board drew them
+          className="text-meta text-text-dim relative h-[18px]"
+        >
           <span className="absolute left-0">0</span>
           <span className="absolute whitespace-nowrap" style={{ right: `${100 - limitAt}%` }}>
             {tickForm(Number(limit))} limit
