@@ -13,6 +13,7 @@ import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
 import { networkRedirect } from '@/lib/active-network';
+import { pageChunk } from '@/lib/page-chunk-error';
 
 type PageModule<TProps extends object = object> = {
   default: ComponentType<TProps>;
@@ -154,8 +155,9 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
  * there. The chunk is asked for once, whoever asks first: the router, or the idle preload.
  */
 function lazyPage(load: PageLoader): LazyPage {
+  const chunk = pageChunk(load);
   return {
-    lazy: once(async () => ({ Component: (await load()).default })),
+    lazy: once(async () => ({ Component: (await chunk()).default })),
     hydrateFallbackElement: <PageLoading />,
   };
 }
@@ -165,9 +167,10 @@ function lazyParamPage<TProps extends object>(
   load: PageLoader<TProps>,
   mapParams: (params: ParamRecord) => TProps
 ): LazyPage {
+  const chunk = pageChunk(load);
   return {
     lazy: once(async () => {
-      const { default: Page } = await load();
+      const { default: Page } = await chunk();
       return {
         Component: function ParamPage() {
           return <Page {...mapParams(useParams())} />;

@@ -4,6 +4,7 @@ import { useRouteError, isRouteErrorResponse } from 'react-router-dom';
 import { NotFoundPage } from '@/components/not-found-page';
 import { CrashPage } from '@/components/crash-page';
 import { isNotFoundApiError } from '@/lib/api-errors';
+import { PageChunkError } from '@/lib/page-chunk-error';
 
 interface RouteErrorBoundaryProps {
   /**
@@ -31,5 +32,13 @@ export function RouteErrorBoundary({ standalone = false }: RouteErrorBoundaryPro
     errMessage = 'unexpected_error: something went wrong';
   }
 
-  return <CrashPage message={errMessage} standalone={standalone} />;
+  // A page's code that did not arrive: the router keeps that failure for the session, so the page
+  // says a part of it did not load and offers a reload (the independent reading A4).
+  return (
+    <CrashPage
+      message={errMessage}
+      standalone={standalone}
+      reload={error instanceof PageChunkError}
+    />
+  );
 }

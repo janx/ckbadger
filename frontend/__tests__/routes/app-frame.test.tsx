@@ -248,6 +248,27 @@ describe('the header is part of the frame (visual finish V6)', () => {
     expect(document.querySelector('[data-tint]')).toContainElement(screen.getByRole('main'));
   });
 
+  // The independent reading A4: the router keeps a route's failed `lazy` for the session, so a
+  // chunk that did not load is said as such, and the way out is a reload of the site.
+  it('says a part of the page did not load, and offers a reload', async () => {
+    const reload = vi.fn();
+    const location = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...location, reload },
+    });
+    try {
+      mount('/mainnet/hardforks');
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /^✗ a part of this page did not load: /
+      );
+      fireEvent.click(screen.getByRole('button', { name: '↻ reload the page' }));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: location });
+    }
+  });
+
   it('when the frame itself fails, the error page draws its own header and footer, once each', async () => {
     gates.frameFails.on = true;
     mount('/mainnet/dao');
