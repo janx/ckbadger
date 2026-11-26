@@ -5,9 +5,6 @@ import {
   resolveWsUrlPattern,
 } from '@/lib/runtime-config';
 
-// Re-export so `active-network` is the single facade for network resolution.
-export { resolveDefaultNetwork } from '@/lib/runtime-config';
-
 export function isKnownNetwork(name: string): boolean {
   return resolveNetworks().includes(name);
 }
