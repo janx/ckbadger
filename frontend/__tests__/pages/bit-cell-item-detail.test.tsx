@@ -217,3 +217,30 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   expectPrompt(heading, 'CKB held');
   expect(promptNote(heading)).toHaveTextContent(/^1 CKB per byte$/);
 });
+
+// Polish 2026-11-26, M1 step 4 (finding 1.2): the page was drawn once its item answered, and the
+// protocol and the cell's versions, answering after, drew the facts, the term, the CKB held and
+// tier 2 above the feed and the evidence, pushing them down the first screen (0.35).
+it('stands on its skeleton until the protocol and the cell’s versions have answered', async () => {
+  let answerProtocol!: (protocol: typeof evidence) => void;
+  vi.mocked(api.getItemProtocol).mockReturnValue(
+    new Promise((done) => {
+      answerProtocol = done;
+    })
+  );
+  render(<Page identityId={evidence.itemId} />);
+  await waitFor(() =>
+    expect(api.getItemProtocol).toHaveBeenCalledWith('bit-cell', evidence.itemId)
+  );
+  await waitFor(() => expect(api.getItemCellVersions).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+
+  answerProtocol(evidence);
+  expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'CKB held in its cell' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();
+  expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+});
