@@ -1,5 +1,5 @@
 import type { ComponentType, ReactElement } from 'react';
-import type { RouteObject } from 'react-router-dom';
+import type { DataRouter, RouteObject } from 'react-router-dom';
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { Header } from '@/components/layout/header';
@@ -133,10 +133,17 @@ interface LazyPage {
   hydrateFallbackElement: ReactElement;
 }
 
-/** `load`, run once: every later call answers with the first call's promise. */
+/**
+ * `load`, run once: every later call answers with the first call's promise. A load that failed is
+ * not kept: the next asker loads again.
+ */
 function once<T>(load: () => Promise<T>): () => Promise<T> {
   let loading: Promise<T> | undefined;
-  return () => (loading ??= load());
+  return () =>
+    (loading ??= load().catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    }));
 }
 
 /**
@@ -313,6 +320,64 @@ const identityCollectionRoute = lazyParamPage(
     collectionId: params.collectionId ?? '',
   })
 );
+
+/**
+ * The pages a reader goes to next (polish 2026-11-26, M1 step 2): a block, a transaction, an
+ * address, a cell, the three lists, a token, a script (by its name or by its code hash). The one
+ * list of them; their chunks are loaded through the routes' own `lazy`, so each is asked for once.
+ */
+const NEXT_PAGES: readonly LazyPage[] = [
+  blockDetailPage,
+  transactionDetailPage,
+  addressDetailPage,
+  cellDetailPage,
+  blocksPage,
+  transactionsPage,
+  activitiesPage,
+  tokenDetailRoute,
+  scriptDetailRoute,
+  scriptByCodeHashRoute,
+];
+
+/** Loads the chunks of the pages a reader goes to next; answers once all are there. */
+export function preloadNextPages(): Promise<unknown> {
+  return Promise.all(NEXT_PAGES.map((page) => page.lazy()));
+}
+
+/** A callback run when the browser is idle (Safari has no `requestIdleCallback`: a task then). */
+function whenBrowserIdle(run: () => void): void {
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run);
+  else window.setTimeout(run, 1);
+}
+
+/**
+ * Preloads the next pages' chunks once the first page stands (the router initialized, no
+ * navigation on its way: the page's own chunk and the reads it starts go first) and the browser is
+ * idle after painting it; so the first visit of each of them waits for no download (a remote
+ * deployment's; on a local one a chunk is there in milliseconds anyway).
+ */
+export function preloadNextPagesAtIdle(
+  router: Pick<DataRouter, 'state' | 'subscribe'>,
+  whenIdle: (run: () => void) => void = whenBrowserIdle
+): void {
+  const settled = () => router.state.initialized && router.state.navigation.state === 'idle';
+  const attempt = () =>
+    whenIdle(() => {
+      if (settled()) {
+        // A chunk that did not load is asked for again by its route when the reader goes there.
+        preloadNextPages().catch((error: unknown) =>
+          console.warn('Preloading the next pages failed; each loads when it is visited.', error)
+        );
+        return;
+      }
+      const stop = router.subscribe(() => {
+        if (!settled()) return;
+        stop();
+        attempt();
+      });
+    });
+  attempt();
+}
 
 export function createAppRouter(): RouteObject[] {
   const children: RouteObject[] = [
