@@ -1257,18 +1257,9 @@ fn class_totals_for_members(
 fn family_classes_for_list(
     state: &AppState,
     versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
+    membership: &ScriptFamilyMembershipIndex,
     included_families: &HashSet<String>,
 ) -> Result<HashMap<String, Vec<ScriptCodeClassTotalResponse>>, ApiRouteError> {
-    let families = state
-        .store
-        .list_script_families()
-        .map_err(|e| ApiError::internal(format!("list script families for membership: {e}")))?;
-    let membership = crate::utils::script_membership(
-        &state.store,
-        versions,
-        families.iter().map(|(_, family)| family),
-    )
-    .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
     let allowed_versions: HashSet<Vec<u8>> =
         versions.iter().map(|(hash, _)| hash.clone()).collect();
     let registered = registered_reference_set(versions);
@@ -1280,7 +1271,7 @@ fn family_classes_for_list(
     for ((reference_hash, hash_type), info) in references {
         let (family_id, member) = resolve_member_form(
             state,
-            &membership,
+            membership,
             &allowed_versions,
             &observed_type_ids,
             reference_hash,
@@ -2784,19 +2775,19 @@ async fn list_scripts(
     }
 
     let search = params.search.as_deref().map(ScriptSearch::parse);
-    // A search resolves a declared retired Type ID reference by the one
-    // membership, at the synced block (fix round, S3).
-    let search_membership = match &search {
-        Some(_) => Some(
-            crate::utils::script_membership(
-                &state.store,
-                &versions,
-                all_families.iter().map(|(_, family)| family),
-            )
-            .map_err(|e| ApiError::internal(format!("script search membership: {e}")))?,
-        ),
-        None => None,
-    };
+    // The list's one family membership, at the synced block: its code classes
+    // read it, and a search by hash resolves a declared retired Type ID
+    // reference by it (fix round, S3); no second one (last round, C2).
+    let families = state
+        .store
+        .list_script_families()
+        .map_err(|e| ApiError::internal(format!("list script families for membership: {e}")))?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        &versions,
+        families.iter().map(|(_, family)| family),
+    )
+    .map_err(|e| ApiError::internal(format!("list script family membership: {e}")))?;
 
     let mut filtered: Vec<_> = all_families
         .into_iter()
@@ -2804,12 +2795,12 @@ async fn list_scripts(
             if !is_listed_family(info) {
                 return false;
             }
-            if let (Some(search), Some(membership)) = (&search, &search_membership) {
+            if let Some(search) = &search {
                 let family_versions = versions_by_family
                     .get(family_id.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                if !search.matches(family_id, info, family_versions, membership) {
+                if !search.matches(family_id, info, family_versions, &membership) {
                     return false;
                 }
             }
@@ -2878,7 +2869,8 @@ async fn list_scripts(
 
     let total = filtered.len() as i64;
     let included_families: HashSet<String> = filtered.iter().map(|(id, _)| id.clone()).collect();
-    let mut classes_by_family = family_classes_for_list(&state, &versions, &included_families)?;
+    let mut classes_by_family =
+        family_classes_for_list(&state, &versions, &membership, &included_families)?;
     let all_items = filtered
         .iter()
         .map(|(family_id, info)| {

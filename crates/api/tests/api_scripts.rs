@@ -7587,3 +7587,34 @@ async fn a_retired_registered_type_id_is_no_search_hit_by_its_hash() {
         "{found}"
     );
 }
+
+/// Last round, C2 (read A2, finding 8): `/scripts?search=` builds the family membership once, the
+/// one the list's code classes are read by, and no second one for the search: a name search and a
+/// hash search read the sync status (the membership's block) as often as the list with no search.
+#[tokio::test]
+async fn a_scripts_list_search_builds_no_second_membership() {
+    let store = first_bit_account_store();
+    let app = create_router(test_config(store.clone())).await;
+    let mut sync_reads = Vec::new();
+    for uri in [
+        "/api/v1/scripts?limit=100".to_string(),
+        "/api/v1/scripts?limit=100&search=first%20deployment".to_string(),
+        format!(
+            "/api/v1/scripts?limit=100&search=0x{}",
+            &FIRST_BIT_ACCOUNT[..8]
+        ),
+    ] {
+        store.reset_read_call_counters();
+        let list = get_ok(&app, &uri).await;
+        assert!(
+            !list["data"].as_array().unwrap().is_empty(),
+            "{uri}: {list}"
+        );
+        sync_reads.push(store.point_reads("sync_meta"));
+    }
+    assert!(sync_reads[0] > 0, "the list reads its membership's block");
+    assert_eq!(
+        sync_reads, [sync_reads[0]; 3],
+        "no search, a name search, a hash search: one membership each"
+    );
+}
