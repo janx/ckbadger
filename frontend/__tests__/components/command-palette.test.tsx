@@ -143,6 +143,35 @@ describe('CommandPalette', () => {
     expect(pushMock).toHaveBeenCalledWith('/charts/hash-rate');
   });
 
+  // READ-C C2: block 42 + Enter opened the block-time chart (its subtitle says "42 complete
+  // epochs"); an id goes where the search routes it, as the placeholder says.
+  it('opens block 42 for "42", never a page', () => {
+    render(<CommandPalette />);
+    for (const [typed, href] of [
+      ['42', '/blocks/42'],
+      ['365', '/blocks/365'],
+      ['2', '/blocks/2'],
+    ]) {
+      pushMock.mockReset();
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const input = screen.getByLabelText('Command palette input');
+      fireEvent.change(input, { target: { value: typed } });
+      expect(screen.queryAllByRole('button', { name: /^Go to/ }), typed).toEqual([]);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(pushMock, typed).toHaveBeenCalledWith(href);
+    }
+  });
+
+  it('finds a row by the words it shows: "go to dao"', () => {
+    render(<CommandPalette />);
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const input = screen.getByLabelText('Command palette input');
+    fireEvent.change(input, { target: { value: 'go to dao' } });
+    expect(screen.getAllByRole('button')[0]).toHaveTextContent('Go to DAO');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(pushMock).toHaveBeenCalledWith('/dao');
+  });
+
   it('executes highlighted go-to command when query is empty', () => {
     render(<CommandPalette />);
 

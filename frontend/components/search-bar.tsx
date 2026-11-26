@@ -108,7 +108,7 @@ export const SEARCH_EMPTY_LINE =
 
 function pageRow(page: SitePage): SearchRow {
   return {
-    key: page.id,
+    key: `page:${page.id}`,
     kind: page.kind,
     title: page.name,
     fact: page.kind === 'chart' ? page.note : null,
@@ -135,7 +135,11 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
   const [caret, setCaret] = useState<CaretPosition>({ at: 0, scrollLeft: 0 });
   const syncCaret = (el: HTMLInputElement) =>
     setCaret({ at: el.selectionStart ?? el.value.length, scrollLeft: el.scrollLeft });
-  const [selectedIndex, setSelectedIndex] = useState(-1);
+  // The highlighted row, held by its key, not its place (READ-C C1): the site's pages stand while
+  // the API is still searching, and its answer gives the list a new identity without moving
+  // them, so a place-held highlight vanished under the reader's keys. A new query clears it; a row
+  // that leaves the list takes it with it; an answer that keeps the row keeps it.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [submitFeedback, setSubmitFeedback] = useState<string | null>(null);
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -173,9 +177,11 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
     [pages, results, searching, idSize]
   );
 
+  const selectedIndex =
+    selectedKey === null ? -1 : rows.findIndex((row) => row.key === selectedKey);
   useEffect(() => {
-    setSelectedIndex(-1);
-  }, [rows]);
+    if (selectedKey !== null && selectedIndex === -1) setSelectedKey(null);
+  }, [selectedKey, selectedIndex]);
 
   useEffect(() => {
     setSubmitFeedback(null);
@@ -266,10 +272,11 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex((prev) => Math.min(prev + 1, rows.length - 1));
+      const next = Math.min(selectedIndex + 1, rows.length - 1);
+      if (next >= 0) setSelectedKey(rows[next].key);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex((prev) => Math.max(prev - 1, -1));
+      setSelectedKey(selectedIndex > 0 ? rows[selectedIndex - 1].key : null);
     } else if (e.key === 'Escape') {
       setIsOpen(false);
       setIsInputFocused(false);
@@ -305,7 +312,7 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setSelectedIndex(-1);
+              setSelectedKey(null);
               setIsOpen(true);
               syncCaret(e.target);
             }}

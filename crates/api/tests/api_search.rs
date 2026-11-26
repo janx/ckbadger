@@ -1011,11 +1011,13 @@ async fn test_search_dotbit_name_finds_only_the_name_it_hashes() {
     }
 }
 
-/// Rows of one name are told apart by one fact, a number, and ordered by it (review 2026-11-26,
-/// 5.2: `Token RGB++` and `Script RGB++` twice, with nothing but their hashes): a token by its
-/// holders, a script family by its live cells, a cluster by its holders.
+/// Rows of one name are told apart by one fact, a number (review 2026-11-26, 5.2: `Token RGB++` and
+/// `Script RGB++` twice, with nothing but their hashes): two tokens of one name by their holders,
+/// ordered by them (tokens are by holders across names too), and two script families of one name
+/// by their live cells, ordered by them within the name (across names, families keep name order:
+/// `test_search_script_families_keep_name_order_and_a_names_families_order_by_live_cells`).
 #[tokio::test]
-async fn test_search_same_named_rows_carry_their_fact_and_order_by_it() {
+async fn test_search_same_named_tokens_and_script_families_carry_their_fact_and_order_by_it() {
     let store = test_store();
     let token = |n: u8| TokenInfo {
         type_code_hash: vec![0x44; 32],

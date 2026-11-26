@@ -43,11 +43,14 @@ pub struct SearchResult {
     pub url: String,
     pub match_kind: String,
     /// The one fact the row carries, as a number: for a name match the fact
-    /// that tells it from a row of the same name (rows of one kind are ordered
-    /// by it), for an address the transactions its page counts, for a cell its
-    /// capacity. Read from what the route already holds (a cache, the row it
-    /// looked up), never by a scan of its own; a kind with nothing at hand has
-    /// none.
+    /// that tells it from a row of the same name, for an address the
+    /// transactions its page counts (or the pool's pending ones), for a cell
+    /// its capacity. The order of name matches: tokens, clusters and
+    /// collections by this fact (holders); script families by name, the
+    /// families of one name by this fact (live cells); spores, which carry
+    /// none, by their block, the newest first. Read from what the route
+    /// already holds (a cache, the row it looked up), never by a scan of its
+    /// own; a kind with nothing at hand has none.
     pub fact: Option<SearchFact>,
 }
 
