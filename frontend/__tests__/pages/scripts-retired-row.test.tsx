@@ -126,5 +126,7 @@ describe('the scripts list row of a retired-only family (registry 14, D3, D4)', 
     expect(row).toHaveTextContent('retired');
     expect(row).toHaveTextContent('no current code cell');
     expect(row).not.toHaveTextContent(/upgradable/i);
+    // Fix round, P7: the phone row draws no pip for retired code, as the desktop row
+    expect(within(row).getByText('retired').querySelector('svg')).toBeNull();
   });
 });
