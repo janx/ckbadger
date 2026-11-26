@@ -39,10 +39,10 @@ describe('searchFactText', () => {
   });
 
   it('writes a capacity in the summary amount form with its unit', () => {
-    expect(searchFactText({ kind: 'capacity', shannons: '10000000000' })).toBe('100 CKB');
+    expect(searchFactText({ kind: 'capacity', shannons: '10000000000' })).toBe(`100${NBSP}CKB`);
     // whole from 1,000 up, cut, never rounded; two decimals below it
-    expect(searchFactText({ kind: 'capacity', shannons: '612345678901' })).toBe('6,123 CKB');
-    expect(searchFactText({ kind: 'capacity', shannons: '612345678' })).toBe('6.12 CKB');
+    expect(searchFactText({ kind: 'capacity', shannons: '612345678901' })).toBe(`6,123${NBSP}CKB`);
+    expect(searchFactText({ kind: 'capacity', shannons: '612345678' })).toBe(`6.12${NBSP}CKB`);
   });
 
   it('fails on a fact of no known kind and on a capacity that is not shannons', () => {

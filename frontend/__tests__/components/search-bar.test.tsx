@@ -747,6 +747,32 @@ describe('SearchBar', () => {
     expect(dropdown).not.toHaveClass('left-0');
   });
 
+  // At 390 the review saw `Token RG…`; a phone's row has room for about 26 characters of a name
+  // beside its kind, and `Object Collection NexisDAO-AMPL` has 31: it wraps, it is not cut.
+  it('never cuts a name: a long one takes a second line', async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: 'nexis',
+      results: [
+        {
+          resultType: 'object',
+          id: `0x${'3e'.repeat(24)}`,
+          label: 'Object Collection NexisDAO-AMPL',
+          url: `/classes/0x${'3e'.repeat(24)}`,
+          fact: { kind: 'holders', count: 12 },
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'nexis' } });
+    const title = await screen.findByText('Object Collection NexisDAO-AMPL');
+    expect(title).not.toHaveClass('truncate');
+    expect(title).toHaveClass('[overflow-wrap:anywhere]');
+    expect(title.className).not.toMatch(/whitespace-nowrap|line-clamp/);
+    expect(screen.getByTestId('search-row-fact')).not.toHaveClass('truncate');
+  });
+
   it('takes what is typed as typed: no capital, no correction', () => {
     render(<SearchBar variant="compact" />);
     const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);

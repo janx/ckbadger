@@ -10,7 +10,7 @@ import { ckbAmountText } from '@/lib/amount-form';
 import { parseShannons } from '@/lib/ckb-decimal';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
-import { withUnit } from '@/lib/format-unit';
+import { unitAfter } from '@/lib/format-unit';
 import { shortenId, shortenOutpoint, type ShortSize } from '@/lib/shorten';
 
 /**
@@ -23,11 +23,14 @@ export function searchResultTitle(result: Pick<SearchResult, 'label' | 'blockNum
   return `${result.label} ${formatBlockNumber(result.blockNumber)}`;
 }
 
+/** The no-break space that holds an amount to its unit. */
+const NBSP = '\u00a0';
+
 /**
  * A row's one fact in the site's formats: a count with its noun (`1,234 holders`, `5,000 live
  * cells`, `3,441,770 transactions`, `1 pending transaction`; `lib/format-count.ts`), a capacity in
- * the summary amount form (`100 CKB`; readability ruling R5). A kind this build does not know is a
- * contract violation and throws.
+ * the summary amount form (`100 CKB`; readability ruling R5), each one unit a line never breaks
+ * inside. A kind this build does not know is a contract violation and throws.
  */
 export function searchFactText(fact: SearchFact): string {
   switch (fact.kind) {
@@ -39,11 +42,10 @@ export function searchFactText(fact: SearchFact): string {
       return formatCount(fact.count, 'transaction');
     case 'pendingTransactions':
       return formatCount(fact.count, 'pending transaction');
-    case 'capacity':
-      return withUnit(
-        ckbAmountText(parseShannons(fact.shannons, 'search fact capacity'), 'summary'),
-        'CKB'
-      );
+    case 'capacity': {
+      const shannons = parseShannons(fact.shannons, 'search fact capacity');
+      return `${ckbAmountText(shannons, 'summary')}${unitAfter('CKB', NBSP)}`;
+    }
     default: {
       const unknown: never = fact;
       throw new Error(`search: a fact of no known kind: ${JSON.stringify(unknown)}`);

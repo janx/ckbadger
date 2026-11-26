@@ -104,7 +104,7 @@ export const PAGE_RESULT_LIMIT = 6;
 
 /** What a search takes, said when it finds nothing (the `#` voice, one line). */
 export const SEARCH_EMPTY_LINE =
-  'nothing found. search takes a block number or hash, a transaction, an address, an out point, a token, script or collection name, a .cell or .bit name, or a page.';
+  'nothing found: search takes a block, a transaction, an address, an out point, a name or a page.';
 
 function pageRow(page: SitePage): SearchRow {
   return {
@@ -437,11 +437,12 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
                   >
                     <SearchResultIcon type={row.kind} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-3">
+                      {/* a name is never cut: a long one (`Object Collection NexisDAO-AMPL` at 390)
+                          takes a second line beside its kind */}
+                      <div className="flex items-start gap-3">
                         <span
                           data-testid="search-row-title"
-                          className="min-w-0 flex-1 truncate font-medium"
-                          title={row.title}
+                          className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]"
                         >
                           {row.title}
                         </span>
@@ -450,11 +451,12 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
                         </span>
                       </div>
                       {(row.fact !== null || row.ident !== null) && (
-                        // the fact first, then the id, each one unit: where the row cannot hold
-                        // both on one line the id goes under the fact
+                        // the fact first, then the id: where the row cannot hold both on one line
+                        // the id goes under the fact; a count and its noun are one unit already
+                        // (no-break spaces), a chart's subtitle wraps as prose
                         <div className="text-text-dim text-small flex flex-wrap gap-x-3">
                           {row.fact !== null && (
-                            <span data-testid="search-row-fact" className="whitespace-nowrap">
+                            <span data-testid="search-row-fact" className="min-w-0">
                               {row.fact}
                             </span>
                           )}
