@@ -211,7 +211,16 @@ The 640–767 band has one content width to design for. Below 640 the container 
   its index, a date, a shortened id, a hyphenated term in a label or a figure — never broken
   inside; a count breaks only between its number and its noun, where it is wider than its line.
   Running prose (paragraphs, explanatory list items) may break at a hyphen as ordinary
-  typesetting; the rule covers units in labels, figures and rows, and a date or an id in prose. A
+  typesetting; the rule covers units in labels, figures and rows, and a date or an id in prose.
+  In a composed string (`unitText`, `components/ui/units.tsx`) a number joined to its noun by a
+  hyphen (`597,000-byte`) is one unit too; a block height (`#21,114,698`) is one word already. A
+  separator dot never ends a line: the break falls before it, the dot held to what follows it
+  (`unitText` in a string, `Separated` before an element, `Dotted` in a list). A way onward is one
+  unit of its line where the line holds it, wrapping between its words only where it is wider.
+- **How a sentence breaks** (polish 2026-11-26, 4.5): one rule in `app/globals.css`, no wrap class
+  on a page (`__tests__/lib/sentence-wrap-gate.test.tsx`). Running text (a paragraph, a lede,
+  anything on the measure) wraps `text-wrap-style: pretty`, so its last line is not one word; a
+  heading and a `#` comment's line wrap `balance`. A
   full id in a page's head (a name plate, an asset's id under its title) stands on one line where
   the measured line holds it, else in equal lines, each one unit (a hash as `0x` and 32 digits,
   then the last 32 indented 2ch; an address in as few equal lines as hold it), never a scroller;
