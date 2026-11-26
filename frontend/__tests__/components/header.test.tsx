@@ -463,6 +463,23 @@ describe('Header', () => {
     expect(banner).toHaveClass('border-b', 'border-base-border-subtle', 'hairline-tube-header');
   });
 
+  // Review 2026-11-26, 5.3: the phone menu's panel was `bg-base-bg/95` with `backdrop-blur-sm` and
+  // `shadow-xl` inside the header's own backdrop filter, whose blur never takes: the page's text
+  // showed through it. Its ground is the page's, opaque, with no glass and no shadow, closed by a
+  // line above and below.
+  it('draws the phone menu on an opaque ground: no blur, no shadow, no see-through', () => {
+    usePathnameMock.mockReturnValue('/blocks');
+    render(<Header />);
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle menu' }));
+    const panel = screen.getByTestId('menu-panel');
+    expect(panel).toHaveClass('bg-base-bg', 'border-y', 'border-base-border');
+    for (const cls of panel.className.split(/\s+/)) {
+      expect(cls, 'no glass').not.toMatch(/backdrop/);
+      expect(cls, 'no drop shadow').not.toMatch(/^shadow/);
+      expect(cls, 'an opaque ground').not.toMatch(/^bg-.*\/\d+$/);
+    }
+  });
+
   it('separates the network context selector from navbar links', () => {
     usePathnameMock.mockReturnValue('/');
     window.__CKBADGER_RUNTIME_CONFIG__ = {
