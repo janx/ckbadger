@@ -4,7 +4,8 @@ import { tokenProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
-import TokenDetailPage from '@/app/tokens/[typeHash]/client-page';
+import TokenDetailPage, { firstReads } from '@/app/tokens/[typeHash]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { expectHeadId } from '@/__tests__/utils/head-id';
 import {
   api,
@@ -242,6 +243,23 @@ describe('TokenDetailPage', () => {
 
   // Polish 2026-11-26, M1 step 4 (finding 1.2): the holders' rows and the history came after the
   // head was drawn and pushed what stood under them down the first screen.
+  // Lane A3: the route warms the page's first reads before the navigation commits; the page then
+  // draws at once on them, and asks none of them again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(firstReads, { typeHash: hash }, <TokenDetailPage typeHash={hash} />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'TEST' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getToken).toHaveBeenCalledTimes(1);
+    expect(api.getTokenDistribution).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(api.getTokenHolders).mock.calls.filter(([, p]) => p?.limit === 10)
+    ).toHaveLength(1);
+    expect(
+      vi.mocked(api.getTokenActivityFeed).mock.calls.filter(([, p]) => p?.limit === 1)
+    ).toHaveLength(1);
+  });
+
   it('stands on its skeleton until the holders have answered', async () => {
     const holders = await api.getTokenHolders(hash, { limit: 10 });
     let answer!: (h: typeof holders) => void;

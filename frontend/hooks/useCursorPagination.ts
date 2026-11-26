@@ -33,6 +33,32 @@ export interface WalkOf {
   from?: string;
 }
 
+/** Where a walk stands, as a response is stamped with it. */
+interface Stand {
+  page: number;
+  cursor: string | undefined;
+  size: number | undefined;
+  list: string;
+}
+
+/** A walk's `ask` at a stand: each response stamped with it (lib/pagination.ts `stampAsked`). */
+function askAt(at: Stand): CursorWalk['ask'] {
+  return (fetch) => async () => stampAsked(await fetch(at.cursor), at);
+}
+
+/**
+ * A walk's first page, outside React: the cursor and the `ask` a fresh walk of this size and this
+ * list has on its first render, so a route's warm-up of a page's first reads (lane A3) asks the
+ * very query the page's hook asks (the same key, the same stamp).
+ */
+export function firstPageWalk(
+  pageSize?: number,
+  of: WalkOf = {}
+): Pick<CursorWalk, 'cursor' | 'ask'> {
+  const at = { page: 1, cursor: of.from, size: pageSize, list: JSON.stringify(of.list ?? []) };
+  return { cursor: at.cursor, ask: askAt(at) };
+}
+
 /**
  * A walk through a cursor-paged list, one page at a time. It asks for its pages itself: `ask`
  * turns a read of a cursor into a query function whose response is stamped with the page, the
@@ -86,11 +112,7 @@ export function useCursorPagination(pageSize?: number, of: WalkOf = {}): CursorW
     });
   }, []);
 
-  const at = { page, cursor: current.cursor, size: current.size, list: current.list };
-  const ask =
-    <R extends object>(fetch: (cursor: string | undefined) => Promise<R>) =>
-    async (): Promise<Asked<R>> =>
-      stampAsked(await fetch(at.cursor), at);
+  const ask = askAt({ page, cursor: current.cursor, size: current.size, list: current.list });
 
   return {
     cursor: current.cursor,

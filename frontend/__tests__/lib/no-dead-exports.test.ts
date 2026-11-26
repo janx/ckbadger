@@ -17,7 +17,8 @@ import { virtualProgram } from '@/__tests__/utils/virtual-program';
  * is not worth the churn). An import through a re-export uses the re-export too, so a re-export
  * nobody imports through is dead even when its origin is used elsewhere. An `export { … }` list,
  * an `export … from` and an `export default name` declare, they do not use. A module a dynamic
- * `import('…')` loads has its default export used (the router's `lazyPage`, `dynamic`). The
+ * `import('…')` loads has its default export used (the router's `lazyPage`, `dynamic`), and its
+ * `firstReads`, which the router's route warms before a navigation commits (lane A3). The
  * users are the five directories and the build configuration that imports source
  * (tailwind.config.ts, vite.config.ts); tests are not users: an export only tests import is dead,
  * and goes with its tests.
@@ -41,6 +42,12 @@ import { virtualProgram } from '@/__tests__/utils/virtual-program';
  * The pass builds one TypeScript program over the source (about 1 s) and resolves every
  * identifier in it (about 2 s): the whole file runs in about 3.5 s.
  */
+
+/**
+ * What the router reads of a module it loads by `import('…')`: its component, and the reads its
+ * first draw waits for, which a page route warms before the navigation commits (lane A3).
+ */
+const DYNAMIC_IMPORT_USES = ['default', 'firstReads'];
 
 /** The directories whose exports must be used (`.d.ts` files are out of scope). */
 const SOURCE_DIRS = ['app', 'components', 'hooks', 'lib', 'src'];
@@ -132,7 +139,7 @@ function deadExports(
         node.arguments[0] &&
         ts.isStringLiteralLike(node.arguments[0])
       )
-        mark(moduleExport(node.arguments[0], 'default'));
+        for (const name of DYNAMIC_IMPORT_USES) mark(moduleExport(node.arguments[0], name));
       if (ts.isIdentifier(node)) {
         const parent = node.parent;
         if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) {
@@ -265,6 +272,25 @@ describe('the export gate finds what it must, and only that', () => {
         'src/router.ts': "const page = () => import('@/app/page');\npage;",
       })
     ).toEqual(['app/page.tsx:1 revalidate']);
+  });
+
+  // Lane A3: a page route warms the reads its page names as `firstReads`, re-exported or not.
+  it('uses the firstReads of a dynamically imported module, through a re-export too', () => {
+    expect(
+      virtualDead({
+        'app/blocks/client-page.tsx': [
+          'export const firstReads = async () => {};',
+          'export const other = 1;',
+          'export default function Page() { return null; }',
+        ].join('\n'),
+        'app/blocks/page.tsx': [
+          "import Inner from '@/app/blocks/client-page';",
+          "export { firstReads } from '@/app/blocks/client-page';",
+          'export default function Page() { return Inner(); }',
+        ].join('\n'),
+        'src/router.ts': "const page = () => import('@/app/blocks/page');\npage;",
+      })
+    ).toEqual(['app/blocks/client-page.tsx:2 other']);
   });
 
   it('flags a re-export nobody imports through, and follows one that is', () => {

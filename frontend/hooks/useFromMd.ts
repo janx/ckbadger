@@ -46,6 +46,11 @@ export function useFromSm(): boolean {
  * phone puts it elsewhere. A layout CSS can do stays in CSS; what depends on the room a box is
  * given is measured (the search field's placeholder, a list's form).
  */
+/** Whether the viewport is at least `md` wide now, outside React (a route's warm-up, lane A3). */
+export function fromMdNow(): boolean {
+  return FROM.md.getSnapshot();
+}
+
 export function useFromMd(): boolean {
   return useSyncExternalStore(FROM.md.subscribe, FROM.md.getSnapshot, () => true);
 }

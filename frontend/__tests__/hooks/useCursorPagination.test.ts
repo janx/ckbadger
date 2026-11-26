@@ -1,5 +1,5 @@
 import { renderHook, act } from '@testing-library/react';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
 import type { Asked, CursorWalk } from '@/lib/pagination';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 
@@ -208,5 +208,24 @@ describe('useCursorPagination', () => {
       rerender({ size: 20 });
       expect(result.current.page).toBe(2);
     });
+  });
+});
+
+// Lane A3: a route's warm-up asks a page's first page with the very query its hook asks.
+describe('firstPageWalk', () => {
+  it('is a fresh walk’s first page: its cursor and the stamp of its responses', async () => {
+    const of = { list: ['dao', 'desc'], from: undefined };
+    const { result } = renderHook(() => useCursorPagination(50, of));
+    const first = firstPageWalk(50, of);
+    expect(first.cursor).toBe(result.current.cursor);
+    const read = async (cursor: string | undefined) => ({ data: [cursor ?? 'none'] });
+    expect(await first.ask(read)()).toEqual(await result.current.ask(read)());
+  });
+
+  it('starts at the walk’s own starting cursor', async () => {
+    const first = firstPageWalk(20, { from: 'c-7' });
+    expect(first.cursor).toBe('c-7');
+    const stamped = await first.ask(async (cursor) => ({ cursor }))();
+    expect(stamped).toMatchObject({ cursor: 'c-7', asked: { page: 1, cursor: 'c-7', size: 20 } });
   });
 });
