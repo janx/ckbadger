@@ -38,7 +38,10 @@ const chunks = vi.hoisted(() => {
 
 vi.mock('@/components/layout/header', () => ({ Header: () => <header>header</header> }));
 vi.mock('@/components/layout/site-footer', () => ({ SiteFooter: () => null }));
-vi.mock('@/app/hardforks/page', () => ({ default: () => <div>hardforks page</div> }));
+vi.mock('@/app/hardforks/page', () => {
+  chunks.asked.push('hardforks');
+  return { default: () => <div>hardforks page</div> };
+});
 // the first page of the idle test: it stands when the test says so
 vi.mock('@/app/dao/page', async () => {
   await chunks.dao.arrived;
@@ -63,11 +66,41 @@ vi.mock('@/app/cell/[outpoint]/page', () => {
   if (++chunks.cellLoads.n === 1) throw new Error('cell: the chunk did not load');
   return { default: () => <div>cell page</div> };
 });
-// not a next page: two askers while its chunk is on its way
+// a header destination: two askers while its chunk is on its way
 vi.mock('@/app/forks/page', async () => {
+  chunks.asked.push('forks');
   chunks.forksLoads.n += 1;
   await chunks.forks.arrived;
   return { default: () => <div>forks page</div> };
+});
+// the header's and the footer's other destinations (READ-D D7)
+vi.mock('@/app/scripts/page', () => {
+  chunks.asked.push('scripts');
+  return { default: () => <div>scripts page</div> };
+});
+vi.mock('@/app/inventory/tokens/page', () => {
+  chunks.asked.push('inventory tokens');
+  return { default: () => <div>tokens page</div> };
+});
+vi.mock('@/app/inventory/objects/page', () => {
+  chunks.asked.push('inventory objects');
+  return { default: () => <div>objects page</div> };
+});
+vi.mock('@/app/inventory/identities/page', () => {
+  chunks.asked.push('inventory identities');
+  return { default: () => <div>identities page</div> };
+});
+vi.mock('@/app/charts/page', () => {
+  chunks.asked.push('charts');
+  return { default: () => <div>charts page</div> };
+});
+vi.mock('@/app/network/page', () => {
+  chunks.asked.push('network');
+  return { default: () => <div>network page</div> };
+});
+vi.mock('@/app/fiber/channels/page', () => {
+  chunks.asked.push('fiber channels');
+  return { default: () => <div>fiber channels page</div> };
 });
 vi.mock('@/app/blocks/page', async () => {
   chunks.asked.push('blocks');
@@ -106,6 +139,18 @@ const NEXT = [
   'token',
   'script',
   'script by code hash',
+  // READ-D D7: the header's destinations and the footer's (the DAO page is this test's first page,
+  // its chunk already there: not asked again)
+  'dao',
+  'forks',
+  'scripts',
+  'inventory tokens',
+  'inventory objects',
+  'inventory identities',
+  'charts',
+  'network',
+  'fiber channels',
+  'hardforks',
 ];
 
 /** The router module, loaded fresh: its chunks' `once` state and the page modules start anew. */
@@ -173,7 +218,7 @@ describe('the next pages are loaded at idle (M1 step 2)', () => {
     idle.runIdle();
     chunks.blocks.open();
     await settle();
-    expect([...chunks.asked].sort()).toEqual([...NEXT].sort());
+    expect([...chunks.asked].sort()).toEqual(NEXT.filter((page) => page !== 'dao').sort());
     // the cell page's chunk failed: said, not thrown
     expect(console.warn).toHaveBeenCalledWith(
       'Preloading the next pages failed; each loads when it is visited.',
