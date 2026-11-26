@@ -4,6 +4,8 @@ export const blockEvidence = {
   maxBlockCycles: '3500000000',
   minerMessageText: 'ckb 0.210.0',
   size: 1200,
+  // polish lane C: its uncles propose nothing, so consensus counts the whole size
+  sizeWithoutUncleProposals: 1200,
   userTransactionsSize: 226,
   overheadSize: 974,
   totalFees: '12345',

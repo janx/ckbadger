@@ -409,7 +409,12 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
 **Responses**
 
 - `CursorPaginatedResponse<BlockResponse>` — block metadata + miner/hardfork activation
-- `BlockResponse` — single block
+- `BlockResponse` — single block. `size` is the whole serialized block (`block.data()`), which
+  `overheadSize` and `userTransactionsSize` split; `sizeWithoutUncleProposals` is the size consensus
+  limits (`maxBlockBytes`): ckb's `serialized_size_without_uncle_proposals`, the bytes
+  `BlockBytesVerifier` compares, the block less every uncle's proposal ids (10 bytes each), equal to
+  `size` when its uncles propose nothing. A share of the byte limit is a share of it. Genesis is not
+  limited by size (`GenesisVerifier`). Every list row carries both, as the detail does.
 - `BlockFeeStatsResponse` — total_size, total_cycles, fee-rate stats, `cycles_pending`
 - `UncleDetailResponse` — the uncle's header as the including block embeds it (`number`, `hash`,
   `parentHash`, `timestamp`, `timestampMs`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`,

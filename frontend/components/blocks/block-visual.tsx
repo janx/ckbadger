@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { AlignedBar, tickForm } from '@/components/ui/aligned-bar';
 import { niceTicks } from '@/lib/chart-ticks';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
@@ -225,14 +224,27 @@ export function ResourceBar({
 interface LimitBarProps {
   /** What the bar measures, its cell's label ("Size, bytes", "Cycles"). */
   label: string;
-  /** The block's exact resource. */
+  /** Whose resource it is, as a refusal names it ("Block 21,114,673"). */
+  subject: string;
+  /**
+   * The block's exact resource as consensus measures it against `limit`: for the size, the API's
+   * `sizeWithoutUncleProposals` (what `BlockBytesVerifier` compares), never the whole `size`.
+   */
   value: bigint;
   /** The consensus limit the bar is drawn on, as the API reports it. */
   limit: bigint;
-  /** The block's overhead (header, cellbase, uncles, proposals): the size bar's first part. */
-  overhead?: bigint;
-  /** What follows the bar's share on its line (" · overhead 635 · transactions 6,147"). */
-  detail?: ReactNode;
+  /**
+   * The bytes of the block's user transactions: the size bar's second part; its first, overhead,
+   * is the rest of what the limit counts (header, cellbase, uncles, proposals). Both are written
+   * after the share.
+   */
+  transactions?: bigint;
+  /**
+   * Genesis alone: the limits do not bind block 0 (ckb-verification: `GenesisVerifier`, "not
+   * limited by block size"; no script runs in it), so its bar may run past the mark. Any other
+   * block over its limit is a state consensus rejects, refused.
+   */
+  exempt?: boolean;
 }
 
 const fmtBig = (v: bigint) => v.toLocaleString('en-US');
@@ -248,11 +260,25 @@ const fmtBig = (v: bigint) => v.toLocaleString('en-US');
  * the value, so the track keeps one length from block to block. The blocks LIST keeps its
  * neighbours' scale and its `ScaleHeader` (a column compares rows; this bar measures one block).
  */
-export function LimitBar({ label, value, limit, overhead, detail }: LimitBarProps) {
-  if (limit <= BigInt(0)) throw new Error(`${label}: invalid consensus limit ${limit}`);
-  if (value < BigInt(0)) throw new Error(`${label}: invalid value ${value}`);
-  if (overhead !== undefined && (overhead < BigInt(0) || overhead > value))
-    throw new Error(`${label}: overhead ${overhead} exceeds the value ${value}`);
+export function LimitBar({
+  label,
+  subject,
+  value,
+  limit,
+  transactions,
+  exempt = false,
+}: LimitBarProps) {
+  if (limit <= BigInt(0)) throw new Error(`${subject}: ${label}: invalid consensus limit ${limit}`);
+  if (value < BigInt(0)) throw new Error(`${subject}: ${label}: invalid value ${value}`);
+  if (value > limit && !exempt)
+    throw new Error(
+      `${subject}: ${label} ${fmtBig(value)} exceeds the consensus limit ${fmtBig(limit)}, a block consensus rejects (only genesis is not limited)`
+    );
+  if (transactions !== undefined && (transactions < BigInt(0) || transactions > value))
+    throw new Error(
+      `${subject}: ${label}: user transactions ${fmtBig(transactions)} exceed the counted ${fmtBig(value)}`
+    );
+  const overhead = transactions === undefined ? undefined : value - transactions;
   const end = value > limit ? value : limit;
   // geometry in numbers (a share of the track, in %); every printed figure stays exact
   const pct = (part: bigint) => (Number(part) / Number(end)) * 100;
@@ -263,12 +289,12 @@ export function LimitBar({ label, value, limit, overhead, detail }: LimitBarProp
       ? [{ key: 'value', value, color: DATA_COLOR }]
       : [
           { key: 'overhead', value: overhead, color: CLASS_COLORS.ckb },
-          { key: 'user', value: value - overhead, color: DATA_COLOR },
+          { key: 'user', value: transactions!, color: DATA_COLOR },
         ];
   const named =
     overhead === undefined
       ? ''
-      : `: ${fmtBig(overhead)} overhead, ${fmtBig(value - overhead)} user transactions`;
+      : `: ${fmtBig(overhead)} overhead, ${fmtBig(transactions!)} user transactions`;
   const figureCh = Math.max(fmtBig(limit).length, fmtBig(value).length);
   return (
     <div data-limit-bar>
@@ -301,7 +327,8 @@ export function LimitBar({ label, value, limit, overhead, detail }: LimitBarProp
           {fmtBig(value)}
         </span>
         {/* the scale, as wide as the track: 0 at its start, the limit's tick ending at its mark
-            (tick form, the rule at `trackPx`). Over the limit only genesis stands, at 2.07 times
+            (tick form, the rule at `trackPx`). Over the limit only genesis stands (any other block
+            there is refused above), at 2.07 times
             its 597,000 bytes: its tick ends at 48 % of a track never narrower than 180 px, clear of
             the "0". */}
         <span
@@ -319,7 +346,8 @@ export function LimitBar({ label, value, limit, overhead, detail }: LimitBarProp
       {/* its own share, the scale's: nothing under the bar states another denominator */}
       <div data-limit-share className="text-text mt-1">
         {share} of the limit
-        {detail}
+        {overhead !== undefined &&
+          ` · overhead ${fmtBig(overhead)} · transactions ${fmtBig(transactions!)}`}
       </div>
     </div>
   );
@@ -345,6 +373,8 @@ export { ScaleHeader } from '@/components/ui/aligned-bar';
 interface LimitRow {
   number: number;
   size: number;
+  /** What the byte limit counts (the API's `sizeWithoutUncleProposals`): the note's figure. */
+  sizeWithoutUncleProposals: number;
   cycles: string | null;
   maxBlockBytes: number;
   maxBlockCycles: string;
@@ -361,7 +391,12 @@ export function BlocksLimitsNote({ blocks }: { blocks: readonly LimitRow[] }) {
   for (const b of blocks)
     if (b.maxBlockBytes !== maxBlockBytes || b.maxBlockCycles !== maxBlockCycles)
       throw new Error(`Block ${b.number}: consensus limits differ from the rest of the page`);
-  const fullest = blocks.reduce((a, b) => (b.size > a.size ? b : a));
+  // the fullest as consensus counts it: a share of the byte limit is a share of the size without
+  // the uncles' proposals (polish lane C, READ-B B1), said so where it differs from the block's size
+  const fullest = blocks.reduce((a, b) =>
+    b.sizeWithoutUncleProposals > a.sizeWithoutUncleProposals ? b : a
+  );
+  const counted = fullest.sizeWithoutUncleProposals;
   const run = blocks.filter((b) => b.cycles !== null);
   const most = run.length
     ? run.reduce((a, b) => (BigInt(b.cycles!) > BigInt(a.cycles!) ? b : a))
@@ -372,8 +407,9 @@ export function BlocksLimitsNote({ blocks }: { blocks: readonly LimitRow[] }) {
     // a reading of the figure, its figures values: the reading ink (R3; lane P1 follow-up)
     <p className="text-text text-small max-w-measure">
       Size and cycles · Fullest of these {blocks.length.toLocaleString('en-US')}:{' '}
-      <span className="text-text-bright">{fullest.size.toLocaleString('en-US')}</span> bytes,{' '}
-      {percentOf(BigInt(fullest.size), bytesLimit)} of the {maxBlockBytes.toLocaleString('en-US')}
+      <span className="text-text-bright">{counted.toLocaleString('en-US')}</span> bytes
+      {counted !== fullest.size && ' as the limit counts them'},{' '}
+      {percentOf(BigInt(counted), bytesLimit)} of the {maxBlockBytes.toLocaleString('en-US')}
       -byte limit ·{' '}
       {most ? (
         <>
