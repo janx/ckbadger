@@ -480,7 +480,7 @@ export default function BlockDetailPage() {
                   </dd>
                   {wholeSizeDiffers && (
                     <dd data-testid="block-size-whole" className="text-text max-w-measure mt-1">
-                      {block.size.toLocaleString('en-US')} bytes in full; the limit does not count
+                      {unitNode(formatCount(block.size, 'byte'))} in full; the limit does not count
                       its uncles’ proposals.
                     </dd>
                   )}
