@@ -145,12 +145,25 @@ describe('api', () => {
           return HttpResponse.json(
             poolPagedRead({ data: [], limit: 5, nextCursor: null, total: 0 })
           );
-        }),
-        http.get('/api/:network/v1/transactions/0xabc/activity', () => HttpResponse.json(null))
+        })
       );
       await api.getGlobalActivities({ blockNumber: 42 });
       await api.getPoolTransactions({ status: 'proposed', cursor: '123:0xab', limit: 5 });
-      expect(await api.getTransactionActivity('0xabc')).toBeNull();
+    });
+
+    // Lane A2: the transaction page's one read asks the detail for its activity; the other readers
+    // of the detail do not ask, and pay nothing for it.
+    it('asks the transaction detail for its activity only from getTransactionWithActivity', async () => {
+      const asked: string[] = [];
+      server.use(
+        http.get('/api/:network/v1/transactions/0xabc/detail', ({ request }) => {
+          asked.push(new URL(request.url).search);
+          return HttpResponse.json({ hash: '0xabc', activity: null });
+        })
+      );
+      expect(await api.getTransactionWithActivity('0xabc')).toMatchObject({ activity: null });
+      await api.getTransactionDetail('0xabc');
+      expect(asked).toEqual(['?activity=true', '']);
     });
 
     it('builds query params for getBlocks with cursor', async () => {

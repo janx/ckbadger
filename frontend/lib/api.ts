@@ -896,6 +896,17 @@ interface TransactionDetail extends Omit<
   feePaidBy: TransactionFeePayer[];
 }
 
+/**
+ * `/transactions/{hash}/detail?activity=true` (lane A2: the transaction page reads once): the
+ * detail with its activity, read in the same view, so a committed transaction and its activity
+ * never disagree. `activity` is exactly what `/transactions/{hash}/activity` answers for the hash (a
+ * cellbase's too), and `null` exactly where that route answers 404: no committed activity exists
+ * yet (in the pool, or committed and awaiting its index).
+ */
+interface TransactionDetailWithActivity extends TransactionDetail {
+  activity: GlobalActivity | null;
+}
+
 /** A `.cell` name a transaction creates, with the records its witness carries. */
 interface DotCellNameWitness {
   outputIndex: number;
@@ -4308,6 +4319,7 @@ export type {
   Transaction,
   TransactionStatus,
   TransactionDetail,
+  TransactionDetailWithActivity,
   TransactionCellDisplay,
   TransactionScriptGroup,
   TransactionWitness,
@@ -4928,15 +4940,17 @@ export const api = {
     return fetchApi(`/transactions/pool?${query}`);
   },
 
-  getTransactionActivity: (hash: string): Promise<GlobalActivity | null> =>
-    fetchApi(`/transactions/${hash}/activity`),
-
   getTransaction: (hash: string): Promise<Transaction> => {
     return fetchApi(`/transactions/${hash}`);
   },
 
   getTransactionDetail: (hash: string): Promise<TransactionDetail> => {
     return fetchApi(`/transactions/${hash}/detail`);
+  },
+
+  /** The transaction page's one read: the detail with its activity (lane A2). */
+  getTransactionWithActivity: (hash: string): Promise<TransactionDetailWithActivity> => {
+    return fetchApi(`/transactions/${hash}/detail?activity=true`);
   },
 
   getTransactionCellDeps: (hash: string): Promise<CellDep[]> => {

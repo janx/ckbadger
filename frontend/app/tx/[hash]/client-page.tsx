@@ -76,6 +76,7 @@ import {
   isNotFoundApiError,
   isServiceUnavailableError,
   type TransactionDetail,
+  type TransactionDetailWithActivity,
   type TransactionWitness,
   type ScriptLookupResponse,
   type GlobalActivity,
@@ -878,9 +879,14 @@ export default function TransactionDetailPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const read = useQuery<TransactionDetail>({
+  // The page's one read (lane A2): the transaction with its activity, read in one view. A committed
+  // transaction's head is its activity's (the h1 is the headline, the summary its sentence, what
+  // moved its flows), so the head waits for this read alone; a pool transaction carries `null` and
+  // is asked again until it commits, and the answer that first says committed carries the activity
+  // too: the page changes in place, in one render.
+  const read = useQuery<TransactionDetailWithActivity>({
     queryKey: ['transaction', hash],
-    queryFn: () => api.getTransactionDetail(hash),
+    queryFn: () => api.getTransactionWithActivity(hash),
     refetchInterval: (q) =>
       provisional(q.state.data) || isServiceUnavailableError(q.state.error) ? POLL_MS : false,
     refetchIntervalInBackground: true,
@@ -888,16 +894,6 @@ export default function TransactionDetailPage() {
   const { data: tx, error } = read;
   const isProvisional = provisional(tx);
   const awaitingInputs = isServiceUnavailableError(error);
-  // A committed transaction's head is its activity's (the h1 is the headline, the summary its
-  // sentence, what moved its flows): the skeleton stands until this read has answered too. It is
-  // asked once the transaction has answered: by the hash alone the route answers a pool
-  // transaction with a 404 (it reads committed transactions), and a cellbase's head is its own.
-  const activityRead = useQuery({
-    queryKey: ['transaction-activity', hash],
-    queryFn: () => api.getTransactionActivity(hash),
-    enabled: !!tx && !isProvisional && !tx.isCellbase,
-  });
-  const { data: activity, error: activityError } = activityRead;
   const { data: deps, error: depsError } = useQuery({
     queryKey: ['txCellDeps', hash],
     queryFn: () => api.getTransactionCellDeps(hash),
@@ -1029,10 +1025,10 @@ export default function TransactionDetailPage() {
   );
   // Awaited, fetching or paused (offline, or a hidden tab between retries): isLoading is pending
   // AND fetching, so a paused read would fall through as if it had completed. The page's head
-  // waits for the reads that decide it (polish 2026-11-26, M1 step 3; finding 1.2): the
-  // transaction, and a committed one's activity (a disabled read is not awaited), so its h1 never
-  // says `Transaction` and then its headline, and what moved is not inserted above the cells.
-  if (isAwaited(read) || isAwaited(activityRead)) return shell(<DetailSkeleton />);
+  // waits for the read that decides it (polish 2026-11-26, M1 step 3; finding 1.2): the
+  // transaction with its activity, so its h1 never says `Transaction` and then its headline, and
+  // what moved is not inserted above the cells. A poll's refetch is not awaited: the page stays.
+  if (isAwaited(read)) return shell(<DetailSkeleton />);
   if (awaitingInputs && !tx)
     return shell(
       <DetailLayout
@@ -1106,6 +1102,10 @@ export default function TransactionDetailPage() {
         );
   if (selectedGroup !== null && !groups.some((g) => groupKey(g) === selectedGroup))
     throw new Error(`Transaction ${hash}: unknown script group ${selectedGroup}`);
+  // The activity the read carried: what moved and the balance changes draw it. A cellbase's is
+  // carried too and not drawn (its head is the block it pays); a committed answer without the key is
+  // an API that did not honour `activity=true`, said in the summary's place (`undefined`).
+  const activity = tx.isCellbase ? null : tx.activity;
   // the cells' tiles; a cell the lock decision refuses fails the Cells section in its place (D7)
   const tilesRead = isProvisional ? null : readCellTiles(tx, lookup);
   const tiles = tilesRead?.value ?? null;
@@ -1279,12 +1279,10 @@ export default function TransactionDetailPage() {
         })
       )}
     </p>
-  ) : activityError ? (
-    <p role="alert" className="text-small max-w-measure">
-      Cannot read activity for {hash}: {activityError.message}
-    </p>
   ) : activity === undefined ? (
-    <div className="bg-base-surface h-5 w-96 max-w-full animate-pulse" />
+    <p role="alert" className="text-small max-w-measure">
+      Cannot read activity for {hash}: the transaction was answered without it.
+    </p>
   ) : activity === null ? (
     <p role="alert" className="text-small max-w-measure">
       Transaction {hash} has no indexed activity.
@@ -1313,11 +1311,7 @@ export default function TransactionDetailPage() {
       = out
     </>
   ) : compensation === undefined ? (
-    activityError ? (
-      <span className="text-text">unreadable without the transaction&rsquo;s activity</span>
-    ) : (
-      <span className="text-text">Reading…</span>
-    )
+    <span className="text-text">unreadable without the transaction&rsquo;s activity</span>
   ) : (
     readable(hash, () => {
       const eq = capacityEquation({
