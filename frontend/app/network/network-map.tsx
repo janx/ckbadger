@@ -445,11 +445,6 @@ export interface NetworkMapState {
   selected: Point | null;
 }
 
-/**
- * The map's state, for a page that places the picture and the lines under it apart (the hero's
- * section holds the picture; its reading follows the section). A refetched map without the pinned
- * (or hovered) node lets it go: a reading names a drawn node.
- */
 /** The verified peers at their GeoIP places, read again every 30 s; one read the page's parts share. */
 export const networkMapQuery = queryOptions({
   queryKey: ['network', 'map'] as const,
@@ -457,6 +452,11 @@ export const networkMapQuery = queryOptions({
   refetchInterval: 30000,
 });
 
+/**
+ * The map's state, for a page that places the picture and the lines under it apart (the hero's
+ * section holds the picture; its reading follows the section). A refetched map without the pinned
+ * (or hovered) node lets it go: a reading names a drawn node.
+ */
 export function useNetworkMap(neverVerified: number): NetworkMapState {
   // A named node stays named until the pointer leaves the map (sticky), as before R6.
   const readout = usePinnedReadout<string>(String, { sticky: true });

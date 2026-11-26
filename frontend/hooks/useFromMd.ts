@@ -40,17 +40,17 @@ export function useFromSm(): boolean {
   return useSyncExternalStore(FROM.sm.subscribe, FROM.sm.getSnapshot, () => true);
 }
 
+/** Whether the viewport is at least `md` wide now, outside React (a route's warm-up, lane A3). */
+export function fromMdNow(): boolean {
+  return FROM.md.getSnapshot();
+}
+
 /**
  * Whether the viewport is at least `md` wide, following it across the breakpoint. For what CSS
  * cannot switch: a page size the API is asked for, or the one place a control is drawn when the
  * phone puts it elsewhere. A layout CSS can do stays in CSS; what depends on the room a box is
  * given is measured (the search field's placeholder, a list's form).
  */
-/** Whether the viewport is at least `md` wide now, outside React (a route's warm-up, lane A3). */
-export function fromMdNow(): boolean {
-  return FROM.md.getSnapshot();
-}
-
 export function useFromMd(): boolean {
   return useSyncExternalStore(FROM.md.subscribe, FROM.md.getSnapshot, () => true);
 }
