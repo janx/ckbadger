@@ -242,19 +242,20 @@ describe('TokenDetailPage', () => {
 
   // Polish 2026-11-26, M1 step 4 (finding 1.2): the holders' rows and the history came after the
   // head was drawn and pushed what stood under them down the first screen.
-  it('stands on its skeleton until the holders and the history have answered', async () => {
-    let answer!: (h: TokenHistory) => void;
-    vi.mocked(api.getTokenHistory).mockReturnValue(
+  it('stands on its skeleton until the holders have answered', async () => {
+    const holders = await api.getTokenHolders(hash, { limit: 10 });
+    let answer!: (h: typeof holders) => void;
+    vi.mocked(api.getTokenHolders).mockReturnValue(
       new Promise((done) => {
         answer = done;
       })
     );
     render(<TokenDetailPage typeHash={hash} />);
-    await waitFor(() => expect(api.getTokenHistory).toHaveBeenCalled());
+    await waitFor(() => expect(api.getTokenHolders).toHaveBeenCalledTimes(2));
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'TEST' })).toBeNull();
-    answer(history);
+    answer(holders);
     expect(await screen.findByRole('heading', { name: 'TEST' })).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
   });
