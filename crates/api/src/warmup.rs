@@ -28,7 +28,6 @@ pub const CACHE_KEY_ADDRESSES_TOP: &str = "addresses:top";
 pub const CACHE_KEY_ADDRESSES_ACTIVE: &str = "addresses:active";
 pub const CACHE_KEY_SCRIPT_FAMILIES_ALL: &str = "scripts:families:all";
 pub const CACHE_KEY_SCRIPTS_NAMED: &str = "scripts:named";
-pub const CACHE_KEY_SCRIPT_VERSIONS_ALL: &str = "scripts:versions:all";
 const ADDRESS_CACHE_LIMIT: usize = 500;
 const SPORE_CACHE_LIMIT: usize = 100_000;
 
@@ -742,13 +741,6 @@ fn refresh_named_script_cache_sync(state: &AppState) -> anyhow::Result<()> {
     state.mem_cache.set(
         CACHE_KEY_SCRIPT_FAMILIES_ALL,
         &script_families,
-        CacheTtl::ASSETS,
-    );
-
-    let script_versions = state.store.list_script_versions()?;
-    state.mem_cache.set(
-        CACHE_KEY_SCRIPT_VERSIONS_ALL,
-        &script_versions,
         CacheTtl::ASSETS,
     );
 

@@ -7679,3 +7679,20 @@ async fn a_name_search_answers_one_row_a_family() {
         "{found}"
     );
 }
+
+/// Closing commits, F5 (read A3): the warmup reads the family rows and no version row. Since Q1
+/// the named entries come from the family rows; the version scan fed only
+/// `CACHE_KEY_SCRIPT_VERSIONS_ALL`, a key nothing read, and it is gone with its key.
+#[tokio::test]
+async fn the_warmup_reads_no_script_version_row() {
+    let store = first_bit_account_store();
+    let state = test_app_state(test_config(store.clone()));
+    store.reset_read_call_counters();
+    ckbadger_api::dispatch_initial_warmup(state, false).await;
+    assert!(store.iterated_rows("script_families") > 0, "the warmup ran");
+    assert_eq!(
+        store.iterated_rows("script_versions"),
+        0,
+        "the warmup walked the version rows"
+    );
+}
