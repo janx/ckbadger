@@ -1807,9 +1807,10 @@ interface CellQueryParams {
 
 /**
  * A search row's one fact (`GET /search`): for a name match the fact that tells it from a row of
- * the same name (the rows of a kind are ordered by it), for an address the transactions its page
- * counts (or, the chain having none, the pool's pending ones), for a cell its capacity in
- * shannons. A number, which the site's formats write (`lib/search-result.ts`). An address neither
+ * the same name, for an address the transactions its page counts (or, the chain having none, the
+ * pool's pending ones), for a cell its capacity in shannons. The route orders name matches so:
+ * tokens, clusters and collections by this fact; script families by name, the families of one
+ * name by this fact; spores (no fact) by their block. A number, which the site's formats write (`lib/search-result.ts`). An address neither
  * the chain nor the pool knows has none: its label says so (`Address (no on-chain activity)`).
  */
 type SearchFact =
