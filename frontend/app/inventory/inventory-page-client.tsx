@@ -2,6 +2,7 @@
 import { TopicCharts } from '@/components/charts/topic-charts';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { isAwaited } from '@/lib/query-state';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { DetailLayout } from '@/components/ui/detail-layout';
 import { FilterChips, type FilterValue } from '@/components/ui/filter-chips';
@@ -158,6 +159,15 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
       })
     ),
   });
+  // The page draws what stands under its class tabs once the totals and the list's first page have
+  // both answered (polish 2026-11-26, M1 step 4; finding 1.2): drawn as each came, the objects'
+  // composition (the totals') stood above the list and pushed it down, and the list's rows pushed
+  // the charts line down the first screen (0.06 on the review's run). Both are fast reads (69 and
+  // 10 ms there). Only the page's first draw waits: a later class, filter, sort, search or page
+  // says it is loading in the list's place, as before.
+  const [listAnswered, setListAnswered] = useState(false);
+  if (!listAnswered && !isAwaited(assets)) setListAnswered(true);
+  const firstAnswer = isAwaited(summary) || !listAnswered;
   const classLabel = INVENTORY_CLASSES.find((c) => c.key === assetType)!.label;
   // the shown page's figures (lib/pagination.ts); nothing for one page, an empty page past the
   // end its place and a way back (lane c2-finish, 1b)
@@ -195,70 +205,76 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
             }))}
             current={assetType}
           />
-          <div className="mt-8 space-y-8">
-            <AddressStaleNotice error={summary.error} label="inventory totals" />
-            {assetType === 'object' && summary.data && (
-              <ObjectComposition
-                summary={summary.data}
-                selected={compositionTier}
-                onSelect={(tier) => filter('compositionTier', tier)}
-              />
-            )}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {assetType === 'token' && summary.data && (
-                <FilterChips
-                  label="standard"
-                  values={standardValues(summary.data, standard)}
-                  value={standard ?? ALL_STANDARDS}
-                  onChange={(next) => filter('standard', next)}
-                  counted
+          {firstAnswer ? (
+            <p role="status" className="text-text text-small mt-8">
+              Loading inventory…
+            </p>
+          ) : (
+            <div className="mt-8 space-y-8">
+              <AddressStaleNotice error={summary.error} label="inventory totals" />
+              {assetType === 'object' && summary.data && (
+                <ObjectComposition
+                  summary={summary.data}
+                  selected={compositionTier}
+                  onSelect={(tier) => filter('compositionTier', tier)}
                 />
               )}
-              <TextField
-                label="Search the inventory"
-                search
-                id="inventory-search"
-                placeholder="search by name"
-                value={searchInput}
-                onChange={setSearchInput}
-                className="min-w-[160px] flex-1 sm:ml-auto sm:w-40 sm:flex-none"
-              />
-            </div>
-            <div
-              data-testid="inventory-controls"
-              className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-2"
-            >
-              <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
-              <button
-                type="button"
-                aria-label="Reverse sort direction"
-                className="text-text hover:text-text-bright whitespace-nowrap"
-                onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {assetType === 'token' && summary.data && (
+                  <FilterChips
+                    label="standard"
+                    values={standardValues(summary.data, standard)}
+                    value={standard ?? ALL_STANDARDS}
+                    onChange={(next) => filter('standard', next)}
+                    counted
+                  />
+                )}
+                <TextField
+                  label="Search the inventory"
+                  search
+                  id="inventory-search"
+                  placeholder="search by name"
+                  value={searchInput}
+                  onChange={setSearchInput}
+                  className="min-w-[160px] flex-1 sm:ml-auto sm:w-40 sm:flex-none"
+                />
+              </div>
+              <div
+                data-testid="inventory-controls"
+                className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-2"
               >
-                {sortDirection === 'desc' ? '↓' : '↑'}
-                <span className="hidden sm:inline">
-                  {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
-                </span>
-              </button>
-              {assetType !== 'identity' && <HMulHelpPopover />}
+                <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
+                <button
+                  type="button"
+                  aria-label="Reverse sort direction"
+                  className="text-text hover:text-text-bright whitespace-nowrap"
+                  onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+                >
+                  {sortDirection === 'desc' ? '↓' : '↑'}
+                  <span className="hidden sm:inline">
+                    {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
+                  </span>
+                </button>
+                {assetType !== 'identity' && <HMulHelpPopover />}
+              </div>
+              {summary.data ? (
+                <InventorySummaryNotice summary={summary.data} assetType={assetType} />
+              ) : (
+                <AddressLoadState error={summary.error} read={summary} label="inventory totals" />
+              )}
+              {assets.data ? (
+                <>
+                  <AddressStaleNotice error={assets.error} label="inventory" />
+                  <InventoryRows rows={assets.data.data} assetType={assetType} />
+                  {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
+                </>
+              ) : (
+                <AddressLoadState error={assets.error} read={assets} label="inventory" />
+              )}
             </div>
-            {summary.data ? (
-              <InventorySummaryNotice summary={summary.data} assetType={assetType} />
-            ) : (
-              <AddressLoadState error={summary.error} read={summary} label="inventory totals" />
-            )}
-            {assets.data ? (
-              <>
-                <AddressStaleNotice error={assets.error} label="inventory" />
-                <InventoryRows rows={assets.data.data} assetType={assetType} />
-                {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
-              </>
-            ) : (
-              <AddressLoadState error={assets.error} read={assets} label="inventory" />
-            )}
-          </div>
+          )}
         </DetailLayout>
-        <TopicCharts topic="/inventory" />
+        {!firstAnswer && <TopicCharts topic="/inventory" />}
       </main>
     </div>
   );
