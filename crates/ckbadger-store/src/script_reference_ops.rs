@@ -144,23 +144,35 @@ impl ScriptFamilyMembershipIndex {
         Ok(index)
     }
 
+    /// THE rule of a declaration in force (registry 14): a declared retired
+    /// Type ID reference's declaring family and declared block, at or past
+    /// that block; none below it (the old rule names it there) or for a
+    /// reference no family declares. Every reader of a declaration at the
+    /// index's block goes through it: the family rule ([`Self::resolve_family`],
+    /// [`Self::family_of_form`]), [`Self::declared_family`] and
+    /// [`Self::declared_references`].
+    fn declaration_in_force(&self, reference_hash: &[u8]) -> Option<(&str, i64)> {
+        self.retired_type_ids
+            .get(reference_hash)
+            .filter(|(_, retired_at)| self.at_block >= *retired_at)
+            .map(|(family, retired_at)| (family.as_str(), *retired_at))
+    }
+
     /// The family a declared retired Type ID reference has at the index's
     /// block: the declaring family at or past its declared block, else none
     /// (below the block the old rule names it).
     pub fn declared_family(&self, reference_hash: &[u8]) -> Option<&str> {
-        self.retired_type_ids
-            .get(reference_hash)
-            .filter(|(_, retired_at)| self.at_block >= *retired_at)
-            .map(|(family, _)| family.as_str())
+        self.declaration_in_force(reference_hash)
+            .map(|(family, _)| family)
     }
 
     /// Every declared retired Type ID reference in force at the index's block,
     /// with the family it has there (none below its declared block).
     pub fn declared_references(&self) -> impl Iterator<Item = (&[u8], &str)> {
-        self.retired_type_ids
-            .iter()
-            .filter(|(_, (_, retired_at))| self.at_block >= *retired_at)
-            .map(|(reference, (family, _))| (reference.as_slice(), family.as_str()))
+        self.retired_type_ids.keys().filter_map(|reference| {
+            self.declaration_in_force(reference)
+                .map(|(family, _)| (reference.as_slice(), family))
+        })
     }
 
     /// THE family of one reference form from what it runs (the one rule,
@@ -191,11 +203,7 @@ impl ScriptFamilyMembershipIndex {
                     hash_type,
                     binaries.len()
                 );
-                if let Some((_, retired_at)) = self
-                    .retired_type_ids
-                    .get(reference_hash)
-                    .filter(|(_, retired_at)| self.at_block >= *retired_at)
-                {
+                if let Some((_, retired_at)) = self.declaration_in_force(reference_hash) {
                     anyhow::bail!("declared retired type-id runs code at or past its retirement block: reference=0x{} retired_at={retired_at} at_block={} binaries={}", bytes_to_hex(reference_hash), self.at_block, binaries.len());
                 }
                 let mut families = binaries
@@ -231,15 +239,11 @@ impl ScriptFamilyMembershipIndex {
                 // Registry 14: a retired Type ID the registry declares has, at
                 // or past its declared block, the declaring family, and runs
                 // nothing there; below the block the old rule stands.
-                if let Some((family, retired_at)) = self
-                    .retired_type_ids
-                    .get(reference_hash)
-                    .filter(|(_, retired_at)| self.at_block >= *retired_at)
-                {
+                if let Some((family, retired_at)) = self.declaration_in_force(reference_hash) {
                     if let Some(binary) = current_version_hash {
                         anyhow::bail!("declared retired type-id runs code at or past its retirement block: reference=0x{} retired_at={retired_at} at_block={} binary=0x{}", bytes_to_hex(reference_hash), self.at_block, bytes_to_hex(binary));
                     }
-                    return Ok(Some(family.as_str()));
+                    return Ok(Some(family));
                 }
                 let historical_family = self.type_id_families.get(reference_hash);
                 let current_family =
@@ -1122,6 +1126,11 @@ mod tests {
             "the old rule below the block"
         );
         assert_eq!(below.declared_family(&copy), None);
+        assert_eq!(
+            below.declared_references().count(),
+            0,
+            "nothing in force below the block"
+        );
         for block in [30, 12_000_000] {
             let past = at(block);
             assert_eq!(past.resolve_family(&copy, 1, None).unwrap(), Some("first"));
@@ -1131,6 +1140,11 @@ mod tests {
                 Some("first")
             );
             assert_eq!(past.declared_family(&copy), Some("first"));
+            assert_eq!(
+                past.declared_references().collect::<Vec<_>>(),
+                [(copy.as_slice(), "first")],
+                "the one declaration, in force"
+            );
             // a Type ID the registry does not declare keeps the old clause
             assert_eq!(past.resolve_family(&undeclared, 1, None).unwrap(), None);
             assert_eq!(
