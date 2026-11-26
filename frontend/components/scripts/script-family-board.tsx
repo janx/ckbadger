@@ -32,6 +32,7 @@ import {
   deploymentOnDay,
   holderName,
   holderParts,
+  retiredLineageEnd,
   signingText,
   type CodeHolder,
 } from '@/lib/script-lineage';
@@ -272,6 +273,7 @@ export function ScriptHeroMetrics({
 }) {
   const code = scriptCodeWord(family);
   const last = lineage?.at(-1);
+  const retiredAt = retiredLineageEnd(family, lineage, family.history ?? []);
   const deployment = firstDeployment(family);
   // A tile is under 200 px only on a phone (163 px at 390); from sm it is 220 px at its narrowest
   // (1024), where a holder's id at the row size, 17 characters at 17 px (173.4 px), stands on its
@@ -308,9 +310,11 @@ export function ScriptHeroMetrics({
       )}
       {last && (
         <HeroMetric
-          label="Code cell held by"
+          label={retiredAt ? 'Code cell last held by' : 'Code cell held by'}
           note={
-            last.custody.witnessState === 'never_signed' ? (
+            retiredAt ? (
+              <span className="text-text">until {formatBlockNumber(retiredAt.blockNumber)}</span>
+            ) : last.custody.witnessState === 'never_signed' ? (
               <span className="text-text">has never signed</span>
             ) : undefined
           }
@@ -782,8 +786,8 @@ export function ScriptCustodyFigure({
   holders: readonly CodeHolder[];
 }) {
   if (!lineage || !holders.length) {
-    const classes = family.codeClasses ?? [];
-    if (classes.length && classes.every((row) => isImmutableClass(row.class)))
+    // "immutable" by the one function the hero and the page read (fix round, P2)
+    if (scriptCodeWord(family) === 'immutable')
       return (
         <p data-role="caption" className="text-body max-w-measure">
           No one. {family.name} cells name their code by its data hash, or through a code cell that
@@ -952,9 +956,17 @@ export function ScriptCustodyMechanism({
   /** Spans inside a paragraph (table-rows L1-5) instead of two paragraphs. */
   inline?: boolean;
 }) {
+  const retiredAt = retiredLineageEnd(family, lineage, family.history ?? []);
   return (
     <>
-      {lineage && (
+      {lineage && retiredAt && (
+        <NoteSentence inline={inline}>
+          {family.name} cells pointed at their code through one code cell&apos;s type id, not at a
+          fixed binary. That cell was consumed with no successor at{' '}
+          {formatBlockNumber(retiredAt.blockNumber)}: no one can put new code in it.
+        </NoteSentence>
+      )}
+      {lineage && !retiredAt && (
         <NoteSentence inline={inline}>
           {family.name} cells point at their code through one code cell&apos;s type id, not at a
           fixed binary. Whoever can spend that cell can put new code in it, and every {family.name}{' '}

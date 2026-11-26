@@ -282,6 +282,11 @@ describe('copy gates (U-15)', () => {
       why: 'the script by name: "JoyID cells point at their code by its type"',
     },
     {
+      file: 'components/scripts/script-family-board.tsx',
+      text: '{family.name} cells pointed at their ',
+      why: 'the script by name, its retired lineage: "JoyID cells pointed at their code through …"',
+    },
+    {
       file: 'components/ui/cell-bar.tsx',
       text: '${key} bytes',
       why: 'a reading context, the part by its key: "capacity bytes"',

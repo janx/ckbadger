@@ -17,7 +17,6 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
   ScriptCustodyEvidence,
   DEPRECATED_TITLE,
-  isImmutableClass,
   isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
@@ -38,6 +37,7 @@ import {
   blockLink,
   declaredWithoutVersions,
   noVersionRegistered,
+  scriptCodeWord,
 } from '@/components/scripts/script-family-board';
 import type { Cell, ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
 import { CAPACITY_RANGE_OPTIONS, type CapacityRangeKey } from '@/lib/capacity-range';
@@ -66,6 +66,7 @@ import {
   codeHolders,
   holderName,
   orderedVersions,
+  retiredLineageEnd,
   signerOf,
   typeLineage,
   versionNumbers,
@@ -582,12 +583,13 @@ export function ScriptFamilyPage({
   const cellRows = cells.read?.data ?? [];
   const numbers = versionNumbers(family);
   const lineage = typeLineage(history);
-  const holders = lineage ? codeHolders(lineage, history, numbers) : [];
+  // a retired lineage says who held its code cell and until which block (fix round, P2)
+  const retiredAt = retiredLineageEnd(family, lineage, history);
+  const holders = lineage ? codeHolders(lineage, history, numbers, retiredAt) : [];
   // Code no one can replace (pinned by data hash, or in a code cell no one can spend) is said in
-  // words, never drawn as a line of holders.
-  const immutable =
-    (family.codeClasses ?? []).length > 0 &&
-    (family.codeClasses ?? []).every((row) => isImmutableClass(row.class));
+  // words, never drawn as a line of holders: decided by the one function the hero and the board
+  // read (a retired reference says nothing of the others' code).
+  const immutable = scriptCodeWord(family) === 'immutable';
   const deploymentOf = new Map(
     orderedVersions(family).flatMap((version) =>
       version.deployments.map(
@@ -689,11 +691,16 @@ export function ScriptFamilyPage({
   const replacedParts = (d: Deployment | undefined): SentencePart[] =>
     !d
       ? ['no code cell observed']
-      : d.consumedAtBlock !== undefined && d.consumedAtBlock !== null
-        ? ['replaced at ', { block: d.consumedAtBlock }]
-        : d.status === 'consumed'
-          ? [deploymentStatus(d, 'row')]
-          : ['status unavailable'];
+      : retiredAt &&
+          d.codeCellTxHash === retiredAt.codeCellTxHash &&
+          d.codeCellOutputIndex === retiredAt.codeCellOutputIndex
+        ? // the retired lineage's last code cell: consumed with no successor, nothing replaced it
+          ['retired at ', { block: retiredAt.blockNumber }]
+        : d.consumedAtBlock !== undefined && d.consumedAtBlock !== null
+          ? ['replaced at ', { block: d.consumedAtBlock }]
+          : d.status === 'consumed'
+            ? [deploymentStatus(d, 'row')]
+            : ['status unavailable'];
   const replacedText = (d: Deployment | undefined): string => sentenceText(replacedParts(d));
   /** Who signed a deployment, for the title: "signed by X, hands it to Y" or "first deployed into Y". */
   const signerTitle = (d: Deployment): string => {
@@ -1160,8 +1167,8 @@ export function ScriptFamilyPage({
                 code no one can replace; several references with no single lineage run on
                 nothing (the figure says it in words). */}
             <Section
-              label="Who can change its code"
-              command="Who can change its code"
+              label={retiredAt && !immutable ? 'Who held its code' : 'Who can change its code'}
+              command={retiredAt && !immutable ? 'Who held its code' : 'Who can change its code'}
               args={
                 immutable
                   ? 'immutable'
@@ -1179,6 +1186,7 @@ export function ScriptFamilyPage({
                   holders={holders}
                   numbers={numbers}
                   now={Date.now()}
+                  retiredAt={retiredAt}
                 />
               ) : (
                 // Immutable code, or several references with no single lineage: said in words.

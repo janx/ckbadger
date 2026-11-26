@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { useElementWidth } from '@/hooks/useElementWidth';
+import { formatBlockNumber } from '@/lib/format-block';
 import type { ScriptFamilyDetail, ScriptHistoryMarkerApi } from '@/lib/api';
 import { formatCount } from '@/lib/format-count';
 import { holderName, signingText, type CodeHolder } from '@/lib/script-lineage';
@@ -29,6 +30,9 @@ export interface HolderTimelineProps {
   numbers: ReadonlyMap<string, number>;
   /** Today, ms: the bar's right end. */
   now: number;
+  /** A retired lineage's end (`retiredLineageEnd`): its last code cell consumed with no
+   *  successor; the holders then held the code cell, none holds it now. */
+  retiredAt?: ScriptHistoryMarkerApi | null;
 }
 
 /** Past holders alternate two greys; the holder now is the lightest, with the left rule. */
@@ -166,7 +170,14 @@ function versionTicks(
   });
 }
 
-export function HolderTimeline({ family, lineage, holders, numbers, now }: HolderTimelineProps) {
+export function HolderTimeline({
+  family,
+  lineage,
+  holders,
+  numbers,
+  now,
+  retiredAt = null,
+}: HolderTimelineProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   if (!holders.length) throw new Error(`${family.name}: a holder timeline needs a holder`);
@@ -289,8 +300,18 @@ export function HolderTimeline({ family, lineage, holders, numbers, now }: Holde
         <TapOrHoverHint className="ml-auto" />
       </div>
       <p data-role="caption" className="text-text text-body max-w-measure mt-3">
-        Whoever can spend the code cell can put new code in it; every {family.name} cell runs the
-        new code from the next block.
+        {retiredAt ? (
+          <>
+            Its code cell was consumed with no successor at{' '}
+            {formatBlockNumber(retiredAt.blockNumber)}: no one can put new code in it, and no{' '}
+            {family.name} cell can run its code again.
+          </>
+        ) : (
+          <>
+            Whoever can spend the code cell can put new code in it; every {family.name} cell runs
+            the new code from the next block.
+          </>
+        )}
       </p>
     </figure>
   );

@@ -205,3 +205,82 @@ describe('a retired reference on the script page (registry 14, D4)', () => {
     );
   });
 });
+
+/**
+ * JoyID as if its one Type ID reference were retired: its last code cell (`0x673e1843…:0`)
+ * consumed at block 18,000,000 with no successor, as the route sends a retired registered Type ID:
+ * the reference's code class `retired`, no current version, and in `history` the deployed and
+ * consumed markers of every version (fix round, P7: a retired type reference WITH history).
+ */
+function retiredJoyid(): ScriptFamilyDetail {
+  const family = structuredClone(joyid) as ScriptFamilyDetail;
+  const lastDeployed = family.history!.at(-1)!;
+  family.history!.push({
+    ...lastDeployed,
+    event: 'consumed',
+    blockNumber: 18_000_000,
+    timestamp: lastDeployed.timestamp + 86_400_000,
+    chainTimeMs: lastDeployed.timestamp + 86_400_000,
+    indexedDay: '2025-11-22',
+    eventTxHash: '0x' + 'ee'.repeat(32),
+  });
+  const version = family.versions.at(-1)!;
+  version.deployments = version.deployments.map((deployment) => ({
+    ...deployment,
+    status: 'consumed',
+    consumedAtBlock: 18_000_000,
+  }));
+  family.references = family.references!.map((reference) => ({
+    ...retiredReference(reference.referenceHash, reference.liveCellsCount),
+  }));
+  family.codeClasses = [
+    { class: 'retired', lockCellsCount: 161049, lockOwnedCapacitySum: '0', referenceCount: 1 },
+  ] as ScriptFamilyDetail['codeClasses'];
+  return family;
+}
+
+describe('a retired type reference with a lineage (registry 14, fix round P2, P7)', () => {
+  beforeEach(() => stubLayoutWidths({ chart: 900, list: 1248 }));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('says who held the code cell and until which block, never who holds it now', async () => {
+    const family = retiredJoyid();
+    serve(family, []);
+    await renderFamily(family);
+    const hero = screen.getByRole('region', { name: 'JoyID' });
+    expect(hero).toHaveTextContent('retired');
+    const metrics = within(hero.parentElement!).getByLabelText('Script figures');
+    expect(metrics).toHaveTextContent('Code cell last held by');
+    expect(metrics).toHaveTextContent('until #18,000,000');
+    expect(document.body).not.toHaveTextContent('Who can change its code');
+    expect(screen.getAllByText(/Who held its code/).length).toBeGreaterThan(0);
+    const reading = screen.getByLabelText('Code cell holder reading');
+    expect(reading).not.toHaveTextContent('held now by');
+    expect(document.body).not.toHaveTextContent('holds the code now');
+    expect(document.body).not.toHaveTextContent('Whoever can spend');
+    expect(document.body).toHaveTextContent(
+      'Its code cell was consumed with no successor at #18,000,000: no one can put new code in it'
+    );
+    // the last version: retired at the block, nothing replaced it
+    expect(document.body).toHaveTextContent('retired at #18,000,000');
+    expect(document.body).not.toHaveTextContent('replaced at #18,000,000');
+  });
+
+  it('decides immutable by the one function where a data reference runs beside a retired lineage', async () => {
+    const family = retiredJoyid();
+    family.codeClasses = [
+      ...family.codeClasses!,
+      { class: 'fixed', lockCellsCount: 3, lockOwnedCapacitySum: '0', referenceCount: 1 },
+    ] as ScriptFamilyDetail['codeClasses'];
+    serve(family, []);
+    await renderFamily(family);
+    expect(screen.getByRole('region', { name: 'JoyID' })).toHaveTextContent('immutable');
+    // the page says what the hero says: no holder of code that can change
+    expect(document.body).toHaveTextContent('Who can change its code');
+    expect(document.body).not.toHaveTextContent('Who held its code');
+    expect(document.body).not.toHaveTextContent(/upgradable/i);
+  });
+});
