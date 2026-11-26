@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '@/__tests__/utils/test-utils';
@@ -156,6 +156,21 @@ describe('useLiveHead', () => {
     expect(result.current.waiting).toBe(1);
   });
 
+  // READ-A A7a: when none of the held rows is on the list any more (the reader stayed down longer
+  // than a page of rows takes to come, or came back from a hidden tab), the list's rows are a floor
+  // of what came, not the count: "3+ new", never "3 new".
+  it('says the count is a floor when none of the held rows is on the list any more', () => {
+    scrollTo(500);
+    const { result, rerender } = renderLive({ rows: [row(3), row(2), row(1)] });
+    rerender({ rowKey, list: 'blocks', follow: true, rows: [row(5), row(4), row(3)] });
+    expect(result.current.waiting).toBe(2);
+    expect(result.current.more).toBe(false);
+    rerender({ rowKey, list: 'blocks', follow: true, rows: [row(9), row(8), row(7)] });
+    expect(hashes(result.current.rows)).toEqual(['0x3', '0x2', '0x1']);
+    expect(result.current.waiting).toBe(3);
+    expect(result.current.more).toBe(true);
+  });
+
   it('moves nothing on a list that does not follow its head (a later page)', () => {
     const { result, rerender } = renderLive({ rows: [row(3), row(2)], follow: false });
     rerender({ rowKey, list: 'blocks', follow: false, rows: [row(5), row(4)] });
@@ -190,6 +205,55 @@ describe('useLiveHead', () => {
     expect(clearTimeoutSpy).toHaveBeenCalledWith(handle);
     setTimeoutSpy.mockRestore();
     clearTimeoutSpy.mockRestore();
+  });
+});
+
+// READ-A A3: pressing the line lets the rows in and unmounts it; focus must not fall to <body>. It
+// stands at the list's top, right before the first row, which says once what entered.
+describe('useLiveHead · focus after the line', () => {
+  function List({ rows, follow = true }: { rows: readonly Row[]; follow?: boolean }) {
+    const live = useLiveHead({ rows, rowKey, list: 'blocks', follow });
+    return (
+      <div>
+        <div ref={live.topRef} />
+        {live.waiting > 0 && (
+          <button type="button" onClick={live.show}>
+            {live.waiting} new
+          </button>
+        )}
+        <div
+          ref={live.rowsTop.ref}
+          tabIndex={-1}
+          data-testid="rows-top"
+          onBlur={live.rowsTop.onBlur}
+        >
+          {live.rowsTop.said && `${live.rowsTop.said.count} entered`}
+        </div>
+        {live.rows.map((r) => (
+          <a key={r.hash} href={`#${r.hash}`}>
+            {r.hash}
+          </a>
+        ))}
+      </div>
+    );
+  }
+
+  it('puts focus at the list’s top when the line lets the rows in, and says once what entered', () => {
+    scrollTo(500);
+    const { rerender } = render(<List rows={[row(2), row(1)]} />, {
+      wrapper: clientWith().wrapper,
+    });
+    rerender(<List rows={[row(4), row(3), row(2)]} />);
+    const line = screen.getByRole('button', { name: '2 new' });
+    line.focus();
+    fireEvent.click(line);
+    expect(screen.queryByRole('button')).toBeNull();
+    const top = screen.getByTestId('rows-top');
+    expect(document.activeElement).toBe(top);
+    expect(top).toHaveTextContent('2 entered');
+    // said once: when focus leaves the list's top, it says nothing more
+    act(() => top.blur());
+    expect(top).toHaveTextContent('');
   });
 });
 
@@ -257,10 +321,13 @@ describe('useStreamHead', () => {
   function wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={createTestQueryClient()}>{children}</QueryClientProvider>;
   }
+  /** Where a row stands: its hash at its height (the explorer's is the hash at block:index). */
+  const at = (r: Row) => `${r.hash}@${r.height}`;
 
   it('puts the rows its head read brings above the stream, asking with every row it holds', async () => {
     const read = vi.fn(async (known: ReadonlySet<string>) => {
-      expect([...known].sort()).toEqual(['0x1', '0x2']);
+      // re-pinned on purpose (READ-A A8): what the stream holds is said by place, not by key
+      expect([...known].sort()).toEqual(['0x1@1', '0x2@2']);
       // re-pinned on purpose (follow-up A): the read answers down to the first row the stream
       // holds, that row included (it answered the new rows alone, and a read that meets no row it
       // holds now went to the stream's end)
@@ -271,6 +338,7 @@ describe('useStreamHead', () => {
         useStreamHead({
           rows: [row(2), row(1)],
           rowKey,
+          rowAt: at,
           list: 'all',
           queryKey: ['stream-head', 'all'],
           read,
@@ -292,6 +360,7 @@ describe('useStreamHead', () => {
         useStreamHead({
           rows: [row(3), row(2), row(1)],
           rowKey,
+          rowAt: at,
           list: 'all',
           queryKey: ['stream-head', 'reorg'],
           // 3 was reorged out; another transaction stands at its height; 2 is the first it knew
@@ -310,6 +379,7 @@ describe('useStreamHead', () => {
         useStreamHead({
           rows: [row(2), row(1)],
           rowKey,
+          rowAt: at,
           list: 'all',
           queryKey: ['stream-head', 'all-gone'],
           read: async () => [row(5, '0x5b')],
@@ -321,12 +391,44 @@ describe('useStreamHead', () => {
     await waitFor(() => expect(hashes(result.current.rows)).toEqual(['0x5b']));
   });
 
+  // READ-A A8: a reorged block's transactions are mostly mined again, in another block. A row the
+  // stream holds is the same row only at the same place (the same transaction, in the same block,
+  // at the same index: the stream's cursor), so the read goes down to the first row that still
+  // stands where it stood; what it covered and no longer has leaves, and a transaction mined again
+  // stands at its new place.
+  it('reads past a transaction mined again elsewhere, down to a row still in its place', async () => {
+    const read = vi.fn(async (known: ReadonlySet<string>) => {
+      expect([...known].sort()).toEqual(['0x0@99', '0x1@100', '0x2@101']);
+      // blocks 100 and 101 were reorged: 0x2 was mined again in 102, 0x1 was dropped; the read
+      // goes past 0x2 (not at its place) down to 0x0, still at 99
+      return [row(102, '0x5'), row(102, '0x2'), row(99, '0x0')];
+    });
+    const { result } = renderHook(
+      () =>
+        useStreamHead({
+          rows: [row(101, '0x2'), row(100, '0x1'), row(99, '0x0')],
+          rowKey,
+          rowAt: at,
+          list: 'all',
+          queryKey: ['stream-head', 'two-block-reorg'],
+          read,
+          enabled: true,
+          every: 60_000,
+        }),
+      { wrapper }
+    );
+    await waitFor(() => expect(hashes(result.current.rows)).toEqual(['0x5', '0x2', '0x0']));
+    // the transaction mined again stands at its new block
+    expect(result.current.rows[1].height).toBe(102);
+  });
+
   it('leaves the rows as they were when its read fails, and says the error', async () => {
     const { result } = renderHook(
       () =>
         useStreamHead({
           rows: [row(2), row(1)],
           rowKey,
+          rowAt: at,
           list: 'all',
           queryKey: ['stream-head', 'failing'],
           read: async () => {

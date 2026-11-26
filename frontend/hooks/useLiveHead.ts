@@ -57,6 +57,11 @@ interface Drawn<T> {
   rows: readonly T[];
   /** The rows the list has above the drawn ones, which the reader has not let in: the count. */
   waiting: readonly T[];
+  /**
+   * Whether more came than `waiting` counts: none of the held rows is on the list any more, so the
+   * list (a page) may not reach down to them, and its rows are a floor of what came.
+   */
+  more: boolean;
 }
 
 /**
@@ -72,12 +77,13 @@ function drawnRows<T>(
   held: readonly T[] | null,
   rowKey: (row: T) => string
 ): Drawn<T> {
-  if (held === null) return { rows: latest, waiting: NO_ROWS };
+  if (held === null) return { rows: latest, waiting: NO_ROWS, more: false };
   const at = new Map(latest.map((row, index) => [rowKey(row), index]));
   let lowest = -1;
   for (const row of held) lowest = Math.max(lowest, at.get(rowKey(row)) ?? -1);
-  // none of the held rows is in the list any more: every row it has is above them
-  if (lowest === -1) return { rows: held, waiting: latest };
+  // none of the held rows is in the list any more: every row it has is above them, and as many
+  // more may have come as it does not hold (READ-A A7a: the count is a floor)
+  if (lowest === -1) return { rows: held, waiting: latest, more: held.length > 0 };
   const heldKeys = new Set(held.map(rowKey));
   const rows = [
     ...held.map((row) => {
@@ -89,6 +95,7 @@ function drawnRows<T>(
   return {
     rows,
     waiting: latest.slice(0, lowest + 1).filter((row) => !heldKeys.has(rowKey(row))),
+    more: false,
   };
 }
 
@@ -157,10 +164,23 @@ export interface LiveHead<T> {
   fresh: ReadonlySet<string>;
   /** How many rows the list has above the drawn ones, read while the reader was away from the top. */
   waiting: number;
+  /** Whether `waiting` is a floor: more may have come than the list holds ("50+ new"). */
+  more: boolean;
   /** The line's act: the waiting rows enter, highlighted, and the reader goes to `topRef`. */
   show: () => void;
   /** Where `show` takes the reader: an element the list draws at its top. */
   topRef: RefObject<HTMLDivElement | null>;
+  /**
+   * The list's top, right before its first row (components/ui/new-rows-line.tsx `NewRowsFocus`):
+   * when the line lets the rows in it unmounts, and focus goes here, so the next Tab goes into the
+   * first row (READ-A A3). While focus stands here it says once what entered (`said`); when focus
+   * leaves (`onBlur`) it says nothing more.
+   */
+  rowsTop: {
+    ref: RefObject<HTMLDivElement | null>;
+    said: { count: number; more: boolean } | null;
+    onBlur: () => void;
+  };
 }
 
 export interface LiveHeadOptions<T> {
@@ -279,16 +299,44 @@ export function useLiveHead<T>({
     [view.latest, view.held, rowKey]
   );
   const topRef = useRef<HTMLDivElement | null>(null);
+  const rowsTopRef = useRef<HTMLDivElement | null>(null);
+  // what the list's top says once focus is there: the rows the line let in, and each use of the
+  // line, which moves focus there once the rows are drawn (so it says it on arriving)
+  const [said, setSaid] = useState<{ count: number; more: boolean; at: number } | null>(null);
+  const uses = useRef(0);
   const waiting = drawn.waiting.length;
+  const more = drawn.more;
   const show = useCallback(() => {
     if (waiting === 0) return;
     setState((current) =>
       enter(current, drawnRows(current.latest, current.held, rowKey).waiting, rowKey)
     );
+    uses.current += 1;
+    setSaid({ count: waiting, more, at: uses.current });
     safeScrollIntoView(topRef.current, { behavior: 'smooth', block: 'start' });
-  }, [waiting, rowKey]);
+  }, [waiting, more, rowKey]);
+  // focus to the list's top after the render that drew the rows and what it says; the page is
+  // already scrolling there (or to the page's top), so focus does not scroll it again
+  const saidAt = said?.at;
+  useEffect(() => {
+    if (saidAt === undefined) return;
+    rowsTopRef.current?.focus({ preventScroll: true });
+  }, [saidAt]);
+  const onBlur = useCallback(() => setSaid(null), []);
 
-  return { rows: drawn.rows, fresh: view.fresh, waiting, show, topRef };
+  return {
+    rows: drawn.rows,
+    fresh: view.fresh,
+    waiting,
+    more,
+    show,
+    topRef,
+    rowsTop: {
+      ref: rowsTopRef,
+      said: said && { count: said.count, more: said.more },
+      onBlur,
+    },
+  };
 }
 
 export interface StreamHeadOptions<T> {
@@ -296,13 +344,21 @@ export interface StreamHeadOptions<T> {
   rows: readonly T[];
   /** A row's key: one function, the same in every render. */
   rowKey: (row: T) => string;
+  /**
+   * Where a row stands in the stream (READ-A A8): the same row only at the same place. A reorged
+   * block's transactions are mostly mined again in another block: the same key at another place is
+   * not a row the stream holds as it stands, and a read must go past it. One function, the same
+   * in every render.
+   */
+  rowAt: (row: T) => string;
   /** Which stream it is (a filter): rows read above another are not its own. */
   list: string;
   /** The head read's cache key. */
   queryKey: QueryKey;
   /**
-   * The stream's head as it is now, newest first, read down to the first row the stream already
-   * holds (`known`), that row included; or, meeting none of them, down to the stream's end.
+   * The stream's head as it is now, newest first, read down to the first row that still stands
+   * where the stream holds it (`known`, by `rowAt`), that row included; or, meeting none, down to
+   * the stream's end.
    */
   read: (known: ReadonlySet<string>) => Promise<readonly T[]>;
   /** Whether the head is read: the stream's own read has answered, without an error. */
@@ -334,21 +390,23 @@ function streamRows<T>(
 
 /**
  * A head read's answer applied: it replaces what it covered, as a page read again replaces the
- * page. It covers the stream from its top down to the first row of the answer the stream holds,
- * or, holding none, the whole stream (the read went to its end). A row it covered and no longer
- * has leaves; its rows stand at the top as it answered them.
+ * page. It covers the stream from its top down to the first row of the answer that stands where
+ * the stream holds it (`rowAt`), or, meeting none, the whole stream (the read went to its end). A
+ * row it covered and no longer has leaves; its rows stand at the top as it answered them, so a
+ * transaction mined again in another block takes its new place.
  */
 function applyHead<T>(
   top: StreamTop<T>,
   head: readonly T[],
   list: string,
   rows: readonly T[],
-  rowKey: (row: T) => string
+  rowKey: (row: T) => string,
+  rowAt: (row: T) => string
 ): StreamTop<T> {
   const latest = streamRows(top, list, rows, rowKey);
-  const at = new Map(latest.map((row, index) => [rowKey(row), index]));
-  const met = head.find((row) => at.has(rowKey(row)));
-  const reach = met === undefined ? latest.length : at.get(rowKey(met))!;
+  const at = new Map(latest.map((row, index) => [rowAt(row), index]));
+  const met = head.find((row) => at.has(rowAt(row)));
+  const reach = met === undefined ? latest.length : at.get(rowAt(met))!;
   const answered = new Set(head.map(rowKey));
   const own = top.list === list ? top : { rows: NO_ROWS, gone: NO_KEYS };
   // a removed row is remembered only while the stream's own pages still hold it
@@ -373,7 +431,8 @@ function applyHead<T>(
 
 /**
  * The head of a stream that grows at its foot page by page and so cannot read itself again whole
- * (the activities): a read of its own, every `every` ms, down to the first row the stream holds.
+ * (the activities): a read of its own, every `every` ms, down to the first row that still stands
+ * where the stream holds it.
  * Its rows stand above the stream's own rows, and what it covered and no longer has leaves: the
  * read replaces, as a page's does (`rows`, for `useLiveHead`, which decides when the reader sees
  * it). A read that fails leaves the rows as they were and is said (`error`).
@@ -381,6 +440,7 @@ function applyHead<T>(
 export function useStreamHead<T>({
   rows,
   rowKey,
+  rowAt,
   list,
   queryKey,
   read,
@@ -389,7 +449,7 @@ export function useStreamHead<T>({
 }: StreamHeadOptions<T>): { rows: readonly T[]; error: Error | null } {
   const [top, setTop] = useState<StreamTop<T>>({ list, rows: NO_ROWS, gone: NO_KEYS });
   const merged = useMemo(() => streamRows(top, list, rows, rowKey), [top, list, rows, rowKey]);
-  const known = useMemo(() => new Set(merged.map(rowKey)), [merged, rowKey]);
+  const known = useMemo(() => new Set(merged.map(rowAt)), [merged, rowAt]);
 
   const head = useQuery({
     queryKey,
@@ -406,8 +466,8 @@ export function useStreamHead<T>({
       return;
     }
     applied.current = answer;
-    setTop((current) => applyHead(current, answer, list, rows, rowKey));
-  }, [head.data, list, rows, rowKey]);
+    setTop((current) => applyHead(current, answer, list, rows, rowKey, rowAt));
+  }, [head.data, list, rows, rowKey, rowAt]);
 
   return { rows: merged, error: head.isError ? head.error : null };
 }

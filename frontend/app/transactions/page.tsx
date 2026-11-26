@@ -747,8 +747,10 @@ export default function TransactionsPage() {
                       down the page, the column heads stuck right under it */}
                   <NewRowsOver
                     count={live.waiting}
+                    more={live.more}
                     noun={['transaction', 'transactions']}
                     onShow={live.show}
+                    rowsTop={live.rowsTop}
                   >
                     <TransactionListTable
                       transactions={live.rows}
@@ -776,8 +778,10 @@ export default function TransactionsPage() {
                   </p>
                   <NewRowsOver
                     count={live.waiting}
+                    more={live.more}
                     noun={['cellbase', 'cellbases']}
                     onShow={live.show}
+                    rowsTop={live.rowsTop}
                   >
                     <CellbaseListTable
                       transactions={live.rows}

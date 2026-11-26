@@ -302,7 +302,13 @@ export default function BlocksPage() {
               <BlocksLimitsNote blocks={blocks} />
               {/* the list with its line: the blocks that came while the reader was down the
                   page, the column heads stuck right under it */}
-              <NewRowsOver count={live.waiting} noun={['block', 'blocks']} onShow={live.show}>
+              <NewRowsOver
+                count={live.waiting}
+                more={live.more}
+                noun={['block', 'blocks']}
+                onShow={live.show}
+                rowsTop={live.rowsTop}
+              >
                 <ListTable
                   label="Latest blocks"
                   columns={columns}
