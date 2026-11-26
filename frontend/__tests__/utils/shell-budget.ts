@@ -14,7 +14,6 @@ import {
   type HeaderRowForm,
 } from '@/lib/header-fit';
 import type { ChainMode } from '@/lib/chain-mode';
-import { LAST_RECENT_BLOCKS, NOW, THIS_EPOCH, windowWords } from '@/lib/figure-window';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import type { TypeStep } from '@/lib/type-scale';
 import { contentPx as drawnContentPx } from './tailwind-box';
@@ -177,36 +176,37 @@ export function wrapLines(
   return lines;
 }
 
-/**
- * A vital's label and value: the label at `label`, the value at the body step, `gap` apart. The
- * value's column is as wide as the value or the window under it (polish 2026-11-26, 2.1: the
- * window, `WindowNote`, at the meta step), whichever is wider.
- */
+/** A vital's label and value: the label at `label`, the value at the body step, `gap` apart. */
 function pairPx(label: string, value: string, labelStep: TypeStep, gap: number): number {
-  const window = windowWords(WINDOWS[label as keyof typeof WINDOWS]);
-  return runPx(label, labelStep) + gap + Math.max(runPx(value, 'body'), runPx(window, 'meta'));
+  return runPx(label, labelStep) + gap + runPx(value, 'body');
 }
 
-/** Each vital's window, as components/stats-bar.tsx gives it. */
-const WINDOWS = {
-  Tip: NOW,
-  'Block time': LAST_RECENT_BLOCKS,
-  'Hash rate': LAST_RECENT_BLOCKS,
-  Difficulty: THIS_EPOCH,
-} as const;
+/**
+ * The viewport the epoch's position (`1,799 / 1,800`) is drawn from (`min-[375px]:inline` in
+ * components/stats-bar.tsx; polish 2026-11-26, the lead's follow-up B): below it the line holds the
+ * epoch, its bar and the time left only.
+ */
+export const POSITION_FROM = 375;
 
-/** The epoch's two groups: its number with its bar, and its position with the time left. */
+/**
+ * The epoch's two groups: its number with its bar, and its position with the time left (the time
+ * left alone below `POSITION_FROM`).
+ */
 export function epochGroupsPx(
   fromMd: boolean,
   cells: 5 | 10,
-  content: { epoch: string; position: string; left: string } = WIDEST
+  content: { epoch: string; position: string; left: string } = WIDEST,
+  viewport = Infinity
 ): { bar: number; position: number } {
   const gap = fromMd ? 8 : 6;
   const step: TypeStep = fromMd ? 'small' : 'meta';
   return {
     bar:
       runPx('Epoch', step) + gap + runPx(content.epoch, 'body') + gap + textPx(cells, fontPx(step)),
-    position: runPx(content.position, step) + gap + runPx(content.left, step),
+    position:
+      viewport >= POSITION_FROM
+        ? runPx(content.position, step) + gap + runPx(content.left, step)
+        : runPx(content.left, step),
   };
 }
 
@@ -253,15 +253,11 @@ export function stripLine(
   return wrapLines(items, 12, contentPx(viewport));
 }
 
-/**
- * A mining figure below md: label over value over window below 640 (its width the widest), beside
- * it from 640.
- */
+/** A mining figure below md: label over value below 640 (its width the wider), beside it from 640. */
 function miningPx(label: string, value: string, sm: boolean): number {
-  const window = windowWords(WINDOWS[label as keyof typeof WINDOWS]);
   return sm
     ? pairPx(label, value, 'meta', 6)
-    : Math.max(runPx(label, 'meta'), runPx(value, 'body'), runPx(window, 'meta'));
+    : Math.max(runPx(label, 'meta'), runPx(value, 'body'));
 }
 
 export interface StripLines {
@@ -311,7 +307,7 @@ export function stripLines(viewport: number, block: string = WIDEST.block): Stri
     }
   }
   const blockRoom = sm ? sum(tracks.slice(0, 3)) + 2 * 16 : tracks[0] + 16 + tracks[1];
-  const groups = epochGroupsPx(false, sm ? 10 : 5);
+  const groups = epochGroupsPx(false, sm ? 10 : 5, WIDEST, viewport);
   return {
     first: {
       block: px(pairPx('Tip', block, 'meta', 6)),
@@ -322,7 +318,10 @@ export function stripLines(viewport: number, block: string = WIDEST.block): Stri
     epoch: wrapLines(
       [
         { name: 'epoch and bar', px: groups.bar },
-        { name: 'position and time left', px: groups.position },
+        {
+          name: viewport >= POSITION_FROM ? 'position and time left' : 'time left',
+          px: groups.position,
+        },
       ],
       6,
       line

@@ -532,24 +532,20 @@ describe('the header as drawn is the header its budget counts', () => {
 // 299.8 → 285.4 with the live dot. No other line wraps differently.
 describe('the vitals strip per width, at its widest real content', () => {
   it('is one row at 1280 and wraps as before at 1024 and 768, each item whole', () => {
-    // re-pinned (polish 2026-11-26, 2.1): a vital's value column is as wide as the window under it
-    // where the window is the wider (`600 blocks` under `99.99 s`, `this epoch` under `999.99 P`):
-    // 1,217.8 of 1,232 at 1280, still one row
     expect(stripFromMd(1280)).toEqual([
       {
         items: ['block', 'epoch', 'block time', 'hash rate', 'difficulty', 'live'],
-        px: 1217.8,
+        px: 1199.8,
       },
     ]);
     expect(stripFromMd(1024)).toEqual([
-      { items: ['block', 'epoch', 'block time', 'hash rate'], px: 934.4 },
-      { items: ['difficulty', 'live'], px: 259.4 },
+      { items: ['block', 'epoch', 'block time', 'hash rate'], px: 921.2 },
+      { items: ['difficulty', 'live'], px: 254.6 },
     ]);
-    // at 768 the block time no longer joins the first line (557.8 + 24 + 158 = 739.8 of 736): the
-    // three mining figures and Live share the second
+    // at 768 the block time now joins the first line (557.8 + 24 + 144.8 = 726.6 of 736)
     expect(stripFromMd(768)).toEqual([
-      { items: ['block', 'epoch'], px: 557.8 },
-      { items: ['block time', 'hash rate', 'difficulty', 'live'], px: 636 },
+      { items: ['block', 'epoch', 'block time'], px: 726.6 },
+      { items: ['hash rate', 'difficulty', 'live'], px: 449.2 },
     ]);
     for (const w of [1280, 1024, 768])
       for (const line of stripFromMd(w)) expect(line.px).toBeLessThanOrEqual(contentPx(w));
@@ -570,7 +566,10 @@ describe('the vitals strip per width, at its widest real content', () => {
     expect(stripLine(320, widest)).toEqual([{ items: ['block', 'epoch'], px: 266.4 }]);
   });
 
-  it('holds the home page’s three lines below md; the epoch takes two from 360 down', () => {
+  // Re-pinned (polish 2026-11-26, the lead's follow-up B): the epoch took two lines from 360 down
+  // at its widest (340.8 px), and so, with an index of four digits, the strip grew 22 px when the
+  // stats answered. Below 375 the position is not drawn, by the width: one line at every width.
+  it('holds the home page’s three lines below md; the epoch one line at every width', () => {
     const at = Object.fromEntries([640, 390, 360, 320].map((w) => [w, stripLines(w)]));
     for (const [w, s] of Object.entries(at)) {
       // line 1: the block in its tracks, Live in the last
@@ -586,17 +585,19 @@ describe('the vitals strip per width, at its widest real content', () => {
     expect(at[390].epoch).toEqual([
       { items: ['epoch and bar', 'position and time left'], px: 340.8 },
     ]);
-    for (const w of [360, 320])
-      expect(at[w].epoch).toEqual([
-        { items: ['epoch and bar'], px: 134.4 },
-        { items: ['position and time left'], px: 200.4 },
-      ]);
+    // the widest line stands whole from 375 (340.8 of 343 px) …
+    expect(stripLines(375).epoch).toEqual([
+      { items: ['epoch and bar', 'position and time left'], px: 340.8 },
+    ]);
+    expect(340.8).toBeLessThanOrEqual(contentPx(375));
+    // … and below it the position gives way: the epoch, its bar and the time left, one line
+    for (const w of [374, 360, 320])
+      expect(stripLines(w).epoch).toEqual([{ items: ['epoch and bar', 'time left'], px: 241.2 }]);
     // at 320 the hash rate's value (92.4) is wider than a third of the line (85.33): its track
     // keeps it and the other two share the rest, 81.8 each
     expect(at[320].mining.tracks).toEqual([81.8, 92.4, 81.8]);
     expect(at[360].mining.tracks).toEqual([98.67, 98.67, 98.67]);
-    // re-pinned (polish 2.1): from 640 a figure's value column holds its window (`600 blocks`)
-    expect(at[640].mining.tracks).toEqual([150, 163.2, 150]);
+    expect(at[640].mining.tracks).toEqual([136.8, 163.2, 145.2]);
   });
 });
 
@@ -711,9 +712,7 @@ describe('the classes and sources the budget reads', () => {
     const [label, value] = Array.from(block.children);
     expect(label).toHaveClass('text-meta', 'md:text-small');
     expect(value).toHaveClass('text-body');
-    // re-pinned (polish 2026-11-26, 2.1): a vital is a two-column grid, its window under its
-    // value; the label and the value keep their gap as the grid's column gap
-    expect(block).toHaveClass('gap-x-1.5', 'md:gap-x-2');
+    expect(block).toHaveClass('gap-1.5', 'md:gap-2');
     const epoch = screen.getByTestId('vitals-epoch');
     expect(epoch).toHaveClass('gap-x-1.5', 'md:gap-x-2');
     expect(screen.getByTestId('vitals-epoch-bar')).toHaveClass('text-meta', 'md:text-small');

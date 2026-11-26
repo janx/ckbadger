@@ -50,18 +50,25 @@ describe('the home page: a quantity twice is two named windows', () => {
    * window: it is the tip's place, which its own words state (`246 / 1,590 ≈ 3h 8m left`).
    */
   function figures() {
+    // a vital states its window in words, the group's description (the lead's ruling: the strip
+    // draws no second line); a tile prints it under its headline
     const vitals = [
       ...document.querySelectorAll<HTMLElement>('[data-vital]:not([data-vital="Epoch"])'),
-    ].map((v) => ({
-      name: v.getAttribute('data-vital')!,
-      window: v.querySelector('[data-window]')?.textContent ?? null,
-    }));
+    ].map((v) => {
+      const described = v.getAttribute('aria-describedby');
+      return {
+        name: v.getAttribute('data-vital')!,
+        window: described ? document.getElementById(described)!.textContent : null,
+        printed: v.querySelector('[data-window]') !== null,
+      };
+    });
     const tiles = [...document.querySelectorAll<HTMLElement>('figure')]
       .filter((f) => f.querySelector('figcaption'))
       .map((f) => ({
         // a home tile's title is its link to the full chart
         name: f.querySelector('figcaption a')!.textContent!,
         window: f.querySelector('[data-window]')?.textContent ?? null,
+        printed: f.querySelector('[data-window]') !== null,
       }));
     return [...vitals, ...tiles];
   }
@@ -94,9 +101,23 @@ describe('the home page: a quantity twice is two named windows', () => {
     for (const [name, windows] of twice) {
       expect(new Set(windows).size, name).toBe(windows.length);
       // the strip's recent blocks, the tile's last full day by its date
-      expect(windows[0], name).toBe('600 blocks');
+      expect(windows[0], name).toBe('over the last 600 blocks');
       expect(windows[1], name).toMatch(/^\d{2}\/\d{2}$/);
     }
+  });
+
+  it('prints the window where the second answer stands, the tile, and keeps the strip one line', async () => {
+    await renderHome();
+    const all = figures();
+    // the tiles print theirs; the strip's vitals state theirs in words only
+    for (const f of all.slice(4)) expect(f.printed, f.name).toBe(true);
+    for (const f of all.slice(0, 4)) expect(f.printed, f.name).toBe(false);
+    expect(screen.getByTestId('home-block-time').querySelector('[data-window]')).toHaveTextContent(
+      /^\d{2}\/\d{2}$/
+    );
+    expect(screen.getByTestId('home-hash-rate').querySelector('[data-window]')).toHaveTextContent(
+      /^\d{2}\/\d{2}$/
+    );
   });
 
   it('keeps one of each pair that read against each other: the full day', async () => {

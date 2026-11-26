@@ -87,15 +87,18 @@ The 640–767 band has one content width to design for. Below 640 the container 
   widest block number the lists budget (`lib/list-bounds.ts` `WIDEST_BLOCK_NUMBER`, `#99,999,999`:
   one bound for one quantity) that line is 266.4 of 328 px at 360 and 266.4 of 288 at 320 (its
   first label is "Tip": the strip's figures are the tip's, never read against a block page's own);
-  it is 60 px tall at 390 (44 before each vital stated its window, below). On the home page the epoch's line breaks between its two groups, the epoch
-  with its bar and its position with the time left, never inside either, where the line cannot
-  hold both (340.8 px at the widest content: at 360 and below). From `md` the row wraps by whole items: one line at 1280 (1,217.8 of 1,232 px at the
+  it is 44 px tall at 390. On the home page the epoch's line is one line at every width: its
+  position (`1,799 / 1,800`) is drawn from 375 px, where the line at its widest content (340.8 px)
+  stands whole; below 375 the epoch, its bar and the time left stand alone (polish 2026-11-26: the
+  line had broken between its groups at 360 and below, and with an index of four digits the strip
+  grew 22 px when the figures arrived). From `md` the row wraps by whole items: one line at 1280 (1,215.4 of 1,232 px at the
   widest), the difficulty and the live mark on a second line at 1024, the block and the epoch on
-  the first and the mining figures and the live mark on the second at 768. Each vital states its
-  window under its value (polish 2026-11-26, 2.1: `now`, `600 blocks`, `this epoch`; the value's
-  column as wide as the wider of the two), and a loading vital is drawn in the loaded vital's
-  parts and line boxes, so the strip's height never changes when the figures arrive: 64 px at
-  1440, 115 at 1024 and 768, 159 on the home page at 390.
+  the first and the mining figures and the live mark on the second at 768. Each vital states the
+  window its value covers in words, in its `title` and as its accessible description, never as a
+  second line (polish 2026-11-26, 2.1: `over the last 600 blocks`, `in this epoch`, `now`; the home
+  page's tiles, where a second answer stands, print theirs), and a loading vital is drawn in the
+  loaded vital's markup and line boxes, so the strip's height never changes when the figures
+  arrive.
 - **Status line** (every page; `components/layout/status-line.tsx`): the terminal session's last
   row, fixed at the foot of the window, 26 px on the elevated ground under a 1 px line; `body`
   keeps 26 px of bottom padding so no page ends under it. From `md` up it is one row — the mode
@@ -220,15 +223,15 @@ The 640–767 band has one content width to design for. Below 640 the container 
   hyphen (`597,000-byte`) is one unit too; a block height (`#21,114,698`) is one word already. A
   separator dot never ends a line: the break falls before it, the dot held to what follows it
   (`unitText` in a string, `Separated` before an element, `Dotted` in a list). A way onward is one
-  unit of its line where the line holds it, wrapping between its words only where it is wider.
-- **How a sentence breaks** (polish 2026-11-26, 4.5): one rule in `app/globals.css`, no wrap class
-  on a page (`__tests__/lib/sentence-wrap-gate.test.tsx`). Running text (a paragraph, a lede,
-  anything on the measure) wraps `text-wrap-style: pretty`, so its last line is not one word; a
-  heading and a `#` comment's line wrap `balance`. A
+  unit of its line where the line holds it, wrapping between its words only where it is wider. A
   full id in a page's head (a name plate, an asset's id under its title) stands on one line where
   the measured line holds it, else in equal lines, each one unit (a hash as `0x` and 32 digits,
   then the last 32 indented 2ch; an address in as few equal lines as hold it), never a scroller;
   full ids in the evidence tier and in tables keep their own-box scroller.
+- **How a sentence breaks** (polish 2026-11-26, 4.5): one rule in `app/globals.css`, no wrap class
+  on a page (`__tests__/lib/sentence-wrap-gate.test.tsx`). Running text (a paragraph, a lede,
+  anything on the measure) wraps `text-wrap-style: pretty`, so its last line is not one word; a
+  heading and a `#` comment's line wrap `balance`.
 - **Formats** (`frontend/lib/shorten.ts`, `frontend/lib/format-unit.ts`; UI review 2026-11-14,
   U-09, CH-14, PA-22; readability 2026-11-18, R9): a shortened id has three sizes, counted in
   characters of the value as written (`0x` and `ckb1` included). A hash is `head` 12…8, `row`

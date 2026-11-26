@@ -21,11 +21,11 @@ import {
 describe('windowWords: a window in words, one way', () => {
   it('says now, this epoch, the day by its date, the hour, and the last blocks by their count', () => {
     expect(windowWords(NOW)).toBe('now');
-    expect(windowWords(THIS_EPOCH)).toBe('this epoch');
+    expect(windowWords(THIS_EPOCH)).toBe('in this epoch');
     expect(windowWords(dayWindow('11/26'))).toBe('11/26');
     expect(windowWords(hourWindow('17:00'))).toBe('17:00');
-    expect(windowWords(blocksWindow(1_000))).toBe('1,000 blocks');
-    expect(windowWords(LAST_RECENT_BLOCKS)).toBe('600 blocks');
+    expect(windowWords(blocksWindow(1_000))).toBe('over the last 1,000 blocks');
+    expect(windowWords(LAST_RECENT_BLOCKS)).toBe('over the last 600 blocks');
   });
 
   it('refuses a day or an hour with no words, and a window of fewer than two blocks', () => {

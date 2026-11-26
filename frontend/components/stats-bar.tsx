@@ -1,5 +1,6 @@
 'use client';
 
+import { useId, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { usePathname } from '@/src/navigation';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
@@ -19,7 +20,6 @@ import {
   windowWords,
   type FigureWindow,
 } from '@/lib/figure-window';
-import { WindowNote } from '@/components/ui/window-note';
 
 /**
  * The chain vitals strip under the header, on every page: block, epoch progress, block time, hash
@@ -96,18 +96,9 @@ const PLACE: Record<PhoneForm, { block: string; line: string; live: string; home
   line: { block: '', line: '', live: '', homeOnly: 'max-md:hidden' },
 };
 
-/**
- * A vital's three parts: its label, its value and, under the value, the window the value covers
- * (polish 2026-11-26, 2.1: `WindowNote`). `INLINE` is a pair, the label beside the value, the window
- * under the value (a two-column grid: its baseline the first line's); a mining figure (`STACKED`)
- * stacks the three below 640 px and is the same pair from 640 px up. The strip's row keeps one
- * height from the first paint: a loading vital is drawn in the same parts (`LoadingVital`).
- */
-const INLINE = 'grid grid-cols-[auto_auto] items-baseline justify-start gap-x-1.5 md:gap-x-2';
-const STACKED =
-  'flex flex-col gap-px sm:grid sm:grid-cols-[auto_auto] sm:items-baseline sm:justify-start sm:gap-x-1.5 sm:gap-y-0 md:gap-x-2';
-/** The window's place: under the value, in the value's column where the vital is a pair. */
-const WINDOW_PLACE = 'col-start-2';
+/** A mining figure: label over value below 640 px, label beside value from 640 px up. */
+const STACKED = 'flex flex-col gap-px sm:flex-row sm:items-baseline sm:gap-1.5 md:gap-2';
+const INLINE = 'flex items-baseline gap-1.5 md:gap-2';
 
 /**
  * A vital's name: a label (the shared lane's ruling, the ink and size round: decided, the label of a
@@ -130,6 +121,14 @@ const POSITION = 'text-text text-meta md:text-small tabular-nums';
  * value is the link where the vital has a page (the shared lane's ruling: the label and the value
  * were one link, so the label was link text in the quiet ink, on every page): in the inline look,
  * underlined at rest so a reader sees it is a link, named by the label and the value.
+ *
+ * Its window (polish 2026-11-26, 2.1; lib/figure-window) is a required field, stated in words
+ * (`windowWords`, the words a home tile's `WindowNote` prints) in the item's `title` and as the
+ * accessible description of the item, a group named by its label; the strip prints no second line:
+ * one line per item on every page (the lead's ruling: a note under four of the five items made the
+ * header 17 px taller on every page, and `now` beside the live mark, `in this epoch` beside the
+ * epoch, said nothing new). Where a second answer stands, the home page's tiles, the tile prints its
+ * window.
  */
 export function Vital({
   label,
@@ -144,30 +143,69 @@ export function Vital({
   /** `block` is line 1's inline pair; a mining figure stacks below 640 px. */
   layout: 'block' | 'mining';
   value: string;
-  /** What the value covers, printed under it: required, as every figure's (lib/figure-window). */
+  /** What the value covers: required, as every figure's (lib/figure-window); in words, not drawn. */
   window: FigureWindow;
   form: PhoneForm;
 }) {
   const flare = usePhosphor(value);
   return (
-    <div data-vital={label} className={vitalClass(layout, form)}>
+    <VitalBox label={label} value={value} window={window} layout={layout} form={form}>
       <span className={LABEL}>{label}</span>
       <span className={cn(VALUE, flare)}>
         {href ? (
-          <Link href={href} look="inline" aria-label={`${label} ${value}, ${windowWords(window)}`}>
+          <Link href={href} look="inline" aria-label={`${label} ${value}`}>
             {value}
           </Link>
         ) : (
           value
         )}
       </span>
-      <WindowNote window={window} className={WINDOW_PLACE} />
-    </div>
+    </VitalBox>
   );
 }
 
-function vitalClass(layout: 'block' | 'mining', form: PhoneForm): string {
-  return layout === 'block' ? cn(INLINE, PLACE[form].block) : cn(STACKED, PLACE[form].homeOnly);
+/**
+ * A vital's box, loaded or loading: its layout's classes, and its window in words, the `title`
+ * (`Block time 11.20 s over the last 600 blocks`) and the description of the group it is (`over
+ * the last 600 blocks`, from a hidden node the group points to).
+ */
+function VitalBox({
+  label,
+  value,
+  window,
+  layout,
+  form,
+  loading = false,
+  children,
+}: {
+  label: string;
+  value: string | null;
+  window: FigureWindow;
+  layout: 'block' | 'mining';
+  form: PhoneForm;
+  loading?: boolean;
+  children: ReactNode;
+}) {
+  const words = windowWords(window);
+  const describedBy = useId();
+  return (
+    <div
+      data-vital={loading ? undefined : label}
+      data-vital-loading={loading ? label : undefined}
+      role="group"
+      aria-label={label}
+      aria-describedby={describedBy}
+      title={[label, value, words].filter((part) => part !== null).join(' ')}
+      className={
+        layout === 'block' ? cn(INLINE, PLACE[form].block) : cn(STACKED, PLACE[form].homeOnly)
+      }
+    >
+      {children}
+      <span id={describedBy} hidden>
+        {words}
+      </span>
+    </div>
+  );
 }
 
 /**
@@ -273,10 +311,9 @@ function readEpoch(raw: string, block: number): { epoch: EpochInfo } | { error: 
 /**
  * Epoch number, its progress in block characters, `index / length` and the time left — or why it
  * can't. Two groups, each one unbroken line: the epoch with its bar, and its position with the
- * time left. On the home page below md the line holds both only where it is wide enough (readability
- * F3-f: at its widest, `99,999`, `1,799 / 1,800` and `≈ 23h 59m left`, 340.8 px, past the 328 px
- * line at 360), and there the position and the time left take the next line, never broken inside;
- * the parts never stack into a column. From md the strip's row puts the epoch on a line that holds
+ * time left. On the home page below md the line holds both from 375 px up (readability F3-f: at its
+ * widest, `99,999`, `1,799 / 1,800` and `≈ 23h 59m left`, 340.8 px); below 375 the position is not
+ * drawn (`POSITION_PLACE`), so the line never wraps; the parts never stack into a column. From md the strip's row puts the epoch on a line that holds
  * it whole (410 px at its widest). With the tip at genesis (a fresh chain that has mined nothing)
  * the header states the zero epoch, `0 / 0`: no length, so no bar, and in the bar's place the
  * reason.
@@ -339,7 +376,7 @@ function EpochVital({
       {/* the epoch's position and time left: the home page's below md (the link's label says
           them on every page) */}
       <span className={cn(EPOCH_GROUP, PLACE[form].homeOnly)}>
-        <span className={POSITION}>
+        <span className={cn(POSITION, POSITION_PLACE)}>
           {index} / {length}
         </span>
         <span className={POSITION}>{estimatedLeft === null ? '—' : `≈ ${estimatedLeft} left`}</span>
@@ -347,6 +384,19 @@ function EpochVital({
     </div>
   );
 }
+
+/**
+ * The epoch's position (`1,799 / 1,800`) is drawn from 375 px up (polish 2026-11-26, the lead's
+ * follow-up B, the narrow-width rule: content adapts, it never wraps or jumps). The home page's
+ * epoch line at its widest real content — a five-digit epoch with its bar, `1,799 / 1,800` and
+ * `≈ 23h 59m left` — is 340.8 px and needs 372.8 px of window; below that the line would wrap into
+ * two whenever the data is wide (an index of four digits, from block 1,000 of an epoch on), so the
+ * strip's height would follow the data and jump when the stats answer. The position is the part
+ * the line gives up: the bar draws the same progress and the time left says what a reader asks;
+ * the epoch's link still names the position. By a width, never by the data: loading and loaded
+ * lines are one line at every width.
+ */
+const POSITION_PLACE = 'hidden min-[375px]:inline';
 
 /** One of the epoch's two groups: never broken inside, its parts as far apart as the epoch's. */
 const EPOCH_GROUP = 'flex items-center gap-x-1.5 whitespace-nowrap md:gap-x-2';
@@ -413,8 +463,8 @@ function VitalsError({ message, form }: { message: string; form: PhoneForm }) {
  * The vitals while the stats load, in the parts and the places the figures will take (lane A's
  * finding, polish 2026-11-26: the loading items were 20 px, the loaded 22, so the strip grew 45 →
  * 48 px when the stats answered and every page below it moved 3 px). Each is the loaded vital's
- * own markup — its label, its value's line in the value's voice, its window, which the vital
- * knows before its value — with the value's words a pulsing run of figure spaces as long as the
+ * own markup — its label, its value's line in the value's voice, its window in words, which the
+ * vital knows before its value — with the value's words a pulsing run of figure spaces as long as the
  * value as mainnet writes it today (`#21,116,610`, `15,367` with its bar, `467 / 1,800`,
  * `≈ 3h 18m left`, `10.55 s`, `66.02 PH/s`, `526.84 P`), so the line boxes, the widths, the row's
  * wrap and the strip's height are the loaded ones at every width.
@@ -459,11 +509,17 @@ function LoadingVital({
   form: PhoneForm;
 }) {
   return (
-    <div data-vital-loading={label} className={vitalClass(layout, form)}>
+    <VitalBox
+      label={label}
+      value={null}
+      window={WINDOWS[label]}
+      layout={layout}
+      form={form}
+      loading
+    >
       <span className={LABEL}>{label}</span>
       <LoadingValue figures={figures} />
-      <WindowNote window={WINDOWS[label]} className={WINDOW_PLACE} />
-    </div>
+    </VitalBox>
   );
 }
 
@@ -477,9 +533,7 @@ function EpochLoading({ form }: { form: PhoneForm }) {
         <EpochBar fraction={0} pending />
       </span>
       <span aria-hidden="true" className={cn(EPOCH_GROUP, 'invisible', PLACE[form].homeOnly)}>
-        {/* an index under 1,000, as for 1,000 of an epoch's 1,800 blocks: at 360 and below an
-            index of four digits wraps the loaded line (lane E's hand-back) */}
-        <span className={POSITION}>000 / 0,000</span>
+        <span className={cn(POSITION, POSITION_PLACE)}>000 / 0,000</span>
         <span className={POSITION}>≈ 0h 00m left</span>
       </span>
     </div>

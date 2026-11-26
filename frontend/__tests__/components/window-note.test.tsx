@@ -11,7 +11,7 @@ describe('WindowNote', () => {
       <WindowNote window={LAST_RECENT_BLOCKS} className="col-start-2" />
     );
     const note = container.firstElementChild!;
-    expect(note).toHaveTextContent(/^600 blocks$/);
+    expect(note).toHaveTextContent(/^over the last 600 blocks$/);
     expect(note).toHaveAttribute('data-window', 'blocks');
     expect(note).toHaveClass(
       'text-text-dim',

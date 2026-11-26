@@ -194,8 +194,7 @@ describe('VitalsStrip', () => {
   it('makes each vital’s value its link, in the inline look; its label a label beside it', async () => {
     vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
     render(<VitalsStrip />);
-    // re-pinned (polish 2026-11-26, 2.1): a vital's name says its window too
-    const tip = await screen.findByRole('link', { name: 'Tip #20,819,143, now' });
+    const tip = await screen.findByRole('link', { name: 'Tip #20,819,143' });
     expect(tip).toHaveTextContent(/^#20,819,143$/);
     expect(tip).toHaveClass('underline');
     expect(inkOf(tip)).toBe(BRIGHT);
@@ -205,8 +204,8 @@ describe('VitalsStrip', () => {
     expect(label).toHaveClass('text-meta', 'md:text-small');
     expect(inkOf(label)).toBe(QUIET);
     for (const [name, words] of [
-      ['Hash rate 93.91 PH/s, 600 blocks', '93.91 PH/s'],
-      ['Difficulty 850.46 P, this epoch', '850.46 P'],
+      ['Hash rate 93.91 PH/s', '93.91 PH/s'],
+      ['Difficulty 850.46 P', '850.46 P'],
     ] as const) {
       const link = screen.getByRole('link', { name });
       expect(link).toHaveTextContent(words);
@@ -456,9 +455,8 @@ describe('VitalsStrip', () => {
     expect(bar).toHaveClass('shrink-0');
     expect(bar.querySelector('[data-cells="5"]')).toHaveClass('sm:hidden');
     expect(bar.querySelector('[data-cells="10"]')).toHaveClass('hidden', 'sm:inline');
-    // Line 3: block time, hash rate, difficulty, one track each, label over value over window
-    // below 640 and label beside value, the window under the value, from 640 up (re-pinned,
-    // polish 2.1: the pair is a two-column grid, so the window stands under its value).
+    // Line 3: block time, hash rate, difficulty, one track each, label over value below 640 and
+    // label beside value from 640 up.
     const mining = [
       screen.getByText('Block time').parentElement as HTMLElement,
       vital(/Hash rate/),
@@ -466,7 +464,7 @@ describe('VitalsStrip', () => {
     ];
     for (const m of mining) {
       expect(m.className).not.toMatch(/col-span|col-start|row-start/);
-      expect(m).toHaveClass('flex-col', 'sm:grid', 'sm:items-baseline');
+      expect(m).toHaveClass('flex-col', 'sm:flex-row', 'sm:items-baseline');
     }
     // Document order is the md-up reading order: Live closes the row there.
     expect(Array.from(strip.children)).toEqual([block, epoch, ...mining, live]);
@@ -484,7 +482,7 @@ describe('VitalsStrip', () => {
     );
     const blockTime = screen.getByTestId('vitals-block-time-error');
     expect(blockTime.className).not.toMatch(/col-span/);
-    expect(blockTime).toHaveClass('flex-col', 'sm:grid');
+    expect(blockTime).toHaveClass('flex-col', 'sm:flex-row');
   });
 
   it('gives a failed fetch the whole first line', async () => {
@@ -515,18 +513,19 @@ describe('VitalsStrip', () => {
     expect(block).toHaveClass('col-span-2', 'sm:col-span-3');
     expect(epoch).toHaveTextContent('Epoch');
     expect(epoch).toHaveClass('col-span-3', 'sm:col-span-4');
-    // re-pinned (polish 2026-11-26, 2.1): each with its window, which it knows before its value
+    // re-pinned (polish 2026-11-26, 2.1): a loading vital is the loaded one's markup, its value a
+    // pulsing run, and it states the window it knows before its value in its title
     expect(mining.map((m) => m.firstElementChild!.textContent)).toEqual([
       'Block time',
       'Hash rate',
       'Difficulty',
     ]);
-    expect(mining.map((m) => m.querySelector('[data-window]')!.textContent)).toEqual([
-      '600 blocks',
-      '600 blocks',
-      'this epoch',
+    expect(mining.map((m) => m.getAttribute('title'))).toEqual([
+      'Block time over the last 600 blocks',
+      'Hash rate over the last 600 blocks',
+      'Difficulty in this epoch',
     ]);
-    for (const m of mining) expect(m).toHaveClass('flex-col', 'sm:grid');
+    for (const m of mining) expect(m).toHaveClass('flex-col', 'sm:flex-row');
   });
 
   it('keeps every vital whole: each is one element, and the epoch never stacks', async () => {
@@ -776,5 +775,69 @@ describe('VitalsStrip while the stats load: the loaded strip’s boxes (polish 2
       expect(v.textContent).toMatch(/^\u2007+$/);
       expect(v).toHaveAttribute('aria-hidden', 'true');
     }
+  });
+});
+
+// Polish 2026-11-26, 2.1, the lead's follow-up A: a vital's window is a required field, stated in
+// words — `windowWords`, the words a home tile prints under its headline — in the item's `title` and
+// as the accessible description of the item, a group named by its label. The strip prints no second
+// line: one line per item, on every page.
+describe('VitalsStrip states each vital’s window in words, and draws none (polish 2026-11-26)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    nav.pathname = '/';
+    useRealtimeStore.setState({ socketStatus: 'down', isConnected: false, socketHeld: false });
+  });
+  afterEach(() => act(() => useRealtimeStore.getState().reset()));
+
+  it('names each window in the vital’s title and description', async () => {
+    vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
+    render(<VitalsStrip />);
+    const strip = await screen.findByRole('region', { name: 'Chain vitals' });
+    await waitFor(() => expect(strip).toHaveTextContent('#20,819,143'));
+    const said = [
+      ['Tip', 'Tip #20,819,143 now', 'now'],
+      ['Block time', 'Block time 8.43 s over the last 600 blocks', 'over the last 600 blocks'],
+      ['Hash rate', 'Hash rate 93.91 PH/s over the last 600 blocks', 'over the last 600 blocks'],
+      ['Difficulty', 'Difficulty 850.46 P in this epoch', 'in this epoch'],
+    ] as const;
+    for (const [label, title, words] of said) {
+      const group = within(strip).getByRole('group', { name: label });
+      expect(group).toHaveAttribute('title', title);
+      expect(group).toHaveAccessibleDescription(words);
+    }
+    // nothing drawn: no window note in the strip, the words only in the hidden node described by
+    for (const [label, , words] of said) {
+      const group = within(strip).getByRole('group', { name: label });
+      const node = group.querySelector(`[id="${group.getAttribute('aria-describedby')}"]`)!;
+      expect(node).toHaveAttribute('hidden');
+      expect(node).toHaveTextContent(words);
+      const drawn = [...group.children].filter((c) => !c.hasAttribute('hidden'));
+      expect(drawn.map((c) => c.textContent).join(' '), label).not.toContain(words);
+    }
+    expect(strip.querySelector('[data-window]')).toBeNull();
+  });
+
+  // The lead's follow-up B, the narrow-width rule: the home page's epoch line at its widest real
+  // content (340.8 px) needs 372.8 px of window; below 375 the position is not drawn, by a width,
+  // never by the data, so the line never wraps and the strip's height never follows the data.
+  it('draws the epoch’s position from 375 px up, loading and loaded alike', async () => {
+    vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
+    const loading = render(<VitalsStrip />);
+    const placeholder = loading.container.querySelector('[data-vital-loading="Epoch"]')!;
+    expect(within(placeholder as HTMLElement).getByText('000 / 0,000')).toHaveClass(
+      'hidden',
+      'min-[375px]:inline'
+    );
+    loading.unmount();
+    vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
+    render(<VitalsStrip />);
+    const epoch = await screen.findByTestId('vitals-epoch');
+    expect(within(epoch).getByText('246 / 1,590')).toHaveClass('hidden', 'min-[375px]:inline');
+    // the time left stays at every width, and the link still names the position
+    expect(within(epoch).getByText('≈ 3h 8m left')).not.toHaveClass('hidden');
+    expect(within(epoch).getByRole('link')).toHaveAccessibleName(
+      'Epoch 15,168, block 246 of 1,590, about 3h 8m left'
+    );
   });
 });

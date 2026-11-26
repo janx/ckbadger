@@ -4,14 +4,16 @@
  * or nothing, said why: the header strip's `Block time 11.52 s` (the last 600 blocks) over the
  * tile's `9.59 s` (a day's average), `Hash rate 66.22 PH/s` over `66.02 PH/s`. A figure that shows a
  * number (the header strip's `Vital`, a home tile's `ChartFigure`) takes its window as a required
- * field and prints it with `WindowNote` (components/ui/window-note.tsx): under the number, in the
- * quiet ink, at the meta step.
+ * field. Its words are `windowWords`'s, one source: a tile prints them with `WindowNote`
+ * (components/ui/window-note.tsx), under the number, in the quiet ink, at the meta step; the strip
+ * states them in a vital's `title` and accessible description and prints no second line (the
+ * lead's ruling on lane E: the header keeps one line per item on every page).
  *
  * - `now`: a live value, read at the tip (the tip itself);
  * - `epoch`: a value of the epoch the tip is in (its difficulty, which the epoch fixes);
  * - `day`: a complete UTC+8 day's value, named by its date as the day's chart labels it (`11/26`);
  * - `hour`: a complete hour's value, named by its hour as the hour's chart labels it (`17:00`);
- * - `blocks`: the last blocks up to the tip, named by their count (`600 blocks`).
+ * - `blocks`: the last blocks up to the tip, named by their count (`over the last 600 blocks`).
  *
  * A window is what its API field covers, read from the code that computes it, never guessed.
  */
@@ -33,12 +35,7 @@ export const THIS_EPOCH: FigureWindow = { kind: 'epoch' };
  */
 export const RECENT_BLOCKS = 600;
 
-/**
- * The window of the header strip's block time and hash rate: the last `RECENT_BLOCKS` blocks, named
- * by their count. "600 blocks", not "last 600 blocks": under the strip's values at its widest real
- * content the longer words would push the live mark to a second row at 1280
- * (`__tests__/components/shell-budget.test.tsx`).
- */
+/** The window of the header strip's block time and hash rate: the last `RECENT_BLOCKS` blocks. */
 export const LAST_RECENT_BLOCKS: FigureWindow = blocksWindow(RECENT_BLOCKS);
 
 /** A complete day's window, named by the label its chart gives the day. */
@@ -60,17 +57,21 @@ export function blocksWindow(count: number): FigureWindow {
   return { kind: 'blocks', count };
 }
 
-/** The window in words: `now`, `this epoch`, the day's date, the hour, `<count> blocks`. */
+/**
+ * The window in words, as they read after the figure (`Hash rate 66.02 PH/s over the last 600
+ * blocks`, `Difficulty 526.84 P in this epoch`, `Tip #21,116,858 now`; a tile's `10.25 s` and, under
+ * it, `11/26`): `now`, `in this epoch`, the day's date, the hour, `over the last <count> blocks`.
+ */
 export function windowWords(window: FigureWindow): string {
   switch (window.kind) {
     case 'now':
       return 'now';
     case 'epoch':
-      return 'this epoch';
+      return 'in this epoch';
     case 'day':
     case 'hour':
       return window.label;
     case 'blocks':
-      return `${window.count.toLocaleString('en-US')} blocks`;
+      return `over the last ${window.count.toLocaleString('en-US')} blocks`;
   }
 }
