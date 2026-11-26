@@ -6,7 +6,6 @@ import { ActivityRow, ActivityTitle, activityTitleText } from '@/components/acti
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
 import { FilterChips } from '@/components/ui/filter-chips';
 import { Pager } from '@/components/ui/pager';
-import { cssVars, STREAM_COLORS } from '@/lib/design-tokens';
 import { KIND_FILTER_LABEL, kindColor, kindFilterValues, kindWords } from '@/lib/kind-filter';
 import { activityFilterCounts, previousChainDay } from '@/lib/activity-stats';
 import { useInfiniteQuery } from '@tanstack/react-query';
@@ -25,7 +24,7 @@ import { DEFAULT_PAGE_SIZE } from '@/lib/pagination';
 import { usePageSize } from '@/hooks/usePageSize';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { useClockTime } from '@/components/ui/utc8-date';
-import { countNoun } from '@/lib/format-count';
+import { NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 const POLL_INTERVAL_MS = 10_000;
@@ -409,11 +408,10 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
 
   const initialError = !awaited && !!error && visibleItems.length === 0;
   const emptyState = !awaited && !error && visibleItems.length === 0;
-  const hasPending = live.waiting > 0;
 
   return (
     <div className="space-y-4">
-      <div ref={live.topRef} />
+      <NewRowsTop ref={live.topRef} />
 
       {head.error && visibleItems.length > 0 && (
         <div className="border-base-border bg-base-surface/90 text-text-dim text-small border px-3 py-2 font-mono">
@@ -433,22 +431,9 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
           data-testid="activities-stream-sticky-stack"
           className={cn('sticky z-30', BELOW_STICKY_HEADER)}
         >
-          {hasPending && (
-            <button
-              type="button"
-              onClick={live.show}
-              aria-label={`${live.waiting} new ${countNoun(live.waiting, 'activity', 'activities')}`}
-              className="border-jade/10 w-full border-y bg-[color:var(--bar)] px-4 py-1.5 text-left transition-colors hover:bg-[color:var(--bar-hover)] sm:py-2"
-              style={cssVars({
-                '--bar': STREAM_COLORS.pending,
-                '--bar-hover': STREAM_COLORS.pendingHover,
-              })}
-            >
-              <span className="text-text text-small">
-                {live.waiting} new {countNoun(live.waiting, 'activity', 'activities')} · Show at top
-              </span>
-            </button>
-          )}
+          {/* the one line of a list that follows the head (the blocks and transactions lists'
+              too): the rows that came above while the reader was down the stream */}
+          <NewRowsLine count={live.waiting} noun={['activity', 'activities']} onShow={live.show} />
 
           <ActivityStreamToolbar
             selectedFilter={selectedFilter}

@@ -22,9 +22,19 @@ function scrollTo(y: number) {
   });
 }
 
+/** A query client of the page's own, the vitals in it as the status line would have read them. */
+function clientWith() {
+  const client = createTestQueryClient();
+  function wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  return { client, wrapper };
+}
+
 function renderLive(initial: Partial<LiveHeadOptions<Row>> & { rows: readonly Row[] | undefined }) {
   return renderHook((props: LiveHeadOptions<Row>) => useLiveHead(props), {
     initialProps: { rowKey, list: 'blocks', follow: true, ...initial },
+    wrapper: clientWith().wrapper,
   });
 }
 
@@ -180,6 +190,66 @@ describe('useLiveHead', () => {
     expect(clearTimeoutSpy).toHaveBeenCalledWith(handle);
     setTimeoutSpy.mockRestore();
     clearTimeoutSpy.mockRestore();
+  });
+});
+
+// The one clock (polish M2): a page that is its own head is read again when the chain's tip moves,
+// the tip the page already knows (the vitals the status line reads, `['network-stats']`): the
+// hook reads no tip of its own.
+describe('useLiveHead · a page read again when the tip moves', () => {
+  const tipAt = (height: number, hash = `0x${height}`) => ({
+    latestBlock: height,
+    latestBlockHash: hash,
+  });
+  function renderPage() {
+    const { client, wrapper } = clientWith();
+    const readOnTip = vi.fn();
+    const hook = renderHook((props: LiveHeadOptions<Row>) => useLiveHead(props), {
+      initialProps: { rowKey, list: 'blocks', follow: true, rows: [row(3)], readOnTip },
+      wrapper,
+    });
+    // the query client tells its observers on its own clock (a timeout), so the vitals are
+    // written and that clock let run before anything is asked of the page
+    const vitals = async (height: number, hash?: string) => {
+      await act(async () => {
+        client.setQueryData(['network-stats'], tipAt(height, hash));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    };
+    return { ...hook, client, readOnTip, vitals };
+  }
+
+  it('reads the list again each time the tip moves, never for the tip it was first read under', async () => {
+    const { client, readOnTip, vitals } = renderPage();
+    // the hook asks nothing itself: the vitals are the status line's to read
+    expect(client.getQueryState(['network-stats'])?.fetchStatus ?? 'idle').toBe('idle');
+    await vitals(3);
+    expect(readOnTip).not.toHaveBeenCalled();
+    await vitals(4);
+    expect(readOnTip).toHaveBeenCalledTimes(1);
+    // the vitals read again with the tip where it was: nothing to read
+    await vitals(4);
+    expect(readOnTip).toHaveBeenCalledTimes(1);
+    await vitals(5);
+    expect(readOnTip).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads it again when a reorg replaces the tip at its height', async () => {
+    const { readOnTip, vitals } = renderPage();
+    await vitals(4, '0x4a');
+    await vitals(4, '0x4b');
+    expect(readOnTip).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads nothing while the list does not follow, and once when it follows again after the tip moved', async () => {
+    const { readOnTip, vitals, rerender } = renderPage();
+    await vitals(3);
+    rerender({ rowKey, list: 'blocks', follow: false, rows: [row(1)], readOnTip });
+    await vitals(4);
+    await vitals(5);
+    expect(readOnTip).not.toHaveBeenCalled();
+    rerender({ rowKey, list: 'blocks', follow: true, rows: [row(3)], readOnTip });
+    expect(readOnTip).toHaveBeenCalledTimes(1);
   });
 });
 

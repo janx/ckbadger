@@ -2,11 +2,15 @@
 
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { api } from '@/lib/api';
 
 /** How far down the page the reader still stands at its top, where new rows enter at once. */
 const NEAR_TOP_THRESHOLD_PX = 120;
 /** How long a row that just entered stays highlighted. */
 const ROW_HIGHLIGHT_DURATION_MS = 2_000;
+
+/** The ground of a row that just entered (`LiveHead.fresh`): the activity rows' own. */
+export const FRESH_ROW_CLASS = 'bg-jade/5';
 
 const NO_ROWS: readonly never[] = [];
 const NO_KEYS: ReadonlySet<string> = new Set();
@@ -171,6 +175,29 @@ export interface LiveHeadOptions<T> {
    * first. A list that does not (a later page) is drawn as read, and nothing waits.
    */
   follow: boolean;
+  /**
+   * A list that is its own head (a page, newest first): its read, asked again each time the
+   * chain's tip moves while the list follows it (`useKnownTip`). A stream reads its head apart
+   * (`useStreamHead`) and passes none.
+   */
+  readOnTip?: () => unknown;
+}
+
+/**
+ * The chain's tip as the page already knows it: the vitals the status line reads every 10 s
+ * (hooks/useNetworkStats.ts, `['network-stats']`), which the realtime socket also writes at each
+ * new block where a page holds it. Observed here, never read: one clock, no read of its own. Its
+ * height and hash, so a reorg that replaces the tip at its height moves it too; null until the
+ * vitals have answered.
+ */
+function useKnownTip(): string | null {
+  const { data } = useQuery({
+    queryKey: ['network-stats'],
+    queryFn: () => api.getNetworkStats(),
+    enabled: false,
+    select: (stats) => `${stats.latestBlock}:${stats.latestBlockHash}`,
+  });
+  return data ?? null;
 }
 
 /**
@@ -178,11 +205,34 @@ export interface LiveHeadOptions<T> {
  * and new ones stand above the drawn ones, a reader at the top of the page sees them enter,
  * highlighted for two seconds, and a row a reorg removed leave; a reader down the page keeps the
  * rows in view where they are, in order, and the new rows wait, counted (`waiting`), until the
- * reader lets them in (`show`) or is at the top when the next ones come. The list's reads are its
- * own (`useStreamHead` for a stream that reads its head apart); this decides only what is drawn.
+ * reader lets them in (`show`) or is at the top when the next ones come. A page that is its own
+ * head is read again when the chain's tip moves (`readOnTip`); a stream reads its head apart
+ * (`useStreamHead`). The reads are the list's own; this decides what is drawn, and when.
+ *
+ * The line that counts the waiting rows and the element `show` goes to are drawn by the list
+ * (components/ui/new-rows-line.tsx); a row in `fresh` is drawn on FRESH_ROW_CLASS.
  */
-export function useLiveHead<T>({ rows, rowKey, list, follow }: LiveHeadOptions<T>): LiveHead<T> {
+export function useLiveHead<T>({
+  rows,
+  rowKey,
+  list,
+  follow,
+  readOnTip,
+}: LiveHeadOptions<T>): LiveHead<T> {
   const latest = rows ?? NO_ROWS;
+
+  // a page's head: read again when the tip moves while it follows (the tip it was first read
+  // under is its own; a tip that moved while it did not follow, on a later page, is read when it
+  // follows again)
+  const tip = useKnownTip();
+  const readTip = useRef<string | null>(null);
+  useEffect(() => {
+    if (!readOnTip || !follow || tip === null) return;
+    const before = readTip.current;
+    readTip.current = tip;
+    if (before !== null && before !== tip) void readOnTip();
+  }, [readOnTip, follow, tip]);
+
   const [nearTop, setNearTop] = useState(() => {
     if (typeof window === 'undefined') {
       return true;
