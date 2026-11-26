@@ -1,5 +1,5 @@
 import { SHEETS } from '@/components/transaction/tx-structure';
-import { boxPx, containerContentPx } from '@/__tests__/utils/tailwind-box';
+import { containerContentPx } from '@/__tests__/utils/tailwind-box';
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { LARGEST_TX_BYTES } from '@/lib/list-bounds';
 import { occupiedBytesText } from '@/lib/occupied';
@@ -57,6 +57,41 @@ describe('CellTile occupied wording (TX-19)', () => {
     const tile = screen.getByTestId('tile');
     expect(tile).toHaveTextContent('occupied 195 B');
     expect(tile).not.toHaveTextContent('occupied 195.00000000');
+  });
+
+  // Polish 2026-11-26, lane C (finding 3.1, B14): each tile ended with a 40 × 4 px bar of its
+  // occupied capacity over its capacity, said nowhere: the same 61 B was full on a 62 CKB cell, a
+  // fifth on a 299 CKB one and nothing on a 56,393 CKB one. The tile states the fact in words, its
+  // capacity on the content row and its occupied bytes on the last, and draws no unlabelled bar.
+  it.each([
+    ['62 CKB', '6200000000'],
+    ['299 CKB', '29900000000'],
+    ['56,393.93969255 CKB', '5639393969255'],
+  ])('states a cell of %s occupying 61 B in words, with no unlabelled bar', (_, capacity) => {
+    render(
+      <CellTile
+        cell={sealedTile({
+          id: 'in:0',
+          testId: 'tile',
+          href: '/cell/0x-0',
+          label: 'input 0',
+          owner: 'owner',
+          lockKind: 'Default Lock',
+          kind: 'ckb',
+          content: 'CKB',
+          capacity,
+          occupiedBytes: '61',
+          state: 'consumed',
+        })}
+      />
+    );
+    const [, , content, occupied] = tileRows(screen.getByTestId('tile'));
+    expect(content.text).toHaveTextContent(/CKB$/);
+    expect(occupied.text).toHaveTextContent(/^occupied 61 B/);
+    // no bar: no track, no fill, nothing drawn without its words
+    expect(
+      occupied.row.querySelector('.bg-bar-track, .scan-fill, [aria-hidden="true"]')
+    ).toBeNull();
   });
 
   // B4 second fix round (review-rules-fixes-logic NOTE 4, the coordinator's item 10): a cell's
@@ -543,20 +578,19 @@ describe('CellTile: one mark column, one text edge (C11)', () => {
     expect(capacity.querySelector('[data-ckb-amount]')).toHaveClass('whitespace-nowrap');
   });
 
-  // Round 2: the cell's state is the last row's right end again, beside the bar and the bytes; the
-  // tile's right edge reads, top to bottom, nothing, the lock's kind, the capacity, the state.
-  it('draws the occupied bar and its bytes on the fourth row, the cell’s state at its right end', () => {
+  // Round 2: the cell's state is the last row's right end again, beside the bytes; the tile's
+  // right edge reads, top to bottom, nothing, the lock's kind, the capacity, the state.
+  // Re-pinned on purpose (polish 2026-11-26, lane C; finding 3.1, B14): the row's unlabelled 40 px
+  // bar of occupied over capacity is gone (the test "states a cell of … occupying 61 B in words"),
+  // so the row is words on their baseline, the bytes and the state.
+  it('writes the occupied bytes on the fourth row, the cell’s state at its right end', () => {
     const { outputs } = cellTiles(transfer('committed'), undefined);
     render(<CellTile cell={outputs[0]} />);
     const tile = screen.getByTestId('tx-io-output-0');
     const [, , , occupied] = tileRows(tile);
-    expect(occupied.text).toHaveClass('items-center', 'gap-x-1.5');
-    expect(occupied.text.children).toHaveLength(3);
-    const [bar, bytes] = Array.from(occupied.text.children) as HTMLElement[];
-    expect(bar).toHaveAttribute('aria-hidden', 'true');
-    // re-pinned on purpose (lane D3): the track is 40 px (it was w-14, 56 px), so the line holds
-    // in every tile the pages draw (the test after this one)
-    expect(bar).toHaveClass('h-1', 'w-10', 'shrink-0');
+    expect(occupied.text).toHaveClass('items-baseline', 'gap-x-2');
+    expect(occupied.text.children).toHaveLength(2);
+    const [bytes] = Array.from(occupied.text.children) as HTMLElement[];
     expect(bytes).toHaveTextContent(/^occupied 61 B$/);
     expect(bytes).toHaveClass('text-meta', 'text-text-dim');
     const state = expectEnd(occupied.text, /^live$/);
@@ -568,7 +602,8 @@ describe('CellTile: one mark column, one text edge (C11)', () => {
     // 'occupied 231'): a cell's occupied bytes are no more than the transaction that made it, and
     // the largest is genesis's cellbase, past the block limit (LARGEST_TX_BYTES, of record), so the
     // widest figure is "occupied 1,236,271 B", 20 glyphs at the meta step (7.2 a glyph): 144 px.
-    // With the 40 px bar, 'consumed' and the 6 px gaps the line is 253.6 px.
+    // With 'consumed' and the row's 8 px gap the line is 209.6 px (lane C: the 40 px bar and its
+    // 6 px gap left it; it was 253.6 px).
     //
     // Re-pinned on purpose (lane D3): the tile's text column was derived with the 280 px facts
     // rail and its 56 px gap beside the sheets (215 px at 1024, 343 at 1280), which lane D2 took
@@ -586,14 +621,14 @@ describe('CellTile: one mark column, one text edge (C11)', () => {
       10;
     expect([textColumn(1024), textColumn(1280)]).toEqual([383, 511]);
     const lineOf = (words: string) =>
-      40 + 6 + textPx(words.length, fontPx('meta')) + 6 + textPx(8, fontPx('meta'));
+      textPx(words.length, fontPx('meta')) + 8 + textPx(8, fontPx('meta'));
     const widest = `occupied ${occupiedBytesText(BigInt(LARGEST_TX_BYTES), 'a cell')}`;
     expect(widest).toBe('occupied 1,236,271\u00a0B');
-    expect(lineOf(widest)).toBeCloseTo(253.6, 10);
+    expect(lineOf(widest)).toBeCloseTo(209.6, 10);
     // it holds at 1280 and at 1024
     expect(lineOf(widest)).toBeLessThanOrEqual(textColumn(1280));
     expect(lineOf(widest)).toBeLessThanOrEqual(textColumn(1024));
-    // where it does not fit, the line wraps and its end (the state) drops under the bar: the row
+    // where it does not fit, the line wraps and its end (the state) drops under the words: the row
     // is a wrapping flex row, the state its own last item
     expect(occupied.text).toHaveClass('flex', 'flex-wrap');
     expect(occupied.text.lastElementChild).toHaveAttribute('data-tile-end');
@@ -634,10 +669,11 @@ describe('CellTile: one mark column, one text edge (C11)', () => {
   // the sheet less its 12 px padding and 1 px border on the outer side (and its 36 px lane on the
   // seam side from lg, where the sheets stand side by side; below lg they stack, the padding on
   // both sides), the tile's 12 px padding and 1 px border on each side, the mark column and its
-  // 10 px gap. The line is the bar's track, 6 px, the bytes, 6 px and the state, at the meta step.
-  // Renamed on purpose (lane P1; it was "… for every cell under 1,000,000 bytes"): with an output's
-  // "spent later" the claim at 360 is a cell under 10,000 bytes, as the body states.
-  it('holds the bar, its bytes and the state on one line in every tile the pages draw, for every cell under 1,000,000 bytes from 390 and under 10,000 at 360', () => {
+  // 10 px gap. Re-pinned on purpose (polish 2026-11-26, lane C; finding 3.1, B14): the row's
+  // unlabelled bar and its 6 px gap are gone, so the line is the bytes, the row's 8 px gap and the
+  // state, at the meta step; with an output's "spent later" (lane P1) every cell of record holds it
+  // in every tile, at 360 too (it was a cell under 10,000 bytes there).
+  it('holds its bytes and the state on one line in every tile the pages draw, for every cell of record', () => {
     render(
       <CellTile
         cell={sealedTile({
@@ -656,7 +692,7 @@ describe('CellTile: one mark column, one text edge (C11)', () => {
       />
     );
     const [, , , occupied] = tileRows(screen.getByTestId('tile'));
-    const track = boxPx(occupied.text.firstElementChild!, 1024)!;
+    expect(occupied.text).toHaveClass('gap-x-2');
     const mark = Math.max(ROW_SEAL.cell.width, OWNER_SEAL.width, 16);
     const text = (sheet: number) => sheet - 2 * (12 + 1) - mark - 10;
     /** The sheets side by side from lg, less the onward bridge's 96 px column where a page has it. */
@@ -680,30 +716,14 @@ describe('CellTile: one mark column, one text edge (C11)', () => {
       'stacked 360': 248,
     });
     const meta = fontPx('meta');
-    // Re-pinned on purpose (lane P1, the plan's P1 paragraph): the widest state a tile writes is an
-    // output's "spent later" (11 glyphs, 79.2 px; it was "consumed", 8 glyphs, 57.6 px), so at 360,
-    // where the text column is 248 px, the line holds a cell under 10,000 bytes (40 + 6 + 115.2 +
-    // 6 + 79.2 = 246.4 px) and a cell of 10,000 bytes or more that a later transaction spent drops
-    // its state under the bar, at the right (the row's designed wrap, never an overflow); from 390
-    // up nothing changes.
     expect(OUTPUT_SPENT).toBe('spent later');
     const lineOf = (bytes: number) =>
-      track +
-      6 +
       textPx(`occupied ${occupiedBytesText(BigInt(bytes), 'a cell')}`.length, meta) +
-      6 +
+      8 +
       textPx(OUTPUT_SPENT.length, meta);
-    expect(lineOf(9_999)).toBeCloseTo(246.4, 10);
-    expect(lineOf(10_000)).toBeCloseTo(253.6, 10);
-    // every cell under 1,000,000 bytes holds its line in every tile from 390 up, the widest state
-    // ("spent later") beside it
-    for (const [where, width] of Object.entries(columns).filter(([w]) => !w.endsWith('360')))
-      expect(lineOf(999_999), where).toBeLessThanOrEqual(width);
-    // at 360, every cell under 10,000 bytes; the next byte count, 10,000, wraps its state
-    expect(lineOf(9_999)).toBeLessThanOrEqual(columns['stacked 360']);
-    expect(lineOf(10_000)).toBeGreaterThan(columns['stacked 360']);
-    // the widest of record (genesis's cellbase, LARGEST_TX_BYTES) holds it from 390 up
-    for (const [where, width] of Object.entries(columns).filter(([w]) => !w.endsWith('360')))
+    // the widest of record (genesis's cellbase, LARGEST_TX_BYTES): 144 + 8 + 79.2 px
+    expect(lineOf(LARGEST_TX_BYTES)).toBeCloseTo(231.2, 10);
+    for (const [where, width] of Object.entries(columns))
       expect(lineOf(LARGEST_TX_BYTES), where).toBeLessThanOrEqual(width);
   });
 });

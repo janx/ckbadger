@@ -92,8 +92,6 @@ const SCAN_SITES: Readonly<Record<string, { fills: number; masks: number }>> = {
   'components/ui/allele-gel.tsx': { fills: 1, masks: 0 },
   // the capacity partition, its two forms
   'components/ui/capacity-partition.tsx': { fills: 2, masks: 0 },
-  // a cell's occupied share, under the tile's words
-  'components/ui/cell-tile.tsx': { fills: 1, masks: 0 },
   // a display figure's bar, its parts (polish lane C: the identity collection's head)
   'components/ui/figure-bar.tsx': { fills: 1, masks: 0 },
   // the shared chart: a ranked composition's bars (HTML); the areas and the bars (SVG)
