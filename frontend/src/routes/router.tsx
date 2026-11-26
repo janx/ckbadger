@@ -1,6 +1,6 @@
 import type { ComponentType, ReactElement } from 'react';
 import type { DataRouter, RouteObject } from 'react-router-dom';
-import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useNavigation, useParams } from 'react-router-dom';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { Header } from '@/components/layout/header';
 import { PromptEnd } from '@/components/layout/prompt-end';
@@ -12,7 +12,8 @@ import { tintOfPath } from '@/lib/page-tint';
 import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
-import { networkRedirect } from '@/lib/active-network';
+import { networkFromPath, networkRedirect } from '@/lib/active-network';
+import { useDelayedFlag } from '@/hooks/useDelayedFlag';
 import { pageChunk } from '@/lib/page-chunk-error';
 
 type PageModule<TProps extends object = object> = {
@@ -39,6 +40,14 @@ type ParamRecord = Record<string, string | undefined>;
 function AppFrame() {
   const { network } = useParams();
   const { pathname } = useLocation();
+  // The router holds the old page until the next page's chunk is there (`lazyPage`); on a slow link
+  // that is a click with no sign of life. Past a short delay the status line says where the
+  // navigation is going, and the page's region is busy (the independent reading A2): the one
+  // source of that state is the router's navigation, read here and passed down.
+  const navigation = useNavigation();
+  const slow = useDelayedFlag(navigation.state === 'loading', NAVIGATION_WORDS_DELAY_MS);
+  const navigatingTo =
+    slow && navigation.location ? routeKindOf(navigation.location.pathname) : null;
   if (network === undefined || !pathname.startsWith(`/${network}`))
     throw new Error(`AppFrame: ${pathname} is not under the /:network route (${network})`);
   const path = pathname.slice(network.length + 1) || '/';
@@ -61,6 +70,7 @@ function AppFrame() {
               key={pathname}
               id={PAGE_CONTENT_ID}
               tabIndex={-1}
+              aria-busy={navigatingTo !== null || undefined}
               className="arrive flex flex-1 flex-col focus-visible:shadow-none focus-visible:outline-none"
             >
               <Outlet />
@@ -74,11 +84,25 @@ function AppFrame() {
           </div>
           {/* Fixed at the foot of the window; last in reading order. In the network's scope, so it
               reads the vitals strip's own query. */}
-          <StatusLine />
+          <StatusLine navigating={navigatingTo} />
         </NetworkQueryScope>
       </TapOrHoverHintProvider>
     </div>
   );
+}
+
+/**
+ * How long a navigation stands before the status line says it is on its way: past every local one.
+ * On this laptop a navigation commits 50–70 ms after the click with the chunk already there, and a
+ * chunk loaded on demand commits by 150–230 ms (charts → a chart, the heaviest, under load; the
+ * blank gate's `left`, 2026-11-27), so 300 ms never shows locally and does on a slow link.
+ */
+const NAVIGATION_WORDS_DELAY_MS = 300;
+
+/** A navigation's target as the status line names it: its route kind, `/dao`, `/tx` (`/` home). */
+function routeKindOf(pathname: string): string {
+  const [first = '', second = ''] = pathname.replace(/^\/+/, '').split('/');
+  return `/${networkFromPath(`/${first}`) === null ? first : second}`;
 }
 
 /**
