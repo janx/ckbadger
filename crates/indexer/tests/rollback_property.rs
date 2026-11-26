@@ -12178,6 +12178,364 @@ async fn a_cell_under_an_unread_binary_is_an_ordinary_cell() {
 }
 
 // ---------------------------------------------------------------------------
+// Registry 14, fix round S5: a declared retired Type ID on both sync paths
+// ---------------------------------------------------------------------------
+
+/// The Type ID args of the copy the operator's registry declares retired.
+const DECLARED_ARGS: [u8; 32] = [0x6d; 32];
+/// The block whose transaction consumes the copy's code cell with no successor: the declared
+/// block.
+const DECLARED_AT: usize = 5;
+/// The two registered binaries the copy's code cell holds in turn (families `alpha`, `beta`).
+const BINARY_X: &[u8] = b"\x7fELF the alpha binary";
+const BINARY_Y: &[u8] = b"\x7fELF the beta binary";
+const TYPE_ID: &str = "0x00000000000000000000000000000000000000000000000000545950455f4944";
+
+fn ckb_hash(bytes: &[u8]) -> Vec<u8> {
+    let mut hasher = ckb_hash::new_blake2b();
+    hasher.update(bytes);
+    let mut out = vec![0; 32];
+    hasher.finalize(&mut out);
+    out
+}
+
+/// The copy's reference: the hash of (the Type ID code hash, `type`, its args).
+fn declared_reference() -> Vec<u8> {
+    ckbadger_indexer::parser::ScriptParser::compute_script_hash_raw(
+        &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+        1,
+        &DECLARED_ARGS,
+    )
+}
+
+fn declared_type_id() -> Script {
+    Script {
+        code_hash: TYPE_ID.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(DECLARED_ARGS)),
+    }
+}
+
+/// A cell under the copy's reference (its type script runs the copy's code).
+fn under_declared() -> Script {
+    Script {
+        code_hash: format!("0x{}", hex::encode(declared_reference())),
+        hash_type: "type".to_string(),
+        args: "0x".to_string(),
+    }
+}
+
+/// The operator's metadata overlay (`<dir>/scripts/*.toml`): `alpha` and `beta`, each a binary
+/// registered by a Type ID of its own (never deployed here), and `first-copy`, which declares
+/// the copy retired at [`DECLARED_AT`].
+fn declared_overlay() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = dir.path().join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    for (slug, name, binary, anchor) in [
+        ("alpha", "Alpha", BINARY_X, [0xa1; 32]),
+        ("beta", "Beta", BINARY_Y, [0xb2; 32]),
+    ] {
+        std::fs::write(
+            scripts.join(format!("{slug}.toml")),
+            format!(
+                "name = \"{name}\"\n\n[mainnet]\n[[mainnet.versions]]\ncanonical_ref_hash = \"0x{}\"\nversion_hash = \"0x{}\"\ncanonical_hash_type = \"type\"\nbinary_pairs = \"unread\"\n",
+                hex::encode(anchor),
+                hex::encode(ckb_hash(binary)),
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        scripts.join("first-copy.toml"),
+        format!(
+            "name = \"First copy\"\n\n[mainnet.retired]\ncode_hash = \"0x{}\"\nhash_type = \"type\"\nargs = \"0x{}\"\nretired_at = {DECLARED_AT}\n",
+            hex::encode(declared_reference()),
+            hex::encode(DECLARED_ARGS),
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+/// The copy's chain: its code cell holds alpha's binary (block 1), cells are created under it
+/// (2), its code cell is upgraded to beta's binary (3), one of its cells is consumed (4), its
+/// code cell is consumed with no successor at [`DECLARED_AT`], and a block moves nothing of it
+/// (6).
+fn declared_chain() -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(T0, (0..4).map(|owner| plain(100_000, owner)).collect());
+    let genesis = tx_hash(0xc000);
+    chain.push(
+        T0 + MINUTE,
+        vec![tx(
+            0x0101,
+            vec![input(genesis, 0)],
+            vec![
+                typed(1_000, 0x11, declared_type_id(), BINARY_X),
+                plain(98_000, 0x01),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 2 * MINUTE,
+        vec![tx(
+            0x0201,
+            vec![input(genesis, 1)],
+            vec![
+                typed(200, 0x12, under_declared(), b"state one"),
+                typed(200, 0x13, under_declared(), b"state two"),
+                plain(99_000, 0x02),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 3 * MINUTE,
+        vec![tx(
+            0x0301,
+            vec![input(tx_hash(0x0101), 0)],
+            vec![typed(1_000, 0x11, declared_type_id(), BINARY_Y)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 4 * MINUTE,
+        vec![tx(
+            0x0401,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![plain(199, 0x12)],
+            vec![],
+        )],
+    );
+    assert_eq!(chain.next_number() as usize, DECLARED_AT);
+    chain.push(
+        T0 + 5 * MINUTE,
+        vec![tx(
+            0x0501,
+            vec![input(tx_hash(0x0301), 0)],
+            vec![plain(999, 0x11)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 6 * MINUTE,
+        vec![tx(
+            0x0601,
+            vec![input(genesis, 2)],
+            vec![plain(99_999, 0x03)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// Live stores of mainnet with the overlay imported before the first block, as a start does.
+fn declared_live_stores(overlay: &tempfile::TempDir) -> Stores {
+    let stores = open_stores_on("mainnet");
+    ckbadger_indexer::sync::live_test_support::startup_label_import_with(
+        &stores.domain,
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap();
+    stores
+}
+
+/// `chain[..=tip]` as the bulk sync builds it on a store with the overlay imported.
+fn declared_bulk_to(overlay: &tempfile::TempDir, tip: usize) -> FixtureStores {
+    let stores = open_fixture_stores();
+    ckbadger_indexer::sync::live_test_support::startup_label_import_with(
+        &stores.domain,
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap();
+    ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &stores.domain,
+        &stores._append,
+        &declared_chain()[..=tip],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap_or_else(|e| panic!("bulk build to {tip}: {e:#}"));
+    stores
+}
+
+/// A family's (cells, live cells, owned capacity) as its row holds it.
+fn family_counts(store: &CkbadgerStore, family: &str) -> (i64, i64, i128) {
+    let row = store.get_script_family(family).unwrap().unwrap();
+    (
+        row.cells_count,
+        row.live_cells_count,
+        row.owned_capacity_sum,
+    )
+}
+
+/// Fix round, S5 (read A, findings 6 and 7): a Type ID copy whose code cell holds registered
+/// binaries of two other families, cells created under it, and its code cell consumed with no
+/// successor at the block the operator's registry declares. Every way writes the same rows: the
+/// bulk sync to the tip; the live path a block a batch, the chain in one batch (the declared
+/// block in its middle), batches of 0..=3 and 4..=6 (in a batch's middle again), every batch
+/// parsed before any is written; the bulk sync to below the block, then the live path across
+/// it. Below the block the copy's cells are counted in the family of the binary it runs (beta);
+/// from the block on in the declaring family, the binaries staying their families'; the
+/// declaration stays in the row the rollup rewrites.
+#[tokio::test]
+async fn a_declared_retired_type_id_is_written_alike_by_every_way_across_its_block() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let tip = chain.len() - 1;
+    let bulk = declared_bulk_to(&overlay, tip);
+    let per_block = declared_live_stores(&overlay);
+    sync_prefix(&per_block, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let one_batch = declared_live_stores(&overlay);
+    sync_prefix(&one_batch, &chain, std::slice::from_ref(&(0..=tip)), 0, tip).await;
+    assert_three_ways_write_one_store_at("declared copy, tip 6: ", &bulk, &per_block, &one_batch);
+    let split = declared_live_stores(&overlay);
+    sync_prefix(&split, &chain, &[0..=3, 4..=tip], 0, tip).await;
+    compare_dumps(
+        &rows_both_paths_write(&split.domain),
+        &rows_both_paths_write(&per_block.domain),
+        "batches 0..=3, 4..=6 vs a block per batch",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    let ahead = declared_live_stores(&overlay);
+    write_live_batches_parsed_ahead(
+        &ahead.indexer,
+        plan_batches(&chain, &single_block_plan(chain.len()), 0, tip),
+    )
+    .await
+    .unwrap();
+    compare_dumps(
+        &dump_domain(&ahead.domain),
+        &dump_domain(&per_block.domain),
+        "every batch parsed before any is written vs block by block",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+
+    for cut in [DECLARED_AT - 2, DECLARED_AT - 1] {
+        let FixtureStores {
+            domain,
+            _append: append,
+            _dirs,
+        } = declared_bulk_to(&overlay, cut);
+        let indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+            domain.clone(),
+            append.clone(),
+            "mainnet",
+            overlay.path().to_str(),
+        )
+        .unwrap_or_else(|e| panic!("restart after the bulk build to {cut}: {e:#}"));
+        let taken_over = Stores {
+            domain,
+            _append: append,
+            indexer,
+            _dirs,
+        };
+        sync_prefix(
+            &taken_over,
+            &chain,
+            &single_block_plan(chain.len()),
+            cut + 1,
+            tip,
+        )
+        .await;
+        compare_dumps(
+            &rows_both_paths_write(&taken_over.domain),
+            &rows_both_paths_write(&per_block.domain),
+            &format!("bulk to {cut}, then live across the declared block, vs all live"),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+
+    let declared = Some(ckbadger_store::types::RetiredTypeId {
+        reference_hash: declared_reference(),
+        retired_at_block: DECLARED_AT as i64,
+    });
+    for (way, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        assert_eq!(
+            family_counts(store, "first-copy"),
+            (2, 1, 200_00000000),
+            "{way}"
+        );
+        assert_eq!(
+            family_counts(store, "beta").0,
+            0,
+            "{way}: the copy runs nothing"
+        );
+        assert_eq!(
+            store
+                .get_script_family("first-copy")
+                .unwrap()
+                .unwrap()
+                .retired_type_id,
+            declared,
+            "{way}: the rollup carries the declaration"
+        );
+        for (binary, family) in [(BINARY_X, "alpha"), (BINARY_Y, "beta")] {
+            assert_eq!(
+                store
+                    .get_script_version(&ckb_hash(binary))
+                    .unwrap()
+                    .unwrap()
+                    .family_id
+                    .as_deref(),
+                Some(family),
+                "{way}: the binary stays its family's"
+            );
+        }
+    }
+    let below = declared_bulk_to(&overlay, DECLARED_AT - 1);
+    assert_eq!(
+        family_counts(&below.domain, "beta"),
+        (2, 1, 200_00000000),
+        "below the block"
+    );
+    assert_eq!(
+        family_counts(&below.domain, "first-copy").0,
+        0,
+        "below the block"
+    );
+}
+
+/// Fix round, S5: a rollback across the declared block restores the rows of a store synced only
+/// to the block before it, and the replay writes the rows at the tip again.
+#[tokio::test]
+async fn a_rollback_across_a_declared_block_and_its_redo_are_byte_equal() {
+    let overlay = declared_overlay();
+    let chain = declared_chain();
+    let tip = chain.len() - 1;
+    let plan = single_block_plan(chain.len());
+    let rolled = declared_live_stores(&overlay);
+    sync_prefix(&rolled, &chain, &plan, 0, tip).await;
+    let at_tip = dump_domain(&rolled.domain);
+    let fork = DECLARED_AT - 1;
+    reorg_to(&rolled.indexer, fork as i64).await.unwrap();
+    let reference = declared_live_stores(&overlay);
+    sync_prefix(&reference, &chain, &plan, 0, fork).await;
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &dump_domain(&reference.domain),
+        &format!("rollback {tip} -> {fork}"),
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(family_counts(&rolled.domain, "beta"), (2, 1, 200_00000000));
+    assert_eq!(family_counts(&rolled.domain, "first-copy").0, 0);
+    sync_prefix(&rolled, &chain, &plan, fork + 1, tip).await;
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &at_tip,
+        &format!("replay {} ..= {tip} after rollback to {fork}", fork + 1),
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        family_counts(&rolled.domain, "first-copy"),
+        (2, 1, 200_00000000)
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Re-sync round E, round 7, N1: the `.bit` collection activity index lists a
 // transaction only when it touched an AccountCell the index holds
 // ---------------------------------------------------------------------------

@@ -5566,4 +5566,29 @@ mod tests {
             "rolled back below the block"
         );
     }
+
+    /// Fix round, S5 (read A, finding 7): the forced step's own refusal. A declaration at a
+    /// block where nothing else moves, while the copy still runs code there: the declared block
+    /// is a step of its own, and it refuses, naming the reference, the block and the binary. (A
+    /// rollup without the forced step would take no step at block 22 and say nothing.)
+    #[test]
+    fn the_forced_step_at_a_declared_block_refuses_a_copy_that_still_runs_code() {
+        let fixture = DeclaredCopy::new(22);
+        fixture
+            .batch(&[], &[empty_tx(21)], &HashMap::new())
+            .unwrap();
+        let error = format!(
+            "{:#}",
+            fixture
+                .batch(&[], &[empty_tx(22)], &HashMap::new())
+                .unwrap_err()
+        );
+        assert!(
+            error.contains("runs code at or past its retirement block")
+                && error.contains(&hex::encode(&fixture.copy))
+                && error.contains("at_block=22")
+                && error.contains(&hex::encode(&fixture.binary)),
+            "{error}"
+        );
+    }
 }

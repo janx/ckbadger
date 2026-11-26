@@ -110,10 +110,21 @@ pub fn indexer_with_stores(
 /// (`entry.rs`), with the bundled metadata; an entry error fails the test
 /// where startup would only log it.
 pub fn startup_label_import(domain: &CkbadgerStore, network: &str) -> Result<()> {
+    startup_label_import_with(domain, network, None)
+}
+
+/// [`startup_label_import`] with the operator's metadata overlay at
+/// `metadata_path` (`<dir>/scripts/*.toml` over the bundled files), as a start
+/// with a metadata path runs it.
+pub fn startup_label_import_with(
+    domain: &CkbadgerStore,
+    network: &str,
+    metadata_path: Option<&str>,
+) -> Result<()> {
     let result = crate::label_import::run_label_import(
         domain,
         &ckbadger_common::LabelImportConfig {
-            metadata_path: None,
+            metadata_path: metadata_path.map(str::to_string),
             network: network.to_string(),
         },
     )?;
@@ -133,10 +144,21 @@ pub fn restart(
     append: Arc<CkbadgerStore>,
     network: &str,
 ) -> Result<Indexer> {
+    restart_with(domain, append, network, None)
+}
+
+/// [`restart`] with the operator's metadata overlay at `metadata_path`
+/// ([`startup_label_import_with`]).
+pub fn restart_with(
+    domain: Arc<CkbadgerStore>,
+    append: Arc<CkbadgerStore>,
+    network: &str,
+    metadata_path: Option<&str>,
+) -> Result<Indexer> {
     // The production indexer's store runs under the journal discipline from
     // its first write (entry.rs).
     domain.enforce_journal_discipline();
-    startup_label_import(&domain, network)?;
+    startup_label_import_with(&domain, network, metadata_path)?;
     let (tip, hash) = match domain.get_sync_tip_block()? {
         Some((number, header)) => (number, Some(header.hash)),
         None => (-1, None),
