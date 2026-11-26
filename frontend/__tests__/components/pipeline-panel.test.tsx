@@ -27,6 +27,7 @@ import {
 } from '@/__tests__/msw/fixtures/pipeline-snapshot';
 import type { PipelineSnapshot } from '@/lib/api';
 import { PipelineCanvas, PipelinePanel } from '@/components/pipeline/pipeline-panel';
+import { poolHeadAt } from '@/components/pipeline/pool-zone';
 import Link from '@/components/ui/link';
 import {
   blockTip,
@@ -1043,8 +1044,10 @@ describe('PipelinePanel static render', () => {
       expect(Number(nameText.getAttribute('y'))).toBe(G.headY + 3.5);
       const count = well.querySelector('[data-count]') as SVGTextElement;
       expect(count.textContent).toBe(w.total);
-      expect(Number(count.getAttribute('x'))).toBe(w.x + G.cardW - G.poolHeadPad);
-      expect(count).toHaveAttribute('text-anchor', 'end');
+      // re-pinned on purpose (polish 2026-11-26, lane C; finding 3.1, A10): the total stands at
+      // its own name (`poolHeadAt`), not at the well's right edge, where it read with the next name
+      expect(Number(count.getAttribute('x'))).toBe(poolHeadAt(w.x, w.title).countX);
+      expect(count).toHaveAttribute('text-anchor', 'start');
     }
     // mempool ⇢ proposed ⇢ NEXT (direction G, Strap.dc.html `.fw`): arrowheads, two in the 18 px
     // gap and four in the 30 px gap, filled in the muted ink.
