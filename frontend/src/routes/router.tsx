@@ -1,5 +1,10 @@
 import type { ComponentType, ReactElement } from 'react';
-import type { DataRouter, RouteObject } from 'react-router-dom';
+import type {
+  DataRouter,
+  LoaderFunction,
+  RouteObject,
+  ShouldRevalidateFunction,
+} from 'react-router-dom';
 import { Navigate, Outlet, useLocation, useNavigation, useParams } from 'react-router-dom';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { Header } from '@/components/layout/header';
@@ -12,12 +17,16 @@ import { tintOfPath } from '@/lib/page-tint';
 import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
-import { networkFromPath, networkRedirect } from '@/lib/active-network';
+import { networkFromPath, networkRedirect, resolveActiveNetwork } from '@/lib/active-network';
+import type { FirstReads, Warm } from '@/lib/first-reads';
+import { queryClientFor } from '@/lib/network-query-client';
 import { useDelayedFlag } from '@/hooks/useDelayedFlag';
 import { pageChunk } from '@/lib/page-chunk-error';
 
 type PageModule<TProps extends object = object> = {
   default: ComponentType<TProps>;
+  /** The reads its first draw waits for, warmed before the navigation commits (lane A3). */
+  firstReads?: FirstReads;
 };
 
 type ParamRecord = Record<string, string | undefined>;
@@ -150,9 +159,70 @@ type PageLoader<TProps extends object = object> = () => Promise<PageModule<TProp
 
 /** What a page route gives the router: its chunk to load, and the box a cold load shows meanwhile. */
 interface LazyPage {
-  /** The router's route-level `lazy`: the page's component, its chunk loaded once. */
-  lazy: () => Promise<{ Component: ComponentType }>;
+  /**
+   * The router's route-level `lazy`: the page's component, its chunk loaded once, and, for a page
+   * that names its first reads, the loader that warms them (lane A3).
+   */
+  lazy: () => Promise<LazyPageRoute>;
   hydrateFallbackElement: ReactElement;
+}
+
+interface LazyPageRoute {
+  Component: ComponentType;
+  loader?: LoaderFunction;
+  shouldRevalidate?: ShouldRevalidateFunction;
+}
+
+/**
+ * How long a navigation waits for the new page's first reads before it commits anyway: the old
+ * page stays on screen meanwhile (polish 2026-11-26, lane A3; the plan's step "decided after the
+ * gate"). The pages' first reads answer in 20–90 ms on this laptop (the API itself in 0.3–2.7 ms;
+ * the skeleton the blank gate measured stood 70–190 ms, its render included), so 150 ms covers
+ * them; it stays well under the 300 ms after which the status line says a navigation is on its
+ * way, so the two never meet on a local load, and a slow read never holds a reader longer than it
+ * before the page changes (the page then shows its skeleton for the rest, as without a warm-up).
+ */
+export const FIRST_READS_CAP_MS = 150;
+
+/** A page's route data: its first reads, warmed into the network's client, at most for the cap. */
+function warmFirstReads(firstReads: FirstReads): LoaderFunction {
+  return async ({ params }) => {
+    const { network } = params;
+    // Every read's API is the window's network (lib/api, `resolveActiveNetwork()`): a navigation to
+    // another network is not warmed (its reads would go to this one's API); its scope starts anew.
+    if (network === undefined || network !== resolveActiveNetwork()) return null;
+    const client = queryClientFor(network);
+    const warm: Warm = {
+      ask: (options) => client.fetchQuery(options).catch(() => undefined),
+      askPages: (options) => client.fetchInfiniteQuery(options).catch(() => undefined),
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cap = new Promise<void>((done) => {
+      timer = setTimeout(done, FIRST_READS_CAP_MS);
+    });
+    await Promise.race([firstReads(params, warm), cap]);
+    clearTimeout(timer);
+    return null;
+  };
+}
+
+/**
+ * The warm-up runs when the page changes (its path: the frame keys the page by it), not for a
+ * query or a fragment of the same page (a tab, a filter), which a page writes into its URL.
+ */
+const warmOnNewPath: ShouldRevalidateFunction = ({ currentUrl, nextUrl }) =>
+  currentUrl.pathname !== nextUrl.pathname;
+
+/** A page module's warm-up, when it exports one (asked by `in`: a module that names none has none). */
+function firstReadsOf(page: { firstReads?: FirstReads }): FirstReads | undefined {
+  return 'firstReads' in page ? page.firstReads : undefined;
+}
+
+/** A page module's route: its component, and the warm-up of its first reads when it names them. */
+function pageRoute(Component: ComponentType, firstReads: FirstReads | undefined): LazyPageRoute {
+  return firstReads === undefined
+    ? { Component }
+    : { Component, loader: warmFirstReads(firstReads), shouldRevalidate: warmOnNewPath };
 }
 
 /**
@@ -181,7 +251,10 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
 function lazyPage(load: PageLoader): LazyPage {
   const chunk = pageChunk(load);
   return {
-    lazy: once(async () => ({ Component: (await chunk()).default })),
+    lazy: once(async () => {
+      const page = await chunk();
+      return pageRoute(page.default, firstReadsOf(page));
+    }),
     hydrateFallbackElement: <PageLoading />,
   };
 }
@@ -194,12 +267,11 @@ function lazyParamPage<TProps extends object>(
   const chunk = pageChunk(load);
   return {
     lazy: once(async () => {
-      const { default: Page } = await chunk();
-      return {
-        Component: function ParamPage() {
-          return <Page {...mapParams(useParams())} />;
-        },
-      };
+      const page = await chunk();
+      const Page = page.default;
+      return pageRoute(function ParamPage() {
+        return <Page {...mapParams(useParams())} />;
+      }, firstReadsOf(page));
     }),
     hydrateFallbackElement: <PageLoading />,
   };
