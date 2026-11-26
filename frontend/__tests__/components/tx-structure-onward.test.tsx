@@ -19,7 +19,10 @@ const tile = (id: string, state: string): CellTileData =>
   });
 
 describe('TxStructure onward / me_out variant (txviz)', () => {
-  it('carries the focused output onward with a dashed bridge and a legend', () => {
+  // Re-pinned on purpose (polish lane G, 4.1): the dashed line is the page's connector, drawn from
+  // the tile to what it went on to (which the sheets do not hold); the sheets keep no 96 px column
+  // for a line that ended at the page's edge, so the cell page's two transactions are one width.
+  it('lights the focused output and writes the legend of its onward line, with no column for it', () => {
     const { container } = render(
       <TxStructure
         txHash="0xfunding"
@@ -30,15 +33,15 @@ describe('TxStructure onward / me_out variant (txviz)', () => {
         onward="the channel, onward"
       />
     );
-    // C11: the bridge column follows the created sheet (was: after the 112 px pool column's sides)
     const grid = container.querySelector('[data-tx-canvas]')!;
-    expect(grid.className).toContain('lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)_96px]');
-    expect(grid.lastElementChild).toHaveAttribute('data-onward-bridge');
-    expect(grid.lastElementChild!.previousElementSibling).toHaveAttribute('data-sheet', 'created');
-    const bridge = container.querySelector('[data-onward-bridge]')!;
-    expect(bridge.querySelector('path')).toHaveAttribute('stroke-dasharray', '3 3');
-    expect(bridge).toHaveAttribute('data-onward-from', 'out:0');
-    expect(screen.getByText('the channel, onward')).toBeInTheDocument();
+    expect(grid.className).toContain('lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)]');
+    expect(grid.className).not.toContain('_96px]');
+    expect(grid.lastElementChild).toHaveAttribute('data-sheet', 'created');
+    expect(container.querySelector('[data-onward-bridge]')).toBeNull();
+    const legend = container.querySelector('[data-onward-legend="out:0"]')!;
+    expect(legend).toHaveTextContent('the channel, onward');
+    // the legend's dash is the line's: 1.2 px, 3 on 3
+    expect(legend.querySelector('path')).toHaveAttribute('stroke-dasharray', '3 3');
     // the focused output's tile stays highlighted
     expect(container.querySelector('[data-cell-id="out:0"]')).toHaveAttribute(
       'data-highlighted',
@@ -50,7 +53,7 @@ describe('TxStructure onward / me_out variant (txviz)', () => {
     );
   });
 
-  it('defaults the legend to "this cell, onward" and draws no bridge without a focused output', () => {
+  it('defaults the legend to "this cell, onward" and writes none without a focused output', () => {
     const { container, rerender } = render(
       <TxStructure
         txHash="0xcell"
@@ -69,8 +72,8 @@ describe('TxStructure onward / me_out variant (txviz)', () => {
         fee="1000"
       />
     );
-    expect(container.querySelector('[data-onward-bridge]')).toBeNull();
-    expect(container.querySelector('[data-tx-canvas]')!.className).not.toContain('_96px]');
+    expect(container.querySelector('[data-onward-legend]')).toBeNull();
+    expect(screen.queryByText('this cell, onward')).toBeNull();
   });
 
   it('refuses a focused output that is not one of the outputs', () => {
