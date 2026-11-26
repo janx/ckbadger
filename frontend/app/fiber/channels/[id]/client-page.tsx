@@ -30,6 +30,11 @@ export default function FiberChannelDetailPage() {
     queryFn: () => api.getToken(udtTypeHash!),
     enabled: udtTypeHash !== null,
   });
+  // The board is drawn once the channel, its evidence and its funding token have answered (polish
+  // 2026-11-26, M1 step 4; finding 1.2): drawn with the evidence and the token still on their way,
+  // its sections grew under the first screen and pushed the evidence tier down (0.12 on the
+  // review's run). All three are fast reads (5–28 ms there); a read not asked is not awaited.
+  const waiting = [channel, evidence, token].some(isAwaited);
   if (!channel.data && isNotFoundApiError(channel.error)) {
     return (
       <NotFoundPage
@@ -61,7 +66,7 @@ export default function FiberChannelDetailPage() {
           <span className="text-text-ghost">/</span> <span className="text-text-dim">channels</span>
         </nav>
         {/* Hierarchy v3: once loaded, the board's hero section holds the title, state and id. */}
-        {!channel.data && (
+        {(!channel.data || waiting) && (
           <>
             <h1 className="text-text-bright text-entity max-md:text-index mt-2.5 font-medium">
               Fiber channel
@@ -72,16 +77,14 @@ export default function FiberChannelDetailPage() {
             <p className="text-text text-small max-w-measure mt-1.5 break-all">{channelId}</p>
           </>
         )}
-        {isAwaited(channel) && (
-          <p className="text-text text-body py-8">Loading channel evidence…</p>
-        )}
+        {waiting && <p className="text-text text-body py-8">Loading channel evidence…</p>}
         {channel.error && <ReadFailure what="channel" error={channel.error} />}
-        {token.isError && (
+        {!waiting && token.isError && (
           <p role="alert" className="text-rouge text-small max-w-measure mt-2">
             Funding token could not be loaded: {readErrorText(token.error)}
           </p>
         )}
-        {channel.data && (
+        {!waiting && channel.data && (
           <div className="mt-2.5">
             <FiberChannelBoard
               channel={channel.data}

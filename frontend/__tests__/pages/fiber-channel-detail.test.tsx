@@ -106,3 +106,30 @@ describe('Fiber channel page (FiberChannel board V66)', () => {
     );
   });
 });
+
+// Polish 2026-11-26, M1 step 4 (finding 1.2): the board was drawn with the evidence still on its
+// way; its sections grew under the first screen and pushed the evidence tier down.
+describe('Fiber channel page while its evidence is on its way', () => {
+  it('draws the board once the channel and its evidence have both answered', async () => {
+    let answerEvidence!: () => void;
+    const evidenceAnswered = new Promise<void>((done) => {
+      answerEvidence = done;
+    });
+    server.use(
+      http.get('/api/:network/v1/fiber/channels/:id', () => HttpResponse.json(fixture.channel)),
+      http.get('/api/:network/v1/fiber/channels/:id/evidence', async () => {
+        await evidenceAnswered;
+        return HttpResponse.json(fixture.evidence);
+      })
+    );
+    render(<FiberChannelDetailPage />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText('Loading channel evidence…')).toBeInTheDocument();
+    expect(screen.queryByText('force-closed · settled')).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    answerEvidence();
+    expect(await screen.findByText('force-closed · settled')).toBeInTheDocument();
+    expect(screen.queryByText('Loading channel evidence…')).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveLength(1);
+  });
+});
