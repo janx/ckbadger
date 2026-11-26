@@ -34,9 +34,11 @@
 //! 2024-08-16; fiber-scripts ed176dfe49, 73709c6b68, 400a3d5c89) is the
 //! blake2b-160 of the witness script that carries the delay and the keys; the
 //! args alone carry no pubkey hash, delay or version, so a channel tracked
-//! through one has no delay here. Only the testnet Type ID ran it: under the
-//! registered binary (by a data hash type, the v0.6.0 lock) and on mainnet,
-//! which never deployed it, 20-byte commitment args are an ordinary cell.
+//! through one has no delay here. Only the testnet Type ID ran it: under each
+//! registered binary by a data hash type (the commitment lock's four, v1
+//! `ff746c65`, v2 `f5e5879b`, v0.6.0 `7e35b1d7` and 0.7.0 `af248aab`, none of
+//! which accepts it) and on mainnet, which never deployed it, 20-byte
+//! commitment args are an ordinary cell.
 //! Every deployed funding lock reads `args[0..20]` and ignores the rest.
 
 use anyhow::{bail, Result};
@@ -892,8 +894,25 @@ mod tests {
     /// `version_hash`), one binary on both networks.
     const FUNDING_BINARY: &str =
         "0x17b1910fbcfdfc146ee2ed05587f0e862b799d33ca3c8e1c52d18f2f67716e47";
+
+    /// Every registered binary of the funding lock (registry 14's fix round,
+    /// D2: the builds of a71e0997 and 1afdf80d, then the live one).
+    const FUNDING_BINARIES: [&str; 3] = [
+        "0x148d9176f78bc13d9d2ec65e3630df9fd6a2019364463dbc5ca69bcf660540c0",
+        "0xafbdaace69c341d974c9761b2f3f31bd19046e87e6e5f5dc4b7cd253aad87f62",
+        FUNDING_BINARY,
+    ];
     const COMMITMENT_BINARY: &str =
         "0x7e35b1d77d1ec4967ff81829f3af9022572ad8ce3197f7b58ea062a09de666df";
+
+    /// Every registered binary of the commitment lock (registry 14: v1, v2,
+    /// v0.6.0, 0.7.0), each a pair by data, data1 and data2 on both networks.
+    const COMMITMENT_BINARIES: [&str; 4] = [
+        "0xff746c652d4c4852fd54d4494cfbde6f733c117618e993f43022237552e4f920",
+        "0xf5e5879b3345ed1e920d4211ebad09c9d7f39fff0f2fab6656172d86d007054e",
+        COMMITMENT_BINARY,
+        "0xaf248aab17849f9637434daff9b7d6f868951f8c209ab2de9bc18d2bc45d3cc1",
+    ];
 
     #[test]
     fn the_testnet_commitment_constant_decodes_to_its_hex() {
@@ -981,20 +1000,24 @@ mod tests {
                 "commitment Type ID by {hash_type}"
             );
             for network in [Network::Mainnet, Network::Testnet] {
-                assert!(
-                    matches!(
-                        role(network, FUNDING_BINARY, hash_type, &[0xAA; 20], false, 0),
-                        FiberCellRole::Funding(_)
-                    ),
-                    "funding binary by {hash_type} on {network:?}"
-                );
-                assert!(
-                    matches!(
-                        role(network, COMMITMENT_BINARY, hash_type, &commitment, false, 0),
-                        FiberCellRole::Commitment(CommitmentLock::Args(_))
-                    ),
-                    "commitment binary by {hash_type} on {network:?}"
-                );
+                for binary in FUNDING_BINARIES {
+                    assert!(
+                        matches!(
+                            role(network, binary, hash_type, &[0xAA; 20], false, 0),
+                            FiberCellRole::Funding(_)
+                        ),
+                        "funding binary {binary} by {hash_type} on {network:?}"
+                    );
+                }
+                for binary in COMMITMENT_BINARIES {
+                    assert!(
+                        matches!(
+                            role(network, binary, hash_type, &commitment, false, 0),
+                            FiberCellRole::Commitment(CommitmentLock::Args(_))
+                        ),
+                        "commitment binary {binary} by {hash_type} on {network:?}"
+                    );
+                }
             }
         }
     }
@@ -1040,7 +1063,8 @@ mod tests {
 
     /// Rule 1: the testnet commitment lock also accepted the 20-byte P2WSH
     /// args (no pubkey hash, delay or version); mainnet never deployed that
-    /// layout, and the registered binary is the later lock.
+    /// layout, and no registered binary (the four, each on both networks)
+    /// accepts it.
     #[test]
     fn role_testnet_commitment_accepts_the_20_byte_p2wsh_layout() {
         let args = [0x44; 20];
@@ -1073,11 +1097,15 @@ mod tests {
             FiberCellRole::Ordinary
         );
         for network in [Network::Mainnet, Network::Testnet] {
-            assert_eq!(
-                role(network, COMMITMENT_BINARY, 2, &args, false, 0),
-                FiberCellRole::Ordinary,
-                "the registered binary by data1 on {network:?}"
-            );
+            for binary in COMMITMENT_BINARIES {
+                for hash_type in [0, 2, 4] {
+                    assert_eq!(
+                        role(network, binary, hash_type, &args, false, 0),
+                        FiberCellRole::Ordinary,
+                        "the registered binary {binary} by {hash_type} on {network:?}"
+                    );
+                }
+            }
         }
         // The later testnet layouts are still accepted; other lengths are not.
         assert!(matches!(
@@ -1149,15 +1177,17 @@ mod tests {
             parse_commitment_lock(&code(COMMITMENT_LOCK_CODE_HASH_TESTNET), &args),
             Some(CommitmentLock::WitnessScriptHash(&args))
         );
-        for other in [COMMITMENT_LOCK_CODE_HASH_MAINNET, COMMITMENT_BINARY] {
+        for other in std::iter::once(COMMITMENT_LOCK_CODE_HASH_MAINNET).chain(COMMITMENT_BINARIES) {
             assert_eq!(parse_commitment_lock(&code(other), &args), None);
         }
         let full = commitment_args_of_len(57);
         for code_hash in [
             COMMITMENT_LOCK_CODE_HASH_MAINNET,
             COMMITMENT_LOCK_CODE_HASH_TESTNET,
-            COMMITMENT_BINARY,
-        ] {
+        ]
+        .into_iter()
+        .chain(COMMITMENT_BINARIES)
+        {
             assert_eq!(
                 parse_commitment_lock(&code(code_hash), &full),
                 parse_commitment_lock_args(&full).map(CommitmentLock::Args)
