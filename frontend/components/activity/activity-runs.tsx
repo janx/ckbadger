@@ -149,12 +149,19 @@ function standsAlone(r: FeedRow): boolean {
  *   opened, or drawn alone. A row arriving above or below an open run joins it open; a row drawn
  *   whole that an older page's first row continues starts a run drawn open, never folded under the
  *   reader; a folded run takes the rows in and stays folded. Folding a run puts all its rows away.
+ *
+ * A feed of a fixed number of rows (the home feed, the owner's ruling 2 of the polish review,
+ * 2026-11-26) reads more rows than it draws and draws its first `maxRuns` runs, a run one row; it
+ * opens no run in place (`onward`): its count goes on to the whole list, so the feed's row count
+ * never changes under a poll or a click.
  */
 export function ActivityRuns({
   rows,
   more,
   age = false,
   showScriptDetails = true,
+  maxRuns,
+  onward,
 }: {
   rows: readonly FeedRow[];
   /**
@@ -165,7 +172,23 @@ export function ActivityRuns({
   more: boolean;
   age?: boolean;
   showScriptDetails?: boolean;
+  /**
+   * How many runs the feed draws, the first of the rows given (the home feed's 8; absent: every
+   * run). The rows after them were read and are not drawn: the last run drawn is final when a run
+   * of the rows given follows it, and "so far" only when it is the rows' last with `more`.
+   */
+  maxRuns?: number;
+  /**
+   * Where a run's count goes on to, for a feed that opens no run in place (the home feed's
+   * /activities, where the same run stands folded by the same rule and opens): its runs are never
+   * drawn open. A run opened there would grow the page beside its neighbour, and the read a poll
+   * slides could take the opened run out of the rows drawn, under the reader. Absent: a run opens
+   * in place.
+   */
+  onward?: string;
 }) {
+  if (maxRuns !== undefined && (!Number.isSafeInteger(maxRuns) || maxRuns <= 0))
+    throw new Error(`a feed draws a positive whole number of runs, not ${maxRuns}`);
   // the list the rows stand in, which each run's toggle names (aria-controls)
   const listId = useId();
   // the rows of the runs the reader opened, by their keys
@@ -175,13 +198,18 @@ export function ActivityRuns({
   // a row's run's head, by the row's key: the first of its rows the run was drawn with
   const heads = useRef(new Map<string, string>());
   const taken = new Set<string>();
-  const runs = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone).map((run) => {
+  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone);
+  const shown = maxRuns === undefined ? everyRun : everyRun.slice(0, maxRuns);
+  // the last run drawn may go on past the rows read only when no run of the rows read follows it
+  const lastGoesOn = more && shown.length === everyRun.length;
+  const runs = shown.map((run) => {
     if (run.length === 1) return { run, head: null, isOpen: true };
     const head =
       run.map((r) => heads.current.get(r.key)).find((h) => h !== undefined && !taken.has(h)) ??
       run[0].key;
     taken.add(head);
-    const isOpen = run.some((r) => opened.has(r.key) || drawn.current.has(r.key));
+    const isOpen =
+      onward === undefined && run.some((r) => opened.has(r.key) || drawn.current.has(r.key));
     return { run, head, isOpen };
   });
   useEffect(() => {
@@ -226,10 +254,10 @@ export function ActivityRuns({
             age={age}
             className={lead.className}
             fresh={run.some((r) => r.fresh)}
-            open={isOpen}
-            final={!(more && at === runs.length - 1)}
-            controls={listId}
-            onToggle={() => toggle(run, isOpen)}
+            final={!(lastGoesOn && at === runs.length - 1)}
+            {...(onward === undefined
+              ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
+              : { onward })}
           />
         );
         const headed = <Fragment key={`run:${head}`}>{readable(head, folded)}</Fragment>;

@@ -1505,6 +1505,10 @@ export function activityTitleText(
  * and no total; it names no party, since its rows' parties differ. Its toggle is the site's one
  * fold control (`FoldToggle`: "all N transactions ↓", "fewer ↑"): it opens the ordinary rows in
  * place, under it, and folds them again, stays where it is in both states and keeps the focus.
+ *
+ * A feed that opens no run in place (the home feed, polish ruling 2: `ActivityRuns`'s `onward`)
+ * gives `onward` instead: the count is a way onward to the whole list ("17 transactions →"), where
+ * the same run stands folded by the same rule and opens; the run here is never open.
  */
 export function FoldedActivityRow({
   rows,
@@ -1515,10 +1519,8 @@ export function FoldedActivityRow({
   age,
   className,
   fresh = false,
-  open,
   final,
-  controls,
-  onToggle,
+  ...way
 }: {
   /** The run, newest first: at least two committed rows. */
   rows: readonly ActivityRowData[];
@@ -1541,20 +1543,28 @@ export function FoldedActivityRow({
    */
   className?: string;
   fresh?: boolean;
-  open: boolean;
   /**
    * Whether its counts are the run's whole: false for a feed's last run of the rows read while
    * older rows are unread (the next row may continue it), whose counts say "so far".
    */
   final: boolean;
-  /**
-   * The id of the list its rows are drawn in (`ActivityRuns`'s): opened, the run's rows stand in
-   * it under this row, siblings of the feed's other rows, so a row never remounts as it joins or
-   * leaves a run.
-   */
-  controls: string;
-  onToggle: () => void;
-}) {
+} & (
+  | {
+      open: boolean;
+      /**
+       * The id of the list its rows are drawn in (`ActivityRuns`'s): opened, the run's rows stand in
+       * it under this row, siblings of the feed's other rows, so a row never remounts as it joins
+       * or leaves a run.
+       */
+      controls: string;
+      onToggle: () => void;
+    }
+  | {
+      /** The whole list its count goes on to, where the run opens (the home feed's /activities). */
+      onward: string;
+    }
+)) {
+  const open = 'onward' in way ? false : way.open;
   const first = rows[0];
   if (rows.length < 2)
     throw new Error(`transaction ${first?.txHash}: a folded run holds at least two rows`);
@@ -1587,16 +1597,22 @@ export function FoldedActivityRow({
   // a count of what is read, older rows unread, is not final, and says so (the lead's finding)
   const soFar = final ? '' : ' so far';
   const transactions = `${formatCount(rows.length, 'transaction')}${soFar}`;
-  const toggle = (
-    <FoldToggle
-      open={open}
-      count={rows.length}
-      singular="transaction"
-      soFar={!final}
-      controls={controls}
-      onToggle={onToggle}
-    />
-  );
+  const toggle =
+    'onward' in way ? (
+      // the count, a way onward to the list where the run opens: "17 transactions →"
+      <Link href={way.onward} look="onward" data-role="run-onward">
+        {transactions}
+      </Link>
+    ) : (
+      <FoldToggle
+        open={open}
+        count={rows.length}
+        singular="transaction"
+        soFar={!final}
+        controls={way.controls}
+        onToggle={way.onToggle}
+      />
+    );
   return (
     <article
       data-role="activity-run"

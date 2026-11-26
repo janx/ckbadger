@@ -1165,10 +1165,13 @@ describe('a run whose count is not final (older rows unread)', () => {
   });
 });
 
-// Polish 2026-11-26, the owner's ruling 3 (finding 2.2). The rule of "the same" does not move; what
-// a feed tells the runs does: on an asset's own feed, a row that moved that asset (`movedAsset`) is
-// never folded, and the rows around it that did not move it fold as before.
-describe('what a feed tells its runs (polish ruling 3)', () => {
+// Polish 2026-11-26, the owner's rulings 2 and 3 (finding 2.2). The rule of "the same" does not
+// move; what a feed tells the runs does:
+// - ruling 3: on an asset's own feed, a row that moved that asset (`movedAsset`) is never folded,
+//   and the rows around it that did not move it fold as before;
+// - ruling 2: the home feed reads more rows than it draws and draws its first runs (`maxRuns`), a
+//   run one row, whose count goes on to /activities (`onward`) instead of opening in place.
+describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
   const asRows = (rows: GlobalActivity[], moved: readonly string[] = []) =>
     rows.map((a) => ({
       key: a.txHash,
@@ -1211,5 +1214,66 @@ describe('what a feed tells its runs (polish ruling 3)', () => {
       />
     );
     expect(parts()).toEqual(['row 01', 'row 02', 'row 03']);
+  });
+
+  it('draws the first maxRuns runs; the last is final when a run of the rows read follows it', () => {
+    // three runs read: three oracles, a transfer, two oracles
+    const rows = [...oracles(1, 3), transfer, ...oracles(4, 2)];
+    const two = render(<ActivityRuns more maxRuns={2} rows={asRows(rows)} />);
+    expect(parts()).toEqual(['run of 3: all 3 transactions ↓ · 1 sender', 'row 99']);
+    two.unmount();
+    // the last run drawn is the rows' last, older rows unread: so far
+    const three = render(<ActivityRuns more maxRuns={3} rows={asRows(rows)} />);
+    expect(parts()).toEqual([
+      'run of 3: all 3 transactions ↓ · 1 sender',
+      'row 99',
+      'run of 2: 2 transactions so far ↓ · 1 sender so far',
+    ]);
+    three.unmount();
+    render(<ActivityRuns more={false} maxRuns={8} rows={asRows(rows)} />);
+    expect(parts()).toEqual([
+      'run of 3: all 3 transactions ↓ · 1 sender',
+      'row 99',
+      'run of 2: all 2 transactions ↓ · 1 sender',
+    ]);
+  });
+
+  it('refuses a count of runs that is no positive whole number', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(<ActivityRuns more={false} maxRuns={0} rows={asRows([transfer])} />)
+    ).toThrow('a feed draws a positive whole number of runs, not 0');
+  });
+
+  it('onward: a run’s count goes on to the list, and the run never opens in place', () => {
+    render(<ActivityRuns more={false} onward="/activities" rows={asRows(oracles(1, 3))} />);
+    const run = document.querySelector('[data-role="activity-run"]') as HTMLElement;
+    const onward = within(run).getByRole('link', { name: /^3\stransactions$/ });
+    expect(onward).toHaveAttribute('href', '/mainnet/activities');
+    expect(onward).toHaveAttribute('data-role', 'run-onward');
+    // the way onward's look: celadon, its arrow held to its last word
+    expect(onward).toHaveClass('text-jade');
+    expect(onward.lastElementChild!.textContent).toBe(' →');
+    expect(within(run).queryByRole('button')).toBeNull();
+    expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(0);
+  });
+
+  it('onward: says so far where the count is not final', () => {
+    render(<ActivityRuns more onward="/activities" rows={asRows(oracles(1, 2))} />);
+    expect(screen.getByRole('link', { name: /^2\stransactions so far$/ })).toBeInTheDocument();
+  });
+
+  // On /activities a row the reader has before them whole that a new row joins starts a run drawn
+  // open (B4 fix round). A feed that opens nothing in place folds it: its row count stays.
+  it('onward: a new row that joins a row drawn whole folds them, the run lit as its row is', () => {
+    const [newer, older] = oracles(1, 2);
+    const feed = (rows: ReturnType<typeof asRows>) => (
+      <ActivityRuns more={false} onward="/activities" maxRuns={8} rows={rows} />
+    );
+    const { rerender } = render(feed(asRows([older, transfer])));
+    expect(parts()).toEqual(['row 02', 'row 99']);
+    rerender(feed(asRows([newer, older, transfer]).map((r, i) => ({ ...r, fresh: i === 0 }))));
+    expect(parts()).toEqual(['run of 2: 2 transactions → · 1 sender', 'row 99']);
+    expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('bg-jade/5');
   });
 });
