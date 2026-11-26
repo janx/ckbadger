@@ -11,6 +11,13 @@ import type {
  * client, with the SAME query options the page's hooks use, so the page mounts on what the warm-up
  * put in the cache. A read never rejects here: it answers its data, or `undefined` when it failed,
  * the failure staying in the cache for the page to show as it shows it today.
+ *
+ * It waits only for what the page itself would wait for (READ-D D4): a read with data in the cache
+ * answers it at once, fresh or not, and a stale one is read again behind it (`ensureQueryData` with
+ * `revalidateIfStale`; the page's hook, mounting, joins that read in flight: one request). Only a
+ * read with no data (never read, or in error) is waited for. So a return to a page still in the
+ * cache (back, forward, its link again) commits at once and draws from the cache, as it did before
+ * the warm-up.
  */
 export interface Warm {
   ask<TData, TKey extends QueryKey>(
@@ -44,10 +51,14 @@ export type FirstReads = (
 export function warmInto(client: QueryClient, mayAsk: () => boolean = () => true): Warm {
   return {
     ask: (options) =>
-      mayAsk() ? client.fetchQuery(options).catch(() => undefined) : Promise.resolve(undefined),
+      mayAsk()
+        ? client.ensureQueryData({ ...options, revalidateIfStale: true }).catch(() => undefined)
+        : Promise.resolve(undefined),
     askPages: (options) =>
       mayAsk()
-        ? client.fetchInfiniteQuery(options).catch(() => undefined)
+        ? client
+            .ensureInfiniteQueryData({ ...options, revalidateIfStale: true })
+            .catch(() => undefined)
         : Promise.resolve(undefined),
   };
 }

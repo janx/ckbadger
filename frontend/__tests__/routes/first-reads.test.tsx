@@ -323,6 +323,45 @@ describe('a route warms its page’s first reads (lane A3)', () => {
     expect(reads.asked).toEqual(['hardforks']);
   });
 
+  // READ-D D4: `fetchQuery` reads again and WAITS once an entry is stale, so a return to a page
+  // still in the cache held the old page for a new round of reads (two, one after the other, where
+  // one depends on the other). The warm-up waits only for what the page would wait for: a read
+  // with data answers from the cache at once and is read again behind it.
+  it('goes back and forward past the stale time at once, the page drawn from its cache and read again behind it', async () => {
+    reads.withChild = true;
+    reads.staleTime = 100;
+    reads.plan.set('hardforks', { ms: 50 });
+    reads.plan.set('child', { ms: 50 });
+    const router = mount('/mainnet/dao');
+    await screen.findByText('dao page');
+    await act(async () => {
+      void router.navigate('/mainnet/hardforks');
+    });
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'hardforks answered #1'
+    );
+    await act(async () => {
+      void router.navigate(-1);
+    });
+    await screen.findByText('dao page');
+    await wait(150); // past the stale time
+    const page = watchPage();
+    const started = performance.now();
+    await act(async () => {
+      void router.navigate(1);
+    });
+    const heading = await screen.findByRole('heading', { level: 1 });
+    // committed without a round of reads (two would be 100 ms), drawn from the cache
+    expect(performance.now() - started).toBeLessThan(40);
+    expect(heading).toHaveTextContent('hardforks answered #1');
+    // each read asked exactly once more, behind the page, which then shows the newer answer
+    await waitFor(() => expect(heading).toHaveTextContent('hardforks answered #2'));
+    await wait(80);
+    page.stop();
+    expect(page.states).toEqual(['old page', 'new page']);
+    expect(reads.asked).toEqual(['hardforks', 'child', 'hardforks', 'child']);
+  });
+
   it('draws the frame at a cold load’s first render, then the page once its reads answered', async () => {
     reads.plan.set('hardforks', { ms: 60 });
     const page = watchPage();
