@@ -53,6 +53,8 @@ import { collectionFeedHeadline } from '@/lib/feed-headlines';
 import { readErrorText } from '@/lib/read-error';
 import { IdentityPositioning, type IdentityStandard } from '@/components/identity/identity-header';
 import { retryTransientOnly } from '@/lib/query-client';
+import { isAwaited } from '@/lib/query-state';
+import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
@@ -297,6 +299,17 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   }
   if (!data && isBadRequestApiError(detail.error))
     return <NotFoundPage notAnId={{ kind: 'collection', reason: detail.error.apiMessage }} />;
+  // The page's skeleton stands until the reads that decide its head and its first screen have
+  // answered (polish 2026-11-26, M1 step 4; finding 1.2): the collection (its name is the h1: the
+  // head was drawn with the id, then renamed), the insights (the facts), the capacity history, and a
+  // cluster's metadata and cell, a did:ckb collection's servers. Drawn as each came, the h1
+  // changed and the sections were pushed down (0.19–0.20 on the review's run). All are fast reads
+  // (8–71 ms there); a read not asked for this kind is not awaited. A paused read is awaited too.
+  if (
+    (!data && !detail.error) ||
+    (data && [cluster, protocol, insights, chart, pds].some(isAwaited))
+  )
+    return <DetailSkeletonPage />;
   if (!data)
     return (
       <AssetDetailShell
@@ -310,12 +323,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           },
         ]}
       >
-        {detail.error ? (
-          <ReadFailure what="collection" error={detail.error} />
-        ) : (
-          // the read state asks isAwaited: a read paused offline or between retries is awaited
-          <AssetReadState label="collection" error={null} read={detail} />
-        )}
+        <ReadFailure what="collection" error={detail.error} />
       </AssetDetailShell>
     );
   // ── Consistency round C7 (Main.dc.html): the rail's facts as the metrics row. For a cluster or

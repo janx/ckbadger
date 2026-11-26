@@ -313,3 +313,31 @@ it('draws its history after the names it lists, under one sentence (R7)', async 
   expect(names.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(await within(history).findByTestId('history-sentence')).toHaveTextContent(/^CKB held: /);
 });
+
+// Polish 2026-11-26, M1 step 4 (finding 1.2): the head was drawn titled by the URL's id while the
+// collection was on its way, then renamed; its facts, its names and its history came after.
+it('heads the collection once its reads have answered: never the id first', async () => {
+  let answer!: (insights: Awaited<ReturnType<typeof api.getCollectionInsights>>) => void;
+  const insights = await api.getCollectionInsights('dotbit', 'identity');
+  vi.mocked(api.getCollectionInsights).mockReturnValue(
+    new Promise((done) => {
+      answer = done;
+    })
+  );
+  const texts: string[] = [];
+  const watch = new MutationObserver(() => {
+    const h1 = document.querySelector('h1')?.textContent;
+    if (h1 && h1 !== texts.at(-1)) texts.push(h1);
+  });
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  render(<Page collectionId="dotbit" />);
+  await waitFor(() => expect(api.getIdentityCollection).toHaveBeenCalled());
+  await waitFor(() => expect(api.getCollectionInsights).toHaveBeenCalledTimes(2));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  answer(insights);
+  expect(await screen.findByRole('heading', { level: 1, name: '.bit' })).toBeInTheDocument();
+  watch.disconnect();
+  expect(texts).toEqual(['.bit']);
+});
