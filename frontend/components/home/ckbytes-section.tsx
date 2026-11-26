@@ -47,6 +47,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { BlockLink } from '@/components/ui/block-link';
 import { Comment } from '@/components/ui/comment';
 import { percentFigure } from '@/lib/format-unit';
+import { Separated, unitNode } from '@/components/ui/units';
 
 /** Both change charts show the last 30 complete days. */
 const CHANGE_DAYS = 30;
@@ -420,14 +421,16 @@ function AllocationReady({ view }: { view: AllocationView }) {
           value={daoFree}
           note={
             <>
-              {pct(daoFree)}% ·{' '}
-              <CkbAmount
-                form="compact"
-                shannons={daoCapacity}
-                signed={false}
-                tone="inherit"
-                unit={false}
-              />{' '}
+              {pct(daoFree)}%
+              <Separated>
+                <CkbAmount
+                  form="compact"
+                  shannons={daoCapacity}
+                  signed={false}
+                  tone="inherit"
+                  unit={false}
+                />
+              </Separated>{' '}
               in all DAO cells
             </>
           }
@@ -490,7 +493,9 @@ function LegendItem({
         )}{' '}
         CKB
       </span>
-      <span className={cn('tabular-nums', active ? 'text-text' : 'text-text-dim')}>{note}</span>
+      <span className={cn('tabular-nums', active ? 'text-text' : 'text-text-dim')}>
+        {unitNode(note)}
+      </span>
     </button>
   );
 }

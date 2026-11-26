@@ -122,6 +122,36 @@ describe('Link: the look a caller names', () => {
     expect(before.textContent).toMatch(/[^\s-]$/);
   });
 
+  // Polish 2026-11-26, 4.5: "How it is / computed ↓" was cut in two at the end of 9 of the 28
+  // chart pages' sentences. A way onward is one unit of its line where the line holds it: an
+  // inline block, which moves to the next line whole (as a count does, components/ui/units.tsx),
+  // as wide as its line at most (`max-w-full`), inside which it still wraps between its words where
+  // it is wider than the line (the hardfork note above), its arrow glued to its last word.
+  it('keeps a way onward one unit of its line, wrapping inside only where it is wider than the line', () => {
+    render(
+      <p>
+        The series rose.{' '}
+        <Link href="#how-it-is-computed" look="onward">
+          How it is computed
+        </Link>
+      </p>
+    );
+    const link = screen.getByRole('link', { name: 'How it is computed' });
+    expect(link).toHaveClass('inline-block', 'max-w-full');
+    for (const w of [1280, 360]) expect(wrapsAt(link, w), `at ${w}`).toBe(true);
+    expect(link.lastElementChild!.textContent).toBe('\u00a0↓');
+    // ExternalLink's way onward is the same unit
+    render(
+      <ExternalLink href="https://ckb2021.example" look="onward">
+        ckb2021 overview
+      </ExternalLink>
+    );
+    expect(screen.getByRole('link', { name: 'ckb2021 overview ↗' })).toHaveClass(
+      'inline-block',
+      'max-w-full'
+    );
+  });
+
   it('points a way onward to a place further down this page downward', () => {
     render(
       <Link href="#its-cells" look="onward">

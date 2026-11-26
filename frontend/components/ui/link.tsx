@@ -21,11 +21,14 @@ import { cn } from '@/lib/utils';
  *   board's `slate-other` line was 1.37–1.66 : 1 by night and 1.50–1.84 : 1 by day, under a
  *   shape's floor. Under hover and focus the line follows its words into the celadon.
  * - `onward`: a way onward: celadon, its arrow written here and held to its last word (` →`; ` ↓`
- *   to a place further down this page; `ExternalLink` writes ` ↗` to another site). It wraps
- *   between its words like any line (lane c2-finish, rulings round 2: it was never broken, and a
- *   long one, the chart pages' hardfork note at 413 px, ran out of a 360 px page by 77 px); the
- *   arrow never stands alone on a line: it follows a no-break space, glued to the last word (see
- *   `ONWARD_GLUE`).
+ *   to a place further down this page; `ExternalLink` writes ` ↗` to another site). It is one
+ *   unit of its line where the line holds it (polish 2026-11-26, 4.5: `How it is / computed ↓`
+ *   was cut in two at the end of 9 of the 28 chart pages' sentences): an inline block that moves
+ *   to the next line whole, as a count does (components/ui/units.tsx). Only where it is wider than
+ *   a whole line does it wrap, between its words (lane c2-finish, rulings round 2: it was never
+ *   broken, and a long one, the chart pages' hardfork note at 413 px, ran out of a 360 px page by
+ *   77 px; `max-w-full` keeps it inside); the arrow never stands alone on a line: it follows a
+ *   no-break space, glued to the last word (see `ONWARD_GLUE`).
  * - `block`: a link that is a block — a tile, a card, a row that is one link, a seal, an SVG mark:
  *   no link ink of its own; what it holds draws its inks.
  * - `nav`: the shell's navigation (the header, its menu, the footer, the wordmark, the skip link):
@@ -55,6 +58,20 @@ const LOOK_CLASS: Record<LinkLook, string> = {
 // pins at 3 : 1 is the one it draws, or nothing is drawn.
 if (!LOOK_CLASS.inline.includes(`decoration-[color:var(--c-${INLINE_UNDERLINE})]`))
   throw new Error(`link: the inline look's underline is not drawn in ${INLINE_UNDERLINE}`);
+
+/**
+ * How a way onward stands in its line (polish 2026-11-26, 4.5): one unit, an inline block that
+ * moves to the next line whole where the line does not hold it, never wider than its line, inside
+ * which it wraps between its words. Its layout, not its ink (`LOOK_CLASS` holds the inks): the two
+ * link components put it before their caller's classes (`onwardUnit`), so a caller's `block` or
+ * `w-fit` stands.
+ */
+export const ONWARD_UNIT = 'inline-block max-w-full';
+
+/** A caller's classes after the way onward's unit, for a link of that look (Link, ExternalLink). */
+export function onwardUnit(look: LinkLook | undefined, className?: string): string | undefined {
+  return look === 'onward' ? cn(ONWARD_UNIT, className) : className;
+}
 
 /** The classes of a look, for the link components alone (Link, ExternalLink). */
 export function linkLookClass(look: LinkLook | undefined, className?: string): string | undefined {
@@ -168,7 +185,7 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
       ref={ref}
       href={target}
       {...props}
-      className={linkLookClass(look, className)}
+      className={linkLookClass(look, onwardUnit(look, className))}
       onClick={handleClick}
     >
       {children}

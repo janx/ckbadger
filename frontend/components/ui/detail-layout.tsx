@@ -10,7 +10,7 @@ import {
   useDocumentTitle,
   type DocumentTitleProps,
 } from '@/lib/use-document-title';
-import { unitNode } from '@/components/ui/units';
+import { unitNode, Units } from '@/components/ui/units';
 
 // The tier a section sits in lives in components/ui/detail-tier.ts (lane cd-fixes-controls, the
 // disclosure sweep: SectionDisclosure reads it, and this layout draws one); its hook is read here
@@ -107,7 +107,9 @@ interface DetailLayoutBaseProps {
    * The page's opening sentence, read with its name (rubbing × Song print, phase 5): the last line
    * of the head, after the identity. In a sealed head it is what is below the stone and the name
    * plate, from the page's left edge (the seals by kind, C10). Set on the measure
-   * (`max-w-measure`, readability R4): what the page gives carries no width of its own.
+   * (`max-w-measure`, readability R4): what the page gives carries no width of its own. It wraps
+   * by the site's one rule of how a sentence breaks (app/globals.css, `data-detail-lede`), and a
+   * lede given as a string has its units held (`unitNode`).
    */
   lede?: ReactNode;
   /**
@@ -189,7 +191,7 @@ export function DetailLayout({
       below={
         lede === undefined ? undefined : (
           <div data-detail-lede="" className="max-w-measure min-w-0">
-            {lede}
+            <Units>{lede}</Units>
           </div>
         )
       }
@@ -219,7 +221,7 @@ export function DetailLayout({
           data-detail-lede=""
           className={strip ? 'max-w-measure mt-[18px] min-w-0' : 'max-w-measure mt-4 min-w-0'}
         >
-          {lede}
+          <Units>{lede}</Units>
         </div>
       )}
     </>
