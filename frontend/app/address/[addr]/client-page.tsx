@@ -5,6 +5,7 @@ import { useInfiniteQuery, useQueries, useQuery, keepPreviousData } from '@tanst
 import { NotFoundPage } from '@/components/not-found-page';
 import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeleton } from '@/components/ui/detail-skeleton';
+import { isAwaited } from '@/lib/query-state';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
 import Link from '@/components/ui/link';
@@ -223,6 +224,18 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
     queryFn: () => api.getAddressFiberChannels(lockHash!, { limit: 100 }),
     enabled: !!lockHash,
   });
+  // The page's skeleton stands until the reads that decide its first screen have answered (polish
+  // 2026-11-26, M1 step 4; finding 1.2): the holdings (the balance and its partition), the .cell
+  // names, the Fiber channels and the history's first page. Drawn as each came, they stood above the
+  // evidence tier and pushed it down (0.11–0.13 on the review's run). All are fast on the review's
+  // run but the miner's (3.4 M transactions), whose slowest read took 0.9 s there. Only the first
+  // draw waits for the history: a later tab, filter or page keeps its rows while the next loads.
+  const historyRead =
+    tab === 'activities' ? activities : tab === 'transactions' ? transactions : cells;
+  const [historyAnswered, setHistoryAnswered] = useState(false);
+  if (!historyAnswered && lockHash && !isAwaited(historyRead)) setHistoryAnswered(true);
+  const firstScreenAwaited =
+    !historyAnswered || isAwaited(holdings) || isAwaited(names) || isAwaited(fiber);
   const pool =
     tab === 'activities' && !activityPage.cursor
       ? activities.data?.pool
@@ -251,7 +264,7 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
       <main className="container mx-auto py-8">
         {!a && address.error ? (
           <ReadFailure what="address" error={address.error} />
-        ) : !a ? (
+        ) : !a || firstScreenAwaited ? (
           <DetailSkeleton />
         ) : (
           <DetailLayout

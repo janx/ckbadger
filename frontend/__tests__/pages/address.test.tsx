@@ -934,23 +934,50 @@ describe('Address v3', () => {
   });
 
   // Lane P1 (the placement lane's note: the class filter appeared only once the holdings had
-  // loaded, its counts coming from them, and pushed the list down when it did): the filter stands
-  // from the first draw, its classes without counts until the holdings answer, so nothing jumps.
-  it('draws the class filter before the holdings answer, its counts added in place (P1)', async () => {
+  // loaded, its counts coming from them, and pushed the list down when it did): nothing jumps.
+  // Re-pinned on purpose (polish 2026-11-26, M1 step 4): the page's skeleton stands until the
+  // holdings, the names, the channels and the history's first page have answered, so the filter is
+  // drawn once, with its counts (it was drawn without them while the holdings were on their way,
+  // the counts added in place).
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): the history's rows, the names and the channels
+  // came after the page was drawn and pushed the evidence tier down the first screen.
+  it('stands on its skeleton until the history’s first page has answered', async () => {
+    const pending: (() => void)[] = [];
+    vi.mocked(api.getAddressActivities).mockImplementation((_lock, params) =>
+      params?.limit === 1
+        ? Promise.resolve(pageFixture(addressActivitiesFixture))
+        : new Promise((done) => {
+            pending.push(() => done(pageFixture(addressActivitiesFixture)));
+          })
+    );
+    render(<AddressDetailPage />);
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    pending.forEach((answer) => answer());
+    await loaded();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+  });
+
+  it('draws the class filter once, with its counts: the page waits for the holdings (P1)', async () => {
     let answer: (h: typeof holdingsFixture) => void = () => {};
     vi.mocked(api.getAddressHoldings).mockReturnValue(
       new Promise<typeof holdingsFixture>((resolve) => {
         answer = resolve;
       })
     );
-    vi.mocked(api.getAddressCells).mockResolvedValue(pageFixture(addressObjectsFixture));
+    // the cells as the suite's default answers them, by class (the holdings' sections read theirs)
     render(<AddressDetailPage />);
-    await tab('Live cells');
-    const filter = await screen.findByRole('radiogroup', { name: 'class' });
-    expect(within(filter).getByRole('radio', { name: /^objects$/ })).toBeInTheDocument();
+    await waitFor(() => expect(api.getAddressHoldings).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     answer(holdingsFixture);
     await loaded();
-    expect(screen.getByRole('radiogroup', { name: 'class' })).toBe(filter);
+    await tab('Live cells');
+    const filter = await screen.findByRole('radiogroup', { name: 'class' });
     expect(within(filter).getByRole('radio', { name: /^objects\s*14$/ })).toBeInTheDocument();
   });
 
