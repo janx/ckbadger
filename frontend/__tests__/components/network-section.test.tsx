@@ -15,6 +15,11 @@ function figure(testId: string) {
   return screen.getByTestId(testId);
 }
 
+/** A figure's window note, under its headline (polish 2026-11-26, 2.1: `WindowNote`). */
+function windowOf(testId: string) {
+  return figure(testId).querySelector('[data-window]') as HTMLElement;
+}
+
 describe('NetworkSection', () => {
   beforeEach(() => {
     stubChartWidth(280);
@@ -38,7 +43,11 @@ describe('NetworkSection', () => {
     // day's 9.57 s is not read against the status strip's recent blocks (it was "9.57" under
     // "daily average, s")
     expect(screen.getByTestId('home-block-time-headline')).toHaveTextContent(/^9\.57 s$/);
-    expect(screen.getByTestId('home-block-time-subtitle')).toHaveTextContent(/^average of 10\/23$/);
+    // re-pinned (polish 2026-11-26, 2.1): the sub-label says what the figure is, the window stands
+    // under the headline, the day by its date, as the strip's vitals print theirs
+    expect(screen.getByTestId('home-block-time-subtitle')).toHaveTextContent(/^daily average$/);
+    expect(windowOf('home-block-time')).toHaveTextContent(/^10\/23$/);
+    expect(windowOf('home-block-time')).toHaveAttribute('data-window', 'day');
     const blockTime = within(figure('home-block-time')).getByRole('img');
     expect(blockTime).toHaveAccessibleName(
       'Average block time per day, 10/10 to 10/23, between 8.66 and 11.10 seconds, 9.57 s on 10/23'
@@ -145,7 +154,9 @@ describe('NetworkSection', () => {
     );
     // re-pinned on purpose (lists lane P3): "target 1%" in plain words, the day named (it was
     // "daily, NC-Max target 1%")
-    expect(figure('home-uncle-rate')).toHaveTextContent('on 10/23 · target 1%');
+    // re-pinned (polish 2.1): the day stands under the headline, the target in the sub-label
+    expect(screen.getByTestId('home-uncle-rate-subtitle')).toHaveTextContent(/^daily · target 1%$/);
+    expect(windowOf('home-uncle-rate')).toHaveTextContent(/^10\/23$/);
     fireEvent.pointerMove(within(figure('home-uncle-rate')).getByRole('img'), { clientX: 268 });
     expect(screen.getByTestId('home-uncle-rate-readout')).toHaveTextContent('1.00%');
   });
@@ -159,7 +170,8 @@ describe('NetworkSection', () => {
     // re-pinned on purpose (lists lane P3): the unit beside the value, the day named (it was
     // "daily, PH/s" under a bare "91.75")
     expect(screen.getByTestId('home-hash-rate-headline')).toHaveTextContent(/^91\.75 PH\/s$/);
-    expect(screen.getByTestId('home-hash-rate-subtitle')).toHaveTextContent(/^average of 10\/23$/);
+    expect(screen.getByTestId('home-hash-rate-subtitle')).toHaveTextContent(/^daily average$/);
+    expect(windowOf('home-hash-rate')).toHaveTextContent(/^10\/23$/);
     expect(within(fig).getByRole('img')).toHaveAccessibleName(
       'Hash rate per day, 10/10 to 10/23, between 91.75 and 103.10 PH/s, 91.75 PH/s on 10/23'
     );
@@ -173,7 +185,10 @@ describe('NetworkSection', () => {
     );
     const fig = figure('home-uncle-rate');
     // re-pinned on purpose (lists lane P3): the day named, the target in plain words
-    expect(fig).toHaveTextContent('on 10/23 · target 2.5%');
+    expect(screen.getByTestId('home-uncle-rate-subtitle')).toHaveTextContent(
+      /^daily · target 2\.5%$/
+    );
+    expect(windowOf('home-uncle-rate')).toHaveTextContent(/^10\/23$/);
     const svg = within(fig).getByRole('img');
     expect(svg.querySelector('[data-role="reference"]')).toHaveAttribute('stroke-dasharray', '4 3');
     expect(svg).toHaveAccessibleName(
@@ -201,7 +216,10 @@ describe('NetworkSection', () => {
     const alert = await within(figure('home-uncle-rate')).findByRole('alert');
     expect(alert).toHaveTextContent('the uncle-rate response has no orphanRateTarget');
     expect(within(figure('home-uncle-rate')).queryByRole('img')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('home-uncle-rate-headline')).not.toBeInTheDocument();
+    // re-pinned (polish 2.1): the headline keeps its line, empty and unread, with no window
+    expect(screen.getByTestId('home-uncle-rate-headline').textContent).toBe('\u00a0');
+    expect(screen.getByTestId('home-uncle-rate-headline')).toHaveAttribute('aria-hidden', 'true');
+    expect(windowOf('home-uncle-rate')).toHaveAttribute('data-window', 'pending');
   });
 
   it('shows the 24 h hourly view by default: the headline is the last full hour, the current hour faint', async () => {
@@ -220,9 +238,15 @@ describe('NetworkSection', () => {
     await waitFor(() =>
       expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('731')
     );
-    // The toggle names the range; the sub-label names the headline's window, the last full bucket
-    // (re-pinned on purpose, lists lane P3: it named only the bucket, "per hour").
-    expect(within(fig).getByText('in the last full hour')).toBeInTheDocument();
+    // The toggle names the range; the headline's window is its last full bucket (re-pinned on
+    // purpose, lists lane P3: it named only the bucket, "per hour"; re-pinned again, polish 2.1:
+    // the window under the headline, the hour as the chart labels it, the sub-label what a bar
+    // counts)
+    expect(windowOf('home-transactions')).toHaveTextContent(
+      new RegExp(`^${txStats.hourlyData[22].label}$`)
+    );
+    expect(windowOf('home-transactions')).toHaveAttribute('data-window', 'hour');
+    expect(screen.getByTestId('home-transactions-subtitle')).toHaveTextContent(/^per hour$/);
     expect(fig).not.toHaveTextContent(/last 24/);
     const svg = within(fig).getByRole('img');
     const bars = svg.querySelectorAll('[data-bar]');
@@ -241,9 +265,7 @@ describe('NetworkSection', () => {
     // Hovering the current hour reads its count so far in the caption (centre at x ≈ 267).
     fireEvent.pointerMove(svg, { clientX: 268 });
     expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('326');
-    expect(screen.getByTestId('home-transactions-subtitle')).toHaveTextContent(
-      '11:00 · in progress'
-    );
+    expect(windowOf('home-transactions')).toHaveTextContent('11:00 · in progress');
     fireEvent.pointerLeave(svg);
     expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('731');
     expect(bars[22]).toHaveAttribute('data-bar', 'highlight');
@@ -269,8 +291,10 @@ describe('NetworkSection', () => {
       'false'
     );
     expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('15,710');
-    // re-pinned on purpose (lists lane P3): the headline's window (it was "per day")
-    expect(within(fig).getByText('on the last full day')).toBeInTheDocument();
+    // re-pinned on purpose (lists lane P3): the headline's window (it was "per day"); re-pinned
+    // again (polish 2.1): the last full day by its date, under the headline
+    expect(windowOf('home-transactions')).toHaveAttribute('data-window', 'day');
+    expect(screen.getByTestId('home-transactions-subtitle')).toHaveTextContent(/^per day$/);
     expect(fig).not.toHaveTextContent(/last 14/);
     const svg = within(fig).getByRole('img');
     const bars = svg.querySelectorAll('[data-bar]');
@@ -278,9 +302,7 @@ describe('NetworkSection', () => {
     expect(bars[13]).toHaveAttribute('data-bar', 'inProgress');
     fireEvent.pointerMove(svg, { clientX: 264 }); // the current day, centre at x ≈ 263.5
     expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('14,122');
-    expect(screen.getByTestId('home-transactions-subtitle')).toHaveTextContent(
-      '10/24 · in progress'
-    );
+    expect(windowOf('home-transactions')).toHaveTextContent('10/24 · in progress');
     fireEvent.pointerLeave(svg);
     expect(svg).toHaveAccessibleName(/15,710 on the last full day, the current day drawn faint/);
   });
@@ -310,7 +332,8 @@ describe('NetworkSection', () => {
       /the 2 hours still in progress drawn faint$/
     );
     fireEvent.pointerMove(within(fig).getByRole('img'), { clientX: 258 }); // bar 22, centre ≈ 257.1
-    expect(screen.getByTestId('home-transactions-subtitle')).toHaveTextContent(
+    // re-pinned (polish 2.1): a readout's bucket names its window under the headline
+    expect(windowOf('home-transactions')).toHaveTextContent(
       `${hourlyData[22].label} · in progress`
     );
   });

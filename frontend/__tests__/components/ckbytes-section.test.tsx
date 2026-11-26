@@ -429,20 +429,28 @@ describe('CkbytesSection', () => {
     const headline = screen.getByTestId('home-dao-change-headline');
     expect(headline).toHaveTextContent('+168,366.47983386');
     expect(headline.innerHTML).not.toMatch(/text-meta|text-text-dim/);
-    expect(screen.getByTestId('home-dao-change-subtitle')).toHaveTextContent('10/23');
+    // re-pinned (polish 2026-11-26, 2.1): the hovered day names its window under the headline,
+    // where the headline's own day stands at rest; the sub-label says what the figure counts
+    const windowNote = fig.querySelector('[data-window]') as HTMLElement;
+    expect(windowNote).toHaveTextContent(/^10\/23$/);
+    expect(screen.getByTestId('home-dao-change-subtitle')).toHaveTextContent(/^daily change, CKB$/);
     fireEvent.pointerLeave(svg);
     expect(headline).toHaveTextContent(/^\+168,366$/);
-    expect(screen.getByTestId('home-dao-change-subtitle')).toHaveTextContent('daily change, CKB');
+    expect(windowNote).toHaveTextContent(/^10\/23$/);
+    expect(windowNote).toHaveAttribute('data-window', 'day');
     expect(svg.querySelector('[data-clipped="true"]')).toHaveTextContent('+28.12M');
   });
 
-  it('shows the DAO block: exact deposit, APC, depositors, active deposits and the signed 24 h change', async () => {
+  // Re-pinned (polish 2026-11-26, 2.1): the block's "Change in 24 h" (the last 24 h, rolling at the
+  // tip) stood beside the deposits' daily-change tile (the last full day), the two with opposite
+  // signs (`+9,849,621` beside a red `−4,732,385`). The full day stays, as its chart draws days.
+  it('shows the DAO block: exact deposit, APC, depositors and active deposits, no second change', async () => {
     render(<CkbytesSection />);
     const dao = screen.getByTestId('home-dao');
     const deposited = await within(dao).findByTestId('home-dao-deposited');
     expect(deposited).toHaveTextContent('8,128,895,616.43799700 CKB');
     const terms = [...dao.querySelectorAll('dt')].map((t) => t.textContent);
-    expect(terms).toEqual(['Estimated APC', 'Depositors', 'Active deposits', 'Change in 24 h']);
+    expect(terms).toEqual(['Estimated APC', 'Depositors', 'Active deposits']);
     expect(dao).toHaveTextContent('1.99%');
     expect(dao).toHaveTextContent(`16,673 ${MINUS}3 in 24 h`);
     // re-pinned on purpose (lane exactness, part B5): "Active deposits" counts the deposit cells
@@ -451,10 +459,8 @@ describe('CkbytesSection', () => {
     // which the route no longer sends
     expect(dao).toHaveTextContent('Active deposits20,689');
     expect(dao).not.toHaveTextContent('22,379');
-    const change = within(dao).getByTestId('home-dao-change-24h');
-    expect(change).toHaveTextContent(`${MINUS}2,578,825 CKB`);
-    expect(change).toHaveClass('text-negative');
-    expect(change).toHaveAttribute('title', `${MINUS}2,578,825.48689593 CKB`);
+    expect(within(dao).queryByTestId('home-dao-change-24h')).not.toBeInTheDocument();
+    expect(dao).not.toHaveTextContent('2,578,825');
     expect(dao).not.toHaveTextContent(/Avg deposit/i);
     // the readability plan's P3: the figure says what it counts, the deposit cells (requests under
     // way apart; the allocation's "DAO free" and "in all DAO cells" are the other two)
@@ -466,15 +472,13 @@ describe('CkbytesSection', () => {
     );
   });
 
-  it('shows a dash, not a zero, when there is no previous day to compare with', async () => {
+  it('states no depositor change when there is no previous day to compare with', async () => {
     const first = { ...daoStatistics, depositChange24h: null, depositorsChange24h: null };
     server.use(http.get(`${API}/dao/statistics`, () => HttpResponse.json(first)));
     render(<CkbytesSection />);
     const dao = screen.getByTestId('home-dao');
     await within(dao).findByTestId('home-dao-deposited');
-    expect(within(dao).queryByTestId('home-dao-change-24h')).not.toBeInTheDocument();
-    expect(dao).toHaveTextContent('Change in 24 h—');
-    // No depositor change either.
+    // re-pinned (polish 2.1): the block states no deposits' change of its own (it said "—")
     expect(dao).toHaveTextContent('Depositors16,673Active deposits');
   });
 });

@@ -34,12 +34,12 @@ import {
   formatSignedCkbExact,
   formatSignedCkbInteger,
   formatSignedCount,
-  parseCkbDecimal,
   parseShannons,
   SHANNONS_PER_CKB,
   shannonsToCkbNumber,
 } from '@/lib/ckb-decimal';
 import { dailyDeltas, dayLabel } from '@/lib/daily-series';
+import { dayWindow } from '@/lib/figure-window';
 import { cn, formatCkbAmount } from '@/lib/utils';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { CLASS_COLORS } from '@/lib/design-tokens';
@@ -581,6 +581,7 @@ function ChangeFigure({
       title={title}
       href={href}
       subtitle="daily change, CKB"
+      window={v ? dayWindow(v.last.label) : null}
       headline={v ? formatSignedCkbInteger(v.last.delta) : undefined}
       body={bodyOf(d, (view) => (
         <SignedBarChart
@@ -603,10 +604,15 @@ interface DaoView {
   depositorsChange: number | null;
   /** The deposit cells, "Active deposits" (a withdrawal request is no active deposit). */
   depositCells: number;
-  change: bigint | null;
 }
 
-/** The DAO block's figures; the 24 h changes are null until chain history spans 24 hours. */
+/**
+ * The DAO block's figures; the depositors' 24 h change is null until chain history spans 24 hours.
+ * The deposits' change is not here (polish 2026-11-26, 2.1): the block stood beside the deposits'
+ * daily-change tile, and its `depositChange24h` (the last 24 h, rolling, at the tip) read against
+ * the tile's last full day with the opposite sign (`+9,849,621` beside `−4,732,385`). The full day
+ * stays, as the chart beside it draws full days.
+ */
 export function daoView(stats: DaoStatistics): DaoView {
   return {
     deposited: parseShannons(stats.totalDeposited, 'totalDeposited'),
@@ -616,7 +622,6 @@ export function daoView(stats: DaoStatistics): DaoView {
     // the figure the term names (lane exactness, part B5): it read the legacy activeDeposits, the
     // live DAO cells with the withdrawal requests, which the route no longer sends
     depositCells: stats.depositCellsCount,
-    change: stats.depositChange24h === null ? null : parseCkbDecimal(stats.depositChange24h),
   };
 }
 
@@ -665,13 +670,6 @@ function DaoBlock() {
 function DaoFigures({ view }: { view: DaoView }) {
   const deposited = formatCkbAmount(view.deposited);
   const flare = usePhosphor(view.deposited);
-  const change = view.change;
-  const changeTone =
-    change === null || change === BigInt(0)
-      ? 'text-text-bright'
-      : change > BigInt(0)
-        ? 'text-positive'
-        : 'text-negative';
   return (
     <>
       <div
@@ -696,20 +694,6 @@ function DaoFigures({ view }: { view: DaoView }) {
           )}
         </DaoStat>
         <DaoStat term="Active deposits">{view.depositCells.toLocaleString('en-US')}</DaoStat>
-        <DaoStat term="Change in 24 h">
-          {change === null ? (
-            // no change to state: a value's place, the reading ink (BRIEF-ink-size-roles item 1)
-            <span>—</span>
-          ) : (
-            <span
-              data-testid="home-dao-change-24h"
-              className={changeTone}
-              title={`${formatSignedCkbExact(change)} CKB`}
-            >
-              {formatSignedCkbInteger(change)} CKB
-            </span>
-          )}
-        </DaoStat>
       </dl>
     </>
   );
