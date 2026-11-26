@@ -163,6 +163,8 @@ export function ScriptSummarySentence({
         : 'guards';
   const code = scriptCodeWord(family);
   const last = lineage?.at(-1);
+  // a retired lineage beside a live reference: its sentence says the lineage's end (last round, Q3)
+  const retiredAt = retiredLineageEnd(family, lineage, family.history ?? []);
   return (
     <NoteSentence inline={inline} testId="script-summary">
       {family.name} {verb}{' '}
@@ -181,7 +183,7 @@ export function ScriptSummarySentence({
       {unitNode(Number.isFinite(firstDeployed) ? ` since ${formatUtc8Date(firstDeployed)}` : '')}.
       {code === 'immutable' && ' Its code is immutable: no one can replace it.'}
       {code === 'retired' && ' Retired: no current code cell, so nothing can run its code.'}
-      {code === 'upgradable' && lineage && last && lineage.length > 1 && (
+      {code === 'upgradable' && lineage && last && lineage.length > 1 && !retiredAt && (
         <>
           {' '}
           Its code is upgradable: it has been replaced{' '}
@@ -192,8 +194,15 @@ export function ScriptSummarySentence({
           {holderSentence(last.custody)}.
         </>
       )}
-      {code === 'upgradable' && lineage && lineage.length === 1 && (
+      {code === 'upgradable' && lineage && lineage.length === 1 && !retiredAt && (
         <> Its code is upgradable by {holderSentence(lineage[0].custody)}.</>
+      )}
+      {code === 'upgradable' && lineage && last && retiredAt && (
+        <>
+          {' '}
+          Its type id&apos;s last code cell, held by {holderSentence(last.custody)}, was consumed at{' '}
+          {formatBlockNumber(retiredAt.blockNumber)}, and no code cell stands under it now.
+        </>
       )}
     </NoteSentence>
   );
@@ -614,11 +623,15 @@ export function ScriptHistoryReading({
   lineage,
   numbers,
   active,
+  retiredAt = null,
 }: {
   chart: StackedAreaChartResponse;
   lineage: readonly ScriptHistoryMarkerApi[] | null;
   numbers: ReadonlyMap<string, number>;
   active: number | null;
+  /** A retired lineage's end (`retiredLineageEnd`): from its day on no code cell stands under the
+   *  type id, and the reading says so, never a holder (last round, Q2). */
+  retiredAt?: ScriptHistoryMarkerApi | null;
 }) {
   const index = active ?? chart.data.length - 1;
   const point = chart.data[index];
@@ -627,7 +640,9 @@ export function ScriptHistoryReading({
   const unused = parts ? BigInt(parts.freeCapacity) : null;
   // the whole the day's cells hold, as the route states it (the page sums nothing)
   const held = parts ? BigInt(parts.capacity) : null;
-  const deployment = point && lineage ? deploymentOnDay(lineage, point.date) : null;
+  const retiredOnDay = Boolean(retiredAt && point && point.date >= retiredAt.indexedDay);
+  const deployment =
+    point && lineage && !retiredOnDay ? deploymentOnDay(lineage, point.date) : null;
   const version = deployment?.versionHash != null ? numbers.get(deployment.versionHash) : undefined;
   // whether some day of the range has a code fact (hover never moves layout: ReadoutRow)
   const codeShown =
@@ -683,25 +698,34 @@ export function ScriptHistoryReading({
                 </>
               ),
             },
-            ...(deployment
+            ...(retiredOnDay && retiredAt
               ? [
                   {
                     label: 'code',
-                    value: (
-                      <>
-                        {version ? `v${version}` : 'unresolved'}{' '}
-                        {/* tight: the readout is tier 1's (it kept a 160-character budget as one
-                            line, __tests__/utils/hierarchy.ts) */}
-                        <span className="text-text-dim">held by</span>{' '}
-                        <span className="text-text">{holderName(deployment.custody, 'tight')}</span>
-                      </>
-                    ),
+                    value: <>no code cell since {formatBlockNumber(retiredAt.blockNumber)}</>,
                   },
                 ]
-              : // a range with a deployed day shows the fact on it: its row keeps its place here
-                codeShown
-                ? [{ label: 'code', reserved: true as const }]
-                : []),
+              : deployment
+                ? [
+                    {
+                      label: 'code',
+                      value: (
+                        <>
+                          {version ? `v${version}` : 'unresolved'}{' '}
+                          {/* tight: the readout is tier 1's (it kept a 160-character budget as one
+                            line, __tests__/utils/hierarchy.ts) */}
+                          <span className="text-text-dim">held by</span>{' '}
+                          <span className="text-text">
+                            {holderName(deployment.custody, 'tight')}
+                          </span>
+                        </>
+                      ),
+                    },
+                  ]
+                : // a range with a deployed day shows the fact on it: its row keeps its place here
+                  codeShown
+                  ? [{ label: 'code', reserved: true as const }]
+                  : []),
           ]}
         />
       ) : (
@@ -775,6 +799,24 @@ function alignedKeys(holder: readonly string[], previous: readonly string[] | nu
   return [...rows.filter((key): key is string => key !== null), ...fresh];
 }
 
+/**
+ * "No one. …" for immutable code, naming each class the family has and what is true of its cells
+ * (last round, Q4): a data hash names a fixed binary; a code cell that can never be spent cannot
+ * have its code replaced; a retired reference's cells name a code cell that is gone and run
+ * nothing now.
+ */
+function immutableWords(family: ScriptFamilyDetail): string {
+  const classes = new Set((family.codeClasses ?? []).map((row) => row.class));
+  const ways = [
+    classes.has('fixed') && 'by its data hash',
+    classes.has('unspendable') && 'through a code cell that can never be spent',
+  ].filter((way): way is string => Boolean(way));
+  const running = `No one. ${family.name} cells name their code ${ways.join(', or ')}, so the code they run cannot be replaced.`;
+  return classes.has('retired')
+    ? `${running} Those under its retired type reference name a code cell that is gone: they run nothing now.`
+    : running;
+}
+
 /** "Who can change its code": the holders of the code cell, key by key. */
 export function ScriptCustodyFigure({
   family,
@@ -790,8 +832,7 @@ export function ScriptCustodyFigure({
     if (scriptCodeWord(family) === 'immutable')
       return (
         <p data-role="caption" className="text-body max-w-measure">
-          No one. {family.name} cells name their code by its data hash, or through a code cell that
-          can never be spent, so the code they run cannot be replaced.
+          {immutableWords(family)}
         </p>
       );
     return (
@@ -961,9 +1002,10 @@ export function ScriptCustodyMechanism({
     <>
       {lineage && retiredAt && (
         <NoteSentence inline={inline}>
-          {family.name} cells pointed at their code through one code cell&apos;s type id, not at a
-          fixed binary. That cell was consumed with no successor at{' '}
-          {formatBlockNumber(retiredAt.blockNumber)}: no one can put new code in it.
+          {family.name} cells under its type id point at their code through one code cell, not at a
+          fixed binary. Its last code cell was consumed at{' '}
+          {formatBlockNumber(retiredAt.blockNumber)} and no code cell stands under that type id now,
+          so no {family.name} cell under it runs now.
         </NoteSentence>
       )}
       {lineage && !retiredAt && (

@@ -30,8 +30,8 @@ export interface HolderTimelineProps {
   numbers: ReadonlyMap<string, number>;
   /** Today, ms: the bar's right end. */
   now: number;
-  /** A retired lineage's end (`retiredLineageEnd`): its last code cell consumed with no
-   *  successor; the holders then held the code cell, none holds it now. */
+  /** A retired lineage's end (`retiredLineageEnd`): its last code cell consumed, and no code cell
+   *  under its type id now; the holders held the code cell until then, none holds one now. */
   retiredAt?: ScriptHistoryMarkerApi | null;
 }
 
@@ -302,9 +302,8 @@ export function HolderTimeline({
       <p data-role="caption" className="text-text text-body max-w-measure mt-3">
         {retiredAt ? (
           <>
-            Its code cell was consumed with no successor at{' '}
-            {formatBlockNumber(retiredAt.blockNumber)}: no one can put new code in it, and no{' '}
-            {family.name} cell can run its code again.
+            Its last code cell was consumed at {formatBlockNumber(retiredAt.blockNumber)} and no
+            code cell stands under its type id now, so no {family.name} cell under it runs now.
           </>
         ) : (
           <>

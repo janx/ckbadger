@@ -262,8 +262,14 @@ describe('a retired type reference with a lineage (registry 14, fix round P2, P7
     expect(document.body).not.toHaveTextContent('holds the code now');
     expect(document.body).not.toHaveTextContent('Whoever can spend');
     expect(document.body).toHaveTextContent(
-      'Its code cell was consumed with no successor at #18,000,000: no one can put new code in it'
+      'Its last code cell was consumed at #18,000,000 and no code cell stands under its type id now, so no JoyID cell under it runs now.'
     );
+    expect(document.body).toHaveTextContent(
+      'JoyID cells under its type id point at their code through one code cell, not at a fixed binary. Its last code cell was consumed at #18,000,000 and no code cell stands under that type id now, so no JoyID cell under it runs now.'
+    );
+    // never what the class `retired` does not establish (last round, Q3)
+    expect(document.body).not.toHaveTextContent('no one can put new code');
+    expect(document.body).not.toHaveTextContent(/run its code again/);
     // the last version: retired at the block, nothing replaced it
     expect(document.body).toHaveTextContent('retired at #18,000,000');
     expect(document.body).not.toHaveTextContent('replaced at #18,000,000');
@@ -280,7 +286,56 @@ describe('a retired type reference with a lineage (registry 14, fix round P2, P7
     expect(screen.getByRole('region', { name: 'JoyID' })).toHaveTextContent('immutable');
     // the page says what the hero says: no holder of code that can change
     expect(document.body).toHaveTextContent('Who can change its code');
+    // and of each class the family has what is true (last round, Q4)
+    expect(screen.getByRole('region', { name: 'Who can change its code' })).toHaveTextContent(
+      'No one. JoyID cells name their code by its data hash, so the code they run cannot be replaced. Those under its retired type reference name a code cell that is gone: they run nothing now.'
+    );
     expect(document.body).not.toHaveTextContent('Who held its code');
     expect(document.body).not.toHaveTextContent(/upgradable/i);
+  });
+});
+
+describe('a retired lineage as the history and the summary read it (registry 14, last round Q2, Q3)', () => {
+  beforeEach(() => stubLayoutWidths({ chart: 900, list: 1248 }));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reads the days after the retirement as no code cell, never a holder', async () => {
+    const family = retiredJoyid();
+    serve(family, []);
+    // the chart the route sends: days after the retirement at 2025-11-22
+    vi.mocked(api.getScriptCapacityChart).mockResolvedValue(fixture.chart as never);
+    await renderFamily(family);
+    const reading = await screen.findByLabelText('History reading');
+    expect(reading).toHaveTextContent('no code cell since #18,000,000');
+    expect(reading).not.toHaveTextContent('held by');
+  });
+
+  it('says a retired lineage beside a live generic reference ended, never where its cell sits now', async () => {
+    const family = retiredJoyid();
+    const generic = '0x' + '6e'.repeat(32);
+    family.references = [
+      ...family.references!,
+      {
+        ...live,
+        referenceHash: generic,
+        hashType: 'type',
+        liveCellsCount: 2,
+        custody: { ...live.custody!, class: 'one_key' },
+      },
+    ] as ScriptFamilyDetail['references'];
+    family.codeClasses = [
+      ...family.codeClasses!,
+      { class: 'one_key', lockCellsCount: 2, lockOwnedCapacitySum: '0', referenceCount: 1 },
+    ] as ScriptFamilyDetail['codeClasses'];
+    serve(family, []);
+    await renderFamily(family);
+    const summary = screen.getByTestId('script-summary');
+    expect(summary).toHaveTextContent(
+      /Its type id's last code cell, held by .*, was consumed at #18,000,000, and no code cell stands under it now\./
+    );
+    expect(summary).not.toHaveTextContent('now sits under');
   });
 });

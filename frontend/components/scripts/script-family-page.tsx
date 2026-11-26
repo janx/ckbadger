@@ -1152,6 +1152,7 @@ export function ScriptFamilyPage({
                       lineage={lineage}
                       numbers={numbers}
                       active={active}
+                      retiredAt={retiredAt}
                     />
                   </>
                 ) : (
