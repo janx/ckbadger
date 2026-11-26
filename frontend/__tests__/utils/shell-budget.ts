@@ -181,18 +181,32 @@ function pairPx(label: string, value: string, labelStep: TypeStep, gap: number):
   return runPx(label, labelStep) + gap + runPx(value, 'body');
 }
 
-/** The epoch's two groups: its number with its bar, and its position with the time left. */
+/**
+ * The viewport the epoch's position (`1,799 / 1,800`) is drawn from (`min-[375px]:inline` in
+ * components/stats-bar.tsx; polish 2026-11-26, the lead's follow-up B): below it the line holds the
+ * epoch, its bar and the time left only.
+ */
+export const POSITION_FROM = 375;
+
+/**
+ * The epoch's two groups: its number with its bar, and its position with the time left (the time
+ * left alone below `POSITION_FROM`).
+ */
 export function epochGroupsPx(
   fromMd: boolean,
   cells: 5 | 10,
-  content: { epoch: string; position: string; left: string } = WIDEST
+  content: { epoch: string; position: string; left: string } = WIDEST,
+  viewport = Infinity
 ): { bar: number; position: number } {
   const gap = fromMd ? 8 : 6;
   const step: TypeStep = fromMd ? 'small' : 'meta';
   return {
     bar:
       runPx('Epoch', step) + gap + runPx(content.epoch, 'body') + gap + textPx(cells, fontPx(step)),
-    position: runPx(content.position, step) + gap + runPx(content.left, step),
+    position:
+      viewport >= POSITION_FROM
+        ? runPx(content.position, step) + gap + runPx(content.left, step)
+        : runPx(content.left, step),
   };
 }
 
@@ -293,7 +307,7 @@ export function stripLines(viewport: number, block: string = WIDEST.block): Stri
     }
   }
   const blockRoom = sm ? sum(tracks.slice(0, 3)) + 2 * 16 : tracks[0] + 16 + tracks[1];
-  const groups = epochGroupsPx(false, sm ? 10 : 5);
+  const groups = epochGroupsPx(false, sm ? 10 : 5, WIDEST, viewport);
   return {
     first: {
       block: px(pairPx('Tip', block, 'meta', 6)),
@@ -304,7 +318,10 @@ export function stripLines(viewport: number, block: string = WIDEST.block): Stri
     epoch: wrapLines(
       [
         { name: 'epoch and bar', px: groups.bar },
-        { name: 'position and time left', px: groups.position },
+        {
+          name: viewport >= POSITION_FROM ? 'position and time left' : 'time left',
+          px: groups.position,
+        },
       ],
       6,
       line

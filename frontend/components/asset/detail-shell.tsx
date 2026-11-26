@@ -13,7 +13,7 @@ import {
   useDocumentTitle,
   type DocumentTitleProps,
 } from '@/lib/use-document-title';
-import { unitNode } from '@/components/ui/units';
+import { unitNode, Units } from '@/components/ui/units';
 
 interface AssetDetailShellBaseProps {
   kind: AssetClass;
@@ -129,7 +129,7 @@ export function AssetDetailShell({
         {named}
         {/* the page's one sentence, on the measure (readability R4, lane B7) */}
         <div data-role="lede" className="max-w-measure">
-          {lede}
+          <Units>{lede}</Units>
         </div>
         {hero && (
           <div data-role="hero" className="min-w-0 pt-6">

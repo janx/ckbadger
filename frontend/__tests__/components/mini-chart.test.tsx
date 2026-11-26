@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
+import { dayWindow, hourWindow } from '@/lib/figure-window';
 import {
   BarChart,
   ChartFigure,
@@ -241,6 +242,7 @@ describe('ChartFigure', () => {
         title="Block time"
         href="/charts/average-block-time"
         subtitle="daily average, s"
+        window={dayWindow('11/25')}
         headline="9.57"
         body={{ state: 'empty', message: 'No data yet' }}
         testId="fig"
@@ -263,6 +265,7 @@ describe('ChartFigure', () => {
         title="DAO deposits"
         href="/charts/total-deposit"
         subtitle="daily change, CKB"
+        window={dayWindow('11/25')}
         headline="+28,116,216"
         body={{ state: 'empty', message: 'No data yet' }}
       />
@@ -277,10 +280,49 @@ describe('ChartFigure', () => {
       <ChartFigure
         title="Uncle rate"
         subtitle="daily"
+        window={null}
         body={{ state: 'error', message: 'the uncle-rate response has no orphanRateTarget' }}
       />
     );
     expect(screen.getByRole('alert')).toHaveTextContent('no orphanRateTarget');
+  });
+
+  // Polish 2026-11-26, 2.1: a figure states its window, required, printed one way: under the
+  // headline, a note in the quiet ink at the meta step (WindowNote), as the header strip's vitals
+  // print theirs. The sub-label says what the figure counts, never the window.
+  it('prints the headline’s window under it, one way, and keeps the line while it loads', () => {
+    const { rerender } = render(
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily average"
+        window={null}
+        body={{ state: 'loading' }}
+      />
+    );
+    const pending = screen.getByTestId('fig').querySelector('[data-window]')!;
+    expect(pending).toHaveAttribute('data-window', 'pending');
+    expect(pending.textContent).toBe('\u00a0');
+    // the headline's line is there before the headline: nothing moves when it arrives
+    expect(screen.getByTestId('fig-headline').textContent).toBe('\u00a0');
+    rerender(
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily average"
+        window={dayWindow('11/26')}
+        headline="10.25"
+        unit="s"
+        body={{ state: 'empty', message: 'x' }}
+      />
+    );
+    const note = screen.getByTestId('fig').querySelector('[data-window]')!;
+    expect(note).toHaveAttribute('data-window', 'day');
+    expect(note).toHaveTextContent(/^11\/26$/);
+    expect(note).toHaveClass('text-text-dim', 'text-meta');
+    // under the headline, in its column
+    expect(note.previousElementSibling).toBe(screen.getByTestId('fig-headline'));
+    expect(screen.getByTestId('fig-subtitle')).toHaveTextContent(/^daily average$/);
   });
 });
 
@@ -310,6 +352,7 @@ describe('mini chart hover', () => {
         testId="fig"
         title="Transactions"
         subtitle="per hour"
+        window={hourWindow('10:00')}
         headline="731"
         body={{
           state: 'ready',
@@ -321,13 +364,17 @@ describe('mini chart hover', () => {
   }
 
   const headline = () => screen.getByTestId('fig-headline');
+  // re-pinned (polish 2026-11-26, 2.1): a readout's bucket names its window where the headline's
+  // window stands, under the headline; the sub-label says what the figure counts and stays
+  const windowNote = () => screen.getByTestId('fig').querySelector('[data-window]')!;
   const subtitle = () => screen.getByTestId('fig-subtitle');
 
   it('snaps the pointer to the nearest bar, dims the rest and reads it out in the caption', () => {
     const svg = renderBars();
     fireEvent.pointerMove(svg, { clientX: 100 }); // nearer 72 than 152
     expect(headline()).toHaveTextContent('610');
-    expect(subtitle()).toHaveTextContent('09:00');
+    expect(windowNote()).toHaveTextContent('09:00');
+    expect(subtitle()).toHaveTextContent('per hour');
     const groups = svg.querySelectorAll('[data-bucket]');
     expect(groups[0]).toHaveAttribute('data-hovered', 'true');
     expect(groups[0]).toHaveAttribute('opacity', '1');
@@ -339,14 +386,14 @@ describe('mini chart hover', () => {
 
     fireEvent.pointerMove(svg, { clientX: 120 }); // nearer 152
     expect(headline()).toHaveTextContent('731');
-    expect(subtitle()).toHaveTextContent('10:00');
+    expect(windowNote()).toHaveTextContent('10:00');
   });
 
   it('reads out the in-progress bucket too, marked as such', () => {
     const svg = renderBars();
     fireEvent.pointerMove(svg, { clientX: 260 });
     expect(headline()).toHaveTextContent('326');
-    expect(subtitle()).toHaveTextContent('11:00 · in progress');
+    expect(windowNote()).toHaveTextContent('11:00 · in progress');
   });
 
   it('reverts the caption when the pointer leaves', () => {
@@ -355,6 +402,7 @@ describe('mini chart hover', () => {
     fireEvent.pointerLeave(svg);
     expect(headline()).toHaveTextContent('731');
     expect(subtitle()).toHaveTextContent('per hour');
+    expect(windowNote()).toHaveTextContent(/^10:00$/);
     expect(svg.querySelector('[data-role="guide"]')).toBeNull();
     expect(svg.querySelector('[data-hovered="true"]')).toBeNull();
   });
@@ -373,7 +421,8 @@ describe('mini chart hover', () => {
     fireEvent.click(svg, { clientX: 100 });
     expect(readout).toHaveTextContent(/^selected 09:00 · 610/);
     expect(headline()).toHaveTextContent('610');
-    expect(subtitle()).toHaveTextContent('09:00');
+    expect(windowNote()).toHaveTextContent('09:00');
+    expect(subtitle()).toHaveTextContent('per hour');
     // a tap elsewhere on the page keeps it
     act(() => {
       fireEvent.pointerDown(document.body, { pointerType: 'touch' });
@@ -428,6 +477,7 @@ describe('mini chart hover', () => {
         testId="fig"
         title="Block time"
         subtitle="daily average, s"
+        window={dayWindow('10/23')}
         headline="9.57"
         body={{
           state: 'ready',
@@ -440,7 +490,7 @@ describe('mini chart hover', () => {
     // holds this chart's ticks, "10" and "11", 15 + 4 + 6 = 25, so 25 + 3 × 247 / 4 = 210.25)
     fireEvent.pointerMove(svg, { clientX: 215 });
     expect(headline()).toHaveTextContent('10.90');
-    expect(subtitle()).toHaveTextContent('10/22');
+    expect(windowNote()).toHaveTextContent('10/22');
     const dot = svg.querySelector('[data-role="hover-dot"]') as SVGCircleElement;
     expect(dot.getAttribute('cx')).toBe('210.3');
     expect(Number(dot.getAttribute('r'))).toBeGreaterThan(2.6);
@@ -459,6 +509,7 @@ describe('mini chart hover', () => {
         testId="fig"
         title="Knowledge size"
         subtitle="daily change, CKB"
+        window={dayWindow('10/21')}
         headline="+400,000"
         body={{ state: 'ready', chart: <SignedBarChart points={points} ariaLabel="Knowledge" /> }}
       />
@@ -467,7 +518,7 @@ describe('mini chart hover', () => {
     fireEvent.pointerMove(svg, { clientX: 125 }); // bar 1 centre at about 123
     expect(svg.querySelector('[data-hovered="true"]')).toHaveAttribute('data-clipped', 'true');
     expect(headline()).toHaveTextContent('-8940000 exact');
-    expect(subtitle()).toHaveTextContent('10/19');
+    expect(windowNote()).toHaveTextContent('10/19');
   });
 
   it('draws nothing extra and needs no figure when used on its own', () => {

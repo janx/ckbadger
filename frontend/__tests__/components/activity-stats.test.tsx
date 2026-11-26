@@ -57,25 +57,32 @@ describe('ActivityStats', () => {
       </QueryClientProvider>
     );
     const stats = screen.getByTestId('home-activity-stats');
-    await waitFor(() => expect(stats).toHaveTextContent('Activities7,115'));
-    expect(screen.getByText('7,115')).not.toHaveClass('phosphor-flare');
+    // re-pinned (polish 2026-11-26, 2.1): the 24 h activity count is no KPI now; the addresses flare
+    await waitFor(() => expect(stats).toHaveTextContent('Addresses1,497'));
+    expect(screen.getByText('1,497')).not.toHaveClass('phosphor-flare');
     act(() => {
       client.setQueryData(['activity-summary-24h'], {
         ...activitySummary24h,
-        activityCount: 7116,
+        uniqueAddressCount: 1498,
       });
     });
     // react-query notifies its observers on the next tick
-    await waitFor(() => expect(screen.getByText('7,116')).toHaveClass('phosphor-flare'));
-    expect(screen.getByText('1,497')).not.toHaveClass('phosphor-flare');
+    await waitFor(() => expect(screen.getByText('1,498')).toHaveClass('phosphor-flare'));
+    expect(screen.getByText('346.28M')).not.toHaveClass('phosphor-flare');
   });
 
-  it('shows three KPIs: activities, addresses and CKB moved', async () => {
+  // Re-pinned (polish 2026-11-26, 2.1): "Activities 6,404" (the last 24 h, rolling at the tip)
+  // stood over "Daily activity 6,525" (the last full day): one quantity, two windows side by side.
+  // The day stays, as its chart draws days; the 24 h count is the type bars' whole.
+  it('shows two KPIs of the last 24 h, addresses and CKB moved, and no second activity count', async () => {
     render(<ActivityStats />);
     const stats = screen.getByTestId('home-activity-stats');
-    await waitFor(() => expect(stats).toHaveTextContent('Activities7,115'));
-    expect(stats).toHaveTextContent('Addresses1,497');
+    await waitFor(() => expect(stats).toHaveTextContent('Addresses1,497'));
     expect(stats).toHaveTextContent('CKB moved346.28M');
+    expect(stats).not.toHaveTextContent(/Activities/);
+    expect(screen.getByTestId('home-activity-types')).toHaveTextContent(
+      'By type, share of 7,115 transactions'
+    );
   });
 
   it('shares the types of the one transaction count the API sends: one kind per transaction', async () => {
@@ -90,7 +97,9 @@ describe('ActivityStats', () => {
     );
     render(<ActivityStats />);
     await waitFor(() =>
-      expect(screen.getByTestId('home-activity-stats')).toHaveTextContent('Activities20')
+      expect(screen.getByTestId('home-activity-types')).toHaveTextContent(
+        'share of 20 transactions'
+      )
     );
     const types = screen.getByTestId('home-activity-types');
     expect(types).toHaveTextContent('By type, share of 20 transactions');
@@ -177,7 +186,11 @@ describe('ActivityStats', () => {
       expect(screen.getByTestId('home-daily-activity-headline')).toHaveTextContent('6,691')
     );
     const fig = screen.getByTestId('home-daily-activity');
-    expect(fig).toHaveTextContent('activities per day, 09/25 to 10/23');
+    // re-pinned (polish 2.1): the sub-label what a bar counts, the headline's day under it
+    expect(screen.getByTestId('home-daily-activity-subtitle')).toHaveTextContent(
+      /^activities per day$/
+    );
+    expect(fig.querySelector('[data-window]')).toHaveTextContent(/^10\/23$/);
     const svg = within(fig).getByRole('img');
     const bars = svg.querySelectorAll('[data-bar]');
     expect(bars).toHaveLength(29);

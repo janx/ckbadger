@@ -6,6 +6,7 @@ import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
 import { ChartFigure } from '@/components/home/mini-chart';
+import { NOW } from '@/lib/figure-window';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { DetailLayout, DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { LockKind } from '@/components/ui/lock-kind';
@@ -401,17 +402,38 @@ describe('move 4 on a home figure', () => {
   it('flares the headline when its served value changes, not on mount, not for a readout', () => {
     const body = { state: 'ready', chart: <svg /> } as const;
     const { rerender } = render(
-      <ChartFigure testId="fig" title="Block time" subtitle="daily" headline="8.96" body={body} />
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily"
+        window={NOW}
+        headline="8.96"
+        body={body}
+      />
     );
     const headline = () => screen.getByTestId('fig-headline');
     expect(headline()).not.toHaveClass('phosphor-flare');
     rerender(
-      <ChartFigure testId="fig" title="Block time" subtitle="daily" headline="9.01" body={body} />
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily"
+        window={NOW}
+        headline="9.01"
+        body={body}
+      />
     );
     expect(headline()).toHaveClass('phosphor-flare');
     vi.advanceTimersByTime(1200);
     rerender(
-      <ChartFigure testId="fig" title="Block time" subtitle="daily" headline="9.01" body={body} />
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily"
+        window={NOW}
+        headline="9.01"
+        body={body}
+      />
     );
     expect(headline()).not.toHaveClass('phosphor-flare');
   });

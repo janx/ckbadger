@@ -208,7 +208,11 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   );
   expect(screen.getByTestId('identity-summary')).not.toHaveTextContent("name's its");
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent('Expired');
-  expect(screen.getByText('held from minting · not renewed')).toBeInTheDocument();
+  // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
+  // (`· not`), so the note's words stand in two elements; the note reads them as one line
+  expect(screen.getByText(/held from minting/)).toHaveTextContent(
+    /^held from minting · not renewed$/
+  );
   // The cell itself is still live and holds CKB.
   const held = screen.getByRole('region', { name: 'CKB held in its cell' });
   expect(held).toHaveTextContent('pay for its bytes');

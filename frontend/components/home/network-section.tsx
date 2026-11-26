@@ -29,6 +29,7 @@ import {
   formatDecimal,
   formatScaledInteger,
 } from '@/lib/exact-integer';
+import { dayWindow, hourWindow, type FigureWindow } from '@/lib/figure-window';
 import {
   exactHashRateUnit,
   formatOrphanRateTarget,
@@ -162,9 +163,10 @@ function BlockTimeFigure() {
       testId="home-block-time"
       title="Block time"
       href="/charts/average-block-time"
-      // its window named, the day the headline is the average of (P3: it read against the status
-      // strip's recent blocks)
-      subtitle={v ? `average of ${v.last.label}` : 'daily average'}
+      // its window, the day the headline is the average of, under the headline (polish 2.1: it
+      // read against the status strip's last 600 blocks, which names its own)
+      subtitle="daily average"
+      window={v ? dayWindow(v.last.label) : null}
       headline={v?.lastExact}
       unit="s"
       body={bodyOf(d, (view) => (
@@ -231,7 +233,8 @@ function HashRateFigure() {
       testId="home-hash-rate"
       title="Hash rate"
       href="/charts/hash-rate"
-      subtitle={v ? `average of ${v.last.label}` : 'daily average'}
+      subtitle="daily average"
+      window={v ? dayWindow(v.last.label) : null}
       headline={v ? v.lastExact : undefined}
       unit={v?.unit}
       body={bodyOf(d, (view) => (
@@ -274,7 +277,8 @@ function UncleRateFigure() {
       testId="home-uncle-rate"
       title="Uncle rate"
       href="/charts/uncle-rate"
-      subtitle={v ? `on ${v.last.label} · target ${v.targetExact}%` : 'daily'}
+      subtitle={v ? `daily · target ${v.targetExact}%` : 'daily'}
+      window={v ? dayWindow(v.last.label) : null}
       headline={v ? `${v.lastExact}%` : undefined}
       body={bodyOf(d, (view) => (
         <LineChart
@@ -289,10 +293,14 @@ function UncleRateFigure() {
 
 type TxRange = '24h' | '14d';
 
-// The range names the span, so the sub-label names the headline's window: its last full bucket.
-const TX_RANGES: Record<TxRange, { span: string; subtitle: string; series: string }> = {
-  '24h': { span: '24 h', subtitle: 'in the last full hour', series: 'hourlyData' },
-  '14d': { span: '14 d', subtitle: 'on the last full day', series: 'dailyData' },
+// The range names the span and the sub-label what a bar counts; the headline's window is its last
+// full bucket, named as the chart labels it: the hour (`17:00`) or the day (`11/26`).
+const TX_RANGES: Record<
+  TxRange,
+  { span: string; subtitle: string; series: string; window: (label: string) => FigureWindow }
+> = {
+  '24h': { span: '24 h', subtitle: 'per hour', series: 'hourlyData', window: hourWindow },
+  '14d': { span: '14 d', subtitle: 'per day', series: 'dailyData', window: dayWindow },
 };
 /** The range's spans, in the one spelling of a span (the controls board's `24 h · 14 d`). */
 const TX_SPANS = (Object.keys(TX_RANGES) as TxRange[]).map((key) => ({
@@ -378,6 +386,7 @@ function TransactionsFigure() {
       title="Transactions"
       href="/charts/transaction-count"
       subtitle={meta.subtitle}
+      window={v?.last ? meta.window(v.last.label) : null}
       headline={v ? (v.last ? n(v.last.value) : '—') : undefined}
       controls={
         // the controls board's range: the chips joined, one span at a time
