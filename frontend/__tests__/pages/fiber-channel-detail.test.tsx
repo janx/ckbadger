@@ -133,3 +133,50 @@ describe('Fiber channel page while its evidence is on its way', () => {
     expect(screen.getAllByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveLength(1);
   });
 });
+
+// Polish 2026-11-26, lane A follow-up C (finding 1.2): each step drew its transaction whole as its
+// own reads answered, pushing the steps after it down one after the other; they are drawn
+// together once every step's have answered.
+describe('Fiber channel page: the steps’ transactions', () => {
+  it('draws every step’s transaction in the same render, once all have answered', async () => {
+    const txs = fixture.transactions as Record<string, Record<string, unknown>>;
+    const [first, ...later] = Object.keys(txs);
+    let openLater!: () => void;
+    const laterAnswered = new Promise<void>((done) => {
+      openLater = done;
+    });
+    server.use(
+      http.get('/api/:network/v1/fiber/channels/:id', () => HttpResponse.json(fixture.channel)),
+      http.get('/api/:network/v1/fiber/channels/:id/evidence', () =>
+        HttpResponse.json(fixture.evidence)
+      ),
+      http.get('/api/:network/v1/transactions/:hash/detail', async ({ params }) => {
+        const hash = String(params.hash);
+        if (later.includes(hash)) await laterAnswered;
+        return HttpResponse.json(txs[hash]);
+      }),
+      http.post('/api/:network/v1/scripts/lookup', async ({ request }) => {
+        const { scripts } = (await request.json()) as {
+          scripts: { codeHash: string; hashType: string }[];
+        };
+        return HttpResponse.json(
+          Object.fromEntries(
+            scripts.map(({ codeHash, hashType }) => [
+              scriptLookupKey(codeHash, hashType),
+              { codeHash, name: NAMES[scriptLookupKey(codeHash, hashType)] ?? 'Unknown' },
+            ])
+          )
+        );
+      })
+    );
+    render(<FiberChannelDetailPage />);
+    expect(await screen.findByText('force-closed · settled')).toBeInTheDocument();
+    expect(first).toBeDefined();
+    // the first step's transaction has answered; the others have not: every step is held
+    await new Promise((r) => setTimeout(r, 100));
+    const loading = () => screen.queryAllByText(/^Loading the .* transaction…$/);
+    expect(loading()).toHaveLength(3);
+    openLater();
+    await waitFor(() => expect(loading()).toHaveLength(0));
+  });
+});
