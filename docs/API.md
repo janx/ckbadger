@@ -77,7 +77,9 @@ activity and transaction lists, and the address detail's `pendingSummary`).
 - `CursorPaginatedResponse<GlobalActivityResponse>` — tx-level global activity: a row
 - `Vec<GlobalActivityResponse>` — plain vector for latest: rows
 - `GET /transactions/{hash}/activity` (in `transactions.rs`'s family, built here) answers the same
-  `GlobalActivityResponse` with EVERY party drawn: the transaction's page lists each one's change
+  `GlobalActivityResponse` with EVERY party drawn, a cellbase's too; `404` for a hash the store has
+  not indexed. `/transactions/{hash}/detail?activity=true` carries exactly this answer, computed
+  by the same function (`committed_transaction_activity`); the transaction's page reads it there
 
 **The parties a row draws** (lane feed, ruling 14 of gate P: `/activities?filter=token` answered
 8.25 MB for one page of 50, every field of each of a Godwoken row's 600 to 770 parties)
@@ -458,6 +460,8 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   same values; there `user` names every pool transaction (none is a cellbase), a partly read one
   too.
 - `Path(hash): Path<String>` — tx hash (with or without `0x`)
+- `DetailParams` — `activity` (`/transactions/{hash}/detail` only): `true` adds the
+  transaction's activity, see below
 
 **Responses**
 
@@ -469,6 +473,15 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
+- `?activity=true` (the detail's one parameter) adds `activity`: exactly what
+  `/transactions/{hash}/activity` answers for the hash (a cellbase's too), read in the same
+  request's view, so a committed transaction and its activity never disagree; `null` exactly
+  where that route answers `404`: no committed activity exists yet (a transaction in the pool, or
+  committed and awaiting its index). Without the parameter there is no `activity` key and the
+  answer is unchanged, so a reader that does not draw the activity pays nothing for it (building
+  one costs about as much as the detail of an ordinary transaction). Its one value is `true`; any
+  other value (`false` too) is a `400`. The transaction's page asks with it: one read for its head,
+  and the poll that first sees a pool transaction committed brings its activity in the same answer.
 - `Vec<CellDepResponse>` — out_point + dep_type. Fail-fast: `500` when the CKB RocksDB reader is
   unavailable (the endpoint's only data source), `400` for a pending/proposed mempool tx, `404`
   when the tx exists nowhere — never a silent `200 []` for those states
