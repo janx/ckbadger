@@ -29,7 +29,8 @@ import {
 } from '@/components/asset/collection-evidence';
 import { MnftPermissions } from '@/components/asset/identity-document';
 import { CapacityHistory } from '@/components/asset/capacity-history';
-import { CapacityPartition } from '@/components/ui/capacity-partition';
+import { FigureBar } from '@/components/ui/figure-bar';
+import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { HeadId } from '@/components/ui/head-id';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
@@ -207,6 +208,89 @@ function CollectionFigure({
           <span className="text-small text-text-dim">CKB held in their cells not recorded</span>
         )}
       </div>
+    </div>
+  );
+}
+/**
+ * An identity collection's head (polish 2026-11-26, lane C; finding 3.1): two figures, each over
+ * its own bar (`FigureBar`, the bar's numerator is the figure) — the live identities over their
+ * share of what was minted, and the CKB their cells hold, a cell of its own under its own title,
+ * over the bar of what that CKB is (occupied and free). The head drew the live count over the
+ * occupied / free bar, its title far away at the top right: 2.3 % live read as 95 %. Side by side
+ * from lg on one subgrid of rows (eyebrow, figure, bar, legend), so the two bars stand on one line;
+ * one under the other below lg.
+ */
+function IdentityHead({
+  live,
+  total,
+  held,
+  occupied,
+}: {
+  live: number;
+  total: number;
+  held: bigint | null;
+  occupied: bigint | null;
+}) {
+  const words = FIGURE_WORDS.identities;
+  const gone = total - live;
+  const cell = 'lg:row-span-4 lg:grid-rows-subgrid';
+  const ckb = (shannons: bigint) => (
+    <CkbAmount form="column" shannons={shannons} signed={false} tone="plain" />
+  );
+  return (
+    <div
+      data-identity-head
+      className="grid gap-x-16 gap-y-[22px] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-y-0"
+    >
+      <FigureBar
+        role="figure"
+        label={words.live}
+        figure={live.toLocaleString('en-US')}
+        note={
+          gone === 0
+            ? `all live · none ${words.gone}`
+            : `of ${total.toLocaleString('en-US')} ${words.minted} · ${gone.toLocaleString('en-US')} ${words.gone}`
+        }
+        value={BigInt(live)}
+        of={BigInt(total)}
+        ofLabel={words.minted}
+        parts={[
+          { key: 'live', label: 'live', value: BigInt(live), color: CLASS_COLORS.identities },
+        ]}
+        size="display"
+        className={cell}
+      />
+      {held !== null && occupied !== null ? (
+        <FigureBar
+          label="CKB held in their cells"
+          figure={<CkbAmount form="summary" shannons={held} signed={false} tone="plain" wrap />}
+          value={held}
+          of={held}
+          parts={[
+            {
+              key: 'occupied',
+              label: 'occupied',
+              value: occupied,
+              color: DATA_COLOR,
+              printed: ckb(occupied),
+            },
+            {
+              key: 'free',
+              label: 'free',
+              value: held - occupied,
+              color: CLASS_COLORS.ckb,
+              printed: ckb(held - occupied),
+            },
+          ]}
+          size="section"
+          className={cell}
+        />
+      ) : (
+        <div role="group" aria-label="CKB held in their cells" className="min-w-0">
+          <div className="eyebrow text-text-dim text-meta mb-1.5">CKB held in their cells</div>
+          <p className="text-text text-small">Not recorded.</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -581,29 +665,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             )}
           </div>
         ) : (
-          // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is — the
-          // eyebrow and the figure with the CKB its cells hold, then the bar of what that CKB is,
-          // occupied and free (its partition, which states no total: the figure said it)
-          <div className="space-y-[22px]">
-            <CollectionFigure
-              live={data.liveCount}
-              total={data.totalCount}
-              held={held}
-              spore={false}
-              collects="identities"
-            />
-            {held !== null && occupied !== null ? (
-              <CapacityPartition
-                subject={title}
-                total={held.toString()}
-                occupied={occupied.toString()}
-                free={(held - occupied).toString()}
-                showTotal={false}
-              />
-            ) : (
-              <p className="text-text text-small">Collection capacity is not recorded.</p>
-            )}
-          </div>
+          // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is, by the
+          // eyebrow over its one figure; lane C (3.1): each figure over its own bar
+          <IdentityHead
+            live={data.liveCount}
+            total={data.totalCount}
+            held={held}
+            occupied={occupied}
+          />
         )
       }
       metrics={<AssetMetrics items={objectsKind ? objectMetrics : identityMetrics} />}

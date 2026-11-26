@@ -15,6 +15,7 @@ import type { DimLevel } from '@/components/pipeline/block-card';
 import { T10, T10B, T11C, fmtInt } from '@/components/pipeline/svg-text';
 import { TxSquare } from '@/components/pipeline/tx-square';
 import { formatBlockNumber } from '@/lib/format-block';
+import { fontPx, textPx } from '@/lib/type-metrics';
 
 interface PoolZoneProps {
   scene: Scene;
@@ -42,10 +43,25 @@ function Grid({
 }
 
 /**
+ * Where a row well's head line sets its words (polish 2026-11-26, lane C; finding 3.1, A10): its
+ * name from the well's left edge, then its total `G.headGap` px after the name, start-anchored, so
+ * each count stands at its own name. The total stood at the well's right edge, 40 px from its name
+ * and 4 px (the arrowheads) from the next name: "mempool 3 ▸▸ proposed 2" read "3 proposed". Both
+ * are set at the meta step (`T11C`, `T10`), 0.6 em a glyph. Inside the well's 97 px (its 1 px pads)
+ * a total stands up to "mempool 99,999" and "proposed 9,999"; a larger one runs on toward the
+ * arrowheads (the first starts 3 px past the well's edge).
+ */
+export function poolHeadAt(x: number, title: string): { nameX: number; countX: number } {
+  const nameX = x + G.poolHeadPad;
+  return { nameX, countX: nameX + textPx(title.length, fontPx('meta')) + G.headGap };
+}
+
+/**
  * A pool: a well, never a block. Square, recessed below the page under a 1 px edge in the line
  * ink, the theme's inset a 3 px shade under that edge, fading to nothing (Plate.dc.html `.wl`).
- * Its name in the stage's colour and its pool total stand on the head line above it, where a
- * block has its number; in it, what waits lies loose, drawn at the scale it has in a block.
+ * Its name in the stage's colour and its pool total after it (`poolHeadAt`) stand on the head line
+ * above it, where a block has its number; in it, what waits lies loose, drawn at the scale it has
+ * in a block.
  */
 function PoolWell({
   x,
@@ -64,6 +80,7 @@ function PoolWell({
 }) {
   const shade = `pipeline-inset${useId().replace(/[^\w-]/g, '')}`;
   const fill = tone === 'aqua' ? 'fill-aqua' : 'fill-gold';
+  const head = poolHeadAt(x, title);
   return (
     <g data-pool-card={testId}>
       <rect
@@ -80,14 +97,14 @@ function PoolWell({
         </linearGradient>
       </defs>
       <rect data-inset {...wellShade(x)} fill={`url(#${shade})`} pointerEvents="none" />
-      <text x={x + G.poolHeadPad} y={G.headY + 3.5} className={T11C} pointerEvents="none">
+      <text x={head.nameX} y={G.headY + 3.5} className={T11C} pointerEvents="none">
         <tspan className={fill}>{title}</tspan>
       </text>
       <text
         data-count
-        x={x + G.cardW - G.poolHeadPad}
+        x={head.countX}
         y={G.headY + 3.5}
-        textAnchor="end"
+        textAnchor="start"
         className={T10}
         pointerEvents="none"
       >

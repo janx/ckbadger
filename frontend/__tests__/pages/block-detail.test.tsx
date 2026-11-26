@@ -633,7 +633,8 @@ describe('BlockDetailPage', () => {
       cursor: undefined,
       order: 'asc', // R2b-a 3: the block in tx order (BA-14)
     });
-    expect(screen.getByText(/0.20% of 597,000/)).toBeInTheDocument();
+    // re-pinned (polish 2026-11-26, lane C): the share is the bar's own, of the limit it is drawn on
+    expect(screen.getByText(/^0\.20% of the limit · overhead 974/)).toBeInTheDocument();
     expect(screen.getByText('ckb 0.210.0')).toBeInTheDocument();
     expect(screen.getByText(/10 s after its parent/)).toBeInTheDocument();
     expect(screen.getByTestId('block-tier2-facts').closest('[data-tier="2"]')).toHaveClass(
@@ -643,7 +644,7 @@ describe('BlockDetailPage', () => {
     );
     expect(
       await screen.findByRole('img', {
-        name: 'Size, bytes: 1,200, 974 overhead, 226 user transactions',
+        name: 'Size, bytes: 1,200 of the 597,000 limit, 0.20%: 974 overhead, 226 user transactions',
       })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /^transactions/ }));
@@ -783,7 +784,8 @@ describe('BlockDetailPage', () => {
     const facts = await screen.findByTestId('block-tier2-facts');
     expect(inkOf(within(facts).getByText('123,456'))).toBe(READING);
     expect(inkOf(within(facts).getByText(/ · overhead /))).toBe(READING);
-    expect(inkOf(within(facts).getByText(/ of 3,500,000,000$/))).toBe(READING);
+    // re-pinned (lane C): the cycles line is the bar's own share of the limit it is drawn on
+    expect(inkOf(within(facts).getByText(/^0\.14% of the limit$/))).toBe(READING);
     expect(inkOf(within(facts).getByText('decoded from the cellbase message'))).toBe(READING);
   });
 
@@ -824,15 +826,20 @@ describe('BlockDetailPage', () => {
     expect(inkOf(await screen.findByText('1 · none committed yet'))).toBe(READING);
   });
 
-  it('says its bars’ scale being read in the reading ink at 13 px, and what its transactions were committed from (lane P1)', async () => {
+  // Re-pinned (polish 2026-11-26, lane C; finding 3.1): the bars were drawn on the blocks list's
+  // scale, so they waited for the blocks around this one and said "reading the list scale…"
+  // meanwhile (lane P1 pinned that line's ink). They are drawn on the block's own consensus
+  // limits now, which its read carries: with the blocks around it still on their way, both bars
+  // stand at once and no line waits for a scale.
+  it('draws its bars on the limits while the blocks around it are read, and says what its transactions were committed from in the reading ink (lane P1)', async () => {
     vi.mocked(api.getBlocks).mockReturnValue(new Promise(() => {}));
     render(<BlockDetailPage />);
-    const pending = await screen.findAllByText('reading the list scale…');
-    expect(pending.length).toBeGreaterThan(0);
-    for (const el of pending) {
-      expect(inkOf(el)).toBe(READING);
-      expect(typeStepOf(el)).toBe('small');
-    }
+    const facts = await screen.findByTestId('block-tier2-facts');
+    expect(within(facts).getAllByText(/% of the limit/)).toHaveLength(2);
+    expect(
+      within(facts).getByRole('img', { name: /^Cycles: 5,000,000 of the 3,500,000,000 limit/ })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('reading the list scale…')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /^transactions/ }));
     expect(inkOf(await screen.findByText(/^1 committed from #/))).toBe(READING);
   });

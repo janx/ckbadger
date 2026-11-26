@@ -17,7 +17,7 @@ import { DetailSkeleton } from '@/components/ui/detail-skeleton';
 import { ActivityRow } from '@/components/activity/activity-row';
 import { participantCount } from '@/lib/activity-parties';
 import { CkbAmount } from '@/components/ui/ckb-amount';
-import { ResourceBar, resourceScale } from '@/components/blocks/block-visual';
+import { LimitBar } from '@/components/blocks/block-visual';
 import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
@@ -51,7 +51,6 @@ import { ShortId } from '@/components/ui/short-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 import { RowSeal } from '@/components/ui/row-seal';
-import { percentOf } from '@/lib/format-unit';
 import { unitNode } from '@/components/ui/units';
 
 /** A proposal with a committing tx was committed in a block; a missing number is a contract bug. */
@@ -104,7 +103,7 @@ export default function BlockDetailPage() {
     queryFn: () => api.getBlockProposals(id as string),
     enabled: !!block && (block.proposalsCount > 0 || block.unclesCount > 0),
   });
-  // The blocks list around this block: its neighbours' tiles and the list's shared bar scale.
+  // The blocks list around this block: its neighbours' tiles in the position strip.
   const neighbours = useQuery({
     queryKey: ['block-neighbours', block?.number],
     queryFn: () => api.getBlocks({ cursor: String(block!.number + 3), limit: 50 }),
@@ -131,9 +130,9 @@ export default function BlockDetailPage() {
   // (polish 2026-11-26, lane A follow-up B; finding 1.2): the block and its contents' first pages,
   // the activities shown and the transactions (the line above the list counts their proposals).
   // Drawn as each came, the contents' rows pushed the evidence tier down (block-busy 0.064 in one
-  // load of two on the gate). Both are fast reads (8–20 ms on 2026-11-27). The bars' scale (the
-  // blocks around it) is not waited for: its pending line holds the bar's place. Once: a later tab
-  // or page says it is loading in the list's place.
+  // load of two on the gate). Both are fast reads (8–20 ms on 2026-11-27). The Size and Cycles
+  // bars are drawn on the block's own consensus limits, which its read carries (lane C), so no
+  // other read decides them. Once: a later tab or page says it is loading in the list's place.
   const firstScreen = useAnsweredOnce([read, activities, transactions].some(isAwaited));
   useEffect(() => {
     if (!block) return;
@@ -231,16 +230,6 @@ export default function BlockDetailPage() {
   // two) is shown as text, not linked by a guessed position (#6).
   const uncleIndex = (hash: string) => block.uncles.findIndex((uncle) => uncle.hash === hash);
   const listed = neighbours.data?.data;
-  // The bars reuse the blocks list's scale: the round number above the 50 blocks up to #N+2.
-  const sizeScale = listed ? resourceScale([block.size, ...listed.map((b) => b.size)]) : null;
-  const cyclesScale = listed
-    ? resourceScale(
-        [block, ...listed].flatMap((b) => (b.cycles === null ? [] : [Number(b.cycles)]))
-      )
-    : null;
-  const scaleNote = listed?.length
-    ? `on the blocks list's scale for ${formatBlockNumber(listed[0].number)} to ${formatBlockNumber(listed[listed.length - 1].number)}`
-    : undefined;
   // Block and proposals are two reads (a reorg may fall between them, #6): the summary counts
   // the proposals read itself.
   const ownProposals = proposals?.filter((p) => p.uncle === null);
@@ -258,7 +247,6 @@ export default function BlockDetailPage() {
       : new Date(block.timestamp).getTime() - new Date(block.parentTimestamp).getTime();
   if (parentElapsedMs !== null && !Number.isSafeInteger(parentElapsedMs))
     throw new Error(`Block ${block.number}: invalid parent timestamp interval`);
-  const cycles = block.cycles === null ? null : Number(block.cycles);
   return (
     <div className="min-h-screen">
       <main className="container mx-auto min-w-0 py-8">
@@ -464,46 +452,53 @@ export default function BlockDetailPage() {
                     {BigInt(block.difficulty).toLocaleString('en-US')}
                   </dd>
                 </div>
+                {/* Size and cycles on the consensus limits (polish 2026-11-26, lane C; finding
+                    3.1): each bar is drawn on the limit its line states, and prints that share
+                    itself (`LimitBar`); they were drawn on the blocks list's scale of the ~50
+                    blocks around this one, named only in a hover title. */}
                 <div>
                   <dt className="text-text-dim mb-1">Size, bytes</dt>
-                  <dd title={scaleNote}>
-                    {sizeScale === null ? (
-                      <ScalePending error={neighbours.error} value={block.size} />
-                    ) : (
-                      <ResourceBar
-                        label="Size, bytes"
-                        value={block.size}
-                        overhead={block.overheadSize}
-                        scale={sizeScale}
-                      />
-                    )}
+                  <dd>
+                    <LimitBar
+                      label="Size, bytes"
+                      value={BigInt(block.size)}
+                      limit={BigInt(block.maxBlockBytes)}
+                      overhead={BigInt(block.overheadSize)}
+                      detail={` · overhead ${block.overheadSize.toLocaleString('en-US')} · transactions ${block.userTransactionsSize.toLocaleString('en-US')}`}
+                    />
                   </dd>
-                  <dd className="text-text mt-1">
-                    {percentOf(BigInt(block.size), BigInt(block.maxBlockBytes))} of{' '}
-                    {block.maxBlockBytes.toLocaleString('en-US')} · overhead{' '}
-                    {block.overheadSize.toLocaleString('en-US')} · transactions{' '}
-                    {block.userTransactionsSize.toLocaleString('en-US')}
-                  </dd>
+                  {block.number === 0 && (
+                    // the chain's rule (ckb-verification: `GenesisVerifier`, "not limited by block
+                    // size"; `BlockBytesVerifier` returns early for block 0), so genesis stands
+                    // past its mark
+                    <dd data-testid="block-size-genesis" className="text-text max-w-measure mt-1">
+                      The limit does not apply to genesis: the chain spec defines block 0, and
+                      consensus checks no size for it.
+                    </dd>
+                  )}
                 </div>
                 <div>
                   <dt className="text-text-dim mb-1">Cycles</dt>
-                  <dd title={scaleNote}>
-                    {cycles === null ? (
+                  <dd>
+                    {block.cycles === null ? (
                       block.cyclesStatus === 'failed' ? (
                         'Replay failed'
                       ) : (
                         'Not yet run'
                       )
-                    ) : cyclesScale === null ? (
-                      <ScalePending error={neighbours.error} value={cycles} />
                     ) : (
-                      <ResourceBar label="Cycles" value={cycles} scale={cyclesScale} />
+                      <LimitBar
+                        label="Cycles"
+                        value={BigInt(block.cycles)}
+                        limit={BigInt(block.maxBlockCycles)}
+                      />
                     )}
                   </dd>
-                  {block.cycles !== null && (
-                    <dd className="text-text mt-1">
-                      {percentOf(BigInt(block.cycles), BigInt(block.maxBlockCycles))} of{' '}
-                      {BigInt(block.maxBlockCycles).toLocaleString('en-US')}
+                  {block.number === 0 && (
+                    // consensus accepts genesis without running its scripts (the API refuses a
+                    // nonzero cycle count for block 0)
+                    <dd className="text-text max-w-measure mt-1">
+                      No script runs in genesis: consensus accepts block 0 without running them.
                     </dd>
                   )}
                 </div>
@@ -889,18 +884,6 @@ function EpochBar({
       className="bg-base-border flex h-1 w-[72px] shrink-0 overflow-hidden"
     >
       <span className="bg-text h-full" style={{ width: `${((index + 1) / length) * 100}%` }} />
-    </span>
-  );
-}
-
-function ScalePending({ error, value }: { error: Error | null; value: number }) {
-  return (
-    <span className="text-text-bright">
-      {value.toLocaleString('en-US')}
-      {/* a sentence, the reading ink at 13 px (lane P1, the ink and size roles: quiet, 12 px) */}
-      <span className="text-text text-small ml-2">
-        {error ? `bar scale unavailable: ${error.message}` : 'reading the list scale…'}
-      </span>
     </span>
   );
 }

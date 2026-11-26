@@ -247,14 +247,6 @@ const TOLERATED: readonly Tolerated[] = [
       "a cell bar's parts and its occupied share as widths in %; each part's figure is in its title and the bar's aria label, exact",
   },
   {
-    path: 'components/ui/cell-tile.tsx',
-    lane: 'p1-chain',
-    what: 'drawing',
-    sites: { 'number-to-text': 2 },
-    reason:
-      "a cell tile's occupied bar, its width occupied ÷ capacity in %; the occupied bytes are written whole beside it",
-  },
-  {
     path: 'lib/cell-parts.ts',
     lane: 'p1-chain',
     what: 'exact',
@@ -463,7 +455,8 @@ describe('the exact-figure gate (lane exactness, part A, A8)', () => {
       // toLocaleString, and four BigInt quotients, exact, are named (shared 17, p1-chain 13 and
       // p2-assets 7 before); no site was added to the code
       shared: 18,
-      'p1-chain': 15,
+      // polish 2026-11-26, lane C: 15 → 13, the cell tile's unlabelled occupied bar left the tile
+      'p1-chain': 13,
       'p2-assets': 8,
       // lane exactness, part B3: 53 → 38, the stated figures cut (the network charts' float path
       // 3, the clipped bar's label 4, the pool tooltip 5, the sync banner 3); the rest named
