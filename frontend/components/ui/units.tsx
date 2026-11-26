@@ -22,8 +22,8 @@ import { countNoun, groupCount } from '@/lib/format-count';
  *   (`#21,114,698`, `formatBlockNumber`) needs no unit: Unicode line breaking offers no break
  *   between `#` and a digit or inside a grouped number (LB23, LB25), so it is one word already.
  *
- * Between the units, a separator dot is held to what follows it (`holdSeparators`): a line breaks
- * before a `·`, never after it.
+ * Between the units, a separator dot is held to the first character after it (`drawParts`): a line
+ * breaks before a `·`, never after it.
  *
  * Linear in its input (A4 round 4): it also reads strings the site does not write — a miner's
  * witness message, a token's name, a trait value, API text given to a shared component — so every
@@ -78,41 +78,68 @@ const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})`, 'g')
  * The separator dot of running text, held to what follows it (polish 2026-11-26, 4.5: a line ended
  * on a dangling "·", `… UTC+8 · / open the transaction →`). A line breaks BEFORE the dot, never
  * after it, as in a separated list (`Dotted`, components/ui/phone-row.tsx) and in the hint's lead
- * (TapOrHoverHint): the space before the dot stays a plain space, and the dot, its space and the
- * word or the unit after it are one `NoBreak`. No character changes, so the copy and the accessible
- * name read as the string does. A dot with no space on either side is no separator.
+ * (TapOrHoverHint): the space before the dot stays a plain space, and the dot and its space are
+ * one `NoBreak` with the FIRST character of what follows — one grapheme of a run of text, a unit
+ * whole where the unit never breaks (a date, an id, a hyphened number), a count's number inside
+ * the count (`CountUnit`'s `lead`), so the count keeps its one break between number and noun.
+ * Never more (the independent reading, READ-B B4: the dot held the whole run after it, and
+ * `unitText` reads chain text: a CJK name or a hex string after a dot could not break and would
+ * have run out of a 390 px line); the rest of a run is plain text that breaks as its container
+ * allows. No character changes, so the copy and the accessible name read as the string does. A dot
+ * with no space on either side is no separator.
  */
 const DOT = ' · ';
+const DOT_LEAD = '· ';
 
-/** The parts of a composed string, each separator dot held to the word or the unit after it. */
-function holdSeparators(parts: readonly ReactNode[]): ReactNode[] {
+/**
+ * The first character of a text as a reader sees it: a code point (any: chain text may begin with
+ * a stray mark) with the marks after it (`é` as `e` and its accent), and the joined pieces of an
+ * emoji (`👩‍💻`). A regular expression, not
+ * `Intl.Segmenter`, which the build's oldest browsers lack; a regional-indicator flag is held by
+ * its first half, which only moves the hold by one code point.
+ */
+const FIRST_CHARACTER = /^[\s\S]\p{M}*(?:\u200d[\s\S]\p{M}*)*/u;
+function firstCharacter(text: string): string {
+  const head = FIRST_CHARACTER.exec(text)?.[0];
+  if (head === undefined) throw new Error(`firstCharacter: ${JSON.stringify(text)} has none`);
+  return head;
+}
+
+/** A composed string's parts: its plain text, its units that never break, its counts. */
+type Part = { kind: 'text' | 'unit' | 'count'; text: string };
+
+/** The parts drawn, each separator dot held to the first character after it. */
+function drawParts(parts: readonly Part[]): ReactNode[] {
   const out: ReactNode[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (typeof part !== 'string' || !part.includes(DOT)) {
-      out.push(part);
-      continue;
+  let lead = false; // the text before ended on a separator dot: the unit after it takes the dot
+  parts.forEach((part, i) => {
+    if (part.kind === 'count') {
+      out.push(<CountUnit key={i} text={part.text} lead={lead ? DOT_LEAD : undefined} />);
+      lead = false;
+      return;
     }
-    const [first, ...rest] = part.split(DOT);
-    out.push(first);
+    if (part.kind === 'unit') {
+      out.push(<NoBreak key={i}>{lead ? `${DOT_LEAD}${part.text}` : part.text}</NoBreak>);
+      lead = false;
+      return;
+    }
+    const [first, ...rest] = part.text.split(DOT);
+    if (first !== '') out.push(first);
     rest.forEach((piece, k) => {
-      const key = `dot-${i}-${k}`;
       out.push(' ');
-      const word = /^[^\s]+/.exec(piece)?.[0];
-      if (word !== undefined) {
-        out.push(<NoBreak key={key}>{`· ${word}`}</NoBreak>, piece.slice(word.length));
-      } else if (piece === '' && k === rest.length - 1 && i + 1 < parts.length) {
-        // the dot ends this text and a unit follows it: the two are one
-        out.push(
-          <NoBreak key={key}>
-            {'· '}
-            {parts[i + 1]}
-          </NoBreak>
-        );
-        i++;
-      } else out.push(`· ${piece}`);
+      if (piece === '' && k === rest.length - 1 && i + 1 < parts.length) {
+        lead = true; // the unit after this text takes the dot
+        return;
+      }
+      if (piece === '' || /^\s/.test(piece)) {
+        out.push(`${DOT_LEAD}${piece}`); // the string's end, or more space: no character to hold
+        return;
+      }
+      const head = firstCharacter(piece);
+      out.push(<NoBreak key={`dot-${i}-${k}`}>{`${DOT_LEAD}${head}`}</NoBreak>);
+      if (piece.length > head.length) out.push(piece.slice(head.length));
     });
-  }
+  });
   return out;
 }
 
@@ -145,14 +172,21 @@ export function Separated({ children }: { children: ReactNode }) {
  *
  * `data-count-unit` names it (the filter chips' number carries `data-count`).
  */
-function CountUnit({ text }: { text: string }) {
+function CountUnit({ text, lead }: { text: string; lead?: string }) {
   const [number, ...noun] = text.split('\u00a0');
   return (
     <span
       data-count-unit=""
       className="inline-block max-w-full [overflow-wrap:normal] [text-decoration:inherit]"
     >
-      {`${number} `}
+      {/* a separator dot before the count is held to its number, inside the count (`drawParts`) */}
+      {lead === undefined ? (
+        `${number} `
+      ) : (
+        <>
+          <NoBreak>{`${lead}${number}`}</NoBreak>{' '}
+        </>
+      )}
       <span className="whitespace-nowrap">{noun.join(' ')}</span>
     </span>
   );
@@ -168,25 +202,19 @@ function CountUnit({ text }: { text: string }) {
  * shell), a page applies it where it writes a composed string itself.
  */
 export function unitText(text: string): ReactNode {
-  const parts: ReactNode[] = [];
+  const parts: Part[] = [];
   let at = 0;
   for (const match of text.matchAll(UNIT)) {
     const start = match.index ?? 0;
-    if (start > at) parts.push(text.slice(at, start));
+    if (start > at) parts.push({ kind: 'text', text: text.slice(at, start) });
     const [whole, , , count] = match;
-    parts.push(
-      count !== undefined ? (
-        <CountUnit key={start} text={whole} />
-      ) : (
-        <NoBreak key={start}>{whole}</NoBreak>
-      )
-    );
+    parts.push({ kind: count !== undefined ? 'count' : 'unit', text: whole });
     at = start + whole.length;
   }
-  if (at < text.length) parts.push(text.slice(at));
-  const held = holdSeparators(parts);
-  if (held.length === 1 && typeof held[0] === 'string') return held[0];
-  return <Fragment>{held}</Fragment>;
+  if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
+  const drawn = drawParts(parts);
+  if (drawn.length === 1 && typeof drawn[0] === 'string') return drawn[0];
+  return <Fragment>{drawn}</Fragment>;
 }
 
 /**
