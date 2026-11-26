@@ -168,6 +168,13 @@ describe('a retired reference on the script page (registry 14, D4)', () => {
     expect(within(tier2()).getAllByText(words).length).toBeGreaterThan(0);
     expect(document.body).not.toHaveTextContent('Code versions: 0 binaries');
     expect(document.body).not.toHaveTextContent('No records');
+    // last round, Q5: the Versions heading carries no count and no order note
+    const versions = within(screen.getByRole('region', { name: 'Code versions' })).getByRole(
+      'heading',
+      { level: 2 }
+    );
+    expect(versions).not.toHaveTextContent('0');
+    expect(versions).not.toHaveTextContent('newest first');
   });
 
   it('says the retired reference is retired, with no pin note, in its row and in full', async () => {

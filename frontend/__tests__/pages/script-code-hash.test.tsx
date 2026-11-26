@@ -388,6 +388,43 @@ describe('ScriptByCodeHashPage', () => {
     });
   });
 
+  // Last round, Q5: an ambiguous reference whose live code is all one family's is named by that
+  // family and states it: the page goes to the family's page, which lists it as ambiguous.
+  it('goes to the family page of an ambiguous reference whose live code is one family', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        referenceHash: mockCodeHash,
+        codeHash: mockCodeHash,
+        name: 'Pair Family',
+        nameBy: 'type',
+        familyId: 'pair-family',
+        scriptKind: 'lock',
+        decoderType: null,
+        hashType: 'type',
+        deploymentTypeHash: mockCodeHash,
+        deploymentDataHash: null,
+        codeCellTxHash: null,
+        codeCellOutputIndex: null,
+        cellsCount: 4,
+        liveCellsCount: 3,
+        ownedCapacitySum: '300000000000',
+        ownedKnowledgeSum: '0',
+        codeCellsLiveCount: 2,
+        codeCellsTotal: 2,
+        resolutionState: 'ambiguous',
+        ambiguity: { versionHashes: ['0x' + '61'.repeat(32), '0x' + '62'.repeat(32)] },
+      },
+    } as never);
+
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith(
+        `/scripts/${encodeURIComponent('Pair Family')}?ref=${mockCodeHash}&hashType=type&kind=lock`
+      );
+    });
+  });
+
   it('draws the reference page of a pseudo deployment, named with no family page', async () => {
     vi.mocked(api.lookupScripts).mockResolvedValue({
       [scriptLookupKey(mockCodeHash, 'type')]: {

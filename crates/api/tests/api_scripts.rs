@@ -4671,6 +4671,10 @@ async fn the_pw_lock_live_build_is_named_deprecated() {
         "{json}"
     );
     assert_eq!(by_type["deprecated"], true, "{json}");
+    // last round, Q5: a resolved pair states its family, the fact every script link's redirect
+    // stands on
+    assert_eq!(by_type["resolutionState"], "resolved", "{json}");
+    assert_eq!(by_type["familyId"], "pw-lock", "{json}");
 }
 
 #[tokio::test]
@@ -6469,6 +6473,9 @@ async fn a_generic_type_reference_running_two_versions_of_one_family_is_that_fam
     assert_eq!(lookup["name"], GENERIC_FAMILY, "{lookup}");
     assert_eq!(lookup["nameBy"], "type", "{lookup}");
     assert_eq!(lookup["resolutionState"], "ambiguous", "{lookup}");
+    // last round, Q5: ambiguous, and its live code one family's: the family it states, whose page
+    // the reference page goes to
+    assert_eq!(lookup["familyId"], "pair-family", "{lookup}");
     assert_eq!(lock_info["name"], GENERIC_FAMILY, "{lock_info}");
     assert_eq!(lock_info["nameBy"], "type", "{lock_info}");
     assert_eq!(usage_status, StatusCode::OK, "{usage}");
@@ -6492,6 +6499,7 @@ async fn a_generic_type_reference_running_a_registered_and_a_foreign_binary_has_
     if !lookup.is_null() {
         assert!(lookup["nameBy"].is_null(), "{lookup}");
         assert_eq!(lookup["resolutionState"], "ambiguous", "{lookup}");
+        assert!(lookup["familyId"].is_null(), "no family: {lookup}");
     }
     assert!(lock_info.is_null(), "no name for the lock: {lock_info}");
     assert_eq!(usage_status, StatusCode::OK, "{usage}");
