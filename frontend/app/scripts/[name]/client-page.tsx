@@ -504,6 +504,14 @@ export default function ScriptDetailPage({
     staleTime: Infinity,
   });
   const { data: codeHashLookup, error: codeHashLookupError } = codeHashLookupRead;
+  // A pseudo deployment (Type ID, Zero Lock): the lookup names the pair and states no family. No
+  // code cell holds its code, so it has no binary, no code version and no code cell; its cells
+  // are listed as the pair's (registry 14, last round Q7).
+  const pseudoPair =
+    isCodeHashMode &&
+    Boolean(codeHashLookup) &&
+    !codeHashLookup?.familyId &&
+    hasKnownScriptName(codeHashLookup?.name);
   const codeHashDeploymentQueryHashType = useMemo<ScriptRefHashType | null>(() => {
     if (!isCodeHashMode) {
       return null;
@@ -1434,110 +1442,124 @@ export default function ScriptDetailPage({
               label: 'Code versions',
               value: !isCodeHashMode
                 ? formatNumber(namedScriptDetail!.versionsCount)
-                : formatNumber(versionRows.length),
+                : pseudoPair
+                  ? 'none'
+                  : formatNumber(versionRows.length),
             },
           ]}
           tier2={
             <>
-              <DetailSection
-                title="Code versions"
-                actions={
-                  <span className="text-text-dim text-small">
-                    Select a version to inspect its deployment and cells
-                  </span>
-                }
-              >
-                <ListTable
-                  label="Code versions"
-                  columns={[
-                    {
-                      key: 'version',
-                      label: 'Version · bytecode hash',
-                      // the full hash, breaking anywhere: a flexible column (F3-e: it was 225 and
-                      // 30 %)
-                      minWidth: ID_LINE_PX,
-                      width: 'auto',
-                      render: (row) => (
-                        <button
-                          type="button"
-                          onClick={() => handleVersionClick(row)}
-                          className="text-emphasis break-all text-left font-mono hover:underline"
-                        >
-                          {row.codeHash}
-                        </button>
-                      ),
-                    },
-                    {
-                      key: 'deployed',
-                      label: 'First observed',
-                      // the block; "No deployment observed" breaks between its words (F3-e: it was
-                      // 130 and 17 %)
-                      minWidth: BLOCK_PX,
-                      render: (row) =>
-                        row.firstDeploymentCell ? (
-                          <Link
-                            href={`/blocks/${row.firstDeploymentCell.createdAtBlock}`}
-                            look="inline"
+              {pseudoPair ? (
+                <DetailSection title="Code versions">
+                  <p data-role="caption" className="text-text text-body max-w-measure">
+                    {codeHashLookup?.name} is a pseudo deployment: no code cell holds its code, so
+                    it has no binary, no code version and no code cell.
+                  </p>
+                </DetailSection>
+              ) : (
+                <DetailSection
+                  title="Code versions"
+                  actions={
+                    <span className="text-text-dim text-small">
+                      Select a version to inspect its deployment and cells
+                    </span>
+                  }
+                >
+                  <ListTable
+                    label="Code versions"
+                    columns={[
+                      {
+                        key: 'version',
+                        label: 'Version · bytecode hash',
+                        // the full hash, breaking anywhere: a flexible column (F3-e: it was 225 and
+                        // 30 %)
+                        minWidth: ID_LINE_PX,
+                        width: 'auto',
+                        render: (row) => (
+                          <button
+                            type="button"
+                            onClick={() => handleVersionClick(row)}
+                            className="text-emphasis break-all text-left font-mono hover:underline"
                           >
-                            {formatBlockNumber(row.firstDeploymentCell.createdAtBlock)}
-                          </Link>
-                        ) : (
-                          'No deployment observed'
+                            {row.codeHash}
+                          </button>
                         ),
-                    },
-                    {
-                      key: 'deployments',
-                      label: 'Code cells',
-                      // a version's code cells, two digits (WIDEST_VERSION_CODE_CELLS; lane P2's
-                      // follow-up, item 7: it read WIDEST_COUNT, a block's or a transaction's
-                      // count), under its head's words (F3-e: it was 110 and 12 %)
-                      minWidth: columnPx(
-                        Math.max(small(WIDEST_VERSION_CODE_CELLS), meta('cells')) + CELL_GAP_PX
-                      ),
-                      numeric: true,
-                      render: (row) => row.deploymentsCount.toLocaleString('en-US'),
-                    },
-                    {
-                      key: 'cells',
-                      label: 'Live cells using it',
-                      // eight digits of live cells, or "unavailable" (F3-e: it was 120 and 17 %)
-                      minWidth: columnPx(
-                        Math.max(small(WIDEST_ROW_COUNT), small(UNAVAILABLE)) + CELL_GAP_PX
-                      ),
-                      numeric: true,
-                      render: (row) => <VersionUsageCell usage={row.usage} field="cells" />,
-                    },
-                    {
-                      key: 'capacity',
-                      label: 'CKB in its cells',
-                      // the compact CKB and its unit, "999.99M CKB", or "unavailable" (the wider);
-                      // the last column, no gap after it (F3-e: it was 150 and 24 %)
-                      minWidth: columnPx(
-                        Math.max(small(WIDEST_CKB_HELD_COMPACT) + meta(' CKB'), small(UNAVAILABLE))
-                      ),
-                      numeric: true,
-                      render: (row) => <VersionUsageCell usage={row.usage} field="capacity" />,
-                    },
-                  ]}
-                  rows={versionRows}
-                  rowKey={(row) => row.codeHash}
-                  rowClassName={(row) => (isSelected(row) ? 'bg-base-elevated/30' : '')}
-                  mobileRow={(row) => (
-                    <button
-                      type="button"
-                      onClick={() => handleVersionClick(row)}
-                      className="text-small w-full space-y-2 text-left"
-                    >
-                      <span className="text-emphasis break-all">{row.codeHash}</span>
-                      <span className="text-text-dim block">
-                        {row.deploymentsCount} code cells ·{' '}
-                        <VersionUsageCell usage={row.usage} field="cells" /> live cells
-                      </span>
-                    </button>
-                  )}
-                />
-              </DetailSection>
-              {selectedVersion && (
+                      },
+                      {
+                        key: 'deployed',
+                        label: 'First observed',
+                        // the block; "No deployment observed" breaks between its words (F3-e: it was
+                        // 130 and 17 %)
+                        minWidth: BLOCK_PX,
+                        render: (row) =>
+                          row.firstDeploymentCell ? (
+                            <Link
+                              href={`/blocks/${row.firstDeploymentCell.createdAtBlock}`}
+                              look="inline"
+                            >
+                              {formatBlockNumber(row.firstDeploymentCell.createdAtBlock)}
+                            </Link>
+                          ) : (
+                            'No deployment observed'
+                          ),
+                      },
+                      {
+                        key: 'deployments',
+                        label: 'Code cells',
+                        // a version's code cells, two digits (WIDEST_VERSION_CODE_CELLS; lane P2's
+                        // follow-up, item 7: it read WIDEST_COUNT, a block's or a transaction's
+                        // count), under its head's words (F3-e: it was 110 and 12 %)
+                        minWidth: columnPx(
+                          Math.max(small(WIDEST_VERSION_CODE_CELLS), meta('cells')) + CELL_GAP_PX
+                        ),
+                        numeric: true,
+                        render: (row) => row.deploymentsCount.toLocaleString('en-US'),
+                      },
+                      {
+                        key: 'cells',
+                        label: 'Live cells using it',
+                        // eight digits of live cells, or "unavailable" (F3-e: it was 120 and 17 %)
+                        minWidth: columnPx(
+                          Math.max(small(WIDEST_ROW_COUNT), small(UNAVAILABLE)) + CELL_GAP_PX
+                        ),
+                        numeric: true,
+                        render: (row) => <VersionUsageCell usage={row.usage} field="cells" />,
+                      },
+                      {
+                        key: 'capacity',
+                        label: 'CKB in its cells',
+                        // the compact CKB and its unit, "999.99M CKB", or "unavailable" (the wider);
+                        // the last column, no gap after it (F3-e: it was 150 and 24 %)
+                        minWidth: columnPx(
+                          Math.max(
+                            small(WIDEST_CKB_HELD_COMPACT) + meta(' CKB'),
+                            small(UNAVAILABLE)
+                          )
+                        ),
+                        numeric: true,
+                        render: (row) => <VersionUsageCell usage={row.usage} field="capacity" />,
+                      },
+                    ]}
+                    rows={versionRows}
+                    rowKey={(row) => row.codeHash}
+                    rowClassName={(row) => (isSelected(row) ? 'bg-base-elevated/30' : '')}
+                    mobileRow={(row) => (
+                      <button
+                        type="button"
+                        onClick={() => handleVersionClick(row)}
+                        className="text-small w-full space-y-2 text-left"
+                      >
+                        <span className="text-emphasis break-all">{row.codeHash}</span>
+                        <span className="text-text-dim block">
+                          {row.deploymentsCount} code cells ·{' '}
+                          <VersionUsageCell usage={row.usage} field="cells" /> live cells
+                        </span>
+                      </button>
+                    )}
+                  />
+                </DetailSection>
+              )}
+              {selectedVersion && !pseudoPair && (
                 <DetailSection title="Code cell deployments">
                   <ListTable
                     label="Code cell deployments"
@@ -1637,7 +1659,9 @@ export default function ScriptDetailPage({
                   title="Its cells"
                   actions={
                     <span className="text-text-dim text-small">
-                      Live cells using the selected code version
+                      {pseudoPair
+                        ? 'Live cells under this pair'
+                        : 'Live cells using the selected code version'}
                     </span>
                   }
                 >

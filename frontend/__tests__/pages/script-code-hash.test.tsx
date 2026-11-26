@@ -452,7 +452,17 @@ describe('ScriptByCodeHashPage', () => {
 
     render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
 
-    expect(await screen.findByRole('table', { name: 'Code versions' })).toBeInTheDocument();
+    // last round, Q7: a pseudo deployment has no code cell, no binary and no code version: the
+    // page says so, never "Code versions 1", a bytecode hash or a code cell
+    expect(
+      await screen.findByText(
+        'Type ID is a pseudo deployment: no code cell holds its code, so it has no binary, no code version and no code cell.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Code versions' })).toBeNull();
+    expect(screen.queryByText('Code cell deployments')).toBeNull();
+    expect(document.body).not.toHaveTextContent('bytecode hash');
+    expect(screen.getByText('none')).toBeInTheDocument();
     expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByText('Resolving script page…')).toBeNull();
   });
