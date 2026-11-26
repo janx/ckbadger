@@ -10,7 +10,8 @@ import {
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { render, screen, waitFor, fireEvent, within } from '../utils/test-utils';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
-import FiberChannelsPage from '@/app/fiber/channels/client-page';
+import FiberChannelsPage, { firstReads } from '@/app/fiber/channels/client-page';
+import { askedRequests, askedTwice, renderWarmed } from '@/__tests__/utils/warmed';
 import { server } from '../msw/server';
 import { http, HttpResponse } from 'msw';
 import network from '../fixtures/fiber-network.json';
@@ -56,6 +57,20 @@ describe('FiberChannelsPage', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Channels' })).toBeInTheDocument();
     releaseAll?.();
     expect(await screen.findByTitle(closedChannel.channelId)).toBeInTheDocument();
+  });
+
+  // Lane A3: the route warms the network and the open channels' first page; the page draws at once.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    server.use(
+      http.get('/api/:network/v1/fiber/network', () => HttpResponse.json(network)),
+      http.get('/api/:network/v1/fiber/channels', () => HttpResponse.json(page([channel])))
+    );
+    const asked = askedRequests(server);
+    await renderWarmed(firstReads, {}, <FiberChannelsPage />);
+    expect(screen.getByRole('table', { name: /channels/i })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(asked.filter((a) => a.startsWith('/fiber/'))).toHaveLength(2);
+    expect(askedTwice(asked)).toEqual([]);
   });
 
   it('leads with open now as the one jade figure, the picture under it, and the other figures in one quiet row (FF-F5, FF-F9, R11, R13)', async () => {

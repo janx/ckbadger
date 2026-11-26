@@ -1,7 +1,8 @@
 'use client';
 
 import { Fragment, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
@@ -16,10 +17,10 @@ import { Prose } from '@/components/ui/prose';
 import { TopicHero, type TopicDisplayFigure, type TopicFigure } from '@/components/ui/topic-hero';
 import { FilterChips } from '@/components/ui/filter-chips';
 import { Pager } from '@/components/ui/pager';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
 import { api, type FiberChannel, type FiberChannelState, type FiberNetwork } from '@/lib/api';
-import { DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { type CursorWalk, DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { countNoun } from '@/lib/format-count';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
@@ -337,16 +338,21 @@ function ChannelPhoneRow({
   );
 }
 
-export default function FiberChannelsPage() {
-  const [stateFilter, setStateFilter] = useState<StateFilter>('open');
-  const pageSize = usePageSize(DEFAULT_PAGE_SIZE);
-  // a change of page size at md starts the walk again (lane c2-finish, 1d), and so does a change of the list it pages (lane cd-fixes-controls): the state
-  const pagination = useCursorPagination(pageSize, { list: [stateFilter] });
-  const network = useQuery({ queryKey: ['fiber-network'], queryFn: api.getFiberNetwork });
-  const pin = useFiberGraphPin();
-  const channels = useQuery({
-    queryKey: ['fiber-channels', stateFilter, pagination.cursor, pageSize],
-    queryFn: pagination.ask((cursor) =>
+/** The Fiber network: its summary and its picture. */
+const fiberNetworkQuery = queryOptions({
+  queryKey: ['fiber-network'] as const,
+  queryFn: api.getFiberNetwork,
+});
+
+/** A page of the channels in a state at the walk's stand, the most capacity first. */
+const channelsQuery = (
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  stateFilter: StateFilter,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['fiber-channels', stateFilter, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) =>
       api.getFiberChannels({
         limit: pageSize,
         cursor,
@@ -355,6 +361,25 @@ export default function FiberChannelsPage() {
       })
     ),
   });
+
+/** The state the list opens on. */
+const OPENING_STATE: StateFilter = 'open';
+
+/** The reads the page's first draw waits for, warmed by its route (lane A3). */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  const pageSize = pageSizeNow(DEFAULT_PAGE_SIZE);
+  const walk = firstPageWalk(pageSize, { list: [OPENING_STATE] });
+  await Promise.all([ask(fiberNetworkQuery), ask(channelsQuery(walk, OPENING_STATE, pageSize))]);
+};
+
+export default function FiberChannelsPage() {
+  const [stateFilter, setStateFilter] = useState<StateFilter>(OPENING_STATE);
+  const pageSize = usePageSize(DEFAULT_PAGE_SIZE);
+  // a change of page size at md starts the walk again (lane c2-finish, 1d), and so does a change of the list it pages (lane cd-fixes-controls): the state
+  const pagination = useCursorPagination(pageSize, { list: [stateFilter] });
+  const network = useQuery(fiberNetworkQuery);
+  const pin = useFiberGraphPin();
+  const channels = useQuery(channelsQuery(pagination, stateFilter, pageSize));
   // The page draws what its two reads decide once both have answered (polish 2026-11-26, M1 step
   // 4; finding 1.2): drawn as each came, the network's picture (560 px where its loading line stood)
   // pushed the channels and the evidence down the first screen (0.50 on the review's run). Both

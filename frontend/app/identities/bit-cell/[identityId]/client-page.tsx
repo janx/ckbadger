@@ -2,6 +2,7 @@
 
 import {
   IdentityItemDetail,
+  identityItemFirstReads,
   type IdentityItemDetailConfig,
 } from '@/components/identity/identity-item-detail';
 import { api } from '@/lib/api';
@@ -25,6 +26,9 @@ const bitCellConfig: IdentityItemDetailConfig = {
     showVisualization: true,
   },
 };
+
+/** The reads its first draw waits for, warmed by its route (lane A3). */
+export const firstReads = identityItemFirstReads(bitCellConfig);
 
 export interface BitCellItemDetailPageProps {
   identityId: string;

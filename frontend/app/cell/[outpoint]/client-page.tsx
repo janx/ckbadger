@@ -1,6 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { IdCopyRow } from '@/components/ui/head-id';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
@@ -553,14 +554,23 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
   );
 }
 
+/** The cell at an out point: the page's head. */
+const cellQuery = (parts: { hash: string; index: number } | null) =>
+  queryOptions({
+    queryKey: ['cell', parts?.hash, parts?.index] as const,
+    queryFn: () => api.getCell(parts!.hash, parts!.index),
+  });
+
+/** The read the page's first draw waits for, warmed by its route (lane A3). */
+export const firstReads: FirstReads = async ({ outpoint }, { ask }) => {
+  const parts = outpoint === undefined ? null : outpointParts(outpoint);
+  if (parts !== null) await ask(cellQuery(parts));
+};
+
 export default function CellDetailPage() {
   const { outpoint } = useParams();
   const parts = typeof outpoint === 'string' ? outpointParts(outpoint) : null;
-  const query = useQuery({
-    queryKey: ['cell', parts?.hash, parts?.index],
-    queryFn: () => api.getCell(parts!.hash, parts!.index),
-    enabled: parts !== null,
-  });
+  const query = useQuery({ ...cellQuery(parts), enabled: parts !== null });
   if (parts && !query.data && isNotFoundApiError(query.error)) {
     return (
       <NotFoundPage

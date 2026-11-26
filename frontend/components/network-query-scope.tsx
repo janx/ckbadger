@@ -6,19 +6,21 @@ import { DerivePendingBanner, StoreCatchingUpBanner } from '@/components/ui/stor
 import { WarmupPendingBanner } from '@/components/ui/warmup-pending-banner';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { useRealtimeStore } from '@/hooks/useRealtimeStore';
-import { createAppQueryClient } from '@/lib/query-client';
+import { dropQueryClient, holdQueryClient, queryClientFor } from '@/lib/network-query-client';
 
-function ScopedQueryClient({ children }: { children: ReactNode }) {
-  const [queryClient] = useState(() => createAppQueryClient());
-  useEffect(
-    () => () => {
-      queryClient.clear();
+function ScopedQueryClient({ network, children }: { network: string; children: ReactNode }) {
+  // the network's one client (lib/network-query-client): a route's warm-up of a page's first reads
+  // fills the same cache the page reads (lane A3)
+  const [queryClient] = useState(() => queryClientFor(network));
+  useEffect(() => {
+    holdQueryClient(network, queryClient);
+    return () => {
+      dropQueryClient(network, queryClient);
       // Realtime block/transaction snapshots are module-global too. Reset them
       // at this keyed boundary even on routes that never mount useRealtimeData.
       useRealtimeStore.getState().reset();
-    },
-    [queryClient]
-  );
+    };
+  }, [network, queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -40,5 +42,9 @@ function ScopedQueryClient({ children }: { children: ReactNode }) {
 export function NetworkQueryScope({ children }: { children: ReactNode }) {
   const network = useActiveNetwork();
 
-  return <ScopedQueryClient key={network}>{children}</ScopedQueryClient>;
+  return (
+    <ScopedQueryClient key={network} network={network}>
+      {children}
+    </ScopedQueryClient>
+  );
 }

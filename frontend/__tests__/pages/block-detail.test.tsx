@@ -9,7 +9,8 @@ import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { factsOf } from '@/__tests__/utils/facts';
 import { textPx } from '@/lib/type-metrics';
 import { expectOneRowSeal } from '@/__tests__/utils/seals';
-import BlockDetailPage from '@/app/blocks/[id]/client-page';
+import BlockDetailPage, { firstReads } from '@/app/blocks/[id]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
@@ -734,6 +735,18 @@ describe('BlockDetailPage', () => {
   // A1 review fix, round 2: the block has answered; its sections' reads paused offline, or in a
   // hidden tab between retries, are still awaited: each says it is loading, never a blank, and a
   // real empty answer still says so once back online.
+  // Lane A3: the route warms the page's first reads (the block, then its contents' first pages)
+  // before the navigation commits; the page then draws at once on them, asking none again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(firstReads, { id: BLOCK_ID }, <BlockDetailPage />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getBlock).toHaveBeenCalledTimes(1);
+    expect(api.getGlobalActivities).toHaveBeenCalledTimes(1);
+    expect(api.getTransactions).toHaveBeenCalledTimes(1);
+  });
+
   // Polish 2026-11-26, lane A follow-up B (finding 1.2): the contents' rows came after the page was
   // drawn and pushed the evidence tier down the first screen.
   it('stands on its skeleton until its contents’ first pages have answered', async () => {

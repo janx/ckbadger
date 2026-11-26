@@ -1,7 +1,9 @@
 'use client';
 
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
@@ -26,8 +28,8 @@ import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
 import { Tabs } from '@/components/ui/tabs';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { rankedPageAt } from '@/lib/pagination';
 import {
   api,
@@ -60,42 +62,85 @@ function committedBlock(block: number | null, txHash: string): number {
   return block;
 }
 
-export default function BlockDetailPage() {
-  const { id } = useParams();
-  const router = useRouter();
-  const [view, setView] = useState<'activities' | 'transactions'>('activities');
-  const pageSize = usePageSize(100);
-  // a change of page size at md starts each walk again (lane c2-finish, 1d)
-  const pagination = useCursorPagination(pageSize);
-  const activityPagination = useCursorPagination(pageSize);
-  const read = useQuery({
-    queryKey: ['block', id],
-    queryFn: () => api.getBlock(id as string),
+/** The block itself (asked again every 3 s while its cycles are being calculated). */
+const blockQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['block', id] as const,
+    queryFn: () => api.getBlock(id),
     refetchInterval: (query) => (query.state.data?.cyclesStatus === 'pending' ? 3000 : false),
   });
-  const { data: block, error } = read;
-  const transactions = useQuery({
-    queryKey: ['block-transactions', id, block?.number, pagination.cursor, pageSize],
-    queryFn: pagination.ask((cursor) =>
+
+/** A page of the block's transactions, at the walk's stand. */
+const blockTransactionsQuery = (
+  id: string,
+  blockNumber: number | undefined,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['block-transactions', id, blockNumber, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) =>
       api.getTransactions({
-        blockNumber: block!.number,
+        blockNumber: blockNumber!,
         limit: pageSize,
         ...(cursor ? { cursor } : {}),
       })
     ),
-    enabled: !!block,
   });
-  const activities = useQuery({
-    queryKey: ['block-activities', block?.number, activityPagination.cursor, pageSize],
-    queryFn: activityPagination.ask((cursor) =>
+
+/** A page of the block's activities, in block order, at the walk's stand. */
+const blockActivitiesQuery = (
+  blockNumber: number | undefined,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['block-activities', blockNumber, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) =>
       api.getGlobalActivities({
-        blockNumber: block!.number,
+        blockNumber: blockNumber!,
         limit: pageSize,
         cursor,
         // R2b-a 3 (BA-14): the block in tx order, cellbase first, paged forward by the API.
         order: 'asc',
       })
     ),
+  });
+
+/** The block page's list size from md (a phone's twenty below). */
+const BLOCK_PAGE_SIZE = 100;
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the block, then its contents' first pages, with the same query options its hooks use.
+ */
+export const firstReads: FirstReads = async ({ id = '' }, { ask }) => {
+  const block = await ask(blockQuery(id));
+  if (block === undefined) return;
+  const pageSize = pageSizeNow(BLOCK_PAGE_SIZE);
+  const walk = firstPageWalk(pageSize);
+  await Promise.all([
+    ask(blockActivitiesQuery(block.number, walk, pageSize)),
+    ask(blockTransactionsQuery(id, block.number, walk, pageSize)),
+  ]);
+};
+
+export default function BlockDetailPage() {
+  const { id } = useParams();
+  const router = useRouter();
+  const [view, setView] = useState<'activities' | 'transactions'>('activities');
+  const pageSize = usePageSize(BLOCK_PAGE_SIZE);
+  // a change of page size at md starts each walk again (lane c2-finish, 1d)
+  const pagination = useCursorPagination(pageSize);
+  const activityPagination = useCursorPagination(pageSize);
+  const read = useQuery(blockQuery(id as string));
+  const { data: block, error } = read;
+  const transactions = useQuery({
+    ...blockTransactionsQuery(id as string, block?.number, pagination, pageSize),
+    enabled: !!block,
+  });
+  const activities = useQuery({
+    ...blockActivitiesQuery(block?.number, activityPagination, pageSize),
     enabled: !!block,
   });
   const { data: proposals, error: proposalsError } = useQuery({

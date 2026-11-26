@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import {
   useParams,
@@ -886,6 +887,23 @@ function EvidenceHeading({ title, note }: { title: string; note?: ReactNode }) {
   );
 }
 
+/**
+ * The page's one read (lane A2): the transaction with its activity, asked again while it waits in
+ * the pool or for its inputs.
+ */
+const transactionQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['transaction', hash] as const,
+    queryFn: (): Promise<TransactionDetailWithActivity> => api.getTransactionWithActivity(hash),
+    refetchInterval: (q) => (pollsAgain(q.state) ? POLL_MS : false),
+    refetchIntervalInBackground: true,
+  });
+
+/** The read the page's first draw waits for, warmed by its route (lane A3). */
+export const firstReads: FirstReads = async ({ hash = '' }, { ask }) => {
+  await ask(transactionQuery(hash));
+};
+
 export default function TransactionDetailPage() {
   const { hash } = useParams() as { hash: string };
   const pathname = usePathname();
@@ -896,12 +914,7 @@ export default function TransactionDetailPage() {
   // moved its flows), so the head waits for this read alone; a pool transaction carries `null` and
   // is asked again until it commits, and the answer that first says committed carries the activity
   // too: the page changes in place, in one render.
-  const read = useQuery<TransactionDetailWithActivity>({
-    queryKey: ['transaction', hash],
-    queryFn: () => api.getTransactionWithActivity(hash),
-    refetchInterval: (q) => (pollsAgain(q.state) ? POLL_MS : false),
-    refetchIntervalInBackground: true,
-  });
+  const read = useQuery(transactionQuery(hash));
   const { data: tx, error } = read;
   const isProvisional = provisional(tx);
   const awaitingInputs = isServiceUnavailableError(error);

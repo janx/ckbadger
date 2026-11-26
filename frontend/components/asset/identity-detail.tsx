@@ -2,7 +2,8 @@
 import { useState, useCallback, type ReactNode } from 'react';
 import { useSearchParams, usePathname, useRouter } from '@/src/navigation';
 import { parseActivityCursor } from '@/lib/asset-utils';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { Warm } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
@@ -51,6 +52,43 @@ import { formatCount, countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';
 
 type IdentityKind = IdentityItemKind;
+/** An identity cell's versions: what it held, version by version (CKB held). */
+const identityVersionsQuery = (kind: IdentityKind, id: string) =>
+  queryOptions({
+    queryKey: ['item-versions', kind, id] as const,
+    queryFn: () => api.getItemCellVersions(kind, id),
+  });
+
+/** An identity's protocol reading: its state, its facts, its term and its records. */
+const identityProtocolQuery = (kind: IdentityKind, id: string) =>
+  queryOptions({
+    queryKey: ['item-protocol', kind, id] as const,
+    queryFn: () => api.getItemProtocol(kind, id),
+    retry: retryTransientOnly,
+  });
+
+/** The did:ckb documents' servers, a did:ckb page's "among" line. */
+const didPdsQuery = queryOptions({
+  queryKey: ['did-pds'] as const,
+  queryFn: () => api.getDidPdsDistribution(),
+});
+
+/**
+ * Asks the reads an identity's first draw waits for (lane A3: warmed by its route): its protocol,
+ * its cell's versions, and a did:ckb's servers, as `CanonicalIdentityDetail` asks them.
+ */
+export async function askIdentityReads(
+  kind: IdentityKind,
+  id: string,
+  { ask }: Pick<Warm, 'ask'>
+): Promise<void> {
+  await Promise.all([
+    ask(identityVersionsQuery(kind, id)),
+    ask(identityProtocolQuery(kind, id)),
+    kind === 'did' ? ask(didPdsQuery) : undefined,
+  ]);
+}
+
 export interface CanonicalIdentityDetailProps {
   kind: IdentityKind;
   id: string;
@@ -184,20 +222,9 @@ export function CanonicalIdentityDetail({
     },
     [search, pathname, router]
   );
-  const versions = useQuery({
-    queryKey: ['item-versions', kind, id],
-    queryFn: () => api.getItemCellVersions(kind, id),
-  });
-  const protocol = useQuery({
-    queryKey: ['item-protocol', kind, id],
-    queryFn: () => api.getItemProtocol(kind, id),
-    retry: retryTransientOnly,
-  });
-  const pds = useQuery({
-    queryKey: ['did-pds'],
-    queryFn: () => api.getDidPdsDistribution(),
-    enabled: kind === 'did',
-  });
+  const versions = useQuery(identityVersionsQuery(kind, id));
+  const protocol = useQuery(identityProtocolQuery(kind, id));
+  const pds = useQuery({ ...didPdsQuery, enabled: kind === 'did' });
   if (protocol.data && protocol.data.kind !== standard)
     throw new Error(`${id}: expected ${standard} protocol, got ${protocol.data.kind}`);
   const p = protocol.data as IdentityProtocol | undefined;

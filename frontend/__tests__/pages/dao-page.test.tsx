@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
-import DaoPage from '@/app/dao/page';
+import DaoPage, { firstReads } from '@/app/dao/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api } from '@/lib/api';
 import { daoStatistics } from '@/__tests__/msw/fixtures/home';
 import evidence from '@/__tests__/fixtures/dao-evidence.json';
@@ -130,6 +131,21 @@ describe('DaoPage', () => {
       await screen.findByRole('navigation', { name: 'Charts of these numbers' })
     ).toBeInTheDocument();
     expect(screen.queryByText('Loading indexed DAO evidence…')).toBeNull();
+  });
+
+  // Lane A3: the route warms the board's four reads; the page then draws at once, asking none again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(firstReads, {}, <DaoPage />);
+    expect(screen.queryByText('Loading indexed DAO evidence…')).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    for (const read of [
+      api.getDaoStatistics,
+      api.getDaoEvidence,
+      api.getDaoTotalDepositChart,
+      api.getDaoCirculationRatioChart,
+    ])
+      expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the derived DAO evidence behind the banner, never its error (L1, L0)', async () => {

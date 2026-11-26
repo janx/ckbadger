@@ -5,7 +5,8 @@ import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { atContainerWidth } from '@/__tests__/utils/phone-row';
 import { render, createTestQueryClient } from '@/__tests__/utils/test-utils';
 import { QueryClientProvider } from '@tanstack/react-query';
-import TokensPage from '@/app/inventory/tokens/page';
+import TokensPage, { firstReads as tokensFirstReads } from '@/app/inventory/tokens/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import ObjectsPage from '@/app/inventory/objects/page';
 import IdentitiesPage from '@/app/inventory/identities/page';
 import { api } from '@/lib/api';
@@ -427,6 +428,28 @@ describe('Tokens Inventory Page', () => {
       expect(screen.getByText('TEST')).toHaveAttribute('data-row-tag', 'default');
       expect(screen.getByRole('table', { name: 'Tokens' })).toContainHTML(' · TEST · xUDT · ');
     });
+  });
+
+  // Lane A3: the route warms the totals and the class's first page, with the standard its URL
+  // names; the page then draws at once on them, asking none again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    vi.mocked(api.getAssets).mockResolvedValue(mockTokenAssets);
+    const before = window.location.href;
+    window.history.replaceState(null, '', '/mainnet/inventory/tokens?standard=xudt');
+    onTestFinished(() => window.history.replaceState(null, '', before));
+    await renderWarmed(
+      tokensFirstReads,
+      {},
+      <TokensPage />,
+      new URL(window.location.href).searchParams
+    );
+    expect(screen.getByRole('table', { name: 'Tokens' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getInventorySummary).toHaveBeenCalledTimes(1);
+    expect(api.getAssets).toHaveBeenCalledTimes(1);
+    expect(api.getAssets).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'token', standard: 'xudt' })
+    );
   });
 
   it('marks total supply as raw when token decimals are unknown', async () => {

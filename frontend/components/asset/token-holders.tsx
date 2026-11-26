@@ -1,6 +1,6 @@
 'use client';
 import { useId, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { api, type TokenDistribution, type TokenHolder } from '@/lib/api';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { usePageSize } from '@/hooks/usePageSize';
@@ -314,13 +314,24 @@ export function listTotal(read: { total?: number }, what: string): number {
  * it draws (polish 2026-11-26, M1 step 4), the one query (one key, one fetch).
  */
 export function topHoldersQuery(typeHash: string) {
-  return {
+  return queryOptions({
     queryKey: ['token-holders', typeHash, 'top'] as const,
     queryFn: () =>
       api
         .getTokenHolders(typeHash, { limit: 10, cursor: undefined })
         .then((r) => rankedRead(r, `the holders of token ${typeHash}`)),
-  };
+  });
+}
+
+/**
+ * The token's holder distribution: the holders' table reads it, and the token's page states its
+ * concentration from it and waits for it before it draws (the one query).
+ */
+export function tokenDistributionQuery(typeHash: string) {
+  return queryOptions({
+    queryKey: ['token-distribution', typeHash] as const,
+    queryFn: () => api.getTokenDistribution(typeHash),
+  });
 }
 export interface TokenHoldersProps {
   typeHash: string;
@@ -339,10 +350,7 @@ export function TokenHolders({ typeHash, symbol, decimals }: TokenHoldersProps) 
   // phone, and in a desktop column (the 3fr beside the balance bands from 1280 is within a few px
   // of it): tight only below sm (R9).
   const phoneSize = useTightBelowSm();
-  const distribution = useQuery({
-    queryKey: ['token-distribution', typeHash],
-    queryFn: () => api.getTokenDistribution(typeHash),
-  });
+  const distribution = useQuery(tokenDistributionQuery(typeHash));
   // "All holders" pages by the list size (R2: twenty below md); the top ten stay ten.
   const allPageSize = usePageSize(ENTITY_PAGE_SIZE);
   const limit = all ? allPageSize : 10;

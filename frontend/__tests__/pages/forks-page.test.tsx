@@ -6,7 +6,8 @@ import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { atContainerWidth } from '@/__tests__/utils/phone-row';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { rects, roundedRects } from '@/__tests__/utils/square-corners';
-import ForksPage from '@/app/forks/page';
+import ForksPage, { firstReads } from '@/app/forks/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api } from '@/lib/api';
 import listFixture from '@/__tests__/fixtures/fork-api-producer/fork-list.json';
 import overviewFixture from '@/__tests__/fixtures/fork-api-producer/fork-overview.json';
@@ -119,6 +120,17 @@ describe('ForksPage', () => {
     expect(tier2).toHaveTextContent(/aiming at one in 40 blocks\./);
     expect(tier1).not.toHaveTextContent(/aiming at one in 40 blocks/);
     expect(api.getForkOverview).toHaveBeenCalledWith(30);
+  });
+
+  // Lane A3: the route warms the overview and the list's first page; the page then draws at once.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    vi.mocked(api.getForks).mockResolvedValue(list());
+    vi.mocked(api.getForkOverview).mockResolvedValue(overview());
+    await renderWarmed(firstReads, {}, <ForksPage />);
+    expect(table()).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getForkOverview).toHaveBeenCalledTimes(1);
+    expect(api.getForks).toHaveBeenCalledTimes(1);
   });
 
   it('claims nothing about orphans before the node has switched at all (visual pass, live empty store)', async () => {

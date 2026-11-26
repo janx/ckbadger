@@ -6,7 +6,8 @@ import { act, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { render } from '@/__tests__/utils/test-utils';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { feedSamples } from '@/__tests__/msw/fixtures/home';
-import TransactionDetailPage from '@/app/tx/[hash]/client-page';
+import TransactionDetailPage, { firstReads } from '@/app/tx/[hash]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { ErrorBoundary } from '@/components/error-boundary';
 import {
   api,
@@ -660,6 +661,16 @@ describe('TransactionDetailPage', () => {
     );
     // one read each, nothing more to wait for
     expect(vi.mocked(api.getTransactionWithActivity).mock.calls).toEqual([[TX_HASH], [TX_HASH]]);
+  });
+
+  // Lane A3: the route warms the page's one read before the navigation commits; the page then
+  // draws at once on it, and asks it no more.
+  it('draws at once on its warmed read, asked once', async () => {
+    await renderWarmed(firstReads, { hash: TX_HASH }, <TransactionDetailPage />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(1);
   });
 
   it('requests missing executed-group cycles without discarding the measured transaction total', async () => {

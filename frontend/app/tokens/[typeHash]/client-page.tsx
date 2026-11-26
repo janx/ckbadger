@@ -1,5 +1,6 @@
 'use client';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
@@ -15,7 +16,11 @@ import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { AssetHistory } from '@/components/asset/asset-history';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { AssetCount } from '@/components/asset/inventory-table';
-import { TokenHolders, topHoldersQuery } from '@/components/asset/token-holders';
+import {
+  TokenHolders,
+  tokenDistributionQuery,
+  topHoldersQuery,
+} from '@/components/asset/token-holders';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
@@ -63,8 +68,33 @@ function provenanceText(metadata: Token['metadata']): string {
     : `${source}; its Unique Cell on chain says the same.`;
 }
 
+/** The token itself: the page's head. */
+const tokenQuery = (typeHash: string) =>
+  queryOptions({ queryKey: ['token', typeHash] as const, queryFn: () => api.getToken(typeHash) });
+
+/** The latest activity the head's line states. */
+const latestActivityQuery = (typeHash: string) =>
+  queryOptions({
+    queryKey: ['token-latest-activity', typeHash] as const,
+    queryFn: () => api.getTokenActivityFeed(typeHash, { limit: 1 }),
+  });
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the token, its top holders, its distribution and its latest activity, with the same
+ * query options the page's hooks use.
+ */
+export const firstReads: FirstReads = async ({ typeHash = '' }, { ask }) => {
+  await Promise.all([
+    ask(tokenQuery(typeHash)),
+    ask(topHoldersQuery(typeHash)),
+    ask(tokenDistributionQuery(typeHash)),
+    ask(latestActivityQuery(typeHash)),
+  ]);
+};
+
 export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
-  const token = useQuery({ queryKey: ['token', typeHash], queryFn: () => api.getToken(typeHash) });
+  const token = useQuery(tokenQuery(typeHash));
   const history = useQuery({
     queryKey: ['token-history', typeHash],
     queryFn: () => api.getTokenHistory(typeHash),
@@ -81,14 +111,8 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
     // keep the open list on screen while the next page loads
     placeholderData: keepPreviousData,
   });
-  const latest = useQuery({
-    queryKey: ['token-latest-activity', typeHash],
-    queryFn: () => api.getTokenActivityFeed(typeHash, { limit: 1 }),
-  });
-  const concentration = useQuery({
-    queryKey: ['token-distribution', typeHash],
-    queryFn: () => api.getTokenDistribution(typeHash),
-  });
+  const latest = useQuery(latestActivityQuery(typeHash));
+  const concentration = useQuery(tokenDistributionQuery(typeHash));
   // the holders' table's own first read, the page's first section (TokenHolders reads it too)
   const topHolders = useQuery(topHoldersQuery(typeHash));
   // The page's skeleton stands until the reads that decide its first screen have answered once

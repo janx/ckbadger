@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { PHONE_PAGE_SIZE, usePageSize } from '@/hooks/usePageSize';
+import { PHONE_PAGE_SIZE, pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 
 function stubViewport(matches: boolean) {
   const listeners = new Set<() => void>();
@@ -48,5 +48,18 @@ describe('usePageSize (R2)', () => {
   it('refuses a page size that is not a positive integer', () => {
     stubViewport(true);
     expect(() => renderHook(() => usePageSize(0))).toThrow('invalid page size 0');
+  });
+});
+
+// Lane A3: a route's warm-up asks the page's first page at the size its hook will take.
+describe('pageSizeNow', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is the hook’s page size at this viewport, outside React', () => {
+    stubViewport(true);
+    expect(pageSizeNow(100)).toBe(100);
+    stubViewport(false);
+    expect(pageSizeNow(100)).toBe(PHONE_PAGE_SIZE);
+    expect(pageSizeNow(12)).toBe(12);
   });
 });

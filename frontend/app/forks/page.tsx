@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useState, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
@@ -15,10 +15,12 @@ import { ClockText, useClockTime } from '@/components/ui/utc8-date';
 import { ForkDaysPlot, ForkDaysReading, useForkDaysPin } from '@/components/forks/fork-days-chart';
 import { ForkGlyph } from '@/components/forks/fork-glyph';
 import { MinerLink } from '@/components/forks/miner-link';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { api, type ForkNodeRecord, type ReorgEvent } from '@/lib/api';
 import { DEFAULT_PAGE_SIZE, timePageAt } from '@/lib/pagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { SHORT_FORMS, type ShortSize } from '@/lib/shorten';
@@ -447,22 +449,34 @@ function ShapeKey() {
   );
 }
 
+/** The last 30 days of forks: the days' plot and its figures. */
+const overviewQuery = queryOptions({
+  queryKey: ['forks-overview', 30] as const,
+  queryFn: () => api.getForkOverview(30),
+});
+
+/** A page of the branch switches at the walk's stand. */
+const forksQuery = (walk: Pick<CursorWalk, 'cursor' | 'ask'>, limit: number) =>
+  queryOptions({
+    queryKey: ['forks', walk.cursor, limit] as const,
+    queryFn: walk.ask((cursor) => api.getForks({ cursor, limit })),
+  });
+
+/** The reads the page's first draw waits for, warmed by its route (lane A3). */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  const limit = pageSizeNow(DEFAULT_PAGE_SIZE);
+  await Promise.all([ask(overviewQuery), ask(forksQuery(firstPageWalk(limit), limit))]);
+};
+
 export default function ForksPage() {
   const limit = usePageSize(DEFAULT_PAGE_SIZE);
   // a change of page size at md starts the walk again (lane c2-finish, 1d)
   const walk = useCursorPagination(limit);
-  const { cursor, hasPrevious } = walk;
+  const { hasPrevious } = walk;
   const pin = useForkDaysPin();
   const [expanded, setExpanded] = useState(false);
-  const overview = useQuery({
-    queryKey: ['forks-overview', 30],
-    queryFn: () => api.getForkOverview(30),
-  });
-  const events = useQuery({
-    queryKey: ['forks', cursor, limit],
-    queryFn: walk.ask((cursor) => api.getForks({ cursor, limit })),
-    placeholderData: keepPreviousData,
-  });
+  const overview = useQuery(overviewQuery);
+  const events = useQuery({ ...forksQuery(walk, limit), placeholderData: keepPreviousData });
   // The page draws what its two reads decide once both have answered (polish 2026-11-26, M1 step
   // 4; finding 1.2): drawn as each came, the days' plot (325 px where its loading line stood)
   // pushed the branch switches and the evidence down the first screen, and the switches' rows
