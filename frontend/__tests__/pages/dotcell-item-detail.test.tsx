@@ -173,8 +173,12 @@ it('shows exact sale price, named seller, and the current sale offer only when l
     'href',
     `/mainnet/cell/${item.sale.offerOutPoint!.txHash}-4`
   );
-  expect(screen.getByText('1,000')).toBeInTheDocument();
-  expect(screen.getByText('.00000001')).toBeInTheDocument();
+  // Re-pinned on purpose (polish 2026-11-26, M1 step 4): the page is drawn whole once its reads
+  // have answered, so the fixture's other 1,000 stands on it with the price: the price is read in
+  // its own section.
+  const sale = screen.getByRole('region', { name: 'For sale' });
+  expect(within(sale).getByText('1,000')).toBeInTheDocument();
+  expect(within(sale).getByText('.00000001')).toBeInTheDocument();
   unmount();
   vi.mocked(api.getDotCellItemDetail).mockResolvedValue(dotcellItem());
   render(<Page identityId="alice" />);

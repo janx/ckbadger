@@ -1,4 +1,5 @@
 'use client';
+import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -53,6 +54,8 @@ import { collectionFeedHeadline } from '@/lib/feed-headlines';
 import { readErrorText } from '@/lib/read-error';
 import { IdentityPositioning, type IdentityStandard } from '@/components/identity/identity-header';
 import { retryTransientOnly } from '@/lib/query-client';
+import { isAwaited } from '@/lib/query-state';
+import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
@@ -249,6 +252,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           ? api.getIdentityCollectionCapacityChart(id)
           : api.getObjectCollectionCapacityChart(id),
   });
+  // An identity collection's names stand above its history, its servers, its holders and its
+  // feed: those are drawn once the names' first page has answered, so its rows do not push them
+  // down the first screen (polish 2026-11-26, M1 step 4; 0.13–0.15 on the gate's baseline). The
+  // names' read is the list's own (CollectionItems), a fast one (60–71 ms on the review's run).
+  const [namesAnswered, setNamesAnswered] = useState(false);
+  const namesDrawn = useCallback(() => setNamesAnswered(true), []);
   const pds = useQuery({
     queryKey: ['did-pds'],
     queryFn: () => api.getDidPdsDistribution(),
@@ -297,6 +306,17 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   }
   if (!data && isBadRequestApiError(detail.error))
     return <NotFoundPage notAnId={{ kind: 'collection', reason: detail.error.apiMessage }} />;
+  // The page's skeleton stands until the reads that decide its head and its first screen have
+  // answered (polish 2026-11-26, M1 step 4; finding 1.2): the collection (its name is the h1: the
+  // head was drawn with the id, then renamed), the insights (the facts), the capacity history, and a
+  // cluster's metadata and cell, a did:ckb collection's servers. Drawn as each came, the h1
+  // changed and the sections were pushed down (0.19–0.20 on the review's run). All are fast reads
+  // (8–71 ms there); a read not asked for this kind is not awaited. A paused read is awaited too.
+  if (
+    (!data && !detail.error) ||
+    (data && [cluster, protocol, insights, chart, pds].some(isAwaited))
+  )
+    return <DetailSkeletonPage />;
   if (!data)
     return (
       <AssetDetailShell
@@ -310,12 +330,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           },
         ]}
       >
-        {detail.error ? (
-          <ReadFailure what="collection" error={detail.error} />
-        ) : (
-          // the read state asks isAwaited: a read paused offline or between retries is awaited
-          <AssetReadState label="collection" error={null} read={detail} />
-        )}
+        <ReadFailure what="collection" error={detail.error} />
       </AssetDetailShell>
     );
   // ── Consistency round C7 (Main.dc.html): the rail's facts as the metrics row. For a cluster or
@@ -624,29 +639,32 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             />
           </div>
         ) : (
-          <AssetFeed
-            queryKey={`${kind}:${id}`}
-            scope="This collection"
-            collection
-            plain={false}
-            // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
-            // last five and the ways onward to the whole feed, opened in place
-            recent={{ rows: 5, transactions: data.activitiesCount }}
-            loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
-            loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
-            context={{
-              label: title,
-              placement: 'after-cells',
-              render: (tx) => (
-                <span className="text-text-bright">
-                  {collectionFeedHeadline(
-                    (tx as CollectionFeedTransaction).collectionContext,
-                    tx.hash
-                  )}
-                </span>
-              ),
-            }}
-          />
+          // an identity collection's feed stands under its names: drawn once they have answered
+          namesAnswered && (
+            <AssetFeed
+              queryKey={`${kind}:${id}`}
+              scope="This collection"
+              collection
+              plain={false}
+              // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
+              // last five and the ways onward to the whole feed, opened in place
+              recent={{ rows: 5, transactions: data.activitiesCount }}
+              loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
+              loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
+              context={{
+                label: title,
+                placement: 'after-cells',
+                render: (tx) => (
+                  <span className="text-text-bright">
+                    {collectionFeedHeadline(
+                      (tx as CollectionFeedTransaction).collectionContext,
+                      tx.hash
+                    )}
+                  </span>
+                ),
+              }}
+            />
+          )
         )
       }
       tier2={
@@ -739,9 +757,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           read={insights}
         />
       )}
-      {kind === 'identity' && <CollectionItems id={id} kind={kind} />}
-      {kind === 'identity' && history}
-      {kind === 'identity' && isDidCkbCollectionAlias(id) && (
+      {kind === 'identity' && <CollectionItems id={id} kind={kind} onFirstAnswer={namesDrawn} />}
+      {kind === 'identity' && namesAnswered && history}
+      {kind === 'identity' && namesAnswered && isDidCkbCollectionAlias(id) && (
         <section aria-label="PDS distribution" className="space-y-4">
           <PromptHeading command="Personal data servers" />
           {pds.data ? (
@@ -771,7 +789,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           )}
         </section>
       )}
-      {!objectsKind && holdersRegion}
+      {!objectsKind && namesAnswered && holdersRegion}
     </AssetDetailShell>
   );
 }

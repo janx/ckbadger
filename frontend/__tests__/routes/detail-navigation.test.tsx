@@ -1,9 +1,8 @@
-import { MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
+import { screen, waitFor } from '@/__tests__/utils/test-utils';
 import { api, type KnownScript } from '@/lib/api';
-import { createAppRouter } from '@/src/routes/router';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 
 vi.mock('@/lib/api', () => ({
@@ -69,18 +68,6 @@ const mockScriptsResponse = pagedRead({
 });
 
 describe('detail navigation', () => {
-  function RouterHarness() {
-    const location = useLocation();
-    const element = useRoutes(createAppRouter());
-
-    return (
-      <>
-        <div data-testid="pathname">{location.pathname}</div>
-        {element}
-      </>
-    );
-  }
-
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getScripts).mockResolvedValue(mockScriptsResponse);
@@ -89,11 +76,7 @@ describe('detail navigation', () => {
   it('navigates from scripts list to the script detail route', async () => {
     const user = userEvent.setup();
 
-    render(
-      <MemoryRouter initialEntries={['/mainnet/scripts']}>
-        <RouterHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/scripts');
 
     await waitFor(() => {
       expect(api.getScripts).toHaveBeenCalled();
@@ -110,11 +93,7 @@ describe('detail navigation', () => {
   });
 
   it('routes .bit Cell identity cards to the item detail page', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/identities/bit-cell/0xbitcell']}>
-        <RouterHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/identities/bit-cell/0xbitcell');
 
     expect(await screen.findByText('.bit Cell identity detail 0xbitcell')).toBeInTheDocument();
   });
@@ -122,21 +101,13 @@ describe('detail navigation', () => {
   it('routes .cell name links to the item detail page', async () => {
     const nameId = '0x62d71147ac82b83c8531126cacb0d2f072bfd94a';
 
-    render(
-      <MemoryRouter initialEntries={[`/mainnet/identities/dotcell/${nameId}`]}>
-        <RouterHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes(`/mainnet/identities/dotcell/${nameId}`);
 
     expect(await screen.findByText(`.cell name detail ${nameId}`)).toBeInTheDocument();
   });
 
   it('routes an uncle link to the uncle page under its including block (BA-10)', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/blocks/8775638/uncles/0']}>
-        <RouterHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/blocks/8775638/uncles/0');
 
     expect(await screen.findByText('uncle detail page')).toBeInTheDocument();
   });

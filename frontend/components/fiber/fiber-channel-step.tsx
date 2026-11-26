@@ -34,6 +34,11 @@ interface Props {
   /** The output that carries the channel to the next step. */
   carries?: { index: number; role: string };
   box: FiberStepBox;
+  /**
+   * While another step's transaction is still on its way: this step says it is loading too, so
+   * every step's transaction is drawn in the same render (polish 2026-11-26, lane A follow-up C).
+   */
+  held?: boolean;
 }
 
 /** The transaction's scripts, each by its pair (code hash, hash type): lane rd/api-lock-names. */
@@ -42,6 +47,25 @@ function scriptsOf(tx: TransactionDetail | undefined): ScriptPair[] {
   return distinctScriptPairs(
     [...(tx.inputs ?? []), ...(tx.outputs ?? [])].flatMap((cell) => [cell.lock, cell.type])
   );
+}
+
+/** A step's transaction: the step reads it, and the board waits for every step's (one query). */
+export function stepTransactionQuery(txHash: string) {
+  return {
+    queryKey: ['cell-transaction-detail', txHash] as const,
+    queryFn: () => api.getTransactionDetail(txHash),
+  };
+}
+
+/** The names of a step's scripts, once its transaction has answered (the step and the board). */
+export function stepLookupQuery(tx: TransactionDetail | undefined, txHash: string) {
+  const scripts = scriptsOf(tx);
+  return {
+    queryKey: ['scriptLookup', scripts, txHash] as const,
+    queryFn: () => api.lookupScripts(scripts, txHash),
+    enabled: scripts.length > 0,
+    staleTime: Infinity,
+  };
 }
 
 /**
@@ -59,18 +83,10 @@ export function FiberChannelStep({
   consumes,
   carries,
   box,
+  held = false,
 }: Props) {
-  const transaction = useQuery({
-    queryKey: ['cell-transaction-detail', txHash],
-    queryFn: () => api.getTransactionDetail(txHash),
-  });
-  const scripts = scriptsOf(transaction.data);
-  const lookup = useQuery({
-    queryKey: ['scriptLookup', scripts, txHash],
-    queryFn: () => api.lookupScripts(scripts, txHash),
-    enabled: scripts.length > 0,
-    staleTime: Infinity,
-  });
+  const transaction = useQuery(stepTransactionQuery(txHash));
+  const lookup = useQuery(stepLookupQuery(transaction.data, txHash));
   const header = (
     <h3 className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 font-normal">
       <span className="text-text-bright text-body">
@@ -93,7 +109,7 @@ export function FiberChannelStep({
     </h3>
   );
   let body: ReactNode;
-  if (isAwaited(transaction) || isAwaited(lookup)) {
+  if (held || isAwaited(transaction) || isAwaited(lookup)) {
     body = (
       <p className="text-text text-small max-w-measure">
         Loading the {title.toLowerCase()} transaction…

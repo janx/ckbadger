@@ -1,8 +1,8 @@
-import { MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
-import { createAppRouter } from '@/src/routes/router';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 import Link from '@/components/ui/link';
 
 // The frame renders the header (visual finish V6); these tests are about the routes.
@@ -24,20 +24,6 @@ vi.mock('@/app/blocks/page', () => ({
   default: () => <div>blocks page</div>,
 }));
 
-function AppHarness() {
-  const location = useLocation();
-  const element = useRoutes(createAppRouter());
-
-  return (
-    <>
-      <div data-testid="pathname">{location.pathname}</div>
-      <div data-testid="search">{location.search}</div>
-      <div data-testid="hash">{location.hash}</div>
-      {element}
-    </>
-  );
-}
-
 describe('network routing', () => {
   beforeEach(() => {
     window.__CKBADGER_RUNTIME_CONFIG__ = {
@@ -54,22 +40,14 @@ describe('network routing', () => {
   });
 
   it('redirects the root path to the default network', async () => {
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AppHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/');
 
     expect(await screen.findByText('home page')).toBeInTheDocument();
     expect(screen.getByTestId('pathname')).toHaveTextContent('/mainnet');
   });
 
   it('keeps the query string and hash when redirecting the root path', async () => {
-    render(
-      <MemoryRouter initialEntries={['/?tab=blocks#top']}>
-        <AppHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/?tab=blocks#top');
 
     expect(await screen.findByText('home page')).toBeInTheDocument();
     expect(screen.getByTestId('pathname')).toHaveTextContent('/mainnet');
@@ -80,11 +58,7 @@ describe('network routing', () => {
   });
 
   it('prepends the default network to an old un-prefixed deep link (DECISION 2)', async () => {
-    render(
-      <MemoryRouter initialEntries={['/blocks']}>
-        <AppHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/blocks');
 
     // `/blocks` has an unknown first segment, so the guard prepends the default
     // network to the ENTIRE original path rather than stripping the segment.

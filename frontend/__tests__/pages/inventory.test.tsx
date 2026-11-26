@@ -571,14 +571,45 @@ describe('Tokens Inventory Page', () => {
     });
   });
 
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): drawn as each read came, the totals' parts stood
+  // above the list and pushed it down, and the rows pushed the charts line down.
+  it('draws the controls, the list and the charts line once the totals and the list have answered', async () => {
+    let answer!: (page: typeof mockTokenAssets) => void;
+    vi.mocked(api.getAssets).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<TokensPage />);
+    await waitFor(() => expect(api.getInventorySummary).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Loading inventory…')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('search by name')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Charts of these numbers' })).toBeNull();
+    answer(mockTokenAssets);
+    expect(await screen.findByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading inventory…')).toBeNull();
+    // a later search says it is loading in the list's place; the controls and the charts stay
+    vi.mocked(api.getAssets).mockReturnValue(new Promise(() => {}));
+    fireEvent.change(screen.getByPlaceholderText('search by name'), { target: { value: 'zz' } });
+    await waitFor(() =>
+      expect(api.getAssets).toHaveBeenCalledWith(expect.objectContaining({ search: 'zz' }))
+    );
+    expect(screen.getByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
+  });
+
   it('handles search functionality', async () => {
     vi.mocked(api.getAssets).mockResolvedValue(mockTokenAssets);
 
     render(<TokensPage />);
 
     // F2 objects (IV-07): the board's search box filters as you type; there is no button. Its
-    // placeholder is lowercase without dots, as the header's (U-01, R2).
-    const searchInput = screen.getByPlaceholderText('search by name');
+    // placeholder is lowercase without dots, as the header's (U-01, R2). Re-pinned on purpose
+    // (polish 2026-11-26, M1 step 4): the controls are drawn with the list, once the page's first
+    // reads have answered.
+    const searchInput = await screen.findByPlaceholderText('search by name');
     fireEvent.change(searchInput, { target: { value: 'test' } });
 
     await waitFor(() => {

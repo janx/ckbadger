@@ -3,9 +3,11 @@ import { useState, useCallback, type ReactNode } from 'react';
 import { useSearchParams, usePathname, useRouter } from '@/src/navigation';
 import { parseActivityCursor } from '@/lib/asset-utils';
 import { useQuery } from '@tanstack/react-query';
+import { isAwaited } from '@/lib/query-state';
 import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSection } from '@/components/ui/detail-layout';
+import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { ItemEvidence, ItemTransactionContext } from '@/components/asset/item-evidence';
@@ -202,6 +204,12 @@ export function CanonicalIdentityDetail({
   // The term's state, its days to or since the expiry and the term bar's now mark read the page's
   // one clock (lane E4): the page renders again when what it writes from the time changes.
   const now = useClockTime((t) => termClock(term, t));
+  // The page's skeleton stands until the reads that decide its sections have answered (polish
+  // 2026-11-26, M1 step 4; finding 1.2): the protocol (the lede's state, the facts, the term, the
+  // records, tier 2) and the cell's versions (CKB held); a did:ckb's servers too. Drawn as each
+  // came, they pushed the feed and the evidence down the first screen (0.25–0.35). All three are
+  // fast reads (43–72 ms on the review's run).
+  if (isAwaited(protocol) || isAwaited(versions) || isAwaited(pds)) return <DetailSkeletonPage />;
   const state = identityState(kind, isLive, term, now, dotcell);
   const parts = identityTitleParts(kind, title, p);
   const subject = parts.full;

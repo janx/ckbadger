@@ -14,12 +14,19 @@ const gates = vi.hoisted(() => {
   const transactions = new Promise<void>((done) => {
     open = done;
   });
+  let openActivities!: () => void;
+  const activities = new Promise<void>((done) => {
+    openActivities = done;
+  });
   return {
     /** A chunk that never arrives. */
     never: new Promise<never>(() => {}),
     /** A chunk that arrives when the test says so. */
     transactions,
     openTransactions: () => open(),
+    /** Another, for a navigation to it from a page already drawn. */
+    activities,
+    openActivities: () => openActivities(),
     frameFails: { on: false },
   };
 });
@@ -46,6 +53,10 @@ vi.mock('@/app/charts/page', () => ({
     throw new Error('charts: the chart model broke');
   },
 }));
+// A chunk that fails to load (a deploy replaced it, the network dropped it).
+vi.mock('@/app/hardforks/page', () => {
+  throw new Error('hardforks: the chunk did not load');
+});
 vi.mock('@/app/blocks/page', async () => {
   await gates.never;
   return { default: () => <div>blocks page</div> };
@@ -53,6 +64,10 @@ vi.mock('@/app/blocks/page', async () => {
 vi.mock('@/app/transactions/page', async () => {
   await gates.transactions;
   return { default: () => <div>transactions page</div> };
+});
+vi.mock('@/app/activities/page', async () => {
+  await gates.activities;
+  return { default: () => <div>activities page</div> };
 });
 
 const STALE_FORK =
@@ -221,6 +236,18 @@ describe('the header is part of the frame (visual finish V6)', () => {
     expect(document.querySelector('[data-tint]')).toContainElement(screen.getByRole('main'));
   });
 
+  // M1 step 1: the router loads the chunk (route-level `lazy`); a chunk that fails to load is the
+  // page's error, drawn in the frame like a page that throws.
+  it('renders a page whose chunk failed to load as the crash page in the frame', async () => {
+    mount('/mainnet/hardforks');
+    expect(await screen.findByText('Error · not a 404')).toBeInTheDocument();
+    // (vitest wraps the failed import's error in its own words; the alert carries the error)
+    expect(screen.getByRole('alert')).not.toBeEmptyDOMElement();
+    expect(screen.getAllByRole('banner')).toHaveLength(1);
+    expect(screen.getAllByRole('contentinfo')).toHaveLength(1);
+    expect(document.querySelector('[data-tint]')).toContainElement(screen.getByRole('main'));
+  });
+
   it('when the frame itself fails, the error page draws its own header and footer, once each', async () => {
     gates.frameFails.on = true;
     mount('/mainnet/dao');
@@ -260,6 +287,51 @@ describe('the page arrives (visual finish V7)', () => {
     // the same path with another search: the same page, the same wrapper, no second fade
     await act(() => router.navigate('/mainnet?tab=transactions'));
     expect(screen.getByText('home page').parentElement).toBe(next);
+  });
+
+  // Polish 2026-11-26, M1 step 1 (finding 1.1): a new Suspense boundary under the new wrapper
+  // committed its empty box at once, and React holds a fallback 300 ms before it reveals what came;
+  // so every first visit of a kind of page was a third of a second of nothing. The route's chunk is
+  // the router's to load (route-level `lazy`): the navigation waits for it, the old page stays.
+  it('keeps the old page, in its wrapper, while the next page’s chunk is on its way', async () => {
+    const router = mount('/mainnet/dao');
+    const page = await screen.findByText('dao page');
+    const wrapper = page.parentElement!;
+
+    // the blocks page's chunk never arrives
+    await act(async () => {
+      void router.navigate('/mainnet/blocks');
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // no empty box committed in its place
+    expect(document.querySelector('.min-h-\\[60vh\\]')).toBeNull();
+    expect(screen.getByText('dao page')).toBe(page);
+    expect(wrapper.isConnected).toBe(true);
+    expect(wrapper).toHaveClass('arrive');
+    expect(screen.getAllByRole('banner')).toHaveLength(1);
+    // the router is still on its way to the blocks page
+    expect(router.state.navigation.state).toBe('loading');
+    expect(router.state.location.pathname).toBe('/mainnet/dao');
+  });
+
+  it('replaces the old page with the new one, in a new wrapper, when its chunk arrives', async () => {
+    const router = mount('/mainnet/dao');
+    const wrapper = (await screen.findByText('dao page')).parentElement!;
+
+    await act(async () => {
+      void router.navigate('/mainnet/activities');
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.getByText('dao page')).toBeInTheDocument();
+    expect(document.querySelector('.min-h-\\[60vh\\]')).toBeNull();
+
+    gates.openActivities();
+    const next = (await screen.findByText('activities page')).parentElement!;
+    expect(next).toHaveClass('arrive');
+    expect(next).not.toBe(wrapper);
+    expect(wrapper.isConnected).toBe(false);
+    expect(screen.queryByText('dao page')).toBeNull();
+    expect(router.state.location.pathname).toBe('/mainnet/activities');
   });
 
   it('wraps the chunk fallback in it too', async () => {

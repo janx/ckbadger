@@ -240,6 +240,40 @@ describe('TokenDetailPage', () => {
     expectHeadId(hash);
   });
 
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): the holders' rows and the history came after the
+  // head was drawn and pushed what stood under them down the first screen.
+  it('stands on its skeleton until the holders have answered', async () => {
+    const holders = await api.getTokenHolders(hash, { limit: 10 });
+    let answer!: (h: typeof holders) => void;
+    vi.mocked(api.getTokenHolders).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<TokenDetailPage typeHash={hash} />);
+    await waitFor(() => expect(api.getTokenHolders).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'TEST' })).toBeNull();
+    answer(holders);
+    expect(await screen.findByRole('heading', { name: 'TEST' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+  });
+
+  // The holders' table reads the distribution too and asks again for one that failed when it
+  // mounts: the page, drawn, does not fall back to its skeleton (which unmounted the table and
+  // started the read over, for ever).
+  it('draws once when the distribution fails: the table’s second ask does not bring the skeleton back', async () => {
+    vi.mocked(api.getTokenDistribution).mockRejectedValue(
+      new ApiRequestError(500, 'internal', 'distribution broke')
+    );
+    render(<TokenDetailPage typeHash={hash} />);
+    expect(await screen.findByRole('heading', { name: 'TEST' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(vi.mocked(api.getTokenDistribution).mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
   it('keeps the token visible and names the distribution endpoint when that secondary read fails', async () => {
     vi.mocked(api.getTokenDistribution).mockRejectedValue(
       new ApiRequestError(404, 'not_found', 'distribution unavailable')

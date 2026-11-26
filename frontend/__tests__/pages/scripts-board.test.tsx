@@ -134,10 +134,12 @@ describe('Scripts list against the Scripts board', () => {
     expect(table.querySelector('[class*="line-clamp"]')).toBeNull();
   });
 
+  // Re-pinned on purpose (polish 2026-11-26, M1 step 4): tier 2 is drawn with tier 1, once the
+  // page's first reads have answered (it stood under the lede while they loaded, and moved down).
   it('keeps the board lead sentence (tier 2 since v3) and a name search (SC-L5)', async () => {
     render(<ScriptsPage />);
     expect(
-      screen.getByText(
+      await screen.findByText(
         'Every cell runs one lock script, which decides who can spend it, and may run one type script, which decides what the cell is and how it may change.'
       )
     ).toBeInTheDocument();

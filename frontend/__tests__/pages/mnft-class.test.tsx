@@ -61,10 +61,14 @@ beforeEach(() => {
   mockItemReads();
   vi.mocked(api.getObjectCollection).mockResolvedValue(mockCollection);
 });
+// Re-pinned on purpose (polish 2026-11-26, M1 step 4): a collection loads as the entity pages'
+// skeleton (visual finish V8), until the reads that decide its head have answered; it was a head
+// titled by the id with a "Loading collection…" line, then renamed.
 it('keeps a loading state until the collection is read', () => {
   vi.mocked(api.getObjectCollection).mockReturnValue(new Promise(() => {}));
   render(<Page classId={mockClassId} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Loading collection');
+  expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
 });
 // Review fix: a read paused between retries (a hidden tab, the browser offline) is pending
 // without fetching, so isLoading is false: the page said "collection unavailable." while it
@@ -73,7 +77,7 @@ it('keeps its loading state while the read is paused offline, then shows the cla
   onlineManager.setOnline(false);
   try {
     render(<Page classId={mockClassId} />);
-    expect(await screen.findByText('Loading collection…')).toHaveAttribute('role', 'status');
+    expect(await screen.findByRole('status', { name: 'Loading …' })).toBeInTheDocument();
     expect(screen.queryByText(/collection unavailable/)).toBeNull();
     act(() => onlineManager.setOnline(true));
     expect(await screen.findByRole('heading', { name: 'Test mNFT Class' })).toBeInTheDocument();

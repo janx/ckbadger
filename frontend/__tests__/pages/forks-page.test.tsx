@@ -766,6 +766,32 @@ describe('ForksPage · branch switches budgeted from what they hold (readability
   });
 });
 
+// Polish 2026-11-26, M1 step 4 (finding 1.2): drawn as each read came, the days' plot stood where
+// its loading line had been and pushed the branch switches and the evidence down.
+describe('ForksPage while its first reads are on their way', () => {
+  it('draws the plot, the switches and the evidence once both reads have answered', async () => {
+    vi.mocked(api.getForkOverview).mockResolvedValue(overview());
+    let answer!: (page: ReturnType<typeof list>) => void;
+    vi.mocked(api.getForks).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<ForksPage />);
+    await waitFor(() => expect(api.getForkOverview).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Loading fork history and branch switches…')).toBeInTheDocument();
+    expect(screen.queryByText('250.00')).toBeNull();
+    expect(document.getElementById('evidence')).toBeNull();
+    answer(list());
+    expect(
+      await screen.findByRole('table', { name: 'Branch switches on this node' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('250.00')).toBeInTheDocument();
+    expect(document.getElementById('evidence')).not.toBeNull();
+  });
+});
+
 // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still
 // awaited; the section says it is loading, never "no …" or "failed", and resumes with the data.
 describe('ForksPage while its reads are paused', () => {
@@ -773,8 +799,14 @@ describe('ForksPage while its reads are paused', () => {
     vi.mocked(api.getForks).mockResolvedValue(list());
     vi.mocked(api.getForkOverview).mockResolvedValue(overview());
     const { resume } = renderPaused(<ForksPage />);
-    expect(await screen.findByText('Loading fork history…')).toHaveAttribute('role', 'status');
-    expect(screen.getByText('Loading branch switches…')).toHaveAttribute('role', 'status');
+    // Re-pinned on purpose (polish 2026-11-26, M1 step 4): the page's first draw waits for both
+    // reads and says so once, in the picture's place (each section said it in its own place, and
+    // the plot then pushed the list down)
+    expect(await screen.findByText('Loading fork history and branch switches…')).toHaveAttribute(
+      'role',
+      'status'
+    );
+    expect(screen.queryByRole('heading', { name: /branch switches/ })).toBeNull();
     expect(screen.queryByText('No completed fork days are indexed.')).toBeNull();
     resume();
     expect(await screen.findByText('250.00')).toBeInTheDocument();

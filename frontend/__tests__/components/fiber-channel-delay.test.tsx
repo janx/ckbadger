@@ -16,7 +16,19 @@ import cellbaseDetail from '@/__tests__/fixtures/fiber-cellbase-detail.json';
 import cellbaseEvidence from '@/__tests__/fixtures/fiber-cellbase-evidence.json';
 
 // The steps are drawn by FiberChannelStep; here only what each step's box says matters.
+// The steps' reads are the step's, mocked away with it: the board's wait for them (polish
+// 2026-11-26, lane A follow-up C) has nothing to wait for here, so it draws at once.
 vi.mock('@/components/fiber/fiber-channel-step', () => ({
+  stepTransactionQuery: (txHash: string) => ({
+    queryKey: ['test-step-transaction', txHash],
+    queryFn: async () => null,
+    enabled: false,
+  }),
+  stepLookupQuery: (_tx: unknown, txHash: string) => ({
+    queryKey: ['test-step-lookup', txHash],
+    queryFn: async () => ({}),
+    enabled: false,
+  }),
   FiberChannelStep: (props: {
     n: number;
     title: string;

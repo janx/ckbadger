@@ -1,5 +1,5 @@
 import type { ComponentType, ReactElement } from 'react';
-import type { RouteObject } from 'react-router-dom';
+import type { DataRouter, RouteObject } from 'react-router-dom';
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { Header } from '@/components/layout/header';
@@ -12,8 +12,7 @@ import { tintOfPath } from '@/lib/page-tint';
 import { NetworkQueryScope } from '@/components/network-query-scope';
 import { NotFoundPage } from '@/components/not-found-page';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
-import { isKnownNetwork, resolveDefaultNetwork } from '@/lib/active-network';
-import dynamic from '@/lib/dynamic-client';
+import { networkRedirect } from '@/lib/active-network';
 
 type PageModule<TProps extends object = object> = {
   default: ComponentType<TProps>;
@@ -52,9 +51,11 @@ function AppFrame() {
             <SkipLink />
             <Header />
             {/* Visual finish V7: keyed by the path, so each route change mounts the new page and it
-                fades in (`.arrive`); the header, outside, stays. It is the skip link's target: the
-                page renders its own <main> inside it, so the frame adds no second one; focused by
-                the link, it draws no ring of its own around the page. */}
+                fades in (`.arrive`); the header, outside, stays. The router changes the path only
+                once the next page's chunk is there (`lazyPage`), so until then the old page stays
+                here. It is the skip link's target: the page renders its own <main> inside it, so
+                the frame adds no second one; focused by the link, it draws no ring of its own
+                around the page. */}
             <div
               key={pathname}
               id={PAGE_CONTENT_ID}
@@ -79,32 +80,29 @@ function AppFrame() {
   );
 }
 
-/** `/` → `/<default-network>`, keeping any deep-link search/hash (as NetworkGuard does). */
+/**
+ * `/` → `/<default-network>`, keeping the query and the fragment (`networkRedirect`). A cold load
+ * of `/` is redirected before the router is created (src/app/root.tsx), so this answers a
+ * navigation to `/` inside the app.
+ */
 function RootNetworkRedirect() {
   const location = useLocation();
-
-  return <Navigate to={`/${resolveDefaultNetwork()}${location.search}${location.hash}`} replace />;
+  const to = networkRedirect(location);
+  if (to === null) throw new Error(`RootNetworkRedirect: ${location.pathname} names a network`);
+  return <Navigate to={to} replace />;
 }
 
 /**
- * Validates the `:network` path segment. When it is missing or unknown, PREPEND
- * the default network to the ENTIRE original path (preserving old un-prefixed deep
- * links, e.g. `/tx/0x…` → `/mainnet/tx/0x…`) rather than stripping the segment.
- * A valid `/<network>/…` passes through unchanged, so there is no redirect loop.
+ * Validates the `:network` path segment. When it is unknown, the default network is PREPENDED to
+ * the ENTIRE original path (old un-prefixed deep links, `/tx/0x…` → `/mainnet/tx/0x…`), the query
+ * and the fragment kept (`networkRedirect`, the one rule; a cold load is redirected before the
+ * router is created, src/app/root.tsx, so this answers a navigation inside the app). A valid
+ * `/<network>/…` passes through unchanged, so there is no redirect loop.
  */
 function NetworkGuard({ children }: { children: ReactElement }): ReactElement {
-  const { network } = useParams();
   const location = useLocation();
-
-  if (!network || !isKnownNetwork(network)) {
-    return (
-      <Navigate
-        to={`/${resolveDefaultNetwork()}${location.pathname}${location.search}${location.hash}`}
-        replace
-      />
-    );
-  }
-
+  const to = networkRedirect(location);
+  if (to !== null) return <Navigate to={to} replace />;
   return children;
 }
 
@@ -115,169 +113,268 @@ function LegacyRedirect({ to }: { to: string }) {
   return <Navigate to={`/${network}/${to}${location.search}${location.hash}`} replace />;
 }
 
-/** While a page's chunk is on its way the frame's header is already there; this holds its place. */
+/**
+ * While the first page's chunk is on its way, on a cold load, the frame's header is already there;
+ * this holds the page's place under it.
+ */
 function PageLoading() {
   return <div className="min-h-[60vh]" />;
 }
 
-function lazyPage<TProps extends object>(loader: () => Promise<PageModule<TProps>>) {
-  return dynamic(loader, {
-    loading: PageLoading,
-  });
+type PageLoader<TProps extends object = object> = () => Promise<PageModule<TProps>>;
+
+/** What a page route gives the router: its chunk to load, and the box a cold load shows meanwhile. */
+interface LazyPage {
+  /** The router's route-level `lazy`: the page's component, its chunk loaded once. */
+  lazy: () => Promise<{ Component: ComponentType }>;
+  hydrateFallbackElement: ReactElement;
 }
 
-function lazyParamPage<TProps extends object>(
-  loader: () => Promise<PageModule<TProps>>,
-  mapParams: (params: ParamRecord) => TProps
-) {
-  const LazyPage = dynamic(loader, {
-    loading: PageLoading,
-  });
+/**
+ * `load`, run once: every later call answers with the first call's promise. A load that failed is
+ * not kept: the next asker loads again.
+ */
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let loading: Promise<T> | undefined;
+  return () =>
+    (loading ??= load().catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    }));
+}
 
-  return function ParamPage() {
-    return <LazyPage {...mapParams(useParams())} />;
+/**
+ * A page route loads its chunk through the router's own `lazy` (polish 2026-11-26, M1 step 1;
+ * finding 1.1). The router commits a navigation only once the next page's chunk is there, so the
+ * old page stays on screen until then and no empty box is committed in between. An element that
+ * suspended (`React.lazy` under a new `Suspense`, inside the frame's new keyed wrapper) committed
+ * its fallback at once, and React holds a fallback 300 ms before it reveals what came: every first
+ * visit of a kind of page was a third of a second of nothing. On a cold load the router draws
+ * `hydrateFallbackElement` in the page's place, in the frame, under its header, until the chunk is
+ * there. The chunk is asked for once, whoever asks first: the router, or the idle preload.
+ */
+function lazyPage(load: PageLoader): LazyPage {
+  return {
+    lazy: once(async () => ({ Component: (await load()).default })),
+    hydrateFallbackElement: <PageLoading />,
   };
 }
 
-const HomePage = lazyPage(() => import('@/app/page'));
-const ActivitiesPage = lazyPage(() => import('@/app/activities/page'));
-const AssetsRedirectPage = lazyPage(() => import('@/app/assets/page'));
-const InventoryTokensPage = lazyPage(() => import('@/app/inventory/tokens/page'));
-const InventoryObjectsPage = lazyPage(() => import('@/app/inventory/objects/page'));
-const InventoryIdentitiesPage = lazyPage(() => import('@/app/inventory/identities/page'));
-const BlocksPage = lazyPage(() => import('@/app/blocks/page'));
-const BlockDetailPage = lazyPage(() => import('@/app/blocks/[id]/page'));
-const UncleDetailPage = lazyPage(() => import('@/app/blocks/[id]/uncles/[index]/page'));
-const TransactionsPage = lazyPage(() => import('@/app/transactions/page'));
-const TransactionDetailPage = lazyPage(() => import('@/app/tx/[hash]/page'));
-const AddressDetailPage = lazyPage(() => import('@/app/address/[addr]/page'));
-const CellDetailPage = lazyPage(() => import('@/app/cell/[outpoint]/page'));
-const ScriptsPage = lazyPage(() => import('@/app/scripts/page'));
-const ForksPage = lazyPage(() => import('@/app/forks/page'));
-const ForkDetailPage = lazyPage(() => import('@/app/forks/[height]/[orphan]/page'));
-const ChartsPage = lazyPage(() => import('@/app/charts/page'));
-const MostUtilizedScriptsPage = lazyPage(() => import('@/app/charts/most-utilized-scripts/page'));
-const MostUtilizedAssetsPage = lazyPage(() => import('@/app/charts/most-utilized-assets/page'));
-const SecondaryIssuancePage = lazyPage(() => import('@/app/charts/secondary-issuance/page'));
-const TotalSupplyPage = lazyPage(() => import('@/app/charts/total-supply/page'));
-const KnowledgeSizePage = lazyPage(() => import('@/app/charts/knowledge-size/page'));
-const HodlWavePage = lazyPage(() => import('@/app/charts/hodl-wave/page'));
-const EpochTimeLengthPage = lazyPage(() => import('@/app/charts/epoch-time-length/page'));
-const CapacityTurnoverRatioPage = lazyPage(
+/** A page that takes its route's params as props, mapped from the URL's. */
+function lazyParamPage<TProps extends object>(
+  load: PageLoader<TProps>,
+  mapParams: (params: ParamRecord) => TProps
+): LazyPage {
+  return {
+    lazy: once(async () => {
+      const { default: Page } = await load();
+      return {
+        Component: function ParamPage() {
+          return <Page {...mapParams(useParams())} />;
+        },
+      };
+    }),
+    hydrateFallbackElement: <PageLoading />,
+  };
+}
+
+const homePage = lazyPage(() => import('@/app/page'));
+const activitiesPage = lazyPage(() => import('@/app/activities/page'));
+const assetsRedirectPage = lazyPage(() => import('@/app/assets/page'));
+const inventoryTokensPage = lazyPage(() => import('@/app/inventory/tokens/page'));
+const inventoryObjectsPage = lazyPage(() => import('@/app/inventory/objects/page'));
+const inventoryIdentitiesPage = lazyPage(() => import('@/app/inventory/identities/page'));
+const blocksPage = lazyPage(() => import('@/app/blocks/page'));
+const blockDetailPage = lazyPage(() => import('@/app/blocks/[id]/page'));
+const uncleDetailPage = lazyPage(() => import('@/app/blocks/[id]/uncles/[index]/page'));
+const transactionsPage = lazyPage(() => import('@/app/transactions/page'));
+const transactionDetailPage = lazyPage(() => import('@/app/tx/[hash]/page'));
+const addressDetailPage = lazyPage(() => import('@/app/address/[addr]/page'));
+const cellDetailPage = lazyPage(() => import('@/app/cell/[outpoint]/page'));
+const scriptsPage = lazyPage(() => import('@/app/scripts/page'));
+const forksPage = lazyPage(() => import('@/app/forks/page'));
+const forkDetailPage = lazyPage(() => import('@/app/forks/[height]/[orphan]/page'));
+const chartsPage = lazyPage(() => import('@/app/charts/page'));
+const mostUtilizedScriptsPage = lazyPage(() => import('@/app/charts/most-utilized-scripts/page'));
+const mostUtilizedAssetsPage = lazyPage(() => import('@/app/charts/most-utilized-assets/page'));
+const secondaryIssuancePage = lazyPage(() => import('@/app/charts/secondary-issuance/page'));
+const totalSupplyPage = lazyPage(() => import('@/app/charts/total-supply/page'));
+const knowledgeSizePage = lazyPage(() => import('@/app/charts/knowledge-size/page'));
+const hodlWavePage = lazyPage(() => import('@/app/charts/hodl-wave/page'));
+const epochTimeLengthPage = lazyPage(() => import('@/app/charts/epoch-time-length/page'));
+const capacityTurnoverRatioPage = lazyPage(
   () => import('@/app/charts/capacity-turnover-ratio/page')
 );
-const CommonKnowledgeCompositionPage = lazyPage(
+const commonKnowledgeCompositionPage = lazyPage(
   () => import('@/app/charts/common-knowledge-composition/page')
 );
-const ActivityVolumePage = lazyPage(() => import('@/app/charts/activity-volume/page'));
-const ActivityTypeBreakdownPage = lazyPage(
+const activityVolumePage = lazyPage(() => import('@/app/charts/activity-volume/page'));
+const activityTypeBreakdownPage = lazyPage(
   () => import('@/app/charts/activity-type-breakdown/page')
 );
-const ActiveAddressesPage = lazyPage(() => import('@/app/charts/active-addresses/page'));
-const CkbVolumePage = lazyPage(() => import('@/app/charts/ckb-volume/page'));
-const AddressCohortRetentionPage = lazyPage(
+const activeAddressesPage = lazyPage(() => import('@/app/charts/active-addresses/page'));
+const ckbVolumePage = lazyPage(() => import('@/app/charts/ckb-volume/page'));
+const addressCohortRetentionPage = lazyPage(
   () => import('@/app/charts/address-cohort-retention/page')
 );
-const AverageBlockTimePage = lazyPage(() => import('@/app/charts/average-block-time/page'));
-const BlockTimeDistributionPage = lazyPage(
+const averageBlockTimePage = lazyPage(() => import('@/app/charts/average-block-time/page'));
+const blockTimeDistributionPage = lazyPage(
   () => import('@/app/charts/block-time-distribution/page')
 );
-const CellCountPage = lazyPage(() => import('@/app/charts/cell-count/page'));
-const CellSizeDistributionPage = lazyPage(() => import('@/app/charts/cell-size-distribution/page'));
-const CirculationRatioPage = lazyPage(() => import('@/app/charts/circulation-ratio/page'));
-const DailyDepositPage = lazyPage(() => import('@/app/charts/daily-deposit/page'));
-const DifficultyPage = lazyPage(() => import('@/app/charts/difficulty/page'));
-const EpochTimeDistributionPage = lazyPage(
+const cellCountPage = lazyPage(() => import('@/app/charts/cell-count/page'));
+const cellSizeDistributionPage = lazyPage(() => import('@/app/charts/cell-size-distribution/page'));
+const circulationRatioPage = lazyPage(() => import('@/app/charts/circulation-ratio/page'));
+const dailyDepositPage = lazyPage(() => import('@/app/charts/daily-deposit/page'));
+const difficultyPage = lazyPage(() => import('@/app/charts/difficulty/page'));
+const epochTimeDistributionPage = lazyPage(
   () => import('@/app/charts/epoch-time-distribution/page')
 );
-const HashRatePage = lazyPage(() => import('@/app/charts/hash-rate/page'));
-const InflationRatePage = lazyPage(() => import('@/app/charts/inflation-rate/page'));
-const MinerAddressDistributionPage = lazyPage(
+const hashRatePage = lazyPage(() => import('@/app/charts/hash-rate/page'));
+const inflationRatePage = lazyPage(() => import('@/app/charts/inflation-rate/page'));
+const minerAddressDistributionPage = lazyPage(
   () => import('@/app/charts/miner-address-distribution/page')
 );
-const NominalApcPage = lazyPage(() => import('@/app/charts/nominal-apc/page'));
-const TotalDepositPage = lazyPage(() => import('@/app/charts/total-deposit/page'));
-const TransactionCountPage = lazyPage(() => import('@/app/charts/transaction-count/page'));
-const UncleRatePage = lazyPage(() => import('@/app/charts/uncle-rate/page'));
-const FiberChannelsPage = lazyPage(() => import('@/app/fiber/channels/page'));
-const FiberChannelDetailPage = lazyPage(() => import('@/app/fiber/channels/[id]/page'));
-const DaoPage = lazyPage(() => import('@/app/dao/page'));
+const nominalApcPage = lazyPage(() => import('@/app/charts/nominal-apc/page'));
+const totalDepositPage = lazyPage(() => import('@/app/charts/total-deposit/page'));
+const transactionCountPage = lazyPage(() => import('@/app/charts/transaction-count/page'));
+const uncleRatePage = lazyPage(() => import('@/app/charts/uncle-rate/page'));
+const fiberChannelsPage = lazyPage(() => import('@/app/fiber/channels/page'));
+const fiberChannelDetailPage = lazyPage(() => import('@/app/fiber/channels/[id]/page'));
+const daoPage = lazyPage(() => import('@/app/dao/page'));
 // F2 group dao (DAO-12): every depositor, ranked
-const DaoDepositorsPage = lazyPage(() => import('@/app/dao/depositors/page'));
-const HardforksPage = lazyPage(() => import('@/app/hardforks/page'));
-const NetworkPage = lazyPage(() => import('@/app/network/page'));
-const ScriptByCodeHashRoute = lazyParamPage(
+const daoDepositorsPage = lazyPage(() => import('@/app/dao/depositors/page'));
+const hardforksPage = lazyPage(() => import('@/app/hardforks/page'));
+const networkPage = lazyPage(() => import('@/app/network/page'));
+const scriptByCodeHashRoute = lazyParamPage(
   () => import('@/app/script/[codeHash]/client-page'),
   (params) => ({
     codeHash: params.codeHash ?? '',
   })
 );
-const ScriptDetailRoute = lazyParamPage(
+const scriptDetailRoute = lazyParamPage(
   () => import('@/app/scripts/[name]/client-page'),
   (params) => ({
     name: params.name ?? '',
   })
 );
-const TokenDetailRoute = lazyParamPage(
+const tokenDetailRoute = lazyParamPage(
   () => import('@/app/tokens/[typeHash]/client-page'),
   (params) => ({
     typeHash: params.typeHash ?? '',
   })
 );
-const ClusterDetailRoute = lazyParamPage(
+const clusterDetailRoute = lazyParamPage(
   () => import('@/app/clusters/[clusterId]/client-page'),
   (params) => ({
     clusterId: params.clusterId ?? '',
   })
 );
-const SporeDetailRoute = lazyParamPage(
+const sporeDetailRoute = lazyParamPage(
   () => import('@/app/objects/[sporeId]/client-page'),
   (params) => ({
     sporeId: params.sporeId ?? '',
   })
 );
-const MnftItemDetailRoute = lazyParamPage(
+const mnftItemDetailRoute = lazyParamPage(
   () => import('@/app/objects/mnft/[objectId]/client-page'),
   (params) => ({
     objectId: params.objectId ?? '',
   })
 );
-const DotbitItemDetailRoute = lazyParamPage(
+const dotbitItemDetailRoute = lazyParamPage(
   () => import('@/app/identities/dotbit/[identityId]/client-page'),
   (params) => ({
     identityId: params.identityId ?? '',
   })
 );
-const DidCkbItemDetailRoute = lazyParamPage(
+const didCkbItemDetailRoute = lazyParamPage(
   () => import('@/app/identities/did/[identityId]/client-page'),
   (params) => ({
     identityId: params.identityId ?? '',
   })
 );
-const BitCellItemDetailRoute = lazyParamPage(
+const bitCellItemDetailRoute = lazyParamPage(
   () => import('@/app/identities/bit-cell/[identityId]/client-page'),
   (params) => ({
     identityId: params.identityId ?? '',
   })
 );
-const DotCellItemDetailRoute = lazyParamPage(
+const dotCellItemDetailRoute = lazyParamPage(
   () => import('@/app/identities/dotcell/[identityId]/client-page'),
   (params) => ({
     identityId: params.identityId ?? '',
   })
 );
-const MnftClassDetailRoute = lazyParamPage(
+const mnftClassDetailRoute = lazyParamPage(
   () => import('@/app/classes/[classId]/client-page'),
   (params) => ({
     classId: params.classId ?? '',
   })
 );
-const IdentityCollectionRoute = lazyParamPage(
+const identityCollectionRoute = lazyParamPage(
   () => import('@/app/identities/[collectionId]/client-page'),
   (params) => ({
     collectionId: params.collectionId ?? '',
   })
 );
+
+/**
+ * The pages a reader goes to next (polish 2026-11-26, M1 step 2): a block, a transaction, an
+ * address, a cell, the three lists, a token, a script (by its name or by its code hash). The one
+ * list of them; their chunks are loaded through the routes' own `lazy`, so each is asked for once.
+ */
+const NEXT_PAGES: readonly LazyPage[] = [
+  blockDetailPage,
+  transactionDetailPage,
+  addressDetailPage,
+  cellDetailPage,
+  blocksPage,
+  transactionsPage,
+  activitiesPage,
+  tokenDetailRoute,
+  scriptDetailRoute,
+  scriptByCodeHashRoute,
+];
+
+/** Loads the chunks of the pages a reader goes to next; answers once all are there. */
+export function preloadNextPages(): Promise<unknown> {
+  return Promise.all(NEXT_PAGES.map((page) => page.lazy()));
+}
+
+/** A callback run when the browser is idle (Safari has no `requestIdleCallback`: a task then). */
+function whenBrowserIdle(run: () => void): void {
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run);
+  else window.setTimeout(run, 1);
+}
+
+/**
+ * Preloads the next pages' chunks once the first page stands (the router initialized, no
+ * navigation on its way: the page's own chunk and the reads it starts go first) and the browser is
+ * idle after painting it; so the first visit of each of them waits for no download (a remote
+ * deployment's; on a local one a chunk is there in milliseconds anyway).
+ */
+export function preloadNextPagesAtIdle(
+  router: Pick<DataRouter, 'state' | 'subscribe'>,
+  whenIdle: (run: () => void) => void = whenBrowserIdle
+): void {
+  const settled = () => router.state.initialized && router.state.navigation.state === 'idle';
+  const attempt = () =>
+    whenIdle(() => {
+      if (settled()) {
+        // A chunk that did not load is asked for again by its route when the reader goes there.
+        preloadNextPages().catch((error: unknown) =>
+          console.warn('Preloading the next pages failed; each loads when it is visited.', error)
+        );
+        return;
+      }
+      const stop = router.subscribe(() => {
+        if (!settled()) return;
+        stop();
+        attempt();
+      });
+    });
+  attempt();
+}
 
 export function createAppRouter(): RouteObject[] {
   const children: RouteObject[] = [
@@ -288,260 +385,260 @@ export function createAppRouter(): RouteObject[] {
     { path: 'inventory', element: <LegacyRedirect to="inventory/tokens" /> },
     {
       index: true,
-      element: <HomePage />,
+      ...homePage,
     },
     {
       path: 'activities',
-      element: <ActivitiesPage />,
+      ...activitiesPage,
     },
     {
       path: 'assets',
-      element: <AssetsRedirectPage />,
+      ...assetsRedirectPage,
     },
     {
       path: 'inventory/tokens',
-      element: <InventoryTokensPage />,
+      ...inventoryTokensPage,
     },
     {
       path: 'inventory/objects',
-      element: <InventoryObjectsPage />,
+      ...inventoryObjectsPage,
     },
     {
       path: 'inventory/identities',
-      element: <InventoryIdentitiesPage />,
+      ...inventoryIdentitiesPage,
     },
     {
       path: 'blocks',
-      element: <BlocksPage />,
+      ...blocksPage,
     },
     {
       path: 'blocks/:id',
-      element: <BlockDetailPage />,
+      ...blockDetailPage,
     },
     {
       path: 'blocks/:id/uncles/:index',
-      element: <UncleDetailPage />,
+      ...uncleDetailPage,
     },
     {
       path: 'transactions',
-      element: <TransactionsPage />,
+      ...transactionsPage,
     },
     {
       path: 'tx/:hash',
-      element: <TransactionDetailPage />,
+      ...transactionDetailPage,
     },
     {
       path: 'address/:addr',
-      element: <AddressDetailPage />,
+      ...addressDetailPage,
     },
     {
       path: 'cell/:outpoint',
-      element: <CellDetailPage />,
+      ...cellDetailPage,
     },
     {
       path: 'scripts',
-      element: <ScriptsPage />,
+      ...scriptsPage,
     },
     {
       path: 'forks',
-      element: <ForksPage />,
+      ...forksPage,
     },
     {
       path: 'forks/:height/:orphan',
-      element: <ForkDetailPage />,
+      ...forkDetailPage,
     },
     {
       path: 'charts',
-      element: <ChartsPage />,
+      ...chartsPage,
     },
     {
       path: 'charts/most-utilized-scripts',
-      element: <MostUtilizedScriptsPage />,
+      ...mostUtilizedScriptsPage,
     },
     {
       path: 'charts/most-utilized-assets',
-      element: <MostUtilizedAssetsPage />,
+      ...mostUtilizedAssetsPage,
     },
     {
       path: 'charts/secondary-issuance',
-      element: <SecondaryIssuancePage />,
+      ...secondaryIssuancePage,
     },
     {
       path: 'charts/total-supply',
-      element: <TotalSupplyPage />,
+      ...totalSupplyPage,
     },
     {
       path: 'charts/knowledge-size',
-      element: <KnowledgeSizePage />,
+      ...knowledgeSizePage,
     },
     {
       path: 'charts/hodl-wave',
-      element: <HodlWavePage />,
+      ...hodlWavePage,
     },
     {
       path: 'charts/epoch-time-length',
-      element: <EpochTimeLengthPage />,
+      ...epochTimeLengthPage,
     },
     {
       path: 'charts/capacity-turnover-ratio',
-      element: <CapacityTurnoverRatioPage />,
+      ...capacityTurnoverRatioPage,
     },
     {
       path: 'charts/common-knowledge-composition',
-      element: <CommonKnowledgeCompositionPage />,
+      ...commonKnowledgeCompositionPage,
     },
     {
       path: 'charts/activity-volume',
-      element: <ActivityVolumePage />,
+      ...activityVolumePage,
     },
     {
       path: 'charts/activity-type-breakdown',
-      element: <ActivityTypeBreakdownPage />,
+      ...activityTypeBreakdownPage,
     },
     {
       path: 'charts/active-addresses',
-      element: <ActiveAddressesPage />,
+      ...activeAddressesPage,
     },
     {
       path: 'charts/ckb-volume',
-      element: <CkbVolumePage />,
+      ...ckbVolumePage,
     },
     {
       path: 'charts/address-cohort-retention',
-      element: <AddressCohortRetentionPage />,
+      ...addressCohortRetentionPage,
     },
     {
       path: 'charts/average-block-time',
-      element: <AverageBlockTimePage />,
+      ...averageBlockTimePage,
     },
     {
       path: 'charts/block-time-distribution',
-      element: <BlockTimeDistributionPage />,
+      ...blockTimeDistributionPage,
     },
     {
       path: 'charts/cell-count',
-      element: <CellCountPage />,
+      ...cellCountPage,
     },
     {
       path: 'charts/cell-size-distribution',
-      element: <CellSizeDistributionPage />,
+      ...cellSizeDistributionPage,
     },
     {
       path: 'charts/circulation-ratio',
-      element: <CirculationRatioPage />,
+      ...circulationRatioPage,
     },
     {
       path: 'charts/daily-deposit',
-      element: <DailyDepositPage />,
+      ...dailyDepositPage,
     },
     {
       path: 'charts/difficulty',
-      element: <DifficultyPage />,
+      ...difficultyPage,
     },
     {
       path: 'charts/epoch-time-distribution',
-      element: <EpochTimeDistributionPage />,
+      ...epochTimeDistributionPage,
     },
     {
       path: 'charts/hash-rate',
-      element: <HashRatePage />,
+      ...hashRatePage,
     },
     {
       path: 'charts/inflation-rate',
-      element: <InflationRatePage />,
+      ...inflationRatePage,
     },
     {
       path: 'charts/miner-address-distribution',
-      element: <MinerAddressDistributionPage />,
+      ...minerAddressDistributionPage,
     },
     {
       path: 'charts/nominal-apc',
-      element: <NominalApcPage />,
+      ...nominalApcPage,
     },
     {
       path: 'charts/total-deposit',
-      element: <TotalDepositPage />,
+      ...totalDepositPage,
     },
     {
       path: 'charts/transaction-count',
-      element: <TransactionCountPage />,
+      ...transactionCountPage,
     },
     {
       path: 'charts/uncle-rate',
-      element: <UncleRatePage />,
+      ...uncleRatePage,
     },
     {
       path: 'fiber/channels',
-      element: <FiberChannelsPage />,
+      ...fiberChannelsPage,
     },
     {
       path: 'fiber/channels/:id',
-      element: <FiberChannelDetailPage />,
+      ...fiberChannelDetailPage,
     },
     {
       path: 'dao',
-      element: <DaoPage />,
+      ...daoPage,
     },
     // F2 group dao (DAO-12)
     {
       path: 'dao/depositors',
-      element: <DaoDepositorsPage />,
+      ...daoDepositorsPage,
     },
     {
       path: 'hardforks',
-      element: <HardforksPage />,
+      ...hardforksPage,
     },
     {
       path: 'network',
-      element: <NetworkPage />,
+      ...networkPage,
     },
     {
       path: 'script/:codeHash',
-      element: <ScriptByCodeHashRoute />,
+      ...scriptByCodeHashRoute,
     },
     {
       path: 'scripts/:name',
-      element: <ScriptDetailRoute />,
+      ...scriptDetailRoute,
     },
     {
       path: 'tokens/:typeHash',
-      element: <TokenDetailRoute />,
+      ...tokenDetailRoute,
     },
     {
       path: 'clusters/:clusterId',
-      element: <ClusterDetailRoute />,
+      ...clusterDetailRoute,
     },
     {
       path: 'identities/:collectionId',
-      element: <IdentityCollectionRoute />,
+      ...identityCollectionRoute,
     },
     {
       path: 'classes/:classId',
-      element: <MnftClassDetailRoute />,
+      ...mnftClassDetailRoute,
     },
     {
       path: 'objects/:sporeId',
-      element: <SporeDetailRoute />,
+      ...sporeDetailRoute,
     },
     {
       path: 'objects/mnft/:objectId',
-      element: <MnftItemDetailRoute />,
+      ...mnftItemDetailRoute,
     },
     {
       path: 'identities/dotbit/:identityId',
-      element: <DotbitItemDetailRoute />,
+      ...dotbitItemDetailRoute,
     },
     {
       path: 'identities/did/:identityId',
-      element: <DidCkbItemDetailRoute />,
+      ...didCkbItemDetailRoute,
     },
     {
       path: 'identities/bit-cell/:identityId',
-      element: <BitCellItemDetailRoute />,
+      ...bitCellItemDetailRoute,
     },
     {
       path: 'identities/dotcell/:identityId',
-      element: <DotCellItemDetailRoute />,
+      ...dotCellItemDetailRoute,
     },
     {
       path: '*',

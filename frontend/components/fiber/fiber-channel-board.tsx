@@ -1,7 +1,9 @@
 'use client';
 
 import { useId, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link, { type LinkLook } from '@/components/ui/link';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { HeadId } from '@/components/ui/head-id';
@@ -9,7 +11,12 @@ import { Prose } from '@/components/ui/prose';
 import { DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { FiberSplitBar } from '@/components/fiber/fiber-split-bar';
 import { FiberChannelTimeline } from '@/components/fiber/fiber-channel-timeline';
-import { FiberChannelStep, type FiberStepBox } from '@/components/fiber/fiber-channel-step';
+import {
+  FiberChannelStep,
+  stepLookupQuery,
+  stepTransactionQuery,
+  type FiberStepBox,
+} from '@/components/fiber/fiber-channel-step';
 import {
   api,
   type FiberChannel,
@@ -725,6 +732,18 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
     settlement && `settled at epoch ${stageEpoch(settlement.epoch, settlement.blockNumber)}`,
   ].filter((part): part is string => Boolean(part));
   const steps = channelSteps(channel, evidence);
+  // The steps' transactions are drawn together, once every step's transaction and its scripts'
+  // names have answered, once (polish 2026-11-26, lane A follow-up C; finding 1.2): each step said
+  // "Loading the … transaction…" and then drew its transaction whole in its place as its own reads
+  // answered, pushing the steps after it down, one after the other. Each step reads them as before
+  // (the same queries: one fetch each); until all have answered, every step is held on its line.
+  const stepTransactions = useQueries({
+    queries: steps.map((step) => stepTransactionQuery(step.txHash)),
+  });
+  const stepLookups = useQueries({
+    queries: steps.map((step, i) => stepLookupQuery(stepTransactions[i]?.data, step.txHash)),
+  });
+  const stepsDrawn = useAnsweredOnce([...stepTransactions, ...stepLookups].some(isAwaited));
   const [first, second] = channel.observedParties;
   const partyOf = (lockHash: string) =>
     channel.observedParties.find((party) => party.lockScriptHash === lockHash);
@@ -949,6 +968,7 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                   consumes={step.consumes}
                   carries={step.carries}
                   box={step.box}
+                  held={!stepsDrawn}
                 />
               ))}
             </div>

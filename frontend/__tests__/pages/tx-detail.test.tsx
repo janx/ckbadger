@@ -489,6 +489,76 @@ describe('TransactionDetailPage', () => {
     ]);
   });
 
+  /** Every text the page's h1 had, in order, from now on. */
+  function h1Texts() {
+    const texts: string[] = [];
+    const note = () => {
+      const h1 = document.querySelector('h1');
+      if (h1 && h1.textContent !== texts[texts.length - 1]) texts.push(h1.textContent ?? '');
+    };
+    const watch = new MutationObserver(note);
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return { texts, stop: () => watch.disconnect() };
+  }
+
+  // Polish 2026-11-26, M1 step 3 (finding 1.2): a committed transaction's head is its activity's
+  // headline; it was drawn `Transaction` while the activity was on its way, then renamed, and the
+  // sections the activity decides were inserted above the cells. The skeleton stands until both
+  // reads have answered.
+  it('heads a committed transaction once its activity has answered: never "Transaction" first', async () => {
+    let answer!: (activity: Awaited<ReturnType<typeof api.getTransactionActivity>>) => void;
+    vi.mocked(api.getTransactionActivity).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    const h1 = h1Texts();
+    render(<TransactionDetailPage />);
+    // the transaction has answered, its activity is on its way: the skeleton stands
+    await waitFor(() => expect(api.getTransactionActivity).toHaveBeenCalledWith(TX_HASH));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.queryByTestId('tx-cells-frame')).toBeNull();
+
+    answer({ ...feedSamples.objectTransfer, txHash: TX_HASH });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Object transfer' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    h1.stop();
+    expect(h1.texts).toEqual(['Object transfer']);
+  });
+
+  it('heads a committed transaction whose activity failed with its word, the failure said in its place', async () => {
+    vi.mocked(api.getTransactionActivity).mockRejectedValue(
+      new ApiRequestError(500, 'internal', 'activity: the interpreter broke')
+    );
+    render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Transaction');
+    expect(screen.getByTestId('tx-cells-frame')).toBeInTheDocument();
+    expect(screen.getByText(/Cannot read activity for/)).toHaveTextContent(
+      'activity: the interpreter broke'
+    );
+  });
+
+  it('heads a pool transaction and one being indexed at once: they have no activity to wait for', async () => {
+    vi.mocked(api.getTransactionDetail).mockResolvedValue(createPendingTransactionDetail());
+    const view = render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'Waiting in the pool'
+    );
+    view.unmount();
+    vi.mocked(api.getTransactionDetail).mockResolvedValue(
+      createCommittedAwaitingIndexTransactionDetail()
+    );
+    render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'Committed, being indexed'
+    );
+    expect(api.getTransactionActivity).not.toHaveBeenCalled();
+  });
+
   it('requests missing executed-group cycles without discarding the measured transaction total', async () => {
     render(<TransactionDetailPage />);
     await waitFor(() => {

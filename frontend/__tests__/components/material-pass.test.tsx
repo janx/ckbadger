@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ckbAddress, JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
@@ -15,7 +14,7 @@ import { TerminalPanel } from '@/components/ui/terminal-panel';
 import { TintedJson } from '@/components/ui/tinted-json';
 import { TopicHero } from '@/components/ui/topic-hero';
 import type { ParticipantInfo } from '@/lib/api';
-import { createAppRouter } from '@/src/routes/router';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 import tailwindConfig from '@/tailwind.config';
 import { activityRead } from '@/__tests__/utils/activity-read';
 
@@ -295,10 +294,6 @@ describe('move 1 on the page root', () => {
     delete window.__CKBADGER_RUNTIME_CONFIG__;
   });
 
-  function Harness() {
-    return useRoutes(createAppRouter());
-  }
-
   it('mounts the four atmosphere layers: sky, vignette, grain, scanlines', () => {
     const { container } = render(<Atmosphere />);
     const layers = [...container.children].map((e) => e.className);
@@ -309,11 +304,7 @@ describe('move 1 on the page root', () => {
   });
 
   it('tints the page root from the route and paints the atmosphere once', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/dao']}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/dao', null);
     await screen.findByText(/dao page/);
     const root = document.querySelector('[data-tint]') as HTMLElement;
     expect(root).toHaveAttribute('data-tint', 'gold');
@@ -324,21 +315,13 @@ describe('move 1 on the page root', () => {
   });
 
   it('is jade on the home page, and lets one tap-or-hover hint per page through', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet']}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet', null);
     await screen.findByText('home page');
     expect(document.querySelector('[data-tint]')).toHaveAttribute('data-tint', 'jade');
   });
 
   it('renders the first hint of the DAO page only (move 5: once per page)', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/dao']}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/dao', null);
     await screen.findByText(/dao page/);
     const hints = [...document.querySelectorAll('[data-hint="tap-or-hover"]')];
     expect(hints.map((h) => h.textContent)).toEqual(['tap or hover a point']);

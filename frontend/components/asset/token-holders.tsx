@@ -309,6 +309,19 @@ export function listTotal(read: { total?: number }, what: string): number {
   if (read.total === undefined) throw new Error(`${what}: the response counts no rows`);
   return read.total;
 }
+/**
+ * The top ten holders' read: the holders' table reads it, and the token's page waits for it before
+ * it draws (polish 2026-11-26, M1 step 4), the one query (one key, one fetch).
+ */
+export function topHoldersQuery(typeHash: string) {
+  return {
+    queryKey: ['token-holders', typeHash, 'top'] as const,
+    queryFn: () =>
+      api
+        .getTokenHolders(typeHash, { limit: 10, cursor: undefined })
+        .then((r) => rankedRead(r, `the holders of token ${typeHash}`)),
+  };
+}
 export interface TokenHoldersProps {
   typeHash: string;
   symbol: string | null;
@@ -343,13 +356,7 @@ export function TokenHolders({ typeHash, symbol, decimals }: TokenHoldersProps) 
   // item 10: the loading list unmounted it and the focus fell to the page)
   // each page ranked by its route (lane exactness, part B5: `firstRank`, refused where missing)
   const ranked = `the holders of token ${typeHash}`;
-  const top = useQuery({
-    queryKey: ['token-holders', typeHash, 'top'],
-    queryFn: () =>
-      api
-        .getTokenHolders(typeHash, { limit: 10, cursor: undefined })
-        .then((r) => rankedRead(r, ranked)),
-  });
+  const top = useQuery(topHoldersQuery(typeHash));
   // all holders, in pages of the walk
   const allHolders = useQuery({
     queryKey: ['token-holders', typeHash, 'all', pagination.cursor, limit],
