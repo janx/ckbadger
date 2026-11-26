@@ -1,7 +1,6 @@
-import { MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@/__tests__/utils/test-utils';
-import { createAppRouter } from '@/src/routes/router';
+import { screen } from '@/__tests__/utils/test-utils';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -25,18 +24,6 @@ vi.mock('@/components/activities-stream-explorer', () => ({
   ActivitiesStreamExplorer: () => <div data-testid="activities-stream">stream</div>,
 }));
 
-function AppHarness() {
-  const location = useLocation();
-  const element = useRoutes(createAppRouter());
-
-  return (
-    <>
-      <div data-testid="pathname">{location.pathname}</div>
-      {element}
-    </>
-  );
-}
-
 describe('activities navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -44,11 +31,7 @@ describe('activities navigation', () => {
   });
 
   it('renders the activities route instead of the 404 page', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/activities']}>
-        <AppHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/activities');
 
     // Lane L: the page's "Activities" chart link shares the h1's word, so the h1 is named by role.
     expect(
