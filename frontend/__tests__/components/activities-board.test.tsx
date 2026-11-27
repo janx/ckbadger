@@ -121,14 +121,14 @@ describe('Activities board (TX-30, TX-32, TX-29)', () => {
   });
 
   // BRIEF-ink-size-roles item 3: the counts' period note is a sentence, the reading ink at 13 px (it was quiet at 12)
-  it('says the counts’ period in a sentence in the reading ink at 13 px', async () => {
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts' period is no line of its
+  // own; it is each chip's title, the day in the figure-window words (the page's lede states it)
+  it('says the counts’ period on each chip, not in a line of its own', async () => {
     vi.mocked(api.getGlobalActivities).mockResolvedValue(page([]));
     render(<ActivitiesStreamExplorer summary={dailyActivities[0]} />);
-    // re-pinned on purpose at the merge into resync/final: the note's words are the one-kind
-    // counts' (resync/int: no kind overlaps), the ink and the size this brief's
-    const note = await screen.findByText(/^Yesterday’s counts \(UTC\+8\)\.$/);
-    expect(note.className).not.toMatch(/text-text-dim|text-meta/);
-    expect(note).toHaveClass('text-small', 'max-w-measure');
+    const all = await screen.findByRole('radio', { name: /^all/ });
+    expect(all).toHaveAttribute('title', expect.stringMatching(/ on \d\d\/\d\d \(UTC\+8\)$/));
+    expect(screen.queryByText(/^Yesterday’s counts \(UTC\+8\)\.$/)).toBeNull();
   });
 
   it('says a load failure in sentence case with its reason', async () => {

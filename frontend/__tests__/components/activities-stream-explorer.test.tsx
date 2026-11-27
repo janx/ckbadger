@@ -194,7 +194,13 @@ describe('ActivitiesStreamExplorer', () => {
     // kind's count), and no note says the kinds overlap or the DAO counts actions.
     expect(screen.getByRole('radio', { name: 'protocols 67' })).toHaveTextContent('protocols 67');
     expect(screen.queryByText(/overlap|DAO counts actions/)).not.toBeInTheDocument();
-    expect(screen.getByText('Yesterday’s counts (UTC+8).')).toBeInTheDocument();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts' day is each chip's title,
+    // in the figure-window words, not a line of its own
+    expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'all 100' })).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^100 in all on \d\d\/\d\d \(UTC\+8\)$/)
+    );
     const bar = screen.getByRole('img', {
       name: `Activities by kind on ${dailyActivities[0].date}`,
     });
@@ -1354,5 +1360,43 @@ describe('the stream day groups anchors', () => {
     const next = drawnAnchors(groups, anchors);
     expect(next.get('0xa0')).toBe(firstKey);
     expect(next.get('0xc0')).toBe(firstKey);
+  });
+});
+
+// Polish 2026-11-26, finding 2.5: "yesterday" and "UTC+8" were read three times (the lede, the
+// counts' note under the chips, the list's line "the latest · newest first · by day (UTC+8)"), and
+// the chips' counts are a day's on a list of today. The list stands right under the filter: the
+// counts' window is each chip's title in the figure-window words (the page's lede states it once),
+// the list's order and its days the day divider's title.
+describe('the first row stands under the filter (polish 2.5)', () => {
+  it('draws no counts’ note and no list line; their facts stand in the chips’ and the divider’s titles', async () => {
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({
+        data: [makeActivity({ txHash: '0xnow', timestamp: String(Date.now()), participants: [] })],
+        hasMore: false,
+        nextCursor: null,
+        total: 1,
+        limit: 20,
+      })
+    );
+    const day = dailyActivities[0];
+    render(
+      <ActivitiesStreamExplorer
+        summary={{ ...day, kindCounts: { ...day.kindCounts, ckb: 12, token: 0 } }}
+      />
+    );
+    const divider = await screen.findByTestId('activity-day-divider-today');
+    expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
+    expect(screen.queryByText(/the latest · newest first/)).toBeNull();
+    const when = `${day.date.slice(4, 6)}/${day.date.slice(6)}`;
+    expect(screen.getByRole('radio', { name: 'ckb transfers 12' })).toHaveAttribute(
+      'title',
+      `12 ckb transfers on ${when} (UTC+8)`
+    );
+    expect(screen.getByRole('radio', { name: 'tokens' })).toHaveAttribute(
+      'title',
+      `no tokens on ${when} (UTC+8)`
+    );
+    expect(divider).toHaveAttribute('title', 'The latest activities, newest first, by UTC+8 day');
   });
 });
