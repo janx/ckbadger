@@ -8,7 +8,13 @@ import type { ItemCellVersion } from '@/lib/api';
 
 it('prints each version capacity once with its unit, never "CKB CKB" (OB-3, ID-C3)', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
-  render(<CellVersions history={{ data: cells, total: cells.length }} subject="alice.bit" />);
+  render(
+    <CellVersions
+      protocol="dotbit"
+      history={{ data: cells, total: cells.length }}
+      subject="alice.bit"
+    />
+  );
   const list = screen.getByLabelText('alice.bit cell versions');
   expect(list.textContent).not.toMatch(/CKB\s*CKB/);
   expect(list).toHaveTextContent('CKB');
@@ -24,7 +30,13 @@ it('writes each version’s capacity and free CKB in the summary form, exact in 
     occupiedCapacity: '22800000000',
     freeCapacity: '99997627',
   }));
-  render(<CellVersions history={{ data: cells, total: cells.length }} subject="alice.bit" />);
+  render(
+    <CellVersions
+      protocol="dotbit"
+      history={{ data: cells, total: cells.length }}
+      subject="alice.bit"
+    />
+  );
   const list = screen.getByLabelText('alice.bit cell versions');
   const amounts = Array.from(list.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
   expect(amounts.length).toBeGreaterThan(0);
@@ -34,12 +46,39 @@ it('writes each version’s capacity and free CKB in the summary form, exact in 
   expect(within(list).getAllByTitle('228.99997627 CKB').length).toBeGreaterThan(0);
 });
 
+// Polish lane L (6.2): a version list outside the object boards names its first cell by its
+// protocol's word for being made, from the one vocabulary: a .cell name is registered (it read
+// "Minted cell" for every identity).
+it('names the first version by its protocol’s word for being made (lane L, 6.2)', () => {
+  const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
+  const { unmount } = render(
+    <CellVersions
+      history={{ data: cells, total: cells.length }}
+      subject="a.cell"
+      protocol="dotcell"
+    />
+  );
+  expect(screen.getByLabelText('a.cell cell versions')).toHaveTextContent('Registered cell');
+  expect(screen.getByLabelText('a.cell cell versions')).not.toHaveTextContent('Minted cell');
+  unmount();
+  render(
+    <CellVersions
+      history={{ data: cells, total: cells.length }}
+      subject="b.bit"
+      protocol="bit_cell"
+    />
+  );
+  expect(screen.getByLabelText('b.bit cell versions')).toHaveTextContent('Minted cell');
+});
+
 // Rubbing × Song print, phase 5 (D13, D12): the default section is the versions, run on their
 // count; a caller that names the section (the boards' "CKB held") gives the heading whole.
 it('runs "cell versions" on the count of versions, and a named section on nothing', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
   const history = { data: cells, total: cells.length };
-  const { unmount } = render(<CellVersions history={history} subject="alice.bit" />);
+  const { unmount } = render(
+    <CellVersions protocol="dotbit" history={history} subject="alice.bit" />
+  );
   expectPrompt(
     screen.getByRole('heading', { name: `Cell versions ${cells.length}` }),
     'Cell versions',
@@ -53,6 +92,7 @@ it('runs "cell versions" on the count of versions, and a named section on nothin
   unmount();
   render(
     <CellVersions
+      protocol="dotbit"
       history={history}
       subject="alice.bit"
       title="CKB held"
@@ -110,7 +150,9 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
       version(2, A, extra(base, 2)),
       version(3, B, extra(base, 3), true),
     ];
-    render(<CellVersions history={{ data: cells, total: 3 }} subject="alice.bit" />);
+    render(
+      <CellVersions protocol="dotbit" history={{ data: cells, total: 3 }} subject="alice.bit" />
+    );
     const rows = within(screen.getByLabelText('alice.bit cell versions')).getAllByRole('article');
     expect(rows.map((r) => /Owner/.test(r.textContent ?? ''))).toEqual([true, false, true]);
   });
@@ -123,7 +165,9 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
       version(4, A, extra(base, 9)),
       version(5, A, extra(base, 9), true),
     ];
-    render(<CellVersions history={{ data: cells, total: 5 }} subject="alice.bit" />);
+    render(
+      <CellVersions protocol="dotbit" history={{ data: cells, total: 5 }} subject="alice.bit" />
+    );
     const list = screen.getByLabelText('alice.bit cell versions');
     expect(within(list).getAllByRole('article')).toHaveLength(3);
     const fold = list.querySelector<HTMLElement>('[data-versions-fold]')!;
@@ -149,7 +193,9 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
       version(4, B, extra(base, 9)),
       version(5, B, extra(base, 7), true),
     ];
-    render(<CellVersions history={{ data: cells, total: 5 }} subject="alice.bit" />);
+    render(
+      <CellVersions protocol="dotbit" history={{ data: cells, total: 5 }} subject="alice.bit" />
+    );
     const list = screen.getByLabelText('alice.bit cell versions');
     expect(within(list).getAllByRole('article')).toHaveLength(5);
     expect(list.querySelector('[data-versions-fold]')).toBeNull();

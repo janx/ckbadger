@@ -1,5 +1,6 @@
 'use client';
 import { useState, useCallback, type ReactNode } from 'react';
+import type { ThingProtocol } from '@/lib/event-words';
 import { useSearchParams, usePathname, useRouter } from '@/src/navigation';
 import { parseActivityCursor } from '@/lib/asset-utils';
 import { queryOptions, useQuery } from '@tanstack/react-query';
@@ -51,6 +52,13 @@ import { countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';
 
 type IdentityKind = IdentityItemKind;
+/** An identity page's kind as its protocol in the one vocabulary (`lib/event-words.ts`). */
+const KIND_PROTOCOL: Record<IdentityKind, ThingProtocol> = {
+  dotbit: 'dotbit',
+  'bit-cell': 'bit_cell',
+  did: 'did_ckb',
+  dotcell: 'dotcell',
+};
 /** An identity cell's versions: what it held, version by version (CKB held). */
 const identityVersionsQuery = (kind: IdentityKind, id: string) =>
   queryOptions({
@@ -504,6 +512,7 @@ export function CanonicalIdentityDetail({
             subject={subject}
             history={versions.data}
             lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
+            protocol={KIND_PROTOCOL[kind]}
           />
         </>
       ) : (

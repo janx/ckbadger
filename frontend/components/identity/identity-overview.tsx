@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { eventHeadword } from '@/lib/event-words';
 import { HeadId } from '@/components/ui/head-id';
 import { PartReadError, readPart } from '@/components/read-failure';
 import type { DotbitBitCellRef, DotCellItem, DotCellPartyRef, ItemProtocol } from '@/lib/api';
@@ -338,11 +339,11 @@ export function identityFacts({
         ...expiryFacts(term, now),
         registered === null
           ? {
-              label: 'Registered',
+              label: eventHeadword('dotbit', 'create'),
               size: 'body',
               value: <span className="text-text">not stated</span>,
             }
-          : blockFact('Registered', registered * 1000, createdAtBlock),
+          : blockFact(eventHeadword('dotbit', 'create'), registered * 1000, createdAtBlock),
         d.witnessUnreadable !== null
           ? {
               label: 'Records',
@@ -379,7 +380,7 @@ export function identityFacts({
       return [
         ownerFact(protocol, physicalSince(protocol, 'minting')),
         ...expiryFacts(term, now),
-        blockFact('Minted', mint.timestamp, mint.blockNumber),
+        blockFact(eventHeadword('bit_cell', 'create'), mint.timestamp, mint.blockNumber),
         {
           label: '.bit account',
           size: 'body',
@@ -403,7 +404,7 @@ export function identityFacts({
         last = protocol.versions.at(-1)!.cell;
       return [
         ownerFact(protocol, physicalSince(protocol, 'creation')),
-        blockFact('Created', first.timestamp, first.blockNumber),
+        blockFact(eventHeadword('did_ckb', 'create'), first.timestamp, first.blockNumber),
         ...(protocol.versions.length > 1
           ? [blockFact('Last updated', last.timestamp, last.blockNumber)]
           : []),
@@ -429,7 +430,7 @@ export function identityFacts({
           ? [partyFact('Owner', dotcell.owner, <V>owner and manager are the same lock</V>)]
           : [partyFact('Owner', dotcell.owner), partyFact('Manager', dotcell.manager)]),
         ...expiryFacts(term, now, term.kind === 'term' ? term.graceEnd : undefined),
-        blockFact('Registered', first.timestamp, createdAtBlock),
+        blockFact(eventHeadword('dotcell', 'create'), first.timestamp, createdAtBlock),
         // none set: "none", as the .bit page says it (polish lane H: "0 · 0 addresses · 0 profile
         // keys" said the one fact three times)
         stored.length === 0

@@ -1,5 +1,6 @@
 'use client';
 import { unitText } from '@/components/ui/units';
+import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
 import { formatCount } from '@/lib/format-count';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
@@ -45,6 +46,12 @@ export interface CellVersionsProps {
    * under a lock every name shares; its owner is in the data, so the line says "Lock" there.
    */
   lockAddressLabel?: string;
+  /**
+   * Outside `life` mode, the protocol whose word for being made names the first cell ("Registered
+   * cell" for a .cell name; `lib/event-words.ts`, polish lane L, 6.2: it read "Minted cell" for every
+   * identity). Required there; `life` mode's labels are its caller's (`firstLabel`).
+   */
+  protocol?: ThingProtocol;
 }
 export function CellVersions({
   history,
@@ -56,7 +63,10 @@ export function CellVersions({
   firstLabel = 'At minting',
   eachByItsState = false,
   lockAddressLabel = 'Owner',
+  protocol,
 }: CellVersionsProps) {
+  if (!life && protocol === undefined)
+    throw new Error(`${subject} cell versions: no protocol to name its first cell by`);
   const [active, setActive] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const foldId = useId();
@@ -103,7 +113,7 @@ export function CellVersions({
           : v.isLive
             ? 'Now'
             : 'Moved'
-        : `${i === 0 ? 'Minted cell' : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
+        : `${i === 0 ? `${eventHeadword(protocol!, 'create')} cell` : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
   const row = (v: ItemCellVersion, i: number) => {
     const key = `${v.txHash}:${v.outputIndex}`;
     // the version's free part, the route's (lane exactness, part B5: it was capacity − occupied, here)

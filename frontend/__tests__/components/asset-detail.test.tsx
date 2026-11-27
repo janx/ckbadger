@@ -249,6 +249,7 @@ describe('Canonical item cell versions', () => {
     const second = { ...first, txHash: '0x' + '90'.repeat(32), blockNumber: 11 };
     render(
       <CellVersions
+        protocol="dotbit"
         subject="Object"
         history={{
           data: [
@@ -284,11 +285,14 @@ describe('Canonical item cell versions', () => {
   it('rejects missing versions and an inconsistent occupied byte count', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() =>
-      render(<CellVersions subject="Object" history={{ data: [version], total: 2 }} />)
+      render(
+        <CellVersions protocol="dotbit" subject="Object" history={{ data: [version], total: 2 }} />
+      )
     ).toThrow('incomplete cell-version history');
     expect(() =>
       render(
         <CellVersions
+          protocol="dotbit"
           subject="Object"
           history={{ data: [{ ...version, occupiedCapacity: '6200000000' }], total: 1 }}
         />
