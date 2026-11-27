@@ -217,10 +217,15 @@ export default function BlocksPage() {
               />
             );
           case 'pending':
-            // the cell's value at the cell's 13 px (BRIEF-ink-size-roles item 2: it was 12 px)
+            // the cell's value at the cell's 13 px (BRIEF-ink-size-roles item 2: it was 12 px); a
+            // row the list has no more says its paying block, no count, no link (READ-H H5)
             return (
               <span className="text-text">
-                <RewardInBlocks payment={payment} />
+                {live.stale.has(blockKey(block)) ? (
+                  <>in {formatBlockNumber(payment.at)}</>
+                ) : (
+                  <RewardInBlocks payment={payment} />
+                )}
               </span>
             );
           case 'due':
@@ -339,7 +344,9 @@ export default function BlocksPage() {
                   rowClassName={(block) => (live.fresh.has(block.hash) ? FRESH_ROW_CLASS : '')}
                   empty="No blocks indexed."
                   narrowColumns={NARROW_COLUMNS}
-                  mobileRow={(block) => <BlockPhoneRow block={block} />}
+                  mobileRow={(block) => (
+                    <BlockPhoneRow block={block} stale={live.stale.has(blockKey(block))} />
+                  )}
                   onForm={setForm}
                 />
               </NewRowsOver>
@@ -489,7 +496,7 @@ function sizeText(block: Block): string {
  * yet. One line in every state, held to its budget (READ-H H4: the block page's 56-glyph sentence
  * took two lines on the newest eleven rows, and each new block moved every row under it).
  */
-function reward(block: Block) {
+function reward(block: Block, stale: boolean) {
   const payment = rewardPayment(block);
   switch (payment.kind) {
     case 'none':
@@ -501,9 +508,11 @@ function reward(block: Block) {
         </span>
       );
     case 'pending':
+      // a row the list has no more says its paying block, no count, no link (READ-H H5)
       return (
         <span className="whitespace-nowrap">
-          reward <RewardInBlocks payment={payment} />
+          reward{' '}
+          {stale ? <>in {formatBlockNumber(payment.at)}</> : <RewardInBlocks payment={payment} />}
         </span>
       );
     case 'due':
@@ -595,7 +604,7 @@ const BLOCK_COUNTS_PX = slotLine(
  * 328 px line at the widest). Only an age that is not an age, "this device's clock is behind" (29
  * characters), drops it under the height, whole.
  */
-function BlockPhoneRow({ block }: { block: Block }) {
+function BlockPhoneRow({ block, stale }: { block: Block; stale: boolean }) {
   return (
     <SlotRow
       testId="block-row-mobile"
@@ -654,7 +663,7 @@ function BlockPhoneRow({ block }: { block: Block }) {
           ),
           budget: BLOCK_COUNTS_PX,
         },
-        { key: 'reward', tone: 'quiet', start: reward(block), budget: BLOCK_REWARD_PX },
+        { key: 'reward', tone: 'quiet', start: reward(block, stale), budget: BLOCK_REWARD_PX },
         {
           key: 'hardfork',
           tone: 'quiet',

@@ -1669,6 +1669,38 @@ describe('BlocksPage · the one clock (polish M2)', () => {
     expect(heights()).toEqual(['#101', '#100', '#99']);
   });
 
+  // READ-H H5 (polish lane H2's fix round): a row held in view that the list no longer has is no
+  // longer read again, so its "in K blocks" goes false beside an age that runs on: it writes the
+  // reward's absolute form, the paying block, no count and no link.
+  it('writes a held row’s pending reward as its paying block once the list no longer has the row', async () => {
+    const pending = (number: number) => ({
+      ...block(number),
+      miningReward: null,
+      rewardPaidAtBlock: null,
+      // one confirmation: the row's read is at its own height, its paying block 11 above
+      confirmations: 1,
+    });
+    chain = [104, 103, 102, 101, 100, 99].map(pending);
+    Object.defineProperty(window, 'scrollY', { value: 600, writable: true, configurable: true });
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    const reward = (row: HTMLElement) => {
+      const column = within(screen.getByRole('table', { name: 'Latest blocks' }))
+        .getAllByRole('columnheader')
+        .findIndex((th) => th.textContent === 'Reward, CKB');
+      return row.querySelectorAll('td')[column] as HTMLElement;
+    };
+    expect(reward(rows()[0])).toHaveTextContent(/^in 11 blocks$/);
+    // three new blocks: the list's first page is all new, the held rows are on it no more
+    advance(105);
+    advance(106);
+    advance(107);
+    await screen.findByRole('button', { name: /new blocks/ });
+    expect(heights()).toEqual(['#104', '#103', '#102']);
+    await waitFor(() => expect(reward(rows()[0])).toHaveTextContent(/^in #115$/));
+    expect(within(reward(rows()[0])).queryByRole('link')).toBeNull();
+  });
+
   it('keeps its rows and says the error when the read the tip asked for fails', async () => {
     const { advance } = renderAtTip(104);
     await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));

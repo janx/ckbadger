@@ -162,6 +162,12 @@ export interface LiveHead<T> {
   rows: readonly T[];
   /** The keys of the rows that just entered at the top, drawn highlighted for two seconds. */
   fresh: ReadonlySet<string>;
+  /**
+   * The keys of the rows drawn as they were drawn because the list has them no more (held in view
+   * while the reader is away from the top): no read refreshes them, so a row says only what stays
+   * true of it (polish lane H2, READ-H H5: a count of blocks to come went false beside its age).
+   */
+  stale: ReadonlySet<string>;
   /** How many rows the list has above the drawn ones, read while the reader was away from the top. */
   waiting: number;
   /** Whether `waiting` is a floor: more may have come than the list holds ("50+ new"). */
@@ -298,6 +304,11 @@ export function useLiveHead<T>({
     () => drawnRows(view.latest, view.held, rowKey),
     [view.latest, view.held, rowKey]
   );
+  const stale = useMemo(() => {
+    const now = new Set(view.latest.map(rowKey));
+    const gone = drawn.rows.map(rowKey).filter((key) => !now.has(key));
+    return gone.length === 0 ? NO_KEYS : new Set(gone);
+  }, [drawn.rows, view.latest, rowKey]);
   const topRef = useRef<HTMLDivElement | null>(null);
   const rowsTopRef = useRef<HTMLDivElement | null>(null);
   // what the list's top says once focus is there: the rows the line let in, and each use of the
@@ -327,6 +338,7 @@ export function useLiveHead<T>({
   return {
     rows: drawn.rows,
     fresh: view.fresh,
+    stale,
     waiting,
     more,
     show,
