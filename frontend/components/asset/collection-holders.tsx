@@ -370,11 +370,10 @@ function ScopedCollectionHolders({
     ),
   };
   // the distribution's columns, built while its column is drawn (inside its part): what a range
-  // holds, how many hold it, what they hold in all and its share of the whole (lane K, 4.3: the
-  // token's bands state a share on every row)
-  const bucketColumnsOf = (
-    itemsTotal: bigint
-  ): ListColumn<NonNullable<CollectionHoldersProps['distribution']>[number]>[] => [
+  // holds, how many hold it and what they hold in all, in the collection's unit
+  const bucketColumnsOf = (): ListColumn<
+    NonNullable<CollectionHoldersProps['distribution']>[number]
+  >[] => [
     {
       key: 'range',
       label: 'Holds',
@@ -399,28 +398,16 @@ function ScopedCollectionHolders({
     {
       key: 'items',
       label: words.head,
-      // A range's items under a million, "999,999" (54.6 at 13 px), or the head's word, the
-      // wider, and the gap.
+      // A range's items under a million, "999,999" (54.6 at 13 px), or the head's word
+      // ("Identities", 72 at 12 px), the wider; the last column, no gap after it.
       minWidth: columnPx(
-        Math.max(cell(WIDEST_HELD_ITEMS.length), textPx(words.head.length, fontPx('meta'))) +
-          CELL_GAP_PX
+        Math.max(cell(WIDEST_HELD_ITEMS.length), textPx(words.head.length, fontPx('meta')))
       ),
       numeric: true,
       render: (bucket) => (
         <span>
           <AssetCount value={bucket.items} />
         </span>
-      ),
-    },
-    {
-      key: 'share',
-      label: 'Share',
-      // "100.00%" (7 characters at 13 px, 54.6), wider than the head's word; the last column, no
-      // gap after it.
-      minWidth: columnPx(Math.max(cell('100.00%'.length), textPx('Share'.length, fontPx('meta')))),
-      numeric: true,
-      render: (bucket) => (
-        <span>{holderShare(count(bucket.items, 'bucket items'), itemsTotal, 'x').text}</span>
       ),
     },
   ];
@@ -568,7 +555,7 @@ function ScopedCollectionHolders({
       where={`collection ${queryKey}`}
       render={() => {
         const totals = totalsOf();
-        const bucketColumns = bucketColumnsOf(totals.items);
+        const bucketColumns = bucketColumnsOf();
         // The list (server-cached up to 30 s) and the distribution are separate reads:
         // when a page lists more holders than the distribution counts, say so and show
         // both (#6).
@@ -605,8 +592,6 @@ function ScopedCollectionHolders({
                             {' · '}
                             <AssetCount value={bucket.items} />{' '}
                             {countNoun(bucket.items, words.one, words.many)}
-                            {' · '}
-                            {bucketColumns[3].render(bucket)}
                           </span>
                         </>
                       ),

@@ -609,16 +609,14 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
       ceil(Math.max(at('Holds', 12), at('3–5', 14)) + 16),
       // the track, the gap and "99,999" holders
       48 + 10 + ceil(at('99,999', 13)) + 16,
-      // a range's objects under a million, "999,999", and the gap (re-pinned, lane K: no longer
-      // the last column)
-      ceil(at('999,999', 13) + 16),
-      // its share of the live objects, "100.00%", wider than the head "Share"; the last column
-      ceil(at('100.00%', 13)),
+      // a range's objects under a million, "999,999", wider than the head "Objects"; the last
+      // column
+      ceil(at('999,999', 13)),
     ];
     expect(holders).toEqual([55, 253, 110, 71, 115]);
-    expect(bands).toEqual([52, 121, 71, 55]);
+    expect(bands).toEqual([52, 121, 55]);
     expect(holders.reduce((s, w) => s + w, 0)).toBe(604);
-    expect(bands.reduce((s, w) => s + w, 0)).toBe(299);
+    expect(bands.reduce((s, w) => s + w, 0)).toBe(228);
     const load = vi.fn().mockResolvedValue(page([joyid, named]));
     render(
       <CollectionHolders
@@ -640,7 +638,7 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
         Number.parseFloat((c as HTMLElement).style.minWidth)
       )
     ).toEqual(bands);
-    expect(Number.parseFloat(bandTable.style.minWidth)).toBe(299);
+    expect(Number.parseFloat(bandTable.style.minWidth)).toBe(228);
   });
 
   it('changes each table’s form where its sum stops fitting (F3-e)', async () => {
@@ -650,13 +648,12 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
         // re-pinned on purpose (lane p-assets): the holders' table is 523 px with the lock as
         // words (it was 528 with the lock's tag); then (lane P2's follow-up, item 7) 531, its
         // items column holding WIDEST_HELD_ITEMS
-        // re-pinned on purpose (lane K, 4.3): the token's columns, the count and the share, 604
-        // px; the distribution with its share, 299
+        // re-pinned on purpose (lane K, 4.3): the token's columns, the count and the share, 604 px
         [604, 'table', 'table'],
         [603, 'rows', 'table'],
         [358, 'rows', 'table'],
-        [299, 'rows', 'table'],
-        [298, 'rows', 'rows'],
+        [228, 'rows', 'table'],
+        [227, 'rows', 'rows'],
       ] as const) {
         atContainerWidth(width);
         // a fresh read each width (restoring the mocks resets a mock's answer)
@@ -805,17 +802,16 @@ describe('Collection holders phone rows (board L5)', () => {
       `${Math.round((2500 / scale) * 10000) / 100}%`
     );
     expect(rows[1].querySelector('[data-line="share"]')).toHaveTextContent('25.00%');
-    // The four-column distribution (299 px with its share; 228 before lane K) still fits a phone
-    // as a table (R1) …
+    // The three-column distribution (228 px; 265 before readability F3-e) still fits a phone as
+    // a table (R1) …
     expect(
       screen.getByRole('table', { name: 'Holders by how many objects they hold' })
     ).toBeInTheDocument();
   });
-  // Re-pinned on purpose (readability F3-e): the distribution's columns, each its content, need
-  // 228 px (they were 265), so one pixel under, 227 (it was 240), is where it folds. Re-pinned on
-  // purpose (lane K, 4.3): with its share column, 299 px, so 298.
+  // Re-pinned on purpose (readability F3-e): the distribution's three columns, each its content,
+  // need 228 px (they were 265), so one pixel under, 227 (it was 240), is where it folds.
   it('folds the distribution into one-line rows where even it does not fit', async () => {
-    atContainerWidth(298);
+    atContainerWidth(227);
     const load = vi.fn().mockResolvedValue(page([named]));
     render(
       <CollectionHolders
@@ -829,8 +825,8 @@ describe('Collection holders phone rows (board L5)', () => {
     const buckets = await screen.findAllByTestId('holder-bucket-row-mobile');
     expect(buckets).toHaveLength(4);
     expect(phoneLines(buckets[1])).toEqual([
-      // lane K: the collection's unit and the share of its live objects (2 of 8)
-      { key: 'range', tone: 'body', left: 'holds 2 · 2 objects · 25.00%', right: '1holder' },
+      // lane K: the collection's unit
+      { key: 'range', tone: 'body', left: 'holds 2 · 2 objects', right: '1holder' },
     ]);
   });
 });
