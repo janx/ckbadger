@@ -415,6 +415,8 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
               <AlleleGel
                 lanes={lanes}
                 total={total}
+                // the page's figure: the collection's live objects
+                figure={genetics.liveItems}
                 subject={title}
                 ink={ink}
                 overlays={overlays}
