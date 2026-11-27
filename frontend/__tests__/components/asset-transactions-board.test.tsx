@@ -2,6 +2,7 @@
 // their column's shared scale, and a collection's Transactions name the collection in a column of
 // its own right after Cells.
 import { render, screen, within } from '@/__tests__/utils/test-utils';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { AssetTransactions } from '@/components/asset/asset-feed';
 import type { Transaction } from '@/lib/api';
 import {
@@ -359,6 +360,22 @@ describe('an asset’s transactions on a phone (lane D4 follow-up)', () => {
     ).toEqual(['USDC moved', 'fee']);
     // the output capacity, the bytes, the cycles and the index leave the phone row
     expect(row.textContent).not.toMatch(/500 CKB|1,930 B|cycles|in block/);
+  });
+
+  // polish lane L's fix round (READ-L L3): a raw amount (no decimals) breaks after a separator on
+  // this tab's phone row; it sat inside a label that kept it on one line, 437 px on a 328 px line
+  it('lets a raw amount moved break after its separators', () => {
+    atContainerWidth(358);
+    const raw = moved(2);
+    const delta = raw.activity!.participants[0].itemDeltas[0] as { delta: string; decimals: null };
+    delta.delta = '123456789012345678901234567890123456789012';
+    delta.decimals = null;
+    render(
+      <AssetTransactions rows={[raw]} token={{ typeHash: USDC, symbol: 'USDC', decimals: null }} />
+    );
+    const [row] = screen.getAllByTestId('asset-tx-row-mobile');
+    const amount = row.querySelector('[data-line="figures"] [data-token-amount]')!;
+    expectBreaksOnlyAfterSeparators(amount);
   });
 
   it('names what the row did on this asset where the feed says, on line 2', () => {

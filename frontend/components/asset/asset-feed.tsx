@@ -197,7 +197,8 @@ function AssetTxPhoneRow({
       {r.inputsCount} → {formatCount(r.outputsCount, 'cell')}
     </span>,
     token ? (
-      <Labelled key="moved" label={`${token.symbol ?? 'token'} moved`} after>
+      // `words`: a label that lets its figure break (a <wbr> under nowrap gives none: READ-L L3)
+      <Labelled key="moved" label={`${token.symbol ?? 'token'} moved`} after words>
         {/* a raw amount breaks after a separator, never pushing a phone page sideways (lane L) */}
         <TokenAmount
           form="summary"

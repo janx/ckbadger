@@ -9,6 +9,7 @@ import {
   readable,
 } from '@/components/activity-event-row';
 import { MINUS } from '@/lib/chart-ticks';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import type { GlobalActivity } from '@/lib/api';
 import { Dotted } from '@/components/ui/phone-row';
 import { activityRead, ITEM_TYPE, type Written } from '@/__tests__/utils/activity-read';
@@ -154,6 +155,24 @@ describe('ItemDeltaFact', () => {
       'title',
       `${MINUS}36,583.46853885`
     );
+  });
+
+  // polish lane L's fix round (READ-L L3): a raw change (no decimals known) breaks after a separator
+  // and stands under no nowrap ancestor
+  it('lets a raw token change break after its separators', () => {
+    render(
+      <ItemDeltaFact
+        size="row"
+        item={{
+          kind: 'token',
+          typeScriptHash: '0xraw',
+          delta: '123456789012345678901234567890123456789012',
+          symbol: 'RAW',
+          decimals: null,
+        }}
+      />
+    );
+    expectBreaksOnlyAfterSeparators(document.querySelector('[data-token-amount]')!);
   });
 
   // The P3 follow-up's 2c (the link-look gate's entry): the link states its look, a link inside a

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/te
 import { TokenDistributionView, TokenHolders } from '@/components/asset/token-holders';
 import { api } from '@/lib/api';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import type { TokenDistribution } from '@/lib/api';
 import { resourceScale } from '@/components/blocks/block-visual';
@@ -330,6 +331,25 @@ describe('Token holders (board L5)', () => {
     vi.spyOn(api, 'getTokenDistribution').mockRejectedValue(new Error('not needed'));
     render(<TokenHolders typeHash="0xabc" symbol="RGB++" decimals={8} />);
   };
+
+  // polish lane L's fix round (READ-L L3): a raw balance on the holder's phone row breaks after a
+  // separator and stands under no nowrap ancestor
+  it('lets a raw holder balance break after its separators on a phone', async () => {
+    atContainerWidth(358);
+    const raw = '123456789012345678901234567890123456789012';
+    vi.spyOn(api, 'getTokenHolders').mockResolvedValue({
+      ...holders,
+      data: [{ ...holders.data[0], balance: raw }],
+      total: 1,
+      totalSupply: raw,
+    });
+    vi.spyOn(api, 'getTokenDistribution').mockRejectedValue(new Error('not needed'));
+    render(<TokenHolders typeHash="0xabc" symbol={null} decimals={null} />);
+    const [row] = await screen.findAllByTestId('holder-row-mobile');
+    expectBreaksOnlyAfterSeparators(row.querySelector('[data-token-amount]')!);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   // Lane P2's follow-up (item 10): the list opens and folds by the one disclosure control
   // (FoldToggle): one button that stays mounted while the list loads and keeps the focus both ways

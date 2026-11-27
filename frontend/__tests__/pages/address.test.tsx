@@ -1,4 +1,5 @@
 import { percentOf } from '@/lib/format-unit';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { chooseView } from '@/__tests__/utils/tab-row';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -594,6 +595,11 @@ describe('Address v3', () => {
     render(<AddressDetailPage />);
     await loaded();
     expect(await screen.findByText(/9,007,199,254,740,993,123,456,789/)).toHaveTextContent('raw');
+    // polish lane L's fix round (READ-L L3): the raw balance breaks after a separator, as it did on
+    // main (the summary form had dropped its breaks, so it broke inside a thousands group)
+    const amount = document.querySelector('[data-token-row] [data-token-amount]');
+    expect(amount).not.toBeNull();
+    expectBreaksOnlyAfterSeparators(amount!);
     expect(screen.getByRole('link', { name: /0x00000000.*012c/ })).toHaveAttribute(
       'href',
       expect.stringContaining('/tokens/')

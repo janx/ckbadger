@@ -945,7 +945,8 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         )}
                       </span>
                       <span className="text-text-bright max-w-full text-right tabular-nums [overflow-wrap:anywhere]">
-                        <TokenAmount form="summary" amount={t.balance} decimals={t.decimals} />{' '}
+                        {/* a raw balance breaks after a separator, never inside a group (READ-L L3) */}
+                        <TokenAmount form="summary" amount={t.balance} decimals={t.decimals} wrap />{' '}
                         <span className="text-text-dim">{t.symbol}</span>
                       </span>
                     </div>
