@@ -866,10 +866,11 @@ describe('ScriptDetailPage', () => {
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
     expect(heads).not.toContain('Also guarded by');
-    // re-pinned on purpose (I2, READ-E E2): the empty column keeps its room, an unnamed head cell
-    // with empty cells under it, so a column is found by its place in the head row
+    // re-pinned on purpose (BRIEF-I3): the empty column takes no room (I2 kept it, an unnamed head
+    // cell with empty cells under it: the lead's error, not the owner's ruling)
     const headRow = Array.from(cells.querySelector('thead tr')!.children);
-    expect(headRow.filter((c) => c.hasAttribute('data-empty-column'))).toHaveLength(1);
+    expect(headRow.filter((c) => c.hasAttribute('data-empty-column'))).toHaveLength(0);
+    expect(cells.querySelectorAll('col')).toHaveLength(headRow.length);
     const column = (name: string) => {
       const i = headRow.findIndex((c) => c.textContent === name);
       return within(cells)
@@ -945,6 +946,46 @@ describe('ScriptDetailPage', () => {
     const rows = await screen.findAllByTestId('script-cell-row-mobile');
     for (const row of rows)
       expect(row.querySelector('[data-line="type"] [data-slot]')).toHaveClass('quiet');
+  });
+
+  // BRIEF-I3: a column of nothing takes no room, so the table-or-cards choice is made from the
+  // columns drawn: a page of untyped cells is a table in a 1,100 px window's 976 px (I2 made it
+  // cards on every page, counting the guard column it did not draw)
+  it('draws its untyped cells as a table at a 1,100 px window', async () => {
+    const plain = (i: number) => ({
+      txHash: `0x${String(i).repeat(64)}`,
+      outputIndex: i,
+      capacity: `${10000000000 + i}`,
+      commonKnowledgeSize: '6100000000',
+      lockScriptHash: `0xlive${i}`,
+      dataSize: 0,
+      createdAtBlock: 100 + i,
+    });
+    vi.mocked(api.getCellsByScriptRef).mockImplementation(
+      byScript(({ codeHash, hashType }) =>
+        codeHash === sharedVersionCodeHash && hashType === 'type'
+          ? pagedRead({
+              data: [plain(1), plain(2)],
+              total: 2,
+              limit: 50,
+              hasMore: false,
+              nextCursor: null,
+            })
+          : emptyCells
+      )
+    );
+    atContainerWidth(976);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const cells = await screen.findByRole('table', { name: 'Its cells' });
+    expect(
+      within(cells)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).not.toContain('Also guarded by');
   });
 
   it('says so when no live cell uses the script', async () => {

@@ -1336,8 +1336,7 @@ export function ScriptFamilyPage({
                       width: 'auto',
                       // what the cell writes of what guards it besides its lock (the type's
                       // name, else its code hash), or nothing (the "—"): a page of cells no type
-                      // guards draws no head and no words in the column's room (polish 2.6,
-                      // lib/column-rule.ts; I2, READ-E E2 c)
+                      // guards draws no column (polish 2.6, lib/column-rule.ts; I2, READ-E E2 c)
                       says: alsoGuardedBySays,
                       render: (cell) => <AlsoGuardedBy cell={cell} size="row" />,
                     },

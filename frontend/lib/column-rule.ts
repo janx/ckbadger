@@ -8,9 +8,9 @@
  * the transaction page's balance changes, a grid of its own, reads the same function). Over the
  * rows drawn — a page, never the whole list —
  *
- * - a column where no row says anything (null) is not drawn: no head, no words, but its room is
- *   kept, and the list's form is chosen from all its columns, so no column moves and no page turns
- *   to cards between two pages of one list (I2, READ-E E2);
+ * - a column where no row says anything (null) is not drawn and takes no room; the list's form is
+ *   chosen from the columns drawn (the owner's ruling, "a column of nothing is not drawn";
+ *   BRIEF-I3: I2 kept its room, which drew it as a hole);
  * - a value more than half of the rows say is the column's own: its cells step back (the set-back
  *   ink, the `quiet` class: the guide's word ink for what is context, never the ghost, which carries
  *   no figure), so a row that says another stands out. Every row saying it, the whole column steps
