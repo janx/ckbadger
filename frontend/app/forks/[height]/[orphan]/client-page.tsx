@@ -46,7 +46,7 @@ import {
   parseForkRoute,
 } from '@/lib/fork-format';
 import { MinerLink, minerName } from '@/components/forks/miner-link';
-import { forkTreeModel } from '@/lib/fork-tree';
+import { forkBlockName, forkTreeModel } from '@/lib/fork-tree';
 import { formatUtc8Date, formatUtc8Time } from '@/lib/utils';
 import { DocumentTitle } from '@/lib/use-document-title';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
@@ -236,7 +236,7 @@ function StoredFork({ event }: { event: ReorgEvent }) {
       {formatBlockNumber(event.newTipNumber)}{' '}
       <ShortId value={event.newTipHash} kind="hash" size="row" />
       {unitNode(
-        ` and rolled back ${formatCount(event.orphanedBlocksCount, 'block')} and ${formatCount(event.orphanedTxsCount, 'transaction')}, starting with ${formatBlockNumber(event.forkPointNumber + 1)}′.`
+        ` and rolled back ${formatCount(event.orphanedBlocksCount, 'block')} and ${formatCount(event.orphanedTxsCount, 'transaction')}, starting with ${forkBlockName(event.forkPointNumber + 1, true)}.`
       )}
       {event.revertedByEvent ? ' A later switch on this node reversed it.' : ''}
     </>
@@ -281,9 +281,16 @@ function narrative(data: ReorgDetail): SentencePart[][] {
           ? `, both by the same miner (${minerName(minerAddressOf(block), block.minerPool, 'row')})`
           : ', again both by it'
         : '';
+      // the first pair at the fork point's next height says so (lane K, 4.4): the h1 names the
+      // fork point, and the height's two blocks are named in the tree, the steps and the table
+      // (#21,119,397 stood four times in tier 1)
+      const at =
+        block.number === event.forkPointNumber + 1
+          ? 'at the next height'
+          : `at ${formatBlockNumber(block.number)}`;
       push(
         i === 0
-          ? `On ${formatUtc8Date(block.timestamp)} two blocks were found at ${formatBlockNumber(block.number)}, ${gap}${miner}.`
+          ? `On ${formatUtc8Date(block.timestamp)} two blocks were found ${at}, ${gap}${miner}.`
           : `At ${formatBlockNumber(block.number)} two more, ${gap}${miner}.`
       );
     });
@@ -308,7 +315,7 @@ function narrative(data: ReorgDetail): SentencePart[][] {
       blocks.length === 1
         ? lost === 1
           ? 'the dropped block'
-          : `${formatBlockNumber(blocks[0].number)}′`
+          : `${forkBlockName(blocks[0].number, true)}`
         : blocks.length === 2 && lost === 2
           ? 'both dropped blocks'
           : `${blocks.length} dropped blocks`;
@@ -319,9 +326,9 @@ function narrative(data: ReorgDetail): SentencePart[][] {
   }
   for (const block of orphanedBlocks) {
     if (block.fate === 'not_included_as_uncle')
-      push(`${formatBlockNumber(block.number)}′ was not taken as an uncle.`);
+      push(`${forkBlockName(block.number, true)} was not taken as an uncle.`);
     if (block.fate === 'uncle_fate_pending')
-      push(`${formatBlockNumber(block.number)}′ can still be taken as an uncle.`);
+      push(`${forkBlockName(block.number, true)} can still be taken as an uncle.`);
   }
   const droppedHashes = new Set(
     orphanedBlocks.filter((block) => block.fate !== 'canonical_now').map((block) => block.hash)
@@ -461,7 +468,7 @@ function StoredEvent({
         </span>
         <span className="text-text-dim">first dropped</span>
         <span className="min-w-0">
-          {formatBlockNumber(event.forkPointNumber + 1)}′ <FullHash hash={firstOrphanOf(event)} />
+          {forkBlockName(event.forkPointNumber + 1, true)} <FullHash hash={firstOrphanOf(event)} />
         </span>
         <span className="text-text-dim">detected</span>
         <span>
@@ -526,6 +533,10 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
   const onMain = (hash: string) => model.main.some((tile) => tile.hash === hash);
   const where = (hash: string) =>
     onMain(hash) ? 'on what is the main chain today' : 'on a branch that lost';
+  // a block's one name in the steps: today's chain's its link, a block that lost its height and
+  // prime (lane K, 4.4)
+  const stepName = (number: number, hash: string) =>
+    onMain(hash) ? <BlockLink number={number} look="inline" /> : forkBlockName(number, true);
   const rows = blockRows(data);
   const inclusions = [
     ...new Set(
@@ -566,46 +577,49 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
           <div className="min-w-0 pt-6">
             <ForkTree model={model} />
           </div>
-          <div className="text-body mt-2 grid grid-cols-[34px_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 sm:grid-cols-[34px_190px_minmax(0,1fr)]">
-            <span className="text-text-bright">{TIP_MARKS[1]}</span>
-            <span className="text-text-dim">
-              before {unitNode(formatUtc8Time(event.detectedAt))}
-            </span>
-            {/* R3: the step's hash is a value, in the step's reading ink */}
-            <span className="text-text col-span-2 sm:col-span-1">
-              this node’s tip is {formatBlockNumber(event.oldTipNumber)}{' '}
-              <ShortId value={event.oldTipHash} kind="hash" size="row" /> {where(event.oldTipHash)}
-            </span>
-            <span className="text-text-bright">{TIP_MARKS[2]}</span>
-            <span className="text-text-dim">{unitNode(formatUtc8Time(event.detectedAt))}</span>
-            <span className="text-text col-span-2 sm:col-span-1">
-              the node switches to{' '}
-              {onMain(event.newTipHash) ? (
-                <BlockLink number={event.newTipNumber} look="inline" />
-              ) : (
-                formatBlockNumber(event.newTipNumber)
-              )}{' '}
-              <ShortId value={event.newTipHash} kind="hash" size="row" /> and drops{' '}
-              {orphanedBlocks.map((block) => `${formatBlockNumber(block.number)}′`).join(' and ')}{' '}
-              {/* the dot goes with its item to a new line (PA-25) */}
-              {/* the depth is a value, the line's reading ink; "· depth" its label */}
-              <NoBreak>
-                <span className="text-text-dim">· depth</span> {event.depth}
-              </NoBreak>
-            </span>
+          {/* the tip marks' steps, an ordered list: each block by its one name, the page's (lane
+              K, 4.4): a block on today's chain its link, a block that lost its height and prime,
+              on every row (the dropped block was "#N 0x…" on one row and "#N′" on the next) */}
+          <ol
+            data-testid="fork-steps"
+            className="text-body mt-2 grid grid-cols-[34px_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 sm:grid-cols-[34px_190px_minmax(0,1fr)]"
+          >
+            <li className="col-span-full grid grid-cols-subgrid">
+              <span className="text-text-bright">{TIP_MARKS[1]}</span>
+              <span className="text-text-dim">
+                before {unitNode(formatUtc8Time(event.detectedAt))}
+              </span>
+              <span className="text-text col-span-2 sm:col-span-1">
+                this node’s tip is {stepName(event.oldTipNumber, event.oldTipHash)}{' '}
+                {where(event.oldTipHash)}
+              </span>
+            </li>
+            <li className="col-span-full grid grid-cols-subgrid">
+              <span className="text-text-bright">{TIP_MARKS[2]}</span>
+              <span className="text-text-dim">{unitNode(formatUtc8Time(event.detectedAt))}</span>
+              <span className="text-text col-span-2 sm:col-span-1">
+                the node switches to {stepName(event.newTipNumber, event.newTipHash)} and drops{' '}
+                {orphanedBlocks.map((block) => forkBlockName(block.number, true)).join(' and ')}{' '}
+                {/* the dot goes with its item to a new line (PA-25) */}
+                {/* the depth is a value, the line's reading ink; "· depth" its label */}
+                <NoBreak>
+                  <span className="text-text-dim">· depth</span> {event.depth}
+                </NoBreak>
+              </span>
+            </li>
             {event.revertedByEvent && (
-              <span data-testid="fork-step-3" className="contents">
+              <li data-testid="fork-step-3" className="col-span-full grid grid-cols-subgrid">
                 <span className="text-text-bright">{TIP_MARKS[3]}</span>
                 <span className="text-text-dim">later</span>
                 <span className="text-text col-span-2 sm:col-span-1">
                   <EventRef target={event.revertedByEvent} text="a later switch" /> moves this node
-                  to {formatBlockNumber(event.revertedByEvent.newTip.number)}{' '}
-                  <ShortId value={event.revertedByEvent.newTip.hash} kind="hash" size="row" />{' '}
+                  to{' '}
+                  {stepName(event.revertedByEvent.newTip.number, event.revertedByEvent.newTip.hash)}{' '}
                   {where(event.revertedByEvent.newTip.hash)}
                 </span>
-              </span>
+              </li>
             )}
-          </div>
+          </ol>
         </DetailSection>
 
         <DetailSection title="Blocks" args={rows.length.toLocaleString('en-US')}>
@@ -626,7 +640,9 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                 render: (row) => (
                   <span className="flex items-start">
                     <BlockRowStone row={row} />
-                    {row.dropped ? `${formatBlockNumber(row.number)}′` : blockAt(row.number, 'key')}
+                    {row.dropped
+                      ? `${forkBlockName(row.number, true)}`
+                      : blockAt(row.number, 'key')}
                   </span>
                 ),
               },
@@ -694,7 +710,7 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                       <>
                         <span className="font-medium">
                           {row.dropped
-                            ? `${formatBlockNumber(row.number)}′`
+                            ? `${forkBlockName(row.number, true)}`
                             : blockAt(row.number, 'key')}
                         </span>{' '}
                         <span className="text-small text-text">
@@ -759,7 +775,7 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                   label: 'Dropped block',
                   // a dropped height and its prime (93.6) and the gap
                   minWidth: columnPx(cell(DROPPED_HEIGHT.length) + CELL_GAP_PX),
-                  render: (tx: OrphanedTransaction) => `${formatBlockNumber(tx.blockNumber)}′`,
+                  render: (tx: OrphanedTransaction) => `${forkBlockName(tx.blockNumber, true)}`,
                 },
                 {
                   key: 'fate',
@@ -827,7 +843,7 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                       left: (
                         <Dotted
                           parts={[
-                            `dropped in ${formatBlockNumber(tx.blockNumber)}′`,
+                            `dropped in ${forkBlockName(tx.blockNumber, true)}`,
                             <span key="f" className="text-text-bright">
                               {tx.fate.replaceAll('_', ' ')}
                             </span>,
@@ -888,7 +904,7 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                       {/* as the stored event's facts: the dropped height, then its hash in
                           designed lines (lane P4) */}
                       <span className="min-w-0">
-                        {formatBlockNumber(block.number)}′ <FullHash hash={block.hash} />
+                        {forkBlockName(block.number, true)} <FullHash hash={block.hash} />
                       </span>
                     </span>
                   ))}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { FORK_TREE, forkTreeLayout, forkTreeModel, type ForkTreeModel } from '@/lib/fork-tree';
+import {
+  FORK_TREE,
+  forkBlockName,
+  forkTreeLayout,
+  forkTreeModel,
+  type ForkTreeModel,
+} from '@/lib/fork-tree';
 import type { ReorgDetail } from '@/lib/api';
 import uncle from '@/__tests__/fixtures/fork-api-producer/fork-uncle-detail.json';
 import reentry from '@/__tests__/fixtures/fork-api-producer/fork-reentry-detail.json';
@@ -104,15 +110,23 @@ const deep: ForkTreeModel = {
 };
 
 describe('forkTreeLayout (responsive V4: the two branches drawn to the measured width)', () => {
-  it('keeps the desktop tree, at its natural width, wherever it fits', () => {
+  // Re-pinned on purpose (lane K, 4.4): it was "keeps the desktop tree, at its natural width,
+  // wherever it fits" (30 + 3 × 126 + 110 + 30, 548 px in a 1,248 px box). The tree takes the box's
+  // width, its heights spread over it. A wide tile still holds a miner's 13-character address at
+  // 12 px, 8 + 93.6 + 8 → 110 px; the name whole ("#99,999,999′", 86.4) and the hash now stand on
+  // lines of their own.
+  it('keeps the desktop tree wherever it fits, across the whole box', () => {
     const layout = forkTreeLayout(live, 1248);
-    expect(layout.form).toBe('wide');
-    // re-pinned (readability F3): a wide tile holds a miner's 13-character address at 12 px,
-    // 8 + 93.6 + 8 → 110 px (96 at 10 px), on a 126 px pitch (112). Re-pinned (lane P4): the
-    // layout no longer says `collapsed: null` and `labelsUnder: false`; no form folds, and only the
-    // wide form is laid out by height across
+    if (layout.form !== 'wide') throw new Error(layout.form);
     expect(layout.tileW).toBe(110);
-    expect(layout.width).toBe(30 + 3 * 126 + 110 + 30);
+    expect(layout.tileH).toBe(73);
+    expect(layout.width).toBe(1248);
+    // the first height at the left inset, the last tile ending at the right one
+    expect(layout.x(11)).toBe(30);
+    expect(layout.x(14) + 110).toBeCloseTo(1248 - 30, 6);
+    // it fits from its least width up: four heights on the least pitch, a tile and 16 px
+    expect(forkTreeLayout(live, 30 + 3 * 126 + 110 + 30).form).toBe('wide');
+    expect(forkTreeLayout(live, 30 + 3 * 126 + 110 + 30 - 1).form).toBe('column');
   });
 
   // Re-pinned three times: lane F3-d moved this to 370 px, the ruling on F3-d set it back to 358
@@ -136,9 +150,11 @@ describe('forkTreeLayout (responsive V4: the two branches drawn to the measured 
       [13, 0, false],
       [14, 0, false],
     ]);
-    // rows 36 px tall and 18 px apart under the two lanes' names (15 px each) and 18 px
-    expect(layout.rows.map((r) => r.y)).toEqual([48, 102, 156, 210, 264]);
-    expect(layout.height).toBe(264 + 36 + 4);
+    // rows 51 px tall (re-pinned on purpose, lane K, 4.4: a block's name whole, its time and its
+    // miner beside its tile, a line each; it was 36, "#176" over the hash) and 18 px apart under
+    // the two lanes' names (15 px each) and 18 px
+    expect(layout.rows.map((r) => r.y)).toEqual([48, 117, 186, 255, 324]);
+    expect(layout.height).toBe(324 + 51 + 4);
     expect(layout.at(hash('b12')).lane).toBe(1);
     expect(() => layout.at(hash('zz'))).toThrow('is not a tile of the tree');
     expect(layout.laneNames.map((n) => [n.text, n.x, n.anchor])).toEqual([
@@ -163,9 +179,9 @@ describe('forkTreeLayout (responsive V4: the two branches drawn to the measured 
   );
 
   // Re-pinned (lane P4): it was "refuses a width that cannot hold the collapsed column and one
-  // block"; the column refuses a width whose words' room cannot hold a block's time (86.4 px at
-  // 12 px): 132 + 86.4 + 4 → below 222.4 px with two lanes
-  it('refuses a width that leaves less than a block’s time beside the lanes', () => {
+  // block"; the column refuses a width whose words' room cannot hold a block's name or time (86.4
+  // px each at 12 px): 132 + 86.4 + 4 → below 222.4 px with two lanes
+  it('refuses a width that leaves less than a block’s name or time beside the lanes', () => {
     expect(() => forkTreeLayout(deep, 222)).toThrow(/222 px canvas leaves 86 px beside 2 lanes/);
     expect(forkTreeLayout(deep, 223).form).toBe('column');
   });
@@ -214,8 +230,10 @@ describe('forkTreeLayout (responsive V4: the two branches drawn to the measured 
   // its rows 36 px tall and 18 px apart (a tip mark, r 8, hangs whole between them).
   it('keeps the room an unnamed miner is written in', () => {
     const c = FORK_TREE.column;
+    // re-pinned on purpose (lane K, 4.4): a column row is 51 px, the name, time and miner a line
+    // each beside the tile (36, two lines)
     expect([c.tile, c.tileH, c.laneGap, c.labelGap, c.right, c.rowGap, c.markR, c.x0]).toEqual([
-      56, 36, 8, 8, 4, 18, 8, 4,
+      56, 51, 8, 8, 4, 18, 8, 4,
     ]);
     expect(FORK_TREE.wide.tile - 2 * FORK_TREE.wide.inset).toBe(94);
   });
@@ -262,5 +280,18 @@ describe('forkTreeLayout (responsive V4: the two branches drawn to the measured 
       expect(layout.rows, `${width} px`).toHaveLength(121);
       expect(layout.rows.at(-1)).toMatchObject({ lane: 1, dropped: true });
     }
+  });
+});
+
+// Lane K (polish 2026-11-26, 4.4): a block's one name on the fork page.
+describe('forkBlockName', () => {
+  it('writes a height whole, a block that lost with its prime', () => {
+    expect(forkBlockName(21_114_000, false)).toBe('#21,114,000');
+    expect(forkBlockName(21_113_999, true)).toBe('#21,113,999′');
+  });
+  it('refuses a tree of one height, no block after its fork point', () => {
+    expect(() =>
+      forkTreeLayout({ ...live, main: [live.main[0]], rows: [], first: 11, last: 11 }, 1248)
+    ).toThrow(/no block after the fork point/);
   });
 });

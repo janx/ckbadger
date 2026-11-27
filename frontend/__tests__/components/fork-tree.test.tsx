@@ -170,9 +170,10 @@ describe('ForkTree (Fork detail V67, FF-D4)', () => {
     expect(svg.querySelectorAll('[data-uncle-link]')).toHaveLength(1);
     // U-02, R1: every tile square-cornered
     expect(roundedRects(svg)).toEqual([]);
-    // 15 rows of 36 px, 18 px apart, under two lane names (15 px each) and 18 px: 30 + 18 + 15 × 36
-    // + 14 × 18 + 4 = 844 px
-    expect(svg.getAttribute('height')).toBe('844');
+    // 15 rows of 51 px (re-pinned on purpose, lane K, 4.4: a block's name whole, its time and its
+    // miner beside its tile, a line each; 36 before), 18 px apart, under two lane names (15 px
+    // each) and 18 px: 30 + 18 + 15 × 51 + 14 × 18 + 4 = 1,069 px
+    expect(svg.getAttribute('height')).toBe('1069');
   });
 });
 
@@ -573,4 +574,41 @@ describe('ForkTree on a phone: a column, every block a row of its own, nothing f
       expect(meetings(all), 'the tree').toEqual([]);
     }
   );
+});
+
+// Lane K (polish 2026-11-26, 4.4): the fork page's one figure takes its section's width and writes
+// every height whole. It stood at 365 × 200 px in a 1,200 px section and wrote "#998 #999 #000",
+// "#000" for #21,114,000.
+describe('ForkTree takes its section’s width and names every block whole (lane K, 4.4)', () => {
+  it('draws the wide tree across the whole box, each block by its whole height', () => {
+    stubChartWidth(1232);
+    const { container } = render(<ForkTree model={usual} />);
+    const svg = container.querySelector('svg[data-fork-tree]')!;
+    expect(svg.getAttribute('width')).toBe('1232');
+    const names = [...svg.querySelectorAll('[data-block-name]')].map((t) => t.textContent);
+    // today's chain from the fork point, its uncle inclusion, and the dropped block with its prime
+    expect(names).toEqual([
+      '#21,008,175',
+      '#21,008,176',
+      '#21,008,177',
+      '#21,008,178',
+      '#21,008,176′',
+    ]);
+    // the last tile ends at the box's right inset
+    const rects = [...svg.querySelectorAll('[data-tile] rect')];
+    const right = Math.max(
+      ...rects.map((r) => Number(r.getAttribute('x')) + Number(r.getAttribute('width')))
+    );
+    expect(right).toBeCloseTo(1232 - 30, 6);
+  });
+
+  it('names every block whole beside its tile in the column', () => {
+    stubChartWidth(358);
+    const { container } = render(<ForkTree model={usual} />);
+    const svg = container.querySelector('svg[data-fork-tree]')!;
+    const names = [...svg.querySelectorAll('[data-block-name]')].map((t) => t.textContent);
+    expect(names).toContain('#21,008,176′');
+    expect(names).toContain('#21,008,178');
+    for (const t of svg.querySelectorAll('text')) expect(t.textContent).not.toMatch(/^#\d{3}$/);
+  });
 });

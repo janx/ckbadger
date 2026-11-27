@@ -70,7 +70,12 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     vi.mocked(api.getForkAt).mockResolvedValue(fixture(uncleFixture));
     render(<ForkDetailPage />);
     const story = await screen.findByTestId('fork-narrative');
-    expect(story).toHaveTextContent('On 2023-11-15 two blocks were found at #11, 50 ms apart.');
+    // re-pinned on purpose (lane K, 4.4): the pair at the fork point's next height says so; the h1
+    // names the fork point, the tree, the steps and the table name the height's two blocks (it
+    // stood four times in tier 1)
+    expect(story).toHaveTextContent(
+      'On 2023-11-15 two blocks were found at the next height, 50 ms apart.'
+    );
     expect(story).toHaveTextContent(
       'This node had followed the block that lost and switched to the other branch.'
     );
@@ -457,8 +462,14 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     expect(screen.getByText('① ② ③ this node’s tip, in turn')).toBeInTheDocument();
     const step = screen.getByTestId('fork-step-3');
     expect(step.firstElementChild).toHaveTextContent('③');
+    // re-pinned on purpose (lane K, 4.4): a block in the steps by its one name, the page's: a block
+    // on today's chain its link (it was its height and short hash)
     expect(step).toHaveTextContent(
-      `a later switch moves this node to #11 ${reentryFixture.canonicalBranch[0].hash.slice(0, 10)}…${reentryFixture.canonicalBranch[0].hash.slice(-6)} on what is the main chain today`
+      'a later switch moves this node to #11 on what is the main chain today'
+    );
+    expect(within(step).getByRole('link', { name: '#11' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/11'
     );
     expect(within(step).getByRole('link', { name: 'a later switch' })).toHaveAttribute(
       'href',
@@ -526,7 +537,8 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
       // U-09 (re-pinned): an unnamed miner is its address at the place's size, head and tail (it
       // was the tail alone): the narrative's head size, the table's row size, the tree's tight;
       // R9 (re-pinned): an address is `ckb1…` and its last 8 at the head and row sizes
-      'On 2023-11-15 two blocks were found at #11, 50 ms apart, both by the same miner (ckb1…qw93hhsj).'
+      // re-pinned (lane K, 4.4): "at the next height", the fork point's
+      'On 2023-11-15 two blocks were found at the next height, 50 ms apart, both by the same miner (ckb1…qw93hhsj).'
     );
     const table = screen.getByRole('table', { name: 'Blocks' });
     expect(within(table).getAllByRole('link', { name: 'ckb1…qw93hhsj' })).toHaveLength(3);
@@ -719,5 +731,25 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     } finally {
       onlineManager.setOnline(true);
     }
+  });
+});
+
+// Lane K (polish 2026-11-26, 4.4): the block that lost has one name on both steps, and one height
+// is said in one home in tier 1.
+describe('the fork page names each block once, by one name (lane K, 4.4)', () => {
+  it('names the dropped block by its height and prime on both steps, today’s by its link', async () => {
+    vi.mocked(api.getForkAt).mockResolvedValue(fixture(uncleFixture));
+    render(<ForkDetailPage />);
+    const steps = await screen.findByTestId('fork-steps');
+    expect(steps.tagName).toBe('OL');
+    const [one, two] = within(steps).getAllByRole('listitem');
+    expect(one).toHaveTextContent('this node’s tip is #11′ on a branch that lost');
+    expect(two).toHaveTextContent(/the node switches to #12 and drops #11′\s*· depth 1/);
+    expect(within(two).getByRole('link', { name: '#12' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/12'
+    );
+    // no short hash beside a block's name: the name is the block's, the hash the tree's and the table's
+    expect(steps).not.toHaveTextContent(/0x[0-9a-f]{8}…/);
   });
 });
