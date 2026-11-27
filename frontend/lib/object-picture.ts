@@ -131,9 +131,14 @@ export async function fetchPicture(
   signal: AbortSignal
 ): Promise<PictureFile> {
   if (picture.kind === 'inscription') return fetchInscription(picture.inscription, network, signal);
-  const files = await Promise.all(
-    picture.layers.map((layer) => fetchInscription(layer, network, signal))
-  );
+  // a bounded number of layers, asked for one at a time (fix round, READ-M M7: every layer was asked
+  // for at once, however many the picture named)
+  if (picture.layers.length > PICTURE_LAYERS)
+    throw new Error(
+      `the picture names ${picture.layers.length} layers; this page reads at most ${PICTURE_LAYERS}`
+    );
+  const files: PictureFile[] = [];
+  for (const layer of picture.layers) files.push(await fetchInscription(layer, network, signal));
   const svg = picture.markup.replace(HREF, (whole, _quote: string, href: string) => {
     const inscription = parseBtcfsUri(href.trim());
     if (!inscription) return whole;
@@ -146,6 +151,13 @@ export async function fetchPicture(
   });
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
 }
+
+/**
+ * The most layers a click reads for one picture (fix round, READ-M M7): the DOB/1 pictures of the
+ * live mainnet index name 1 to 9 (one object per collection, 2026-11-28); 16 leaves room and bounds
+ * what one click can ask of another host.
+ */
+export const PICTURE_LAYERS = 16;
 
 /** A picture's file, as the plate draws it: its image media type and its bytes. */
 export interface PictureFile {

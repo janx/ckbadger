@@ -225,9 +225,8 @@ function envelopes(script: Uint8Array): { contentType: string; body: Uint8Array<
  * one asked for, hold the n-th DOB envelope, and that envelope's file must be an image.
  */
 export function readInscription(rawHex: string, inscription: BtcfsInscription): InscriptionFile {
-  const clean = rawHex.trim();
-  if (!/^([0-9a-f]{2})+$/i.test(clean)) throw new Error('not a whole Bitcoin transaction (no hex)');
-  const raw = Uint8Array.from(clean.match(/../g)!, (h) => parseInt(h, 16));
+  const raw = hexBytes(rawHex.trim());
+  if (raw === null) throw new Error('not a whole Bitcoin transaction (no hex)');
   const { txid, witnesses } = parseTransaction(raw);
   // a refusal of an answer that is plainly another transaction, no check of the picture: the id
   // covers no byte of the witness the picture is in (see this file's head)
@@ -251,6 +250,49 @@ export function readInscription(rawHex: string, inscription: BtcfsInscription): 
   return { mediaType, bytes: file.body };
 }
 
+/**
+ * The longest answer a Bitcoin transaction can be, in hex characters (fix round, READ-M M7): a
+ * transaction is at most 4,000,000 bytes, a block's whole weight. An answer past it is no
+ * transaction, and is not read further.
+ */
+export const MAX_TX_HEX = 8_000_000;
+
+/** A hex digit's value, -1 for anything else. */
+const nibble = (c: number) =>
+  c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1;
+
+/** Whole bytes from hex, by a loop (a regular expression overflowed the stack at 4 MB, M7). */
+function hexBytes(text: string): Uint8Array<ArrayBuffer> | null {
+  if (text.length === 0 || text.length % 2 !== 0) return null;
+  const out = new Uint8Array(text.length / 2);
+  for (let at = 0; at < out.length; at++) {
+    const high = nibble(text.charCodeAt(2 * at));
+    const low = nibble(text.charCodeAt(2 * at + 1));
+    if (high < 0 || low < 0) return null;
+    out[at] = high * 16 + low;
+  }
+  return out;
+}
+
+/** An answer's text, read no further than `MAX_TX_HEX` characters. */
+async function boundedText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+    if (text.length > MAX_TX_HEX) {
+      await reader.cancel();
+      throw new Error(
+        `the answer is longer than a Bitcoin transaction can be (${MAX_TX_HEX.toLocaleString('en-US')} hex characters)`
+      );
+    }
+  }
+}
+
 /** One GET, on the reader's click: the raw transaction, read as the host sends it. */
 export async function fetchInscription(
   inscription: BtcfsInscription,
@@ -266,5 +308,5 @@ export async function fetchInscription(
     cache: 'no-store',
   });
   if (!response.ok) throw new Error(`${INSCRIPTION_HOST} answered ${response.status}`);
-  return readInscription(await response.text(), inscription);
+  return readInscription(await boundedText(response), inscription);
 }

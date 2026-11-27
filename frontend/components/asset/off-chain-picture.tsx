@@ -137,40 +137,72 @@ export interface OffChainPictureProps {
  * starts unloaded. A picture at a place this page names no way to load from (IPFS, Arweave) is said
  * only: no control, and no empty well.
  */
+/**
+ * How long a click waits for its picture (fix round, READ-M M7): a read with no answer, or an image
+ * that never comes, fails then and offers the click again. 30 s: a standard transaction is at most
+ * 400 KB, a few seconds on a slow line; a slower answer can be asked for again.
+ */
+export const PICTURE_READ_LIMIT_MS = 30_000;
+const LIMIT_WORDS = `${PICTURE_READ_LIMIT_MS / 1000} seconds`;
+
 export function OffChainPicture({ picture, subject, note }: OffChainPictureProps) {
   const network = useActiveNetwork();
   const host = hostOf(picture, network);
   const [load, setLoad] = useState<Load>({ state: 'idle' });
   const reading = useRef<AbortController | null>(null);
   const made = useRef<string | null>(null);
+  const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopLimit = () => {
+    if (limit.current !== null) clearTimeout(limit.current);
+    limit.current = null;
+  };
   useEffect(
     () => () => {
+      stopLimit();
       reading.current?.abort();
       if (made.current) URL.revokeObjectURL(made.current);
     },
     []
   );
+  const failed = (reason: string) => {
+    stopLimit();
+    setLoad({ state: 'failed', reason });
+  };
   const start = () => {
     if (picture.kind === 'elsewhere') return;
     setLoad({ state: 'loading' });
-    // a web file is the <img> the loading state makes; an inscription is read and checked here
-    if (picture.kind === 'web') return;
+    stopLimit();
+    // a web file is the <img> the loading state makes, given up at the time limit
+    if (picture.kind === 'web') {
+      const from = picture.host;
+      limit.current = setTimeout(
+        () => failed(`no image came from ${from} within ${LIMIT_WORDS}`),
+        PICTURE_READ_LIMIT_MS
+      );
+      return;
+    }
+    // an inscription is read here, its read stopped at the time limit
     const controller = new AbortController();
     reading.current = controller;
+    let timedOut = false;
+    limit.current = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, PICTURE_READ_LIMIT_MS);
     fetchPicture(picture, network, controller.signal).then(
       (file) => {
         if (controller.signal.aborted) return;
+        stopLimit();
         const { src, objectUrl } = pictureSrc(file);
         if (objectUrl) made.current = src;
         setLoad({ state: 'loaded', src });
       },
       (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoad({ state: 'failed', reason: (error as Error).message });
+        if (timedOut) failed(`no answer came from ${host} within ${LIMIT_WORDS}`);
+        else if (!controller.signal.aborted) failed((error as Error).message);
       }
     );
   };
-  const failed = (reason: string) => setLoad({ state: 'failed', reason });
   const src =
     load.state === 'loaded'
       ? load.src
@@ -192,7 +224,11 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
               src={src}
               alt={`${subject}: its image, as ${drawn} sent it`}
               referrerPolicy="no-referrer"
-              onLoad={() => picture.kind === 'web' && setLoad({ state: 'loaded', src })}
+              onLoad={() => {
+                if (picture.kind !== 'web') return;
+                stopLimit();
+                setLoad({ state: 'loaded', src });
+              }}
               onError={() =>
                 failed(
                   picture.kind === 'web'

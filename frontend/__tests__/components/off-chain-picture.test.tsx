@@ -1,6 +1,6 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
-import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { OffChainPicture, PICTURE_READ_LIMIT_MS } from '@/components/asset/off-chain-picture';
 import { MnftRenderer } from '@/components/asset/mnft-detail';
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import type { ObjectPicture } from '@/lib/object-picture';
@@ -258,5 +258,51 @@ describe('the plate’s address for what it draws', () => {
     const img = await screen.findByRole('img');
     expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/);
     expect(made).toHaveLength(0);
+  });
+});
+
+// Fix round (READ-M M7): a click always ends: a read with no answer, or an image that never comes,
+// fails at the time limit, saying so, and the click is offered again.
+describe('a click that gets no answer', () => {
+  afterEach(() => vi.useRealTimers());
+  it('stops the read at the time limit, says so, and offers the click again', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init) =>
+        new Promise((_done, fail) => {
+          signal = init?.signal ?? undefined;
+          signal?.addEventListener('abort', () => fail(new DOMException('aborted', 'AbortError')));
+        })
+    );
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PICTURE_READ_LIMIT_MS);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: no answer came from mempool.space within 30 seconds.'
+    );
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeEnabled();
+  });
+
+  it('gives up an image a web server never sends at the time limit', async () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: 'https://r.nervina.cn/a.png', host: 'r.nervina.cn' }}
+        subject="Santa #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(container.querySelector('img')).not.toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PICTURE_READ_LIMIT_MS);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: no image came from r.nervina.cn within 30 seconds.'
+    );
+    expect(container.querySelector('img')).toBeNull();
   });
 });
