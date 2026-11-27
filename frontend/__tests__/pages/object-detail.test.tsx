@@ -205,7 +205,11 @@ it('fails with item context when capacity violates the occupied invariant', asyn
   );
   error.mockRestore();
 });
-it('presents BTCFS as link-only media even when a decoded image URL exists', async () => {
+// Re-pinned on purpose (polish 2026-11-26, 4.6, ruling 5): the media frame is the plate that says
+// where the image is and loads it on the reader's click; Omiga's page is one quiet way onward under
+// it (it was the frame's filled "View image ↗" button). Still one link to Omiga on the page, none
+// in the h1 row, and no image before the click.
+it('presents BTCFS on the plate, fetching nothing, even when a decoded image URL exists', async () => {
   vi.mocked(api.getSporeObject).mockResolvedValue({
     ...sporeDetailProducer,
     mediaProfile: {
@@ -225,14 +229,13 @@ it('presents BTCFS as link-only media even when a decoded image URL exists', asy
   expect(
     await screen.findByRole('link', { name: 'Bitcoin tx 0bfb000000…005719 · inscription i0 ↗' })
   ).toHaveAttribute('href', `https://mempool.space/tx/${'0bfb'.padEnd(60, '0')}5719`);
-  // Lane U follow-up: the one Omiga link is the media frame's "View image ↗" button; the outlined
-  // h1-row button (U5) is gone, so the page has exactly one link to Omiga.
-  const omiga = screen.getByRole('link', { name: 'View image ↗' });
+  const load = screen.getByRole('button', { name: 'Load the image' });
+  expect(load.closest('[data-hero-media]')).not.toBeNull();
+  const omiga = screen.getByRole('link', { name: 'Omiga’s page for it ↗' });
   expect(omiga).toHaveAttribute(
     'href',
     `https://omiga.io/info/dobs/${sporeDetailProducer.typeScriptHash}`
   );
-  expect(omiga).toHaveClass('bg-jade', 'text-base-bg');
   expect(omiga.closest('[data-hero-media]')).not.toBeNull();
   expect(container.querySelector('[data-role="page-actions"]')).toBeNull();
   expect(screen.queryByRole('link', { name: 'Omiga ↗' })).toBeNull();

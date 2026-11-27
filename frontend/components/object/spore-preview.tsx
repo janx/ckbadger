@@ -5,8 +5,14 @@ import { type PreviewKind } from '@/lib/preview-utils';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
 import { alpha, color, material } from '@/lib/palette';
 
-/** The preview's frame: a well deeper than the page, lit from inside the way glass is. */
-const FRAME_STYLE = { background: color('well-bg'), boxShadow: material('preview-inset') } as const;
+/**
+ * The preview's frame: a well deeper than the page, lit from inside the way glass is. The plate of
+ * a picture that is not on CKB is the same well (components/asset/off-chain-picture.tsx).
+ */
+export const FRAME_STYLE = {
+  background: color('well-bg'),
+  boxShadow: material('preview-inset'),
+} as const;
 
 export type PreviewPhysicality = 'onchain' | 'onchain-btc' | 'default';
 

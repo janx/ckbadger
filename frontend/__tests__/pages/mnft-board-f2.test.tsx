@@ -243,16 +243,20 @@ describe('Mnft board (F2 objects)', () => {
     expect(within(characteristic).getByText('8 bytes')).toHaveClass('whitespace-nowrap');
   });
 
-  it('names where its image lives instead of a bare renderer card (OB-M4)', async () => {
-    await page();
+  // Re-pinned on purpose (polish 2026-11-26, 4.6, ruling 5): the class's file is on the plate in
+  // the head's media column, as a Spore object's picture is, the address its own link and one
+  // control that loads it in place (it was a box in the body, "Open the file ↗" under the address).
+  it('names where its image is on the plate in the head, loading nothing before the click (OB-M4)', async () => {
+    const { container } = await page();
     const media = screen.getByRole('figure');
-    expect(media).toHaveTextContent('Its image is a file on a web server');
-    expect(media).toHaveTextContent('example.com/renderer.png');
-    expect(within(media).getByRole('link', { name: 'Open the file ↗' })).toHaveAttribute(
-      'href',
-      'https://example.com/renderer.png'
-    );
-    expect(media).toHaveTextContent('If that server goes away, the picture goes with it');
+    expect(media.closest('[data-hero-media]')).not.toBeNull();
+    expect(media).toHaveTextContent('Its image is not on CKB: it is a file on a web server,');
+    expect(
+      within(media).getByRole('link', { name: 'https://example.com/renderer.png ↗' })
+    ).toHaveAttribute('href', 'https://example.com/renderer.png');
+    expect(media).toHaveTextContent('if that server goes away, the picture goes with it');
+    expect(within(media).getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('moves the configure decoding to tier 2 (OB-M6)', async () => {

@@ -1,0 +1,206 @@
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
+import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
+import type { ObjectPicture } from '@/lib/object-picture';
+
+// Ruling 5 (2026-11-26), the owner's words: the page itself still fetches nothing off-chain; the
+// reader clicks once, the image loads in the page; the choice is not remembered.
+const JPEG = bytes([0xff, 0xd8, 0xff, 0xe0], new Array(64).fill(3));
+const PNG = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], new Array(64).fill(4));
+const one = transaction([envelope('application/octet-stream', JPEG)]);
+const two = transaction([envelope('image/png', PNG), envelope('image/jpeg', JPEG)]);
+const inscription: ObjectPicture = {
+  kind: 'inscription',
+  inscription: { txid: one.txid, index: 0 },
+};
+
+let made: Blob[] = [];
+beforeEach(() => {
+  made = [];
+  // jsdom draws no blob: URLs; the plate's own reads are what is under test
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: (blob: Blob) => {
+      made.push(blob);
+      return `blob:test/${made.length}`;
+    },
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const answer = (raw: Record<string, string>) =>
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const txid = String(url).match(/tx\/([0-9a-f]{64})\/hex$/)?.[1];
+    return txid && raw[txid]
+      ? new Response(raw[txid], { status: 200 })
+      : new Response('', { status: 404 });
+  });
+
+describe('the plate of a picture that is not on CKB', () => {
+  it('says where it is and fetches nothing, no image, before the click', () => {
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('img')).toBeNull();
+    // nothing that loads by itself: no image element, no background image, no preload link
+    expect(container.innerHTML).not.toMatch(/background-image|rel="preload"|rel="prefetch"/);
+    const caption = container.querySelector('figcaption')!;
+    expect(caption).toHaveTextContent(/^Its image is not on CKB: it is a Bitcoin inscription,/);
+    const link = screen.getByRole('link', { name: /^Bitcoin tx .* · inscription i0 ↗$/ });
+    expect(link).toHaveAttribute('href', `https://mempool.space/tx/${one.txid}`);
+    // the words stand at the plate's left edge (4.6: the only centred text on the page)
+    expect(caption.closest('[class*="text-center"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(caption).toHaveTextContent(/mempool\.space/);
+  });
+
+  it('loads it in place on the click: one read of the transaction, no referrer, no credentials', async () => {
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const frame = container.querySelector('[data-picture-frame]')!;
+    expect(frame).toHaveClass('aspect-square');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img', { name: 'Object #1: its image, from Bitcoin' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][1]).toMatchObject({
+      referrerPolicy: 'no-referrer',
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+    expect(img).toHaveAttribute('src', 'blob:test/1');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(made[0].type).toBe('image/jpeg');
+    // in the same box: the plate holds its size before and after
+    expect(frame).toContainElement(img);
+    expect(frame).toHaveClass('aspect-square');
+    expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  });
+
+  it('says so in the plate when it does not load, and offers the click again', async () => {
+    answer({});
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The image did not load: mempool.space answered 404.');
+    expect(alert.closest('[data-picture-frame]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('remembers nothing: no storage, no cookie, and a new page is unloaded again', async () => {
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const cookie = document.cookie;
+    const first = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    first.unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(document.cookie).toBe(cookie);
+  });
+
+  it('draws a DOB/1 picture over its layers, each read and checked, written into the SVG', async () => {
+    const fetchSpy = answer({ [two.txid]: two.raw });
+    const markup = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><image href='btcfs://${two.txid}i0'/><image href='btcfs://${two.txid}i1'/></svg>`;
+    render(
+      <OffChainPicture
+        picture={{
+          kind: 'layered',
+          markup,
+          layers: [
+            { txid: two.txid, index: 0 },
+            { txid: two.txid, index: 1 },
+          ],
+        }}
+        subject="Object #2"
+      />
+    );
+    expect(screen.getByRole('figure')).toHaveTextContent(
+      'its decoder draws it from 2 Bitcoin inscriptions'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(made[0].type).toBe('image/svg+xml');
+    const svg = await new Promise<string>((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(String(reader.result));
+      reader.readAsText(made[0]);
+    });
+    expect(svg).not.toContain('btcfs://');
+    expect(svg).toContain(`href='data:image/png;base64,`);
+    expect(svg).toContain(`href='data:image/jpeg;base64,`);
+  });
+
+  it('loads a file on a web server as an <img> made on the click, with no referrer', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const { container } = render(
+      <OffChainPicture
+        picture={{
+          kind: 'web',
+          url: 'https://r.nervina.cn/meta_santa.png',
+          host: 'r.nervina.cn',
+        }}
+        subject="Santa #1"
+        note="One file for the whole class."
+      />
+    );
+    expect(container.querySelector('img')).toBeNull();
+    const caption = container.querySelector('figcaption')!;
+    expect(caption).toHaveTextContent(/^Its image is not on CKB: it is a file on a web server,/);
+    // the address itself is the link (4.6)
+    expect(
+      screen.getByRole('link', { name: 'https://r.nervina.cn/meta_santa.png ↗' })
+    ).toHaveAttribute('href', 'https://r.nervina.cn/meta_santa.png');
+    expect(caption).toHaveTextContent('One file for the whole class.');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = container.querySelector('img')!;
+    expect(img).toHaveAttribute('src', 'https://r.nervina.cn/meta_santa.png');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+    act(() => {
+      fireEvent.error(img);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: r.nervina.cn sent nothing this browser can draw.'
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('says where a picture it names no way to load is, with no control and no empty frame', () => {
+    const { container } = render(
+      <OffChainPicture picture={{ kind: 'elsewhere', uri: 'ipfs://QmafNETq4k' }} subject="X" />
+    );
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'Its image is not on CKB: it is a file on IPFS, ipfs://QmafNETq4k.'
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-picture-frame]')).toBeNull();
+  });
+
+  it('loads no testnet inscription: its Bitcoin network is not established', () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/testnet/objects/x']}>
+        <Routes>
+          <Route
+            path="/:network/*"
+            element={<OffChainPicture picture={inscription} subject="X" />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-picture-frame]')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Bitcoin tx/ })).toBeNull();
+    expect(screen.getByRole('figure')).toHaveTextContent(
+      'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'
+    );
+  });
+});

@@ -264,10 +264,16 @@ with `detectPreview` (`frontend/lib/preview-utils.ts`):
 | `text/*`, JSON, XML, JavaScript                                                 | None                                                                                                      | An `<svg>` inside the text, up to 256 KB        |
 | other                                                                           | None                                                                                                      | None                                            |
 
-A media source on Bitcoin (`btcfs`) comes first: the page says the image lives on Bitcoin and
-names the inscription, and fetches nothing. Without a picture it shows a placeholder ("Decode
-pending · awaiting DOB execution." while a DOB waits for its decoder, else "No renderable media
-available.").
+A picture that is not on CKB comes first (`frontend/lib/object-picture.ts` decides where it is: a
+Bitcoin inscription, a DOB/1 SVG drawn over inscriptions, a file on a web server, or a place such
+as IPFS). The page says where it is and fetches nothing from it on its own; one click of the
+reader's loads it in place, and nothing is remembered (`frontend/components/asset/off-chain-picture.tsx`;
+the owner's ruling of 2026-11-26). An inscription is read from its Bitcoin transaction, fetched
+from mempool.space with no referrer, no credentials and no cache, and checked against the
+transaction id; a web file is an `<img>` made on the click, with no referrer. A picture on IPFS or
+Arweave is named, not loaded: the page names no gateway. An m-NFT class's renderer is read the
+same way. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution."
+while a DOB waits for its decoder, else "No renderable media available.").
 
 ## Key Files
 

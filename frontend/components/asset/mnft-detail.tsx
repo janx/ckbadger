@@ -42,6 +42,8 @@ import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import type { ItemCellVersion } from '@/lib/api';
 import { versionFree } from '@/lib/held-point';
+import { pictureAt } from '@/lib/object-picture';
+import { OffChainPicture } from '@/components/asset/off-chain-picture';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -79,44 +81,26 @@ export function MnftTokenIdentity({ id }: { id: string }) {
 }
 
 /**
- * Where the class's picture lives (Mnft board, OB-M4): a plain frame on purpose — the crystal
- * frames are for fully on-chain objects. The scheme of the renderer reference says where it is.
+ * Where the class's picture is (Mnft board, OB-M4; polish 2026-11-26, 4.6, ruling 5): the class's
+ * renderer is one file for every token, read by the one rule (`pictureAt`), on the plate that says
+ * where it is and loads it on the reader's click (`OffChainPicture`), in the head's media column
+ * as a Spore object's picture is. It was a box in the body, its two lines on two centre axes, the
+ * right 45 % of it empty.
  */
-export function MnftRenderer({ renderer }: { renderer: string | null }) {
-  const scheme = renderer?.match(/^([a-z][a-z0-9+.-]*):\/\//i)?.[1].toLowerCase() ?? null;
-  const where =
-    scheme === 'http' || scheme === 'https'
-      ? 'a file on a web server'
-      : scheme === 'ipfs' || scheme === 'ipns' || scheme === 'ar'
-        ? 'a file on decentralized storage'
-        : scheme === 'btcfs'
-          ? 'a Bitcoin inscription'
-          : null;
+export function MnftRenderer({ renderer, subject }: { renderer: string | null; subject: string }) {
+  if (renderer === null || renderer.trim() === '')
+    return <p className="text-text text-small">No class renderer recorded.</p>;
+  const picture = pictureAt(renderer);
   return (
-    <figure className="border-base-border min-w-0 space-y-3 border p-5 text-center">
-      {renderer ? (
-        <>
-          <div className="text-text-bright text-body">
-            {where ? `Its image is ${where}` : 'Its class names a renderer'}
-          </div>
-          <p className="text-text text-small max-w-measure break-all">{renderer}</p>
-          {where && (
-            <a href={renderer} rel="noreferrer" target="_blank" className="text-aqua text-small">
-              Open the file ↗
-            </a>
-          )}
-          {/* a caption that is a sentence: the reading ink at 13 px, on the measure (ink roles) */}
-          <figcaption className="text-text text-small max-w-measure">
-            One file for the whole class.
-            {scheme === 'http' || scheme === 'https'
-              ? ' If that server goes away, the picture goes with it; the token itself stays on CKB.'
-              : ' Its availability is separate from ownership of this token, which stays on CKB.'}
-          </figcaption>
-        </>
-      ) : (
-        <figcaption className="text-text text-small">No class renderer recorded.</figcaption>
-      )}
-    </figure>
+    <OffChainPicture
+      picture={picture}
+      subject={subject}
+      note={
+        picture.kind === 'web'
+          ? 'One file for the whole class: if that server goes away, the picture goes with it; the token stays on CKB.'
+          : 'One file for the whole class; where it is is separate from owning this token, which stays on CKB.'
+      }
+    />
   );
 }
 
@@ -518,6 +502,9 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           }}
         />
       }
+      media={
+        <MnftRenderer renderer={item.class.renderer} subject={`${className} #${tokenNumber}`} />
+      }
       tier2={
         <>
           <MnftTokenIdentity id={item.nftId} />
@@ -550,7 +537,6 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
         </>
       }
     >
-      <MnftRenderer renderer={item.class.renderer} />
       <AssetReadState
         error={protocol.error}
         label="item cell evidence"

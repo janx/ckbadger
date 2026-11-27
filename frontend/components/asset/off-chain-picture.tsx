@@ -1,0 +1,258 @@
+'use client';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useActiveNetwork } from '@/hooks/useActiveNetwork';
+import { bitcoinTxHref, type BtcfsInscription } from '@/lib/btcfs';
+import { INSCRIPTION_HOST, inscriptionTxUrl } from '@/lib/btcfs-inscription';
+import { fetchPicture, type ObjectPicture } from '@/lib/object-picture';
+import { formatCount } from '@/lib/format-count';
+import { inscriptionList } from '@/lib/dob-genes';
+import { ExternalLink } from '@/components/ui/external-link';
+import { NoBreak } from '@/components/ui/no-break';
+import { ShortId } from '@/components/ui/short-id';
+import { unitText } from '@/components/ui/units';
+import { FRAME_STYLE } from '@/components/object/spore-preview';
+
+/**
+ * One inscription as the plate reads it: the txid at the row size (U-09), in words that break
+ * between them, never inside one (B3 round 3); its two units hold, "Bitcoin tx" with its id and
+ * "inscription i<n>". Linked to its Bitcoin transaction where the network has an explorer.
+ */
+export function InscriptionReading({
+  inscription,
+  network,
+}: {
+  inscription: BtcfsInscription;
+  network: string;
+}) {
+  const href = bitcoinTxHref(inscription.txid, network);
+  const label = (
+    <>
+      <NoBreak>
+        Bitcoin tx <ShortId value={inscription.txid} kind="hash" size="row" />
+      </NoBreak>{' '}
+      · <NoBreak>inscription i{inscription.index}</NoBreak>
+    </>
+  );
+  return href ? (
+    <a href={href} className="text-copper" target="_blank" rel="noopener noreferrer">
+      {label} ↗
+    </a>
+  ) : (
+    <span className="text-copper">{label}</span>
+  );
+}
+
+/** Where the picture is, said as the plate's first sentence ends. */
+function whereWords(picture: ObjectPicture, network: string): ReactNode {
+  switch (picture.kind) {
+    case 'inscription':
+      return (
+        <>
+          it is a Bitcoin inscription,{' '}
+          <InscriptionReading inscription={picture.inscription} network={network} />
+        </>
+      );
+    case 'layered':
+      return (
+        <>
+          its decoder draws it from{' '}
+          {picture.layers.length === 1
+            ? 'a Bitcoin inscription'
+            : unitText(formatCount(picture.layers.length, 'Bitcoin inscription'))}
+          , {picture.layers.length === 1 ? '' : 'the first '}
+          <InscriptionReading inscription={picture.layers[0]} network={network} />
+        </>
+      );
+    case 'web':
+      return (
+        <>
+          it is a file on a web server,{' '}
+          <ExternalLink look="inline" href={picture.url} className="[overflow-wrap:anywhere]">
+            {picture.url}
+          </ExternalLink>
+        </>
+      );
+    case 'elsewhere': {
+      // a list of inscriptions names no one picture: how many, and that none is chosen
+      const list = inscriptionList(picture.uri);
+      if (list !== null)
+        return (
+          <>
+            it points to {unitText(formatCount(list.length, 'Bitcoin inscription'))}, and none is
+            named the picture
+          </>
+        );
+      const scheme = picture.uri.match(/^([a-z][a-z0-9+.-]*):/i)?.[1].toLowerCase();
+      const on =
+        scheme === 'ipfs' || scheme === 'ipns'
+          ? 'a file on IPFS'
+          : scheme === 'ar'
+            ? 'a file on Arweave'
+            : 'a file outside CKB';
+      return (
+        <>
+          it is {on}, <span className="[overflow-wrap:anywhere]">{picture.uri}</span>
+        </>
+      );
+    }
+  }
+}
+
+/** The host a click reads the picture from; null where this page names none. */
+function hostOf(picture: ObjectPicture, network: string): string | null {
+  if (picture.kind === 'web') return picture.host;
+  if (picture.kind === 'elsewhere') return null;
+  const first = picture.kind === 'inscription' ? picture.inscription : picture.layers[0];
+  return inscriptionTxUrl(first.txid, network) === null ? null : INSCRIPTION_HOST;
+}
+
+type Load =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'loaded'; src: string }
+  | { state: 'failed'; reason: string };
+
+export interface OffChainPictureProps {
+  picture: ObjectPicture;
+  /** The object, for the image's name. */
+  subject: string;
+  /** What else the plate says of the picture (an m-NFT class's one file for every token). */
+  note?: ReactNode;
+}
+
+/**
+ * The plate of a picture that is not on CKB (polish 2026-11-26, finding 4.6, ruling 5, the owner's
+ * words: "the page itself still fetches nothing off-chain; the reader clicks once, the image loads
+ * in the page; the choice is not remembered").
+ *
+ * The plate says where the image is, at its left edge, in a caption that stays the same in every
+ * state (a Bitcoin inscription and its transaction, a file on a named web server, IPFS); over it,
+ * the picture's own square well, the size an on-chain picture is drawn at, holds the one control.
+ * Nothing is fetched and no image element exists until the click. The click reads the picture
+ * from the one host the caption names (an inscription: its Bitcoin transaction from mempool.space,
+ * its id checked; a web file: an `<img>` made then, with no referrer) and draws it in the same
+ * well, so nothing on the page moves. A failed read says why, in the well, and offers the click
+ * again. The state is this plate's own: no storage, no cookie, no shared cache; a page opened anew
+ * starts unloaded. A picture at a place this page names no way to load from (IPFS, Arweave) is said
+ * only: no control, and no empty well.
+ */
+export function OffChainPicture({ picture, subject, note }: OffChainPictureProps) {
+  const network = useActiveNetwork();
+  const host = hostOf(picture, network);
+  const [load, setLoad] = useState<Load>({ state: 'idle' });
+  const reading = useRef<AbortController | null>(null);
+  const made = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      reading.current?.abort();
+      if (made.current) URL.revokeObjectURL(made.current);
+    },
+    []
+  );
+  const start = () => {
+    if (picture.kind === 'elsewhere') return;
+    setLoad({ state: 'loading' });
+    // a web file is the <img> the loading state makes; an inscription is read and checked here
+    if (picture.kind === 'web') return;
+    const controller = new AbortController();
+    reading.current = controller;
+    fetchPicture(picture, network, controller.signal).then(
+      (blob) => {
+        if (controller.signal.aborted) return;
+        made.current = URL.createObjectURL(blob);
+        setLoad({ state: 'loaded', src: made.current });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoad({ state: 'failed', reason: (error as Error).message });
+      }
+    );
+  };
+  const failed = (reason: string) => setLoad({ state: 'failed', reason });
+  const src =
+    load.state === 'loaded'
+      ? load.src
+      : load.state === 'loading' && picture.kind === 'web'
+        ? picture.url
+        : null;
+  const drawn = picture.kind === 'web' ? 'a web server' : 'Bitcoin';
+  return (
+    <figure data-off-chain-picture="" className="m-0 min-w-0 space-y-3">
+      {host !== null && (
+        <div
+          data-picture-frame=""
+          className="relative aspect-square w-full max-w-[300px] overflow-hidden"
+          style={FRAME_STYLE}
+        >
+          {src !== null && (
+            <img
+              src={src}
+              alt={`${subject}: its image, from ${drawn}`}
+              referrerPolicy="no-referrer"
+              onLoad={() => picture.kind === 'web' && setLoad({ state: 'loaded', src })}
+              onError={() =>
+                failed(
+                  picture.kind === 'web'
+                    ? `${picture.host} sent nothing this browser can draw`
+                    : 'this browser could not draw the file'
+                )
+              }
+              className={
+                load.state === 'loaded'
+                  ? 'block h-full w-full object-contain'
+                  : 'invisible absolute h-full w-full object-contain'
+              }
+            />
+          )}
+          {load.state !== 'loaded' && (
+            <div className="absolute inset-0 flex flex-col items-start justify-end gap-2 p-4">
+              {load.state === 'failed' && (
+                <p
+                  role="alert"
+                  className="text-text text-small max-w-measure [overflow-wrap:anywhere]"
+                >
+                  The image did not load: {load.reason}.
+                </p>
+              )}
+              {load.state === 'loading' ? (
+                <p
+                  role="status"
+                  className="text-text text-small max-w-measure inline-flex h-9 items-center"
+                >
+                  Loading from {host}…
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={start}
+                  className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                >
+                  Load the image
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {/* the words, the same in every state, at the plate's left edge (4.6: they were the page's
+          only centred text); a sentence, the reading ink at 13 px */}
+      <figcaption className="text-text text-small max-w-measure min-w-0 space-y-1">
+        <span className="block">Its image is not on CKB: {whereWords(picture, network)}.</span>{' '}
+        {note && (
+          <>
+            <span className="block">{note}</span>{' '}
+          </>
+        )}
+        <span className="block">
+          {host !== null
+            ? picture.kind === 'web'
+              ? `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
+              : `A click reads it from ${host}, its Bitcoin transaction checked by its id. Until then this page fetches nothing from it, and it keeps nothing.`
+            : picture.kind === 'elsewhere'
+              ? 'This page names no way to load it from there.'
+              : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}
+        </span>
+      </figcaption>
+    </figure>
+  );
+}

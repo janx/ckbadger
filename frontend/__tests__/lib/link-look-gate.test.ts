@@ -102,18 +102,16 @@ const TOLERATED: Readonly<Record<string, Tolerated>> = {
   // components/asset/inventory-summary.tsx left the list (lane p-assets: each link states its look: look 1 → 0)
   // components/asset/inventory-table.tsx left the list (lane p-assets: each link states its look: look 3 → 0, ink 3 → 0)
   // components/asset/item-evidence.tsx left the list (lane p-assets: each link states its look: look 3 → 0)
-  'components/asset/mnft-detail.tsx': {
-    // look 6 → 0 (lane p-assets: each link states its look)
+  // components/asset/mnft-detail.tsx left the list (polish 2026-11-26, 4.6: its raw "Open the file ↗"
+  // went with the renderer box; the address is an ExternalLink on the plate: ink 1 → 0, raw 1 → 0)
+  // components/asset/object-media.tsx left the list (polish 2026-11-26, 4.6: the "View image ↗"
+  // button went; the inscription reading moved to off-chain-picture.tsx: ink 2 → 0, raw 2 → 0)
+  'components/asset/off-chain-picture.tsx': {
     lane: 'p-assets',
-    // look 8 → 6 (lane p-assets, R8): the issue sentence's two links, moved to the lede, are inline
+    // the inscription reading, moved from object-media.tsx with its copper (polish 2026-11-26, 4.6)
     sites: { ink: 1, raw: 1 },
-    // the reason corrected (lane cd-fixes-controls, review-p-tests SHOULD-4): it said "6 without a look"
-    reason: 'inks by hand (text-aqua); 1 raw <a> to a file of any scheme',
-  },
-  'components/asset/object-media.tsx': {
-    lane: 'p-assets',
-    sites: { ink: 2, raw: 2 },
-    reason: 'inks by hand (text-base-bg, text-copper); 2 raw <a>',
+    reason:
+      'inks by hand (text-copper: a Bitcoin inscription); 1 raw <a> to its Bitcoin transaction',
   },
   // components/asset/spore-detail.tsx left the list (lane p-assets: each link states its look: look 9 → 0)
   // components/asset/token-holders.tsx left the list (lane p-assets: each link states its look: look 2 → 0, ink 1 → 0)
@@ -245,8 +243,10 @@ const TOLERATED: Readonly<Record<string, Tolerated>> = {
 // review-p-tests SHOULD-4: Address's and MinerLink's fallback inks, 2, for callers that state no
 // look; every caller states one, and the look is required)
 // → 15 (lane cd-fixes-controls, the ink and size round): the vitals strip's 2 links without a look
-// and 5 inks inside them went
-const TOLERATED_TOTAL = 15;
+// and 5 inks inside them went → 11 (polish lane M, 4.6): the object pages' image plate; the "View
+// image" button's and the m-NFT "Open the file" raw anchors and inks went (4 + 2), the inscription
+// reading moved with its copper to off-chain-picture.tsx (2)
+const TOLERATED_TOTAL = 11;
 
 /** Sites kept by decision, by file: their count per kind and why. */
 interface Named {

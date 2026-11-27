@@ -3,78 +3,31 @@ import type { SporeDetail, SporeDobDecoded } from '@/lib/api';
 import { SporePreview } from '@/components/object/spore-preview';
 import { detectPreview } from '@/lib/preview-utils';
 import { hexBytes } from '@/lib/hex-bytes';
-import { bitcoinTxHref, omigaDobHref, parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
+import { omigaDobHref, parseBtcfsUri } from '@/lib/btcfs';
 import { inscriptionList } from '@/lib/dob-genes';
+import { objectPicture } from '@/lib/object-picture';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { ClassMark } from '@/components/ui/class-mark';
 import { formatCount } from '@/lib/format-count';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
-import { ShortId } from '@/components/ui/short-id';
+import { ExternalLink } from '@/components/ui/external-link';
 import { unitNode } from '@/components/ui/units';
-import { NoBreak } from '@/components/ui/no-break';
+import { InscriptionReading, OffChainPicture } from '@/components/asset/off-chain-picture';
 export interface ObjectMediaProps {
   object: SporeDetail;
   contentHex: string | null;
   decoded?: SporeDobDecoded;
   /**
-   * Whether the media column carries the object's link to Omiga — the "View image ↗" button (lane
-   * U follow-up). Default true; false leaves it out.
+   * Whether the media column carries the object's link to Omiga's page for it (lane U follow-up).
+   * Default true; false leaves it out.
    */
   omigaLink?: boolean;
 }
 
 /**
- * CKBadger does not render a DOB's picture itself (local first), so the way to see it sits where
- * the eye looks for the picture: one filled jade button centred in the media frame, its off-site
- * source said beneath (lane U follow-up; user: "'Omiga' should read 'Image View' or so, and be far
- * more visible").
+ * The testnet line under a reading with no explorer link (which Bitcoin network testnet DOB
+ * inscriptions name is not established).
  */
-function ViewImage({ href }: { href: string }) {
-  return (
-    <div data-role="view-image" className="flex flex-col items-center gap-1.5">
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Opens the object's picture on Omiga in a new tab"
-        className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-      >
-        View image ↗
-      </a>
-      <span className="text-text-dim text-meta">rendered off-site by Omiga</span>
-    </div>
-  );
-}
-/**
- * One inscription as the media box reads it: the txid at the row size (U-09; it was 4…4), in words
- * that break between them, never inside one (B3 round 3: break-all set "inscript / ion i0"); its
- * two units hold, "Bitcoin tx" with its id and "inscription i<n>". Linked to its explorer where
- * the network has one.
- */
-function InscriptionReading({
-  inscription,
-  href,
-}: {
-  inscription: BtcfsInscription;
-  href: string | null;
-}) {
-  const label = (
-    <>
-      <NoBreak>
-        Bitcoin tx <ShortId value={inscription.txid} kind="hash" size="row" />
-      </NoBreak>{' '}
-      · <NoBreak>inscription i{inscription.index}</NoBreak>
-    </>
-  );
-  return href ? (
-    <a href={href} className="text-copper" target="_blank" rel="noopener noreferrer">
-      {label} ↗
-    </a>
-  ) : (
-    <span className="text-copper block">{label}</span>
-  );
-}
-
 const NO_EXPLORER = (
   <span className="text-text text-small max-w-measure block">
     The Bitcoin network of testnet inscriptions is not established, so no explorer link is given.
@@ -98,10 +51,10 @@ function BtcfsReading({ uri, network }: { uri: string; network: string }) {
     <InscriptionReading
       key={`${inscription.txid}i${inscription.index}`}
       inscription={inscription}
-      href={bitcoinTxHref(inscription.txid, network)}
+      network={network}
     />
   ));
-  const linked = bitcoinTxHref(inscriptions[0].txid, network) !== null;
+  const linked = network === 'mainnet';
   if (readings.length === 1)
     return linked ? (
       readings[0]
@@ -128,51 +81,50 @@ function BtcfsReading({ uri, network }: { uri: string; network: string }) {
   );
 }
 
+/**
+ * The object's picture where the head shows it (OB-14). Where it is not on CKB, the plate that says
+ * where it is and loads it on the reader's click (`OffChainPicture`; polish 2026-11-26, 4.6, ruling
+ * 5); where it is on CKB, the picture itself (`detectPreview`); else a placeholder. Omiga's page
+ * for the object is one quiet way onward under it (it was a filled "View image ↗" button, the way
+ * to see a picture the page did not draw: the plate's click is that way now).
+ */
 export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: ObjectMediaProps) {
   const network = useActiveNetwork();
   const omiga = omigaDobHref(object.typeScriptHash, network);
   const profile = object.mediaProfile;
-  const bitcoin = profile?.sources.filter((s) => s.scheme === 'btcfs') ?? [];
-  // PB-15: the box reads the first reference only, so its action stays under its title; the
-  // further ones are read in the disclosure that follows the box.
-  const [firstReference] = bitcoin;
+  const picture = objectPicture(profile, decoded?.traits);
+  // the inscription the plate names is read there; every other Bitcoin reference is read in the
+  // disclosure that follows the plate (PB-15)
+  const named =
+    picture?.kind === 'inscription'
+      ? picture.inscription
+      : picture?.kind === 'layered'
+        ? picture.layers[0]
+        : null;
+  const namedHere = (uri: string) => {
+    const one = parseBtcfsUri(uri);
+    return !!named && !!one && one.txid === named.txid && one.index === named.index;
+  };
   const bytes =
     contentHex === null
       ? undefined
       : Uint8Array.from(hexBytes(contentHex, object.sporeId), (b) => parseInt(b, 16));
-  const preview = bitcoin.length ? null : detectPreview(object.contentType, bytes, decoded);
+  const preview = picture ? null : detectPreview(object.contentType, bytes, decoded);
   return (
     <section aria-label="Object media" className="min-w-0 space-y-4">
       {/* F2 objects (OB-6): the composition badge and its sentence now open the page hero. */}
-      {firstReference ? (
-        // Lane P2's follow-up (item 2): where the picture comes from is a note after the way to
-        // the picture, in the quiet ink, said once (a copper box with a 22 px title over the
-        // facts, and a caption that said it again, made a missing picture the page's loudest
-        // words); the first reference's inscription after it, its raw URI in the disclosure
-        <figure className="m-0 min-w-0 space-y-3 text-center">
-          {omigaLink && omiga && <ViewImage href={omiga} />}
-          <figcaption className="text-small max-w-measure mx-auto min-w-0 space-y-1">
-            {/* the figure's caption, a sentence: the reading ink at 13 px (ink roles: it stood
-                quiet at 12 px, "a note under the figure") */}
-            <span className="text-text block">
-              Its image lives on Bitcoin; CKBadger reads CKB only and does not fetch it.
-            </span>
-            <BtcfsReading uri={firstReference.uri} network={network} />
-          </figcaption>
-        </figure>
+      {picture ? (
+        <OffChainPicture picture={picture} subject={`Object ${object.sporeId}`} />
       ) : preview ? (
-        <div className="space-y-4">
-          <div className="mx-auto max-w-[360px]">
-            <SporePreview
-              preview={preview}
-              physicality={profile?.tier === 'pure_ckb' ? 'onchain' : 'default'}
-            />
-          </div>
-          {omigaLink && omiga && <ViewImage href={omiga} />}
+        <div className="mx-auto max-w-[360px]">
+          <SporePreview
+            preview={preview}
+            physicality={profile?.tier === 'pure_ckb' ? 'onchain' : 'default'}
+          />
         </div>
       ) : (
         // Nothing renders here: a square placeholder with the class mark holds the place of the
-        // picture, and the way to see it is its centre.
+        // picture.
         <figure
           aria-label="No picture shown here"
           className="border-base-border m-0 flex aspect-square flex-col items-center justify-center gap-4 border p-6 text-center"
@@ -183,8 +135,14 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
               ? 'Decode pending · awaiting DOB execution.'
               : 'No renderable media available.'}
           </p>
-          {omigaLink && omiga && <ViewImage href={omiga} />}
         </figure>
+      )}
+      {omigaLink && omiga && (
+        <p className="text-small max-w-measure">
+          <ExternalLink look="onward" href={omiga}>
+            Omiga’s page for it
+          </ExternalLink>
+        </p>
       )}
       {profile && (
         // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
@@ -204,8 +162,8 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
                   </span>
                   {/* only the raw URI breaks anywhere; the words around it break between them */}
                   <div className="break-all">{s.uri}</div>
-                  {/* A further Bitcoin reference is read here, where the box no longer does. */}
-                  {s.scheme === 'btcfs' && s !== firstReference && (
+                  {/* A Bitcoin reference the plate does not name is read here. */}
+                  {s.scheme === 'btcfs' && !namedHere(s.uri) && (
                     <div className="mt-1">
                       <BtcfsReading uri={s.uri} network={network} />
                     </div>

@@ -71,7 +71,9 @@ API:
 - Collection activity and transaction feeds append `/activity-feed` or `/transactions` to
   `/spore/clusters/{id}`, `/assets/objects/{id}` or `/assets/identities/{aliasOrId}`.
   `/assets/identities/did/pds` groups current canonical DID document endpoints; an identity may
-  name multiple endpoints. Bitcoin-backed media remains a link, not an embedded remote preview.
+  name multiple endpoints. An object's media that is not on CKB (a Bitcoin inscription, a web
+  file) is named on its page and fetched only on the reader's click, never on page load; nothing
+  is remembered. An inscription is read from its Bitcoin transaction and checked by its id.
 - Exact live-cell inventory: `/api/{network}/v1/cells/live-summary`; the three class counters are
   mutually exclusive, `dataBearing` is orthogonal, and `tip.block`/`tip.hash` is locally
   verifiable. The endpoint is a fixed-size point read and returns 503 until a canonical snapshot
