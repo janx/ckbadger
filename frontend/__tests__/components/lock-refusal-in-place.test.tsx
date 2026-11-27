@@ -251,12 +251,14 @@ describe('a refused lock fails its part, in its place', () => {
         hasMore: false,
         nextCursor: null,
         firstRank: 1,
+        // the live items the ranking holds (lane K, 4.3), its rows' sum here
+        liveItems: 2,
       })
     );
     render(
       <main>
         <h1>The collection page</h1>
-        <CollectionHolders assetClass="objects" load={load} queryKey="refused" />
+        <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="refused" />
       </main>
     );
     // third round (re-pinned on purpose, the coordinator's item 4): said where (the collection,

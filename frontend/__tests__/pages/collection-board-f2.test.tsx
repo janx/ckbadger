@@ -238,10 +238,14 @@ it('orders sections as the board: History after the metrics, Objects, Who holds 
     .filter((t) => ['Objects', 'History', 'Who holds it', 'Activity'].includes(t ?? ''));
   expect(heads).toEqual(['History', 'Objects', 'Who holds it', 'Activity']);
   const holders = screen.getByRole('region', { name: 'Who holds it' });
-  expect(holders.parentElement).toHaveClass('lg:grid-cols-2');
-  expect(holders.parentElement).toContainElement(
-    screen.getByRole('region', { name: 'Recent activity' })
-  );
+  // re-pinned on purpose (lane K, 4.3): who holds it takes the section's width, the token's board,
+  // and the recent activity stands under it (they were two halves of one row: the holders a
+  // column of phone rows, the activity's way onward 650 px from its rows)
+  expect(holders.parentElement).not.toHaveClass('lg:grid-cols-2');
+  expect(holders.parentElement).toHaveClass('flex-col');
+  const recent = screen.getByRole('region', { name: 'Recent activity' });
+  expect(holders.parentElement).toContainElement(recent);
+  expect(holders.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Screen 3 is the shell's feed slot: lists of rows follow the tier-1 body, before tier 2.
   const tier1 = document.querySelector('[data-tier="1"]')!;
   expect(tier1.contains(holders)).toBe(false);

@@ -578,6 +578,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
         queryKey={`${kind}:${id}`}
         distribution={insights.data?.holderDistribution}
         assetClass={collectionClass}
+        unit={kind === 'identity' ? 'identities' : 'objects'}
         load={(p) =>
           kind === 'spore'
             ? api.getSporeClusterHolders(id, p)
@@ -681,11 +682,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
         )
       }
       metrics={<AssetMetrics items={objectsKind ? objectMetrics : identityMetrics} />}
-      // Main.dc.html screen 3: who holds it beside the recent activity — the shell's feed slot,
-      // after the tier-1 body (lists of rows follow the domain, as on every asset page).
+      // Who holds it at the section's width, the token's board (lane K, 4.3: it stood in half the
+      // row as a column of phone rows), and the recent activity under it with its own way onward
+      // under its own rows — the shell's feed slot, after the tier-1 body.
       feed={
         objectsKind ? (
-          <div className="grid min-w-0 items-start gap-x-16 gap-y-12 lg:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-12">
             {holdersRegion}
             <AssetFeed
               queryKey={`${kind}:${id}`}

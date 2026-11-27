@@ -201,9 +201,13 @@ describe('a "Lock" column reads the lock off the holder’s address, and is neve
         hasMore: false,
         nextCursor: null,
         firstRank: 1,
+        // the live items the ranking holds (lane K, 4.3), its rows' sum here
+        liveItems: 6,
       })
     );
-    render(<CollectionHolders assetClass="objects" load={load} queryKey="not-indexed" />);
+    render(
+      <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="not-indexed" />
+    );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     const { cells, minWidth } = lockColumn(table);
     for (const cell of cells) expect(cell.textContent?.trim()).not.toBe('');

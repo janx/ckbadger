@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/lock-kind';
 import { SaidOnce, onEveryRow } from '@/components/asset/said-once';
 import { useQuery } from '@tanstack/react-query';
-import type { CollectionHolder, RankedCursorPage } from '@/lib/api';
+import type { CollectionHolder, CollectionHoldersPage } from '@/lib/api';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { usePageSize } from '@/hooks/usePageSize';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
@@ -25,6 +25,16 @@ import { Pager } from '@/components/ui/pager';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { listTotal } from '@/components/asset/token-holders';
 import { CLASS_COLORS, type AssetClass } from '@/lib/design-tokens';
+import { ConcentrationBar } from '@/components/ui/concentration-bar';
+import {
+  HolderBoard,
+  holderGroupNames,
+  holderShare,
+  holderShareColumn,
+  holderShareScale,
+  type HolderShare,
+} from '@/components/asset/who-holds-it';
+import { formatShareTick } from '@/components/ui/share-bar';
 import {
   AlignedBar,
   BAR_FIGURE_GAP,
@@ -32,7 +42,6 @@ import {
   ScaleHeader,
 } from '@/components/ui/aligned-bar';
 import { resourceScale } from '@/components/blocks/block-visual';
-import { formatTick } from '@/lib/chart-ticks';
 import { HolderPhoneRow } from '@/components/asset/holder-phone-row';
 import { PhoneRow } from '@/components/ui/phone-row';
 import { countNoun } from '@/lib/format-count';
@@ -53,11 +62,39 @@ export interface CollectionHoldersProps {
   load: (params: {
     limit?: number;
     cursor?: string;
-  }) => Promise<RankedCursorPage<CollectionHolder>>;
+  }) => Promise<CollectionHoldersPage<CollectionHolder>>;
   queryKey: string;
   distribution?: readonly { range: string; holders: number; items: number }[];
   /** F2 objects (OB-C7), PB-12: the counts are bars in the collection's class colour. */
   assetClass: BarClass;
+  /**
+   * What the collection collects, its own unit (lane K, 4.3): a cluster's or a class's objects,
+   * an identity collection's identities. The counts' heads, the share bar and the phone rows say it.
+   */
+  unit: CollectionUnit;
+}
+
+/** A collection's unit, plural and singular. */
+export type CollectionUnit = 'objects' | 'identities';
+const UNIT_WORDS: Record<CollectionUnit, { one: string; many: string; head: string }> = {
+  objects: { one: 'object', many: 'objects', head: 'Objects' },
+  identities: { one: 'identity', many: 'identities', head: 'Identities' },
+};
+
+/**
+ * A holders' page as it is read: ranked (`rankedRead`), and its `liveItems`, the whole a holder's
+ * share is of, refused where the API sends none (older than the page) or no count.
+ */
+export function holdersRead(
+  read: CollectionHoldersPage<CollectionHolder>,
+  list: string
+): CollectionHoldersPage<CollectionHolder> {
+  const live: unknown = (read as { liveItems?: unknown }).liveItems;
+  if (live === undefined)
+    throw new Error(`${list}: the API sends no liveItems: it is older than this page`);
+  if (typeof live !== 'number' || !Number.isSafeInteger(live) || live < 0)
+    throw new Error(`${list}: liveItems ${JSON.stringify(live)} is not a count`);
+  return rankedRead(read, list);
 }
 
 /** The asset classes a row bar can be drawn in (`AlignedBar` tones). */
@@ -66,8 +103,9 @@ type BarClass = Extract<AssetClass, 'tokens' | 'objects' | 'identities' | 'dao'>
 /**
  * Line 1 of a collection's holder on a phone (the phone-rows board's head()): a rank of two digits in
  * its 22 px box, the holder's address at the tight size and the key's 14 px (92.4), the 12 px between
- * the parts and the most objects one holder holds of one collection, "999,999 " at 14 px (67.2) and
- * "items" at 13 px (39; WIDEST_HELD_ITEMS): 232.6 of a 360 px phone's 328 px line.
+ * the parts and the most one holder holds of one collection, "999,999 " at 14 px (67.2) and its
+ * unit's widest word, "identities" at 13 px (78; WIDEST_HELD_ITEMS): 271.6 of a 360 px phone's
+ * 328 px line.
  */
 const COLLECTION_HOLDER_PHONE_HEAD_PX = phoneHead(
   'collection holders',
@@ -75,7 +113,7 @@ const COLLECTION_HOLDER_PHONE_HEAD_PX = phoneHead(
     textPx(shortChars(SHORT_FORMS.tight.address), fontPx('body')) +
     PHONE_PART_GAP_PX +
     textPx(`${WIDEST_HELD_ITEMS} `.length, fontPx('body')) +
-    textPx('items'.length, fontPx('small'))
+    textPx(Math.max(...Object.values(UNIT_WORDS).map((w) => w.many.length)), fontPx('small'))
 );
 
 /**
@@ -151,7 +189,9 @@ function ScopedCollectionHolders({
   queryKey,
   distribution,
   assetClass,
+  unit,
 }: CollectionHoldersProps) {
+  const words = UNIT_WORDS[unit];
   const [all, setAll] = useState(false);
   // "All holders" pages by the list size (R2: twenty below md); the top ten stay ten.
   const allPageSize = usePageSize(ENTITY_PAGE_SIZE);
@@ -164,16 +204,19 @@ function ScopedCollectionHolders({
   // The top ten, read whether the list is folded or open: the fold's count is theirs, and folding
   // back finds them read, so the fold's one button never waits on a read (lane P2's follow-up,
   // item 10: the loading list unmounted it and the focus fell to the page)
-  // each page ranked by its route (lane exactness, part B5: `firstRank`, refused where missing)
+  // each page ranked by its route (lane exactness, part B5: `firstRank`, refused where missing),
+  // and its whole, the live items the ranking holds (lane K: `liveItems`, refused where missing)
   const ranked = `the holders of collection ${queryKey}`;
   const top = useQuery({
     queryKey: ['collection-holders', queryKey, 'top'],
-    queryFn: () => load({ limit: 10, cursor: undefined }).then((r) => rankedRead(r, ranked)),
+    queryFn: () => load({ limit: 10, cursor: undefined }).then((r) => holdersRead(r, ranked)),
   });
   // all holders, in pages of the walk
   const allHolders = useQuery({
     queryKey: ['collection-holders', queryKey, 'all', pagination.cursor, limit],
-    queryFn: pagination.ask((cursor) => load({ limit, cursor }).then((r) => rankedRead(r, ranked))),
+    queryFn: pagination.ask((cursor) =>
+      load({ limit, cursor }).then((r) => holdersRead(r, ranked))
+    ),
     enabled: all,
   });
   const holders = all ? allHolders : top;
@@ -217,6 +260,16 @@ function ScopedCollectionHolders({
       className="[&>span]:text-small [&_a]:text-text-bright [&>span]:leading-row [&_a]:leading-row max-w-full flex-nowrap whitespace-nowrap [&>span]:py-0"
     />
   );
+  /**
+   * A holder's share of the live items its own page's ranking holds (`liveItems`, the same read):
+   * "2,881 of 5,040" is stated, 57.16% (lane K, 4.3: the column of bars on a 0–3k axis printed none).
+   */
+  const shareOf = (holder: CollectionHolder): HolderShare =>
+    holderShare(
+      count(holder.itemCount, 'holder item count'),
+      BigInt(holders.data!.liveItems),
+      `${ranked}: a holder of ${holder.itemCount} of ${holders.data!.liveItems} live ${words.many}`
+    );
   const holderTitle = (holder: CollectionHolder) =>
     [
       `#${rank(holder)}`,
@@ -225,9 +278,9 @@ function ScopedCollectionHolders({
         `${holder.ownerHashPrefix ?? holderKey(holder)} (unresolved)`,
       // what its Lock cell says, from the one decision (B4)
       lockText(holder),
-      `${holder.itemCount.toLocaleString('en-US')} ${countNoun(holder.itemCount, 'item', 'items')}`,
+      `${holder.itemCount.toLocaleString('en-US')} ${countNoun(holder.itemCount, words.one, words.many)}`,
+      `${shareOf(holder).text} of ${words.many}`,
     ].join(' · ');
-  const listed = holders.data?.data ?? [];
   // "All holders" pages through the list; the top ten are one page
   const holdersAt =
     all && allHolders.data
@@ -237,11 +290,15 @@ function ScopedCollectionHolders({
   // what a holder's Lock cell says, from the one decision (B4)
   const lockText = (holder: CollectionHolder) => lockWordsText(rowLock(holder, 'column')!, 'row');
   /**
-   * The holders' columns; `sameLock` (lane P2's follow-up, item 3): a lock the same on every row of
+   * The holders' columns, the token's (lane K, 4.3): rank, holder, lock, what it holds and its
+   * share, one line a row. `sameLock` (lane P2's follow-up, item 3): a lock the same on every row of
    * the page (an identity collection's holders, every one ".bit Lock") is no column, said once over
-   * the list, and the holder takes what the container gives beyond the sum.
+   * both tables, and the holder takes what the container gives beyond the sum.
    */
-  const columnsOf = (sameLock: boolean): ListColumn<CollectionHolder>[] => [
+  const columnsOf = (
+    sameLock: boolean,
+    rows: readonly CollectionHolder[]
+  ): ListColumn<CollectionHolder>[] => [
     {
       key: 'rank',
       label: '#',
@@ -269,15 +326,23 @@ function ScopedCollectionHolders({
       render: (holder) => party(holder, 'row'),
     },
     ...(sameLock ? [] : [lockColumn]),
-    countColumn(
-      'items',
-      'Items',
-      listed,
-      (holder) => holder.itemCount,
-      assetClass,
-      WIDEST_HELD_ITEMS,
-      true
-    ),
+    {
+      key: 'items',
+      label: words.head,
+      // What one holder holds, "999,999" (WIDEST_HELD_ITEMS, 54.6 at 13 px), or the head's word
+      // ("Identities", 72 at 12 px), the wider, and the gap.
+      minWidth: columnPx(
+        Math.max(cell(WIDEST_HELD_ITEMS.length), textPx(words.head.length, fontPx('meta'))) +
+          CELL_GAP_PX
+      ),
+      numeric: true,
+      render: (holder) => (
+        <span>
+          <AssetCount value={holder.itemCount} />
+        </span>
+      ),
+    },
+    holderShareColumn({ rows, share: shareOf, of: words.many, tone: assetClass }),
   ];
   const lockColumn: ListColumn<CollectionHolder> = {
     key: 'lock',
@@ -304,10 +369,12 @@ function ScopedCollectionHolders({
       </span>
     ),
   };
-  // the distribution's columns, built while its column is drawn (inside its part)
-  const bucketColumnsOf = (): ListColumn<
-    NonNullable<CollectionHoldersProps['distribution']>[number]
-  >[] => [
+  // the distribution's columns, built while its column is drawn (inside its part): what a range
+  // holds, how many hold it, what they hold in all and its share of the whole (lane K, 4.3: the
+  // token's bands state a share on every row)
+  const bucketColumnsOf = (
+    itemsTotal: bigint
+  ): ListColumn<NonNullable<CollectionHoldersProps['distribution']>[number]>[] => [
     {
       key: 'range',
       label: 'Holds',
@@ -331,10 +398,13 @@ function ScopedCollectionHolders({
     ),
     {
       key: 'items',
-      label: 'Items',
-      // A range's items under a million, "999,999" (54.6 at 13 px); the last column, no gap after
-      // it. It was 100.
-      minWidth: columnPx(cell(WIDEST_HELD_ITEMS.length)),
+      label: words.head,
+      // A range's items under a million, "999,999" (54.6 at 13 px), or the head's word, the
+      // wider, and the gap.
+      minWidth: columnPx(
+        Math.max(cell(WIDEST_HELD_ITEMS.length), textPx(words.head.length, fontPx('meta'))) +
+          CELL_GAP_PX
+      ),
       numeric: true,
       render: (bucket) => (
         <span>
@@ -342,182 +412,240 @@ function ScopedCollectionHolders({
         </span>
       ),
     },
+    {
+      key: 'share',
+      label: 'Share',
+      // "100.00%" (7 characters at 13 px, 54.6), wider than the head's word; the last column, no
+      // gap after it.
+      minWidth: columnPx(Math.max(cell('100.00%'.length), textPx('Share'.length, fontPx('meta')))),
+      numeric: true,
+      render: (bucket) => (
+        <span>{holderShare(count(bucket.items, 'bucket items'), itemsTotal, 'x').text}</span>
+      ),
+    },
   ];
-  return (
-    <DetailSection title="Who holds it">
-      <div
-        className={
-          distribution ? 'grid min-w-0 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'min-w-0'
-        }
-      >
-        <div className="min-w-0">
-          <div id={listId} className="min-w-0">
-            {holders.data ? (
-              <>
-                <AssetReadState error={holders.error} label="collection holders" retained />
-                {/* a refusal while the holders are drawn fails their table in its place (D7) */}
-                <PartReadBoundary
-                  what="the collection holders"
-                  where={holdersWhere}
-                  render={() => {
-                    for (const holder of holders.data!.data) {
-                      holderKey(holder);
-                      count(holder.itemCount, 'holder item count');
-                    }
-                    const rows = holders.data!.data;
-                    const sameLock = onEveryRow(rows, lockText);
-                    return (
-                      <>
-                        {sameLock && (
-                          <SaidOnce
-                            count={rows.length}
-                            singular="holder"
-                            parts={[
-                              <LockWordsView
-                                key="lock"
-                                words={namedLockWords(rowLockFacts(rows[0]), 'sentence')}
-                                size="row"
-                                className="text-text"
-                              />,
-                            ]}
-                          />
-                        )}
-                        <ListTable
-                          label={all ? 'All collection holders' : 'Top 10 collection holders'}
-                          columns={wordHeads(columnsOf(sameLock))}
-                          rows={holders.data.data}
-                          rowKey={holderKey}
-                          empty="No current holders."
-                          density="row"
-                          rowTitle={holderTitle}
-                          mobileRow={(holder, wide) => {
-                            // R7: the table's scale for its Items bars — the page's rounded maximum.
-                            const scale = resourceScale(listed.map((h) => h.itemCount));
-                            return (
-                              <HolderPhoneRow
-                                rank={rank(holder)}
-                                party={party(holder, phoneSize)}
-                                lock={(() => {
-                                  // no part where the row names no lock (B4), nor where every row
-                                  // of the page names the same, said once over the list
-                                  const words = sameLock ? null : rowLock(holder, 'inline');
-                                  return words && <LockWordsView words={words} size={phoneSize} />;
-                                })()}
-                                amount={
-                                  <span className="whitespace-nowrap">
-                                    <AssetCount value={holder.itemCount} />{' '}
-                                    <span className="text-text-dim text-small">
-                                      {countNoun(holder.itemCount, 'item', 'items')}
-                                    </span>
-                                  </span>
-                                }
-                                bar={{
-                                  value: holder.itemCount,
-                                  scale,
-                                  color: CLASS_COLORS[assetClass],
-                                }}
-                                axis={listed[0] === holder ? formatTick(scale, scale) : undefined}
-                                head={COLLECTION_HOLDER_PHONE_HEAD_PX}
-                                wide={wide}
-                              />
-                            );
-                          }}
-                        />
-                      </>
-                    );
-                  }}
-                />
-              </>
-            ) : (
-              <AssetReadState error={holders.error} read={holders} label="collection holders" />
-            )}
-          </div>
-          {top.data && (all || top.data.hasMore) && (
-            // the list's one disclosure control (FoldToggle, lane P1): "all 522 holders ↓", the
-            // count the top ten's own response states, opens the list in place; "fewer ↑" folds
-            // it back. It stays mounted while the list loads and keeps the focus; the pager stands
-            // over it, a ranked list in pages, every figure the response's
-            <div className="mt-3 space-y-1">
-              {holdersAt && <Pager mode="pages" label="holders" {...holdersAt} />}
-              <FoldToggle
-                open={all}
-                count={listTotal(top.data, `the holders of collection ${queryKey}`)}
-                singular="holder"
-                controls={listId}
-                onToggle={showAll}
-              />
-            </div>
-          )}
-        </div>
-        {distribution && (
-          <div className="min-w-0">
-            {/* a distribution that breaks its invariants fails this column in place (D7) */}
+  /**
+   * The share bar (lane K, 4.3): the largest holder, the next nine, the others, of the live items
+   * the top ten's own read states (its ranking's `liveItems`). Null where nothing is held.
+   */
+  const shareBar = (read: CollectionHoldersPage<CollectionHolder>) => {
+    if (read.firstRank !== 1)
+      throw new Error(`${ranked}: the top ten start at rank ${read.firstRank}`);
+    const total = BigInt(read.liveItems);
+    if (total === BigInt(0)) return null;
+    const held = read.data.map((holder) => count(holder.itemCount, 'holder item count'));
+    const topTen = held.reduce((sum, n) => sum + n, BigInt(0));
+    if (topTen > total)
+      throw new Error(`${ranked}: the top ten hold ${topTen} of ${total} live ${words.many}`);
+    const [largest, nextNine, others] = holderGroupNames(listTotal(read, ranked));
+    return (
+      <ConcentrationBar
+        label={`Share of ${words.many}`}
+        assetClass={assetClass}
+        total={total}
+        groups={[
+          { label: largest, value: held[0] ?? BigInt(0) },
+          { label: nextNine, value: topTen - (held[0] ?? BigInt(0)) },
+          { label: others, value: total - topTen },
+        ]}
+      />
+    );
+  };
+  const holdersTable = (
+    <div className="min-w-0">
+      <div id={listId} className="min-w-0">
+        {holders.data ? (
+          <>
+            <AssetReadState error={holders.error} label="collection holders" retained />
+            {/* a refusal while the holders are drawn fails their table in its place (D7) */}
             <PartReadBoundary
-              what="the holder distribution"
-              where={`collection ${queryKey}`}
+              what="the collection holders"
+              where={holdersWhere}
               render={() => {
-                const totals = totalsOf();
-                const bucketColumns = bucketColumnsOf();
-                // The list (server-cached up to 30 s) and the distribution are separate reads:
-                // when a page lists more holders than the distribution counts, say so and show
-                // both (#6).
-                const readsDiffer =
-                  !!holders.data && BigInt(holders.data.data.length) > totals.holders;
+                for (const holder of holders.data!.data) {
+                  holderKey(holder);
+                  count(holder.itemCount, 'holder item count');
+                }
+                const rows = holders.data!.data;
+                const sameLock = onEveryRow(rows, lockText);
+                const scale = holderShareScale(rows.map(shareOf));
                 return (
-                  <>
-                    {/* no "Full collection: N holders · M items" over the table: the holders
-                        are the page's Holders fact and the items its figure (polish lane H, 2.3) */}
-                    {readsDiffer && (
-                      <p role="note" className="text-text text-small max-w-measure mb-2">
-                        The holder list ({holders.data!.data.length.toLocaleString('en-US')} shown)
-                        and the distribution ({totals.holders.toLocaleString('en-US')} holder
-                        {totals.holders === BigInt(1) ? '' : 's'}) were read at different moments.
-                      </p>
-                    )}
-                    <ListTable
-                      label="Holders by how many items they hold"
-                      columns={wordHeads(bucketColumns)}
-                      rows={distribution}
-                      rowKey={(bucket) => bucket.range}
-                      empty="No current holders."
-                      density="row"
-                      mobileRow={(bucket) => (
-                        <PhoneRow
-                          testId="holder-bucket-row-mobile"
-                          lines={[
-                            {
-                              key: 'range',
-                              tone: 'body',
-                              left: (
-                                <>
-                                  holds {bucket.range}
-                                  <span className="text-text-dim">
-                                    {' · '}
-                                    <AssetCount value={bucket.items} />{' '}
-                                    {countNoun(bucket.items, 'item', 'items')}
-                                  </span>
-                                </>
-                              ),
-                              right: (
-                                <span className="inline-flex items-center gap-1.5">
-                                  {bucketColumns[1].render(bucket)}
-                                  <span className="text-text-dim">
-                                    {countNoun(bucket.holders, 'holder', 'holders')}
-                                  </span>
-                                </span>
-                              ),
-                            },
-                          ]}
+                  <ListTable
+                    label={all ? 'All collection holders' : 'Top 10 collection holders'}
+                    columns={wordHeads(columnsOf(sameLock, rows))}
+                    rows={rows}
+                    rowKey={holderKey}
+                    empty="No current holders."
+                    density="row"
+                    rowTitle={holderTitle}
+                    mobileRow={(holder, wide) => {
+                      const share = shareOf(holder);
+                      return (
+                        <HolderPhoneRow
+                          rank={rank(holder)}
+                          party={party(holder, phoneSize)}
+                          lock={(() => {
+                            // no part where the row names no lock (B4), nor where every row of
+                            // the page names the same, said once over the list
+                            const lockWords = sameLock ? null : rowLock(holder, 'inline');
+                            return (
+                              lockWords && <LockWordsView words={lockWords} size={phoneSize} />
+                            );
+                          })()}
+                          amount={
+                            <span className="whitespace-nowrap">
+                              <AssetCount value={holder.itemCount} />{' '}
+                              <span className="text-text-dim text-small">
+                                {countNoun(holder.itemCount, words.one, words.many)}
+                              </span>
+                            </span>
+                          }
+                          share={share.text}
+                          // R7: the table's one scale for its share bars
+                          bar={{
+                            value: share.hundredths,
+                            scale,
+                            color: CLASS_COLORS[assetClass],
+                          }}
+                          axis={rows[0] === holder ? formatShareTick(scale) : undefined}
+                          head={COLLECTION_HOLDER_PHONE_HEAD_PX}
+                          wide={wide}
                         />
-                      )}
-                    />
-                  </>
+                      );
+                    }}
+                  />
                 );
               }}
             />
-          </div>
+          </>
+        ) : (
+          <AssetReadState error={holders.error} read={holders} label="collection holders" />
         )}
       </div>
+      {top.data && (all || top.data.hasMore) && (
+        // the list's one disclosure control (FoldToggle, lane P1): "all 522 holders ↓", the
+        // count the top ten's own response states, opens the list in place; "fewer ↑" folds
+        // it back. It stays mounted while the list loads and keeps the focus; the pager stands
+        // over it, a ranked list in pages, every figure the response's
+        <div className="mt-3 space-y-1">
+          {holdersAt && <Pager mode="pages" label="holders" {...holdersAt} />}
+          <FoldToggle
+            open={all}
+            count={listTotal(top.data, `the holders of collection ${queryKey}`)}
+            singular="holder"
+            controls={listId}
+            onToggle={showAll}
+          />
+        </div>
+      )}
+    </div>
+  );
+  // A lock the same on every holder of the page is said once, over both tables: the pair's one
+  // head line (lane K, 4.9: it stood over the holders' table alone, so the distribution's head
+  // stood 28 px above the holders').
+  const said = (() => {
+    const rows = holders.data?.data;
+    if (!rows || rows.length === 0 || !onEveryRow(rows, lockText)) return undefined;
+    return (
+      <SaidOnce
+        count={rows.length}
+        singular="holder"
+        parts={[
+          <LockWordsView
+            key="lock"
+            words={namedLockWords(rowLockFacts(rows[0]), 'sentence')}
+            size="row"
+            className="text-text"
+          />,
+        ]}
+      />
+    );
+  })();
+  const bands = distribution && (
+    // a distribution that breaks its invariants fails this column in place (D7)
+    <PartReadBoundary
+      what="the holder distribution"
+      where={`collection ${queryKey}`}
+      render={() => {
+        const totals = totalsOf();
+        const bucketColumns = bucketColumnsOf(totals.items);
+        // The list (server-cached up to 30 s) and the distribution are separate reads:
+        // when a page lists more holders than the distribution counts, say so and show
+        // both (#6).
+        const readsDiffer = !!holders.data && BigInt(holders.data.data.length) > totals.holders;
+        return (
+          <>
+            {/* no "Full collection: N holders · M items" over the table: the holders
+                are the page's Holders fact and the items its figure (polish lane H, 2.3) */}
+            {readsDiffer && (
+              <p role="note" className="text-text text-small max-w-measure mb-2">
+                The holder list ({holders.data!.data.length.toLocaleString('en-US')} shown) and the
+                distribution ({totals.holders.toLocaleString('en-US')} holder
+                {totals.holders === BigInt(1) ? '' : 's'}) were read at different moments.
+              </p>
+            )}
+            <ListTable
+              label={`Holders by how many ${words.many} they hold`}
+              columns={wordHeads(bucketColumns)}
+              rows={distribution}
+              rowKey={(bucket) => bucket.range}
+              empty="No current holders."
+              density="row"
+              mobileRow={(bucket) => (
+                <PhoneRow
+                  testId="holder-bucket-row-mobile"
+                  lines={[
+                    {
+                      key: 'range',
+                      tone: 'body',
+                      left: (
+                        <>
+                          holds {bucket.range}
+                          <span className="text-text-dim">
+                            {' · '}
+                            <AssetCount value={bucket.items} />{' '}
+                            {countNoun(bucket.items, words.one, words.many)}
+                            {' · '}
+                            {bucketColumns[3].render(bucket)}
+                          </span>
+                        </>
+                      ),
+                      right: (
+                        <span className="inline-flex items-center gap-1.5">
+                          {bucketColumns[1].render(bucket)}
+                          <span className="text-text-dim">
+                            {countNoun(bucket.holders, 'holder', 'holders')}
+                          </span>
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            />
+          </>
+        );
+      }}
+    />
+  );
+  return (
+    <DetailSection title="Who holds it">
+      {/* the token's board (lane K, 4.3): the share bar, the line said once, the holders and the
+          distribution beside them */}
+      <HolderBoard
+        share={
+          top.data && (
+            <PartReadBoundary
+              what={`the share of ${words.many}`}
+              where={`collection ${queryKey}`}
+              render={() => shareBar(top.data!)}
+            />
+          )
+        }
+        over={said}
+        holders={holdersTable}
+        bands={bands || undefined}
+      />
     </DetailSection>
   );
 }
