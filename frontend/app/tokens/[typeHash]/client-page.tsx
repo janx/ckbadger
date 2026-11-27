@@ -1,5 +1,6 @@
 'use client';
 import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
+import { NoBreak } from '@/components/ui/no-break';
 import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
@@ -304,9 +305,14 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
                     , {unitNode(formatCount(other.holdersCount, 'holder'))}
                   </span>
                 ))}
-                . Tell them apart by type hash; this one is{' '}
-                {/* U-16: the shortened type hash is one unit; a note: prose, the row size (R9) */}
-                <ShortId value={t.typeScriptHash} kind="hash" size="row" />.
+                . Tell them apart by type hash; this one{' '}
+                {/* U-16: the shortened type hash is one unit; a note: prose, the row size (R9).
+                    "is", the hash and the full stop are one unit a line never breaks inside (the
+                    wrap rule's NoBreak; polish lane L: at 390 the hash stood alone on the last
+                    line, a widow `pretty` cannot pull a word down to) */}
+                <NoBreak>
+                  is <ShortId value={t.typeScriptHash} kind="hash" size="row" />.
+                </NoBreak>
               </p>
             )
           )}
