@@ -1,4 +1,5 @@
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
+import { dotcellActionWord, eventHeadword } from '@/lib/event-words';
 
 /** `.bit` ActionData actions in the identity boards' words (IdentityBit, ID-C1 / ID-C4). */
 export const DOTBIT_ACTION_HEADLINES: Record<string, string> = {
@@ -20,15 +21,13 @@ const NEIGHBOUR_HEADLINES: Record<NonNullable<ItemFeedContext['ringRelink']>['by
 
 /**
  * A `.cell` action in words, the one writer of them (the page-phase review's NOTE 6: the feeds and
- * the boards each kept one). `ring_relink` is the indexer's own record of a ring pointer rewrite
- * nothing else in the transaction explains: what was done is the pointer's change; the name whose
- * pointer changed is a fact of the action, said in its note (`protocolActionNoteFacts`), never in
- * the label a feed's fold compares.
+ * the boards each kept one): the vocabulary's (`lib/event-words.ts`, polish lane L, 6.2: it wrote the
+ * raw action, ".cell · register", beside the boards' "Registered"). `ring_relink` is the indexer's own
+ * record of a ring pointer rewrite nothing else in the transaction explains: what was done is the
+ * pointer's change; the name whose pointer changed is a fact of the action, said in its note
+ * (`protocolActionNoteFacts`), never in the label a feed's fold compares.
  */
-export function dotcellActionLabel(action: string): string {
-  if (action === 'ring_relink') return 'ring pointer changed';
-  return action.replace(/_/g, ' ');
-}
+export const dotcellActionLabel = dotcellActionWord;
 
 export interface ItemFeedHeadline {
   text: string;
@@ -121,7 +120,9 @@ export function itemFeedHeadline(
   }
   if (item.protocolName && context.protocolActions.length)
     return {
-      text: `${item.protocolName} · ${context.protocolActions.map((action) => dotcellActionLabel(action)).join(', ')}`,
+      text: sentence(context.protocolActions.map((action) => dotcellActionLabel(action))).join(
+        ', '
+      ),
       neighbour,
     };
   // Round 3 (R-11): the API compared the did:ckb documents' handles; only `true` is a fact to say.
@@ -149,19 +150,22 @@ export function itemFeedHeadline(
  */
 export const IDENTITY_ACTION_WORDS = {
   did_ckb: {
-    mint: 'Created',
+    // the protocol's own words for being made, changing hands and ending, the vocabulary's
+    // (polish lane L, 6.2)
+    mint: eventHeadword('did_ckb', 'create'),
     update: 'Document updated',
     'update.handleChanged': 'Handle changed',
-    transfer: 'Transferred',
-    burn: 'Burned',
+    transfer: eventHeadword('did_ckb', 'transfer'),
+    burn: eventHeadword('did_ckb', 'end'),
   },
   bit_cell: {
-    mint: 'Minted as a .bit Cell',
+    // "Minted", the vocabulary's word (it was "Minted as a .bit Cell", a phrase among words)
+    mint: eventHeadword('bit_cell', 'create'),
     update: 'Updated',
     // The cell's lock is unchanged (R2b-b-19 versionDiff.ownerChanged === false): its owner did it.
     'update.sameOwner': 'Updated by its owner',
-    transfer: 'Transferred',
-    burn: 'Burned',
+    transfer: eventHeadword('bit_cell', 'transfer'),
+    burn: eventHeadword('bit_cell', 'end'),
   },
 } as const satisfies Record<string, Record<string, string>>;
 

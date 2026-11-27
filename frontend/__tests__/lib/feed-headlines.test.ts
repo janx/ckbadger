@@ -141,8 +141,9 @@ describe('itemFeedHeadline · .bit board wording (ID-C1, ID-C4)', () => {
 describe('itemFeedHeadline · other standards', () => {
   const cell = { kind: 'identity', protocolName: '.cell' } as const;
   it('keeps the .cell mapping and dims exactly the rows the API says a neighbour acted on', () => {
+    // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's
     expect(itemFeedHeadline(itemCtx({ protocolActions: ['edit_records'] }), [], TX, cell)).toEqual({
-      text: '.cell · edit records',
+      text: 'Records edited',
       neighbour: false,
     });
     expect(
@@ -183,7 +184,8 @@ describe('identity standards word their coarse item action (ID-C1)', () => {
     const bitCell = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.bit_cell };
     expect(itemFeedHeadline(self('mint'), null, TX, did).text).toBe('Created');
     expect(itemFeedHeadline(self('update'), null, TX, did).text).toBe('Document updated');
-    expect(itemFeedHeadline(self('mint'), null, TX, bitCell).text).toBe('Minted as a .bit Cell');
+    // re-pinned on purpose (polish lane L, 6.2): the vocabulary's word, "Minted" (it was a phrase)
+    expect(itemFeedHeadline(self('mint'), null, TX, bitCell).text).toBe('Minted');
     expect(itemFeedHeadline(self('update'), null, TX, bitCell).text).toBe('Updated');
     // An action the standard has no word for keeps the generic, exact name.
     expect(itemFeedHeadline(self('renew'), null, TX, did).text).toBe('Identity renew');

@@ -94,9 +94,10 @@ describe('Shared asset feeds', () => {
     }) as ItemActivity;
   const cell = { kind: 'identity', protocolName: '.cell' } as const;
 
+  // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's (it was ".cell · edit records")
   it('names a .cell row by the protocol action the API attributes to this item (ID-C1, #5)', () => {
     expect(itemFeedHeadline(row({ protocolActions: ['edit_records'] }), cell)).toEqual({
-      text: '.cell · edit records',
+      text: 'Records edited',
       neighbour: false,
     });
     // A batch tx: another name's action comes first in protocolActions; it is not this row's.
@@ -109,19 +110,19 @@ describe('Shared asset feeds', () => {
         ],
       }
     );
-    expect(itemFeedHeadline(batch, cell).text).toBe('.cell · transfer');
+    expect(itemFeedHeadline(batch, cell).text).toBe('Transferred');
     // Several own actions in one tx, in order.
     expect(itemFeedHeadline(row({ protocolActions: ['buy', 'list'] }), cell)).toEqual({
-      text: '.cell · buy, list',
+      text: 'Bought, listed for sale',
       neighbour: false,
     });
     // A rewrite nothing else attributes is its own ring_relink action: named, and dimmed exactly
     // when the API says a neighbour acted (contracts §5.1 actedOn), never by a frontend rule.
     expect(
       itemFeedHeadline(row({ protocolActions: ['ring_relink'], actedOn: 'neighbour' }), cell)
-    ).toEqual({ text: '.cell · ring pointer changed', neighbour: true });
+    ).toEqual({ text: 'Ring pointer changed', neighbour: true });
     expect(itemFeedHeadline(row({ protocolActions: ['ring_relink'] }), cell)).toEqual({
-      text: '.cell · ring pointer changed',
+      text: 'Ring pointer changed',
       neighbour: false,
     });
   });
@@ -180,7 +181,7 @@ describe('Shared asset feeds', () => {
         }
       />
     );
-    const headline = await screen.findByText('.cell · edit records');
+    const headline = await screen.findByText('Records edited');
     expect(
       headline.closest('[data-role="headline"]')!.querySelector('[aria-label="identities class"]')
     ).not.toBeNull();

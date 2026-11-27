@@ -122,13 +122,14 @@ it('names a .cell ring_relink as the ring pointer it changed, without throwing',
   // re-pinned on purpose (the page-phase review's NOTE 6): the name is a fact of the action, not
   // what was done, so the label (the row's title, which the fold compares) carries none; the
   // note says it ("for apt.cell"). It read ".cell · ring pointer changed for apt.cell".
-  expect(protocolActionLabel(ringRelink)).toBe('.cell · ring pointer changed');
+  // re-pinned on purpose (polish lane L, 6.2): the action in the boards' voice, the vocabulary's
+  expect(protocolActionLabel(ringRelink)).toBe('.cell · Ring pointer changed');
   expect(protocolActionNoteParts(ringRelink, 'row', 'summary').map(textOf)).toEqual([
     'for apt.cell',
   ]);
   // A ring_relink names no participants and moves no items; it labels on its own.
   expect(protocolActionLabel({ ...ringRelink, metadata: { changes: ['next'] } })).toBe(
-    '.cell · ring pointer changed'
+    '.cell · Ring pointer changed'
   );
   expect(
     protocolActionNoteParts({ ...ringRelink, metadata: { changes: ['next'] } }, 'row', 'summary')
@@ -187,11 +188,11 @@ it('shows a register beside the ring_relink it caused in one transaction', () =>
     ],
   });
   render(<ActivityRow activity={activity} />);
-  expect(screen.getByText('.cell · register')).toBeInTheDocument();
+  expect(screen.getByText('.cell · Registered')).toBeInTheDocument();
   // re-pinned on purpose (NOTE 6): the name in the action's note, not its label
   // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
   // (`· ring`), so the words stand in two elements; the row reads them as one line
-  expect(screen.getByRole('article')).toHaveTextContent('.cell · ring pointer changed');
+  expect(screen.getByRole('article')).toHaveTextContent('.cell · Ring pointer changed');
   expect(screen.getByText('for apt.cell')).toBeInTheDocument();
   expect(screen.queryByTestId('activity-read-error')).not.toBeInTheDocument();
 });
