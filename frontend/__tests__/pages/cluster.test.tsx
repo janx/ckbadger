@@ -105,7 +105,8 @@ it('keeps live, created and burned counts separate and never adds the cluster ce
   // their cells hold beside it (consistency plan C12: the feed's word "burned").
   const hero = document.querySelector('[data-role="hero"]')!;
   expect(hero.querySelector('[data-role="figure"]')).toHaveTextContent(
-    'objects live8 all live · none burned'
+    // re-pinned on purpose (polish lane L's fix round, §2): Spore's own word for its end
+    'objects live8 all live · none melted'
   );
   // the hero's figure in the summary form (readability R5, re-pinned on purpose: was
   // "4,000.00000000")

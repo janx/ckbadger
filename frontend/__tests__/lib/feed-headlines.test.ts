@@ -33,7 +33,8 @@ describe('collectionFeedHeadline (OB-C13, OB-C14)', () => {
         TX,
         'spore'
       )
-    ).toBe('Transferred 12 · burned 1');
+      // re-pinned on purpose (polish lane L's fix round, §2): a Spore's end is melted, Spore's word
+    ).toBe('Transferred 12 · melted 1');
     expect(
       collectionFeedHeadline(
         ctx({ action: 'update', updated: 1, items: items('updated', 1) }),

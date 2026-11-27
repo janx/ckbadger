@@ -25,7 +25,9 @@ describe('one word per protocol per event (polish lane L, 6.2)', () => {
     expect(eventWord('m-nft', 'create')).toBe('issued');
     expect(eventWord('did_ckb', 'create')).toBe('created');
     expect(eventWord('dotbit', 'end')).toBe('recycled');
-    expect(eventWord('spore', 'end')).toBe('burned');
+    // the lead's decision in lane L's fix round (§2, by the brief's rule "each protocol keeps its own
+    // true word"): a Spore's end is melted, Spore's own word (it was "burned", the m-NFT's)
+    expect(eventWord('spore', 'end')).toBe('melted');
     expect(eventHeadword('bit_cell', 'create')).toBe('Minted');
     expect(eventHeadword('cluster', 'create')).toBe('Created');
   });

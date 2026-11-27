@@ -156,11 +156,11 @@ it('shows consumed capacity as exact zero and retains its final historical cell'
   vi.mocked(api.getItemCellVersions).mockResolvedValue(history);
   render(<SporeDetailPage sporeId={id} />);
   // Consistency plan C12 (old: "Melted" / "this melted object"): the feed's word, Spore's in the title.
-  expect(await screen.findByText('Burned')).toBeInTheDocument();
-  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the end is the vocabulary's word
-  // for a Spore, said in the sentence; the title said a second word for it, which a title may not
+  // re-pinned on purpose (polish lane L's fix round, §2): a Spore's end is melted, Spore's own word,
+  // in the pill and the sentence alike; the title said a second word for it, which a title may not
+  expect(await screen.findByText('Melted')).toBeInTheDocument();
   expect(
-    screen.getByText('No live cell holds capacity for this burned object.')
+    screen.getByText('No live cell holds capacity for this melted object.')
   ).not.toHaveAttribute('title');
   // Consistency plan C4: the zero is "0 CKB" (was "0.00000000"). re-pinned on purpose (lane P2's third round, item 1): the object page takes the asset pages' one pattern, the metric states CKB held and its split, and the section is headed "History" with its sentence and its versions, no display figure of its own (the capacity partition said the metric again)
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent(

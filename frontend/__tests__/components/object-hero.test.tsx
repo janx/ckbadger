@@ -260,9 +260,10 @@ it('pairs every composition tier with one sentence and keeps Live one style', ()
   rerender(<LiveBadge live={false} protocol="spore" />);
   // Re-pinned on purpose (readability R8, lane p-assets): a gone object's state reads in the
   // reading ink on a border that shows (it was the quiet ink on a border near the ground)
-  // polish lane L's fix round (READ-L L2): the gone pill says its protocol's end, the vocabulary's
-  expect(screen.getByText('Burned')).toHaveClass('text-text', 'border-text-dim');
-  expect(screen.getByText('Burned').className).not.toMatch(/text-text-dim|border-base-border/);
+  // polish lane L's fix round (READ-L L2): the gone pill says its protocol's end, the vocabulary's:
+  // a Spore is melted (the lead's decision, §2)
+  expect(screen.getByText('Melted')).toHaveClass('text-text', 'border-text-dim');
+  expect(screen.getByText('Melted').className).not.toMatch(/text-text-dim|border-base-border/);
 });
 
 it('lists readable traits only and reports hover', () => {

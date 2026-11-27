@@ -218,7 +218,8 @@ it('says what a melted object’s last cell held, in the past tense, under its H
   const history = await screen.findByRole('region', { name: 'History' });
   await screen.findByLabelText(/cell versions$/);
   const sentence = history.querySelector('[data-role="history-sentence"]')!;
-  expect(history).toHaveTextContent('No live cell holds capacity for this burned object.');
+  // re-pinned on purpose (polish lane L's fix round, §2): Spore's own word for its end
+  expect(history).toHaveTextContent('No live cell holds capacity for this melted object.');
   expect(sentence.textContent).toMatch(
     /^The object’s (last )?cell held .+ CKB.* when it was consumed\./
   );

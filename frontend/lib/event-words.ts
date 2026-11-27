@@ -29,7 +29,7 @@ export type ThingEvent = 'create' | 'transfer' | 'update' | 'end';
 
 /** The table: protocol × event → the word, a past participle in lower case. */
 export const EVENT_WORDS = {
-  spore: { create: 'minted', transfer: 'transferred', end: 'burned' },
+  spore: { create: 'minted', transfer: 'transferred', end: 'melted' },
   cluster: { create: 'created', transfer: 'transferred' },
   'm-nft': { create: 'issued', transfer: 'transferred', update: 'updated', end: 'burned' },
   'm-nft-class': { create: 'created' },
