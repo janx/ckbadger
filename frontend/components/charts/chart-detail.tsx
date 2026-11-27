@@ -1,7 +1,7 @@
 'use client';
 
 import { RetryAction } from '@/components/ui/retry-action';
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import { BlocksOfDay } from '@/components/charts/blocks-of-day';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
@@ -267,7 +267,14 @@ function HeroFigure({ head, gold }: { head: ChartHead; gold: boolean }) {
   );
 }
 
-function DetailBody({
+/** No hardfork events yet: one array, so the body's props stay the same across renders. */
+const NO_EVENTS: readonly HardforkEvent[] = [];
+
+/**
+ * The page under its head, kept as it is while its data stays the same (fix round, G7: a tick of the
+ * network's statistics re-rendered it, and every drawing in it, every 10 s).
+ */
+const DetailBody = memo(function DetailBody({
   definition,
   model,
   head,
@@ -289,9 +296,10 @@ function DetailBody({
   const [scale, setScale] = useState<Scale | undefined>(undefined);
   const [view, setView] = useState<StackView>('share');
   const ranked = model.kind === 'ranked';
-  const drawing: ChartDrawing | null = ranked
-    ? null
-    : chartDrawing(definition, model, points, model.series, { scale, view });
+  const drawing: ChartDrawing | null = useMemo(
+    () => (ranked ? null : chartDrawing(definition, model, points, model.series, { scale, view })),
+    [ranked, definition, model, points, scale, view]
+  );
   const supportsLog = drawing?.supportsLog ?? false;
   const yScale = drawing?.yScale ?? 'linear';
   const markers = chartHardforkMarkers(definition, points, events);
@@ -721,7 +729,7 @@ function DetailBody({
       </DetailLayout>
     </>
   );
-}
+});
 
 export function ChartDetail({ slug }: { slug: string }) {
   const definition = CHART_BY_SLUG.get(slug);
@@ -734,19 +742,26 @@ export function ChartDetail({ slug }: { slug: string }) {
     staleTime: 60_000,
   });
   const sync = useQuery({ queryKey: ['network-stats'], queryFn: api.getNetworkStats });
-  let model: ChartModel | null = null;
-  let head: ChartHead | null = null;
-  let modelError: string | null = null;
-  if (data.data) {
+  // Fix round, G7: the model and the head are work per payload, not per render (the status line
+  // refetches the network's statistics every 10 s, and this page observes them)
+  const { model, head, modelError } = useMemo((): {
+    model: ChartModel | null;
+    head: ChartHead | null;
+    modelError: string | null;
+  } => {
+    if (!data.data) return { model: null, head: null, modelError: null };
     try {
-      model = chartModel(definition, data.data);
+      const read = chartModel(definition, data.data);
       // the head reads the model's points: a payload it cannot read is invalid data too
-      head = chartHead(definition, model);
+      return { model: read, head: chartHead(definition, read), modelError: null };
     } catch (cause) {
-      model = null;
-      modelError = cause instanceof Error ? cause.message : String(cause);
+      return {
+        model: null,
+        head: null,
+        modelError: cause instanceof Error ? cause.message : String(cause),
+      };
     }
-  }
+  }, [definition, data.data]);
   return (
     <div className="min-h-screen">
       <main className="container mx-auto min-w-0 py-8">
@@ -784,7 +799,7 @@ export function ChartDetail({ slug }: { slug: string }) {
             definition={definition}
             model={model}
             head={head}
-            events={hardforks.data?.events ?? []}
+            events={hardforks.data?.events ?? NO_EVENTS}
           />
         )}
         {hardforks.error && (

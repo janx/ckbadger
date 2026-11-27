@@ -1,6 +1,7 @@
 'use client';
 
 import { RetryAction } from '@/components/ui/retry-action';
+import { memo, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
@@ -116,44 +117,67 @@ export function cardFigure(head: ChartHead): { text: string; unit: string } | nu
   return { text: figure.display, unit: base };
 }
 
-export function ChartSmallMultiple({ definition }: { definition: ChartDefinition }) {
+/**
+ * An index tile. Kept as it is while its definition stays the same (fix round, G7: the index page
+ * observes the network's statistics, which the status line refetches every 10 s, and each tick
+ * re-rendered every tile); its model and drawing are work per payload.
+ */
+export const ChartSmallMultiple = memo(function ChartSmallMultiple({
+  definition,
+}: {
+  definition: ChartDefinition;
+}) {
   const read = useQuery({
     queryKey: [definition.queryKey],
     queryFn: definition.fetch,
   });
   const { data, error, refetch } = read;
   const style = axisStyle(definition);
-  let model: ChartModel | null = null;
-  let head: ChartHead | null = null;
-  let ticks: { index: number; label: string }[] = [];
-  let drawing: ChartDrawing | null = null;
-  let modelError: string | null = null;
-  if (data) {
+  const { model, head, ticks, drawing, modelError } = useMemo((): {
+    model: ChartModel | null;
+    head: ChartHead | null;
+    ticks: { index: number; label: string }[];
+    drawing: ChartDrawing | null;
+    modelError: string | null;
+  } => {
+    if (!data) return { model: null, head: null, ticks: [], drawing: null, modelError: null };
     try {
-      model = chartModel(definition, data);
-      head = chartHead(definition, model);
-      // The bucket unit once, on the axis' last label (CH-12); a histogram's round values over the
-      // run its model filled, at the tile's own step.
-      ticks = axisTicks(
-        model.card?.points ?? model.points,
-        style,
-        style === 'bucket' ? 6 : 3,
-        bucketUnit(definition),
-        model.bucketRun
-      );
-      // the page's default axis, from the chart's question (chart-axis.ts; the D1 hand-back, item 3)
-      if (model.kind !== 'ranked')
-        drawing = chartDrawing(
-          definition,
-          model,
-          model.card?.points ?? model.points,
-          model.card?.series ?? model.series
-        );
+      const read = chartModel(definition, data);
+      return {
+        model: read,
+        head: chartHead(definition, read),
+        // The bucket unit once, on the axis' last label (CH-12); a histogram's round values over
+        // the run its model filled, at the tile's own step.
+        ticks: axisTicks(
+          read.card?.points ?? read.points,
+          style,
+          style === 'bucket' ? 6 : 3,
+          bucketUnit(definition),
+          read.bucketRun
+        ),
+        // the page's default axis, from the chart's question (chart-axis.ts; the D1 hand-back,
+        // item 3)
+        drawing:
+          read.kind === 'ranked'
+            ? null
+            : chartDrawing(
+                definition,
+                read,
+                read.card?.points ?? read.points,
+                read.card?.series ?? read.series
+              ),
+        modelError: null,
+      };
     } catch (cause) {
-      model = null;
-      modelError = cause instanceof Error ? cause.message : String(cause);
+      return {
+        model: null,
+        head: null,
+        ticks: [],
+        drawing: null,
+        modelError: cause instanceof Error ? cause.message : String(cause),
+      };
     }
-  }
+  }, [definition, data, style]);
   const figure = head ? cardFigure(head) : null;
   return (
     <article className="min-w-0" aria-label={`${definition.title} chart preview`}>
@@ -271,4 +295,4 @@ export function ChartSmallMultiple({ definition }: { definition: ChartDefinition
         ))}
     </article>
   );
-}
+});

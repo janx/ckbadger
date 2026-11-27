@@ -1,6 +1,6 @@
 'use client';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { NoBreak } from '@/components/ui/no-break';
 import { ShortId } from '@/components/ui/short-id';
@@ -517,55 +517,60 @@ export function ScriptHistoryFigure({
   onActive: (index: number | null) => void;
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>(1);
-  // the held bands by the routes' names, an older API's used and unused refused by name (lane exactness, part B, the third read's S4)
-  assertHeldSeries(chart.series, `${family.name} capacity history`);
-  // each day's three figures, read once (the route states the whole beside its parts)
-  const helds = chart.data.map((point) =>
-    heldPoint(point.values, `${family.name} capacity history ${point.date}`)
-  );
-  const data = chart.data.map((point, i) => {
-    const held = helds[i];
-    return {
-      label: point.date,
-      values: {
-        occupiedCapacity: ckbDecimal(held.occupiedCapacity, `${point.date} occupied`),
-        freeCapacity: ckbDecimal(held.freeCapacity, `${point.date} free`),
-      },
-      // the day's held CKB, the route's whole (a cut names a stack by it)
-      whole: ckbDecimal(held.capacity, `${point.date} capacity`),
+  // Fix round, G7: the plots' reading, cuts and gutter are work per data, not per render: a hovered
+  // day (the page's state) redraws them without reading or cutting the series again.
+  const { data, held, occupied, plotLeft, helds } = useMemo(() => {
+    // the held bands by the routes' names, an older API's used and unused refused by name (lane exactness, part B, the third read's S4)
+    assertHeldSeries(chart.series, `${family.name} capacity history`);
+    // each day's three figures, read once (the route states the whole beside its parts)
+    const helds = chart.data.map((point) =>
+      heldPoint(point.values, `${family.name} capacity history ${point.date}`)
+    );
+    const data = chart.data.map((point, i) => {
+      const held = helds[i];
+      return {
+        label: point.date,
+        values: {
+          occupiedCapacity: ckbDecimal(held.occupiedCapacity, `${point.date} occupied`),
+          freeCapacity: ckbDecimal(held.freeCapacity, `${point.date} free`),
+        },
+        // the day's held CKB, the route's whole (a cut names a stack by it)
+        whole: ckbDecimal(held.capacity, `${point.date} capacity`),
+      };
+    });
+    const held: ChartValueAxisInput = {
+      title: `CKB in ${family.name} cells`,
+      data,
+      unit: 'CKB',
+      kind: 'stacked',
+      bareTicks: true,
+      series: [
+        { key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR },
+        { key: 'freeCapacity', label: 'Free', color: HELD_CAPACITY_COLOR },
+      ],
     };
-  });
+    const occupied: ChartValueAxisInput = {
+      title: "Occupied by those cells' own bytes",
+      data,
+      unit: 'CKB',
+      kind: 'area',
+      bareTicks: true,
+      series: [{ key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR }],
+    };
+    // both plots are levels: a spike far above the usual days is cut and named, never sets the
+    // scale (polish 2026-11-26, 3.4), by the charts' one rule
+    held.axisCap = historyCut(held, 'day');
+    occupied.axisCap = historyCut(occupied, 'day');
+    // U-19: the round values sit in one gutter left of both plots, in the dim ink (inside, a spike
+    // crossed them), bare, each plot's name saying CKB once; the upgrade lines and labels start
+    // after the gutter, on the plots' x.
+    const plotLeft = alignedPlotLeft([held, occupied]);
+    return { data, held, occupied, plotLeft, helds };
+  }, [chart, family.name]);
   const { position, upgradeList } = historyAxis(chart, lineage, numbers);
   // The token and collection plots' name: the same stack (occupied, free above it) in the same
   // unit; the page's h1 says which script, and a script's name has no length bound (lane A5).
   const plotName = HELD_PLOT_NAME;
-  const held: ChartValueAxisInput = {
-    title: `CKB in ${family.name} cells`,
-    data,
-    unit: 'CKB',
-    kind: 'stacked',
-    bareTicks: true,
-    series: [
-      { key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR },
-      { key: 'freeCapacity', label: 'Free', color: HELD_CAPACITY_COLOR },
-    ],
-  };
-  const occupied: ChartValueAxisInput = {
-    title: "Occupied by those cells' own bytes",
-    data,
-    unit: 'CKB',
-    kind: 'area',
-    bareTicks: true,
-    series: [{ key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR }],
-  };
-  // both plots are levels: a spike far above the usual days is cut and named, never sets the
-  // scale (polish 2026-11-26, 3.4), by the charts' one rule
-  held.axisCap = historyCut(held, 'day');
-  occupied.axisCap = historyCut(occupied, 'day');
-  // U-19: the round values sit in one gutter left of both plots, in the dim ink (inside, a spike
-  // crossed them), bare, each plot's name saying CKB once; the upgrade lines and labels start
-  // after the gutter, on the plots' x.
-  const plotLeft = alignedPlotLeft([held, occupied]);
   const shared = {
     plotLeft,
     hideCaption: true,

@@ -2,7 +2,7 @@
 import { sentField } from '@/lib/api-fields';
 import { DATA_COLOR, CLASS_COLORS } from '@/lib/design-tokens';
 import { formatUtc8Date } from '@/lib/utils';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import {
   Chart,
   alignedPlotLeft,
@@ -271,47 +271,186 @@ export function AssetHistory({
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   // the supply events' phone rows are drawn at 1024 too, beside the holders' table (R9)
   const phoneSize = useTightBelowSm();
-  const end = time(completeThrough),
-    from = range === 'All' ? null : end - { '1W': 6, '1M': 29, '1Y': 364 }[range] * DAY;
-  let previous = -Infinity;
-  for (const p of daily) {
-    const t = time(p.date);
-    if (t <= previous || t > end) throw new Error(`History ${p.date}: unordered or incomplete day`);
-    previous = t;
-    const capacity = exactUnsignedInteger(p.capacity, `${p.date} capacity`),
-      occupied = exactUnsignedInteger(p.occupiedCapacity, `${p.date} occupied`),
-      // a day from an API older than this page sends no free part: refused by name (item 3)
-      free = exactUnsignedInteger(
-        sentField(p.freeCapacity, p.date, 'freeCapacity'),
-        `${p.date} free`
-      );
-    if (occupied > capacity) throw new Error(`${p.date}: occupied exceeds held capacity`);
-    // the route's parts make its whole, or the day is refused (never repaired here)
-    if (occupied + free !== capacity)
-      throw new Error(
-        `${p.date}: occupied ${occupied} and free ${free} do not make the capacity ${capacity}`
-      );
-    if (token && p.supply === undefined) throw new Error(`${p.date}: token supply history missing`);
-  }
-  const weeklyUnavailable = 'unavailable' in weeklySource ? weeklySource.unavailable : null;
-  const weekly = 'unavailable' in weeklySource ? [] : weeklySource;
-  let previousWeek = -Infinity;
-  for (const w of weekly) {
-    const t = time(w.weekStart);
-    if (t <= previousWeek || t + 6 * DAY > end || !Number.isSafeInteger(w.count) || w.count < 0)
-      throw new Error(`History ${w.weekStart}: invalid or incomplete weekly ${weeklyNoun} total`);
-    previousWeek = t;
-  }
-  const visible = daily.filter((p) => from === null || time(p.date) >= from);
-  const domain: readonly [number, number] | undefined =
-    visible.length > 1
-      ? [time(visible[0].date), time(visible[visible.length - 1].date)]
-      : undefined;
-  const weeks = weekly.filter(
-    (p) =>
-      (from === null || time(p.weekStart) >= from) &&
-      (!domain || (time(p.weekStart) >= domain[0] && time(p.weekStart) <= domain[1]))
-  );
+  // Fix round, G7: the history's checks and plots are work per data, not per render: a hovered day
+  // (this component's state) redraws the plots without reading, cutting or measuring them again.
+  const drawn = useMemo(() => {
+    const end = time(completeThrough),
+      from = range === 'All' ? null : end - { '1W': 6, '1M': 29, '1Y': 364 }[range] * DAY;
+    let previous = -Infinity;
+    for (const p of daily) {
+      const t = time(p.date);
+      if (t <= previous || t > end)
+        throw new Error(`History ${p.date}: unordered or incomplete day`);
+      previous = t;
+      const capacity = exactUnsignedInteger(p.capacity, `${p.date} capacity`),
+        occupied = exactUnsignedInteger(p.occupiedCapacity, `${p.date} occupied`),
+        // a day from an API older than this page sends no free part: refused by name (item 3)
+        free = exactUnsignedInteger(
+          sentField(p.freeCapacity, p.date, 'freeCapacity'),
+          `${p.date} free`
+        );
+      if (occupied > capacity) throw new Error(`${p.date}: occupied exceeds held capacity`);
+      // the route's parts make its whole, or the day is refused (never repaired here)
+      if (occupied + free !== capacity)
+        throw new Error(
+          `${p.date}: occupied ${occupied} and free ${free} do not make the capacity ${capacity}`
+        );
+      if (token && p.supply === undefined)
+        throw new Error(`${p.date}: token supply history missing`);
+    }
+    const weeklyUnavailable = 'unavailable' in weeklySource ? weeklySource.unavailable : null;
+    const weekly = 'unavailable' in weeklySource ? [] : weeklySource;
+    let previousWeek = -Infinity;
+    for (const w of weekly) {
+      const t = time(w.weekStart);
+      if (t <= previousWeek || t + 6 * DAY > end || !Number.isSafeInteger(w.count) || w.count < 0)
+        throw new Error(`History ${w.weekStart}: invalid or incomplete weekly ${weeklyNoun} total`);
+      previousWeek = t;
+    }
+    const visible = daily.filter((p) => from === null || time(p.date) >= from);
+    const domain: readonly [number, number] | undefined =
+      visible.length > 1
+        ? [time(visible[0].date), time(visible[visible.length - 1].date)]
+        : undefined;
+    const weeks = weekly.filter(
+      (p) =>
+        (from === null || time(p.weekStart) >= from) &&
+        (!domain || (time(p.weekStart) >= domain[0] && time(p.weekStart) <= domain[1]))
+    );
+    const capacityPoints = visible.map((p) => ({
+      label: p.date,
+      x: time(p.date),
+      // each part's CKB from its shannons, exact: the value itself, never a figure read back
+      values: {
+        occupied: decimalByPower(p.occupiedCapacity, 8, `${p.date} occupied`),
+        free: decimalByPower(p.freeCapacity, 8, `${p.date} free`),
+      },
+      // the day's held CKB, the route's whole (a cut names a stack by it)
+      whole: decimalByPower(p.capacity, 8, `${p.date} capacity`),
+    }));
+    // The three plots share one time axis, so one gutter: the one their longest tick needs.
+    const capacityAxis: ChartValueAxisInput = {
+      title: 'CKB held in its cells',
+      data: capacityPoints,
+      series: [
+        { key: 'occupied', label: 'Occupied', color: DATA_COLOR },
+        { key: 'free', label: 'Free', color: CLASS_COLORS.ckb },
+      ],
+      unit: 'CKB',
+      kind: 'stacked',
+      // U-19 (lane A5): bare values in the gutter; the plot's name says the unit once.
+      bareTicks: true,
+    };
+    const supplyUnit = token
+      ? token.decimals === null
+        ? 'raw'
+        : (token.symbol ?? 'tokens')
+      : null;
+    const supplyAxis: ChartValueAxisInput | null = token
+      ? {
+          title: 'Supply',
+          data: visible.map((p) => ({
+            label: p.date,
+            x: time(p.date),
+            // the supply itself over its decimals, exact; a token of unknown decimals in its raw
+            // base units (the plot's name says so), never the figure written for a reader read back
+            values: { supply: decimalByPower(p.supply!, token.decimals ?? 0, `${p.date} supply`) },
+          })),
+          series: [{ key: 'supply', label: 'Supply', assetClass: 'tokens' }],
+          unit: supplyUnit!,
+          bareTicks: true,
+        }
+      : null;
+    // Lane P2's third round (item 7): a series of one complete week (or none) in the range is said
+    // in words, the readout's week line, and no chart is drawn of one bar: one mark says nothing a
+    // figure does not, and its axis invites a wrong reading. Polish 2026-11-26, 3.4: nor of weeks
+    // with one week of any in them (a 60 px panel with one bar of 1 among a year of empty weeks):
+    // the weeks are one sentence (`sparseWeeks`).
+    const busyWeeks = weeks.filter((w) => w.count > 0);
+    const weeklyAxis: ChartValueAxisInput | null =
+      weeklyUnavailable === null && busyWeeks.length >= 2
+        ? {
+            title: `${weeklyNoun === 'transfers' ? 'Transfers' : 'Transactions'} per week`,
+            data: weeks.map((w) => ({
+              label: w.weekStart,
+              x: time(w.weekStart),
+              values: { count: String(w.count) },
+            })),
+            series: [
+              {
+                key: 'count',
+                label: weeklyNoun === 'transfers' ? 'Transfers' : 'Transactions',
+                assetClass,
+              },
+            ],
+            unit: weeklyNoun,
+            kind: 'bars',
+            bareTicks: true,
+            // a count of transfers or transactions: whole-number ticks only
+            integerTicks: true,
+          }
+        : null;
+    const sparseWeeks =
+      weeklyUnavailable === null && weeklyAxis === null && weeks.length > 1
+        ? weeksSentence(busyWeeks, weeks.length, weeklyNoun)
+        : null;
+    // Every plot of a history is a level: its top fits the usual days, a spike cut and named over it
+    // (polish 2026-11-26, 3.4: a few days' spike set dCKB's scale at 10M, today's 798,964 CKB a 7 px
+    // band), by the charts' one rule (components/charts/chart-axis.ts), which knows a spike is rare:
+    // dCKB's first 204 days of a larger supply and its 32 busy weeks are its shape, and are not cut.
+    const capacityPlot: ChartValueAxisInput = {
+      ...capacityAxis,
+      axisCap: historyCut(capacityAxis, 'day'),
+    };
+    const supplyPlot: ChartValueAxisInput | null = supplyAxis && {
+      ...supplyAxis,
+      axisCap: historyCut(supplyAxis, 'day'),
+    };
+    const weeklyPlot: ChartValueAxisInput | null = weeklyAxis && {
+      ...weeklyAxis,
+      axisCap: historyCut(weeklyAxis, 'week'),
+    };
+    const plots = [capacityPlot, supplyPlot, weeklyPlot];
+    // the one time axis, under the last plot: years where the history runs across them, else months,
+    // else days (polish 2026-11-26, 3.4: its two dates, first and last, could not place a peak)
+    const lastPlot = plots.filter((a): a is ChartValueAxisInput => a !== null).at(-1)!;
+    const timeAxis = (axis: ChartValueAxisInput): Pick<ChartProps, 'xTicks' | 'hideXAxis'> =>
+      axis === lastPlot
+        ? { xTicks: axisTicks(axis.data, 'date', 8), hideXAxis: false }
+        : { hideXAxis: true };
+    // U-19 / DY-05 (UI review 2026-11-14): the round values sit in one gutter left of the plots, in
+    // the dim ink — inside a plot the line crossed them, the bars stood in front of them and, by day,
+    // the filled area buried them — and the three plots share it, as they share the time axis.
+    const plotLeft = alignedPlotLeft(plots.filter((a): a is ChartValueAxisInput => a !== null));
+    return {
+      weeklyUnavailable,
+      weekly,
+      visible,
+      domain,
+      weeks,
+      capacityPlot,
+      supplyPlot,
+      weeklyPlot,
+      supplyUnit,
+      sparseWeeks,
+      timeAxis,
+      plotLeft,
+    };
+  }, [daily, weeklySource, weeklyNoun, completeThrough, token, range, assetClass]);
+  const {
+    weeklyUnavailable,
+    weekly,
+    visible,
+    domain,
+    weeks,
+    capacityPlot,
+    supplyPlot,
+    weeklyPlot,
+    supplyUnit,
+    sparseWeeks,
+    timeAxis,
+    plotLeft,
+  } = drawn;
   const activeIndex =
     selectedDate === null ? null : visible.findIndex((p) => p.date === selectedDate);
   const active = activeIndex === null || activeIndex < 0 ? null : activeIndex;
@@ -328,107 +467,6 @@ export function AssetHistory({
     undefined
   );
   const onDaily = (i: number | null) => setSelectedDate(i === null ? null : visible[i].date);
-  const capacityPoints = visible.map((p) => ({
-    label: p.date,
-    x: time(p.date),
-    // each part's CKB from its shannons, exact: the value itself, never a figure read back
-    values: {
-      occupied: decimalByPower(p.occupiedCapacity, 8, `${p.date} occupied`),
-      free: decimalByPower(p.freeCapacity, 8, `${p.date} free`),
-    },
-    // the day's held CKB, the route's whole (a cut names a stack by it)
-    whole: decimalByPower(p.capacity, 8, `${p.date} capacity`),
-  }));
-  // The three plots share one time axis, so one gutter: the one their longest tick needs.
-  const capacityAxis: ChartValueAxisInput = {
-    title: 'CKB held in its cells',
-    data: capacityPoints,
-    series: [
-      { key: 'occupied', label: 'Occupied', color: DATA_COLOR },
-      { key: 'free', label: 'Free', color: CLASS_COLORS.ckb },
-    ],
-    unit: 'CKB',
-    kind: 'stacked',
-    // U-19 (lane A5): bare values in the gutter; the plot's name says the unit once.
-    bareTicks: true,
-  };
-  const supplyUnit = token ? (token.decimals === null ? 'raw' : (token.symbol ?? 'tokens')) : null;
-  const supplyAxis: ChartValueAxisInput | null = token
-    ? {
-        title: 'Supply',
-        data: visible.map((p) => ({
-          label: p.date,
-          x: time(p.date),
-          // the supply itself over its decimals, exact; a token of unknown decimals in its raw
-          // base units (the plot's name says so), never the figure written for a reader read back
-          values: { supply: decimalByPower(p.supply!, token.decimals ?? 0, `${p.date} supply`) },
-        })),
-        series: [{ key: 'supply', label: 'Supply', assetClass: 'tokens' }],
-        unit: supplyUnit!,
-        bareTicks: true,
-      }
-    : null;
-  // Lane P2's third round (item 7): a series of one complete week (or none) in the range is said
-  // in words, the readout's week line, and no chart is drawn of one bar: one mark says nothing a
-  // figure does not, and its axis invites a wrong reading. Polish 2026-11-26, 3.4: nor of weeks
-  // with one week of any in them (a 60 px panel with one bar of 1 among a year of empty weeks):
-  // the weeks are one sentence (`sparseWeeks`).
-  const busyWeeks = weeks.filter((w) => w.count > 0);
-  const weeklyAxis: ChartValueAxisInput | null =
-    weeklyUnavailable === null && busyWeeks.length >= 2
-      ? {
-          title: `${weeklyNoun === 'transfers' ? 'Transfers' : 'Transactions'} per week`,
-          data: weeks.map((w) => ({
-            label: w.weekStart,
-            x: time(w.weekStart),
-            values: { count: String(w.count) },
-          })),
-          series: [
-            {
-              key: 'count',
-              label: weeklyNoun === 'transfers' ? 'Transfers' : 'Transactions',
-              assetClass,
-            },
-          ],
-          unit: weeklyNoun,
-          kind: 'bars',
-          bareTicks: true,
-          // a count of transfers or transactions: whole-number ticks only
-          integerTicks: true,
-        }
-      : null;
-  const sparseWeeks =
-    weeklyUnavailable === null && weeklyAxis === null && weeks.length > 1
-      ? weeksSentence(busyWeeks, weeks.length, weeklyNoun)
-      : null;
-  // Every plot of a history is a level: its top fits the usual days, a spike cut and named over it
-  // (polish 2026-11-26, 3.4: a few days' spike set dCKB's scale at 10M, today's 798,964 CKB a 7 px
-  // band), by the charts' one rule (components/charts/chart-axis.ts), which knows a spike is rare:
-  // dCKB's first 204 days of a larger supply and its 32 busy weeks are its shape, and are not cut.
-  const capacityPlot: ChartValueAxisInput = {
-    ...capacityAxis,
-    axisCap: historyCut(capacityAxis, 'day'),
-  };
-  const supplyPlot: ChartValueAxisInput | null = supplyAxis && {
-    ...supplyAxis,
-    axisCap: historyCut(supplyAxis, 'day'),
-  };
-  const weeklyPlot: ChartValueAxisInput | null = weeklyAxis && {
-    ...weeklyAxis,
-    axisCap: historyCut(weeklyAxis, 'week'),
-  };
-  const plots = [capacityPlot, supplyPlot, weeklyPlot];
-  // the one time axis, under the last plot: years where the history runs across them, else months,
-  // else days (polish 2026-11-26, 3.4: its two dates, first and last, could not place a peak)
-  const lastPlot = plots.filter((a): a is ChartValueAxisInput => a !== null).at(-1)!;
-  const timeAxis = (axis: ChartValueAxisInput): Pick<ChartProps, 'xTicks' | 'hideXAxis'> =>
-    axis === lastPlot
-      ? { xTicks: axisTicks(axis.data, 'date', 8), hideXAxis: false }
-      : { hideXAxis: true };
-  // U-19 / DY-05 (UI review 2026-11-14): the round values sit in one gutter left of the plots, in
-  // the dim ink — inside a plot the line crossed them, the bars stood in front of them and, by day,
-  // the filled area buried them — and the three plots share it, as they share the time axis.
-  const plotLeft = alignedPlotLeft(plots.filter((a): a is ChartValueAxisInput => a !== null));
   // Readability F3-e: every column budgeted from what it holds, the 13 px cells and 12 px notes at
   // 0.6 em a glyph and the 16 px gap after every column but the last. The amounts hold one line
   // under a billion whole units at the token's own decimals; a larger one breaks after a thousands
