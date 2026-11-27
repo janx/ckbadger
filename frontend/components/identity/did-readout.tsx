@@ -230,9 +230,9 @@ export function AmongDidCkb({
           </AppLink>
         }
       />
+      {/* the live count once, on the way to them ("All 114"; polish lane H, 2.3) */}
       <p className="max-w-measure">
-        {total.toLocaleString('en-US')} did:ckb identities live on CKB. By the personal data server
-        their documents name:
+        The live did:ckb identities, by the personal data server their documents name:
       </p>
       <div
         role="img"

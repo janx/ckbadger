@@ -395,7 +395,12 @@ describe('AmongDidCkb (ID-D3)', () => {
       />
     );
     const section = screen.getByRole('region', { name: 'Among did:ckb' });
-    expect(section).toHaveTextContent('114 did:ckb identities live on CKB.');
+    // re-pinned on purpose (polish lane H, 2.3): the live count once, on the way to them ("All
+    // 114"); the sentence says what the bar splits them by
+    expect(section).toHaveTextContent(
+      'The live did:ckb identities, by the personal data server their documents name:'
+    );
+    expect(section.textContent!.match(/114/g)).toHaveLength(1);
     expect(within(section).getByRole('link', { name: 'All 114' })).toHaveAttribute(
       'href',
       '/mainnet/identities/did:ckb'
