@@ -20,7 +20,7 @@ import {
   SECTION_HEAD_CLASS,
   SECTION_HINT_CLASS,
   SMALL_MULTIPLES_CLASS,
-  PAGE_COLUMNS_LG,
+  PAGE_COLUMNS_XL,
   bodyOf,
   derive,
   viewOf,
@@ -111,9 +111,14 @@ export function CkbytesSection() {
       </div>
       <div
         data-testid="ckbytes-body"
-        // from lg the page's column tracks: the allocation across three, the note in the fourth,
-        // so the bar ends and the note begins on the lines every other row stands on (3.6)
-        className={cn('grid grid-cols-1 gap-y-3.5', PAGE_COLUMNS_LG)}
+        // from xl the page's column tracks: the allocation across three, the note in the fourth,
+        // so the bar ends and the note begins on the lines every other row stands on (3.6); from
+        // lg to xl, where there are three tracks, the board's 7 / 3 split, the note beside the
+        // bar (READ-N N4: in the tracks it fell under the bar)
+        className={cn(
+          'grid grid-cols-1 gap-y-3.5 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-x-12',
+          PAGE_COLUMNS_XL
+        )}
       >
         <Allocation d={d} />
         {view !== null && <SupplyNote view={view} />}
@@ -131,7 +136,7 @@ export function CkbytesSection() {
  */
 function ChangeFigures() {
   return (
-    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] gap-x-10 gap-y-8 lg:col-span-full">
+    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2 xl:col-span-full">
       <div className={SMALL_MULTIPLES_CLASS}>
         <ChangeFigure
           testId="home-knowledge-change"
@@ -228,7 +233,11 @@ export function supplyFormula(view: AllocationView): string {
  */
 function SupplyNote({ view }: { view: AllocationView }) {
   return (
-    <aside aria-label="Note" data-testid="ckbytes-note" className="lg:self-start lg:pt-1">
+    <aside
+      aria-label="Note"
+      data-testid="ckbytes-note"
+      className="lg:col-start-2 lg:row-start-1 lg:self-start lg:pt-1 xl:col-start-4"
+    >
       <Comment lines={supplyComment(view)} />
       <p
         data-testid="ckbytes-formula"
@@ -273,7 +282,7 @@ function Allocation({ d }: { d: Derived<AllocationView> }) {
 }
 
 /** The allocation's place in the section's grid: the first row of the left column from `lg`. */
-const ALLOCATION_CLASS = 'lg:col-span-3';
+const ALLOCATION_CLASS = 'lg:col-start-1 lg:row-start-1 xl:col-span-3';
 
 type Part = 'knowledge' | 'free' | 'dao';
 
