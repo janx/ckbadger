@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, type RefObject } from 'react';
+import type { RefObject } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 import { POLLED_RETRY } from '@/lib/query-client';
@@ -101,34 +101,61 @@ export const LAND_INK = 'var(--c-base-border)';
 /** A land dot's radius, as a share of the smaller of a cell's two sides on the map. */
 const LAND_DOT_SHARE = 0.25;
 
+/** The land cells inside the band, as [longitude from 180°W, latitude down from the band's top]. */
+const LAND_IN_BAND: readonly (readonly [number, number])[] = LAND_CELLS.flatMap((row, i) => {
+  const lat = 90 - LAND_MASK_STEP * (i + 0.5);
+  if (lat >= LAT_TOP || lat <= LAT_BOTTOM) return [];
+  return row.flatMap((land, j) =>
+    land ? [[LAND_MASK_STEP * (j + 0.5), LAT_TOP - lat] as const] : []
+  );
+});
+
 /**
- * The land the map draws: a dot at the centre of every land cell whose centre is inside the band,
- * on the clusters' projection, and the dots' radius (a quarter of a cell's smaller side: 1.2 px on
- * the 880 px board, under half a pixel on a phone; a node's dot is 3.6).
+ * The land as one path in the map's degrees, the same at every size (the picture scales it to its
+ * box): a dot a zero-length stroke at a cell's centre, drawn round by its cap. The cells' centres
+ * are whole degrees, so the path is exact.
  */
-export function landDots(width: number, height: number): { dots: [number, number][]; r: number } {
-  const proj = mapProjection(width, height);
-  const dots: [number, number][] = [];
-  LAND_CELLS.forEach((row, i) => {
-    const lat = 90 - LAND_MASK_STEP * (i + 0.5);
-    if (lat >= LAT_TOP || lat <= LAT_BOTTOM) return;
-    row.forEach((land, j) => {
-      if (land) dots.push(proj(-180 + LAND_MASK_STEP * (j + 0.5), lat));
-    });
-  });
-  const cellX = (width * LAND_MASK_STEP) / 360;
-  const cellY = (height * LAND_MASK_STEP) / (LAT_TOP - LAT_BOTTOM);
-  return { dots, r: LAND_DOT_SHARE * Math.min(cellX, cellY) };
+const LAND_PATH = LAND_IN_BAND.map(([x, y]) => `M${x} ${y}h0`).join('');
+
+/** The scale from the map's degrees to its box, across and down (`mapProjection`'s). */
+function landScale(width: number, height: number): [number, number] {
+  if (!(width > 0 && height > 0)) throw new Error(`invalid network map size ${width}×${height}`);
+  return [width / 360, height / (LAT_TOP - LAT_BOTTOM)];
 }
 
-/** The land as one path, a circle a dot (two arcs), to tenths of a pixel. */
-function landPath(width: number, height: number): string {
-  const { dots, r } = landDots(width, height);
-  const f = (n: number) => n.toFixed(1);
-  const d = f(2 * r);
-  const arcs = `a${f(r)} ${f(r)} 0 1 0 ${d} 0a${f(r)} ${f(r)} 0 1 0 -${d} 0`;
-  return dots.map(([x, y]) => `M${f(x - r)} ${f(y)}${arcs}`).join('');
+/**
+ * The land the map draws, in its box: a dot at the centre of every land cell whose centre is
+ * inside the band, on the clusters' projection, and the dots' radius (a quarter of a cell's
+ * smaller side: 1.2 px on the 880 px board, under half a pixel on a phone; a node's dot is 3.6).
+ */
+export function landDots(width: number, height: number): { dots: [number, number][]; r: number } {
+  const [sx, sy] = landScale(width, height);
+  return {
+    dots: LAND_IN_BAND.map(([x, y]) => [x * sx, y * sy]),
+    r: LAND_DOT_SHARE * LAND_MASK_STEP * Math.min(sx, sy),
+  };
 }
+
+/** The land's path element for a map `width` × `height` under a name band `band` px tall. */
+function Land({ width, height, band }: { width: number; height: number; band: number }) {
+  const [sx, sy] = landScale(width, height);
+  return (
+    <path
+      data-land
+      d={LAND_PATH}
+      // the degrees to the box; the dots' stroke keeps its own width, so they stay round
+      transform={`translate(0 ${band}) scale(${sx} ${sy})`}
+      fill="none"
+      stroke={LAND_INK}
+      strokeWidth={2 * landDots(width, height).r}
+      strokeLinecap="round"
+      vectorEffect="non-scaling-stroke"
+      aria-hidden="true"
+      pointerEvents="none"
+    />
+  );
+}
+
 /**
  * Below this map width a country with a single verified node is not labelled on the map: its
  * "XX 1" labels crowd the dense regions (390 px: CN, TW, MO, IN, HK, SG, ID ran together). Every
@@ -578,11 +605,6 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
   const counts = ready ? mapCounts(ready) : null;
   const nameLines = width === null ? [] : wrapPhrases(NAME_PHRASES, SVG_TEXT.label, width - 16);
   const band = nameBand(nameLines.length);
-  // the land for this size, built once a size (a pointer naming nodes redraws the map, not this)
-  const land = useMemo(
-    () => (width === null || height === null ? null : landPath(width, height)),
-    [width, height]
-  );
   return (
     <div className="min-w-0">
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -628,16 +650,7 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
                     />
                   ))}
                   {/* the land: context under every label and node, nothing to point at */}
-                  {land !== null && (
-                    <path
-                      data-land
-                      d={land}
-                      transform={`translate(0 ${band})`}
-                      fill={LAND_INK}
-                      aria-hidden="true"
-                      pointerEvents="none"
-                    />
-                  )}
+                  <Land width={width} height={height} band={band} />
                   <text
                     data-role="chart-name"
                     x="8"

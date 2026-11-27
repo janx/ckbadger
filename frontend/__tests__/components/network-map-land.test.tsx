@@ -129,15 +129,25 @@ describe('the network map: its land (3.7, ruling 6)', () => {
       // the structure lines' ink: a frame line of the palette, never the nodes' data hue nor the
       // quiet slate the key gives "heard of, never verified"
       expect(LAND_INK).toBe('var(--c-base-border)');
-      expect(path).toHaveAttribute('fill', LAND_INK);
+      expect(path).toHaveAttribute('stroke', LAND_INK);
+      expect(path).toHaveAttribute('fill', 'none');
       expect(LAND_INK).not.toBe(DATA_COLOR);
+      // a dot is a zero-length round-capped stroke whose width the map's scale does not touch, so
+      // it is round at every size, its diameter twice the land's radius
+      const height = Math.max(256, Math.round(880 * 0.49));
+      expect(path).toHaveAttribute('stroke-linecap', 'round');
+      expect(path).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+      expect(Number(path.getAttribute('stroke-width'))).toBeCloseTo(2 * landDots(880, height).r, 9);
       // context, not data: nothing a pointer or a screen reader stops on
       expect(path).toHaveAttribute('aria-hidden', 'true');
       expect(path).toHaveAttribute('pointer-events', 'none');
-      // one dot a subpath: as many as the land cells in the band
-      const height = Math.max(256, Math.round(880 * 0.49));
-      expect((path.getAttribute('d') ?? '').match(/M/g)).toHaveLength(
-        landDots(880, height).dots.length
+      // one dot a subpath: as many as the land cells in the band, at whole degrees, scaled to the
+      // box (the clusters' projection)
+      const d = path.getAttribute('d') ?? '';
+      expect(d.match(/M/g)).toHaveLength(landDots(880, height).dots.length);
+      expect(d).toMatch(/^(M\d+ \d+h0)+$/);
+      expect(path.getAttribute('transform')).toBe(
+        `translate(0 ${2 + 15 + 7}) scale(${880 / 360} ${height / 120})`
       );
       // under everything that names or is data: every place label and every node comes after it
       const order = [...svg.querySelectorAll('[data-land], [data-country-label], [data-peer]')];
