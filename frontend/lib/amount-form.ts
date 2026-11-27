@@ -190,6 +190,27 @@ export function tokenAmountText(raw: bigint, decimals: number, form: AmountForm)
   return amountText(amountDigits(raw, decimals, form), false);
 }
 
+/**
+ * The digits of a token amount of `raw` base units as `TokenAmount` writes them, its one source: a
+ * known token's in `form`, its first four significant digits below 1; a raw amount (`decimals`
+ * null, no decimals known) exact and whole, whatever the form.
+ */
+export function tokenDigits(raw: bigint, decimals: number | null, form: AmountForm): AmountDigits {
+  return decimals === null
+    ? amountDigits(raw, 0, 'exact')
+    : amountDigits(raw, decimals, form, 'significant');
+}
+
+/**
+ * The text a token amount is written in, unsigned, as `TokenAmount` draws it: its digits and, for a
+ * raw amount, " (raw)". What a column of them is budgeted by (polish lane O, 6.4: a number takes
+ * room from its neighbour, never an ellipsis).
+ */
+export function tokenFigureText(raw: string, decimals: number | null, form: AmountForm): string {
+  if (!/^\d+$/.test(raw)) throw new Error(`token amount "${raw}" is not an unsigned integer`);
+  return `${amountText(tokenDigits(BigInt(raw), decimals, form), false)}${decimals === null ? ' (raw)' : ''}`;
+}
+
 const DECIMAL_RE = /^([+-])?(\d+)(?:\.(\d+))?$/;
 
 /**

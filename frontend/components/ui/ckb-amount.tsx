@@ -1,10 +1,10 @@
 import { cn } from '@/lib/utils';
 import { MINUS } from '@/lib/chart-ticks';
 import {
-  amountDigits,
   ckbAmountTitle,
   ckbDigits,
   shownSign,
+  tokenDigits,
   type AmountDigits,
   type AmountForm,
 } from '@/lib/amount-form';
@@ -147,10 +147,7 @@ export function TokenAmount({
   const value = BigInt(amount);
   if (!signed && value < BigInt(0))
     throw new Error(`token amount ${amount} is negative where a sign is not written`);
-  const d =
-    decimals === null
-      ? amountDigits(value, 0, 'exact')
-      : amountDigits(value, decimals, form, 'significant');
+  const d = tokenDigits(value, decimals, form);
   // A digit run never breaks by itself. A long form (exact, column) may break after a thousands
   // separator and nowhere else, so a wrapped amount never strands a digit or splits its decimals;
   // a shortened one is short and stays whole, but where its caller lets it wrap (`wrap`: a head's

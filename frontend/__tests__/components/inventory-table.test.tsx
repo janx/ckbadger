@@ -1241,3 +1241,55 @@ describe('the inventory’s held lines at 360 px with their widest values (I2)',
       }
     });
 });
+
+// Polish lane O (6.4): the token list cut Clown's supply to "10,096,027,612,331…" beside 200 px of
+// empty name column (the phone printed it whole): a number takes room from its neighbour, never an
+// ellipsis. The supply column is as wide as the widest supply the page shows; the name column,
+// the flexible one, gives up the room.
+describe('a supply is never cut (polish 6.4)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const at = (text: string, px: number) => (text.length * px * 3) / 5; // 0.6 em, as textPx
+  const clown: Asset = {
+    ...asset,
+    id: '0x' + 'cd'.repeat(32),
+    name: 'Clown',
+    symbol: 'CLOWN',
+    decimals: 8,
+    // 10,096,027,612,331,894.5 whole units: 22 characters in the summary form
+    totalSupply: '1009602761233189450000000',
+  };
+
+  it('widens the supply column to its widest supply and writes every digit', () => {
+    render(<InventoryRows assetType="token" rows={[asset, clown]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    const widest = '10,096,027,612,331,894';
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at(widest, 13) + 16));
+    // the name column is the one that gives the room
+    expect(cols[0].width).toBe('auto');
+    const supply = cellUnder(table, 2, 'Supply');
+    expect(supply).toHaveTextContent(new RegExp(`^${widest}$`));
+    expect(supply.querySelector('.truncate')).toBeNull();
+    expect(supply).not.toHaveClass('truncate');
+  });
+
+  it('keeps its 19-character floor where every supply is shorter', () => {
+    render(<InventoryRows assetType="token" rows={[asset]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at('100,000,000,000,000', 13) + 16));
+  });
+
+  it('budgets a raw supply as it is written, " (raw)" with it', () => {
+    const raw: Asset = { ...clown, decimals: null, totalSupply: '12345678901234567890123' };
+    render(<InventoryRows assetType="token" rows={[raw]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    const written = '12,345,678,901,234,567,890,123 (raw)';
+    expect(cellUnder(table, 1, 'Supply')).toHaveTextContent(written);
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at(written, 13) + 16));
+  });
+});

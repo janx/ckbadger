@@ -7,7 +7,7 @@ import { formatStandard } from '@/components/activity-event-row';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import { exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
-import { ckbAmountText } from '@/lib/amount-form';
+import { ckbAmountText, tokenFigureText } from '@/lib/amount-form';
 import { Labelled } from '@/components/ui/phone-row';
 import { SLOT_INDENT_PX, SlotRow, type SlotLine } from '@/components/ui/slot-row';
 import { RowTag } from '@/components/ui/row-tag';
@@ -494,7 +494,28 @@ function tokenTitle(a: Asset): string {
   ].join(' · ');
 }
 
-function tokenColumns(): ListColumn<Asset>[] {
+/**
+ * The supply column's width: 19 characters of a supply, "100,000,000,000,000" (a hundred trillion
+ * whole units, 148.2 at 13 px), or the widest supply the page shows as it is written, and the gap
+ * (polish lane O, 6.4: a supply wider than the column ended in an ellipsis, "10,096,027,612,331…",
+ * beside a name column with room to spare; a number takes room from its neighbour, never an
+ * ellipsis, and the name column is the flexible one).
+ */
+function supplyColumnPx(rows: readonly Asset[]): number {
+  const widest = Math.max(
+    cell('100,000,000,000,000'),
+    ...rows.map((a) =>
+      cell(
+        a.totalSupply === null
+          ? 'Unavailable'
+          : tokenFigureText(a.totalSupply, a.decimals, 'summary')
+      )
+    )
+  );
+  return columnPx(widest + CELL_GAP_PX);
+}
+
+function tokenColumns(rows: readonly Asset[]): ListColumn<Asset>[] {
   return [
     {
       key: 'identity',
@@ -532,17 +553,16 @@ function tokenColumns(): ListColumn<Asset>[] {
     {
       key: 'supply',
       label: 'Supply',
-      // 19 characters of a supply, "100,000,000,000,000" (a hundred trillion whole units, 148.2 at
-      // 13 px), and the gap; a wider one ends in the one ellipsis, its exact value in its title.
-      minWidth: columnPx(cell('100,000,000,000,000') + CELL_GAP_PX),
+      minWidth: supplyColumnPx(rows),
       numeric: true,
-      // One line; a supply too long for the column ends in an ellipsis, every digit in its hover.
-      // A figure in a cell, the reading ink (BRIEF-ink-size-roles item 1: the column was quiet).
+      // One line, every digit (the column is as wide as its widest supply), its exact value in its
+      // title where the summary form shortened it. A figure in a cell, the reading ink
+      // (BRIEF-ink-size-roles item 1: the column was quiet).
       render: (a) =>
         a.totalSupply === null ? (
           <span>Unavailable</span>
         ) : (
-          <span className="block truncate">
+          <span>
             <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} />
           </span>
         ),
@@ -756,7 +776,7 @@ export function InventoryRows({ rows, assetType }: InventoryRowsProps) {
     return (
       <ListTable
         label="Tokens"
-        columns={wordHeads(tokenColumns())}
+        columns={wordHeads(tokenColumns(rows))}
         rows={rows}
         rowKey={(a) => a.id}
         empty="No tokens."
