@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Dotted, PhoneRow } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import {
   PHONE_SHARE_TRACK,
   ShareAxis,
@@ -108,46 +109,25 @@ export function HolderPhoneRow({
         ]}
       />
     );
+  // the phone's row: the lists' one slot row (components/ui/slot-row.tsx), which is this row's
+  // shape (polish 2026-11-26, finding 7.1, taken from it): the rank and the holder with the amount,
+  // the bar on the list's one track with its number, the lock and the quiet fact held at the right
   return (
-    <PhoneRow
+    <SlotRow
       testId="holder-row-mobile"
       head={head}
-      lines={[
-        {
-          key: 'holder',
-          tone: 'head',
-          left: (
-            <>
-              {rankBox}
-              {party}
-            </>
-          ),
-          right: figure,
-        },
-        axis !== undefined && {
-          key: 'axis',
-          tone: 'quiet',
-          left: (
-            <span className="ml-[22px] inline-flex">
-              <ShareAxis max={axis} track={PHONE_SHARE_TRACK} />
-            </span>
-          ),
-        },
-        {
-          key: 'share',
-          tone: 'quiet',
-          left: (
-            <span className="ml-[22px] inline-flex items-center gap-2.5">
-              <ShareBar {...bar} track={PHONE_SHARE_TRACK} />
-              {shareText}
-            </span>
-          ),
-          // held at the line's right edge: where the lock and the fact stand never depends on how
-          // long the share's text is
-          hold: true,
-          right: (hasLock || note !== undefined) && <Dotted parts={[lockWords, note]} />,
-        },
-      ]}
+      keys={{ name: 'holder', bar: 'share' }}
+      lead={rankBox}
+      indent="rank"
+      name={party}
+      figure={amount}
+      facts={[]}
+      bar={{
+        ...bar,
+        figure: share,
+        axis: axis === undefined ? undefined : <ShareAxis max={axis} track={PHONE_SHARE_TRACK} />,
+        end: (hasLock || note !== undefined) && <Dotted parts={[lockWords, note]} />,
+      }}
     />
   );
 }
