@@ -132,8 +132,8 @@ interface CursorPaginatedResponse<T> {
 }
 
 /**
- * A page of a ranked list (the route's `RankedPage`: the holders of a token, a collection or a
- * cluster). `firstRank` is the 1-based rank of the page's first row in the read view that served
+ * A page of a ranked list (the routes' `TokenHoldersResponse` and `CollectionHoldersPage`: the
+ * holders of a token, a collection or a cluster). `firstRank` is the 1-based rank of the page's first row in the read view that served
  * the page (lane exactness, part A3); a row's rank is it plus the row's place, read by
  * lib/pagination.ts `rankedRead` / `rankOf` (part B5), which refuse a response without it.
  */
