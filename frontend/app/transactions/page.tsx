@@ -1,7 +1,7 @@
 'use client';
 
 import { TopicCharts } from '@/components/charts/topic-charts';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { queryOptions, useQuery } from '@tanstack/react-query';
@@ -16,7 +16,8 @@ import { DetailLayout } from '@/components/ui/detail-layout';
 import { CELL_GAP_PX, ListTable, minimumWidth, type ListColumn } from '@/components/ui/list-table';
 import { Hash } from '@/components/ui/hash';
 import { RowSeal } from '@/components/ui/row-seal';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Dotted, Labelled } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import { activityHeadline } from '@/components/activity-event-row';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
@@ -217,10 +218,13 @@ const POOL_PHONE_HEAD_PX = phoneHead(
 );
 
 /**
- * A pool transaction as a phone row (the phone-rows board, as the committed list's row): the hash
- * with its status and wait; what it does; then, quiet, the cells, the value, the fee and its rate,
- * each figure after its name. Bytes and cycles are on the transaction's page and in the table; the
- * cards from 560 px (`wide`) keep them at the end of the quiet line.
+ * A pool transaction as a phone row, the lists' one slot row as the committed list's (I2, READ-E
+ * E7): the stone, the hash with its status and wait; what it does; then, quiet, each figure on its
+ * own line on every row, after its name — what the participants received, the fee, the fee rate
+ * ("fee rate 1,000,000,000 shannon/KB", 245 px), the cells — none two of which share the 287.7 px a
+ * 360 px phone's line leaves beside the stone; they were one separated list that broke where its
+ * strings ran out. Bytes and cycles are on the transaction's page and in the table; the cards from
+ * 560 px (`wide`) keep them on a last line.
  */
 function PoolPhoneRow({ tx, wide }: { tx: PoolRow; wide: boolean }) {
   const what = (
@@ -233,75 +237,91 @@ function PoolPhoneRow({ tx, wide }: { tx: PoolRow; wide: boolean }) {
       />
     </>
   );
-  const figures: ReactNode[] = [
-    <span key="cells" className="whitespace-nowrap">
-      {poolConsumed(tx)} → {formatCount(tx.outputsCount, 'cell')}
-    </span>,
-    tx.value === null ? (
-      <span key="value">Interpretation partial</span>
-    ) : (
-      <Labelled key="value" label="received">
-        <CkbAmount
-          form="summary"
-          shannons={parseShannons(tx.value, `pool transaction ${tx.hash} value`)}
-          signed={false}
-          tone="plain"
-        />
-      </Labelled>
-    ),
-    <Labelled key="fee" label="fee">
-      <CkbAmount
-        form="summary"
-        shannons={parseShannons(tx.fee, `pool transaction ${tx.hash} fee`)}
-        signed={false}
-        tone="plain"
-      />
-    </Labelled>,
-    <Labelled key="rate" label="fee rate">
-      {BigInt(tx.feeRate).toLocaleString('en-US')} shannon/KB
-    </Labelled>,
-    ...(wide
-      ? [
-          <span key="size" className="whitespace-nowrap">
-            {tx.txSize.toLocaleString('en-US')} B
-          </span>,
-          <span key="cycles" className="whitespace-nowrap">
-            {BigInt(tx.cycles).toLocaleString('en-US')} cycles
-          </span>,
-        ]
-      : []),
-  ];
+  const ckb = (shannons: string, field: string) => (
+    <CkbAmount
+      form="summary"
+      shannons={parseShannons(shannons, `pool transaction ${tx.hash} ${field}`)}
+      signed={false}
+      tone="plain"
+    />
+  );
   return (
-    <PhoneRow
+    <SlotRow
       testId="pool-row-mobile"
       head={POOL_PHONE_HEAD_PX}
       mark={<RowSeal id={poolSealId(tx)} state="unpressed" />}
-      lines={[
+      keys={{ name: 'identity', bar: 'bar' }}
+      name={
+        <Link href={`/tx/${tx.hash}`} look="key">
+          <Hash hash={tx.hash} size="tight" variant="inherit" className="text-body" />
+        </Link>
+      }
+      // the dot, the status word and the wait stand in one row; "this device's clock is behind"
+      // in the wait's place is words and breaks between them in its item (Utc8Age; L2)
+      figure={
+        <span className="inline-flex items-center gap-1.5">
+          <PoolDot status={tx.status} />
+          <span className={tx.status === 'proposed' ? 'text-gold' : 'text-text'}>
+            {poolStatusLabel(tx.status)}
+          </span>
+          {/* the wait, a time: the reading ink (BRIEF-ink-size-roles item 1) */}
+          <span>
+            · <Utc8Age timestamp={tx.timestamp} />
+          </span>
+        </span>
+      }
+      figureVoice="line"
+      facts={[
+        { key: 'what', tone: 'body', start: what },
         {
-          key: 'identity',
-          tone: 'head',
-          left: (
-            <Link href={`/tx/${tx.hash}`} look="key">
-              <Hash hash={tx.hash} size="tight" variant="inherit" className="text-body" />
-            </Link>
+          key: 'received',
+          tone: 'quiet',
+          start:
+            tx.value === null ? (
+              <span>Interpretation partial</span>
+            ) : (
+              <Labelled label="received">{ckb(tx.value, 'value')}</Labelled>
+            ),
+        },
+        { key: 'fee', tone: 'quiet', start: <Labelled label="fee">{ckb(tx.fee, 'fee')}</Labelled> },
+        {
+          key: 'rate',
+          tone: 'quiet',
+          start: (
+            <Labelled label="fee rate">
+              {BigInt(tx.feeRate).toLocaleString('en-US')} shannon/KB
+            </Labelled>
           ),
-          // the dot, the status word and the wait stand in one row; "this device's clock is
-          // behind" in the wait's place is words and breaks between them in its item (Utc8Age; L2)
-          right: (
-            <span className="inline-flex items-center gap-1.5">
-              <PoolDot status={tx.status} />
-              <span className={tx.status === 'proposed' ? 'text-gold' : 'text-text'}>
-                {poolStatusLabel(tx.status)}
-              </span>
-              {/* the wait, a time: the reading ink (BRIEF-ink-size-roles item 1) */}
-              <span>
-                · <Utc8Age timestamp={tx.timestamp} />
-              </span>
+        },
+        {
+          key: 'cells',
+          tone: 'quiet',
+          start: (
+            <span className="whitespace-nowrap">
+              {poolConsumed(tx)} → {formatCount(tx.outputsCount, 'cell')}
             </span>
           ),
         },
-        { key: 'what', tone: 'body', left: what },
-        { key: 'figures', tone: 'quiet', left: <Dotted parts={figures} /> },
+        ...(wide
+          ? [
+              {
+                key: 'resources',
+                tone: 'quiet' as const,
+                start: (
+                  <Dotted
+                    parts={[
+                      <span key="size" className="whitespace-nowrap">
+                        {tx.txSize.toLocaleString('en-US')} B
+                      </span>,
+                      <span key="cycles" className="whitespace-nowrap">
+                        {BigInt(tx.cycles).toLocaleString('en-US')} cycles
+                      </span>,
+                    ]}
+                  />
+                ),
+              },
+            ]
+          : []),
       ]}
     />
   );

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   atContainerWidth,
+  heldLinePx,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
+  statedLinePx,
 } from '@/__tests__/utils/phone-row';
 import { inkOf } from '@/__tests__/utils/ink-role';
 import { PHONE_LINE_PX } from '@/lib/type-metrics';
@@ -682,28 +684,61 @@ describe('Scripts list phone row (board L6)', () => {
   });
 
   // The coordinator's overflow sweep (F3-e): at a 360 px window the counts, one nowrap run of 45
-  // glyphs at 13 px ("817,008 live · of 78,764,381 · 0.13% occupied", 351 px), stood 7 px past
-  // the 328 px row. Re-pinned on purpose (lane D4, the phone-rows board): the counts are the bar's
-  // figures on line 3, "N live · N% occupied", a separated list that breaks between its two items,
-  // each whole; the cells ever left the row (its title keeps them). Beside the bar's least track
-  // (48 px) and the 12 px, the widest of them, "99,999,999 live · 100.00% occupied" (34 characters
-  // at 12 px, 244.8), stands inside 328 (304.8). They were two nowrap lines at the right of line 2,
-  // live of ever over the share.
-  // Re-pinned again (polish 2026-11-26, finding 7.1): the slot row, the DAO depositors' shape; the
-  // share's number stands in its 7 ch box after the one 120 px track, the list's axis over the
-  // first row names it ("0 … 100% occupied"), and the live cells are held at the bar line's right:
-  // the track, its 10 px, "100.00%" in 7 ch, the 12 px and "99,999,999 live" stand inside 328 px.
-  it('writes the bar’s two figures on line 3, each whole, the widest beside the bar inside 328 px', async () => {
+  // glyphs at 13 px, stood 7 px past the 328 px row; lane D4 made them the bar's figures, the
+  // polish's slot row (7.1) the share's number in its 7 ch box after the one 120 px track, the axis
+  // over the first row naming it ("0 … 100% occupied") and the live cells at the bar line's right.
+  // Re-pinned on purpose (I2, READ-E E3, E4): the bar says what it measures on every row, "4.18%
+  // occupied" (an axis over row 1 names no row under it), its track an image of that number; the
+  // live cells are held at the code line's end, budgeted at their widest (SCRIPT_CODE_LINE_PX).
+  it('names the share on every row, and holds the live cells at the code line’s end', async () => {
     atContainerWidth(328);
     render(<ScriptsPage />);
     const rows = await screen.findAllByTestId('script-row-mobile');
-    const share = rows[0].querySelector('[data-line="share"]')!;
-    expect(share.querySelector(':scope > [data-part="left"]')).toHaveTextContent('4.18%');
-    const live = share.querySelector(':scope > [data-part="right"] [data-role="figure-label"]')!;
+    for (const row of rows) {
+      const share = row.querySelector('[data-line="share"]')!;
+      expect(share.textContent).toMatch(/^<?\d+\.\d\d% occupied$/);
+      expect(
+        within(share as HTMLElement).getByRole('img', { name: share.textContent! })
+      ).toHaveAttribute('data-share-track');
+      expect(share.querySelector(':scope > [data-part="right"]')).toBeNull();
+    }
+    const code = rows[0].querySelector('[data-line="code"]')!;
+    const live = code.querySelector(':scope > [data-part="right"] [data-role="figure-label"]')!;
     expect(live.parentElement).toHaveTextContent('161,049 live');
     expect(live.parentElement).toHaveClass('whitespace-nowrap');
-    const at = (text: string, px: number) => (text.length * px * 3) / 5;
-    expect(120 + 10 + at('100.00%', 13) + 12 + at('99,999,999 live', 13)).toBeLessThanOrEqual(328);
+  });
+
+  // I2 (READ-E E4): the code line at a 360 px phone with its widest values: the role's widest tag,
+  // "unregistered", its widest unbreakable part, beside "unavailable live"; the bar's line, the
+  // track, "100.00%" in its box and "occupied", within the line too.
+  it('holds the code line within its stated budget at 360 px with its widest values', async () => {
+    atViewportWidth(360);
+    atContainerWidth(PHONE_LINE_PX[360]);
+    vi.mocked(api.getScripts).mockResolvedValue({
+      ...response,
+      data: [
+        family({
+          codeHash: 'family:widest',
+          name: 'Widest',
+          scriptKind: undefined,
+          liveCellsCount: undefined,
+          ownedCapacitySum: '100000000',
+          ownedKnowledgeSum: '100000000',
+        }),
+      ],
+    });
+    render(<ScriptsPage />);
+    const [row] = await screen.findAllByTestId('script-row-mobile');
+    const code = row.querySelector('[data-line="code"]')!;
+    expect(code.querySelector('[data-part="right"]')).toHaveTextContent('unavailable live');
+    expect(within(code as HTMLElement).getByText('unregistered')).toHaveAttribute('data-row-tag');
+    // its widest unbreakable part, a tag (its words break between them, inside their part)
+    expect(heldLinePx(code, 360, '[data-row-tag]')).toBeLessThanOrEqual(statedLinePx(code));
+    expect(statedLinePx(code)).toBeLessThanOrEqual(PHONE_LINE_PX[360]);
+    expect(row.querySelector('[data-line="share"]')).toHaveTextContent('100.00% occupied');
+    expect(18 + PHONE_SHARE_TRACK + 10 + (7 + 1 + 'occupied'.length) * 7.8).toBeLessThanOrEqual(
+      PHONE_LINE_PX[360]
+    );
   });
 
   // Re-pinned on purpose (lane D4, the phone-rows board; the new describe below pins the row): the
@@ -722,9 +757,9 @@ describe('Scripts list phone row (board L6)', () => {
     expect(phoneLines(rows[0])).toEqual([
       // a phone row's summary form (readability R5: was "456,002,179.57000000 CKB")
       { key: 'identity', tone: 'head', left: 'JoyID', right: '456,002,179 CKB' },
-      { key: 'code', tone: 'body', left: 'lock upgradable by a multisig', right: null },
-      { key: 'axis', tone: 'quiet', left: '0100% occupied', right: null },
-      { key: 'share', tone: 'quiet', left: '4.18%', right: '161,049 live' },
+      { key: 'code', tone: 'body', left: 'lock upgradable by a multisig', right: '161,049 live' },
+      { key: 'axis', tone: 'quiet', left: '0100%', right: null },
+      { key: 'share', tone: 'quiet', left: '4.18% occupied', right: null },
     ]);
     // Never clamped (C#12): no line clamp anywhere in the row.
     expect(rows[0].querySelector('[class*="line-clamp"]')).toBeNull();
@@ -774,9 +809,9 @@ describe('Scripts list phone row (board L6)', () => {
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       // a phone row's summary form (readability R5)
       ['identity', 'JoyID', '456,002,179 CKB'],
-      ['code', 'lock upgradable by a multisig', null],
-      ['axis', '0100% occupied', null],
-      ['share', '4.18%', '161,049 live'],
+      ['code', 'lock upgradable by a multisig', '161,049 live'],
+      ['axis', '0100%', null],
+      ['share', '4.18% occupied', null],
     ]);
   });
 });
@@ -805,9 +840,9 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     // pins it); the code's facts are the row's title, as the table's
     expect(phoneLines(joy).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['identity', 'head', 'JoyID', '456,002,179 CKB'],
-      ['code', 'body', 'lock upgradable by a multisig', null],
-      ['axis', 'quiet', '0100% occupied', null],
-      ['share', 'quiet', '4.18%', '161,049 live'],
+      ['code', 'body', 'lock upgradable by a multisig', '161,049 live'],
+      ['axis', 'quiet', '0100%', null],
+      ['share', 'quiet', '4.18% occupied', null],
     ]);
     expect(phoneLines(base)[1].left).toBe('lock immutable');
     expect(within(base).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
@@ -820,7 +855,9 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     const share = joy.querySelector('[data-line="share"]')!;
     expect(share.querySelector('[data-share-track]')).not.toBeNull();
     const labels = Array.from(joy.querySelectorAll('[data-role="figure-label"]'));
-    expect(labels.map((l) => l.textContent)).toEqual(['occupied', 'live']);
+    // re-pinned on purpose (I2, READ-E E3, E4): the live cells held at the code line's end, the
+    // bar named "occupied" after its number on every row
+    expect(labels.map((l) => l.textContent)).toEqual(['live', 'occupied']);
     for (const label of labels) expect(inkOf(label)).toBe('text-text-dim');
     // the description, the cells ever and the date leave the row (its title keeps them)
     expect(joy.textContent).not.toMatch(/Mass-adoption|2,707,778|2023-10-07/);
@@ -876,18 +913,17 @@ describe('the scripts phone row: every field on its line and in its place (polis
     const [joy, base, old] = await screen.findAllByTestId('script-row-mobile');
     expect(phoneLines(joy).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', 'JoyID', '456,002,179 CKB'],
-      ['code', 'lock upgradable by a multisig', null],
-      ['axis', '0100% occupied', null],
-      ['share', '4.18%', '161,049 live'],
+      ['code', 'lock upgradable by a multisig', '161,049 live'],
+      ['axis', '0100%', null],
+      ['share', '4.18% occupied', null],
     ]);
     // the axis names the bar once, over the list's first row
     expect(phoneLines(base).map((l) => l.key)).toEqual(['identity', 'code', 'share']);
     expect(phoneLines(base)[1].left).toBe('lock immutable');
     expect(within(base).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
-    expect(phoneLines(old).map((l) => [l.key, l.left, l.right])[1]).toEqual([
+    expect(phoneLines(old).map((l) => [l.key, l.left])[1]).toEqual([
       'code',
       'deprecated lock code evidence unavailable',
-      null,
     ]);
     // one track, the same length on every row
     for (const row of [joy, base, old])
@@ -899,5 +935,18 @@ describe('the scripts phone row: every field on its line and in its place (polis
       /upgradable · 5\sversions · by a multisig/
     );
     expect(joy.querySelector('[data-dotted]')).toBeNull();
+  });
+});
+
+// I2 (READ-E E12): the direction's words hold one width, so the sort's select, right-aligned in
+// the h1's row, does not move when they change (" a to z" was 55 px narrower than " largest first").
+describe('the scripts’ sort direction holds one width (I2)', () => {
+  it('sets every direction’s words in one 15 ch box', async () => {
+    render(<ScriptsPage />);
+    const reverse = await screen.findByRole('button', { name: 'Reverse sort direction' });
+    const words = reverse.querySelector('span')!;
+    expect(words).toHaveClass('sm:inline-block', 'sm:w-[15ch]', 'whitespace-pre');
+    for (const said of [' a to z', ' z to a', ' largest first', ' smallest first'])
+      expect(said.length).toBeLessThanOrEqual(15);
   });
 });

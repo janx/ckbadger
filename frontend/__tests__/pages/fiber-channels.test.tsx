@@ -3,10 +3,13 @@ import { renderPaused } from '@/__tests__/utils/paused-read';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
 import {
   atContainerWidth,
+  heldLinePx,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
+  statedLinePx,
 } from '@/__tests__/utils/phone-row';
+import { PHONE_LINE_PX } from '@/lib/type-metrics';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { render, screen, waitFor, fireEvent, within } from '../utils/test-utils';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
@@ -516,7 +519,9 @@ describe('Fiber channel phone row (board L8)', () => {
     expect(row.textContent).not.toMatch(/Default Lock|unnamed lock|⇄/);
     const labels = Array.from(row.querySelectorAll('[data-role="figure-label"]'));
     expect(labels.map((l) => l.textContent)).toEqual(['opened', 'open for']);
-    expect(statedHeadPx(row)).toBe(219);
+    // re-pinned on purpose (I2, READ-E E11): the capacity counted at the step the slot row draws
+    // it, the key figure's 14 px (it was counted at 13: 219)
+    expect(statedHeadPx(row)).toBe(225.6);
     expect(phoneHeadPx(row, 360)).toBeLessThanOrEqual(statedHeadPx(row));
   });
 
@@ -549,6 +554,50 @@ describe('Fiber channel phone row (board L8)', () => {
         ['time', 'opened 2023-11-15', 'lifetime 3m 20s'],
       ])
     );
+  });
+
+  // I2 (READ-E E4): each held line at a 360 px phone with its widest values: a party at its tight
+  // size beside "force-closed · not settled"; "opened" a day beside "lifetime 9999d 23h".
+  it('holds its held lines within their stated budgets at 360 px with their widest values', async () => {
+    atViewportWidth(360);
+    atContainerWidth(PHONE_LINE_PX[360]);
+    server.use(
+      http.get('/api/:network/v1/fiber/network', () => HttpResponse.json(network)),
+      http.get('/api/:network/v1/fiber/channels', () =>
+        HttpResponse.json(
+          page([
+            {
+              ...channel,
+              state: 'forceClosed',
+              observedParties: [
+                { ...channel.observedParties[0], address: `ckb1qz${'q'.repeat(30)}pr3prn` },
+              ],
+              observedLifetimeMs: (9999 * 86_400 + 23 * 3600) * 1000,
+            },
+          ])
+        )
+      )
+    );
+    render(<FiberChannelsPage />);
+    await screen.findAllByTestId('fiber-channel-row-mobile');
+    fireEvent.change(screen.getByRole('combobox', { name: 'state' }), {
+      target: { value: 'all' },
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('fiber-channel-row-mobile')[0]).toHaveTextContent(
+        'force-closed · not settled'
+      )
+    );
+    const [row] = screen.getAllByTestId('fiber-channel-row-mobile');
+    expect(row).toHaveTextContent('9999d 23h');
+    const held = Array.from(row.querySelectorAll('[data-budget-px]'));
+    expect(held.map((l) => l.getAttribute('data-line'))).toEqual(['parties', 'time']);
+    for (const line of held) {
+      expect(heldLinePx(line, 360), line.getAttribute('data-line')!).toBeLessThanOrEqual(
+        statedLinePx(line)
+      );
+      expect(statedLinePx(line)).toBeLessThanOrEqual(PHONE_LINE_PX[360]);
+    }
   });
 
   it('adds the state where the list is of every state, as the table does (D4)', async () => {

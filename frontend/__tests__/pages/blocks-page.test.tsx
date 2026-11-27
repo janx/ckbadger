@@ -3,12 +3,14 @@ import { renderPaused } from '@/__tests__/utils/paused-read';
 import { blockEvidence } from '@/__tests__/msw/fixtures/block-evidence';
 import { genesisNeighbours, genesisNeighboursPage } from '@/__tests__/msw/fixtures/genesis-block';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { stubViewportFromMd } from '@/__tests__/utils/viewport';
+import { atViewportWidth, stubViewportFromMd } from '@/__tests__/utils/viewport';
 import {
   atContainerWidth,
+  heldLinePx,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
+  statedLinePx,
 } from '@/__tests__/utils/phone-row';
 import { contentPx, gapPx } from '@/__tests__/utils/tailwind-box';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -243,7 +245,13 @@ describe('BlocksPage · the genesis row', () => {
     const lines = phoneLines(cards[2]).map((l) => [l.key, l.left, l.right]);
     expect(lines[0]).toEqual(['identity', '#0', expect.stringMatching(/^2\stxs · .+ ago$/)]);
     expect(lines[1]).toEqual(['miner', 'miner Genesis', 'fees 0 CKB']);
-    expect(lines[2][1]).toMatch(/· 1,236,271 B, 1,235,678 B overhead · 0 cycles · Genesis$/);
+    // re-pinned on purpose (I2, READ-E E7): each figure in its place, the hash | the cycles, the
+    // size, the reward (it was one separated list)
+    expect(lines.slice(2).map(([key, left, right]) => [key, left, right])).toEqual([
+      ['hash', expect.stringMatching(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/), '0 cycles'],
+      ['size', '1,236,271 B, 1,235,678 B overhead', null],
+      ['reward', 'Genesis', null],
+    ]);
   });
 
   // The lead's follow-up to lane P3: PhoneRow's quiet line is 13 px (the shared lane's 9470e172),
@@ -255,12 +263,13 @@ describe('BlocksPage · the genesis row', () => {
   // part is genesis's size, "1,236,271 B, 1,235,678 B overhead", 33 glyphs at 13 px, 257.4 px: 6.6
   // px inside 320's 264 and 46.6 inside 360's 304 (the busiest of the others, "3,500,000,000
   // cycles", 156; "1,500 proposals", 117; the hash, 85.8).
+  // Re-pinned on purpose (I2, READ-E E7): each figure on its line; the size alone is the widest.
   it('writes the phone row’s hash at the quiet line’s 13 px, the line’s widest part inside 320', async () => {
     atContainerWidth(358);
     render(<BlocksPage />);
     const cards = await screen.findAllByTestId('block-row-mobile');
-    const figures = cards[2].querySelector('[data-line="figures"]') as HTMLElement;
-    const hash = figures.querySelector('[title]') as HTMLElement;
+    const figures = cards[2] as HTMLElement;
+    const hash = figures.querySelector('[data-line="hash"] [title]') as HTMLElement;
     expect(hash).toHaveTextContent(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
     expect(hash).toHaveClass('text-small');
     expect(hash).not.toHaveClass('text-meta');
@@ -1037,16 +1046,19 @@ describe('BlocksPage · Blocks v3 board', () => {
         // A phone row's amounts are the summary form, each cut one titled with its exact value
         // (readability R5, re-pinned on purpose: "fees 0.05060000 CKB", "reward 684.32120795 CKB")
         ['miner', 'miner ckb1…93hhsj', 'fees 0.0506 CKB'],
-        [
-          'figures',
-          // Every desktop column: hash, the proposals (consensus detail, after the hash that
-          // starts every row's line), size with its overhead, cycles, the reward.
-          '0x0000…d2de · 4\u00a0proposals · 3,917 B, 640 B overhead · 6,831,940 cycles · reward 684.32 CKB',
-          null,
-        ],
+        // Every desktop column: hash, the proposals (consensus detail), size with its overhead,
+        // cycles, the reward. Re-pinned on purpose (I2, READ-E E7): each in its place on every row,
+        // the hash | the cycles, the size, the proposals | the uncles, the reward (they were one
+        // separated list that broke where its strings ran out)
+        ['hash', '0x0000…d2de', '6,831,940 cycles'],
+        ['size', '3,917 B, 640 B overhead', null],
+        ['counts', '4\u00a0proposals', null],
+        ['reward', 'reward 684.32 CKB', null],
       ]);
       // A reward not yet paid says where it will be.
-      expect(phoneLines(cards[1])[2].left).toMatch(/· reward pays at #20,828,904$/);
+      expect(phoneLines(cards[1]).find((l) => l.key === 'reward')!.left).toBe(
+        'reward pays at #20,828,904'
+      );
     });
 
     // Follow-up: the head line carried the proposal and uncle counts too, so at 360 px (294 px of
@@ -1058,6 +1070,31 @@ describe('BlocksPage · Blocks v3 board', () => {
     // holds the height, the transactions and the age; proposals and uncles join the quiet figures,
     // each count one unbroken unit, only when non-zero. jsdom cannot measure: the characters are the
     // measure, 7.8 px each at 13 px, 7.2 at 12, 6.6 at 11.
+    // I2 (READ-E E4, E7): each held line at a 360 px phone with its widest values, beside the stone
+    it('holds each held line within its stated budget at 360 px with its widest values', async () => {
+      atViewportWidth(360);
+      atContainerWidth(PHONE_LINE_PX[360]);
+      const widest = {
+        ...page.data[0],
+        totalFees: '12345678',
+        cycles: '3500000000',
+        proposalsCount: 1500,
+        unclesCount: 2,
+      };
+      vi.mocked(api.getBlocks).mockResolvedValue(pageOf([widest]));
+      render(<BlocksPage />);
+      const [row] = await screen.findAllByTestId('block-row-mobile');
+      const held = Array.from(row.querySelectorAll('[data-budget-px]'));
+      expect(held.map((l) => l.getAttribute('data-line'))).toEqual(['miner', 'hash', 'counts']);
+      expect(row.querySelector('[data-line="miner"]')).toHaveTextContent('fees 0.12345678 CKB');
+      for (const line of held) {
+        expect(heldLinePx(line, 360), line.getAttribute('data-line')!).toBeLessThanOrEqual(
+          statedLinePx(line)
+        );
+        expect(statedLinePx(line)).toBeLessThanOrEqual(PHONE_LINE_PX[360]);
+      }
+    });
+
     it('keeps the head line to the height, the transactions and the age, one line at 360 px', async () => {
       atContainerWidth(358);
       const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -1081,19 +1118,23 @@ describe('BlocksPage · Blocks v3 board', () => {
       vi.mocked(api.getBlocks).mockResolvedValue(pageOf([busy, plain]));
       render(<BlocksPage />);
       const cards = await screen.findAllByTestId('block-row-mobile');
-      const [head, , figures] = phoneLines(cards[0]);
+      const [head] = phoneLines(cards[0]);
       // re-pinned (A4 round 2): the count a unit, number and noun joined by a plain space
       expect([head.left, head.right]).toEqual(['#20,987,284', '999 txs · 59m ago']);
-      // the consensus detail stands with the quiet figures, after the hash, each count unbroken
-      expect(figures.left).toMatch(/^0x5e5e…5e5e · 12\sproposals · 1\suncle · /);
-      const quiet = cards[0].querySelector('[data-line="figures"]') as HTMLElement;
+      // the consensus detail stands with the quiet figures, each count unbroken; re-pinned on
+      // purpose (I2, READ-E E7): the proposals | the uncles, their own line
+      const counts = phoneLines(cards[0]).find((l) => l.key === 'counts')!;
+      expect([counts.left, counts.right]).toEqual(['12\u00a0proposals', '1\u00a0uncle']);
+      const quiet = cards[0].querySelector('[data-line="counts"]') as HTMLElement;
       // U-16 (re-pinned): each count and its noun are one unit, a no-break space between them
       for (const count of ['12\u00a0proposals', '1\u00a0uncle'])
         expect(quiet.textContent).toContain(count);
       // a block with neither writes neither
-      const [plainHead, , plainFigures] = phoneLines(cards[1]);
+      const [plainHead] = phoneLines(cards[1]);
       expect(plainHead.right).toMatch(/^1\stx · \d+[smhd] ago$/);
-      expect(plainFigures.left).not.toMatch(/proposal|uncle/);
+      // a block with neither draws no counts' line
+      expect(phoneLines(cards[1]).map((l) => l.key)).not.toContain('counts');
+      expect(cards[1].textContent).not.toMatch(/proposal|uncle/);
       // the text column beside the stone: the window less the two 16 px gutters and the stone's
       // footprint (re-pinned on purpose, readability R6: 304 and 334 px, were 294 and 324)
       const [at360, at390] = [360, 390].map((w) => w - 32 - ROW_SEAL.block.footprint);

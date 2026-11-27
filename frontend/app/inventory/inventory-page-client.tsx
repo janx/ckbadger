@@ -268,7 +268,9 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                 onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
               >
                 {sortDirection === 'desc' ? '↓' : '↑'}
-                <span className="hidden sm:inline">
+                {/* the direction's words in one box as wide as the widest, " smallest first", so the
+                    select before them does not move when they change (I2, READ-E E12) */}
+                <span className="hidden whitespace-pre text-left sm:inline-block sm:w-[15ch]">
                   {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
                 </span>
               </button>

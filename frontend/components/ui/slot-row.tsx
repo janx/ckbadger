@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { PhoneRow, type PhoneLine, type PhoneLineTone } from '@/components/ui/phone-row';
+import { Labelled, PhoneRow, type PhoneLine, type PhoneLineTone } from '@/components/ui/phone-row';
 import { PHONE_SHARE_TRACK, ShareBar } from '@/components/ui/share-bar';
 import { cn } from '@/lib/utils';
 
@@ -9,8 +9,17 @@ export interface SlotLine {
   key: string;
   start: ReactNode;
   end?: ReactNode;
+  /**
+   * The line's width at the widest values its list can show, where it holds an end (`slotLine`,
+   * lib/type-metrics.ts; I2, READ-E E4): two parts that do not share a 360 px phone's line at their
+   * widest are two lines on every row, so where the end lands never depends on a row's strings.
+   * Written on the line (`data-budget-px`), so a test reads what the row draws against it.
+   */
+  budget?: number;
   /** Its voice; the first fact line is the body's, the rest quiet (PhoneRow's three voices). */
   tone?: Exclude<PhoneLineTone, 'head'>;
+  /** The start takes the room the end leaves it (a cell's anatomy bar beside its bytes). */
+  grow?: boolean;
   /**
    * The fact that is its column's own value over the rows drawn (ListTable's `common`, the lists'
    * one rule of the quiet; polish 2.6): set back, every word in it the dim ink, as the table's cell.
@@ -29,11 +38,17 @@ export interface SlotBar {
    * where the list prints its count as the key figure instead.
    */
   figure?: ReactNode;
-  /** A fact held at the bar line's right edge ("1 deposit", "848,273 live"). */
-  end?: ReactNode;
+  /**
+   * What the bar measures, after its number on every row ("61.00% occupied"): the owner's rule, a
+   * bar says what it measures where it stands; an axis over the first row does not name the
+   * twentieth (I2, READ-E E3).
+   */
+  name?: string;
+  /** The bar's accessible name ("61.00% occupied"): the track is an image of its number. */
+  label?: string;
   /**
    * A line over the bar, the list's axis on its first row (the holders' "0 … 10%", the scripts'
-   * "0 … 100% occupied"): it names the bar and its number for every row under it.
+   * "0 … 100%"): the scale every row's bar is drawn on.
    */
   axis?: ReactNode;
 }
@@ -45,11 +60,20 @@ export interface SlotBar {
  */
 const INDENT = { rank: 'ml-[22px]', mark: 'ml-[18px]', none: '' } as const;
 
+/** The px of each indent, for a list's budgets (`INDENT`). */
+export const SLOT_INDENT_PX = { rank: 22, mark: 18, none: 0 } as const;
+
 /** Whether a part is drawn: nothing, null and false are none. */
 const drawn = (node: ReactNode) => node !== undefined && node !== null && node !== false;
 
 /** The bar's number: one fixed box, 7 ch at 13 px, so it starts at one x on every row. */
 const BAR_FIGURE = 'text-text text-small inline-block w-[7ch] text-right';
+
+/**
+ * The most fact lines a row holds: the pool's what it does, received, fee, fee rate and cells, and
+ * from 560 px its bytes and cycles, where no two of them share a 360 px phone's line at their widest.
+ */
+const MOST_FACT_LINES = 6;
 
 /**
  * A list's row on a phone, the lists' one (polish 2026-11-26, finding 7.1), taken from the DAO
@@ -61,24 +85,37 @@ const BAR_FIGURE = 'text-text text-small inline-block w-[7ch] text-right';
  *
  * A fact keeps its own units (a `Labelled` figure is one, never broken inside; words break between
  * them, as in a table's cell) and never runs into its neighbour's place: the start wraps inside its
- * own part beside the end, which is held at the right edge; where the start's widest unit and the
- * end cannot share a line, the end goes under it at the right edge (PhoneRow's `hold`). A bar is always the list's one track,
- * `PHONE_SHARE_TRACK`, the same length on every row (the scripts' bars grew with what their line
- * left them). Built on PhoneRow, so a row is read as every phone row is (`data-line`,
- * `data-part`, the stated first line `head`).
+ * own part beside the end, which is held at the right edge. A line that holds an end states its
+ * width at its list's widest values (`budget`, I2: READ-E E4), within a 360 px phone's line, so
+ * the end never drops under the start on some rows and not on others; a line with nothing to say
+ * on a row (no lock to name) is not drawn. A bar is always the list's one track, `PHONE_SHARE_TRACK`,
+ * the same length on every row, its number and its name after it. Built on PhoneRow, so a row is
+ * read as every phone row is (`data-line`, `data-part`, the stated first line `head`).
  */
 export function SlotRow({
   testId,
   head,
+  mark,
   lead,
   indent = 'none',
   name,
   figure,
+  figureVoice = 'key',
   facts,
   bar,
   keys = { name: 'name', bar: 'bar' },
 }: {
   testId?: string;
+  /**
+   * The row's stone, a column of its own beside every line (PhoneRow's `mark`): every line keeps
+   * one left edge after it, and a list's budgets count its footprint (ROW_SEAL).
+   */
+  mark?: ReactNode;
+  /**
+   * The key figure's voice: the key's step in the bright ink, or the line's own (a block and its
+   * age, which a transaction's row writes where a list writes its sorted figure).
+   */
+  figureVoice?: 'key' | 'line';
   /** What the name's line and the bar's are called (`data-line`): a holder's are its own. */
   keys?: { name: string; bar: string };
   /** Line 1's width as its list states it (PhoneRow's `head`). */
@@ -90,11 +127,17 @@ export function SlotRow({
   name: ReactNode;
   /** The key figure, at line 1's right edge. */
   figure: ReactNode;
-  /** One to three lines of facts. */
+  /** Up to six lines of facts. */
   facts: readonly SlotLine[];
   bar?: SlotBar;
 }) {
-  if (facts.length > 3) throw new Error('a slot row holds at most three lines of facts');
+  if (facts.length > MOST_FACT_LINES)
+    throw new Error(`a slot row holds at most ${MOST_FACT_LINES} lines of facts`);
+  for (const line of facts)
+    if (drawn(line.end) && line.budget === undefined)
+      throw new Error(
+        `slot row line "${line.key}" holds two parts and states no budget (lib/type-metrics.ts slotLine)`
+      );
   const at = (node: ReactNode) => <span className={cn('inline-flex', INDENT[indent])}>{node}</span>;
   const slot = (node: ReactNode, back = false) => (
     <span data-slot="" className={back ? 'quiet' : undefined}>
@@ -111,17 +154,26 @@ export function SlotRow({
           {name}
         </>
       ),
-      right: <span className="text-text-bright text-body">{figure}</span>,
+      right:
+        figureVoice === 'key' ? (
+          <span className="text-text-bright text-body">{figure}</span>
+        ) : (
+          figure
+        ),
     },
-    ...facts.map(
-      (line, i): PhoneLine => ({
-        key: line.key,
-        tone: line.tone ?? (i === 0 ? 'body' : 'quiet'),
-        left: at(slot(line.start, line.back === 'start')),
-        right: drawn(line.end) ? slot(line.end, line.back === 'end') : undefined,
-        hold: true,
-      })
-    ),
+    ...facts
+      .filter((line) => drawn(line.start) || drawn(line.end))
+      .map(
+        (line, i): PhoneLine => ({
+          key: line.key,
+          tone: line.tone ?? (i === 0 ? 'body' : 'quiet'),
+          left: drawn(line.start) ? at(slot(line.start, line.back === 'start')) : null,
+          right: drawn(line.end) ? slot(line.end, line.back === 'end') : undefined,
+          hold: true,
+          grow: line.grow,
+          budget: drawn(line.end) ? line.budget : undefined,
+        })
+      ),
   ];
   if (bar && drawn(bar.axis))
     lines.push({
@@ -140,12 +192,19 @@ export function SlotRow({
             scale={bar.scale}
             color={bar.color}
             track={PHONE_SHARE_TRACK}
+            label={bar.label}
           />
-          {drawn(bar.figure) && <span className={BAR_FIGURE}>{bar.figure}</span>}
+          {drawn(bar.figure) &&
+            (bar.name === undefined ? (
+              <span className={BAR_FIGURE}>{bar.figure}</span>
+            ) : (
+              // the number and what it measures, one labelled figure (PA-09)
+              <Labelled label={bar.name} after>
+                <span className={BAR_FIGURE}>{bar.figure}</span>
+              </Labelled>
+            ))}
         </span>
       ),
-      right: drawn(bar.end) ? slot(bar.end) : undefined,
-      hold: true,
     });
-  return <PhoneRow testId={testId} head={head} lines={lines} />;
+  return <PhoneRow testId={testId} head={head} mark={mark} lines={lines} />;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { SlotRow } from '@/components/ui/slot-row';
 import { PHONE_SHARE_TRACK } from '@/components/ui/share-bar';
 import { phoneLines } from '@/__tests__/utils/phone-row';
@@ -22,7 +22,12 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
         name={<a href="/x">ckb1…3x8k26</a>}
         figure={<span>670,734,836 CKB</span>}
         facts={[
-          { key: 'counts', start: <span>11,867 holders</span>, end: <span>66,387 transfers</span> },
+          {
+            key: 'counts',
+            start: <span>11,867 holders</span>,
+            end: <span>66,387 transfers</span>,
+            budget: 300,
+          },
           { key: 'supply', start: <span>supply 24,255,256 RGB++</span> },
         ]}
         bar={{
@@ -30,7 +35,6 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
           scale: 1000,
           color: 'var(--c-gold)',
           figure: '8.12%',
-          end: <span>1 deposit</span>,
         }}
         {...props}
       />
@@ -43,7 +47,9 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
       ['name', 'head', '1ckb1…3x8k26', '670,734,836 CKB'],
       ['counts', 'body', '11,867 holders', '66,387 transfers'],
       ['supply', 'quiet', 'supply 24,255,256 RGB++', null],
-      ['bar', 'quiet', '8.12%', '1 deposit'],
+      // re-pinned on purpose (I2, READ-E E4): a bar line holds no end (the holders' lock and
+      // deposits, the scripts' live cells stand on lines of their own or a fact line's end)
+      ['bar', 'quiet', '8.12%', null],
     ]);
   });
 
@@ -95,7 +101,7 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
         scale: 1000,
         color: 'var(--c-data)',
         figure: '4.18%',
-        axis: <span>0 100% occupied</span>,
+        axis: <span>0 100%</span>,
       },
     });
     const slot = screen.getByTestId('slot');
@@ -105,7 +111,9 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
     );
   });
 
-  it('draws no bar line where the list has no bar, and refuses more than three fact lines', () => {
+  // re-pinned on purpose (I2, READ-E E4, E7): six lines, where no two facts share a 360 px
+  // phone's line at their widest (the pool's row), each on its line on every row
+  it('draws no bar line where the list has no bar, and refuses more than six fact lines', () => {
     row({ bar: undefined });
     expect(screen.getByTestId('slot').querySelector('[data-line="bar"]')).toBeNull();
     expect(() =>
@@ -114,9 +122,80 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
           head={300}
           name="x"
           figure="y"
-          facts={[1, 2, 3, 4].map((i) => ({ key: `f${i}`, start: `${i}` }))}
+          facts={[1, 2, 3, 4, 5, 6, 7].map((i) => ({ key: `f${i}`, start: `${i}` }))}
         />
       )
-    ).toThrow('a slot row holds at most three lines of facts');
+    ).toThrow('a slot row holds at most 6 lines of facts');
+  });
+});
+
+// I2 (READ-E E3, E4): a held line states its widest; a bar says what it measures on every row.
+describe('SlotRow: budgets and a bar’s name (I2)', () => {
+  it('refuses a line that holds an end and states no budget, and writes the budget on the line', () => {
+    expect(() =>
+      render(
+        <SlotRow head={300} name="x" figure="y" facts={[{ key: 'f', start: 'a', end: 'b' }]} />
+      )
+    ).toThrow('slot row line "f" holds two parts and states no budget');
+    render(
+      <SlotRow
+        testId="held"
+        head={300}
+        name="x"
+        figure="y"
+        facts={[
+          { key: 'f', start: 'a', end: 'b', budget: 287.4 },
+          { key: 'g', start: 'c' },
+        ]}
+      />
+    );
+    const row = screen.getByTestId('held');
+    expect(row.querySelector('[data-line="f"]')).toHaveAttribute('data-budget-px', '287.4');
+    expect(row.querySelector('[data-line="g"]')).not.toHaveAttribute('data-budget-px');
+  });
+
+  it('draws no line for a fact a row has nothing for (no lock to name)', () => {
+    render(
+      <SlotRow
+        testId="bare"
+        head={300}
+        name="x"
+        figure="y"
+        facts={[
+          { key: 'lock', start: false },
+          { key: 'g', start: 'c' },
+        ]}
+      />
+    );
+    expect(phoneLines(screen.getByTestId('bare')).map((l) => l.key)).toEqual(['name', 'g']);
+  });
+
+  it('names its bar after its number, and the track is an image of that number', () => {
+    render(
+      <SlotRow
+        testId="named"
+        head={300}
+        name="x"
+        figure="y"
+        facts={[]}
+        bar={{
+          value: 610,
+          scale: 1000,
+          color: 'var(--c-data)',
+          figure: '61.00%',
+          name: 'occupied',
+          label: '61.00% occupied',
+        }}
+      />
+    );
+    const bar = screen.getByTestId('named').querySelector('[data-line="bar"]')!;
+    expect(bar.textContent).toBe('61.00% occupied');
+    expect(
+      within(bar as HTMLElement).getByRole('img', { name: '61.00% occupied' })
+    ).toHaveAttribute('data-share-track');
+    expect(within(bar as HTMLElement).getByText('occupied')).toHaveAttribute(
+      'data-role',
+      'figure-label'
+    );
   });
 });

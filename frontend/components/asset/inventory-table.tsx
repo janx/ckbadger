@@ -9,7 +9,7 @@ import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import { exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
 import { ckbAmountText } from '@/lib/amount-form';
 import { Labelled } from '@/components/ui/phone-row';
-import { SlotRow, type SlotLine } from '@/components/ui/slot-row';
+import { SLOT_INDENT_PX, SlotRow, type SlotLine } from '@/components/ui/slot-row';
 import { RowTag } from '@/components/ui/row-tag';
 import {
   getClusterDetailHref,
@@ -25,8 +25,21 @@ import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
 import { UNSERVED } from '@/lib/column-rule';
 import { percentOf } from '@/lib/format-unit';
-import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
-import { UNAVAILABLE, WIDEST_CKB_HELD, WIDEST_ROW_COUNT } from '@/lib/list-bounds';
+import {
+  PHONE_PART_GAP_PX,
+  columnPx,
+  fontPx,
+  phoneHead,
+  slotLine,
+  textPx,
+} from '@/lib/type-metrics';
+import {
+  UNAVAILABLE,
+  WIDEST_CKB_HELD,
+  WIDEST_COLLECTION_HOLDERS,
+  WIDEST_ROW_COUNT,
+  WIDEST_TOKEN_HOLDERS,
+} from '@/lib/list-bounds';
 
 /**
  * What every inventory column holds, measured at its step (readability F3-e, lib/list-bounds.ts):
@@ -149,6 +162,56 @@ const INVENTORY_PHONE_HEAD_PX = phoneHead(
 
 const INVENTORY_MARK = { token: 'tokens', object: 'objects', identity: 'identities' } as const;
 
+/*
+ * The held lines of an inventory row on a phone, each at its widest (I2, READ-E E4; `slotLine`):
+ * the mark's indent (18), the start, the 12 px between the parts and the end, every figure and its
+ * name at the line's 13 px, a tag at its 12 px with its 5 px sides and 1 px border. Two facts that
+ * do not share a 360 px phone's 328 px line at their widest are two lines on every row: a
+ * collection's live objects (of the minted, "99,999,999 of 99,999,999 objects", 249.6) and the
+ * ratio ("CKB held ÷ occupied" and its widest, as wide as "Unavailable", 241.8) stand alone.
+ */
+const at13 = (text: string) => textPx([...text].length, fontPx('small'));
+const tagPx = (words: string) => textPx([...words].length, fontPx('meta')) + 2 * 5 + 2 * 1;
+const counted = (count: string, noun: string) => at13(`${count} ${noun}`);
+/** A count as wide as its widest value or "Unavailable", which it writes before the API derives it. */
+const widest = (count: string) => (count.length > UNAVAILABLE.length ? count : UNAVAILABLE);
+/** "CKB held ÷ occupied" and the ratio, as wide as "Unavailable" (its column's bound, H_MULT_PX). */
+const RATIO_PX = at13(`CKB held ÷ occupied ${UNAVAILABLE}`);
+const held = (line: string, start: number, end: number) =>
+  slotLine('inventory', line, SLOT_INDENT_PX.mark + start + PHONE_PART_GAP_PX + end);
+/** 999,999 holders | Unavailable transfers: 310.8 px. */
+const TOKEN_COUNTS_PX = held(
+  'token counts',
+  counted(WIDEST_TOKEN_HOLDERS, 'holders'),
+  counted(UNAVAILABLE, 'transfers')
+);
+/** The ratio | sUDT, the one standard a token row tags: 312.6 px. */
+const TOKEN_RATIO_PX = held('token ratio', RATIO_PX, tagPx(formatStandard('sudt')));
+/** Spore or m-NFT | its composition, at its widest "Composition unavailable": 257.4 px. */
+const OBJECT_KIND_PX = held(
+  'object kind',
+  Math.max(...['spore', 'm-nft'].map((s) => tagPx(formatStandard(s)))),
+  at13('Composition unavailable')
+);
+/** 99,999 holders | 99,999,999 activities: 303 px. */
+const OBJECT_COUNTS_PX = held(
+  'object counts',
+  counted(WIDEST_COLLECTION_HOLDERS, 'holders'),
+  counted(WIDEST_ROW_COUNT, 'activities')
+);
+/** Unavailable live | 99,999,999 holders: 295.2 px. */
+const IDENTITY_COUNTS_PX = held(
+  'identity counts',
+  counted(widest(WIDEST_ROW_COUNT), 'live'),
+  counted(WIDEST_ROW_COUNT, 'holders')
+);
+/** Unavailable ever registered | its standard, at its widest ".bit Cell": 317.4 px. */
+const IDENTITY_REGISTERED_PX = held(
+  'identity registered',
+  counted(widest(WIDEST_ROW_COUNT), 'ever registered'),
+  Math.max(...['dotbit', 'bit_cell', 'dotcell', 'did_ckb'].map((s) => tagPx(formatStandard(s))))
+);
+
 /**
  * An inventory row on a phone: the lists' one slot row (components/ui/slot-row.tsx; polish
  * 2026-11-26, finding 7.1), every column of the table on its line and in its place, on every row:
@@ -157,12 +220,15 @@ const INVENTORY_MARK = { token: 'tokens', object: 'objects', identity: 'identiti
  * joined by "·" that wrapped where its strings ran out, its break points different on every row.
  *
  * - a token: its holders | its transfers; its supply (in its symbol: the symbol's tag said it a
- *   second time) | its standard where it is not xUDT; CKB held ÷ occupied;
+ *   second time); CKB held ÷ occupied | its standard where it is not xUDT;
  * - an object collection: its standard | its composition chip (the owner's rule: on every row of an
  *   object list, held at the right edge as it was); its live objects, of the minted where they
- *   differ | its holders; its activities, where the indexer has counted them | CKB held ÷ occupied;
+ *   differ; its holders | its activities, where the indexer has counted them; CKB held ÷ occupied;
  * - an identity system: live | holders; ever registered | its standard where it is not its name;
  *   the CKB its cells occupy.
+ *
+ * Each held line is budgeted at its widest (above); a supply, in the token's own decimals and
+ * symbol, has no widest and holds no end.
  *
  * What a row leaves (a token's occupied CKB, the transfers of the last 24 h) is its title, as the
  * table's row's.
@@ -208,6 +274,7 @@ function InventoryPhoneRow({
         key: 'counts',
         start: <Counted value={a.holdersCount} noun="holders" one="holder" />,
         end: <Counted value={a.transfersCount} noun="transfers" one="transfer" />,
+        budget: TOKEN_COUNTS_PX,
       },
       {
         key: 'supply',
@@ -221,11 +288,16 @@ function InventoryPhoneRow({
             {a.symbol && ` ${a.symbol}`}
           </Labelled>
         ),
+      },
+      {
+        key: 'ratio',
+        start: hMultiplierPart(a),
+        back: common('hm') ? 'start' : undefined,
         end: a.standard !== 'xudt' && a.standard !== 'xudt_compatible' && (
           <RowTag>{standard}</RowTag>
         ),
+        budget: TOKEN_RATIO_PX,
       },
-      { key: 'ratio', start: hMultiplierPart(a), back: common('hm') ? 'start' : undefined },
     ]);
   if (a.assetType === 'object')
     return row([
@@ -238,34 +310,32 @@ function InventoryPhoneRow({
           // the row's composition, its state where unread: the row's ink (BRIEF-ink-size-roles item 1)
           <span>Composition unavailable</span>
         ),
+        budget: OBJECT_KIND_PX,
       },
+      { key: 'objects', tone: 'body', start: <LiveObjects asset={a} /> },
       {
         key: 'counts',
-        tone: 'body',
-        start: <LiveObjects asset={a} />,
-        end: <Counted value={a.holdersCount} noun="holders" one="holder" />,
-      },
-      {
-        key: 'activity',
+        start: <Counted value={a.holdersCount} noun="holders" one="holder" />,
         // Round 3 (contracts L2): a count the indexer has not derived yet says nothing.
-        start:
-          a.activitiesCount === null ? null : (
-            <Counted value={a.activitiesCount} noun="activities" one="activity" />
-          ),
-        end: hMultiplierPart(a),
-        back: common('hm') ? 'end' : undefined,
+        end: a.activitiesCount !== null && (
+          <Counted value={a.activitiesCount} noun="activities" one="activity" />
+        ),
+        budget: OBJECT_COUNTS_PX,
       },
+      { key: 'ratio', start: hMultiplierPart(a), back: common('hm') ? 'start' : undefined },
     ]);
   return row([
     {
       key: 'counts',
       start: <Counted value={a.liveCount} noun="live" />,
       end: <Counted value={a.holdersCount} noun="holders" one="holder" />,
+      budget: IDENTITY_COUNTS_PX,
     },
     {
       key: 'registered',
       start: <Counted value={a.totalSupply} noun="ever registered" />,
       end: a.name !== standard && <RowTag>{standard}</RowTag>,
+      budget: IDENTITY_REGISTERED_PX,
     },
     { key: 'occupied', start: occupiedPart(a) },
   ]);

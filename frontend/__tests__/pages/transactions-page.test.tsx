@@ -5,7 +5,6 @@ import { afterEach, describe, it, expect, vi, beforeEach, onTestFinished } from 
 import { atViewportWidth, stubViewportFromMd } from '@/__tests__/utils/viewport';
 import {
   atContainerWidth,
-  dottedItems,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
@@ -994,11 +993,11 @@ describe('Transactions pool view', () => {
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0xabab…abab', expect.stringMatching(/^Proposed· .+ ago$/)],
       ['what', 'Interpretation unavailablepartial: an input is not yet resolvable', null],
-      [
-        'figures',
-        '2 → 3\u00a0cells · Interpretation partial · fee 0.00012345 CKB · fee rate 54,623 shannon/KB',
-        null,
-      ],
+      // re-pinned on purpose (I2, READ-E E7): each figure its own line, on every row
+      ['received', 'Interpretation partial', null],
+      ['fee', 'fee 0.00012345 CKB', null],
+      ['rate', 'fee rate 54,623 shannon/KB', null],
+      ['cells', '2 → 3\u00a0cells', null],
     ]);
   });
 });
@@ -1866,23 +1865,17 @@ describe('the pool on a phone (lane D4, PA-20)', () => {
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0xabab…abab', expect.stringMatching(/^Proposed· .+ ago$/)],
       ['what', 'Interpretation unavailable', null],
-      [
-        'figures',
-        '2 → 3\u00a0cells · received 767.29 CKB · fee 0.00012345 CKB · fee rate 54,623 shannon/KB',
-        null,
-      ],
+      // re-pinned on purpose (I2, READ-E E7): each figure its own line, on every row (beside the
+      // stone no two of them share a 360 px phone's line at their widest)
+      ['received', 'received 767.29 CKB', null],
+      ['fee', 'fee 0.00012345 CKB', null],
+      ['rate', 'fee rate 54,623 shannon/KB', null],
+      ['cells', '2 → 3\u00a0cells', null],
     ]);
-    const figures = row.querySelector('[data-line="figures"]')!;
-    expect(dottedItems(figures)).toEqual([
-      '2 → 3\u00a0cells',
-      'received 767.29 CKB',
-      'fee 0.00012345 CKB',
-      'fee rate 54,623 shannon/KB',
-    ]);
-    for (const label of ['received', 'fee', 'fee rate'])
-      expect(
-        Array.from(figures.querySelectorAll('[data-role="figure-label"]')).map((l) => l.textContent)
-      ).toContain(label);
+    expect(
+      Array.from(row.querySelectorAll('[data-role="figure-label"]')).map((l) => l.textContent)
+    ).toEqual(['received', 'fee', 'fee rate']);
+    expect(row.querySelector('[data-dotted]')).toBeNull();
     expect(row.textContent).not.toMatch(/226 B|cycles/);
     // the stone, the tight hash, and the widest status with the widest wait under 100 days
     expect(statedHeadPx(row)).toBe(311.9);
@@ -1910,11 +1903,16 @@ describe('the pool on a phone (lane D4, PA-20)', () => {
     expect(screen.queryByTestId('pool-banner')).toBeNull();
     fireEvent.click(tab);
     const [row] = await screen.findAllByTestId('pool-row-mobile');
-    expect(dottedItems(row.querySelector('[data-line="figures"]')!)).toEqual([
-      '2 → 3\u00a0cells',
-      'Interpretation partial',
-      'fee 0.00012345 CKB',
-      'fee rate 54,623 shannon/KB',
+    // re-pinned on purpose (I2, READ-E E7): in the value's own line
+    expect(
+      phoneLines(row)
+        .map((l) => [l.key, l.left])
+        .slice(2)
+    ).toEqual([
+      ['received', 'Interpretation partial'],
+      ['fee', 'fee 0.00012345 CKB'],
+      ['rate', 'fee rate 54,623 shannon/KB'],
+      ['cells', '2 → 3\u00a0cells'],
     ]);
   });
 });

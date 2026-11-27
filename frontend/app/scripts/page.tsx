@@ -15,7 +15,7 @@ import { Prose } from '@/components/ui/prose';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { WIDEST_CKB_HELD, WIDEST_ROW_COUNT } from '@/lib/list-bounds';
 import { Labelled } from '@/components/ui/phone-row';
-import { SlotRow } from '@/components/ui/slot-row';
+import { SLOT_INDENT_PX, SlotRow } from '@/components/ui/slot-row';
 import { PHONE_SHARE_TRACK, ShareAxis } from '@/components/ui/share-bar';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import { AlignedBar, BAR_FIGURE_GAP, ScaleHeader, trackPx } from '@/components/ui/aligned-bar';
@@ -46,7 +46,14 @@ import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { percentOf, withUnit } from '@/lib/format-unit';
-import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import {
+  PHONE_PART_GAP_PX,
+  columnPx,
+  fontPx,
+  phoneHead,
+  slotLine,
+  textPx,
+} from '@/lib/type-metrics';
 
 type SortKey = 'name' | 'usedAs' | 'description' | 'used' | 'capacity' | 'liveCells' | 'cells';
 type SortDirection = 'asc' | 'desc';
@@ -211,6 +218,25 @@ function codeStatusText(script: KnownScript): string {
  * (first deployment)" the longest): beside a figure that wide the figure drops under the name,
  * whole and right-aligned (PhoneRow's rule).
  */
+/**
+ * A script family's code line on a phone at its widest (I2, READ-E E4; `slotLine`): the mark's
+ * indent (18), the code's widest unbreakable part, its role's tag "unregistered" at 12 px with its 5
+ * px sides and 1 px border (98.4; a hash at its tight size is 85.8, "unavailable" 85.8), the 12 px
+ * between the parts and the live cells, "unavailable live" at 13 px (124.8, wider than eight digits):
+ * 253.2 px. The bar's line holds no end: the share named "61.00% occupied" on every row (E3), the
+ * track's 120, 10, the number's 54.6, a space and "occupied": 272.8 px.
+ */
+const SCRIPT_CODE_LINE_PX = slotLine(
+  'scripts',
+  'code',
+  SLOT_INDENT_PX.mark +
+    textPx('unregistered'.length, fontPx('meta')) +
+    2 * 5 +
+    2 * 1 +
+    PHONE_PART_GAP_PX +
+    textPx('unavailable live'.length, fontPx('small'))
+);
+
 const SCRIPT_PHONE_HEAD_PX = phoneHead(
   'scripts',
   textPx(20, fontPx('body')) +
@@ -223,9 +249,9 @@ const SCRIPT_PHONE_HEAD_PX = phoneHead(
  * A script family on a phone: the lists' one slot row (components/ui/slot-row.tsx; polish
  * 2026-11-26, finding 7.1). The name and the CKB its cells hold, the figure the list sorts by; its
  * deprecation, its role and its code as the table's Code column says it (the pip and "immutable",
- * or "upgradable" and by whom, "retired") | its live cells, held at the right; the list's one bar,
- * the occupied
- * share, on the one track with its number in one box and its name. The code's versions and how
+ * or "upgradable" and by whom, "retired") | its live cells, held at the right (SCRIPT_CODE_LINE_PX);
+ * the list's one bar, the occupied share, on the one track with its number in one box and its name,
+ * "occupied", on every row. The code's versions and how
  * it is held, the description, the cells ever and the day the code is known from are the script
  * page's and the row's title's (the line of them split "upgradable · 5 versions / by a multisig" in
  * the middle, and the bar took what its line left it, another length on every row).
@@ -251,6 +277,12 @@ function ScriptPhoneRow({ script: s, first }: { script: KnownScript; first: bool
       facts={[
         {
           key: 'code',
+          budget: SCRIPT_CODE_LINE_PX,
+          end: (
+            <Labelled label="live" after>
+              {countText(s.liveCellsCount)}
+            </Labelled>
+          ),
           start: (
             // its parts a space apart for a reader, a flex gap apart on the line
             <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -291,20 +323,14 @@ function ScriptPhoneRow({ script: s, first }: { script: KnownScript; first: bool
         scale: SHARE_SCALE,
         color: DATA_COLOR,
         figure: occupiedShare(s).share,
-        // the list's axis over its first row names the bar for every row (the DAO depositors' row)
+        // what the bar measures, on every row (I2, READ-E E3: the axis over the first row named it
+        // for the rows under it, which a reader twenty rows down never saw)
+        name: 'occupied',
+        label: `${occupiedShare(s).share} occupied`,
+        // the list's scale over its first row (the DAO depositors' row)
         axis: first ? (
-          <span className="inline-flex items-baseline gap-2.5">
-            <ShareAxis max={shareTick(SHARE_SCALE)} track={PHONE_SHARE_TRACK} />{' '}
-            <span data-role="figure-label" className="text-text-dim">
-              occupied
-            </span>
-          </span>
+          <ShareAxis max={shareTick(SHARE_SCALE)} track={PHONE_SHARE_TRACK} />
         ) : undefined,
-        end: (
-          <Labelled label="live" after>
-            {countText(s.liveCellsCount)}
-          </Labelled>
-        ),
       }}
     />
   );
@@ -716,7 +742,9 @@ export default function ScriptsPage() {
         className="text-text hover:text-text-bright whitespace-nowrap"
       >
         {sortDirection === 'desc' ? '↓' : '↑'}
-        <span className="hidden sm:inline">
+        {/* the direction's words in one box as wide as the widest, " smallest first", so the
+                    select before them does not move when they change (I2, READ-E E12) */}
+        <span className="hidden whitespace-pre text-left sm:inline-block sm:w-[15ch]">
           {sortKey === 'name'
             ? sortDirection === 'asc'
               ? ' a to z'

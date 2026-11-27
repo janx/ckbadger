@@ -1223,6 +1223,20 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     );
   });
 
+  // I2 (READ-E E12): the direction's words hold one width, so the sort's select does not move.
+  it('sets both directions’ words in one 15 ch box', async () => {
+    window.history.replaceState(null, '', '/inventory/tokens');
+    render(<TokensPage />);
+    const reverse = await screen.findByRole('button', { name: 'Reverse sort direction' });
+    expect(reverse.querySelector('span')).toHaveClass(
+      'sm:inline-block',
+      'sm:w-[15ch]',
+      'whitespace-pre'
+    );
+    for (const said of [' largest first', ' smallest first'])
+      expect(said.length).toBeLessThanOrEqual(15);
+  });
+
   // I2 (READ-E E1): the phone form says the same, under its rows.
   it('says the objects’ figures under the phone rows too', async () => {
     window.history.replaceState(null, '', '/inventory/objects');

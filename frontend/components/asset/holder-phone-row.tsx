@@ -110,8 +110,11 @@ export function HolderPhoneRow({
       />
     );
   // the phone's row: the lists' one slot row (components/ui/slot-row.tsx), which is this row's
-  // shape (polish 2026-11-26, finding 7.1, taken from it): the rank and the holder with the amount,
-  // the bar on the list's one track with its number, the lock and the quiet fact held at the right
+  // shape (polish 2026-11-26, finding 7.1, taken from it): the rank and the holder with the amount;
+  // the lock and the quiet fact, a line of their own on every row that names them; the bar on the
+  // list's one track with its number. They were held at the bar's right edge, where the bar, its
+  // number and the widest of them do not share a 360 px phone's line (I2, READ-E E4: the rank's
+  // 22, the track's 120, 10, the number's 54.6, 12 and "999,999 deposits" 124.8 make 343.4 of 328)
   return (
     <SlotRow
       testId="holder-row-mobile"
@@ -121,12 +124,17 @@ export function HolderPhoneRow({
       indent="rank"
       name={party}
       figure={amount}
-      facts={[]}
+      facts={[
+        {
+          key: 'lock',
+          tone: 'quiet',
+          start: (hasLock || note !== undefined) && <Dotted parts={[lockWords, note]} />,
+        },
+      ]}
       bar={{
         ...bar,
         figure: share,
         axis: axis === undefined ? undefined : <ShareAxis max={axis} track={PHONE_SHARE_TRACK} />,
-        end: (hasLock || note !== undefined) && <Dotted parts={[lockWords, note]} />,
       }}
     />
   );

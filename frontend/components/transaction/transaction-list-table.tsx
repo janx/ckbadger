@@ -8,7 +8,8 @@ import { NoBreak } from '@/components/ui/no-break';
 import { ROW_SEAL, RowSeal } from '@/components/ui/row-seal';
 import { FRESH_ROW_CLASS } from '@/hooks/useLiveHead';
 import { ClassMark } from '@/components/ui/class-mark';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Dotted, Labelled } from '@/components/ui/phone-row';
+import { SlotRow, type SlotLine } from '@/components/ui/slot-row';
 import {
   activityClassMark,
   activityHeadline,
@@ -144,12 +145,16 @@ const TX_PHONE_HEAD_PX = phoneHead(
 );
 
 /**
- * The phone row of the Transactions lists (the phone-rows board, gate D0′): the hash and the block
- * with its age; what it did, in the reading ink, wrapping between its parts and never cut; then,
- * quiet, what every reader uses — the cells, the value and the fee, each figure after its name (a
- * cellbase: what it pays, its amount named "reward", "issued" for block 0's genesis issuance, or
- * "output"; it pays no fee). Bytes and cycles are on the transaction's page; the cards from 560 px
- * (`wide`, where no table stands until the lists' bound) keep them at the end of the quiet line.
+ * The phone row of the Transactions lists (the phone-rows board, gate D0′), the lists' one slot row
+ * (I2, READ-E E7): the stone, the hash and the block with its age; what it did, in the reading ink,
+ * wrapping between its parts and never cut; then, quiet, each figure on its own line on every row,
+ * after its name — what the participants received, the fee, the cells (a cellbase: what it pays,
+ * its amount named "reward", "issued" for block 0's genesis issuance, or "output"; it pays no fee).
+ * Beside the stone (40.3 px) a 360 px phone's line leaves 287.7: "received 999,999,999 CKB"
+ * (179.4) and "fee 0.12345678 CKB" (135.6) make 327 there, "13,568 → 9,999 cells" (156) and the fee
+ * 303.6, so no two share a line; they were one separated list that broke where its strings ran out.
+ * Bytes and cycles are on the transaction's page; the cards from 560 px (`wide`, where no table
+ * stands until the lists' bound) keep them on a last line.
  */
 function TransactionPhoneRow({ tx, wide }: { tx: Transaction; wide: boolean }) {
   const mark = tx.activity ? activityClassMark(tx.activity) : null;
@@ -168,56 +173,72 @@ function TransactionPhoneRow({ tx, wide }: { tx: Transaction; wide: boolean }) {
     const value = parseShannons(shannons, `transaction ${tx.hash} ${field}`);
     return <CkbAmount form="summary" shannons={value} signed={false} tone="plain" />;
   };
-  const figures: ReactNode[] = [
-    <span key="cells" className="whitespace-nowrap">
-      {consumedCells(tx)} → {formatCount(tx.outputsCount, 'cell')}
-    </span>,
-    ...(pays
-      ? [
-          <Labelled key="paid" label={pays.label}>
-            {amount(tx.outputCapacity!, pays.label)}
-          </Labelled>,
-        ]
-      : [
-          <Labelled key="value" label="received">
-            {amount(tx.value, 'value')}
-          </Labelled>,
-          <Labelled key="fee" label="fee">
-            {amount(tx.fee, 'fee')}
-          </Labelled>,
-        ]),
-    ...(wide ? resourceFigures(tx) : []),
-  ];
+  const figures: SlotLine[] = pays
+    ? [
+        {
+          key: 'paid',
+          tone: 'quiet',
+          start: <Labelled label={pays.label}>{amount(tx.outputCapacity!, pays.label)}</Labelled>,
+        },
+      ]
+    : [
+        {
+          key: 'received',
+          tone: 'quiet',
+          start: <Labelled label="received">{amount(tx.value, 'value')}</Labelled>,
+        },
+        {
+          key: 'fee',
+          tone: 'quiet',
+          start: <Labelled label="fee">{amount(tx.fee, 'fee')}</Labelled>,
+        },
+      ];
   return (
-    <PhoneRow
+    <SlotRow
       testId="transaction-row-mobile"
       head={TX_PHONE_HEAD_PX}
       mark={<RowSeal id={txSealId(tx)} />}
-      lines={[
-        {
-          key: 'identity',
-          tone: 'head',
-          left: (
-            <Link href={`/tx/${tx.hash}`} look="key">
-              <Hash hash={tx.hash} size="tight" variant="inherit" className="text-body" />
+      keys={{ name: 'identity', bar: 'bar' }}
+      name={
+        <Link href={`/tx/${tx.hash}`} look="key">
+          <Hash hash={tx.hash} size="tight" variant="inherit" className="text-body" />
+        </Link>
+      }
+      // the block and its age are each a unit; "this device's clock is behind" in the age's place
+      // is words and breaks between them (Utc8Age), never one run with the block (L2)
+      figure={
+        <>
+          <NoBreak>
+            <Link href={`/blocks/${tx.blockNumber}`} look="inline">
+              {formatBlockNumber(tx.blockNumber)}
             </Link>
-          ),
-          // the block and its age are each a unit; "this device's clock is behind" in the age's
-          // place is words and breaks between them (Utc8Age), never one run with the block (L2)
-          right: (
-            <>
-              <NoBreak>
-                <Link href={`/blocks/${tx.blockNumber}`} look="inline">
-                  {formatBlockNumber(tx.blockNumber)}
-                </Link>
-              </NoBreak>
-              {' · '}
-              <Utc8Age timestamp={tx.timestamp} />
-            </>
+          </NoBreak>
+          {' · '}
+          <Utc8Age timestamp={tx.timestamp} />
+        </>
+      }
+      figureVoice="line"
+      facts={[
+        { key: 'what', tone: 'body', start: <Dotted parts={what} /> },
+        ...figures,
+        {
+          key: 'cells',
+          tone: 'quiet',
+          start: (
+            <span className="whitespace-nowrap">
+              {consumedCells(tx)} → {formatCount(tx.outputsCount, 'cell')}
+            </span>
           ),
         },
-        { key: 'what', tone: 'body', left: <Dotted parts={what} /> },
-        { key: 'figures', tone: 'quiet', left: <Dotted parts={figures} /> },
+        ...(wide
+          ? [
+              {
+                key: 'resources',
+                tone: 'quiet' as const,
+                start: <Dotted parts={resourceFigures(tx)} />,
+              },
+            ]
+          : []),
       ]}
     />
   );

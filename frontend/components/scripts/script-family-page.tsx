@@ -11,7 +11,7 @@ import { rankedPageAt, type Asked, type CursorPageRead, type CursorWalk } from '
 import { DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
@@ -43,7 +43,15 @@ import type { Cell, ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/a
 import { CAPACITY_RANGE_OPTIONS, type CapacityRangeKey } from '@/lib/capacity-range';
 import { formatCapacity, formatCkbAmount, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
-import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import {
+  PHONE_PART_GAP_PX,
+  columnPx,
+  fontPx,
+  phoneHead,
+  slotLine,
+  textPx,
+} from '@/lib/type-metrics';
+import { SlotRow } from '@/components/ui/slot-row';
 import { MIN_TRACK_PX } from '@/components/ui/aligned-bar';
 import {
   UNAVAILABLE,
@@ -1395,7 +1403,9 @@ export function ScriptFamilyPage({
                       ),
                     },
                   ]}
-                  mobileRow={(cell) => <ScriptCellPhoneRow cell={cell} />}
+                  mobileRow={(cell, _wide, common) => (
+                    <ScriptCellPhoneRow cell={cell} common={common} />
+                  )}
                 />
               )}
               {cellRows.length > 0 && (
@@ -1436,65 +1446,89 @@ export function ScriptFamilyPage({
 }
 
 /**
- * A script's cell on a phone (the phone-rows board): the out point and its capacity; who owns it,
- * the type script that also guards it (none said where it has none) and where it was made, each
- * after its name; the list's one bar, what the cell holds, beside the bytes it occupies.
+ * A script's cell's held lines on a phone at their widest (I2, READ-E E4; `slotLine`): its owner,
+ * "owner" and an address at its tight size (17 characters at 13 px, 132.6; the words of an owner
+ * not served break between them), the 12 px and where it was made, "created #99,999,999" (148.2):
+ * 292.8 px; what it holds, its anatomy bar at its least 48 px, the 12 px and the bytes it occupies,
+ * "9,999,999 B occupied" (156): 216 px.
  */
-function ScriptCellPhoneRow({ cell }: { cell: Cell }) {
+const SCRIPT_CELL_OWNER_PX = slotLine(
+  'script cells',
+  'owner',
+  textPx('owner '.length + shortChars(SHORT_FORMS.tight.address), fontPx('small')) +
+    PHONE_PART_GAP_PX +
+    textPx(`created ${WIDEST_BLOCK_NUMBER}`.length, fontPx('small'))
+);
+const SCRIPT_CELL_ANATOMY_PX = slotLine(
+  'script cells',
+  'anatomy',
+  48 + PHONE_PART_GAP_PX + textPx(`${WIDEST_OCCUPIED} occupied`.length, fontPx('small'))
+);
+
+/**
+ * A script's cell on a phone (the phone-rows board): the lists' one slot row (I2, READ-E E7): the
+ * out point and its capacity; who owns it | where it was made; the type script that also guards it,
+ * on a row it guards; what the cell holds, its anatomy bar | the bytes it occupies. A fact that is
+ * its column's own value over the page steps back, as the table's cell (`common`, polish 2.6; I2,
+ * E2). It was a run of "owner · type · created" that broke where its strings ran out.
+ */
+function ScriptCellPhoneRow({
+  cell,
+  common,
+}: {
+  cell: Cell;
+  /** ListTable's rule: whether the row's value of a column is that column's own (polish 2.6). */
+  common: (key: string) => boolean;
+}) {
   return (
-    <PhoneRow
+    <SlotRow
       testId="script-cell-row-mobile"
       head={SCRIPT_CELL_PHONE_HEAD_PX}
-      lines={[
+      keys={{ name: 'cell', bar: 'bar' }}
+      name={
+        <Link href={`/cell/${cell.txHash}-${cell.outputIndex}`} look="key">
+          <ShortId value={cell.txHash} kind="hash" size="tight" />
+          <OutpointIndex index={cell.outputIndex} />
+        </Link>
+      }
+      figure={
+        <CkbAmount form="summary" shannons={BigInt(cell.capacity)} signed={false} tone="plain" />
+      }
+      figureVoice="line"
+      facts={[
         {
-          key: 'cell',
-          tone: 'head',
-          left: (
-            <Link href={`/cell/${cell.txHash}-${cell.outputIndex}`} look="key">
-              <ShortId value={cell.txHash} kind="hash" size="tight" />
-              <OutpointIndex index={cell.outputIndex} />
-            </Link>
+          key: 'owner',
+          start: (
+            <Labelled label="owner" words>
+              <CellOwner cell={cell} size="tight" />
+            </Labelled>
           ),
-          right: (
-            <CkbAmount
-              form="summary"
-              shannons={BigInt(cell.capacity)}
-              signed={false}
-              tone="plain"
-            />
-          ),
+          end: <Labelled label="created">{blockLink(cell.createdAtBlock)}</Labelled>,
+          back: common('created') ? 'end' : undefined,
+          budget: SCRIPT_CELL_OWNER_PX,
         },
         {
-          key: 'held',
+          key: 'type',
           tone: 'body',
-          left: (
-            <Dotted
-              parts={[
-                <Labelled key="owner" label="owner">
-                  <CellOwner cell={cell} size="tight" />
-                </Labelled>,
-                cell.typeScriptHash && (
-                  <Labelled key="type" label="type">
-                    <AlsoGuardedBy cell={cell} size="tight" />
-                  </Labelled>
-                ),
-                <Labelled key="created" label="created">
-                  {blockLink(cell.createdAtBlock)}
-                </Labelled>,
-              ]}
-            />
+          start: cell.typeScriptHash && (
+            <Labelled label="type" words>
+              <AlsoGuardedBy cell={cell} size="tight" />
+            </Labelled>
           ),
+          back: common('type') ? 'start' : undefined,
         },
         {
           key: 'anatomy',
           tone: 'quiet',
           grow: true,
-          left: <CellAnatomy cell={cell} className="w-full min-w-12" />,
-          right: (
+          start: <CellAnatomy cell={cell} className="w-full min-w-12" />,
+          end: (
             <Labelled label="occupied" after>
               <OccupiedBytes cell={cell} />
             </Labelled>
           ),
+          back: common('occupied') ? 'end' : undefined,
+          budget: SCRIPT_CELL_ANATOMY_PX,
         },
       ]}
     />

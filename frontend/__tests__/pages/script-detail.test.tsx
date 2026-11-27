@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { render } from '../utils/test-utils';
 import ScriptDetailPage, { firstReads } from '@/app/scripts/[name]/client-page';
@@ -934,6 +934,17 @@ describe('ScriptDetailPage', () => {
       .map((tr) => tr.children[i] as HTMLElement);
     expect(guards.map((td) => td.textContent)).toEqual(['xUDT', 'xUDT', 'xUDT']);
     expect(guards.every((td) => td.classList.contains('quiet'))).toBe(true);
+    // the phone row takes the table's rule too (I2, READ-E E2): its type line steps back
+    cleanup();
+    atContainerWidth(358);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const rows = await screen.findAllByTestId('script-cell-row-mobile');
+    for (const row of rows)
+      expect(row.querySelector('[data-line="type"] [data-slot]')).toHaveClass('quiet');
   });
 
   it('says so when no live cell uses the script', async () => {
