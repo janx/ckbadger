@@ -131,6 +131,25 @@ describe('the activity row on a phone (lane D4, PA-10)', () => {
     expect(Number(head.getAttribute('data-head-px'))).toBeLessThanOrEqual(PHONE_LINE_PX[360]);
   });
 
+  // Polish lane H (7.2): on the genesis block's row at 390 the lock's name broke in two, "Default /
+  // Multisig", beside a long amount. The name is one unit of the party's words: it moves to the
+  // next line whole, and wraps inside only where it is wider than the line (no nowrap).
+  it('moves a lock name to the next line whole, never split between its words', () => {
+    atViewportWidth(390);
+    // the genesis row's party: secp256k1/multisig, which the registry names "Default Multisig"
+    const MULTISIG_CODE = '0x5c5069eb0857efc65e1bca0c07df34c31663b3622fd3876c876320fc9634e2a8';
+    const multisig = {
+      ...party('sqz5x4ev', '285600000000000000'),
+      address: seededAddress('sqz5x4ev', MULTISIG_CODE),
+      lockKind: 'Default Multisig',
+    };
+    const { container } = render(<ActivityRow activity={row([multisig])} />);
+    const lock = container.querySelector('[data-role="party-line"] [data-role="lock-kind"]');
+    expect(lock).toHaveTextContent(/^Default Multisig$/);
+    expect(lock).toHaveClass('inline-block', 'max-w-full');
+    expect(lock).not.toHaveClass('whitespace-nowrap');
+  });
+
   it('keeps the desktop row as it is from sm', () => {
     atViewportWidth(1024);
     const { container } = render(<ActivityRow activity={scriptCall} age />);

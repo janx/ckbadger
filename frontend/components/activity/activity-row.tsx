@@ -1030,8 +1030,10 @@ function ParticipantLine({
   const lockPart = lock && (
     // LockKind's default form, never a chip (material pass v2, move 5: boxes stay on
     // controls): plain words at the line's own size, only for a lock that is not the default
-    // (R9, lane B4)
-    <span data-role="lock-kind">
+    // (R9, lane B4). One unit of the party's words (polish lane H, 7.2: "Default / Multisig" broke
+    // in two on a phone): it moves to the next line whole, wrapping inside only where it is wider
+    // than the line, never nowrap.
+    <span data-role="lock-kind" className="inline-block max-w-full">
       <LockWordsView words={lock} size="row" />
     </span>
   );
