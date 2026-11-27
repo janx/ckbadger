@@ -528,6 +528,45 @@ describe('BlockDetailPage', () => {
     expect(ownRow).not.toHaveTextContent(/uncle/);
   });
 
+  // Polish lane H (2.4): a proposal no transaction committed is said in the chain's words: its
+  // window (the block's height + 2 … + 10, which closes one block before the block that pays this
+  // block's reward) has closed with no commitment, or it runs on to a block not mined yet (no
+  // link). It said "No indexed commitment in its proposal window."
+  it('says a proposal is not committed in its window, or not yet, in the chain’s words', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      committedTxHash: null,
+      committedBlockNumber: null,
+      uncle: null,
+    };
+    vi.mocked(api.getBlockProposals).mockResolvedValue([proposal]);
+    const { unmount } = render(<BlockDetailPage />);
+    const row = (await screen.findByText('0x00112233445566778899')).closest(
+      '[data-testid="block-proposal-row"]'
+    ) as HTMLElement;
+    // the tip is #8,775,649: the window, to #8,775,648, has closed
+    expect(row).toHaveTextContent('Not committed in its proposal window.');
+    expect(document.body).not.toHaveTextContent(/indexed commitment/);
+    unmount();
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      proposalsCount: 1,
+      confirmations: 3,
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    render(<BlockDetailPage />);
+    const open = (await screen.findByText('0x00112233445566778899')).closest(
+      '[data-testid="block-proposal-row"]'
+    ) as HTMLElement;
+    expect(open).toHaveTextContent('Not committed yet; its window runs to #8,775,648.');
+    expect(within(open).queryByRole('link', { name: '#8,775,648' })).toBeNull();
+  });
+
   it('lists uncle-carried proposals of a block with no proposals of its own', async () => {
     vi.mocked(api.getBlock).mockResolvedValue({
       ...mockBlock,

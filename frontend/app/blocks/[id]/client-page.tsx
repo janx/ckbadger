@@ -24,7 +24,7 @@ import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
 import { decodeDaoHeader } from '@/lib/dao-header';
-import { rewardPayment } from '@/lib/block-reward';
+import { proposalWindow, rewardPayment } from '@/lib/block-reward';
 import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
@@ -750,7 +750,14 @@ export default function BlockDetailPage() {
                             </Link>
                           </p>
                         ) : (
-                          <p className="text-text">No indexed commitment in its proposal window.</p>
+                          // in the chain's words (polish lane H, 2.4: "No indexed commitment in
+                          // its proposal window"): its window closed with no commitment, or it
+                          // runs to a block not mined yet, which is no link
+                          <p className="text-text">
+                            {proposalWindow(block).open
+                              ? `Not committed yet; its window runs to ${formatBlockNumber(proposalWindow(block).lastBlock)}.`
+                              : 'Not committed in its proposal window.'}
+                          </p>
                         )}
                       </article>
                     ))

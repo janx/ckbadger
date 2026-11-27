@@ -59,3 +59,20 @@ export function rewardPayment(block: RewardBlock): RewardPayment {
     );
   return { kind: 'paid', at, reward: parseShannons(block.miningReward, `${where} reward`) };
 }
+
+/**
+ * A proposal's commitment window, in the chain's terms (polish lane H, 2.4): a transaction proposed
+ * in block N, or in an uncle N includes, may be committed in blocks N + 2 … N + farthest (10 on
+ * mainnet). Its last block is one before the block that pays N's reward (the finalization delay
+ * is farthest + 1), so it is `rewardFinalizesAt − 1`, from the same consensus window the API read.
+ * `open`: the window's last block is not yet at or below the tip.
+ */
+export function proposalWindow(block: RewardBlock): { lastBlock: number; open: boolean } {
+  if (block.rewardFinalizesAt === null)
+    throw new Error(
+      `Block ${formatBlockNumber(block.number).slice(1)}: no proposal window (genesis proposes nothing)`
+    );
+  const lastBlock = block.rewardFinalizesAt - 1;
+  const tip = block.number + block.confirmations - 1;
+  return { lastBlock, open: lastBlock > tip };
+}
