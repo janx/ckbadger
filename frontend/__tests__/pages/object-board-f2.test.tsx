@@ -46,6 +46,9 @@ function lifeVersions(): ItemCellVersions {
         timestamp: String(day),
         capacity: '30700000000',
         occupiedCapacity: '30700000000',
+        // the route's free part, capacity − occupied (polish lane L's fix round: the page refuses a
+        // version whose three do not agree; the fixture kept the minted cell's 271 CKB free)
+        freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 53, typeBytes: 65, dataBytes: 181 },
         lockName: 'secp256k1',
       },
@@ -57,6 +60,7 @@ function lifeVersions(): ItemCellVersions {
         timestamp: String(day + 30_000),
         capacity: '32000000000',
         occupiedCapacity: '32000000000',
+        freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
         lockName: 'Nervape Shadow Lock',
       },

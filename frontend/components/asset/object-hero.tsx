@@ -4,6 +4,8 @@
 // readable traits linked to their genes (OB-5/6), and the life summary sentence (OB-6, OB-M5).
 import { columnPx, fontPx, foreignTextPx } from '@/lib/type-metrics';
 import { ckbAmountText } from '@/lib/amount-form';
+import { CkbAmount } from '@/components/ui/ckb-amount';
+import { versionFree } from '@/lib/held-point';
 import type { ItemCellVersion } from '@/lib/api';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -278,23 +280,57 @@ export function ItemLife({
  * version and the last, both sizes as the versions state them, and over how many moves: no
  * difference the page computes (it said "so the cell grew by 13 CKB when it moved", which over
  * several moves named one move that did not happen alone). Its figures are prose: the summary form,
- * cut (R5; polish lane L, 6.1), their exact values in the titles of the versions listed under it.
+ * cut (R5; polish lane L, 6.1), each drawn with its exact value in its title (its fix round, READ-L
+ * L7: they were a plain string).
  */
-export function cellLifeSentence(
-  versions: readonly ItemCellVersion[],
-  noun: 'object' | 'token'
-): string {
+export function CellLifeSentence({
+  versions,
+  noun,
+}: {
+  versions: readonly ItemCellVersion[];
+  noun: 'object' | 'token';
+}) {
   const first = versions[0],
-    last = versions.at(-1)!;
+    last = versions.at(-1);
+  if (!first || !last) throw new Error(`${noun} life sentence needs at least one cell version`);
   const cap = BigInt(last.capacity),
-    occupied = BigInt(last.occupiedCapacity);
+    occupied = BigInt(last.occupiedCapacity),
+    free = versionFree(last, `${noun} last cell version`);
+  // the route states all three; a version whose free part is not what its capacity leaves past its
+  // occupied part is a broken answer, refused by name
+  if (cap - occupied !== free)
+    throw new Error(
+      `${noun} cell ${last.txHash}:${last.outputIndex}: capacity ${cap} − occupied ${occupied} ≠ free ${free}`
+    );
   const live = last.isLive;
+  // each figure drawn, so it carries its exact value in its title where it is shortened (R5)
+  const amount = (shannons: bigint) => (
+    <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" unit={false} />
+  );
+  const ckb = (shannons: bigint) => <>{amount(shannons)} CKB</>;
   const whose = live || versions.length === 1 ? `The ${noun}’s cell` : `The ${noun}’s last cell`;
-  const occupiedPart =
-    cap === occupied ? '' : `, ${ckbAmountText(occupied, 'summary')} of it occupied by its bytes`;
-  const state = live
-    ? `${whose} holds ${ckbAmountText(cap, 'summary')} CKB${occupiedPart}.`
-    : `${whose} held ${ckbAmountText(cap, 'summary')} CKB${occupiedPart}${occupiedPart ? ',' : ''} when it was consumed.`;
+  // the clause is written from the figures as printed (polish lane L's fix round, READ-L L7): where
+  // the held and occupied figures print alike ("holds 1,000 CKB, 1,000 of it occupied" of a cell
+  // with 0.5 CKB free), it says the free part instead; a cell with nothing free says neither
+  const clause =
+    free === BigInt(0) ? null : ckbAmountText(cap, 'summary') ===
+      ckbAmountText(occupied, 'summary') ? (
+      <>, {amount(free)} of it free</>
+    ) : (
+      <>, {amount(occupied)} of it occupied by its bytes</>
+    );
+  const state = live ? (
+    <>
+      {whose} holds {ckb(cap)}
+      {clause}.
+    </>
+  ) : (
+    <>
+      {whose} held {ckb(cap)}
+      {clause}
+      {clause ? ',' : ''} when it was consumed.
+    </>
+  );
   if (versions.length === 1) return state;
   const at = noun === 'token' ? 'At issue' : 'At minting';
   const moves = versions.length - 1;
@@ -314,7 +350,13 @@ export function cellLifeSentence(
     : live
       ? `; it has moved ${formatCount(moves, 'time')} since.`
       : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
-  return `${state} ${at} it held ${ckbAmountText(BigInt(first.capacity), 'summary')} CKB${then}${after}`;
+  return (
+    <>
+      {state} {at} it held {ckb(BigInt(first.capacity))}
+      {then}
+      {after}
+    </>
+  );
 }
 
 /**

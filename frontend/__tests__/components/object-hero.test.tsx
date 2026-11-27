@@ -4,7 +4,7 @@ import {
   COMPOSITION_SENTENCES,
   LiveBadge,
   ObjectTraits,
-  cellLifeSentence,
+  CellLifeSentence,
   itemLifeSentence,
   itemLifeAges,
   lockFootnote,
@@ -14,6 +14,18 @@ import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { ckbAddress, JOYID_CODE_HASH } from '@/__tests__/utils/ckb-address';
 import { sporeCellVersionsProducer } from '@/__tests__/msw/fixtures/item-producer';
 import type { ItemCellVersion } from '@/lib/api';
+
+/** The cell's life sentence as it reads (polish lane L's fix round, READ-L L7: its figures are drawn). */
+function said(versions: readonly ItemCellVersion[], noun: 'object' | 'token'): string {
+  const { container, unmount } = render(
+    <p>
+      <CellLifeSentence versions={versions} noun={noun} />
+    </p>
+  );
+  const text = container.textContent ?? '';
+  unmount();
+  return text;
+}
 
 // a version as the route states it: its free part the capacity less the occupied part, unless the
 // test states one (lane exactness, part B5: the route sends freeCapacity beside the two)
@@ -189,14 +201,11 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
       anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
       isLive: true,
     });
-    expect(cellLifeSentence([a, b], 'object')).toBe(
+    expect(said([a, b], 'object')).toBe(
       'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53\u00a0bytes; after 1\u00a0move its lock is 66\u00a0bytes.'
     );
     expect(
-      cellLifeSentence(
-        [v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: true })],
-        'token'
-      )
+      said([v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: true })], 'token')
     ).toBe('The token’s cell holds 134 CKB, 133 of it occupied by its bytes.');
   });
 
@@ -204,28 +213,62 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
   // rounds it; the exact values stand in the versions' titles beneath it.
   it('writes its figures in the summary form, cut (lane L, 6.1)', () => {
     expect(
-      cellLifeSentence(
+      said(
         [v({ capacity: '22899997627', occupiedCapacity: '22800000000', isLive: true })],
         'object'
       )
     ).toBe('The object’s cell holds 228.99 CKB, 228 of it occupied by its bytes.');
   });
 
+  // polish lane L's fix round (READ-L L7): the sentence never says two figures that print alike
+  // differ ("holds 1,000 CKB, 1,000 of it occupied" for a cell with 0.5 CKB free): where they print
+  // alike it says the free part; and every figure is drawn, its exact value in its title
+  it('says the free part where the held and occupied figures print alike, each figure drawn', () => {
+    const one = (capacity: string, occupied: string) => [
+      v({ capacity, occupiedCapacity: occupied, isLive: true }),
+    ];
+    expect(said(one('100050000000', '100000000000'), 'object')).toBe(
+      'The object’s cell holds 1,000 CKB, 0.5 of it free.'
+    );
+    expect(said(one('31900001000', '31900000000'), 'token')).toBe(
+      'The token’s cell holds 319 CKB, 0.00001 of it free.'
+    );
+    render(
+      <p data-testid="life">
+        <CellLifeSentence versions={one('100050000000', '100000000000')} noun="object" />
+      </p>
+    );
+    const figures = screen.getByTestId('life').querySelectorAll('[data-ckb-amount]');
+    expect(figures).toHaveLength(2);
+    expect(figures[0]).toHaveAttribute('title', '1,000.5 CKB');
+  });
+
+  it('refuses a version whose free part is not its capacity past its occupied part', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      said(
+        [v({ capacity: '32000000000', occupiedCapacity: '32000000000', freeCapacity: '1' })],
+        'object'
+      )
+    ).toThrow(/capacity 32000000000 − occupied 32000000000 ≠ free 1/);
+    spy.mockRestore();
+  });
+
   it('says what a consumed last cell held when it was consumed, nothing in the present', () => {
     const a = cell(307, 53);
     const b = cell(320, 66, { consumedByTx: `0x${'56'.repeat(32)}`, consumedAtBlock: 101 });
-    expect(cellLifeSentence([a, b], 'object')).toBe(
+    expect(said([a, b], 'object')).toBe(
       'The object’s last cell held 320 CKB when it was consumed. At minting it held 307 CKB, its lock 53\u00a0bytes; after 1\u00a0move its lock was 66\u00a0bytes.'
     );
-    expect(cellLifeSentence([a, b], 'object')).not.toMatch(/holds| is /);
+    expect(said([a, b], 'object')).not.toMatch(/holds| is /);
   });
 
   it('says a cell minted then melted held its CKB when it was consumed', () => {
-    expect(cellLifeSentence([cell(320, 53)], 'object')).toBe(
+    expect(said([cell(320, 53)], 'object')).toBe(
       'The object’s cell held 320 CKB when it was consumed.'
     );
     expect(
-      cellLifeSentence(
+      said(
         [v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: false })],
         'token'
       )
@@ -234,20 +277,20 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
 
   it('says two growths over two moves as what minting held and what now holds, no difference', () => {
     const versions = [cell(307, 53), cell(313, 59), cell(320, 66, { isLive: true })];
-    expect(cellLifeSentence(versions, 'object')).toBe(
+    expect(said(versions, 'object')).toBe(
       'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53\u00a0bytes; after 2\u00a0moves its lock is 66\u00a0bytes.'
     );
     // no figure the page subtracted: neither 13 CKB nor 13 bytes, nor either step's 6 or 7
-    expect(cellLifeSentence(versions, 'object')).not.toMatch(/\b(13|6|7)\b/);
+    expect(said(versions, 'object')).not.toMatch(/\b(13|6|7)\b/);
   });
 
   it('says moves that changed no part of the cell by their count alone', () => {
     const versions = [cell(320, 53), cell(320, 53), cell(320, 53, { isLive: true })];
-    expect(cellLifeSentence(versions, 'object')).toBe(
+    expect(said(versions, 'object')).toBe(
       'The object’s cell holds 320 CKB. At minting it held 320 CKB; it has moved 2\u00a0times since.'
     );
     const gone = [cell(320, 53), cell(320, 53)];
-    expect(cellLifeSentence(gone, 'token')).toBe(
+    expect(said(gone, 'token')).toBe(
       'The token’s last cell held 320 CKB when it was consumed. At issue it held 320 CKB; it moved 1\u00a0time before its last cell was consumed.'
     );
   });

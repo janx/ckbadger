@@ -23,7 +23,7 @@ import {
   CompositionLine,
   LiveBadge,
   ObjectTraits,
-  cellLifeSentence,
+  CellLifeSentence,
   ItemLife,
   LockFootnote,
 } from '@/components/asset/object-hero';
@@ -489,7 +489,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               intro={
                 versions.data.data.length > 0 && (
                   <p data-role="history-sentence" className="text-text text-body max-w-measure">
-                    {cellLifeSentence(versions.data.data, 'object')}
+                    <CellLifeSentence versions={versions.data.data} noun="object" />
                   </p>
                 )
               }

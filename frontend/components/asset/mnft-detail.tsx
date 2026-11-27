@@ -32,7 +32,7 @@ import { CompositionBadge } from '@/components/ui/composition-mark';
 import {
   CompositionLine,
   LiveBadge,
-  cellLifeSentence,
+  CellLifeSentence,
   ItemLife,
   LockFootnote,
 } from '@/components/asset/object-hero';
@@ -578,7 +578,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                   data-role="history-sentence"
                   className="text-text text-body max-w-measure mb-4 leading-relaxed"
                 >
-                  {cellLifeSentence(history.data, 'token')}
+                  <CellLifeSentence versions={history.data} noun="token" />
                 </p>
               )
             }
