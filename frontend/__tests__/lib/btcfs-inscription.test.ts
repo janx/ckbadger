@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { bytes, envelope, hex, transaction } from '@/__tests__/utils/bitcoin-tx';
 import {
   INSCRIPTION_HOST,
@@ -103,5 +105,34 @@ describe('fetching it, on the reader’s click only', () => {
       `https://mempool.space/api/tx/${'ab'.repeat(32)}/hex`
     );
     expect(inscriptionTxUrl('ab'.repeat(32), 'testnet')).toBeNull();
+  });
+});
+
+// Polish lane M, fix round (READ-M M1): a txid is the hash of the transaction WITHOUT its witness,
+// and the inscription's bytes are IN the witness. Comparing the ids refuses an answer that is
+// plainly another transaction; it covers no byte of the picture. What the page reads is the file
+// as the host sent it, and nothing may say it was checked against Bitcoin.
+describe('what the id comparison is, and is not', () => {
+  it('covers no byte of the picture: two transactions that differ only in it share one id', () => {
+    const real = transaction([envelope('image/png', PNG)]);
+    const forged = transaction([envelope('image/jpeg', JPEG)]);
+    expect(forged.txid).toBe(real.txid);
+    // the forged bytes are read under the real id, as sent: the comparison does not stop them
+    expect(readInscription(forged.raw, { txid: real.txid, index: 0 }).mediaType).toBe('image/jpeg');
+  });
+
+  it('is said nowhere as a check of the picture', () => {
+    const root = join(__dirname, '..', '..', '..');
+    for (const file of [
+      'docs/OBJECT_SYSTEM.md',
+      'frontend/public/llms.txt',
+      'frontend/public/llms-full.txt',
+      'frontend/lib/btcfs-inscription.ts',
+      'frontend/components/asset/off-chain-picture.tsx',
+    ]) {
+      const text = readFileSync(join(root, file), 'utf8');
+      expect(text, file).not.toMatch(/checked (by|against) (its|the) (transaction )?id/i);
+      expect(text, file).not.toMatch(/what Bitcoin holds/i);
+    }
   });
 });

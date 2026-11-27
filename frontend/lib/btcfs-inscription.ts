@@ -7,9 +7,16 @@
  * `OP_0 OP_IF "DOB" 1 <content type> OP_0 <body pushes…> OP_ENDIF`, the ordinals layout under its
  * own tag, so no ordinals indexer serves it. The page reads it from the transaction itself: one
  * GET of the raw transaction from mempool.space (the explorer the page already links for the
- * inscription), with no referrer, no credentials and no cache, then checks that those bytes ARE the
- * transaction asked for (their double SHA-256 is its id), so the image shown is what Bitcoin holds,
- * whoever relayed it. Nothing is kept: the caller holds the bytes for as long as it draws them.
+ * inscription), with no referrer, no credentials and no cache.
+ *
+ * What is NOT checked (polish lane M, fix round, READ-M M1): the bytes are compared with the id
+ * asked for, and a Bitcoin txid is the double SHA-256 of the transaction WITHOUT its witness,
+ * while the inscription's bytes are IN the witness. So the comparison only refuses an answer that
+ * is plainly another transaction; it covers no byte of the picture. The picture is as
+ * mempool.space sends it; CKB names the Bitcoin transaction, and this page cannot check the
+ * picture against Bitcoin (that would take the BIP-341 commitment of the script and its control
+ * block to the spent output's key, read from that output's own transaction). The page says so.
+ * Nothing is kept: the caller holds the bytes for as long as it draws them.
  */
 import type { BtcfsInscription } from '@/lib/btcfs';
 import { sha256 } from '@/lib/sha256';
@@ -197,6 +204,8 @@ export function readInscription(rawHex: string, inscription: BtcfsInscription): 
   if (!/^([0-9a-f]{2})+$/i.test(clean)) throw new Error('not a whole Bitcoin transaction (no hex)');
   const raw = Uint8Array.from(clean.match(/../g)!, (h) => parseInt(h, 16));
   const { txid, witnesses } = parseTransaction(raw);
+  // a refusal of an answer that is plainly another transaction, no check of the picture: the id
+  // covers no byte of the witness the picture is in (see this file's head)
   if (txid !== inscription.txid)
     throw new Error(`the transaction sent is ${txid}, not ${inscription.txid}`);
   const all = witnesses.flat().flatMap((item) => envelopes(item, txid));
@@ -213,7 +222,7 @@ export function readInscription(rawHex: string, inscription: BtcfsInscription): 
   return { mediaType, bytes: file.body };
 }
 
-/** One GET, on the reader's click: the raw transaction, read and checked. */
+/** One GET, on the reader's click: the raw transaction, read as the host sends it. */
 export async function fetchInscription(
   inscription: BtcfsInscription,
   network: string,

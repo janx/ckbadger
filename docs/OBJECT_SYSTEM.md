@@ -268,9 +268,10 @@ A picture that is not on CKB comes first (`frontend/lib/object-picture.ts` decid
 Bitcoin inscription, a DOB/1 SVG drawn over inscriptions, a file on a web server, or a place such
 as IPFS). The page says where it is and fetches nothing from it on its own; one click of the
 reader's loads it in place, and nothing is remembered (`frontend/components/asset/off-chain-picture.tsx`;
-the owner's ruling of 2026-11-26). An inscription is read from its Bitcoin transaction, fetched
-from mempool.space with no referrer, no credentials and no cache, and checked against the
-transaction id; a web file is an `<img>` made on the click, with no referrer. A picture on IPFS or
+the owner's ruling of 2026-11-26). An inscription is read out of its Bitcoin transaction, fetched
+from mempool.space with no referrer, no credentials and no cache, as that host sends it: CKB names
+the Bitcoin transaction, and the page cannot check the picture against Bitcoin (a txid does not
+cover the witness the picture is in). A web file is an `<img>` made on the click, with no referrer. A picture on IPFS or
 Arweave is named, not loaded: the page names no gateway. An m-NFT class's renderer is read the
 same way. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution."
 while a DOB waits for its decoder, else "No renderable media available.").

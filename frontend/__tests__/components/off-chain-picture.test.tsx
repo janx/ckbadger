@@ -54,6 +54,11 @@ describe('the plate of a picture that is not on CKB', () => {
     expect(caption.closest('[class*="text-center"]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
     expect(caption).toHaveTextContent(/mempool\.space/);
+    // fix round (READ-M M1): the page says what it knows: the host's copy, which it cannot check
+    expect(caption).toHaveTextContent(
+      'A click reads it from mempool.space, as that host sends it: CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.'
+    );
+    expect(caption.textContent).not.toMatch(/checked|verified|from Bitcoin/i);
   });
 
   it('loads it in place on the click: one read of the transaction, no referrer, no credentials', async () => {
@@ -62,7 +67,9 @@ describe('the plate of a picture that is not on CKB', () => {
     const frame = container.querySelector('[data-picture-frame]')!;
     expect(frame).toHaveClass('aspect-square');
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
-    const img = await screen.findByRole('img', { name: 'Object #1: its image, from Bitcoin' });
+    const img = await screen.findByRole('img', {
+      name: 'Object #1: its image, as mempool.space sent it',
+    });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls[0][1]).toMatchObject({
       referrerPolicy: 'no-referrer',

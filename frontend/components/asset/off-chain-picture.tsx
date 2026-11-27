@@ -130,7 +130,8 @@ export interface OffChainPictureProps {
  * the picture's own square well, the size an on-chain picture is drawn at, holds the one control.
  * Nothing is fetched and no image element exists until the click. The click reads the picture
  * from the one host the caption names (an inscription: its Bitcoin transaction from mempool.space,
- * its id checked; a web file: an `<img>` made then, with no referrer) and draws it in the same
+ * as that host sends it, which the page cannot check against Bitcoin; a web file: an `<img>` made
+ * then, with no referrer) and draws it in the same
  * well, so nothing on the page moves. A failed read says why, in the well, and offers the click
  * again. The state is this plate's own: no storage, no cookie, no shared cache; a page opened anew
  * starts unloaded. A picture at a place this page names no way to load from (IPFS, Arweave) is said
@@ -175,7 +176,8 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
       : load.state === 'loading' && picture.kind === 'web'
         ? picture.url
         : null;
-  const drawn = picture.kind === 'web' ? 'a web server' : 'Bitcoin';
+  // what the page knows of the bytes it draws: the host that sent them (READ-M M1)
+  const drawn = host ?? '';
   return (
     <figure data-off-chain-picture="" className="m-0 min-w-0 space-y-3">
       {host !== null && (
@@ -187,7 +189,7 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
           {src !== null && (
             <img
               src={src}
-              alt={`${subject}: its image, from ${drawn}`}
+              alt={`${subject}: its image, as ${drawn} sent it`}
               referrerPolicy="no-referrer"
               onLoad={() => picture.kind === 'web' && setLoad({ state: 'loaded', src })}
               onError={() =>
@@ -247,7 +249,7 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
           {host !== null
             ? picture.kind === 'web'
               ? `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
-              : `A click reads it from ${host}, its Bitcoin transaction checked by its id. Until then this page fetches nothing from it, and it keeps nothing.`
+              : `A click reads it from ${host}, as that host sends it: CKB names the Bitcoin ${picture.kind === 'layered' && picture.layers.length > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
             : picture.kind === 'elsewhere'
               ? 'This page names no way to load it from there.'
               : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}

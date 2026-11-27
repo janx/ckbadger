@@ -64,7 +64,8 @@ Machine-friendly endpoints:
   `/assets/identities/did/pds` groups current canonical DID document endpoints; an identity may
   name multiple endpoints. An object's media that is not on CKB (a Bitcoin inscription, a web
   file) is named on its page and fetched only on the reader's click, never on page load; nothing
-  is remembered. An inscription is read from its Bitcoin transaction and checked by its id.
+  is remembered. An inscription is read out of its Bitcoin transaction as mempool.space sends
+  it; the page cannot check the picture against Bitcoin.
 - Exact live-cell inventory: `/api/{network}/v1/cells/live-summary` (constant-size JSON; verify
   `tip.block`/`tip.hash` against the local CKB node)
 - Script evidence: `/api/{network}/v1/scripts` supports `role=lock|type` with full filtered
