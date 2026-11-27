@@ -481,11 +481,13 @@ describe('WhatMoved, a Nervos DAO step', () => {
     const owner = frame.querySelector('[data-flow-side="from"] [data-flow-end="party"]')!;
     const step = owner.querySelector('[data-dao-step]')!;
     expect(step).toHaveTextContent(/^Nervos DAO deposit 50,000 CKB$/);
-    // re-pinned on purpose (polish lane H2, one fact, once): what flowed is the fee alone, so no
-    // end of the flow restates it (it read "0.00001124 CKB" at the giver and at the miner); the
-    // step keeps its own line and its own amount
-    expect(owner).not.toHaveTextContent('0.00001124');
-    expect(owner.querySelectorAll('[data-dao-step] [data-ckb-amount]')).toHaveLength(1);
+    // what flowed, the fee, on its own line, never beside the step. Polish lane H2's fix round
+    // (READ-H H2): it stays, the strip's figure or not: without it the step's 86,002 CKB was the
+    // only figure on a full ribbon that ends at the miner, read as paid to the miner
+    const flowed = owner.querySelector('[data-ckb-amount]')!.closest('div')!;
+    expect(flowed).toHaveTextContent(/^0\.00001124 CKB$/);
+    expect(flowed).not.toContainElement(step as HTMLElement);
+    // re-pinned on purpose (polish lane H2): the fee's figure is the strip's alone
     expect(frame.querySelector('[data-flow-end="miner"]')).toHaveTextContent(/^the miner fee$/);
   });
 
@@ -537,16 +539,6 @@ describe('What moved · one fact, once (polish H2)', () => {
       'stroke-dasharray',
       '5 4'
     );
-  });
-
-  it('states no amount on a CKB flow that only pays the fee: every figure in it is the fee', () => {
-    // two parties share the fee: the balance changes split it (two parties draw that table)
-    const shared = activity([party('ct4hxv', '-5000'), party('ay02wn', '-3888')]);
-    renderAt(876, shared);
-    const [ckb] = screen.getAllByRole('group');
-    expect(ckb.querySelectorAll('[data-flow-end="party"]')).toHaveLength(2);
-    expect(ckb.querySelector('[data-ckb-amount]')).toBeNull();
-    expect(ckb.querySelector('[data-flow-total]')).toBeNull();
   });
 
   it('states a flow’s total only where no one end is a side’s whole', () => {

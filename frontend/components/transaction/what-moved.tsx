@@ -192,18 +192,8 @@ function terminalWords(end: FlowEnd): { who: string; role: string } {
 }
 
 /**
- * A CKB flow whose only receiver is the miner: everything that moved in it is the fee, the status
- * strip's figure, and its split among several payers the balance changes' (polish lane H2, 2.3: a
- * self-deposit read its fee at the giver, at the miner and in the strip). Its ends state no amount;
- * its ribbons still draw the shares.
- */
-function paysFeeOnly(flow: TxFlow): boolean {
-  return flow.asset.kind === 'ckb' && flow.to.every((end) => end.t === 'miner');
-}
-
-/**
- * One end of a flow as text: a party (its address and lock kind, then its amount, where the flow
- * states amounts), or a terminal. The `more` end is a button that unfolds its side.
+ * One end of a flow as text: a party (its address and lock kind, then its amount), or a terminal.
+ * The `more` end is a button that unfolds its side.
  */
 function EndText({
   asset,
@@ -212,14 +202,11 @@ function EndText({
   size,
   daoStep,
   onExpand,
-  amounts,
 }: {
   asset: FlowAsset;
   end: FlowEnd;
   align: 'left' | 'right';
   size: ShortSize;
-  /** Whether its ends state their amounts (`paysFeeOnly`: a flow of the fee alone states none). */
-  amounts: boolean;
   /** A party's Nervos DAO steps here (`daoStepsOf`), each on its own line under its CKB amount. */
   daoStep: (party: ParticipantInfo) => DaoStep[] | null;
   onExpand?: () => void;
@@ -252,11 +239,9 @@ function EndText({
             </span>
           )}
         </div>
-        {amounts && (
-          <div className="text-small">
-            <Amount asset={asset} amount={end.amount} size={size} />
-          </div>
-        )}
+        <div className="text-small">
+          <Amount asset={asset} amount={end.amount} size={size} />
+        </div>
         {/* its Nervos DAO steps, so a ribbon to it is not read as a payment (lane P1 follow-up), in
             the DAO's gold, as its compensation is; each on a line of its own with the step's own
             amount, apart from what flowed (the lead's look: a self-deposit read "0.00001124 CKB ·
@@ -285,7 +270,7 @@ function EndText({
       </div>
       {/* The fee's figure is the status strip's, its one home in the page's tier 1 (polish lane
           H2, finding 2.3): the miner's end names it and its ribbon draws its share */}
-      {amounts && end.t !== 'miner' && (
+      {end.t !== 'miner' && (
         <div className="text-small">
           <Amount asset={asset} amount={end.amount} size={size} />
         </div>
@@ -519,7 +504,6 @@ function RibbonStrip({
                 size="row"
                 daoStep={daoStep}
                 onExpand={() => setExpanded((e) => ({ ...e, [which]: true }))}
-                amounts={!paysFeeOnly(flow)}
               />
             </div>
           </div>
@@ -593,7 +577,6 @@ function ListStrip({
             size={size}
             daoStep={daoStep}
             onExpand={() => setExpanded((e) => ({ ...e, [which]: true }))}
-            amounts={!paysFeeOnly(flow)}
           />
         </li>
       ))}
