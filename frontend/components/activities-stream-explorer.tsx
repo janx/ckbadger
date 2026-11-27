@@ -2,7 +2,17 @@
 
 import { RetryAction } from '@/components/ui/retry-action';
 import { BELOW_STICKY_HEADER } from '@/components/layout/sticky-header';
-import { ActivityRow, ActivityTitle, activityTitleText } from '@/components/activity/activity-row';
+import {
+  ActivityRow,
+  ActivityTitle,
+  ROW_EVIDENCE_PX,
+  ROW_FIGURE_PX,
+  activityTitleText,
+} from '@/components/activity/activity-row';
+import { CkbAmount } from '@/components/ui/ckb-amount';
+import { sentField } from '@/lib/api-fields';
+import { parseShannons } from '@/lib/ckb-decimal';
+import { useFromSm } from '@/hooks/useFromMd';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
 import { FilterChips } from '@/components/ui/filter-chips';
 import { Pager } from '@/components/ui/pager';
@@ -289,14 +299,61 @@ function ActivityStreamToolbar({
  */
 const FIRST_DIVIDER_WORDS = ' · newest first, by UTC+8 day';
 
+/**
+ * The CKB a row's transaction moved (lane K, 4.4): the route's `value`, every party's gains summed
+ * (the transaction list's "Received, CKB"); a row that states none is from an API older than the
+ * page, refused by name. The parties a row draws are not every party: the page never sums it.
+ */
+export function rowValue(activity: GlobalActivity): bigint {
+  return parseShannons(
+    sentField(activity.value, `transaction ${activity.txHash}`, 'value'),
+    `transaction ${activity.txHash} value`
+  );
+}
+
+/**
+ * A row's value in its column, the column form (R5), read where the row is drawn: a row that states
+ * none fails in its place, as a row does (ruling D7), the others drawn.
+ */
+function RowValue({ activity }: { activity: GlobalActivity }) {
+  return (
+    <CkbAmount
+      form="column"
+      shannons={rowValue(activity)}
+      signed={false}
+      tone="plain"
+      unit={false}
+    />
+  );
+}
+
+/**
+ * The value column's head (lane K, 4.4), in the column form's words of /transactions: "Received,
+ * CKB", over the rows' figures, the evidence's box after it (as a row's), so it stands over them.
+ */
+const VALUE_HEAD = 'Received, CKB';
+
 function ActivityDayDivider({ label, first }: { label: string; first: boolean }) {
+  const fromSm = useFromSm();
   return (
     <div
-      className="text-text-dim border-row-rule text-meta mt-5 border-b py-2"
+      className="text-text-dim border-row-rule text-meta mt-5 flex items-baseline gap-x-4 border-b py-2"
       data-testid={getDayDividerTestId(label)}
     >
-      {label}
-      {first && FIRST_DIVIDER_WORDS}
+      <span className="min-w-0">
+        {label}
+        {first && FIRST_DIVIDER_WORDS}
+      </span>
+      <span
+        data-role="value-head"
+        className="ml-auto shrink-0 text-right"
+        style={fromSm ? { width: ROW_FIGURE_PX } : undefined}
+      >
+        {VALUE_HEAD}
+      </span>
+      {fromSm && (
+        <span aria-hidden="true" className="shrink-0" style={{ width: ROW_EVIDENCE_PX }} />
+      )}
     </div>
   );
 }
@@ -521,7 +578,15 @@ export function ActivitiesStreamExplorer({
                       activity,
                       title: <ActivityTitle activity={activity} />,
                       fresh: live.fresh.has(key),
-                      row: <ActivityRow activity={activity} fresh={live.fresh.has(key)} age />,
+                      row: (
+                        <ActivityRow
+                          activity={activity}
+                          fresh={live.fresh.has(key)}
+                          age
+                          // the row's one comparable number in its column (lane K, 4.4)
+                          figure={<RowValue activity={activity} />}
+                        />
+                      ),
                     };
                   })}
                 />

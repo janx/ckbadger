@@ -449,7 +449,8 @@ describe('ActivitiesStreamExplorer', () => {
     const dividers = () =>
       Array.from(document.querySelectorAll('[data-testid^="activity-day-divider"]')).map(
         // each day's label (I2: the first divider adds the list's order and its days' clock)
-        (d) => d.textContent!.replace(' · newest first, by UTC+8 day', '')
+        // re-pinned (lane K, 4.4): a divider's words, its value column's head beside them
+        (d) => d.firstElementChild!.textContent!.replace(' · newest first, by UTC+8 day', '')
       );
     await loadUnderStillClock(() => dividers().length === 2);
     expect(dividers()).toEqual(['Today', 'Yesterday']);
@@ -512,7 +513,8 @@ describe('ActivitiesStreamExplorer', () => {
     const dividers = () =>
       Array.from(document.querySelectorAll('[data-testid^="activity-day-divider"]')).map(
         // each day's label (I2: the first divider adds the list's order and its days' clock)
-        (d) => d.textContent!.replace(' · newest first, by UTC+8 day', '')
+        // re-pinned (lane K, 4.4): a divider's words, its value column's head beside them
+        (d) => d.firstElementChild!.textContent!.replace(' · newest first, by UTC+8 day', '')
       );
     await loadUnderStillClock(() => dividers().length === 2);
     const toggle = screen.getByRole('button', { name: /^all 2\stransactions ↓$/ });
@@ -1404,7 +1406,9 @@ describe('the first row stands under the filter (polish 2.5)', () => {
     );
     // re-pinned on purpose (I2, READ-E E1): the order and the days' clock are the first divider's
     // own words, visible once (they were its title, which a phone and a keyboard never read)
-    expect(divider).toHaveTextContent(/^Today · newest first, by UTC\+8 day$/);
+    // re-pinned (lane K, 4.4): the divider heads the rows' value column too
+    expect(divider.firstElementChild).toHaveTextContent(/^Today · newest first, by UTC\+8 day$/);
+    expect(divider).toHaveTextContent(/Received, CKB$/);
     expect(divider).not.toHaveAttribute('title');
   });
 });
@@ -1420,5 +1424,97 @@ describe('the kind filter while the day’s counts are on their way (I2)', () =>
       await screen.findByRole('radio', { name: 'tokens (count not read yet)' })
     ).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /\(none\)$/ })).toBeNull();
+  });
+});
+
+// Lane K (polish 2026-11-26, 4.4): a row's one comparable number has a right-aligned column. A
+// 6.4M CKB transfer and a 61 CKB one looked alike: each amount stood inline in its party lines,
+// the content ended at x ≈ 520 and the time stood at x ≈ 1180.
+describe('the activities list states each row’s value in a column (lane K, 4.4)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+    window.scrollTo = vi.fn();
+  });
+  const transfer = (txHash: string, block: number, shannons: string, seed: string) =>
+    makeActivity({
+      txHash,
+      blockNumber: block,
+      participants: [
+        makeParticipant({
+          address: seededAddress(`${seed}a`),
+          ckbDelta: `-${shannons}`,
+          sent: true,
+        }),
+        makeParticipant({ address: seededAddress(`${seed}b`), ckbDelta: shannons, sent: false }),
+      ],
+    });
+
+  it('writes every row’s CKB moved in one right-aligned column, headed by the divider', async () => {
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({
+        data: [
+          transfer('0x' + '1'.repeat(64), 10_002, '640000000000000', 'big'),
+          // a Nervos DAO deposit between them, so the two transfers are not one run; its deposit
+          // is the depositor's own cell, so its parties' gains are none
+          makeActivity({
+            recognizedTypes: [ITEM_TYPE.dao],
+            txHash: '0x' + '2'.repeat(64),
+            blockNumber: 10_001,
+            protocolActions: [
+              {
+                protocol: 'dao',
+                protocolName: 'Nervos DAO',
+                action: 'deposit',
+                metadata: { capacity: '10200000000' },
+              },
+            ],
+            participants: [makeParticipant({ address: seededAddress('dao'), ckbDelta: '-1000' })],
+          }),
+          transfer('0x' + '3'.repeat(64), 10_000, '6100000000', 'small'),
+        ],
+        hasMore: false,
+        nextCursor: null,
+        total: 3,
+        limit: 20,
+      })
+    );
+    render(<ActivitiesStreamExplorer summary={dailyActivities[0]} />);
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-role="row-figure"]')).toHaveLength(3)
+    );
+    const figures = [...document.querySelectorAll<HTMLElement>('[data-role="row-figure"]')];
+    // the column form: exact, right-aligned, in one box width on every row
+    expect(figures.map((f) => f.textContent)).toEqual([
+      '6,400,000.00000000',
+      // a zero is "0", the column form's (as on /transactions)
+      '0',
+      '61.00000000',
+    ]);
+    for (const f of figures) {
+      expect(f).toHaveClass('text-right');
+      expect(f.style.width).toBe(figures[0].style.width);
+    }
+    const divider = document.querySelector('[data-testid^="activity-day-divider"]')!;
+    expect(divider.querySelector('[data-role="value-head"]')).toHaveTextContent('Received, CKB');
+  });
+
+  it('refuses a row that states no value in its place, the other rows drawn', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { value: _, ...older } = transfer('0x' + '4'.repeat(64), 10_000, '100', 'old');
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({
+        data: [older as GlobalActivity],
+        hasMore: false,
+        nextCursor: null,
+        total: 1,
+        limit: 20,
+      })
+    );
+    render(<ActivitiesStreamExplorer summary={dailyActivities[0]} />);
+    expect(
+      await screen.findByText(/the API sends no value: it is older than this page/)
+    ).toBeInTheDocument();
+    error.mockRestore();
   });
 });

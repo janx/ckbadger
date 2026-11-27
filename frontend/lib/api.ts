@@ -1690,6 +1690,12 @@ interface GlobalActivity extends ActivityParties {
   txIndex: number;
   timestamp: string;
   isCellbase: boolean;
+  /**
+   * The CKB the transaction moved: every party's positive CKB change summed, a cellbase's "0", an
+   * exact decimal string of shannons (`TxActions::ckb_moved`, the transaction list's `value`; lane
+   * K, 4.4). The parties a row draws are not every party: a page never sums it.
+   */
+  value: string;
   protocolActions: ActivityProtocolAction[];
   typeCalls: ActivityTypeCall[];
   /** The non-standard locks attached to the transaction's outputs, which did not run (docs/API.md). */

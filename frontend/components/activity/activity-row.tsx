@@ -60,7 +60,7 @@ import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { PHONE_PART_GAP_PX, ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
-import { WIDEST_AGE, WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
+import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
@@ -108,6 +108,18 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
  * place on the line; so the headline's longest word and the evidence must fit together, "Withdraw"
  * (67.2) the longest of the site's own headlines' words.
  */
+/**
+ * A feed's figure column (lane K, 4.4; /activities): a row's one comparable number, the CKB its
+ * transaction moved, in the column form (R5), right-aligned in a box of the widest value, "999,999,
+ * 999.99999999" (20 characters at 13 px, 156), so a 6.4M CKB transfer and a 61 CKB one stand in one
+ * column; the evidence after it in a box of its widest, "#99,999,999 · 10y 364d ago" (26, 202.8), so
+ * the column holds its place on every row.
+ */
+export const ROW_FIGURE_PX = Math.ceil(textPx(WIDEST_TX_VALUE.length, fontPx('small')));
+export const ROW_EVIDENCE_PX = Math.ceil(
+  textPx(`${WIDEST_BLOCK_NUMBER} · ${WIDEST_AGE}`.length, fontPx('small'))
+);
+
 const ACTIVITY_PHONE_HEAD_PX = phoneHead(
   'activities',
   16 +
@@ -143,7 +155,13 @@ export function ActivityRowHead({
   details,
   detailsId,
   age = false,
+  figure,
 }: {
+  /**
+   * Lane K (4.4): the row's one comparable number, in a right-aligned column before the evidence
+   * (both boxes fixed, so the column holds on every row); on a phone a line of its own, right.
+   */
+  figure?: ReactNode;
   /** F2 blocks: replaces the default "#block · hash · age" (a block page names the tx index). */
   evidence?: ReactNode;
   title: ReactNode;
@@ -212,6 +230,15 @@ export function ActivityRowHead({
           {title}
         </span>
       )}
+      {figure !== undefined && !phone && (
+        <span
+          data-role="row-figure"
+          className="text-small leading-row ml-auto shrink-0 text-right tabular-nums"
+          style={{ width: ROW_FIGURE_PX }}
+        >
+          {figure}
+        </span>
+      )}
       {showEvidence && evidence !== undefined && (
         <span
           data-role="evidence"
@@ -235,7 +262,13 @@ export function ActivityRowHead({
           // device's clock is behind" break between its words).
           // links and values (the block, the hash, the date or age, the pool's state): the row's
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
-          className={cn('text-small', line && 'leading-row ml-auto', phone && 'min-w-0')}
+          className={cn(
+            'text-small',
+            line && 'leading-row ml-auto',
+            phone && 'min-w-0',
+            figure !== undefined && !phone && 'ml-0 shrink-0 text-right'
+          )}
+          style={figure !== undefined && !phone ? { width: ROW_EVIDENCE_PX } : undefined}
         >
           <Dotted
             parts={[
@@ -267,10 +300,25 @@ export function ActivityRowHead({
       )}
     </div>
   );
-  if (!phone || !details || details.length === 0) return head;
+  const phoneFigure = phone && figure !== undefined && (
+    // a phone's figure: a line of its own, at the right, under the head (lane K, 4.4)
+    <div data-role="row-figure" className="text-small leading-row text-right tabular-nums">
+      {figure}
+    </div>
+  );
+  if (!phone || !details || details.length === 0)
+    return phoneFigure ? (
+      <>
+        {head}
+        {phoneFigure}
+      </>
+    ) : (
+      head
+    );
   return (
     <>
       {head}
+      {phoneFigure}
       <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
         <Dotted parts={details} />
       </div>
@@ -1385,7 +1433,7 @@ function Participants({
 
 export type ActivityRowData = Omit<
   GlobalActivity,
-  'blockNumber' | 'timestamp' | 'txIndex' | 'items'
+  'blockNumber' | 'timestamp' | 'txIndex' | 'items' | 'value'
 > & {
   blockNumber: number | null;
   timestamp: string | null;
@@ -1431,6 +1479,8 @@ export type ActivityRowProps = {
   focusLockHash?: string;
   /** PA-22: a row of a live feed says its age, the date-time its hover; else the date. */
   age?: boolean;
+  /** Lane K (4.4): the row's one comparable number, in its column (`ActivityRowHead`'s). */
+  figure?: ReactNode;
 } & (
   | { mode?: 'cross-user'; participant?: never }
   | { mode: 'participant'; participant: ParticipantInfo }
@@ -1455,6 +1505,7 @@ export function ActivityRow({
   participantNotes,
   focusLockHash,
   age = false,
+  figure,
 }: ActivityRowProps) {
   const shown =
     mode === 'participant' && participant ? { ...activity, participants: [participant] } : activity;
@@ -1518,6 +1569,7 @@ export function ActivityRow({
         poolStatus={activity.poolStatus}
         timeAddedToPool={activity.timeAddedToPool}
         age={age}
+        figure={figure}
       />
       {listed && <ProtocolActionList actions={actions} groups={groups} />}
       {errors}
