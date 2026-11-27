@@ -1002,7 +1002,9 @@ describe('Transaction variants (D4)', () => {
       .getByTestId('tx-what-moved')
       .querySelector('[data-flow="ckb"] [data-flow-side="from"] [data-flow-end]');
     expect(first).toHaveAttribute('data-flow-end', 'compensation');
-    expect(first).toHaveTextContent('Nervos DAO compensation175.30634165 CKB');
+    // re-pinned on purpose (polish lane L, 6.1): What moved's ends are the summary form; the
+    // equation under it keeps the exact operands
+    expect(first).toHaveTextContent('Nervos DAO compensation175.3 CKB');
     await screen.findByTestId('tx-capacity-equation');
     expect(screen.getByTestId('tx-capacity-equation')).toHaveTextContent(
       '26,050 CKB in + 175.30634165 CKB compensation = 26,225.30633229 CKB out + 0.00000936 CKB fee'
@@ -2055,7 +2057,8 @@ describe('What moved (the asset flows, review 2026-11-03 v2)', () => {
     expect(object.querySelector('[data-flow-plate]')).toHaveTextContent('Nervape 3x');
     expect(object.querySelector('[data-composition="btc_ckb"]')).not.toBeNull();
     // the CKB flow: cjk9lz gave 528.00064119; shp3hr and 204m4g received; the miner the fee
-    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('528.00064119 CKB');
+    // re-pinned on purpose (polish lane L, 6.1): the summary form, exact in its title
+    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('528 CKB');
     expect(
       Array.from(ckb.querySelectorAll('[data-flow-side="to"] [data-flow-end]')).map((e) =>
         e.getAttribute('data-flow-end')
