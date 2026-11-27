@@ -1293,3 +1293,30 @@ describe('a supply is never cut (polish 6.4)', () => {
     expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at(written, 13) + 16));
   });
 });
+
+// Polish lane O (6.4): 26 of the token list's 50 rows drew a chip that said the name again
+// (`Seal [Seal]`, `MEMES [MEMES]`). A symbol that is the name is not drawn, nor said twice in the
+// row's title; a symbol that differs from the name keeps its chip.
+describe('a symbol chip that repeats the name is not drawn (polish 6.4)', () => {
+  const tags = (row: HTMLElement) =>
+    Array.from(row.querySelectorAll('[data-row-tag]')).map((t) => t.textContent);
+  const same: Asset = { ...asset, id: '0x' + 'ee'.repeat(32), name: 'Seal', symbol: 'Seal' };
+  const differs: Asset = {
+    ...asset,
+    id: '0x' + 'dd'.repeat(32),
+    name: 'Wrapped CKB',
+    symbol: 'wCKB',
+  };
+
+  it('draws no chip for a symbol that is the name, and one for a symbol that is not', () => {
+    render(<InventoryRows assetType="token" rows={[same, differs]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const [, sealRow, wckbRow] = within(table).getAllByRole('row');
+    expect(within(sealRow).getByRole('link', { name: 'Seal' })).toBeInTheDocument();
+    expect(tags(sealRow)).toEqual([]);
+    expect(tags(wckbRow)).toEqual(['wCKB']);
+    // the row's title names it once
+    expect(sealRow.getAttribute('title')).toMatch(/^Seal · xUDT · /);
+    expect(wckbRow.getAttribute('title')).toMatch(/^Wrapped CKB · wCKB · xUDT · /);
+  });
+});

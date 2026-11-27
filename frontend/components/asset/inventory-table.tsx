@@ -462,15 +462,26 @@ const RATIO_COLUMN: ListColumn<Asset> = {
   render: (a) => <HMultiplier value={a.hMultiplier} />,
 };
 
+/**
+ * The symbol a token row tags beside its name: none where the token has no name (its symbol is the
+ * name the row writes) or where the symbol is the name (polish lane O, 6.4: 26 of 50 rows drew
+ * `Seal [Seal]`, the chip saying the name again).
+ */
+function symbolTag(a: Asset): string | null {
+  if (!a.name || !a.symbol) return null;
+  return a.symbol.trim() === a.name.trim() ? null : a.symbol;
+}
+
 /** Board tokens row: 16 px mark, the name bright, the symbol a tag, a set-back tag for sUDT. */
 function TokenName({ asset: a }: { asset: Asset }) {
+  const symbol = symbolTag(a);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <ClassMark kind="tokens" size={16} />
       <AppLink look="key" href={assetHref(a)} className="text-body leading-row min-w-0 truncate">
         {a.name ?? a.symbol ?? <Hash hash={a.id} size="row" className="text-small" />}
       </AppLink>
-      {a.name && a.symbol && <RowTag>{a.symbol}</RowTag>}
+      {symbol !== null && <RowTag>{symbol}</RowTag>}
       {a.standard !== 'xudt' && a.standard !== 'xudt_compatible' && (
         <RowTag className="text-text-dim">{formatStandard(a.standard)}</RowTag>
       )}
@@ -479,9 +490,10 @@ function TokenName({ asset: a }: { asset: Asset }) {
 }
 
 function tokenTitle(a: Asset): string {
+  const symbol = symbolTag(a);
   return [
     a.name ?? a.symbol ?? a.id,
-    ...(a.name && a.symbol ? [a.symbol] : []),
+    ...(symbol === null ? [] : [symbol]),
     formatStandard(a.standard),
     `${countText(a.transfers24h, 'transfer', 'transfers')} in 24 h`,
     heldTitle(a),
