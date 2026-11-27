@@ -152,6 +152,12 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
   const reading = useRef<AbortController | null>(null);
   const made = useRef<string | null>(null);
   const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const figure = useRef<HTMLElement | null>(null);
+  // the picture takes the focus the button had once it is drawn (READ-M M13: the button went, and
+  // the focus with it)
+  useEffect(() => {
+    if (load.state === 'loaded') figure.current?.focus();
+  }, [load.state]);
   const stopLimit = () => {
     if (limit.current !== null) clearTimeout(limit.current);
     limit.current = null;
@@ -212,7 +218,15 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
   // what the page knows of the bytes it draws: the host that sent them (READ-M M1)
   const drawn = host ?? '';
   return (
-    <figure data-off-chain-picture="" className="m-0 min-w-0 space-y-3">
+    <figure ref={figure} tabIndex={-1} data-off-chain-picture="" className="m-0 min-w-0 space-y-3">
+      {/* the read announced, in a region there before it changes (READ-M M13) */}
+      <span role="status" className="sr-only">
+        {load.state === 'loading'
+          ? `Loading the image from ${host}…`
+          : load.state === 'loaded'
+            ? 'The image loaded.'
+            : ''}
+      </span>
       {host !== null && (
         <div
           data-picture-frame=""
@@ -253,22 +267,16 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
                   The image did not load: {load.reason}.
                 </p>
               )}
-              {load.state === 'loading' ? (
-                <p
-                  role="status"
-                  className="text-text text-small max-w-measure inline-flex h-9 items-center"
-                >
-                  Loading from {host}…
-                </p>
-              ) : (
-                <button
-                  type="button"
-                  onClick={start}
-                  className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                >
-                  Load the image
-                </button>
-              )}
+              {/* one control through the read: disabled while it reads, saying so (READ-M M13:
+                  it was swapped for a line, and the focus went with it) */}
+              <button
+                type="button"
+                onClick={start}
+                disabled={load.state === 'loading'}
+                className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
+              >
+                {load.state === 'loading' ? `Loading from ${host}…` : 'Load the image'}
+              </button>
             </div>
           )}
         </div>

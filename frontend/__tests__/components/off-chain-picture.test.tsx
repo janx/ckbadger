@@ -306,3 +306,26 @@ describe('a click that gets no answer', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 });
+
+// Fix round (READ-M M13): one control through the read: the button stays (disabled, saying the
+// load), the status is announced in a region that is there before it changes, and the picture
+// takes the focus the button had once it is drawn.
+describe('the plate’s one control', () => {
+  it('keeps one button through the read, announces it, and focuses the picture after', async () => {
+    answer({ [one.txid]: one.raw });
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('');
+    const button = screen.getByRole('button', { name: 'Load the image' });
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByRole('button')).toBe(button);
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent('Loading from mempool.space…');
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent('Loading the image from mempool.space…');
+    await screen.findByRole('img');
+    expect(status).toHaveTextContent('The image loaded.');
+    expect(document.activeElement).toBe(screen.getByRole('figure'));
+  });
+});
