@@ -196,3 +196,48 @@ describe('the object page’s gene lanes', () => {
     expect(screen.getByRole('img', { name: /^Background/ })).toHaveClass('w-full');
   });
 });
+
+// Fix round (READ-M M8): a gene with many variants does not push the page sideways. A lane's bands
+// stand with no gap between them (a rule inside each band), its track clips, and past 24 bands the
+// small variants are one band named for what it is; the bar's name does not list hundreds.
+describe('a gene with many variants', () => {
+  const many = lane(
+    'Serial',
+    Array.from(
+      { length: 400 },
+      (_, i) => [`v${String(i).padStart(3, '0')}`, i < 10 ? 50 : 1] as [string, number]
+    )
+  );
+  const total = many.bands.reduce((n, b) => n + b.count, 0);
+
+  it('draws at most 24 bands, the rest one band of the other variants, this object’s kept', () => {
+    const { container } = render(
+      <div style={{ width: 316 }}>
+        <ObjectGeneLanes
+          rows={[row(many)]}
+          own={new Map([['Serial', 'v399']])}
+          total={total}
+          runCounts={new Map()}
+          ink="other"
+          subject="X"
+        />
+      </div>
+    );
+    const bar = screen.getByRole('img', { name: /^Serial/ });
+    const bands = [...bar.querySelectorAll('[data-band]')] as HTMLElement[];
+    expect(bands.length).toBeLessThanOrEqual(24);
+    const others = bands.find((b) => b.dataset.band === 'others')!;
+    expect(others).toBeDefined();
+    expect(bands.find((b) => b.dataset.own === 'true')!.dataset.band).toBe('v399');
+    // the bands' counts are every object, once
+    const counted = bands.reduce((n, b) => n + Number(b.dataset.count), 0);
+    expect(counted).toBe(total);
+    // no gap a band cannot shrink, and a track that clips
+    expect(container.querySelector('.gap-px')).toBeNull();
+    expect(bar).toHaveClass('overflow-hidden');
+    // a bounded name: the commonest listed, the rest counted
+    const name = bar.getAttribute('aria-label')!;
+    expect(name.length).toBeLessThan(600);
+    expect(name).toMatch(/and \d+ other variants/);
+  });
+});

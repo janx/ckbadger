@@ -4,6 +4,7 @@ import type { AlleleLane } from '@/lib/dob-genes';
 import { traitDisplay } from '@/lib/dob-genes';
 import { runReading, type LaneRow } from '@/lib/dob-pattern';
 import { GEL_COLORS, GEL_INK } from '@/lib/design-tokens';
+import { color } from '@/lib/palette';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
 import { formatPercent } from '@/lib/ckb-decimal';
@@ -42,6 +43,31 @@ interface Band {
   colour: string | null;
 }
 
+/**
+ * The most bands a lane draws (fix round, READ-M M8): past it, the variants after the commonest,
+ * this object's kept, are one band of "other variants". A bar is about 316 px on a phone; a gene
+ * of hundreds of variants drew hundreds of bands whose gaps alone outgrew it.
+ */
+export const LANE_BANDS = 24;
+
+/** A lane's bands as drawn: at most `LANE_BANDS`, the rest one band, and how many that holds. */
+function drawnBands(bands: readonly Band[]): {
+  drawn: Band[];
+  others: { variants: number; count: number } | null;
+} {
+  if (bands.length <= LANE_BANDS) return { drawn: [...bands], others: null };
+  const ownAt = bands.findIndex((b) => b.own);
+  const keep = ownAt >= LANE_BANDS - 1 ? LANE_BANDS - 2 : LANE_BANDS - 1;
+  const kept = bands.slice(0, keep);
+  if (ownAt >= keep) kept.push(bands[ownAt]);
+  const rest = bands.filter((b) => !kept.includes(b));
+  const count = rest.reduce((n, b) => n + b.count, 0);
+  return {
+    drawn: [...kept, { key: 'others', count, own: false, colour: null }],
+    others: { variants: rest.length, count },
+  };
+}
+
 /** The bar of one lane: its bands side by side, each as wide as its share of `total`. */
 function LaneBar({
   label,
@@ -58,21 +84,29 @@ function LaneBar({
 }) {
   const fill = GEL_INK[ink][1];
   return (
-    <div role="img" aria-label={label} className="bg-bar-track flex h-2.5 w-full min-w-0 gap-px">
+    // the track clips, and the bands stand with no gap that cannot shrink: each draws its own 1 px
+    // rule inside its box (READ-M M8)
+    <div
+      role="img"
+      aria-label={label}
+      className="bg-bar-track flex h-2.5 w-full min-w-0 overflow-hidden"
+    >
       {bands.map((b) => {
         const style: CSSProperties = {
           width: `${formatPercent(BigInt(b.count), BigInt(total))}%`,
           // a flat fill: a colour variant in its own colour, the rest in the plate's ink; another
-          // variant than this object's is the same ink, quieter
+          // variant than this object's is the same ink, quieter; the other variants quieter still
           background: b.colour ?? fill,
-          opacity: b.own ? 1 : 0.35,
+          opacity: b.own ? 1 : b.key === 'others' ? 0.2 : 0.35,
           outline: b.own ? `1px solid ${GEL_COLORS.overlay}` : undefined,
           outlineOffset: b.own ? 1 : undefined,
+          boxShadow: `inset -1px 0 0 ${color('bar-track')}`,
         };
         return (
           <span
             key={b.key}
             data-band={b.key}
+            data-count={b.count}
             data-own={b.own ? 'true' : undefined}
             data-lane-of={name}
             className="scan-fill block h-full shrink"
@@ -170,15 +204,21 @@ export function ObjectGeneLanes({
                 · not among the counted variants
               </>
             );
-          bands = lane.bands.map((b) => ({
-            key: b.value,
-            count: b.count,
-            own: b === band,
-            colour: b.colour,
-          }));
-          barLabel = `${row.label}: ${formatCount(lane.variants, 'variant')}, ${lane.bands
+          const { drawn, others } = drawnBands(
+            lane.bands.map((b) => ({
+              key: b.value,
+              count: b.count,
+              own: b === band,
+              colour: b.colour,
+            }))
+          );
+          bands = drawn;
+          const named = lane.bands.filter((b) => drawn.some((d) => d.key === b.value));
+          barLabel = `${row.label}: ${formatCount(lane.variants, 'variant')}, ${named
             .map((b) => `${b.label} ${b.count.toLocaleString('en-US')}`)
-            .join(', ')}`;
+            .join(
+              ', '
+            )}${others ? `, and ${others.variants.toLocaleString('en-US')} other variants of ${others.count.toLocaleString('en-US')} objects` : ''}`;
         }
         return (
           <li
