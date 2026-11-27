@@ -93,14 +93,18 @@ describe('IdentityRecords (ID-DC1 / ID-DC5)', () => {
     expect(screen.getByText('Bitcoin').closest('div')).not.toHaveTextContent('own');
   });
 
-  // re-pinned on purpose (polish lane H, 2.3): a page draws the section only where it has records
-  // (the Records fact says "none"), and the heading names neither the name nor the count
-  it('says plainly when no records are set', () => {
-    render(<IdentityRecords subject="valar.bit" records={[]} />);
-    expect(screen.getByRole('region', { name: 'What valar.bit points to' })).toHaveTextContent(
-      'No records.'
-    );
-    expect(screen.getByRole('heading', { name: 'Records' })).toBeInTheDocument();
+  // Fix round (READ-F F11): a page draws the section only where it has records (its Records fact
+  // says "none"), so the "No records." branch was dead, kept alive by its test; an empty list is
+  // now a caller's bug, refused by name.
+  it('refuses an empty list: a name with no records draws no records section', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() => render(<IdentityRecords subject="valar.bit" records={[]} />)).toThrow(
+        /valar\.bit: a records section with no record/
+      );
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });
 

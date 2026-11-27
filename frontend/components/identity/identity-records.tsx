@@ -97,6 +97,9 @@ export function IdentityRecords({
   /** `.cell`: the named owner and manager, to say when an address record is one of theirs. */
   parties?: { owner: RecordParty; manager: RecordParty };
 }) {
+  // a page draws this section only where the name has records (its Records fact says "none"
+  // otherwise): an empty list is a caller's bug (polish lane H fix round, READ-F F11)
+  if (records.length === 0) throw new Error(`${subject}: a records section with no record`);
   const view = describeIdentityRecords(records);
   const title = `What ${subject} points to`;
   return (
@@ -105,9 +108,7 @@ export function IdentityRecords({
           The name is the page's title and the count its Records fact (polish lane H, 2.3: the
           heading said both again, "records 21523.bit · 1"). */}
       <PromptHeading command="Records" />
-      {records.length === 0 ? (
-        <p className="text-text">No records.</p>
-      ) : (
+      {
         <>
           {view.addresses.length > 0 && (
             <dl className="flex flex-col">
@@ -194,7 +195,7 @@ export function IdentityRecords({
             )}
           </p>
         </>
-      )}
+      }
     </section>
   );
 }
