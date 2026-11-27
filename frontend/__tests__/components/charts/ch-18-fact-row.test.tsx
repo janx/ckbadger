@@ -138,7 +138,7 @@ describe('the fact row under the lede (CH-18)', () => {
       'held by the largest script · 2026-11-13'
     );
     const figure = screen.getByTestId('figure-value');
-    expect(figure).toHaveTextContent('24.78% of occupied CKB');
+    expect(figure).toHaveTextContent(/^24\.78%$/);
     expect(screen.getByText(/Default Lock holds the most, 24\.78%\./)).toBeInTheDocument();
     expect(figure).toHaveClass('text-text-bright');
     expect(screen.getByRole('banner').querySelector('dl')).toBeNull();

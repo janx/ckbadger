@@ -172,16 +172,18 @@ const EXPECT: Record<string, Expect> = {
     sentence: 'Other scripts hold 44.00% of occupied CKB, plain CKB 40.00%.',
   },
   // re-pinned on purpose (3.5): the figure is the concentration, the five largest's share (it was
-  // the largest's CKB, the ranking's first row again); the sentence the whole and the largest
+  // the largest's CKB, the ranking's first row again); the sentence the ranking's whole, named for
+  // what it is (a script counts a cell it locks and a cell it types), and the largest
   'most-utilized-scripts': {
     eyebrow: 'held by the five largest scripts · 2026-11-18',
-    figure: '90.90% of occupied CKB',
-    sentence: 'Of the 2,200 CKB occupied by live cells, Default Lock holds the most, 27.27%.',
+    figure: '90.90%',
+    sentence:
+      "Of the 2,200 CKB the scripts' live cells occupy, a cell counted under its lock and under its type, Default Lock holds the most, 27.27%.",
   },
   'most-utilized-assets': {
     eyebrow: 'held by the five largest assets · 2026-11-18',
-    figure: '90.90% of occupied CKB',
-    sentence: 'Of the 2,200 CKB occupied by live cells, RUSD holds the most, 27.27%.',
+    figure: '90.90%',
+    sentence: "Of the 2,200 CKB the assets' live cells occupy, RUSD holds the most, 27.27%.",
   },
   'cell-size-distribution': {
     eyebrow: 'live cells of < 100 CKB',

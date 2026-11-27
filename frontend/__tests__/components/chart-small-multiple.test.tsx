@@ -127,7 +127,7 @@ describe('ChartSmallMultiple', () => {
     // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own figure. Re-pinned on
     // purpose (polish 2026-11-26, 3.5): the concentration, the five largest's 25 of the day's 28
     // CKB, cut (it was the largest script's 7 CKB, its first row again); the shares stay on the rows
-    expect(screen.getByTitle('25 of 28 CKB occupied')).toBeInTheDocument();
+    expect(screen.getByTitle('25 of 28 CKB')).toBeInTheDocument();
     const readout = screen.getByRole('group', { name: 'Scripts current readout' });
     expect(readout.textContent).toBe('89.28%');
     expect(list).toHaveTextContent('top025.00%');

@@ -388,17 +388,24 @@ function rankedHead(entity: string): HeadOf {
       };
     const held = cutShare(history.drawnTotal, whole, `${model.title} named`).replace(/%$/, '');
     const leader = model.rankedRows?.find((row) => !row.remainder);
+    // the whole is the ranking's, the CKB its entries' live cells occupy: a script counts a cell it
+    // locks and a cell it types, so a cell with both is counted twice and the whole is more than
+    // the occupied CKB of the chain; the sentence says so, never "occupied by live cells"
+    const base =
+      entity === 'script'
+        ? `the ${stated(whole, 'CKB')} the scripts' live cells occupy, a cell counted under its lock and under its type`
+        : `the ${stated(whole, 'CKB')} the assets' live cells occupy`;
     return {
       eyebrow: eyebrow(named.length),
       at: last.label,
       figure: {
         raw: held,
         display: held,
-        unit: '% of occupied CKB',
-        title: `${formatChartExact(history.drawnTotal, 'CKB')} of ${formatChartExact(whole, 'CKB')} CKB occupied`,
+        unit: '%',
+        title: `${formatChartExact(history.drawnTotal, 'CKB')} of ${formatChartExact(whole, 'CKB')} CKB`,
       },
       sentence: leader
-        ? `Of the ${stated(whole, 'CKB')} occupied by live cells, ${leader.label} holds the most, ${leader.share}.`
+        ? `Of ${base}, ${leader.label} holds the most, ${leader.share}.`
         : 'No indexed observations yet.',
     };
   };

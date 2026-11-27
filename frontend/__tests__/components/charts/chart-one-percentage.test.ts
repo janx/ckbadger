@@ -132,9 +132,9 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     // the five largest hold 2,000 of 4,400 CKB. Re-pinned on purpose (polish 2026-11-26, 3.5):
     // that share is the head's figure; the sentence states the whole and the largest's share of it
     const head = chartHead(slug, model);
-    expect(head.figure).toMatchObject({ display: '45.45', unit: '% of occupied CKB' });
+    expect(head.figure).toMatchObject({ display: '45.45', unit: '%' });
     expect(head.sentence).toBe(
-      'Of the 4,400 CKB occupied by live cells, Default Lock holds the most, 13.63%.'
+      "Of the 4,400 CKB the scripts' live cells occupy, a cell counted under its lock and under its type, Default Lock holds the most, 13.63%."
     );
     expect(model.rankedRows![0].share).toBe('13.63%');
   });
@@ -151,7 +151,7 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     // 1,000 of the day's 2,200 CKB (re-pinned on purpose, 3.5: the head's figure states it)
     expect(chartHead(slug, chartModel(slug, payload as never)).figure).toMatchObject({
       display: '45.45',
-      title: '1,000 of 2,200 CKB occupied',
+      title: '1,000 of 2,200 CKB',
     });
   });
 
