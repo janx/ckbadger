@@ -593,10 +593,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             <AssetReadState error={collection.error} label="class totals" retained />
             <div className="flex flex-wrap items-baseline gap-x-10 gap-y-2">
               {/* the issued and planned counts are the Number property's, their one home in tier
-                  1 (polish lane H2, 2.3); this block says what it does not */}
+                  1 (polish lane H2, 2.3); this block says what it does not. "all" only of the
+                  figure that property prints (the class cell's counter): the index's count may
+                  differ from it, and "all" would borrow it (READ-H H6) */}
               <span>
                 <span className="text-text-bright text-body">
-                  {collection.data.liveCount === collection.data.totalCount ? (
+                  {collection.data.liveCount === item.class.issued ? (
                     'all'
                   ) : (
                     <AssetCount value={collection.data.liveCount} />

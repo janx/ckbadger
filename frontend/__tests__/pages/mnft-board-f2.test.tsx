@@ -294,6 +294,31 @@ describe('Mnft board (F2 objects)', () => {
     expect(cls).not.toHaveTextContent('of 198');
   });
 
+  // READ-H H6 (polish lane H2's fix round): "all live" borrows its base from the Number property's
+  // "of 200 issued", the class cell's counter; the class block's live count is the index's. Where
+  // they disagree, "all" would claim the other read's figure: it says the number instead.
+  it('says "all live" only where the live count is the issued count the Number prints', async () => {
+    vi.mocked(api.getObjectCollection).mockResolvedValue({
+      ...collection,
+      totalCount: 200,
+      liveCount: 200,
+    });
+    const { unmount } = await page();
+    const cls = await screen.findByRole('region', { name: 'In Class A' });
+    await waitFor(() => expect(cls).toHaveTextContent('all live'));
+    unmount();
+    // the index counts 199 issued and all of them live; the class cell says 200 issued
+    vi.mocked(api.getObjectCollection).mockResolvedValue({
+      ...collection,
+      totalCount: 199,
+      liveCount: 199,
+    });
+    await page();
+    const other = await screen.findByRole('region', { name: 'In Class A' });
+    await waitFor(() => expect(other).toHaveTextContent('199 live'));
+    expect(other).not.toHaveTextContent('all live');
+  });
+
   it('lists the board facts as the metrics row (OB-M8, C7) and the class block (OB-M9)', async () => {
     const { container } = await page();
     expect(screen.queryByRole('complementary', { name: 'Facts' })).toBeNull();
