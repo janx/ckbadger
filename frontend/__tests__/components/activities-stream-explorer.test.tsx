@@ -1548,19 +1548,39 @@ describe('the activities list states each row’s value in a column (lane K, 4.4
   it('refuses a row that states no value in its place, the other rows drawn', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { value: _, ...older } = transfer('0x' + '4'.repeat(64), 10_000, '100', 'old');
+    // fix round (READ-K K11): a second row, which states its value, so the test shows the other
+    // rows drawn (it rendered the refused row alone); a deposit, so the two are not one run
+    const stated = makeActivity({
+      recognizedTypes: [ITEM_TYPE.dao],
+      txHash: '0x' + '6'.repeat(64),
+      blockNumber: 10_001,
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          metadata: { capacity: '10200000000' },
+        },
+      ],
+      participants: [makeParticipant({ address: seededAddress('dao'), ckbDelta: '-1000' })],
+    });
     vi.mocked(api.getGlobalActivities).mockResolvedValue(
       pagedRead({
-        data: [older as GlobalActivity],
+        data: [stated, older as GlobalActivity],
         hasMore: false,
         nextCursor: null,
-        total: 1,
+        total: 2,
         limit: 20,
       })
     );
     render(<ActivitiesStreamExplorer summary={dailyActivities[0]} />);
     expect(
-      await screen.findByText(/the API sends no value: it is older than this page/)
-    ).toBeInTheDocument();
+      await screen.findAllByText(/the API sends no value: it is older than this page/)
+    ).toHaveLength(1);
+    // the other row stands, its value in its column
+    const figures = [...document.querySelectorAll('[data-role="row-figure"]')];
+    expect(figures.map((f) => f.textContent)).toEqual(['received 0 CKB']);
+    expect(screen.getByRole('link', { name: '#10,001' })).toBeInTheDocument();
     error.mockRestore();
   });
 });
