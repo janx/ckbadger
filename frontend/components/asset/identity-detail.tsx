@@ -218,7 +218,7 @@ export function CanonicalIdentityDetail({
       if (cursor) params.set('activity_cursor', cursor);
       else params.delete('activity_cursor');
       if (params.toString() !== search.toString())
-        router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
+        router.replace(params.size ? `${pathname}?${params}` : pathname);
     },
     [search, pathname, router]
   );

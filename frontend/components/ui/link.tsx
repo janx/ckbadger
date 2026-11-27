@@ -3,6 +3,7 @@
 import { forwardRef, useContext } from 'react';
 import { UNSAFE_LocationContext, UNSAFE_NavigationContext } from 'react-router-dom';
 import { prefixNetwork, resolveActiveNetwork } from '@/lib/active-network';
+import { navigateInSite, type SiteNavigator } from '@/lib/navigation-scroll';
 import type { PaletteKey } from '@/lib/palette';
 import { cn } from '@/lib/utils';
 
@@ -108,12 +109,6 @@ export interface LinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement>
   look?: LinkLook;
 }
 
-/** The router's history, as the site's links go through it. */
-interface LinkNavigator {
-  push: (to: string) => void;
-  replace: (to: string) => void;
-}
-
 function isExternalHref(href: string): boolean {
   return /^(https?:)?\/\//.test(href) || href.startsWith('mailto:') || href.startsWith('tel:');
 }
@@ -122,25 +117,39 @@ function isExternalHref(href: string): boolean {
  * Where an href goes on this site, and the router that takes it there: `url` writes the URL the
  * site's links use for an href (an internal one prefixed with the network of the router's
  * location, or of the window's outside a router; an external or already prefixed one unchanged),
- * and `navigator` is the router's history (null outside a router). Link follows its href through
- * it, and so does the pipeline canvas, which opens a page on a click without an anchor, so one
- * href reaches one URL whichever way it is followed.
+ * and `go` follows it through the router (null outside a router), the window left where it is when
+ * it stays on its page (lib/navigation-scroll.ts, lane A5); a place on this page (`#id`) is a step
+ * of the router's history too, so the router brings its element into view and back returns to
+ * where the reader was. Link follows its href through it, and so does the pipeline canvas, which
+ * opens a page on a click without an anchor, so one href reaches one URL whichever way it is
+ * followed.
  */
 export function useSiteLink(): {
   url: (href: string) => string;
-  navigator: LinkNavigator | null;
+  go: ((href: string, replace?: boolean) => void) | null;
 } {
   const navigationContext = useContext(UNSAFE_NavigationContext);
   const locationContext = useContext(UNSAFE_LocationContext);
   // Derive the active network from the router location (falls back to the window
   // path when rendered outside a router).
-  const net = resolveActiveNetwork(
-    locationContext?.location.pathname ??
-      (typeof window === 'undefined' ? '/' : window.location.pathname)
-  );
+  const location = locationContext?.location;
+  const pathname =
+    location?.pathname ?? (typeof window === 'undefined' ? '/' : window.location.pathname);
+  const net = resolveActiveNetwork(pathname);
+  const url = (href: string) => prefixNetwork(href, net);
+  const navigator = navigationContext ? (navigationContext.navigator as SiteNavigator) : null;
   return {
-    url: (href) => prefixNetwork(href, net),
-    navigator: navigationContext ? (navigationContext.navigator as LinkNavigator) : null,
+    url,
+    go:
+      navigator === null
+        ? null
+        : (href, replace = false) =>
+            navigateInSite(
+              navigator,
+              href.startsWith('#') ? `${pathname}${location?.search ?? ''}${href}` : url(href),
+              pathname,
+              replace
+            ),
   };
 }
 
@@ -148,7 +157,7 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
   { href, replace = false, look, className, children, ...props },
   ref
 ) {
-  const { url, navigator } = useSiteLink();
+  const { url, go } = useSiteLink();
   const target = url(href);
 
   const handleClick: React.MouseEventHandler<HTMLAnchorElement> = (event) => {
@@ -156,10 +165,8 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
 
     if (
       event.defaultPrevented ||
-      !navigator ||
+      !go ||
       isExternalHref(href) ||
-      // a place on this page: the browser goes to it (the router would only change the URL)
-      href.startsWith('#') ||
       props.target === '_blank' ||
       event.button !== 0 ||
       event.metaKey ||
@@ -171,13 +178,7 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
     }
 
     event.preventDefault();
-
-    if (replace) {
-      navigator.replace(target);
-      return;
-    }
-
-    navigator.push(target);
+    go(href, replace);
   };
 
   return (

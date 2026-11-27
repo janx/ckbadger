@@ -1055,7 +1055,7 @@ export default function TransactionDetailPage() {
     else next.set('witness', String(index));
     if (group === null) next.delete('wg');
     else next.set('wg', group);
-    router.replace(urlWith(next), { scroll: false });
+    router.replace(urlWith(next));
   };
   // The address holds one truth of the graph: `tab=graph` while it is open, written in place as it
   // opens or folds (a disclosure is no step of the history); it says nothing of Raw data.
@@ -1065,7 +1065,7 @@ export default function TransactionDetailPage() {
     const next = new URLSearchParams(searchParams.toString());
     if (open) next.set('tab', 'graph');
     else next.delete('tab');
-    router.replace(urlWith(next), { scroll: false });
+    router.replace(urlWith(next));
   };
   // The fold (lane D3): which sheets are drawn whole, from the URL; opening or folding one is a
   // step of the history, so back walks it.
@@ -1075,7 +1075,7 @@ export default function TransactionDetailPage() {
     const value = cellsValue({ ...openSheets, [side]: open });
     if (value === null) next.delete(CELLS_PARAM);
     else next.set(CELLS_PARAM, value);
-    router.push(urlWith(next), { scroll: false });
+    router.push(urlWith(next));
   };
   const shell = (children: ReactNode) => (
     <div className="min-h-screen">

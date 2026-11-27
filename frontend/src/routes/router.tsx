@@ -5,11 +5,19 @@ import type {
   RouteObject,
   ShouldRevalidateFunction,
 } from 'react-router-dom';
-import { Navigate, Outlet, useLocation, useNavigation, useParams } from 'react-router-dom';
+import {
+  Navigate,
+  Outlet,
+  ScrollRestoration,
+  useLocation,
+  useNavigation,
+  useParams,
+} from 'react-router-dom';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { Header } from '@/components/layout/header';
 import { PromptEnd } from '@/components/layout/prompt-end';
 import { SiteFooter } from '@/components/layout/site-footer';
+import { ScrollTargetHold } from '@/components/layout/scroll-target-hold';
 import { PAGE_CONTENT_ID, SkipLink } from '@/components/layout/skip-link';
 import { StatusLine } from '@/components/layout/status-line';
 import { TapOrHoverHintProvider } from '@/components/ui/tap-or-hover-hint';
@@ -62,6 +70,17 @@ function AppFrame() {
   const path = pathname.slice(network.length + 1) || '/';
   return (
     <div data-tint={tintOfPath(path)} className="flex min-h-screen flex-col">
+      {/* Where the window stands after a navigation (lane A5; lib/navigation-scroll.ts): the
+          router's own restoration, at the commit of each new location. Chosen over the browser's
+          ('auto', what the site had): the browser restores a history step's position when the
+          URL changes, while the route still holds the old page for its warm-up (a page whose reads
+          are not in the cache), so the old page would jump and the new one land wherever the old
+          one's height let it; and the browser never sends a new page to its top on a link, which
+          was the bug. With the router's, a navigation that stays on its page says so
+          (`navigateInSite`). It moves no focus. The frame then holds the target the router chose
+          while the new page settles (`ScrollTargetHold`). */}
+      <ScrollRestoration />
+      <ScrollTargetHold />
       <Atmosphere />
       <TapOrHoverHintProvider>
         <NetworkQueryScope>

@@ -29,23 +29,24 @@ describe('useSiteLink', () => {
     expect(result.current.url('/')).toBe('/testnet');
     expect(result.current.url('/mainnet/blocks/7')).toBe('/mainnet/blocks/7');
     expect(result.current.url('https://example.com/x')).toBe('https://example.com/x');
-    expect(result.current.navigator).not.toBeNull();
+    expect(result.current.go).not.toBeNull();
   });
 
-  it('has no navigator outside a router', () => {
+  // lane A5: it follows an href through the router (`go`), so outside one it cannot
+  it('follows nothing outside a router', () => {
     const { result } = renderHook(() => useSiteLink());
-    expect(result.current.navigator).toBeNull();
+    expect(result.current.go).toBeNull();
     expect(result.current.url('/blocks/7')).toBe('/mainnet/blocks/7');
   });
 
   it('is what Link writes and follows: the same URL, pushed to the same router', () => {
     function Harness() {
-      const { url, navigator } = useSiteLink();
+      const { url, go } = useSiteLink();
       return (
         <>
           <output data-testid="location">{useLocation().pathname}</output>
           <Link href="/blocks/7">block</Link>
-          <button type="button" onClick={() => navigator?.push(url('/tx/0xab'))}>
+          <button type="button" onClick={() => go?.(url('/tx/0xab'))}>
             go
           </button>
           <output data-testid="url">{url('/blocks/7')}</output>

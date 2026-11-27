@@ -7,10 +7,7 @@ import {
   useParams as useRouteParams,
 } from 'react-router-dom';
 import { isKnownNetwork, prefixNetwork, resolveActiveNetwork } from '@/lib/active-network';
-
-type NavigateOptions = {
-  scroll?: boolean;
-};
+import { navigateInSite, type SiteNavigator } from '@/lib/navigation-scroll';
 
 function getWindowPathname(): string {
   return typeof window === 'undefined' ? '/' : window.location.pathname;
@@ -62,23 +59,20 @@ export function useRouter() {
   const routerPathname = locationContext?.location.pathname ?? getWindowPathname();
 
   const navigate = useCallback(
-    (href: string, replace = false, _options?: NavigateOptions) => {
+    (href: string, replace = false) => {
       // Keep programmatic navigation network-scoped, deriving the active network
       // from the router location (works under both BrowserRouter and MemoryRouter).
       const target = prefixNetwork(href, resolveActiveNetwork(routerPathname));
 
       if (navigationContext) {
-        const navigator = navigationContext.navigator as {
-          push: (to: string) => void;
-          replace: (to: string) => void;
-        };
-
-        if (replace) {
-          navigator.replace(target);
-          return;
-        }
-
-        navigator.push(target);
+        // the window stays where it is when the navigation stays on its page (a query the page
+        // writes); another page is shown from its top (lib/navigation-scroll.ts, lane A5)
+        navigateInSite(
+          navigationContext.navigator as SiteNavigator,
+          target,
+          routerPathname,
+          replace
+        );
         return;
       }
 
@@ -97,8 +91,8 @@ export function useRouter() {
   );
 
   return {
-    push: (href: string, options?: NavigateOptions) => navigate(href, false, options),
-    replace: (href: string, options?: NavigateOptions) => navigate(href, true, options),
+    push: (href: string) => navigate(href, false),
+    replace: (href: string) => navigate(href, true),
     back: () => typeof window !== 'undefined' && window.history.back(),
     forward: () => typeof window !== 'undefined' && window.history.forward(),
     refresh: () => typeof window !== 'undefined' && window.location.reload(),
