@@ -10,8 +10,8 @@ import { exactSignedDecimalRatio } from '@/lib/exact-integer';
 import { CLASS_COLORS, jadeRamp, type AssetClass } from '@/lib/design-tokens';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
 import { unitAfter, withUnit } from '@/lib/format-unit';
-import { SVG_TEXT, centreShift, wrapWords } from '@/lib/chart-type';
-import { textPx, tightLinePx } from '@/lib/type-metrics';
+import { SVG_TEXT, centreShift, lineAscentPx, wrapWords } from '@/lib/chart-type';
+import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
 
 export interface ChartPoint {
   label: string;
@@ -23,6 +23,11 @@ export interface ChartPoint {
    * the point divides by (components/charts/chart-model.ts). Not drawn.
    */
   whole?: string;
+  /**
+   * A share point's exact parts, by series key (fix round, G6): its values are the shares, cut at
+   * six places for the drawing; a reading of a share is written from the part and the whole.
+   */
+  parts?: Readonly<Record<string, string>>;
 }
 export interface ChartSeries {
   key: string;
@@ -64,7 +69,8 @@ export interface ChartProps {
    * Receives the original exact decimal, never geometry converted through Number. Required: every
    * chart states how its unit is read (S2), there is no raw pass-through default.
    */
-  formatValue: (value: string) => ReactNode;
+  /** A value as the chart's readings write it: the value, its series and its point. */
+  formatValue: (value: string, key: string, point: ChartPoint) => ReactNode;
   formatAxis?: (value: number, step: number) => string;
   activeIndex?: number | null;
   onActiveIndexChange?: (index: number | null) => void;
@@ -85,6 +91,12 @@ export interface ChartProps {
   // --- F2 charts group (CH-09, CH-12, CH-15, CH-22, CH-23, CH-24, CH-35): every one opt-in ---
   /** A fixed value domain, e.g. [0, 100] for a share chart, instead of rounding to nice ticks. */
   yDomain?: readonly [number, number];
+  /**
+   * An axis centred on a target (fix round, G1): its ticks as `deviationAxis` chose them, drawn as
+   * they are, never derived again from their ends; the first and the last are the plot's ends, and
+   * both carry their value; the centre, the target, is keyed and its line carries no value.
+   */
+  centred?: { ticks: Ticks; centre: number };
   /** Dashed horizontal reference lines (a consensus target); the axis widens to hold them. */
   referenceLines?: readonly { value: number; label: string }[];
   /**
@@ -114,7 +126,9 @@ export interface ChartProps {
   /**
    * Tap to pin (plan R6): the readout line under the plot, by this accessible name. A tap (click)
    * on the plot pins the nearest point's reading there; a second tap on that point, or Escape,
-   * clears it. `idle` is what the line says while nothing is hovered or pinned.
+   * clears it. `idle` is what the line says while nothing is hovered or pinned; omitted, it reads
+   * the chart's own reading (`reading`, else the last point) as a hover reads a point (polish
+   * 2026-11-26, 2.4: the last complete day, as the DAO page's close).
    */
   pinnedReadout?: { label: string; idle?: ReactNode };
   /**
@@ -163,9 +177,39 @@ export interface ChartProps {
   /**
    * Rule 6: the value axis stops at `value`, the largest value of the points that set it; a mark
    * above is cut at the plot's top under a gold tick, and `note` (its exact value, in words) is
-   * written over the plot under its name, which is then required. No figure changes.
+   * written over the plot under its name, which is then required. No figure changes. `floor`
+   * (polish 2026-11-26, 3.2): an axis centred on a target is cut at both ends, `floor` and `value`
+   * being exactly its first and last tick (`centred`); a mark below is cut at the plot's foot over
+   * a gold tick.
    */
-  axisCap?: { value: number; note: string };
+  axisCap?: AxisCapProp;
+  /**
+   * A categorical bar chart's exact value over each bar, in its order (fix round, the author's
+   * question 1, option b: four of Cell size's six buckets stood a pixel tall): each over its bar,
+   * clear of the values and of the others, raised a line where it would touch one; where no place
+   * over its bar is free under the plot's top, it stands just under the bar's top, on a plate of
+   * the page's ground. Data, not ornament: no scale bends for it.
+   */
+  barLabels?: readonly string[];
+  /**
+   * The figure says the cut's words once, outside its plots (fix round, G2: a history's plots are
+   * 96 to 160 px, and a note of three lines took the lower one's top under its foot): this plot
+   * draws the cut's marks and no note.
+   */
+  capNoteOutside?: boolean;
+  /**
+   * The index tile's policy (polish 2026-11-26, 3.3): the svg is exactly `height` tall, whatever
+   * its target key and x label rows take (a row of tiles stands even); an axis cap is one ▲ over
+   * the largest cut mark, its words its hover title, never a sentence in the plot; the values stand
+   * at the plot's left end only, the unit with them (`axisUnit`), and on a log axis the decade the
+   * newest value is in is named by both its ends.
+   */
+  tile?: boolean;
+  /**
+   * The unit the y ticks carry where it is not `unit` (a tile's ticks: `%` of a "% of all CKB",
+   * nothing where the tile's title is the count's noun). Never with `bareTicks`.
+   */
+  axisUnit?: string;
 }
 /**
  * Midnight, continued (move 5): the attributes that give a chart's primary data line its halo —
@@ -184,6 +228,35 @@ export function lineHalo(
         className: 'chart-line-halo',
         style: { '--halo-color': `color-mix(in srgb, ${color} 55%, transparent)` } as CSSProperties,
       };
+}
+/**
+ * The least height a plot's marks keep (fix round, G2): the script page's lower history plot, 96 px
+ * with a one-line name, keeps 36 px for its area. Where a plot's name, its key and its note take
+ * more of its height than leaves that, its svg grows by the difference; a tile keeps its height.
+ */
+export const MIN_PLOT_HEIGHT = 36;
+/**
+ * The narrowest box a chart draws in (polish 2026-11-26, lane J): a stated floor, measured, not
+ * derived. On the site's chart forms (a page chart with its in-plot scale and its name, an index
+ * tile, a bucket chart named "10k – 100k", 72 px at the label size) each draws from 90 px; under
+ * that a page chart cannot keep its in-plot scale and a bucket chart cannot hold its names, and
+ * both refuse. 160 keeps a margin over that; every chart of the site is drawn wider (the narrowest
+ * measured, an index tile, 268 px). Height does not move it: a plot keeps `MIN_PLOT_HEIGHT` however
+ * many lines its name and note take (its svg grows). A box narrower than it is no room to draw yet
+ * (`useElementWidth`), and one that stays so a second is said in the console.
+ */
+export const CHART_MIN_WIDTH = 160;
+/**
+ * A cut of the value axis (rule 6): its top `value` (and, centred, its `floor`), the page's `note`,
+ * and, for a tile's marks, the words of each end it cuts (`above`, `below`: fix round G4, a tile
+ * marks each end with its own mark and its own words).
+ */
+export interface AxisCapProp {
+  value: number;
+  floor?: number;
+  note: string;
+  above?: string;
+  below?: string;
 }
 /** The theme's jade, the halo's own colour; `jadeRamp(1)[0]` is the chart default. */
 const JADE = 'var(--c-jade)';
@@ -367,9 +440,11 @@ export type ChartValueAxisInput = Pick<
   | 'kind'
   | 'yScale'
   | 'yDomain'
+  | 'centred'
   | 'referenceLines'
   | 'formatAxis'
   | 'bareTicks'
+  | 'axisUnit'
   | 'integerTicks'
   | 'axisCap'
 >;
@@ -386,9 +461,11 @@ export function chartValueAxis({
   kind = 'line',
   yScale = 'linear',
   yDomain,
+  centred,
   referenceLines = [],
   formatAxis = formatTick,
   bareTicks = false,
+  axisUnit,
   integerTicks = false,
   axisCap,
 }: ChartValueAxisInput): {
@@ -432,29 +509,46 @@ export function chartValueAxis({
     throw new Error(`${title}: invalid fixed value domain`);
   if (integerTicks && yScale === 'log')
     throw new Error(`${title}: a count axis is linear, not logarithmic`);
+  if (centred && (yDomain || yScale === 'log' || integerTicks))
+    throw new Error(`${title}: a centred axis is its own ticks, linear, with no other domain`);
+  const ends = centred
+    ? ([centred.ticks.values[0], centred.ticks.values[centred.ticks.values.length - 1]] as const)
+    : null;
   // a log axis ticks whole decades only: a tick between them (10^0.5) has no exact label, and a
   // tick's label is its value (the lead's ruling of 2026-11-19)
   const counted = { integer: integerTicks || yScale === 'log' };
-  if (axisCap && (yScale === 'log' || yDomain || !Number.isFinite(axisCap.value)))
-    throw new Error(`${title}: an axis cap is a linear axis's own top`);
+  // an axis cut is a linear axis's own top, or, centred on a target, both ends of its axis
+  if (
+    axisCap &&
+    (yScale === 'log' ||
+      !Number.isFinite(axisCap.value) ||
+      (axisCap.floor === undefined
+        ? yDomain !== undefined || ends !== null
+        : ends === null || ends[0] !== axisCap.floor || ends[1] !== axisCap.value))
+  )
+    throw new Error(`${title}: an axis cap is a linear axis's own top, or both ends of its axis`);
+  if (bareTicks && axisUnit !== undefined)
+    throw new Error(`${title}: bare ticks carry no unit, not "${axisUnit}"`);
   // Lane D1 (rule 6): a value over the cap does not set the axis; it is drawn cut at the top.
   const geometryValues = [
     ...plotValues.map((value) => (axisCap && value > axisCap.value ? axisCap.value : value)),
     ...referenceLines.map((line) => line.value),
   ].map((value) => (yScale === 'log' ? Math.log10(value) : value));
-  const ticks = yDomain
-    ? niceTicks(yDomain[0], yDomain[1], 4, 0, counted)
-    : plotValues.length
-      ? niceTicks(
-          kind === 'line' ? Math.min(...geometryValues) : Math.min(0, ...geometryValues),
-          kind === 'line' ? Math.max(...geometryValues) : Math.max(0, ...geometryValues),
-          4,
-          0,
-          counted
-        )
-      : null;
+  const low = kind === 'line' ? Math.min(...geometryValues) : Math.min(0, ...geometryValues);
+  const high = kind === 'line' ? Math.max(...geometryValues) : Math.max(0, ...geometryValues);
+  // a log axis ticks every decade it spans, its own unit (polish 2026-11-26, 3.3: every other
+  // decade left a log tile's newest value between 100 and 10k, its decade unnamed)
+  const count = yScale === 'log' ? Math.max(4, Math.ceil(high - low) + 1) : 4;
+  // a centred axis is drawn on the ticks it was decided with (fix round, G1)
+  const ticks = centred
+    ? centred.ticks
+    : yDomain
+      ? niceTicks(yDomain[0], yDomain[1], 4, 0, counted)
+      : plotValues.length
+        ? niceTicks(low, high, count, 0, counted)
+        : null;
   // U-19 (lane A5): a bare tick is the value alone; its plot's name says the unit once.
-  const tickUnit = bareTicks ? '' : unit;
+  const tickUnit = bareTicks ? '' : (axisUnit ?? unit);
   const tickLabel = (value: number, step: number) =>
     yScale === 'log'
       ? withUnit(formatAxis(10 ** value, 10 ** step), tickUnit)
@@ -491,6 +585,7 @@ export function Chart({
   hideXAxis = false,
   cursorX,
   yDomain,
+  centred,
   referenceLines = [],
   xTicks,
   categoricalX = false,
@@ -511,8 +606,12 @@ export function Chart({
   solidBands = false,
   quiet = false,
   axisCap,
+  barLabels,
+  capNoteOutside = false,
+  tile = false,
+  axisUnit,
 }: ChartProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(CHART_MIN_WIDTH, title);
   const own = usePinnedReadout<number>();
   // Visual finish V13: an area's fill gradient, one per chart instance and series.
   const areaFillId = `chart-area-${useId().replace(/:/g, '')}`;
@@ -586,9 +685,11 @@ export function Chart({
     kind,
     yScale,
     yDomain,
+    centred,
     referenceLines,
     formatAxis,
     bareTicks,
+    axisUnit,
     integerTicks,
     axisCap,
   });
@@ -602,8 +703,13 @@ export function Chart({
   const nameLine = tightLinePx(namePx);
   if (bareTicks && plotName === undefined)
     throw new Error(`${title}: bare ticks need the plot's name to say the unit`);
-  if (axisCap && plotName === undefined)
+  if (axisCap && plotName === undefined && !tile && !capNoteOutside)
     throw new Error(`${title}: an axis cap's note stands under the plot's name`);
+  if (
+    barLabels &&
+    (kind !== 'bars' || !categoricalX || series.length !== 1 || barLabels.length !== data.length)
+  )
+    throw new Error(`${title}: bar labels name each bar of a one-series categorical bar chart`);
   if (bandEnds && (kind !== 'stacked' || series.some((s) => bandEnds[s.key] === undefined)))
     throw new Error(`${title}: band ends name every band of a stack`);
   for (const marker of markers)
@@ -667,7 +773,7 @@ export function Chart({
   const capY =
     nameY + nameLines.length * nameLine + (referenceLines.length ? REFERENCE_KEY_BAND : 0);
   const capLines =
-    axisCap === undefined
+    axisCap === undefined || tile || capNoteOutside
       ? []
       : right === null
         ? [axisCap.note]
@@ -684,9 +790,7 @@ export function Chart({
       capLines.length * CAP_LINE +
       // the fork markers' labels stand a tight line under the name's last line and the cap's,
       // as many lines as they are measured to take, at every width (the D1 hand-back, item 4)
-      (plotName !== undefined && markers.length ? MARKER_LABEL_GAP : 0),
-    bottom = height - X_AXIS_BAND + keyBand,
-    axisY = height + keyBand - X_AXIS_FOOT;
+      (plotName !== undefined && markers.length ? MARKER_LABEL_GAP : 0);
   const lo = ticks?.values[0],
     hi = ticks?.values[ticks.values.length - 1];
   const x = (i: number) =>
@@ -699,6 +803,29 @@ export function Chart({
           ? 0.5
           : i / (data.length - 1)) *
       ((right as number) - left);
+  const xLabels =
+    xTicks && right !== null && right > left && data.length
+      ? placeXTicks(
+          xTicks.map((tick) => ({ ...tick, at: x(tick.index) })),
+          { left, right, width: width as number, categorical: categoricalX }
+        )
+      : null;
+  // Extra label rows go under the plot; the plot keeps its height, or, on a tile, the svg keeps
+  // its own and the plot gives the rows and the key band their room (3.3: a row of tiles stands
+  // even).
+  const extraRows = (xLabels?.rows ?? 1) - 1;
+  // A plot keeps its marks' least height (fix round, G2): where its name, key and note take more of
+  // its height than leaves that, the svg grows by the difference (a tile keeps its own height: it
+  // has no name and no note).
+  const naturalAxisY = tile
+    ? height - X_AXIS_FOOT - extraRows * X_LABEL_ROW
+    : height + keyBand - X_AXIS_FOOT;
+  const grow = tile
+    ? 0
+    : Math.max(0, MIN_PLOT_HEIGHT - (naturalAxisY - (X_AXIS_BAND - X_AXIS_FOOT) - top));
+  const axisY = naturalAxisY + grow,
+    bottom = axisY - (X_AXIS_BAND - X_AXIS_FOOT),
+    svgHeight = tile ? height : height + keyBand + extraRows * X_LABEL_ROW + grow;
   const y = (v: number) =>
     bottom -
     (((yScale === 'log' ? Math.log10(v) : v) - (lo as number)) /
@@ -716,12 +843,21 @@ export function Chart({
   /**
    * The span of y the plot's marks cover between `x0` and `x1` (lane D1): a line where it runs
    * (its points inside and the line at both ends); a filled mark (a stack, a bar, an area) from its
-   * top down to the baseline. Null where no mark crosses.
+   * top down to the baseline; a bar wherever its width reaches (polish 2026-11-26, 3.3: a bar's
+   * centre outside the span let "500k" stand under the first bar of Cell size, read "500"). Null
+   * where no mark crosses.
    */
   const markSpan = (x0: number, x1: number): [number, number] | null => {
     const ys: number[] = [];
     const filled = kind === 'stacked' || kind === 'bars';
     const shown = kind === 'stacked' ? [series.length - 1] : series.map((_, si) => si);
+    // a bar's half-width either side of its point, as drawn below (a slot's 70 %, else 3 px)
+    const reach =
+      kind === 'bars'
+        ? slotBars
+          ? (((right as number) - left) / Math.max(1, data.length)) * 0.35
+          : 2 + 4 * (series.length - 1)
+        : 0;
     for (const si of shown) {
       const tops = values.map((row) =>
         kind === 'stacked' ? row.slice(0, si + 1).reduce((sum, v) => sum + v, 0) : row[si]
@@ -729,7 +865,7 @@ export function Chart({
       const yAt = (i: number) => Math.min(bottom, Math.max(top, y(tops[i])));
       for (let i = 0; i < data.length; i++) {
         const xi = x(i);
-        if (xi >= x0 && xi <= x1) ys.push(yAt(i));
+        if (xi + reach >= x0 && xi - reach <= x1) ys.push(yAt(i));
         if (!filled && i + 1 < data.length) {
           const xn = x(i + 1);
           for (const edge of [x0, x1])
@@ -766,23 +902,52 @@ export function Chart({
     number,
     { x: number; y: number; anchor: 'start' | 'end'; grounded: boolean }
   >();
+  // A log tile says it is log, once, on the upper end of its newest value's decade (fix round,
+  // G9: two values a decade apart read as a linear axis, the plot's middle as 5.5k where it is
+  // 3.16k); the word is part of that value's label, inside the tile's own height.
+  let loggedTick: number | null = null;
+  // the in-plot values' boxes, which a bar's count keeps clear of
+  const tickBoxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  const insideLabel = (v: number, step: number) =>
+    v === loggedTick ? `${tickLabel(v, step)} log` : tickLabel(v, step);
   if (insideYTicks && ticks && right !== null) {
+    // A log tile names the decade its newest value is in, by both its ends (3.3: its one number
+    // stood on the line's end, "100" under a line at 6,000): the round values at and above it.
+    const newest = yScale === 'log' && tile && values.length ? values[values.length - 1][0] : null;
+    const decade =
+      newest === null
+        ? []
+        : (() => {
+            const at = Math.log10(newest);
+            const under = [...ticks.values].reverse().find((v) => v <= at + 1e-9);
+            const over = ticks.values.find((v) => v > at + 1e-9);
+            return [over, under].filter(
+              (v): v is number => v !== undefined && yTick(v) >= top + INSIDE_TICK_ROOM
+            );
+          })();
+    if (decade.length) loggedTick = Math.max(...decade);
     // the labelled lines, from the top down: every round value above the baseline, out of the band
+    // (and the baseline itself where it is an end of a log tile's decade)
     const lines = ticks.values
-      .filter((v, i) => i > 0 && yTick(v) >= top + INSIDE_TICK_ROOM)
+      .filter((v, i) => (i > 0 || decade.includes(v)) && yTick(v) >= top + INSIDE_TICK_ROOM)
       .sort((a, b) => b - a);
-    const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const boxes = tickBoxes;
     // `onMarks`: the place may cross the plot's marks (the least the axis keeps, drawn on a ground)
     const stand = (v: number, onMarks = false): boolean => {
-      const label = tickLabel(v, ticks.step);
+      const label = insideLabel(v, ticks.step);
       // at the left end it starts where the plot's name does (left + 8); at the right it ends 2 px in
       const wide = textPx(label.length, SVG_TEXT.label) + 10;
       const line = yTick(v);
       const places = [
         { x: left + 8, anchor: 'start' as const, x0: left, x1: left + wide, dy: TICK_OVER },
         { x: left + 8, anchor: 'start' as const, x0: left, x1: left + wide, dy: TICK_UNDER },
-        { x: right - 2, anchor: 'end' as const, x0: right - wide, x1: right, dy: TICK_OVER },
-        { x: right - 2, anchor: 'end' as const, x0: right - wide, x1: right, dy: TICK_UNDER },
+        // a tile's values stand on one side, its left (3.3)
+        ...(tile
+          ? []
+          : [
+              { x: right - 2, anchor: 'end' as const, x0: right - wide, x1: right, dy: TICK_OVER },
+              { x: right - 2, anchor: 'end' as const, x0: right - wide, x1: right, dy: TICK_UNDER },
+            ]),
       ];
       for (const spot of places) {
         const box = {
@@ -815,43 +980,71 @@ export function Chart({
       }
       return false;
     };
-    // the least that tells the scale: two numbers; one on a linear axis that stands on 0, which
-    // the plot reads from as its x axis stands on it
-    const baseline = ticks.values[0];
-    const needed = yScale !== 'log' && baseline === 0 ? 1 : 2;
-    // the numbers the axis keeps: the highest line that holds one, then the lowest; first clear
-    // of the marks, then, for the least the axis keeps, on them on a ground
-    let highest: number | undefined;
-    let lowest: number | undefined;
-    for (const onMarks of [false, true]) {
-      if (highest === undefined) highest = lines.find((v) => stand(v, onMarks));
+    if (centred) {
+      // a centred axis (fix round, G1): both ends carry their value, the top under its line and
+      // the foot over its own, each clear of the marks where it can be, else on them on a ground;
+      // the centre, the target, is keyed over the plot and its dashed line carries no value; the
+      // lines between take theirs where a place is free
+      const [foot, head] = [ticks.values[0], ticks.values[ticks.values.length - 1]];
+      for (const v of [head, foot])
+        if (!stand(v) && !stand(v, true))
+          throw new Error(
+            `${title}: the plot is too short for a centred scale: its end ${tickLabel(v, ticks.step)} has no place clear of the other numbers`
+          );
+      for (const v of [...ticks.values].reverse())
+        if (v !== head && v !== foot && v !== centred.centre) stand(v);
+    } else {
+      // the least that tells the scale: two numbers; one on a linear axis that stands on 0, which
+      // the plot reads from as its x axis stands on it
+      const baseline = ticks.values[0];
+      const needed = yScale !== 'log' && baseline === 0 ? 1 : 2;
+      // the numbers the axis keeps: the highest line that holds one, then the lowest; first clear
+      // of the marks, then, for the least the axis keeps, on them on a ground. A log tile's are its
+      // decade's ends, each clear where it can be, else on the marks on a ground.
+      let highest: number | undefined;
+      let lowest: number | undefined;
+      if (decade.length) {
+        const kept = decade.filter((v) => stand(v) || stand(v, true));
+        highest = kept[0];
+        lowest = kept[1];
+      }
+      for (const onMarks of [false, true]) {
+        if (highest === undefined) highest = lines.find((v) => stand(v, onMarks));
+        const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
+        if (highest !== undefined && lowest === undefined && (!onMarks || kept < needed))
+          lowest = [...lines].reverse().find((v) => v !== highest && stand(v, onMarks));
+        // where the labelled lines hold no second number the axis needs, the baseline's is it
+        if (
+          highest !== undefined &&
+          lowest === undefined &&
+          needed === 2 &&
+          stand(baseline, onMarks)
+        )
+          lowest = baseline;
+        if ((highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1) >= needed) break;
+      }
       const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
-      if (highest !== undefined && lowest === undefined && (!onMarks || kept < needed))
-        lowest = [...lines].reverse().find((v) => v !== highest && stand(v, onMarks));
-      // where the labelled lines hold no second number the axis needs, the baseline's is it
-      if (highest !== undefined && lowest === undefined && needed === 2 && stand(baseline, onMarks))
-        lowest = baseline;
-      if ((highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1) >= needed) break;
+      if (kept < needed)
+        throw new Error(
+          `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => tickLabel(v, ticks.step)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
+        );
+      // the lines between, from the top down, each where a place is free
+      const [high, low] = [highest, lowest];
+      if (high !== undefined && low !== undefined)
+        for (const v of lines) if (v < high && v > low && !insidePlaces.has(v)) stand(v);
     }
-    const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
-    if (kept < needed)
-      throw new Error(
-        `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => tickLabel(v, ticks.step)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
-      );
-    // the lines between, from the top down, each where a place is free
-    const [high, low] = [highest, lowest];
-    if (high !== undefined && low !== undefined)
-      for (const v of lines) if (v < high && v > low && !insidePlaces.has(v)) stand(v);
   }
   /**
    * An in-plot value (hierarchy v3): a figure, the dim ink (R4), bare, at its place if it has one;
    * one the axis keeps on the plot's marks stands on the page's ground (a stroke under its glyphs,
-   * as the end label's), so the mark does not cut it.
+   * as the end label's), drawn after the marks, so no mark covers it (3.3: a "500k" drawn under
+   * the first bar of Cell size read "500").
    */
   const insideTickLabel = (v: number) => {
     const place = insidePlaces.get(v);
     if (!place || !ticks) return null;
-    return (
+    const label = insideLabel(v, ticks.step);
+    const text = (
       <text
         key={`y-tick:${v}`}
         data-role="y-tick"
@@ -861,20 +1054,69 @@ export function Chart({
         textAnchor={place.anchor}
         fill="var(--c-text-dim)"
         fontSize={SVG_TEXT.label}
-        {...(place.grounded
-          ? { stroke: 'var(--c-base-bg)', strokeWidth: 4, paintOrder: 'stroke' }
-          : {})}
       >
-        {tickLabel(v, ticks.step)}
+        {label}
       </text>
     );
+    if (!place.grounded) return text;
+    // a value on the marks stands on one plate of the page's ground under its whole label, unit
+    // and all, a pixel round it (fix round: a stroke round each glyph showed only where a mark
+    // stood behind it, and "15 s" read "15 ●s")
+    const w = textPx(label.length, SVG_TEXT.label);
+    const x0 = place.anchor === 'end' ? place.x - w : place.x;
+    const ascent = lineAscentPx(SVG_TEXT.label);
+    return (
+      <Fragment key={`y-tick:${v}`}>
+        <rect
+          data-role="tick-ground"
+          x={x0 - 2}
+          y={place.y - ascent - 1}
+          width={w + 4}
+          height={ascent + descentPx(SVG_TEXT.label) + 2}
+          fill="var(--c-base-bg)"
+        />
+        {text}
+      </Fragment>
+    );
   };
-  const xLabels =
-    xTicks && right !== null && right > left && data.length
-      ? placeXTicks(
-          xTicks.map((tick) => ({ ...tick, at: x(tick.index) })),
-          { left, right, width: width as number, categorical: categoricalX }
-        )
+  // each bar's count: over its bar, raised a line at a time clear of the values and the counts
+  // placed before it while it stays under the plot's top; else just under the bar's top, grounded
+  const countPlaces =
+    barLabels && right !== null && ticks
+      ? (() => {
+          const placed: { x0: number; x1: number; y0: number; y1: number }[] = [...tickBoxes];
+          const ascent = lineAscentPx(SVG_TEXT.label);
+          const line = tightLinePx(SVG_TEXT.label);
+          return barLabels.map((label, i) => {
+            const w = textPx(label.length, SVG_TEXT.label);
+            const cx = Math.min((right as number) - w / 2, Math.max(left + w / 2, x(i)));
+            const barTop = y(Math.max(0, values[i][0]));
+            const boxAt = (baseline: number) => ({
+              x0: cx - w / 2,
+              x1: cx + w / 2,
+              y0: baseline - ascent,
+              y1: baseline + descentPx(SVG_TEXT.label),
+            });
+            const clear = (b: { x0: number; x1: number; y0: number; y1: number }) =>
+              !placed.some(
+                (o) =>
+                  b.x0 < o.x1 + TICK_CLEAR &&
+                  o.x0 < b.x1 + TICK_CLEAR &&
+                  b.y0 < o.y1 + TICK_CLEAR &&
+                  o.y0 < b.y1 + TICK_CLEAR
+              );
+            for (let baseline = barTop - 4; baseline - ascent >= top; baseline -= line) {
+              const b = boxAt(baseline);
+              if (clear(b)) {
+                placed.push(b);
+                return { x: cx, y: baseline, grounded: false };
+              }
+            }
+            const baseline = barTop + 4 + ascent;
+            placed.push(boxAt(baseline));
+            return { x: cx, y: baseline, grounded: true };
+          });
+        })()
       : null;
   /** The point nearest a pointer at `clientX` over the plot (`el`, the chart's svg). */
   const pointAt = (clientX: number, el: Element): number => {
@@ -889,8 +1131,6 @@ export function Chart({
         : Math.round(((px - left) / ((right as number) - left)) * (data.length - 1));
     return index < 0 ? 0 : index >= data.length ? data.length - 1 : index;
   };
-  // Extra label rows go under the plot; the plot keeps its height.
-  const svgHeight = height + keyBand + ((xLabels?.rows ?? 1) - 1) * X_LABEL_ROW;
   return (
     <figure className="m-0 min-w-0">
       {plotName === undefined && (
@@ -923,7 +1163,7 @@ export function Chart({
                         {s.label}
                       </span>
                     )}
-                    {formatValue(selected.values[s.key])}
+                    {formatValue(selected.values[s.key], s.key, selected)}
                     <span className="text-text-dim text-meta">{unitAfter(unit)}</span>
                   </span>
                 ))}
@@ -941,7 +1181,7 @@ export function Chart({
                 <div className="flex flex-wrap justify-between gap-2">
                   <span>{p.label}</span>
                   <span className="tabular-nums">
-                    {formatValue(p.values[series[0].key])}
+                    {formatValue(p.values[series[0].key], series[0].key, p)}
                     {unitAfter(unit)}
                   </span>
                 </div>
@@ -966,6 +1206,9 @@ export function Chart({
             <svg
               role="img"
               aria-label={`${title}, ${unit}`}
+              // the plot's top and foot, for a reader of the drawing (a probe, a test)
+              data-plot-top={top}
+              data-plot-bottom={bottom}
               width={width}
               height={svgHeight}
               viewBox={`0 0 ${width} ${svgHeight}`}
@@ -998,19 +1241,24 @@ export function Chart({
               )}
               {ticks.values.map((v, i) =>
                 insideYTicks ? (
-                  // hierarchy v3: the baseline and a value in the name's band are not written.
-                  i > 0 &&
-                  yTick(v) >= top + INSIDE_TICK_ROOM && (
+                  // hierarchy v3: the baseline and a value in the name's band are not written; a
+                  // centred axis writes both its ends (fix round, G1)
+                  (centred ? true : i > 0 && yTick(v) >= top + INSIDE_TICK_ROOM) && (
                     <g key={v}>
-                      {/* Visual finish V13: the grid is solid; a dash means a reference. */}
-                      <line
-                        x1={left}
-                        x2={right}
-                        y1={yTick(v)}
-                        y2={yTick(v)}
-                        stroke={CHART_GRID_COLOR}
-                      />
-                      {insideYTicks !== 'over' && insideTickLabel(v)}
+                      {/* Visual finish V13: the grid is solid; a dash means a reference (a centred
+                          axis's centre is its target's dashed line, no grid under it). */}
+                      {i > 0 && !(centred && v === centred.centre) && (
+                        <line
+                          x1={left}
+                          x2={right}
+                          y1={yTick(v)}
+                          y2={yTick(v)}
+                          stroke={CHART_GRID_COLOR}
+                        />
+                      )}
+                      {insideYTicks !== 'over' &&
+                        !insidePlaces.get(v)?.grounded &&
+                        insideTickLabel(v)}
                     </g>
                   )
                 ) : (
@@ -1035,7 +1283,9 @@ export function Chart({
                 )
               )}
               {/* the baseline's number, where the axis keeps it to tell its scale */}
-              {insideYTicks !== 'over' && insideTickLabel(ticks.values[0])}
+              {insideYTicks !== 'over' &&
+                !insidePlaces.get(ticks.values[0])?.grounded &&
+                insideTickLabel(ticks.values[0])}
               {plotName !== undefined && (
                 <text
                   data-role="chart-name"
@@ -1239,47 +1489,148 @@ export function Chart({
                   );
                 })}
               </g>
-              {insideYTicks === 'over' && ticks.values.map((v) => insideTickLabel(v))}
-              {axisCap && (
-                <g data-role="axis-cap">
-                  {/* the gold mark and the note under the plot's name (the board's outlier) */}
-                  <path d={`M${left + 8} ${capY} l5 -10 l5 10 Z`} fill="var(--c-gold)" />
-                  <text
-                    x={left + 8 + CAP_MARK}
-                    y={capY}
-                    fill="var(--c-text)"
-                    fontSize={SVG_TEXT.sentence}
-                  >
-                    {capLines.map((line, i) => (
-                      <tspan
-                        key={`${i}:${line}`}
-                        x={i ? left + 8 + CAP_MARK : undefined}
-                        dy={i ? CAP_LINE : undefined}
+              {/* each bar's count over it, after the bars, so no bar covers it */}
+              {countPlaces &&
+                barLabels!.map((label, i) => {
+                  const place = countPlaces[i];
+                  const w = textPx(label.length, SVG_TEXT.label);
+                  return (
+                    <Fragment key={`count:${i}`}>
+                      {place.grounded && (
+                        <rect
+                          data-role="count-ground"
+                          x={place.x - w / 2 - 2}
+                          y={place.y - lineAscentPx(SVG_TEXT.label) - 1}
+                          width={w + 4}
+                          height={tightLinePx(SVG_TEXT.label) + 2}
+                          fill="var(--c-base-bg)"
+                        />
+                      )}
+                      <text
+                        data-role="bar-count"
+                        x={place.x}
+                        y={place.y}
+                        textAnchor="middle"
+                        fontSize={SVG_TEXT.label}
+                        fill="var(--c-text)"
                       >
-                        {line}
-                      </tspan>
-                    ))}
-                  </text>
-                  {/* a gold tick over each mark the cap cuts */}
-                  {values.flatMap((row, i) =>
-                    (kind === 'stacked' ? row.reduce((sum, v) => sum + v, 0) : Math.max(...row)) >
-                    axisCap.value
-                      ? [
-                          <line
-                            key={`cap:${i}`}
-                            data-cut={data[i].label}
-                            x1={x(i)}
-                            x2={x(i)}
-                            y1={top - 4}
-                            y2={top}
-                            stroke="var(--c-gold)"
-                            strokeWidth={2}
-                          />,
-                        ]
-                      : []
-                  )}
-                </g>
+                        {label}
+                      </text>
+                    </Fragment>
+                  );
+                })}
+              {/* over the marks: every value of an 'over' axis, and a value kept on the marks */}
+              {ticks.values.map((v) =>
+                insideYTicks === 'over' || insidePlaces.get(v)?.grounded ? insideTickLabel(v) : null
               )}
+              {axisCap &&
+                (() => {
+                  // each point's drawn height: a stack by its whole, else its largest series
+                  const heights = values.map((row) =>
+                    kind === 'stacked' ? row.reduce((sum, v) => sum + v, 0) : Math.max(...row)
+                  );
+                  const lows = values.map((row) =>
+                    kind === 'stacked' ? row.reduce((sum, v) => sum + v, 0) : Math.min(...row)
+                  );
+                  const over = heights.flatMap((v, i) => (v > axisCap.value ? [i] : []));
+                  const under =
+                    axisCap.floor === undefined
+                      ? []
+                      : lows.flatMap((v, i) => (v < axisCap.floor! ? [i] : []));
+                  // a tile marks each end it cuts (fix round, G4): ▲ over its largest cut mark at
+                  // the top, ▼ under its smallest at the foot, each with its own words
+                  const largest = over.length
+                    ? over.reduce((best, i) => (heights[i] > heights[best] ? i : best))
+                    : null;
+                  const smallest = under.length
+                    ? under.reduce((best, i) => (lows[i] < lows[best] ? i : best))
+                    : null;
+                  if (tile && largest !== null && axisCap.above === undefined)
+                    throw new Error(
+                      `${title}: a tile's ▲ names what it cuts above (axisCap.above)`
+                    );
+                  if (tile && smallest !== null && axisCap.below === undefined)
+                    throw new Error(
+                      `${title}: a tile's ▼ names what it cuts below (axisCap.below)`
+                    );
+                  // held whole inside the plot's width at either end
+                  const markX = (i: number) => Math.min(right - 5, Math.max(left + 5, x(i)));
+                  return (
+                    <g data-role="axis-cap">
+                      {tile ? (
+                        <>
+                          {largest !== null && (
+                            // 3.3: one ▲, its words on hover and on the chart's page
+                            <path
+                              data-role="cap-mark"
+                              d={`M${markX(largest) - 5} ${top - 2} l5 -10 l5 10 Z`}
+                              fill="var(--c-gold)"
+                            >
+                              <title>{axisCap.above}</title>
+                            </path>
+                          )}
+                          {smallest !== null && (
+                            // ▼ under the plot's foot, its point down, clear of the x labels
+                            <path
+                              data-role="floor-mark"
+                              d={`M${markX(smallest) - 5} ${bottom + 2} l10 0 l-5 10 Z`}
+                              fill="var(--c-gold)"
+                            >
+                              <title>{axisCap.below}</title>
+                            </path>
+                          )}
+                        </>
+                      ) : capNoteOutside ? null : (
+                        <>
+                          {/* the gold mark and the note under the plot's name (the board's outlier) */}
+                          <path d={`M${left + 8} ${capY} l5 -10 l5 10 Z`} fill="var(--c-gold)" />
+                          <text
+                            x={left + 8 + CAP_MARK}
+                            y={capY}
+                            fill="var(--c-text)"
+                            fontSize={SVG_TEXT.sentence}
+                          >
+                            {capLines.map((line, i) => (
+                              <tspan
+                                key={`${i}:${line}`}
+                                x={i ? left + 8 + CAP_MARK : undefined}
+                                dy={i ? CAP_LINE : undefined}
+                              >
+                                {line}
+                              </tspan>
+                            ))}
+                          </text>
+                        </>
+                      )}
+                      {/* a gold tick over each mark the cap cuts, under each the floor cuts; a
+                          tile has its one ▲ (3.3: 161 ticks combed a bursty tile's top) */}
+                      {(tile ? [] : over).map((i) => (
+                        <line
+                          key={`cap:${i}`}
+                          data-cut={data[i].label}
+                          x1={x(i)}
+                          x2={x(i)}
+                          y1={top - 4}
+                          y2={top}
+                          stroke="var(--c-gold)"
+                          strokeWidth={2}
+                        />
+                      ))}
+                      {(tile ? [] : under).map((i) => (
+                        <line
+                          key={`floor:${i}`}
+                          data-cut={data[i].label}
+                          x1={x(i)}
+                          x2={x(i)}
+                          y1={bottom}
+                          y2={bottom + 4}
+                          stroke="var(--c-gold)"
+                          strokeWidth={2}
+                        />
+                      ))}
+                    </g>
+                  );
+                })()}
               {bandColumn !== null &&
                 bandEnds &&
                 bandPlaces(
@@ -1401,7 +1752,11 @@ export function Chart({
                 (() => {
                   // F2 charts group: the hover reading sits beside the point, not in the caption (CH-22).
                   const rows = series.map((s) => {
-                    const shown = formatValue(data[activeIndex].values[s.key]);
+                    const shown = formatValue(
+                      data[activeIndex].values[s.key],
+                      s.key,
+                      data[activeIndex]
+                    );
                     if (typeof shown !== 'string' && typeof shown !== 'number')
                       throw new Error(`${title}: an in-plot reading needs a text value`);
                     return `${series.length > 1 ? `${s.label} ` : ''}${withUnit(String(shown), unit)}`;
@@ -1519,16 +1874,20 @@ export function Chart({
       {pinnedReadout && (
         <div className="mt-2">
           <ReadoutRow label={pinnedReadout.label} pinned={tap.showingPin} idle={pinnedReadout.idle}>
-            {activeIndex !== null && selected ? (
+            {/* Idle, the line reads the point the chart reads (its `reading`, else its last: the
+                last complete day), as a hover reads one (2.4: it said how to use the line) */}
+            {(activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {formatLabel(selected.label)}
+                {/* a keyed chart's line reads the day alone, its values the key's under it (fix
+                    round, G12: it said "values in the key below", a sentence about the line) */}
                 {seriesLegend
-                  ? ' · values in the key below'
+                  ? null
                   : series.map((s) => (
                       <Fragment key={s.key}>
                         {' · '}
                         {series.length > 1 && `${s.label} `}
-                        {formatValue(selected.values[s.key])}
+                        {formatValue(selected.values[s.key], s.key, selected)}
                         {unitAfter(unit)}
                       </Fragment>
                     ))}
@@ -1552,7 +1911,7 @@ export function Chart({
               </span>
               {selected && (
                 <span className="text-text-bright whitespace-nowrap tabular-nums">
-                  {formatValue(selected.values[s.key])}
+                  {formatValue(selected.values[s.key], s.key, selected)}
                   <span className="text-text-dim text-meta">{unitAfter(unit)}</span>
                 </span>
               )}

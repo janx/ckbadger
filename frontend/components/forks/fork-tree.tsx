@@ -9,6 +9,7 @@ import {
   LANE_NAMES,
   TILE_HASH_DIGITS,
   forkTreeLayout,
+  forkTreeMinimum,
   type ForkTreeColumnLayout,
   type ForkTreeModel,
   type ForkTreeTile,
@@ -37,7 +38,8 @@ const MARK_OVERHANG = 2;
  * a row with its time and miner beside it. Nothing folds and nothing scrolls.
  */
 export function ForkTree({ model }: { model: ForkTreeModel }) {
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  // the tree is laid out from its lanes and a block's time up: narrower is no room to draw yet
+  const [box, measured] = useElementWidth<HTMLDivElement>(forkTreeMinimum(model), 'Fork tree');
   if (measured === null) return <div ref={box} className="min-w-0" />;
   const layout = forkTreeLayout(model, Math.floor(measured));
   return (

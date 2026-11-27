@@ -2,12 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
-import {
-  AssetHistory,
-  HISTORY_PLOT_HEIGHT,
-  heldStory,
-  type HeldDay,
-} from '@/components/asset/asset-history';
+import { AssetHistory, HISTORY_PLOT_HEIGHT } from '@/components/asset/asset-history';
 import { ScriptHistoryFigure } from '@/components/scripts/script-family-board';
 
 // Readability plan 2026-11-18, ruling R7 (lane p-assets): the "CKB held" history stays in tier 1,
@@ -22,71 +17,10 @@ afterEach(() => {
 });
 
 const CKB = BigInt(100_000_000);
-const day = (date: string, ckb: number | bigint): HeldDay => ({
-  date,
-  held: BigInt(ckb) * CKB,
-});
 
-describe('what a CKB-held series did, from its own points', () => {
-  it('says a series that never moved is unchanged since its first day', () => {
-    expect(
-      heldStory([
-        day('2025-01-07', 1_090_672),
-        day('2025-01-08', 1_090_672),
-        day('2025-01-09', 1_090_672),
-      ])
-    ).toEqual({ kind: 'flat', held: BigInt(1_090_672) * CKB, since: '2025-01-07' });
-  });
-
-  it('says a one-day series is that day', () => {
-    expect(heldStory([day('2025-01-07', 215)])).toEqual({
-      kind: 'one',
-      day: day('2025-01-07', 215),
-    });
-  });
-
-  it('names where it started and ended, a peak above both ends, and the day its last value began', () => {
-    expect(
-      heldStory([
-        day('2024-01-01', 100),
-        day('2024-01-02', 500),
-        day('2024-01-03', 500),
-        day('2024-01-04', 200),
-        day('2024-01-05', 200),
-      ])
-    ).toEqual({
-      kind: 'moved',
-      first: day('2024-01-01', 100),
-      last: day('2024-01-05', 200),
-      // the first day of the greatest value
-      peak: day('2024-01-02', 500),
-      since: '2024-01-04',
-    });
-  });
-
-  it('names no peak where an end is the greatest value, and no "since" when the last day moved', () => {
-    expect(
-      heldStory([day('2024-01-01', 300), day('2024-01-02', 100), day('2024-01-03', 200)])
-    ).toEqual({
-      kind: 'moved',
-      first: day('2024-01-01', 300),
-      last: day('2024-01-03', 200),
-      peak: null,
-      since: null,
-    });
-  });
-
-  it('compares the exact shannons, not a cut figure', () => {
-    // 1,000.00000001 and 1,000 CKB cut to the same summary figure; the series moved
-    const first = { date: '2024-01-01', held: BigInt('100000000001') };
-    const last = { date: '2024-01-02', held: BigInt('100000000000') };
-    expect(heldStory([first, last]).kind).toBe('moved');
-  });
-
-  it('refuses an empty series', () => {
-    expect(() => heldStory([])).toThrow(/no days/);
-  });
-});
+// What a CKB-held series did is read by the one function that reads a series' shape (polish
+// 2026-11-26, 3.4): its cases (one day, flat, its turns, the day its last value began, exact
+// comparison, no days) are `__tests__/lib/series-shape.test.ts`; here, the sentence it gives.
 
 const daily = (values: readonly [string, number][]) =>
   values.map(([date, ckb]) => ({
@@ -164,8 +98,10 @@ describe('the asset history: 160 px under its sentence', () => {
         token={{ symbol: 'USDC', decimals: 6 }}
       />
     );
+    // re-pinned on purpose (polish 2026-11-26, 3.4): the verbs follow the shape, a turn at the
+    // peak (it said "rose from 100 CKB … to 354,013 CKB, peaking at 215,000,000 CKB …")
     expect(sentence()).toHaveTextContent(
-      'CKB held: rose from 100 CKB on 2024-01-01 to 354,013 CKB, peaking at 215,000,000 CKB on 2024-01-02; unchanged since 2024-01-03.'
+      'CKB held: rose from 100 CKB on 2024-01-01 to 215,000,000 CKB on 2024-01-02, then fell to 354,013 CKB; unchanged since 2024-01-03.'
     );
   });
 
@@ -201,8 +137,10 @@ describe('the asset history: 160 px under its sentence', () => {
         completeThrough="2024-01-04"
       />
     );
+    // re-pinned on purpose (3.4): back where it started by way of a trough, which it names (it
+    // said "back at 500 CKB, as on 2024-01-01")
     expect(sentence()).toHaveTextContent(
-      'CKB held: back at 500 CKB, as on 2024-01-01; unchanged since 2024-01-03.'
+      'CKB held: fell from 500 CKB on 2024-01-01 to 100 CKB on 2024-01-02, then rose to 500 CKB; unchanged since 2024-01-03.'
     );
   });
 

@@ -171,7 +171,7 @@ export function BalanceChanges({
   fee: string;
   compensation: bigint | null;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const form = balanceForm(width);
   const names = dotcellNames(activity.protocolActions);
   // the order a reader needs (lane P1 follow-up; review chain-b): who gave, then who got, each

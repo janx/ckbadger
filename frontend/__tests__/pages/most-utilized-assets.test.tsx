@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import MostUtilizedAssetsPage from '@/app/charts/most-utilized-assets/page';
 import { api } from '@/lib/api';
 
@@ -89,6 +89,12 @@ describe('MostUtilizedAssetsPage', () => {
     });
     render(<MostUtilizedAssetsPage />);
     expect(await screen.findByText('Assets')).toBeInTheDocument();
+    await waitFor(() => expect(chartMock).toHaveBeenCalledTimes(2));
+    // re-pinned on purpose (polish 2026-11-26, 3.2): a share stack opens in shares; its amounts,
+    // exact, are the reader's second view, read below
+    expect(chartMock.mock.calls[0][0]).toMatchObject({ unit: '%' });
+    chartMock.mockClear();
+    fireEvent.click(screen.getByRole('radio', { name: 'CKB' }));
     await waitFor(() => expect(chartMock).toHaveBeenCalledTimes(2));
     expect(chartMock.mock.calls[0][0]).toMatchObject({
       title: 'Occupied common knowledge',

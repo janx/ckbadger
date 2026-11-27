@@ -9,8 +9,10 @@ import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
 import { UNCLE_RATE_TARGET } from '@/lib/fork-format';
 import { cutScaledInteger } from '@/lib/exact-integer';
+import { formatUtc8Date, formatUtc8Time } from '@/lib/utils';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
-import { advancePx, descentPx, tightLinePx } from '@/lib/type-metrics';
+import { advancePx, descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
+import { deviationAxis } from '@/components/charts/chart-axis';
 
 interface Day {
   date: string;
@@ -59,16 +61,10 @@ const TARGET_PERCENT = 100 / 40;
 if (`${cutScaledInteger(BigInt(100), BigInt(40), 2)}%` !== UNCLE_RATE_TARGET)
   throw new Error(`forks chart: one block in 40 is not ${UNCLE_RATE_TARGET}`);
 const TARGET_WORDS = `target ${UNCLE_RATE_TARGET}`;
-
-/** The smallest 1-2-5 step that covers `max` in at most four gridlines. */
-function scale(max: number): { cap: number; step: number } {
-  if (max <= 0) return { cap: 1, step: 1 };
-  for (let magnitude = 1; ; magnitude *= 10)
-    for (const unit of [1, 2, 5]) {
-      const step = unit * magnitude;
-      if (Math.ceil(max / step) <= 4) return { cap: Math.ceil(max / step) * step, step };
-    }
-}
+/** The target's key: its dash, 18 px, and 4 px before its words, at the key band's right end. */
+const TARGET_SWATCH = 18;
+/** The words a stretch this node did not watch is named by, where its band holds them. */
+const NOT_OBSERVED = 'not observed';
 
 /**
  * A day's uncle rate in percent, for the geometry: uncles ÷ the day's canonical blocks; none on a
@@ -84,15 +80,53 @@ function ratePercent(day: Day): number | null {
 }
 
 /**
- * A day as the reading writes it: its rate (one percentage, `percentOf`, from the day's own exact
- * counts) and the counts it is computed from, then this node's switches that day.
+ * What this node can say of `day`'s switches (fix round, G11), from `switchesSince`, the instant the
+ * route states its switches are counted from (the node record's `observedSince`, when its bulk sync
+ * finished; null where it states none: a store that went live without a bulk build records switches
+ * with no such instant):
+ * - `unknown`: no stated start: a recorded switch is said, a day without one claims nothing;
+ * - `before`: a day before the start's UTC+8 day: not watched, its switches never counted;
+ * - `from`: the start's day: watched from the start's time on;
+ * - `whole`: watched all day.
+ * A switch counted on a day before its own start is an answer that contradicts itself, refused.
  */
-const reading = (day: Day) =>
-  `${day.date} · ${
+type Watch = 'unknown' | 'before' | 'from' | 'whole';
+function watch(day: Day, switchesSince: string | null): Watch {
+  if (switchesSince === null) return 'unknown';
+  const from = formatUtc8Date(switchesSince);
+  if (day.date < from) {
+    if (day.nodeSwitches !== 0)
+      throw new Error(
+        `Fork days: ${day.date} has ${day.nodeSwitches} switches before the instant switches are counted from (${switchesSince})`
+      );
+    return 'before';
+  }
+  return day.date === from ? 'from' : 'whole';
+}
+
+/**
+ * A day as the reading writes it: its rate (one percentage, `percentOf`, from the day's own exact
+ * counts) and the counts it is computed from, then what this node can say of its switches that day
+ * (`watch`; polish 2026-11-26, 3.2: a day before it read "0 times").
+ */
+const reading = (day: Day, switchesSince: string | null) => {
+  const rate = `${day.date} · ${
     day.canonicalBlocks === 0
       ? 'no canonical block'
       : `uncle rate ${percentOf(BigInt(day.uncles), BigInt(day.canonicalBlocks))} · ${formatCount(day.uncles, 'uncle')} in ${formatCount(day.canonicalBlocks, 'block')}`
-  } · this node switched branches ${formatCount(day.nodeSwitches, 'time')}`;
+  }`;
+  const switched = `switched branches ${formatCount(day.nodeSwitches, 'time')}`;
+  switch (watch(day, switchesSince)) {
+    case 'unknown':
+      return day.nodeSwitches > 0 ? `${rate} · this node ${switched}` : rate;
+    case 'before':
+      return `${rate} · this node was not watching yet`;
+    case 'from':
+      return `${rate} · this node watched from ${formatUtc8Time(switchesSince!)} and ${switched}`;
+    case 'whole':
+      return `${rate} · this node ${switched}`;
+  }
+};
 
 /** The hover / tap state of the days, by date, held by the page so the reading can sit under the hero. */
 export function useForkDaysPin(): PinnedReadout<string> {
@@ -107,14 +141,26 @@ function activeDay(days: readonly Day[], pin: PinnedReadout<string>): number | n
 
 /**
  * The Forks page's picture (hierarchy v3, R13; lane P4: the rate against its target): each day's
- * uncle rate — the uncles the chain recorded that day over its canonical blocks — as a grey bar,
- * against a dashed line at the 2.50 % target the difficulty aims at (a dash is a reference, V13),
- * and under it, in a panel of its own on its own scale, this node's branch switches that day in
- * jade (they were a sliver of a few pixels at the foot of the uncles' bars). ≥ 280 px, its key
- * inside the plot at the top left, the values inside in the dim ink, the first and last day under
+ * uncle rate — the uncles the chain recorded that day over its canonical blocks — against the
+ * 2.50 % target the difficulty aims at. The question is how far each day stands from the target
+ * (polish 2026-11-26, 3.2: thirty near-equal bars from 0 hid it): the axis is centred on the
+ * target (`deviationAxis`, the charts' one rule), each day a grey bar from the target's dashed line
+ * up to its rate or down to it, the line drawn over the bars, its words in the key band. Under it,
+ * in a panel of its own on its own scale, this node's branch switches that day in jade; the days
+ * before this node watched are drawn as not observed, never as days of no switch. ≥ 280 px, its
+ * key inside the plot at the top, the values inside in the dim ink, the first and last day under
  * it. Hover, the arrow keys or a tap choose a day for `ForkDaysReading` (R6).
  */
-export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedReadout<string> }) {
+export function ForkDaysPlot({
+  days,
+  pin,
+  switchesSince,
+}: {
+  days: readonly Day[];
+  pin: PinnedReadout<string>;
+  /** The instant this node's switches are counted from, the route's; null where it states none. */
+  switchesSince: string | null;
+}) {
   // Days are named by date, so a refetched window keeps the same day (or lets a gone day go).
   const active = activeDay(days, pin);
   const gone = pin.active !== null && active === null;
@@ -123,13 +169,15 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
     if (gone) clear();
   }, [gone, clear]);
   // Drawn 1:1 in its box, so the 12 px text stays 12 px at phone width (visual pass, 390).
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  const [box, measured] = useElementWidth<HTMLDivElement>(1);
   const W = measured ?? DESIGN_WIDTH;
   const rates = days.map(ratePercent);
-  const { cap, step } = scale(
-    Math.max(TARGET_PERCENT, ...rates.filter((r): r is number => r !== null))
-  );
-  const ticks = Array.from({ length: Math.round(cap / step) }, (_, i) => (i + 1) * step);
+  // the axis centred on the target, as far either side as the usual day, never under 0 (a rate),
+  // decided once (chart-axis.ts; fix round, G1): its ticks are drawn as they come, the lowest the
+  // plot's foot, a value written over its axis line with no grid line of its own
+  const counted = rates.filter((r): r is number => r !== null);
+  const ticks = deviationAxis(counted, TARGET_PERCENT, 0).ticks.values;
+  const [lo, hi] = [ticks[0], ticks[ticks.length - 1]];
   const tickText = (v: number) => `${v.toLocaleString('en-US')}%`;
   // the switches' own scale: the panel's height is the window's most switches in a day, its one
   // value written at its top, so the busiest day fills it and every other stands to it
@@ -141,15 +189,27 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
     8;
   const bw = (W - lane) / Math.max(days.length, 1);
   const base = TOP + RATE_H;
-  const y = (v: number) => TOP + RATE_H - (v / cap) * RATE_H;
-  // A value whose label would reach into the key's band is not written (as the DAO charts).
-  const written = (v: number) => tickBaseline(y(v)) - lineAscentPx(SVG_TEXT.label) >= TOP;
+  const y = (v: number) =>
+    TOP + RATE_H - ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * RATE_H;
+  // Both ends carry their value (fix round, G1): the top under its line (over it, it would reach
+  // into the key's band), every other over its own; the target's line carries none, its value
+  // keyed in the key band.
+  const labelY = (v: number) => (v === hi ? tickUnder(y(v)) : tickBaseline(y(v)));
+  const written = (v: number) => v !== TARGET_PERCENT;
   const panelName = base + PANEL_GAP + lineAscentPx(SVG_TEXT.label);
   const panelTop = base + PANEL_GAP + LINE + PANEL_NAME_GAP;
   const panelBase = panelTop + SWITCHES_H;
   const sy = (v: number) => panelBase - (v / switches.cap) * SWITCHES_H;
   const H = panelBase + AXIS;
   const target = y(TARGET_PERCENT);
+  // the days this node did not watch, a stretch before the instant its switches are counted from
+  // (none drawn where the route states no such instant: nothing is claimed of a day it cannot know)
+  const unseen = days.filter((day) => watch(day, switchesSince) === 'before').length;
+  const unseenWidth = unseen * bw;
+  // the target's key at the key band's right end: its words, and its dash before them
+  const targetTextX = W;
+  const targetSwatchX = W - textPx(TARGET_WORDS.length, SVG_TEXT.label) - 4 - TARGET_SWATCH;
+  const keyY = KEY_BASELINE - centreShift(SVG_TEXT.label);
   return (
     <div ref={box} className="min-w-0">
       <svg
@@ -184,15 +244,40 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
             {RATE_KEY}
           </text>
         </g>
+        {/* the target's key, in the key band, never on the bars (3.2: its words stood on the last
+            days' bars) */}
+        <g data-role="target-key">
+          <line
+            x1={targetSwatchX}
+            x2={targetSwatchX + TARGET_SWATCH}
+            y1={keyY}
+            y2={keyY}
+            stroke={FORK_COLORS.ink}
+            strokeDasharray="4 3"
+          />
+          <text
+            data-role="target-label"
+            x={targetTextX}
+            y={KEY_BASELINE}
+            textAnchor="end"
+            fontSize={SVG_TEXT.label}
+            fill={FORK_COLORS.ink}
+          >
+            {TARGET_WORDS}
+          </text>
+        </g>
         {ticks.map((v) => (
           <g key={v}>
-            {/* The scale's lines are grid: solid (visual finish V13 b). */}
-            <line data-role="grid" x1="0" x2={W} y1={y(v)} y2={y(v)} stroke={FORK_COLORS.grid} />
+            {/* The scale's lines are grid: solid (visual finish V13 b); the target's is its dashed
+                line, drawn over the bars, no grid under it. */}
+            {v > lo && v !== TARGET_PERCENT && (
+              <line data-role="grid" x1="0" x2={W} y1={y(v)} y2={y(v)} stroke={FORK_COLORS.grid} />
+            )}
             {written(v) && (
               <text
                 data-role="y-tick"
                 x="0"
-                y={tickBaseline(y(v))}
+                y={labelY(v)}
                 fontSize={SVG_TEXT.label}
                 fill={FORK_COLORS.tick}
               >
@@ -201,7 +286,7 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
             )}
           </g>
         ))}
-        <line x1="0" x2={W} y1={base} y2={base} stroke={FORK_COLORS.axis} />
+        <line data-role="rate-base" x1="0" x2={W} y1={base} y2={base} stroke={FORK_COLORS.axis} />
         <text
           data-role="switches-name"
           x="0"
@@ -231,6 +316,29 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
           </text>
         </g>
         <line x1="0" x2={W} y1={panelBase} y2={panelBase} stroke={FORK_COLORS.axis} />
+        {/* 3.2: the days before this node watched are not observed, never empty days */}
+        {unseen > 0 && (
+          <g data-role="not-observed">
+            <rect
+              x={lane}
+              y={panelTop}
+              width={unseenWidth}
+              height={SWITCHES_H}
+              fill="var(--c-base-surface)"
+            />
+            {textPx(NOT_OBSERVED.length, SVG_TEXT.label) + 16 <= unseenWidth && (
+              <text
+                x={lane + unseenWidth / 2}
+                y={panelTop + SWITCHES_H / 2 + centreShift(SVG_TEXT.label)}
+                textAnchor="middle"
+                fontSize={SVG_TEXT.label}
+                fill={FORK_COLORS.tick}
+              >
+                {NOT_OBSERVED}
+              </text>
+            )}
+          </g>
+        )}
         {days.map((day, i) => {
           const gap = Math.min(6, bw * 0.3);
           const x = lane + i * bw + gap / 2;
@@ -246,7 +354,7 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
               className="cursor-pointer"
               opacity={active === null || active === i ? 1 : 0.55}
             >
-              <title>{reading(day)}</title>
+              <title>{reading(day, switchesSince)}</title>
               <rect
                 x={lane + i * bw}
                 y={TOP}
@@ -254,15 +362,28 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
                 height={panelBase - TOP}
                 fill="transparent"
               />
+              {/* the day's rate from the target's line: up where over it, down where under */}
               {rates[i] !== null && (
                 <rect
                   data-rate
                   x={x}
-                  y={y(rates[i])}
+                  y={Math.min(y(rates[i]), target)}
                   width={width}
-                  height={base - y(rates[i])}
+                  height={Math.abs(y(rates[i]) - target)}
                   fill={FORK_COLORS.uncles}
                   fillOpacity=".35"
+                />
+              )}
+              {/* a rate beyond the centred scale is cut at its edge, a gold tick there */}
+              {rates[i] !== null && (rates[i]! > hi || rates[i]! < lo) && (
+                <line
+                  data-cut={day.date}
+                  x1={x + width / 2}
+                  x2={x + width / 2}
+                  y1={rates[i]! > hi ? TOP - 4 : base}
+                  y2={rates[i]! > hi ? TOP : base + 4}
+                  stroke="var(--c-gold)"
+                  strokeWidth={2}
                 />
               )}
               {day.nodeSwitches > 0 && (
@@ -290,7 +411,8 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
             </g>
           );
         })}
-        {/* The target: a reference, so dashed (V13), over the bars, its words at its right end. */}
+        {/* The target: a reference, so dashed (V13), drawn over the bars in its own ink; its
+            words are in the key band. */}
         <line
           data-role="target"
           x1={lane}
@@ -300,19 +422,6 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
           stroke={FORK_COLORS.ink}
           strokeDasharray="4 3"
         />
-        <text
-          data-role="target-label"
-          x={W}
-          y={tickBaseline(target)}
-          textAnchor="end"
-          fontSize={SVG_TEXT.label}
-          fill={FORK_COLORS.ink}
-          stroke={FORK_COLORS.halo}
-          strokeWidth={4}
-          paintOrder="stroke"
-        >
-          {TARGET_WORDS}
-        </text>
       </svg>
     </div>
   );
@@ -325,9 +434,11 @@ export function ForkDaysPlot({ days, pin }: { days: readonly Day[]; pin: PinnedR
 export function ForkDaysReading({
   days,
   pin,
+  switchesSince,
 }: {
   days: readonly Day[];
   pin: PinnedReadout<string>;
+  switchesSince: string | null;
 }) {
   const active = activeDay(days, pin);
   return (
@@ -335,9 +446,9 @@ export function ForkDaysReading({
       <ReadoutRow
         label="Day readout"
         pinned={active !== null && pin.showingPin}
-        idle={reading(days[days.length - 1])}
+        idle={reading(days[days.length - 1], switchesSince)}
       >
-        {active === null ? null : reading(days[active])}
+        {active === null ? null : reading(days[active], switchesSince)}
       </ReadoutRow>
     </div>
   );

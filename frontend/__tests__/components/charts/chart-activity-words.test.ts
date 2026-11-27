@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHART_BY_SLUG } from '@/components/charts/chart-catalogue';
-import { axisOutliers, chartModel } from '@/components/charts/chart-model';
+import { chartModel } from '@/components/charts/chart-model';
+import { levelCut } from '@/components/charts/chart-axis';
 import { capNote, chartHead } from '@/components/charts/chart-head';
 import { CHART_FIXTURES } from './chart-hero-fixtures';
 
@@ -48,7 +49,7 @@ describe('the activity charts count activities, which the kinds partition (F-6)'
     expect(head.figure?.unit).toBe('activities');
     expect(head.sentence).toContain("of the day's activities");
     expect(head.sentence).not.toMatch(OVERLAP);
-    const outliers = axisOutliers(model.points, model.series, model.kind)!;
+    const outliers = levelCut(model.points, model.series, model.kind)!;
     expect(capNote(model, model.points, outliers.indexes, (label) => label, 'day')).toBe(
       `${model.points[50].label} · 1,000,698 activities, above this scale`
     );

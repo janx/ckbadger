@@ -121,7 +121,7 @@ export function Tabs<K extends string>({
 }: TabsProps<K>) {
   const id = useId();
   const fromSm = useFromSm();
-  const [lineRef, linePx] = useElementWidth<HTMLDivElement>();
+  const [lineRef, linePx] = useElementWidth<HTMLDivElement>(1);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = tabs.findIndex((tab) => tab.key === value);
   if (index < 0) throw new Error(`Tabs "${label}": no tab ${value}`);
@@ -272,7 +272,7 @@ export function TabLinks<K extends string>({
   className,
 }: TabLinksProps<K>) {
   const fromSm = useFromSm();
-  const [lineRef, linePx] = useElementWidth<HTMLElement>();
+  const [lineRef, linePx] = useElementWidth<HTMLElement>(1);
   const index = tabs.findIndex((tab) => tab.key === current);
   if (index < 0) throw new Error(`TabLinks "${label}": no link ${current}`);
   const counts = tabRowShowsCounts(tabs, rowStep(command, fromSm), command, linePx);

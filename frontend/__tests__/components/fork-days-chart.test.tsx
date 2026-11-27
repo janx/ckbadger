@@ -19,16 +19,21 @@ const days = [
 ];
 type Days = typeof days;
 
-/** The page's wiring (hierarchy v3): the plot in the hero section, its reading under it. */
-function Chart({ days: list }: { days: Days }) {
+/**
+ * The page's wiring (hierarchy v3): the plot in the hero section, its reading under it; this
+ * node's switches counted from `since`, the route's instant (by default before the window: every
+ * day watched whole; fix round, G11: it was a UTC+8 day).
+ */
+function Chart({ days: list, since }: { days: Days; since?: string | null }) {
   const pin = useForkDaysPin();
+  const from = since === undefined ? '2026-10-01T00:00:00Z' : since;
   return (
     <>
       <section aria-label="hero">
-        <ForkDaysPlot days={list} pin={pin} />
+        <ForkDaysPlot days={list} pin={pin} switchesSince={from} />
       </section>
       <div data-testid="under">
-        <ForkDaysReading days={list} pin={pin} />
+        <ForkDaysReading days={list} pin={pin} switchesSince={from} />
       </div>
     </>
   );
@@ -65,18 +70,23 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
     expect(Number(jade[0].getAttribute('y'))).toBeGreaterThan(
       Number(grey[1].getAttribute('y')) + Number(grey[1].getAttribute('height'))
     );
-    // a round scale in percent: 1 %, 2 %, 3 % (its top in the key's band, unwritten)
-    expect(screen.getByText('2%')).toBeInTheDocument();
+    // a round scale in percent centred on the target (re-pinned on purpose, polish 2026-11-26,
+    // 3.2; again, fix round G1: the ticks deviationAxis chose, 2.1 % to 2.9 % in steps of 0.2, the
+    // farthest day 0.39 points off; a second derivation gave 2 %, 2.5 %, 3 %): both ends written
+    expect(screen.getByText('2.1%')).toBeInTheDocument();
+    expect(screen.getByText('2.9%')).toBeInTheDocument();
     // visual finish V13(b): the scale's lines are grid — solid, in the row-rule ink (R5, ruling 4c;
-    // re-pinned on purpose: it was the hair); the rates' three and the switches' top
+    // re-pinned on purpose: it was the hair); the rates' four above the foot but the target's (its
+    // dashed line, fix round G1) and the switches' top
     const grid = [...container.querySelectorAll('svg line[data-role="grid"]')];
     expect(grid).toHaveLength(4);
     for (const line of grid) {
       expect(line).toHaveAttribute('stroke', 'var(--c-row-rule)');
       expect(line).not.toHaveAttribute('stroke-dasharray');
     }
+    // the one dashed line on the plot is the target (its key's dash stands in the key band)
     expect(
-      [...container.querySelectorAll('svg line[stroke-dasharray]')].map((l) =>
+      [...container.querySelectorAll('svg > line[stroke-dasharray]')].map((l) =>
         l.getAttribute('data-role')
       )
     ).toEqual(['target']);
@@ -108,11 +118,13 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       expect(Number(text.getAttribute('y'))).toBeLessThanOrEqual(20);
     }
     expect(name.querySelectorAll('rect')).toHaveLength(1);
-    // ticks: dim ink, written inside the plot's own gridlines (no axis column); the top value
-    // would sit in the name's band, so it is not written (as the DAO page's charts); re-pinned
-    // (lane P4): the scale is the rate's, in percent (it was the uncles' '100', '200')
+    // ticks: dim ink, written inside the plot's own gridlines (no axis column); re-pinned (lane P4):
+    // the scale is the rate's, in percent (it was the uncles' '100', '200'); re-pinned on purpose
+    // (polish 2026-11-26, 3.2): centred on the 2.5 % target; and again (fix round G1): both ends
+    // carry their value, the top under its line (it was unwritten, a reader had to assume it), the
+    // target's line none (its value is keyed)
     const ticks = Array.from(svg.querySelectorAll('[data-role="y-tick"]'));
-    expect(ticks.map((t) => t.textContent)).toEqual(['1%', '2%']);
+    expect(ticks.map((t) => t.textContent)).toEqual(['2.1%', '2.3%', '2.7%', '2.9%']);
     for (const t of ticks) expect(Number(t.getAttribute('y')) - 11).toBeGreaterThanOrEqual(28);
     for (const t of ticks) {
       // R4 (re-pinned on purpose): a tick is a value, in the dim ink, never the ghost
@@ -214,26 +226,37 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
   // each day's uncles with no target, and this node's branch switches, keyed as a whole series,
   // were a 2–10 px sliver at the foot of five bars on the uncles' scale.
   describe('the rate against its target, the node’s switches on their own scale (P4)', () => {
-    it('draws each day’s uncle rate, uncles ÷ blocks, against a dashed line at the 2.50 % target', () => {
+    // Re-pinned on purpose (polish 2026-11-26, 3.2): the question is how far a day stands from
+    // the target; thirty near-equal bars from 0 hid it. The axis is centred on the target, and a
+    // day's bar runs from the target's line to its rate, up where over it, down where under.
+    it('draws each day’s uncle rate from the 2.50 % target’s dashed line, on an axis centred on it', () => {
       const { container } = render(<Chart days={days} />);
       const svg = container.querySelector('svg')!;
       const bars = [...svg.querySelectorAll('[data-rate]')];
       expect(bars).toHaveLength(3);
       const height = (b: Element) => Number(b.getAttribute('height'));
-      // 230 / 9,000, 263 / 9,100 and 199 / 9,050: the tallest is the second day's
-      const rates = days.map((d) => d.uncles / d.canonicalBlocks);
+      const top = (b: Element) => Number(b.getAttribute('y'));
+      // 230 / 9,000, 263 / 9,100 and 199 / 9,050 against 2.5 %: the second day farthest over it
+      const off = days.map((d) => (100 * d.uncles) / d.canonicalBlocks - 2.5);
       for (let i = 0; i < 3; i++)
-        expect(height(bars[i]) / height(bars[1])).toBeCloseTo(rates[i] / rates[1], 6);
+        expect(height(bars[i]) / height(bars[1])).toBeCloseTo(Math.abs(off[i]) / off[1], 6);
       const target = svg.querySelector('[data-role="target"]')!;
       expect(target).toHaveAttribute('stroke-dasharray');
       const y = Number(target.getAttribute('y1'));
-      const foot = (b: Element) => Number(b.getAttribute('y')) + height(b);
-      // the target stands at 2.5 / 2.89… of the second bar's height over the baseline
-      expect((foot(bars[1]) - y) / height(bars[1])).toBeCloseTo(0.025 / rates[1], 6);
-      expect(screen.getByText('target 2.50%')).toBeInTheDocument();
-      // the scale is in percent
+      // over the target a bar's foot is on its line; under it, its top
+      expect(top(bars[1]) + height(bars[1])).toBeCloseTo(y, 9);
+      expect(top(bars[2])).toBeCloseTo(y, 9);
+      // the target stands in the middle of the plot, as far from its top as from its foot
+      const base = Number(svg.querySelector('[data-role="rate-base"]')!.getAttribute('y1'));
+      const hit = container.querySelector('[data-day] rect')!;
+      expect(base - y).toBeCloseTo(y - Number(hit.getAttribute('y')), 9);
+      // drawn over the bars, its words in the key band
+      const all = [...svg.querySelectorAll('*')];
+      expect(all.indexOf(target)).toBeGreaterThan(Math.max(...bars.map((b) => all.indexOf(b))));
+      expect(svg.querySelector('[data-role="target-label"]')).toHaveTextContent('target 2.50%');
+      // the scale is in percent (re-pinned on purpose, fix round G1: its ends, 2.1 % and 2.9 %)
       expect([...svg.querySelectorAll('[data-role="y-tick"]')].map((t) => t.textContent)).toContain(
-        '2%'
+        '2.9%'
       );
     });
 
@@ -262,6 +285,73 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       // 263 / 9,100 = 2.8901…%, cut to two places
       expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
         '2026-10-21 · uncle rate 2.89% · 263 uncles in 9,100 blocks · this node switched branches 12 times'
+      );
+    });
+  });
+
+  // polish 2026-11-26, 3.2: this node watched from 11-25; the 29 days before were drawn as days of
+  // no switch, one bar and blank days, and read "switched branches 0 times"
+  describe('the days this node did not watch', () => {
+    it('draws them as not observed in the switches’ panel, never as empty days', () => {
+      const { container } = render(<Chart days={days} since="2026-10-20T18:00:00Z" />);
+      const band = container.querySelector('[data-role="not-observed"]')!;
+      expect(band).not.toBeNull();
+      const rect = band.querySelector('rect')!;
+      const first = container.querySelector('[data-day="2026-10-20"] rect')!;
+      const second = container.querySelector('[data-day="2026-10-21"] rect')!;
+      // the band spans the first day's column, and ends where the watched days begin
+      expect(Number(rect.getAttribute('x'))).toBe(Number(first.getAttribute('x')));
+      expect(Number(rect.getAttribute('x')) + Number(rect.getAttribute('width'))).toBeCloseTo(
+        Number(second.getAttribute('x')),
+        9
+      );
+      expect(band).toHaveTextContent('not observed');
+    });
+
+    it('reads such a day as not watched, never as no switch', () => {
+      const { container } = render(<Chart days={days} since="2026-10-20T18:00:00Z" />);
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[0]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /^2026-10-20 · uncle rate .+ · this node was not watching yet/
+      );
+    });
+
+    // Re-pinned on purpose (fix round, G11): the start is the route's `observedSince`, which is
+    // when bulk sync finished; on a store that went live without a bulk build it is null while
+    // switches are recorded. With no stated start the page draws no not-observed band and claims
+    // nothing about a day it cannot know (it drew every day as not observed, and threw on a switch).
+    it('draws no not-observed band without a stated start, and its recorded switches', () => {
+      const { container } = render(<Chart days={days} since={null} />);
+      expect(container.querySelector('[data-role="not-observed"]')).toBeNull();
+      expect(container.querySelectorAll('[data-switches]')).toHaveLength(2);
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[1]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /this node switched branches 12 times(tap or hover)?$/
+      );
+      // a day without a recorded switch: no claim of none
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[0]);
+      const reading = screen.getByTestId('fork-day-reading').textContent!;
+      expect(reading).not.toMatch(/0 times|not watching/);
+      expect(reading).toMatch(/^2026-10-20 · uncle rate .+ in 9,000 blocks/);
+    });
+
+    it('reads the first watched day as watched from the instant switches are counted from', () => {
+      // 18:00 UTC on 10-20 is 02:00 UTC+8 on 10-21
+      const { container } = render(<Chart days={days} since="2026-10-20T18:00:00Z" />);
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[1]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /· this node watched from 02:00:00 UTC\+8 and switched branches 12 times(tap or hover)?$/
+      );
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[2]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /· this node switched branches 3 times(tap or hover)?$/
+      );
+    });
+
+    it('refuses only an answer that contradicts itself: a switch counted before its own start', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(() => render(<Chart days={days} since="2026-10-21T18:00:00Z" />)).toThrow(
+        /2026-10-21 has 12 switches before the instant switches are counted from/
       );
     });
   });
@@ -313,21 +403,33 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       const hit = container.querySelector('[data-day] rect')!;
       const top = Number(hit.getAttribute('y'));
       const foot = top + Number(hit.getAttribute('height'));
-      const bar = container.querySelector('[data-rate]')!;
-      const base = Number(bar.getAttribute('y')) + Number(bar.getAttribute('height'));
+      // the rates' foot, the axis line (re-pinned on purpose, 3.2: a bar runs from the target now)
+      const base = Number(svg.querySelector('[data-role="rate-base"]')!.getAttribute('y1'));
       const band = (from: number, to: number) => ({ ...frame, top: from, bottom: to });
       const key = allTextLines(svg.querySelector('[data-role="chart-name"]')!);
       expect(key).toHaveLength(1);
       for (const line of key) expectInside(line, band(0, top), 'the key', 'flush');
       for (const tick of [...svg.querySelectorAll('[data-role="y-tick"]')]) {
-        const gridline = Number(tick.parentElement!.querySelector('line')!.getAttribute('y1'));
+        // the scale's foot stands over the axis line (re-pinned on purpose, 3.2: a centred scale
+        // writes its foot)
+        const own =
+          tick.parentElement!.querySelector('line') ??
+          svg.querySelector('[data-role="rate-base"]')!;
+        const gridline = Number(own.getAttribute('y1'));
+        // re-pinned on purpose (fix round G1): the top's value stands under its line, the plot's
+        // top (over it, it would reach into the key's band); every other over its own
+        const isTop = gridline === top;
         for (const line of textLines(tick)) {
           expectInside(line, band(top, base), 'a value', 'flush');
-          expect(line.bottom, `"${line.text}" stands over its gridline`).toBeLessThan(gridline);
+          if (isTop)
+            expect(line.top, `"${line.text}" stands under its line`).toBeGreaterThan(gridline);
+          else
+            expect(line.bottom, `"${line.text}" stands over its gridline`).toBeLessThan(gridline);
         }
       }
+      // re-pinned on purpose (3.2): the target's words stand in the key band, never on the bars
       for (const line of textLines(svg.querySelector('[data-role="target-label"]')!))
-        expectInside(line, band(top, base), 'the target', 'flush');
+        expectInside(line, band(0, top), 'the target', 'flush');
       const name = textLines(svg.querySelector('[data-role="switches-name"]')!);
       const tick = svg.querySelector('[data-role="switches-tick"]')!;
       const panelTop = Number(tick.parentElement!.querySelector('line')!.getAttribute('y1'));

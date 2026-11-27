@@ -82,7 +82,7 @@ function required<T>(value: T | null, what: string, channelId: string): T {
 /** "Opened → (force-)closed → settled" on one time axis (FiberChannel board V66). */
 export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail }) {
   // Drawn 1:1 in its box; below 700 px each point's block and date go on two lines (390 pass).
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  const [box, measured] = useElementWidth<HTMLDivElement>(1);
   const W = measured ?? DESIGN_WIDTH;
   const narrow = W < 700;
   const id = channel.channelId;

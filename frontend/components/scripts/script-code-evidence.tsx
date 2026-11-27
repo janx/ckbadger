@@ -163,7 +163,7 @@ export function ScriptCodeClassBar({
   classes: readonly ScriptCodeClassTotalApi[];
   size?: 'figure' | 'line';
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const { resolved: theme } = useTheme();
   const { held, total } = codeClassTotals(classes);
   if (total === BigInt(0)) return null;

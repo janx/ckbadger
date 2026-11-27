@@ -34,6 +34,16 @@ const NAME_LINE = tightLinePx(SVG_TEXT.label);
 const nameBand = (lines: number) => NAME_PAD + lines * NAME_LINE + 7;
 const NAME_PHRASES = ['verified nodes', 'approximate GeoIP place'] as const;
 /**
+ * The narrowest box the map can draw in: its name's widest word, 8 px in from either side (its name
+ * is wrapped into `width − 16`). A box narrower than it is no room to draw yet (`useElementWidth`).
+ */
+const MAP_MIN_WIDTH =
+  Math.max(
+    ...NAME_PHRASES.flatMap((phrase) => phrase.split(' ')).map((word) =>
+      textPx(word.length, SVG_TEXT.label)
+    )
+  ) + 16;
+/**
  * A country's label (the tick size) stands a pixel under its cluster's reach: its baseline that and
  * its line's ascent under the cluster's radius, its line's foot a tight line under the pixel
  * (readability plan 2026-11-18, lane F3: the baseline was 11 px under the radius, its line 0.4 px
@@ -437,8 +447,9 @@ export interface NetworkMapState {
   neverVerified: number;
   readout: PinnedReadout<string>;
   ref: RefObject<HTMLDivElement | null>;
-  width: number;
-  height: number;
+  /** The map's measured width; null until its box has had room (it draws nothing until then). */
+  width: number | null;
+  height: number | null;
   /** The read is awaited (`isAwaited`): fetching, or paused (offline, a hidden tab between retries). */
   awaited: boolean;
   error: unknown;
@@ -464,19 +475,23 @@ export const networkMapQuery = queryOptions({
 export function useNetworkMap(neverVerified: number): NetworkMapState {
   // A named node stays named until the pointer leaves the map (sticky), as before R6.
   const readout = usePinnedReadout<string>(String, { sticky: true });
-  const [ref, measured] = useElementWidth<HTMLDivElement>();
+  const [ref, measured] = useElementWidth<HTMLDivElement>(MAP_MIN_WIDTH, 'Network map');
   const read = useQuery(networkMapQuery);
   if (!Number.isSafeInteger(neverVerified) || neverVerified < 0)
     throw new Error(`invalid never-verified peer count ${neverVerified}`);
-  const width = measured ?? 720;
+  // fix round, G10: the map is drawn for its measured box, nothing until then (it drew 720 px wide)
+  const width = measured;
   // The board's map is about twice as wide as it is tall (880 × 430).
   // On a phone the clusters need more room than the board's ratio leaves (390 shot).
-  const height = Math.max(MIN_MAP_HEIGHT, Math.round(width * 0.49));
+  const height = width === null ? null : Math.max(MIN_MAP_HEIGHT, Math.round(width * 0.49));
   const { data, error } = read;
   // awaited, not isLoading: a read paused offline or between retries is still awaited
   const awaited = isAwaited(read);
   const ready = !awaited && !error && data ? data : null;
-  const placed = ready ? layoutCountryClusters(ready.points, width, height) : null;
+  const placed =
+    ready && width !== null && height !== null
+      ? layoutCountryClusters(ready.points, width, height)
+      : null;
   const selectedId = readout.active;
   if (selectedId !== null && ready && !ready.points.some((point) => point.peerId === selectedId))
     readout.clear();
@@ -496,7 +511,7 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
   const layout = placed?.dots ?? [];
   const countryLabels = placed?.labels ?? [];
   const counts = ready ? mapCounts(ready) : null;
-  const nameLines = wrapPhrases(NAME_PHRASES, SVG_TEXT.label, width - 16);
+  const nameLines = width === null ? [] : wrapPhrases(NAME_PHRASES, SVG_TEXT.label, width - 16);
   const band = nameBand(nameLines.length);
   return (
     <div className="min-w-0">
@@ -512,7 +527,7 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
                 <p role="alert" className="text-negative text-small max-w-measure">
                   Crawler locations unavailable: {String(error)}
                 </p>
-              ) : (
+              ) : width === null || height === null ? null : (
                 <svg
                   width={width}
                   height={height + band}
@@ -656,13 +671,13 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
 export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
   const { readout, width, ready, selected, neverVerified } = map;
   if (!ready) return null;
-  const perRow = Math.max(8, Math.floor(width / 14));
+  const perRow = width === null ? 0 : Math.max(8, Math.floor(width / 14));
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-3">
       <ReadoutRow label="Node readout" pinned={readout.showingPin} idle={locatedWords(ready, 1)}>
         {selected ? peerLine(selected) : null}
       </ReadoutRow>
-      {neverVerified > 0 && (
+      {neverVerified > 0 && width !== null && (
         <div className="flex flex-col gap-1.5">
           {/* the strip draws them; their count is the round's row's ("Heard of 329 · 239 never
               verified"), said once (polish lane H fix round, READ-F F8) */}

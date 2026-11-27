@@ -1,6 +1,7 @@
 'use client';
 
 import { RetryAction } from '@/components/ui/retry-action';
+import { memo, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
@@ -18,7 +19,15 @@ import {
   formatChartReadout,
   type ChartModel,
 } from '@/components/charts/chart-model';
-import { chartDrawing, chartHead, type ChartHead } from '@/components/charts/chart-head';
+import { chartHead, type ChartHead } from '@/components/charts/chart-head';
+import { chartDrawing, type ChartDrawing } from '@/components/charts/chart-axis';
+
+/**
+ * The height of a tile's figure, its plot or its ranking (polish 2026-11-26, 3.3): every tile of a
+ * row stands as tall as the next, whatever it draws (a legend of five lines, a three-line outlier
+ * note and a ranking of six rows each made its row taller than the tiles beside it).
+ */
+export const TILE_FIGURE_HEIGHT = 160;
 
 /** A preview bar's width: the model's, from the exact parts (never the printed share). */
 function shareWidth(row: { width: number; label: string }, title: string): number {
@@ -27,15 +36,27 @@ function shareWidth(row: { width: number; label: string }, title: string): numbe
   return row.width;
 }
 
-/** Top five ranks plus the exact remainder as "Others", both computed by the chart model. */
+/** The rows a ranking tile holds: the top five and the exact remainder, "Others". */
+const RANKED_ROWS = 6;
+
+/**
+ * Top five ranks plus the exact remainder as "Others", both computed by the chart model, in rows
+ * of one height filling the tile's figure (3.3: a ranking stood taller than the plots beside it).
+ */
 function RankedPreview({ model }: { model: ChartModel }) {
   if (!model.rankedPreview) throw new Error(`${model.title}: ranked chart has no preview rows`);
+  if (model.rankedPreview.rows.length > RANKED_ROWS)
+    throw new Error(`${model.title}: ${model.rankedPreview.rows.length} rows in a tile of six`);
   return (
-    <ol className="space-y-2" aria-label={`${model.title} ranked preview`}>
+    <ol
+      className="grid grid-rows-6"
+      style={{ height: TILE_FIGURE_HEIGHT }}
+      aria-label={`${model.title} ranked preview`}
+    >
       {model.rankedPreview.rows.map((row) => (
         // a name, a link's words and a share: the reading ink at 13 px (the ink and size roles,
         // finished; the row was 12 px); the name truncates where the card is narrow
-        <li key={row.title} className="text-small min-w-0">
+        <li key={row.title} className="text-small flex min-w-0 flex-col justify-center">
           <div className="flex justify-between gap-2">
             <span className="flex min-w-0 items-center gap-1.5" title={row.title}>
               {/* The Assets ranking shows each entry's class by its mark (CH-06). */}
@@ -74,6 +95,15 @@ const COUNT_NOUNS = new Set([
 ]);
 
 /**
+ * The unit a tile's values carry on its axis (3.3: "50B", "20", "0.5" stood with no unit): a share's
+ * `%`, a rate's or an amount's unit; none for a count, whose noun is the tile's title.
+ */
+export function tileAxisUnit(unit: string): string {
+  const base = unit.startsWith('%') ? '%' : unit;
+  return COUNT_NOUNS.has(base) ? '' : base;
+}
+
+/**
  * The card's figure (rule 9, CH-07): the page's own head figure, the same point and quantity; a CKB
  * amount in the compact form a 278 px card holds (cut, never rounded, its exact value the title),
  * a share or a rate with its unit's base (`%`, `PH/s`), a count bare under its noun, the title.
@@ -87,46 +117,68 @@ export function cardFigure(head: ChartHead): { text: string; unit: string } | nu
   return { text: figure.display, unit: base };
 }
 
-export function ChartSmallMultiple({ definition }: { definition: ChartDefinition }) {
+/**
+ * An index tile. Kept as it is while its definition stays the same (fix round, G7: the index page
+ * observes the network's statistics, which the status line refetches every 10 s, and each tick
+ * re-rendered every tile); its model and drawing are work per payload.
+ */
+export const ChartSmallMultiple = memo(function ChartSmallMultiple({
+  definition,
+}: {
+  definition: ChartDefinition;
+}) {
   const read = useQuery({
     queryKey: [definition.queryKey],
     queryFn: definition.fetch,
   });
   const { data, error, refetch } = read;
   const style = axisStyle(definition);
-  let model: ChartModel | null = null;
-  let head: ChartHead | null = null;
-  let ticks: { index: number; label: string }[] = [];
-  let drawing: ReturnType<typeof chartDrawing> | null = null;
-  let modelError: string | null = null;
-  if (data) {
+  const { model, head, ticks, drawing, modelError } = useMemo((): {
+    model: ChartModel | null;
+    head: ChartHead | null;
+    ticks: { index: number; label: string }[];
+    drawing: ChartDrawing | null;
+    modelError: string | null;
+  } => {
+    if (!data) return { model: null, head: null, ticks: [], drawing: null, modelError: null };
     try {
-      model = chartModel(definition, data);
-      head = chartHead(definition, model);
-      // The bucket unit once, on the axis' last label (CH-12); a histogram's round values over the
-      // run its model filled, at the tile's own step.
-      ticks = axisTicks(
-        model.card?.points ?? model.points,
-        style,
-        style === 'bucket' ? 6 : 3,
-        bucketUnit(definition),
-        model.bucketRun
-      );
-      // the page's default scale and cap, drawn the page's way (the D1 hand-back, item 3)
-      if (model.kind !== 'ranked')
-        drawing = chartDrawing(
-          definition,
-          model,
-          model.card?.points ?? model.points,
-          model.card?.series ?? model.series
-        );
+      const read = chartModel(definition, data);
+      return {
+        model: read,
+        head: chartHead(definition, read),
+        // The bucket unit once, on the axis' last label (CH-12); a histogram's round values over
+        // the run its model filled, at the tile's own step.
+        ticks: axisTicks(
+          read.card?.points ?? read.points,
+          style,
+          style === 'bucket' ? 6 : 3,
+          bucketUnit(definition),
+          read.bucketRun
+        ),
+        // the page's default axis, from the chart's question (chart-axis.ts; the D1 hand-back,
+        // item 3)
+        drawing:
+          read.kind === 'ranked'
+            ? null
+            : chartDrawing(
+                definition,
+                read,
+                read.card?.points ?? read.points,
+                read.card?.series ?? read.series
+              ),
+        modelError: null,
+      };
     } catch (cause) {
-      model = null;
-      modelError = cause instanceof Error ? cause.message : String(cause);
+      return {
+        model: null,
+        head: null,
+        ticks: [],
+        drawing: null,
+        modelError: cause instanceof Error ? cause.message : String(cause),
+      };
     }
-  }
+  }, [definition, data, style]);
   const figure = head ? cardFigure(head) : null;
-  const points = model?.card?.points ?? model?.points ?? [];
   return (
     <article className="min-w-0" aria-label={`${definition.title} chart preview`}>
       {/* Rule 9 (CH-16): a fixed head of two lines, so every plot of a row of cards starts on one
@@ -179,7 +231,8 @@ export function ChartSmallMultiple({ definition }: { definition: ChartDefinition
       </div>
       {isAwaited(read) && (
         <div
-          className="bg-base-surface h-[120px] animate-pulse"
+          className="bg-base-surface animate-pulse"
+          style={{ height: TILE_FIGURE_HEIGHT }}
           aria-label={`${definition.title} loading`}
         />
       )}
@@ -195,7 +248,7 @@ export function ChartSmallMultiple({ definition }: { definition: ChartDefinition
         </p>
       )}
       {model && !model.latest && model.kind !== 'ranked' && (
-        <p className="text-text text-small max-w-measure py-8">
+        <p className="text-text text-small max-w-measure" style={{ height: TILE_FIGURE_HEIGHT }}>
           No indexed observations for this chart.
         </p>
       )}
@@ -203,15 +256,18 @@ export function ChartSmallMultiple({ definition }: { definition: ChartDefinition
         (model.kind === 'ranked' ? (
           <RankedPreview model={model} />
         ) : (
-          model.latest && (
+          model.latest &&
+          drawing && (
             <Chart
               title={definition.title}
               subtitle={definition.subtitle}
-              data={points}
+              data={drawing.points}
               series={model.card?.series ?? model.series}
-              unit={model.unit}
+              unit={drawing.unit}
               kind={model.kind}
-              height={130}
+              height={TILE_FIGURE_HEIGHT}
+              // 3.3: the tile's own policy (one ▲, values on one side, one height)
+              tile
               hideCaption
               projectedAfter={model.projectedAfter}
               // F2 charts: the board's card grammar — x labels, end dot, targets, share axis.
@@ -219,45 +275,24 @@ export function ChartSmallMultiple({ definition }: { definition: ChartDefinition
               pointDots={model.kind === 'line'}
               slotBars={style === 'bucket' || style === 'month'}
               categoricalX={categoricalAxis(definition)}
-              yDomain={model.yDomain}
+              yDomain={drawing.yDomain}
+              centred={drawing.centred}
               referenceLines={model.referenceLines}
-              formatValue={(value) => formatChartReadout(value, model.unit)}
-              formatAxis={chartAxisFormat(model.unit)}
-              // The page's default scale and cap (rule 6), the axis saying which: a log scale is
-              // named with the unit, a cut axis names what is above it.
-              yScale={drawing?.yScale}
-              axisCap={drawing?.axisCap}
-              // Rule 4: every plot's left edge on one line; its ticks inside it, bare, its unit
-              // named once; rule 5: a stack in the page's solid bands.
-              // the plot's unit alone, a label (the ink and size roles, finished: a page's name
-              // line is a sentence, a card's is its unit)
-              plotUnit={drawing?.yScale === 'log' ? `${model.unit} · log scale` : model.unit}
+              formatValue={(value) => formatChartReadout(value, drawing!.unit)}
+              formatAxis={chartAxisFormat(drawing.unit)}
+              // The page's default axis (rule 6, finding 3.2): a log scale, a robust top, a share
+              // stack in shares, a deviation centred on its target.
+              yScale={drawing.yScale}
+              axisCap={drawing.axisCap}
+              // Rule 4: every plot's left edge on one line, its values inside it; 3.3: the unit
+              // with the values (no line of its own), a stack in the page's solid bands and no
+              // legend (its bands' names and figures are on its page).
               insideYTicks
-              bareTicks
+              axisUnit={tileAxisUnit(drawing.unit)}
               solidBands={model.kind === 'stacked'}
             />
           )
         ))}
-      {/* the key: each band's name and its figure, a name and a value, the reading ink at 13 px
-          (the ink and size roles, finished; they were 12 px); it wraps between its entries */}
-      {model?.card && model.card.legend.length > 0 && (
-        <ul
-          aria-label={`${definition.title} legend`}
-          className="text-small mt-1 flex flex-wrap gap-x-3 gap-y-0.5"
-        >
-          {model.card.legend.map((entry) => (
-            <li key={entry.key} className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="h-[7px] w-[7px]"
-                style={{ backgroundColor: entry.color }}
-              />
-              <span className="text-text">{entry.label}</span>
-              <span className="text-text tabular-nums">{entry.value}</span>
-            </li>
-          ))}
-        </ul>
-      )}
     </article>
   );
-}
+});

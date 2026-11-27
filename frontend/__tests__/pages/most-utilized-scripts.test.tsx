@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import MostUtilizedScriptsPage from '@/app/charts/most-utilized-scripts/page';
 import { api } from '@/lib/api';
 
@@ -89,6 +89,12 @@ describe('MostUtilizedScriptsPage', () => {
     });
     render(<MostUtilizedScriptsPage />);
     expect(await screen.findByText('Scripts')).toBeInTheDocument();
+    await waitFor(() => expect(chartMock).toHaveBeenCalledTimes(2));
+    // re-pinned on purpose (polish 2026-11-26, 3.2): a share stack opens in shares; its amounts,
+    // exact, are the reader's second view, read below
+    expect(chartMock.mock.calls[0][0]).toMatchObject({ unit: '%' });
+    chartMock.mockClear();
+    fireEvent.click(screen.getByRole('radio', { name: 'CKB' }));
     await waitFor(() => expect(chartMock).toHaveBeenCalledTimes(2));
     // Re-pinned for lane D1 (the chart-hero board, rules 2 and 5): no row of facts under the
     // lede (the leader is the figure's eyebrow; was "Largest script" in a summary grid, C#10), and

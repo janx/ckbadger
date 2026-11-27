@@ -196,7 +196,7 @@ export function ScriptGroupMatrix({
   lit?: TxLinkSets | null;
   onHover?: (hover: TxHover | null) => void;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const order: (MatrixColumn | null)[] = [...inputs, null, ...outputs];
   const widths = order.map((c) => (c ? CELL_W : ARROW_W));
   const centers = widths.map((w, i) => widths.slice(0, i).reduce((a, b) => a + b, 0) + w / 2);

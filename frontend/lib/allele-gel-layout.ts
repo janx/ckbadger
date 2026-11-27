@@ -75,6 +75,21 @@ export function geneCaption(gene: string): string {
   return clipForeignLabel(gene, SVG_TEXT.tick, textPx(ALLELE_GEL.captionChars, SVG_TEXT.tick));
 }
 
+/** The margin the tags of the genotypes always shown take (PB-04): none without a tag. */
+function gelGutter(overlayLabels: readonly string[]): number {
+  const g = ALLELE_GEL;
+  const longest = Math.max(0, ...overlayLabels.map((label) => label.length));
+  return overlayLabels.length ? Math.max(g.gutter, Math.ceil(longest * g.charWidth + 4)) : 0;
+}
+
+/**
+ * The narrowest box a gel can draw in: its margin, its right edge and one lane at its floor. A box
+ * narrower than it is no room to draw yet (`useElementWidth`'s minimum, polish 2026-11-26, lane J).
+ */
+export function alleleGelMinimum(overlayLabels: readonly string[] = []): number {
+  return gelGutter(overlayLabels) + ALLELE_GEL.right + ALLELE_GEL.laneFloor;
+}
+
 export function alleleGelLayout({
   genes,
   width,
@@ -93,11 +108,8 @@ export function alleleGelLayout({
     throw new Error(`${subject}: invalid allele gel width ${width}`);
   const n = genes.length;
   if (n > g.listAbove && width < g.listBelow) return { form: 'list' };
-  const longest = Math.max(0, ...overlayLabels.map((label) => label.length));
   // PB-04: a margin only for a tag that needs it; without one the lanes start at the left edge.
-  const gutter = overlayLabels.length
-    ? Math.max(g.gutter, Math.ceil(longest * g.charWidth + 4))
-    : 0;
+  const gutter = gelGutter(overlayLabels);
   const avail = width - gutter - g.right;
   if (avail < g.laneFloor)
     throw new Error(

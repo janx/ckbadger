@@ -464,9 +464,11 @@ export const CHART_FIXTURES: Record<string, unknown> = {
     peak2: null,
     // the window the route counts (lane D1's third round, S4): its epochs, every interval, those past 50 s
     epochs: 42,
-    intervals: 75_000,
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets and the 12 past 50 s make the
+    // window's intervals, as the route checks (it said 75,000 of 34,610 counted)
+    intervals: 34_610,
     beyondRange: 12,
-    // each bucket's count, the route's (lane exactness, part A2, N5): 1.03 % of 75,000 is 772.5, cut from 773
+    // each bucket's count, the route's (lane exactness, part A2, N5)
     bucketCounts: Array.from({ length: 60 }, (_, i) => (i === 13 ? 773 : i < 50 ? 675 : 75)),
   },
   getEpochTimeDistributionChart: {

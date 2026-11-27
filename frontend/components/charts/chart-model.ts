@@ -44,14 +44,6 @@ export interface RankedPreviewRow {
 }
 
 // --- F2 charts group ---
-export interface ChartLegendEntry {
-  key: string;
-  label: string;
-  color: string;
-  /** The entry's reading on the last returned day, with its unit. */
-  value: string;
-}
-
 export interface ChartFact {
   label: string;
   /** A named leader (a miner, a script), written first and never broken (CH-03, CH-18). */
@@ -202,9 +194,9 @@ export interface ChartModel {
   // --- F2 charts group ---
   /**
    * What the index card draws, where it is not the page's own points: a window of the newest days,
-   * the weekly series alone; a stack's key with its band figures (CH-07: the page's own names).
+   * the weekly series alone (a tile draws no key: polish 2026-11-26, 3.3).
    */
-  card?: { points: ChartPoint[]; series: ChartSeries[]; legend: ChartLegendEntry[] };
+  card?: { points: ChartPoint[]; series: ChartSeries[] };
   /**
    * Lane D1: each drawn band's figure at the last point (its latest share), written at the band's
    * right end on the page and on the card's key, from one place.
@@ -224,6 +216,13 @@ export interface ChartModel {
   readingTies?: string[];
   /** Block intervals' window, the route's (S4). */
   intervalWindow?: { epochs: number; intervals: number; beyondRange: number };
+  /**
+   * Block intervals: the tenth of a second by which half of the window's intervals had come, the
+   * end of the bucket whose running count, the route's, first reaches half of every interval
+   * (polish 2026-11-26, 3.5: the figure was the most common bucket, 0.99 % of blocks); null where
+   * half came more than 50 s after their parent, past every bucket.
+   */
+  halfWithin?: string | null;
   /** Lane D1: the window a ranking of blocks counts (miners). */
   window?: { from: string; to: string; totalBlocks: number };
   /** A fixed value domain: a share chart runs 0–100 (CH-15). */
@@ -648,6 +647,26 @@ function singleChart(
         `${definition.slug}: the API sends no epochs, intervals or beyondRange: it is older than this page`
       );
     model.intervalWindow = { epochs, intervals, beyondRange };
+    // the route's counts, bucket by bucket from 0.0 s; half of every interval reached exactly. The
+    // buckets and the intervals past 50 s make the window's intervals, or the route is broken.
+    const counted = bucketCounts!.reduce((sum, count) => sum + count, beyondRange);
+    if (counted !== intervals)
+      throw new Error(
+        `${definition.slug}: ${counted} intervals in the buckets and past 50 s, the window says ${intervals}`
+      );
+    let running = 0;
+    const at = bucketCounts!.findIndex((count) => {
+      running += count;
+      return 2 * running >= intervals;
+    });
+    // a bucket of a tenth of a second ends a tenth after its label (`7.3` holds 7.300–7.399 s)
+    const end = (label: string) => {
+      const [n, d] = exactDecimalRatio(label, `${definition.slug} bucket`);
+      if (d !== BigInt(10))
+        throw new Error(`${definition.slug}: bucket ${label} is no tenth of a second`);
+      return formatScaledInteger(n + BigInt(1), d, 1);
+    };
+    model.halfWithin = intervals === 0 || at < 0 ? null : end(payload.data[at].date);
   }
   // Cell size's shares divide by the route's wholes: its live cells and the CKB they occupy.
   if (definition.slug === 'cell-size-distribution') {
@@ -700,7 +719,7 @@ function singleChart(
   }
   // The weekly share alone on the card; the daily share stays on the detail (CH-12).
   if (definition.slug === 'capacity-turnover-ratio')
-    model.card = { points, series: series.filter((entry) => entry.key === 'primary'), legend: [] };
+    model.card = { points, series: series.filter((entry) => entry.key === 'primary') };
   return model;
 }
 
@@ -937,16 +956,7 @@ function stackedChart(definition: ChartDefinition, payload: StackedPayload): Cha
       value: withUnit(cutDecimal(read(lastPoint, entry.key), 2), '%'),
     }));
   }
-  model.card = {
-    points,
-    series,
-    legend: series.map((entry) => ({
-      key: entry.key,
-      label: entry.label,
-      color: entry.color!,
-      value: model.bandEnds![entry.key],
-    })),
-  };
+  model.card = { points, series };
   return model;
 }
 
@@ -1445,11 +1455,7 @@ export function chartModel(definition: ChartDefinition, payload: ChartPayload): 
   const model = singleChart(definition, payload);
   if (definition.cardDays !== undefined) {
     if (model.card) throw new Error(`${definition.slug}: a card window over a card model`);
-    model.card = {
-      points: model.points.slice(-definition.cardDays),
-      series: model.series,
-      legend: [],
-    };
+    model.card = { points: model.points.slice(-definition.cardDays), series: model.series };
   }
   // A histogram's run indexes the points it draws (`model.points`); a tile draws a card's points
   // where it has one, so a histogram has none (N1).
@@ -1640,11 +1646,19 @@ function bandShare(part: string, whole: string, context: string): string {
  * whole cuts below 100.00 by itself. A whole of zero has no share and fails.
  */
 export function cutShare(part: string, whole: string, context: string): string {
+  return withUnit(cutShareFigure(part, whole, context), '%');
+}
+
+/**
+ * `cutShare`'s figure without its unit, for a line that writes the unit after its figures (a
+ * chart's readout in the share view, fix round G6): "29.99", "<0.01".
+ */
+export function cutShareFigure(part: string, whole: string, context: string): string {
   const [pn, pd] = exactDecimalRatio(part, `${context} part`);
   const [wn, wd] = exactDecimalRatio(whole, `${context} whole`);
   if (wn === BigInt(0)) throw new Error(`${context}: share of a zero total`);
   const cut = cutRatio(pn * wd * BigInt(100), pd * wn, 2);
-  return pn > BigInt(0) && cut === '0.00' ? '<0.01%' : withUnit(cut, '%');
+  return pn > BigInt(0) && cut === '0.00' ? '<0.01' : cut;
 }
 
 /** A model's exact age in years, at two decimals: "6.96" (CH-33). */
@@ -1686,51 +1700,6 @@ export function chartSpan(points: readonly ChartPoint[], style: AxisStyle): stri
   return years % per === BigInt(0)
     ? formatCount(years / per, 'year')
     : `${formatScaledInteger(years, per, 2)} years`;
-}
-
-/** How many times its 99th percentile a value must be to leave a chart page's axis (rule 6). */
-const OUTLIER_FACTOR = 3;
-
-/**
- * The points a chart page's axis leaves out (lane D1, the chart-hero board, rule 6): a point whose
- * value is more than three times the 99th percentile of the drawn values (nearest rank) — the
- * genesis epochs, the launch days, a one-day spike — does not set the axis. The plot is cut at
- * `cap`, the largest value of the other points, and the page names what is above it with its exact
- * value. Geometry only: no figure changes and no point is dropped. Under 100 values the 99th
- * percentile is the largest, so there is none.
- */
-export function axisOutliers(
-  points: readonly ChartPoint[],
-  series: readonly ChartSeries[],
-  kind: ChartModel['kind']
-): { cap: number; indexes: number[] } | null {
-  const height = points.map((point) => {
-    const values = series.map((entry) => {
-      const [n, d] = exactSignedDecimalRatio(point.values[entry.key], `axis at ${point.label}`);
-      return Number(n) / Number(d);
-    });
-    return kind === 'stacked' ? values.reduce((sum, v) => sum + v, 0) : Math.max(...values);
-  });
-  const pooled =
-    kind === 'stacked'
-      ? [...height]
-      : points.flatMap((point) =>
-          series.map((entry) => {
-            const [n, d] = exactSignedDecimalRatio(
-              point.values[entry.key],
-              `axis at ${point.label}`
-            );
-            return Number(n) / Number(d);
-          })
-        );
-  if (pooled.length < 100) return null;
-  const sorted = [...pooled].sort((a, b) => a - b);
-  const limit = OUTLIER_FACTOR * sorted[Math.floor(0.99 * sorted.length)];
-  if (!(limit > 0)) return null;
-  const indexes = height.flatMap((value, index) => (value > limit ? [index] : []));
-  if (!indexes.length) return null;
-  const cap = Math.max(...height.filter((value) => value <= limit));
-  return { cap, indexes };
 }
 
 /** How a chart's x labels read (CH-24, CH-35). */

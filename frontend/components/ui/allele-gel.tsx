@@ -26,6 +26,7 @@ import { unitText } from '@/components/ui/units';
 import {
   ALLELE_GEL,
   alleleGelLayout,
+  alleleGelMinimum,
   geneCaption,
   type AlleleGelLayout,
 } from '@/lib/allele-gel-layout';
@@ -159,7 +160,11 @@ export function AlleleGel(props: AlleleGelProps) {
   const { lanes, total, subject, overlays = [] } = props;
   if (!Number.isSafeInteger(total) || total <= 0)
     throw new Error(`${subject}: allele gel needs a positive object count, got ${total}`);
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  // the gel draws from its own floor up (its margin, its right edge, one lane): narrower is no room
+  const [box, measured] = useElementWidth<HTMLDivElement>(
+    alleleGelMinimum(overlays.filter((o) => o.persistent).map((o) => o.label)),
+    `${subject} allele gel`
+  );
   const width = measured === null ? null : Math.floor(measured);
   const layout =
     width === null

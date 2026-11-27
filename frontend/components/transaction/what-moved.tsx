@@ -404,8 +404,8 @@ function RibbonStrip({
     from: false,
     to: false,
   });
-  const [fieldRef, fieldWidth] = useElementWidth<HTMLDivElement>();
-  const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>();
+  const [fieldRef, fieldWidth] = useElementWidth<HTMLDivElement>(1);
+  const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>(1);
   const from = foldEnds(flow.from, expanded.from);
   const to = foldEnds(flow.to, expanded.to);
   const keyOf = (ends: FlowEnd[]) => ends.map((e) => endKey(e)).join(',');
@@ -627,7 +627,7 @@ export function WhatMoved({
   compensation: bigint | null;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   // the parties' ids at the row size, tight only below sm, as the strips write them
   const size = useTightBelowSm();
   const flows = txFlows({ hash, activity, fee, compensation });

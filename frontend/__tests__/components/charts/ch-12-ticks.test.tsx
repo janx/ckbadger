@@ -234,7 +234,8 @@ describe('axis ticks (CH-12)', () => {
       })),
       // the window the route counts (lane D1's third round, S4)
       epochs: 42,
-      intervals: 75_000,
+      // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets make the window's intervals
+      intervals: 74_649,
       beyondRange: 0,
       // each bucket's count, the route's (lane exactness, part A2, N5)
       bucketCounts: Array.from({ length: 501 }, () => 149),

@@ -1,6 +1,6 @@
 'use client';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { NoBreak } from '@/components/ui/no-break';
 import { ShortId } from '@/components/ui/short-id';
@@ -8,7 +8,6 @@ import { Utc8Date } from '@/components/ui/utc8-date';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { Chart, alignedPlotLeft, type ChartValueAxisInput } from '@/components/ui/chart';
 import { CkbAmount } from '@/components/ui/ckb-amount';
-import { DetailFacts } from '@/components/ui/detail-layout';
 import {
   ScriptCustodyEvidence,
   immutableHow,
@@ -43,7 +42,10 @@ import {
   HELD_PLOT_NAME,
   HISTORY_PLOT_HEIGHT,
   HeldSentence,
+  historyCut,
+  HistoryCutNote,
 } from '@/components/asset/asset-history';
+import { axisTicks } from '@/components/charts/chart-model';
 import { NoteCount, unitNode, unitText } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { charPx } from '@/lib/type-metrics';
@@ -514,50 +516,61 @@ export function ScriptHistoryFigure({
   active: number | null;
   onActive: (index: number | null) => void;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
-  // the held bands by the routes' names, an older API's used and unused refused by name (lane exactness, part B, the third read's S4)
-  assertHeldSeries(chart.series, `${family.name} capacity history`);
-  // each day's three figures, read once (the route states the whole beside its parts)
-  const helds = chart.data.map((point) =>
-    heldPoint(point.values, `${family.name} capacity history ${point.date}`)
-  );
-  const data = chart.data.map((point, i) => {
-    const held = helds[i];
-    return {
-      label: point.date,
-      values: {
-        occupiedCapacity: ckbDecimal(held.occupiedCapacity, `${point.date} occupied`),
-        freeCapacity: ckbDecimal(held.freeCapacity, `${point.date} free`),
-      },
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
+  // Fix round, G7: the plots' reading, cuts and gutter are work per data, not per render: a hovered
+  // day (the page's state) redraws them without reading or cutting the series again.
+  const { data, held, occupied, plotLeft, helds } = useMemo(() => {
+    // the held bands by the routes' names, an older API's used and unused refused by name (lane exactness, part B, the third read's S4)
+    assertHeldSeries(chart.series, `${family.name} capacity history`);
+    // each day's three figures, read once (the route states the whole beside its parts)
+    const helds = chart.data.map((point) =>
+      heldPoint(point.values, `${family.name} capacity history ${point.date}`)
+    );
+    const data = chart.data.map((point, i) => {
+      const held = helds[i];
+      return {
+        label: point.date,
+        values: {
+          occupiedCapacity: ckbDecimal(held.occupiedCapacity, `${point.date} occupied`),
+          freeCapacity: ckbDecimal(held.freeCapacity, `${point.date} free`),
+        },
+        // the day's held CKB, the route's whole (a cut names a stack by it)
+        whole: ckbDecimal(held.capacity, `${point.date} capacity`),
+      };
+    });
+    const held: ChartValueAxisInput = {
+      title: `CKB in ${family.name} cells`,
+      data,
+      unit: 'CKB',
+      kind: 'stacked',
+      bareTicks: true,
+      series: [
+        { key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR },
+        { key: 'freeCapacity', label: 'Free', color: HELD_CAPACITY_COLOR },
+      ],
     };
-  });
+    const occupied: ChartValueAxisInput = {
+      title: "Occupied by those cells' own bytes",
+      data,
+      unit: 'CKB',
+      kind: 'area',
+      bareTicks: true,
+      series: [{ key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR }],
+    };
+    // both plots are levels: a spike far above the usual days is cut and named, never sets the
+    // scale (polish 2026-11-26, 3.4), by the charts' one rule
+    held.axisCap = historyCut(held, 'day');
+    occupied.axisCap = historyCut(occupied, 'day');
+    // U-19: the round values sit in one gutter left of both plots, in the dim ink (inside, a spike
+    // crossed them), bare, each plot's name saying CKB once; the upgrade lines and labels start
+    // after the gutter, on the plots' x.
+    const plotLeft = alignedPlotLeft([held, occupied]);
+    return { data, held, occupied, plotLeft, helds };
+  }, [chart, family.name]);
   const { position, upgradeList } = historyAxis(chart, lineage, numbers);
   // The token and collection plots' name: the same stack (occupied, free above it) in the same
   // unit; the page's h1 says which script, and a script's name has no length bound (lane A5).
   const plotName = HELD_PLOT_NAME;
-  const held: ChartValueAxisInput = {
-    title: `CKB in ${family.name} cells`,
-    data,
-    unit: 'CKB',
-    kind: 'stacked',
-    bareTicks: true,
-    series: [
-      { key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR },
-      { key: 'freeCapacity', label: 'Free', color: HELD_CAPACITY_COLOR },
-    ],
-  };
-  const occupied: ChartValueAxisInput = {
-    title: "Occupied by those cells' own bytes",
-    data,
-    unit: 'CKB',
-    kind: 'area',
-    bareTicks: true,
-    series: [{ key: 'occupiedCapacity', label: 'Occupied', color: DATA_COLOR }],
-  };
-  // U-19: the round values sit in one gutter left of both plots, in the dim ink (inside, a spike
-  // crossed them), bare, each plot's name saying CKB once; the upgrade lines and labels start
-  // after the gutter, on the plots' x.
-  const plotLeft = alignedPlotLeft([held, occupied]);
   const shared = {
     plotLeft,
     hideCaption: true,
@@ -578,6 +591,13 @@ export function ScriptHistoryFigure({
           <HeldSentence days={days} />
         </div>
       )}
+      {/* fix round, G2: the cuts said once for the figure, outside its plots */}
+      <HistoryCutNote
+        cuts={[
+          { plot: 'CKB held', cut: held.axisCap },
+          { plot: 'Occupied', cut: occupied.axisCap },
+        ]}
+      />
       <div ref={ref} data-testid="script-history" className="relative min-w-0">
         <UpgradeLines
           upgradeList={upgradeList}
@@ -597,7 +617,10 @@ export function ScriptHistoryFigure({
           {...held}
           subtitle="Occupied and free capacity, indexed chain day"
           plotName={plotName}
+          capNoteOutside
           height={HISTORY_PLOT_HEIGHT}
+          // the one time axis is the lower plot's
+          hideXAxis
         />
         <div className="mt-2">
           <Chart
@@ -605,7 +628,11 @@ export function ScriptHistoryFigure({
             {...occupied}
             subtitle="Occupied capacity on its own scale"
             plotName="CKB occupied by those cells' own bytes"
+            capNoteOutside
             height={96}
+            // the shared time axis: years where the history runs across them, else months, else
+            // days (3.4: its first and last dates alone could not place a peak)
+            xTicks={axisTicks(data, 'date', 8)}
           />
         </div>
       </div>
@@ -615,8 +642,8 @@ export function ScriptHistoryFigure({
 
 /**
  * The history's one reading (R13), under the picture: the hovered day — else the last full day —
- * CKB held, occupied and free (exact, in ink; the swatches carry the series colours), and the code
- * version with its holder on that day.
+ * CKB held and the share occupied, at the head's precision (each exact value its title; the swatch
+ * carries the series' colour), and the code version with its holder on that day.
  */
 export function ScriptHistoryReading({
   chart,
@@ -663,75 +690,62 @@ export function ScriptHistoryReading({
       className="border-row-rule text-small mt-2.5 border-t pt-2"
     >
       {point && used !== null && unused !== null && held !== null ? (
-        // The reading as labelled facts, the detail pages' dl rows (readability R4, lane B7): five
-        // facts in a row of their own words. A series' swatch leads its value.
-        <DetailFacts
-          facts={[
-            {
-              label: 'day',
-              value: (
+        // Two short lines at the head's precision (polish 2026-11-26, 3.4: it was a grid of five
+        // label and value pairs, its amounts to eight decimals), each figure's exact value its
+        // title: the day, what its cells held and the share occupied; the code on that day. A range
+        // with a deployed day keeps the code's line on every day (hover never moves layout).
+        <>
+          <div data-role="readout-day" className="text-text">
+            <span className="text-text-bright">{unitNode(point.date)}</span>
+            {active === null && <span className="text-text-dim"> · last full day</span>}
+            {' · '}
+            <span className="text-text-dim">held</span>{' '}
+            <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
+            {held > BigInt(0) && (
+              <>
+                {/* fix round, G8: each part's amount beside its share, written as "held" is */}
+                {' · '}
+                {swatch(DATA_COLOR)}
+                <span className="text-text-dim">occupied</span>{' '}
+                <span data-role="held-part">
+                  <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
+                </span>
+                , {percentOf(used, held)}
+                {' · '}
+                {swatch(HELD_CAPACITY_COLOR)}
+                <span className="text-text-dim">free</span>{' '}
+                <span data-role="held-part">
+                  <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
+                </span>
+                , {percentOf(unused, held)}
+              </>
+            )}
+          </div>
+          {(retiredOnDay && retiredAt) || deployment || codeShown ? (
+            <div data-role="readout-code" className="text-text">
+              {retiredOnDay && retiredAt ? (
+                // scoped as the caption, the mechanism and the summary are (closing commits, F3):
+                // beside a live or a data reference only the type id has none
                 <>
-                  {unitNode(point.date)}
-                  {active === null && <span className="text-text-dim"> · last full day</span>}
+                  <span className="text-text-dim">code</span> none under its type id since{' '}
+                  {formatBlockNumber(retiredAt.blockNumber)}
                 </>
-              ),
-            },
-            {
-              label: 'CKB held',
-              value: <CkbAmount form="exact" shannons={held} signed={false} tone="plain" />,
-            },
-            {
-              label: 'occupied',
-              value: (
+              ) : deployment ? (
                 <>
-                  {swatch(DATA_COLOR)}
-                  <CkbAmount form="exact" shannons={used} signed={false} tone="plain" />
+                  <span className="text-text-dim">code</span>{' '}
+                  {version ? `v${version}` : 'unresolved'}{' '}
+                  {/* tight: the readout is tier 1's (it kept a 160-character budget as one line,
+                      __tests__/utils/hierarchy.ts) */}
+                  <span className="text-text-dim">held by</span>{' '}
+                  <span className="text-text">{holderName(deployment.custody, 'tight')}</span>
                 </>
-              ),
-            },
-            {
-              label: 'free',
-              value: (
-                <>
-                  {swatch(HELD_CAPACITY_COLOR)}
-                  <CkbAmount form="exact" shannons={unused} signed={false} tone="plain" />
-                </>
-              ),
-            },
-            ...(retiredOnDay && retiredAt
-              ? [
-                  {
-                    label: 'code',
-                    // scoped as the caption, the mechanism and the summary are (closing commits,
-                    // F3): beside a live or a data reference only the type id has none
-                    value: (
-                      <>none under its type id since {formatBlockNumber(retiredAt.blockNumber)}</>
-                    ),
-                  },
-                ]
-              : deployment
-                ? [
-                    {
-                      label: 'code',
-                      value: (
-                        <>
-                          {version ? `v${version}` : 'unresolved'}{' '}
-                          {/* tight: the readout is tier 1's (it kept a 160-character budget as one
-                            line, __tests__/utils/hierarchy.ts) */}
-                          <span className="text-text-dim">held by</span>{' '}
-                          <span className="text-text">
-                            {holderName(deployment.custody, 'tight')}
-                          </span>
-                        </>
-                      ),
-                    },
-                  ]
-                : // a range with a deployed day shows the fact on it: its row keeps its place here
-                  codeShown
-                  ? [{ label: 'code', reserved: true as const }]
-                  : []),
-          ]}
-        />
+              ) : (
+                // a range with a deployed day: the line keeps its place on a day of none
+                '\u00a0'
+              )}
+            </div>
+          ) : null}
+        </>
       ) : (
         <span className="text-text">No capacity history in this range.</span>
       )}

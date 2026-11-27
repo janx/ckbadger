@@ -165,7 +165,7 @@ export function VmLaneTimeline({
   tipMs,
   tipEpoch,
 }: Props) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   // One readout for lane dots and strip dots (R6): hover names a version, a tap pins it.
   const readout = useDeploymentReadout();
   const { resolved: theme } = useTheme();

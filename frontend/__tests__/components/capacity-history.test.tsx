@@ -37,8 +37,11 @@ it('preserves single shannons, complete-day cutoff and shared capacity/transfer 
     />
   );
   const readout = screen.getByLabelText('History readout');
-  expect(readout).toHaveTextContent('100.00000013');
-  expect(readout).toHaveTextContent('39.00000013');
+  // re-pinned on purpose (polish 2026-11-26, 3.4): the readout reads at the head's precision, two
+  // short lines; a single shannon stays in the figure's title (it read 100.00000013 and the free
+  // 39.00000013 in a grid of eight-decimal pairs)
+  expect(readout).toHaveTextContent('held 100 CKB');
+  expect(readout.querySelector('[title="100.00000013 CKB"]')).not.toBeNull();
   // Lane P: the complete-day scope is the hover of the reading's day.
   expect(readout.querySelector('[title^="complete UTC+8 days through 2023-11-14"]')).not.toBeNull();
   // re-pinned (lane c2-assets): the range is the controls board's RangeSelect, a radio group whose
@@ -51,7 +54,7 @@ it('preserves single shannons, complete-day cutoff and shared capacity/transfer 
   // under a chart of no bar)
   expect(screen.queryByRole('img', { name: /per week/ })).toBeNull();
   expect(screen.queryByText('No data in this range.')).toBeNull();
-  expect(readout).toHaveTextContent('100.00000013');
+  expect(readout.querySelector('[title="100.00000013 CKB"]')).not.toBeNull();
 });
 // lane exactness, part B (the third read's S4): one name for a held point's parts on every route;
 // an API older than this page sent used and unused, and is refused by name, never read as a

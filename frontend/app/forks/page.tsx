@@ -536,7 +536,13 @@ export default function ForksPage() {
                   Fork history unavailable: {(overview.error as Error).message}
                 </p>
               ) : data && data.days.length ? (
-                <ForkDaysPlot days={data.days} pin={pin} />
+                <ForkDaysPlot
+                  days={data.days}
+                  pin={pin}
+                  // the instant the route states this node's switches are counted from (fix round,
+                  // G11: when its bulk sync finished; null where it states none)
+                  switchesSince={data.nodeRecord.observedSince}
+                />
               ) : (
                 <p className="text-text text-small">No completed fork days are indexed.</p>
               )
@@ -546,7 +552,11 @@ export default function ForksPage() {
               data &&
               data.days.length > 0 && (
                 <div data-role="reading">
-                  <ForkDaysReading days={data.days} pin={pin} />
+                  <ForkDaysReading
+                    days={data.days}
+                    pin={pin}
+                    switchesSince={data.nodeRecord.observedSince}
+                  />
                   <p className="text-text text-body max-w-measure mt-3.5">
                     Uncles are the complete record; this node sees only forks it had to switch.
                   </p>
@@ -733,9 +743,12 @@ export default function ForksPage() {
                   <Prose>
                     <p>
                       In the chart each grey bar is a day&apos;s uncle rate, its uncles over its
-                      blocks, against the dashed target of one in 40; under it, in jade on a scale
-                      of its own, this node&apos;s branch switches that day. Point at a day, or
-                      focus the chart and use ← → to step through the days.
+                      blocks, drawn from the dashed target of one in 40: up where the day was over
+                      it, down where under, on a scale centred on it; under it, in jade on a scale
+                      of its own, this node&apos;s branch switches that day, counted from the moment
+                      its bulk sync finished: the days before it are marked as not observed, and the
+                      day it began reads the time it began. Point at a day, or focus the chart and
+                      use ← → to step through the days.
                     </p>
                     {data && <p>Days: {data.scope}.</p>}
                   </Prose>
