@@ -28,9 +28,12 @@ describe('NetworkDistributions', () => {
             verifiedRetained: 7,
             sameNetworkReachable: 5,
             verifiedUnavailable: 2,
+            // re-pinned on purpose (polish 2026-11-26, 3.8): the versions are the 7 verified
+            // nodes' (they were 5 of 7, which the route never sends: its releases are counted
+            // from the same nodes), and the software list now refuses releases that are not
             versions: [
               { label: '0.114.0', count: 4 },
-              { label: '0.113.0', count: 1 },
+              { label: '0.113.0', count: 3 },
             ],
             countries: [
               { label: 'United States', count: 3 },
