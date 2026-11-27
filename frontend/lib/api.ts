@@ -6211,8 +6211,13 @@ export interface ForkEventRef {
   newTip: { number: number; hash: string };
 }
 export interface ForkNodeRecord {
-  observedSince: string | null;
-  observedSinceBlock: number | null;
+  /**
+   * The instant this node's branch switches are counted from, its store's bulk → live handoff
+   * (polish lane O; lane J's G11: it was `observedSince`); null while the store has not handed off.
+   */
+  switchesCountedFrom: string | null;
+  /** The chain tip the indexer recorded at that handoff. */
+  switchesCountedFromBlock: number | null;
   firstSwitchDetectedAt: string | null;
   switchesDeeperThanOneBlock: number;
   deepDetections: number;

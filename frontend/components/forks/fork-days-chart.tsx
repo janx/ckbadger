@@ -82,9 +82,9 @@ function ratePercent(day: Day): number | null {
 
 /**
  * What this node can say of `day`'s switches (fix round, G11), from `switchesSince`, the instant the
- * route states its switches are counted from (the node record's `observedSince`, when its bulk sync
- * finished; null where it states none: a store that went live without a bulk build records switches
- * with no such instant):
+ * route states its switches are counted from (the node record's `switchesCountedFrom`, its store's
+ * bulk → live handoff; null where it states none: a store that went live without a bulk build
+ * records switches with no such instant):
  * - `unknown`: no stated start: a recorded switch is said, a day without one claims nothing;
  * - `before`: a day before the start's UTC+8 day: not watched, its switches never counted;
  * - `from`: the start's day: watched from the start's time on;

@@ -26,8 +26,8 @@
   "unclesInWindow": 5,
   "canonicalBlocksInWindow": 2,
   "nodeRecord": {
-    "observedSince": "2025-07-31T20:00:00+00:00",
-    "observedSinceBlock": 9,
+    "switchesCountedFrom": "2025-07-31T20:00:00+00:00",
+    "switchesCountedFromBlock": 9,
     "firstSwitchDetectedAt": "2025-07-31T22:13:20+00:00",
     "switchesDeeperThanOneBlock": 0,
     "deepDetections": 0,

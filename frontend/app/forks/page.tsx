@@ -112,11 +112,11 @@ function nodeFigures(overview: Overview): TopicFigure[] {
  */
 function switchedSub(record: ForkNodeRecord): ReactNode {
   const parts: ReactNode[] = [
-    record.observedSince ? (
+    record.switchesCountedFrom ? (
       <>
         since{' '}
         <span className="text-text">
-          <NoBreak>{formatUtc8Date(record.observedSince)}</NoBreak>
+          <NoBreak>{formatUtc8Date(record.switchesCountedFrom)}</NoBreak>
         </span>
       </>
     ) : (
@@ -539,9 +539,9 @@ export default function ForksPage() {
                 <ForkDaysPlot
                   days={data.days}
                   pin={pin}
-                  // the instant the route states this node's switches are counted from (fix round,
-                  // G11: when its bulk sync finished; null where it states none)
-                  switchesSince={data.nodeRecord.observedSince}
+                  // the instant the route states this node's switches are counted from, in its own
+                  // field (polish lane O; fix round, G11); null where it states none
+                  switchesSince={data.nodeRecord.switchesCountedFrom}
                 />
               ) : (
                 <p className="text-text text-small">No completed fork days are indexed.</p>
@@ -555,7 +555,7 @@ export default function ForksPage() {
                   <ForkDaysReading
                     days={data.days}
                     pin={pin}
-                    switchesSince={data.nodeRecord.observedSince}
+                    switchesSince={data.nodeRecord.switchesCountedFrom}
                   />
                   <p className="text-text text-body max-w-measure mt-3.5">
                     Uncles are the complete record; this node sees only forks it had to switch.

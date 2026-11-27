@@ -316,7 +316,8 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       );
     });
 
-    // Re-pinned on purpose (fix round, G11): the start is the route's `observedSince`, which is
+    // Re-pinned on purpose (fix round, G11): the start is the route's `switchesCountedFrom` (it was
+    // `observedSince`; polish lane O), which is
     // when bulk sync finished; on a store that went live without a bulk build it is null while
     // switches are recorded. With no stated start the page draws no not-observed band and claims
     // nothing about a day it cannot know (it drew every day as not observed, and threw on a switch).
