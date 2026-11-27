@@ -57,13 +57,21 @@ import { unitText } from '@/components/ui/units';
 /**
  * The gene tables' columns (readability F3-e), the 13 px cells at 0.6 em a glyph and the 16 px
  * gap after every column but the last. A gene's name, its rule and what an object shows are
- * pattern text that ends in the one ellipsis (the row's title holds it): each holds 12 characters
- * at its minimum, the last column is the flexible one and takes what the container gives beyond
- * the sum. A byte range is whole: a DNA under 1,000 bytes, "bytes 999–999" (WIDEST_DNA_SPAN).
+ * pattern text, printed whole, wrapping between words (polish lane M, 6.4: they ended in an
+ * ellipsis): each holds 12 characters at its minimum, or its longest run that cannot break where
+ * that is longer (`geneTextFor`; fix round, READ-M M11: a longer name drew into the next column);
+ * the flexible columns take what the container gives beyond the sum. A byte range is whole: a DNA
+ * under 1,000 bytes, "bytes 999–999" (WIDEST_DNA_SPAN).
  */
 const GENE_TEXT_CHARS = 12;
 const geneText = (last = false) =>
   columnPx(textPx(GENE_TEXT_CHARS, fontPx('small')) + (last ? 0 : CELL_GAP_PX));
+/** A text column's minimum for these texts: 12 characters, or their longest unbreakable run. */
+const geneTextFor = (texts: readonly string[], last = false) =>
+  Math.max(
+    geneText(last),
+    columnPx(textPx(longestRun(texts), fontPx('small')) + (last ? 0 : CELL_GAP_PX))
+  );
 const geneSpanPx = (text: string) => columnPx(textPx(text.length, fontPx('small')) + CELL_GAP_PX);
 
 // ── F2 objects (round 2): the Object board's DNA section (OB-4, OB-5, OB-7, OB-8) ──
@@ -580,7 +588,7 @@ function ObjectDnaReading({
             {
               key: 'gene',
               label: 'gene',
-              minWidth: geneText(),
+              minWidth: geneTextFor(layout.genes.map((g) => g.name)),
               header: <span className="text-meta">gene</span>,
               render: (g) => (
                 <span className="leading-row block" style={{ color: g.owns ? g.color : undefined }}>
@@ -799,7 +807,7 @@ function PatternReading({
         {
           key: 'gene',
           label: 'gene',
-          minWidth: geneText(),
+          minWidth: geneTextFor(shown.map((row) => row.label)),
           header: <span className="text-meta">gene</span>,
           render: (row) => <span className={cn(cell, 'text-text-bright')}>{row.label}</span>,
         },

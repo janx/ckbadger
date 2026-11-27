@@ -951,3 +951,29 @@ describe('the lanes’ legend', () => {
     expect(legend.textContent!.length).toBeLessThanOrEqual(160);
   });
 });
+
+// Fix round (READ-M M11): a gene's name is the creator's text; its column holds its longest run
+// that cannot break (it kept 12 characters, and a longer name drew into the bytes column).
+describe('the gene name column', () => {
+  beforeEach(() => stubChartWidth(1200));
+  afterEach(() => vi.unstubAllGlobals());
+  it('is at least as wide as the longest gene name, in the blueprint and in an object’s DNA', () => {
+    const name = 'a_very_long_gene_name_of_33_chars';
+    const evidence: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    const step = evidence.currentPattern.status === 'dob' ? evidence.currentPattern.steps[0] : null;
+    if (step?.description.status !== 'supported') throw new Error('fixture');
+    step.description.genes[0].name = name;
+    render(
+      <>
+        <CurrentPatternEvidence pattern={evidence.currentPattern} />
+        <ObjectGeneticsEvidence evidence={evidence} subject="Spore" />
+      </>
+    );
+    const run = textPx(name.length, fontPx('small'));
+    for (const label of ['DOB blueprint', 'DNA genes']) {
+      const table = screen.getByRole('table', { name: label });
+      const [gene] = [...table.querySelectorAll('col')] as HTMLElement[];
+      expect(parseFloat(gene.style.minWidth), label).toBeGreaterThanOrEqual(run);
+    }
+  });
+});
