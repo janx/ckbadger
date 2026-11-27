@@ -91,8 +91,13 @@ const mockBlocksResponse = pagedRead({
       minerAddress: null,
       minerPool: null,
       minerMessage: null,
+      // its reward not paid yet: no paying block either (the fixture spread blockEvidence's
+      // `rewardPaidAtBlock` beside no reward, an answer that contradicts itself, which the rows
+      // now read through `rewardPayment`; polish lane H2)
       miningReward: null,
       miningRewardTxHash: null,
+      rewardPaidAtBlock: null,
+      rewardFinalizesAt: 8_775_650,
       hardforkActivation: null,
       compactTarget: '0x0',
       version: 0,
@@ -118,6 +123,8 @@ const mockBlocksResponse = pagedRead({
       minerMessage: null,
       miningReward: null,
       miningRewardTxHash: null,
+      rewardPaidAtBlock: null,
+      rewardFinalizesAt: 8_775_649,
       hardforkActivation: {
         id: 'mirana-2021',
         name: 'CKB Edition Mirana',
@@ -296,7 +303,10 @@ describe('BlocksPage · Blocks v3 board', () => {
     hardforkActivation: null,
     minerAddress: miner,
     minerPool: null,
+    // paid by the cellbase of N + 11, as the protocol pays it (`rewardPayment`)
     miningReward: '68432120795',
+    rewardFinalizesAt: number + 11,
+    rewardPaidAtBlock: number + 11,
     totalFees: '5060000',
     ...over,
     transactionsCount: over.transactionSizes.length,
@@ -332,6 +342,7 @@ describe('BlocksPage · Blocks v3 board', () => {
         transactionSizes: [355],
         proposalsCount: 0,
         miningReward: null,
+        rewardPaidAtBlock: null,
         rewardFinalizesAt: 20_828_904,
       }),
     ],
@@ -544,7 +555,16 @@ describe('BlocksPage · Blocks v3 board', () => {
     const table = await screen.findByRole('table', { name: 'Latest blocks' });
     const state = within(table).getByText('Not yet run');
     expect(state.className).not.toMatch(/text-text-dim|text-meta/);
-    const finality = within(table).getByRole('link', { name: '#20,828,905' }).parentElement!;
+    // re-pinned on purpose (polish lane H2): its paying block, #20,828,905, is one above the tip
+    // (#20,828,904): not mined, so no link; the cell says the blocks still to come
+    expect(within(table).queryByRole('link', { name: '#20,828,905' })).toBeNull();
+    const column = Array.from(table.querySelectorAll('th')).findIndex(
+      (th) => th.textContent === 'Reward, CKB'
+    );
+    const finality = table.querySelectorAll('tbody tr')[1].querySelectorAll('td')[
+      column
+    ].firstElementChild!;
+    expect(finality).toHaveTextContent(/^in 1 block$/);
     expect(finality.className).not.toMatch(/text-text-dim|text-meta/);
   });
 
@@ -1055,9 +1075,11 @@ describe('BlocksPage · Blocks v3 board', () => {
         ['counts', '4\u00a0proposals', null],
         ['reward', 'reward 684.32 CKB', null],
       ]);
-      // A reward not yet paid says where it will be.
+      // A reward not yet paid says where it is paid, in the block page's words (re-pinned on
+      // purpose, polish lane H2: "reward pays at #20,828,904"); its paying block is the tip here,
+      // mined, so a link
       expect(phoneLines(cards[1]).find((l) => l.key === 'reward')!.left).toBe(
-        'reward pays at #20,828,904'
+        'reward paid by the cellbase of #20,828,904'
       );
     });
 
@@ -1508,7 +1530,10 @@ describe('BlocksPage · the one clock (polish M2)', () => {
     hardforkActivation: null,
     minerAddress: miner,
     minerPool: null,
+    // paid by the cellbase of N + 11, as the protocol pays it (`rewardPayment`)
     miningReward: '68432120795',
+    rewardFinalizesAt: number + 11,
+    rewardPaidAtBlock: number + 11,
     totalFees: '5060000',
     size,
     overheadSize: 641,
@@ -1646,5 +1671,112 @@ describe('BlocksPage · the one clock (polish M2)', () => {
       'Unable to read blocks: the store is away'
     );
     expect(heights()).toEqual(['#104', '#103', '#102']);
+  });
+});
+
+// Polish lane H2 (finding 2.4, BRIEF-H2 point 3): a row says a block's reward as the block page
+// does, from the one reading of it (`rewardPayment`, lib/block-reward.ts). Block N's reward is paid
+// by the cellbase of N + 11; while that block is above the tip (N + confirmations − 1) it is not
+// mined, so it is no link (the row linked it, and the link opened a not-found page).
+describe('BlocksPage · a reward in the chain’s words (polish H2)', () => {
+  const at = (number: number, confirmations: number, over: Partial<Block> = {}): Block => ({
+    ...mockBlocksResponse.data[0],
+    number,
+    hash: `0x${number.toString(16).padStart(64, '0')}`,
+    confirmations,
+    miningReward: null,
+    miningRewardTxHash: null,
+    rewardPaidAtBlock: null,
+    rewardFinalizesAt: number + 11,
+    hardforkActivation: null,
+    ...over,
+  });
+  // tip #20,828,895: #20,828,893 is paid by #20,828,904, nine blocks on; #20,828,880 by
+  // #20,828,891, mined, its reward not served yet; #20,828,870 paid by #20,828,881
+  const pending = at(20_828_893, 3);
+  const due = at(20_828_880, 16);
+  const paid = at(20_828_870, 26, {
+    miningReward: '68432120795',
+    rewardPaidAtBlock: 20_828_881,
+  });
+  const page = pagedRead({
+    data: [pending, due, paid],
+    total: 20_828_894,
+    limit: 3,
+    hasMore: true,
+    nextCursor: '20828869',
+  });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getBlocks).mockResolvedValue(page);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('writes a reward not paid yet by the blocks still to come, its paying block no link, in the wide table', async () => {
+    render(<BlocksPage />);
+    const table = await screen.findByRole('table', { name: 'Latest blocks' });
+    const [p, d, done] = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[];
+    const rewardCell = (row: HTMLElement) =>
+      row.querySelectorAll('td')[
+        Array.from(table.querySelectorAll('th')).findIndex((th) => th.textContent === 'Reward, CKB')
+      ] as HTMLElement;
+    // pending: the block page's note, "in K blocks"; the block that will pay it is not mined
+    expect(rewardCell(p)).toHaveTextContent(/^in 9 blocks$/);
+    expect(within(rewardCell(p)).queryByRole('link')).toBeNull();
+    expect(within(p).queryByRole('link', { name: '#20,828,904' })).toBeNull();
+    // due: the paying block is mined, a link; its reward is not served yet
+    expect(rewardCell(d)).toHaveTextContent(/^in #20,828,891$/);
+    expect(within(rewardCell(d)).getByRole('link', { name: '#20,828,891' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/20828891'
+    );
+    // paid: its amount
+    expect(rewardCell(done)).toHaveTextContent('684.32120795');
+  });
+
+  it('writes the reward’s line on a phone in the block page’s words, its paying block a link only once mined', async () => {
+    atContainerWidth(358);
+    render(<BlocksPage />);
+    const [p, d, done] = await screen.findAllByTestId('block-row-mobile');
+    const line = (row: HTMLElement) => row.querySelector(':scope > [data-line="reward"]')!;
+    expect(phoneLines(p).find((l) => l.key === 'reward')!.left).toBe(
+      'reward paid by the cellbase of #20,828,904 · in 9 blocks'
+    );
+    expect(within(line(p) as HTMLElement).queryByRole('link')).toBeNull();
+    expect(phoneLines(d).find((l) => l.key === 'reward')!.left).toBe(
+      'reward paid by the cellbase of #20,828,891'
+    );
+    expect(
+      within(line(d) as HTMLElement).getByRole('link', { name: '#20,828,891' })
+    ).toHaveAttribute('href', '/mainnet/blocks/20828891');
+    expect(phoneLines(done).find((l) => l.key === 'reward')!.left).toBe('reward 684.32 CKB');
+  });
+
+  it('refuses a row whose reward contradicts itself, naming the block', async () => {
+    const wrong = at(20_828_893, 30, {
+      miningReward: '68432120795',
+      rewardPaidAtBlock: 20_828_905,
+    });
+    vi.mocked(api.getBlocks).mockResolvedValue(
+      pagedRead({
+        data: [wrong],
+        total: 20_828_894,
+        limit: 1,
+        hasMore: true,
+        nextCursor: '20828892',
+      })
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <ErrorBoundary fallbackRender={(e) => <p data-testid="refused">{e.message}</p>}>
+        <BlocksPage />
+      </ErrorBoundary>
+    );
+    expect(await screen.findByTestId('refused')).toHaveTextContent(
+      'Block 20,828,893: its reward is paid in #20,828,905, where the protocol pays it in #20,828,904'
+    );
   });
 });

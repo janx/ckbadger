@@ -12,6 +12,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { percentFigure } from '@/lib/format-unit';
 import { rewardPayment } from '@/lib/block-reward';
+import { inBlocksWords, PaidByCellbase, paidByWords } from '@/components/blocks/reward-payment';
 import { unitText } from '@/components/ui/units';
 
 type RewardBlock = Pick<
@@ -84,16 +85,11 @@ export function RewardBreakdown({
         ) : payment.kind === 'due' ? (
           // the paying block is mined: a link; its reward is not served yet (READ-F F2)
           <>
-            The reward is paid by the cellbase of{' '}
-            <Link look="inline" href={`/blocks/${payment.at}`}>
-              {formatBlockNumber(payment.at)}
-            </Link>
-            .
+            The reward is <PaidByCellbase payment={payment} />.
           </>
         ) : (
-          unitText(
-            `The reward is paid by the cellbase of ${formatBlockNumber(payment.at)}, in ${formatCount(payment.inBlocks, 'block')}.`
-          )
+          // the strip's words as a sentence (components/blocks/reward-payment.tsx)
+          unitText(`The reward is ${paidByWords(payment)}, ${inBlocksWords(payment)}.`)
         )}
       </p>
     );

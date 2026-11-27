@@ -40,7 +40,15 @@ import { formatCount } from '@/lib/format-count';
 import { useState } from 'react';
 import { FRESH_ROW_CLASS, useLiveHead } from '@/hooks/useLiveHead';
 import { NewRowsOver, NewRowsTop } from '@/components/ui/new-rows-line';
-import { unitNode } from '@/components/ui/units';
+import { unitNode, unitText } from '@/components/ui/units';
+import { rewardPayment } from '@/lib/block-reward';
+import {
+  inBlocksWords,
+  paidByWords,
+  PayingBlock,
+  RewardInBlocks,
+  PaidByCellbase,
+} from '@/components/blocks/reward-payment';
 import {
   PHONE_PART_GAP_PX,
   charPx,
@@ -194,31 +202,41 @@ export default function BlocksPage() {
       // epochs paid 1,917 CKB), and the gap. Its 1 px spare went (F3-e).
       minWidth: columnPx(textPx(WIDEST_BLOCK_REWARD.length, fontPx('small')) + CELL_GAP_PX),
       numeric: true,
-      render: (block) =>
-        block.miningReward === null ? (
-          // the cell's value and its block link, at the cell's 13 px (BRIEF-ink-size-roles item 2:
-          // the line was 12 px)
-          <span className="text-text">
-            {block.rewardFinalizesAt === null ? (
-              'Genesis'
-            ) : (
-              <>
-                in{' '}
-                <Link href={`/blocks/${block.rewardFinalizesAt}`} look="inline">
-                  {formatBlockNumber(block.rewardFinalizesAt)}
-                </Link>
-              </>
-            )}
-          </span>
-        ) : (
-          <CkbAmount
-            form="column"
-            shannons={parseShannons(block.miningReward, `block ${block.number} reward`)}
-            signed={false}
-            tone="plain"
-            unit={false}
-          />
-        ),
+      // A reward in the block page's words, from its one reading (`rewardPayment`; polish lane H2):
+      // its amount once paid; while its paying block is above the tip, the blocks still to come
+      // ("in 9 blocks", the strip's note), no link; once that block is mined and its reward not
+      // served yet, the block, a link. The cell holds 14 glyphs: the strip's whole sentence is the
+      // phone row's and the block page's.
+      render: (block) => {
+        const payment = rewardPayment(block);
+        switch (payment.kind) {
+          case 'none':
+            return <span className="text-text">Genesis</span>;
+          case 'paid':
+            return (
+              <CkbAmount
+                form="column"
+                shannons={payment.reward}
+                signed={false}
+                tone="plain"
+                unit={false}
+              />
+            );
+          case 'pending':
+            // the cell's value at the cell's 13 px (BRIEF-ink-size-roles item 2: it was 12 px)
+            return (
+              <span className="text-text">
+                <RewardInBlocks payment={payment} />
+              </span>
+            );
+          case 'due':
+            return (
+              <span className="text-text">
+                in <PayingBlock payment={payment} />
+              </span>
+            );
+        }
+      },
     },
     {
       key: 'fees',
@@ -470,28 +488,33 @@ function sizeText(block: Block): string {
   return `${block.size.toLocaleString('en-US')} B, ${block.overheadSize.toLocaleString('en-US')} B overhead`;
 }
 
+/**
+ * The reward's line of a phone row, in the block page's words from its one reading
+ * (`rewardPayment`; polish lane H2): "reward 684.32 CKB"; "reward paid by the cellbase of #N · in
+ * K blocks" while that block is above the tip (no link); "reward paid by the cellbase of #N", a
+ * link, once it is mined and the reward not served yet. The line has no end, so it breaks between
+ * its words, a height and a count whole, never after its dot.
+ */
 function reward(block: Block) {
-  if (block.miningReward !== null)
-    return (
-      <span className="whitespace-nowrap">
-        reward{' '}
-        <CkbAmount
-          form="summary"
-          shannons={parseShannons(block.miningReward, `block ${block.number} reward`)}
-          signed={false}
-          tone="plain"
-        />
-      </span>
-    );
-  if (block.rewardFinalizesAt === null) return 'Genesis';
-  return (
-    <span className="whitespace-nowrap">
-      reward pays at{' '}
-      <Link href={`/blocks/${block.rewardFinalizesAt}`} look="inline">
-        {formatBlockNumber(block.rewardFinalizesAt)}
-      </Link>
-    </span>
-  );
+  const payment = rewardPayment(block);
+  switch (payment.kind) {
+    case 'none':
+      return 'Genesis';
+    case 'paid':
+      return (
+        <span className="whitespace-nowrap">
+          reward <CkbAmount form="summary" shannons={payment.reward} signed={false} tone="plain" />
+        </span>
+      );
+    case 'pending':
+      return unitText(`reward ${paidByWords(payment)} · ${inBlocksWords(payment)}`);
+    case 'due':
+      return (
+        <>
+          reward <PaidByCellbase payment={payment} />
+        </>
+      );
+  }
 }
 
 /**
