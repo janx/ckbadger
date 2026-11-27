@@ -48,6 +48,12 @@ describe('a flow against its peak and the day before (polish 6.5)', () => {
   it('says nothing was recorded on an empty range', () => {
     expect(head('transaction-count', daily([])).sentence).toBe('No indexed observations yet.');
   });
+  // READ-O O10: the case was deleted with the record sentence, not re-pinned; one point has no
+  // peak to stand under and no day before (it read "At its peak.")
+  it('says the first day of a series is the first on record', () => {
+    expect(s(['5'])).toBe('The first day on record.');
+    expect(head('daily-deposit', daily(['5'])).sentence).toBe('The first day on record.');
+  });
   it('says how far under its peak and the change on the day before', () => {
     expect(s(['9', '4', '5'])).toBe(
       '44.44% under its peak of 9 transactions on 2026-11-16, and 1 transaction up on the day before.'

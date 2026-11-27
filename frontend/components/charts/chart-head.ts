@@ -138,6 +138,16 @@ function sameEveryDay(model: ChartModel): string {
 }
 
 /**
+ * A flow's sentence (a day's count or amount, a rate, a day's average: the heads that read a record
+ * "since" a date, polish lane O 6.5): the peak-and-change form, and on its first day the words those
+ * heads always had for one point (READ-O O10: it read "At its peak."): one day has no peak to stand
+ * under and no day before.
+ */
+function flowSentence(model: ChartModel): string {
+  return model.points.length === 1 ? 'The first day on record.' : peakSentence(model);
+}
+
+/**
  * A dated series against its peak (the board's hash rate; every dated chart since polish lane O,
  * 6.5: a flow's lede offered a record days old as a fact, "The highest since 2026-11-23"): how far
  * under the peak it is, as a share of the peak, and its change on the day before. A percentage states its peak, its
@@ -394,10 +404,10 @@ function listed(items: readonly string[]): string {
 }
 
 const HEADS: Record<string, HeadOf> = {
-  'transaction-count': (_, m) => dated(m, 'confirmed in a day', peakSentence),
-  'active-addresses': (_, m) => dated(m, 'active in a day', peakSentence),
-  'ckb-volume': (_, m) => dated(m, 'moved in a day', peakSentence),
-  'activity-volume': (_, m) => dated(m, 'recorded in a day', peakSentence),
+  'transaction-count': (_, m) => dated(m, 'confirmed in a day', flowSentence),
+  'active-addresses': (_, m) => dated(m, 'active in a day', flowSentence),
+  'ckb-volume': (_, m) => dated(m, 'moved in a day', flowSentence),
+  'activity-volume': (_, m) => dated(m, 'recorded in a day', flowSentence),
   'activity-type-breakdown': (_, m) => {
     const last = m.points.at(-1);
     if (!last) return dated(m, 'activities in a day, every kind', () => '');
@@ -463,7 +473,7 @@ const HEADS: Record<string, HeadOf> = {
     };
   },
   'total-deposit': (_, m) => dated(m, 'deposited in the Nervos DAO', peakSentence),
-  'daily-deposit': (_, m) => dated(m, 'deposited in a day', peakSentence),
+  'daily-deposit': (_, m) => dated(m, 'deposited in a day', flowSentence),
   'nominal-apc': (_, m) => {
     const first = m.points[0];
     const last = m.points.at(-1);
@@ -575,7 +585,7 @@ const HEADS: Record<string, HeadOf> = {
   // the weekly series is the share moved a day over the trailing 7 days, a 7-day average (3.5:
   // "moved in the week, 1.22 %" stood under the day's own 1.68 %)
   'capacity-turnover-ratio': (_, m) =>
-    dated(m, 'live capacity moved a day, 7-day average', peakSentence),
+    dated(m, 'live capacity moved a day, 7-day average', flowSentence),
   'address-cohort-retention': (_, m) => {
     // the complete cohorts: the newest one, the snapshot's month, is still filling (N6)
     const complete = m.points.slice(0, -1);
@@ -631,7 +641,7 @@ const HEADS: Record<string, HeadOf> = {
           : oneMiner(rows[0].value, window!.totalBlocks),
     };
   },
-  'average-block-time': (_, m) => dated(m, "block time, the day's average", peakSentence),
+  'average-block-time': (_, m) => dated(m, "block time, the day's average", flowSentence),
   'epoch-time-length': (_, m) => {
     const last = m.points.at(-1);
     return {
