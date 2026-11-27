@@ -2466,6 +2466,33 @@ describe('Address · the Nervos DAO deposits panel (polish H2)', () => {
     for (const row of rows) expect(row).toHaveClass('break-inside-avoid');
   });
 
+  // READ-H H8 (polish lane H2's fix round): the one-row case decided, not left to column
+  // balancing: a lone section whose list is one row keeps a fitted width, its head and its rule
+  // ending with its row (finding 4.4: "a table's rules end with its data"); from two rows it takes
+  // the row in two columns.
+  it('fits a lone holding section of one row to it, its head and rule ending with the row', async () => {
+    vi.mocked(api.getAddressHoldings).mockResolvedValue({
+      ...holdingsFixture,
+      depositCellsCount: 1,
+      holdings: { ...holdingsFixture.holdings, dao: 1, token: 0, identity: 0 },
+    });
+    vi.mocked(api.getAddressCells).mockResolvedValue(
+      pageFixture(addressDaoCellsFixture.slice(0, 1))
+    );
+    render(<AddressDetailPage />);
+    const dao = await daoPanel();
+    expect(dao).toHaveClass('lg:w-fit');
+    const row = await waitFor(() => {
+      const r = dao.querySelector('[data-dao-cell]');
+      expect(r).not.toBeNull();
+      return r!;
+    });
+    expect(row.parentElement!.className).not.toMatch(/columns-2/);
+    expect(dao.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^1 deposit · 0 withdrawal requests$/
+    );
+  });
+
   it('keeps two holding sections side by side, each list in one column', async () => {
     render(<AddressDetailPage />);
     const dao = await daoPanel();

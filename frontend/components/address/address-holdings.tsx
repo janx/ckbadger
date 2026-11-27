@@ -496,12 +496,15 @@ function HoldingSection({
   children,
   active,
   onActive,
+  fitted = false,
 }: {
   kind: AddressCellClass;
   summary: ReactNode;
   children: ReactNode;
   active: AddressCellClass | null;
   onActive: (v: AddressCellClass | null) => void;
+  /** As wide as what it holds from lg: a lone section of one row (READ-H H8). */
+  fitted?: boolean;
 }) {
   const cls = ADDRESS_CLASSES.find((c) => c.key === kind)!;
   return (
@@ -509,7 +512,11 @@ function HoldingSection({
       id={`holdings-${kind}`}
       data-holding-class={kind}
       data-highlighted={active === kind || undefined}
-      className={cn('min-w-0 transition-opacity', active && active !== kind && 'opacity-40')}
+      className={cn(
+        'min-w-0 transition-opacity',
+        fitted && 'lg:w-fit lg:max-w-full',
+        active && active !== kind && 'opacity-40'
+      )}
       onMouseEnter={() => onActive(kind)}
       onMouseLeave={() => onActive(null)}
       onFocus={() => onActive(kind)}
@@ -621,12 +628,19 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
   const held = lines.filter((c) => c.count > 0);
   // The Nervos DAO, token and identity sections stand two by two from lg; one that stands alone
   // takes the row, and its list flows in two columns, each a row as long as in a pair (polish
-  // lane H2, 4.4: the DAO panel alone took the left half, the right half empty).
-  const alone =
-    [holdings.holdings.dao, holdings.holdings.token, holdings.holdings.identity].filter(
-      (n) => n > 0
-    ).length === 1;
-  const listFlow = alone ? 'lg:columns-2 lg:gap-x-12' : undefined;
+  // lane H2, 4.4: the DAO panel alone took the left half, the right half empty). A lone section
+  // of one row is as wide as that row, its head and its rule ending with it (READ-H H8: two
+  // columns of one row left its rule at mid-page under a head across the page). Its rows are the
+  // holdings read's own counts, so the form is decided before any list is read.
+  const rowsOf: Record<'dao' | 'token' | 'identity', number> = {
+    dao: holdings.holdings.dao,
+    token: holdings.holdings.token,
+    identity: holdings.holdings.identity,
+  };
+  const inGrid = (['dao', 'token', 'identity'] as const).filter((k) => rowsOf[k] > 0);
+  const alone = inGrid.length === 1;
+  const fitted = (kind: 'dao' | 'token' | 'identity') => alone && rowsOf[kind] === 1;
+  const listFlow = alone && rowsOf[inGrid[0]] > 1 ? 'lg:columns-2 lg:gap-x-12' : undefined;
   const missing = lines.filter((c) => c.count === 0);
   return (
     <section aria-labelledby="holdings-heading" className="space-y-7">
@@ -783,6 +797,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
         {holdings.holdings.dao > 0 && (
           <HoldingSection
             kind="dao"
+            fitted={fitted('dao')}
             // its cells by kind; the CKB they hold is the balance's part "in Nervos DAO cells",
             // its one home in tier 1 (polish lane H2, 2.3: the head said it, then "Deposited")
             summary={
@@ -870,6 +885,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
         {holdings.holdings.token > 0 && (
           <HoldingSection
             kind="token"
+            fitted={fitted('token')}
             summary={
               <>
                 {holdings.holdings.token.toLocaleString('en-US')} kinds in{' '}
@@ -919,6 +935,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
         {holdings.holdings.identity > 0 && (
           <HoldingSection
             kind="identity"
+            fitted={fitted('identity')}
             summary={summary('identity')}
             active={active}
             onActive={setActive}
