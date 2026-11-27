@@ -8,7 +8,8 @@ import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import { exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
 import { ckbAmountText } from '@/lib/amount-form';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Labelled } from '@/components/ui/phone-row';
+import { SlotRow, type SlotLine } from '@/components/ui/slot-row';
 import { RowTag } from '@/components/ui/row-tag';
 import {
   getClusterDetailHref,
@@ -148,150 +149,128 @@ const INVENTORY_PHONE_HEAD_PX = phoneHead(
 const INVENTORY_MARK = { token: 'tokens', object: 'objects', identity: 'identities' } as const;
 
 /**
- * An inventory row on a phone (the phone-rows board, its tokens pane; objects and identities by its
- * rules): the class's mark, the name and the CKB its cells hold, the figure the list sorts by; what
- * it is and who uses it, named figures that wrap between them, an object collection's composition
- * chip held at the line's right edge (the owner's rule: on every row of an object list); the rest,
- * quiet. The cards from 560 px take the same three parts.
+ * An inventory row on a phone: the lists' one slot row (components/ui/slot-row.tsx; polish
+ * 2026-11-26, finding 7.1), every column of the table on its line and in its place, on every row:
+ * the class's mark, the name and the CKB its cells hold, the figure the list sorts by; then the
+ * class's facts, each line a start and an end held at its right edge. It was a run of named figures
+ * joined by "·" that wrapped where its strings ran out, its break points different on every row.
+ *
+ * - a token: its holders | its transfers; its supply (in its symbol: the symbol's tag said it a
+ *   second time) | its standard where it is not xUDT; CKB held ÷ occupied;
+ * - an object collection: its standard | its composition chip (the owner's rule: on every row of an
+ *   object list, held at the right edge as it was); its live objects, of the minted where they
+ *   differ | its holders; its activities, where the indexer has counted them | CKB held ÷ occupied;
+ * - an identity system: live | holders; ever registered | its standard where it is not its name;
+ *   the CKB its cells occupy.
+ *
+ * What a row leaves (a token's occupied CKB, the transfers of the last 24 h) is its title, as the
+ * table's row's.
  */
 function InventoryPhoneRow({ asset: a }: { asset: Asset }) {
   const standard = formatStandard(a.standard);
   const { held } = heldAndOccupied(a);
-  const identity = {
-    key: 'identity',
-    tone: 'head' as const,
-    left: (
-      <>
-        {/* its 12 px written as a class too, so the first line's measure reads it */}
-        <ClassMark kind={INVENTORY_MARK[a.assetType]} size={12} className="mr-1.5 h-3 w-3" />
+  const row = (facts: SlotLine[]) => (
+    <SlotRow
+      testId="inventory-row-mobile"
+      head={INVENTORY_PHONE_HEAD_PX}
+      keys={{ name: 'identity', bar: 'bar' }}
+      // its 12 px written as a class too, so the first line's measure reads it
+      lead={<ClassMark kind={INVENTORY_MARK[a.assetType]} size={12} className="mr-1.5 h-3 w-3" />}
+      indent="mark"
+      name={
         <AppLink href={assetHref(a)} look="key" className="font-medium">
           {(a.assetType === 'token' ? (a.name ?? a.symbol) : a.name) || (
             <Hash hash={a.id} size="tight" className="text-small" />
           )}
         </AppLink>
-      </>
-    ),
-    right: (
-      <span className="text-body text-text-bright">
-        {held === null ? (
+      }
+      figure={
+        held === null ? (
           'CKB held unavailable'
         ) : (
           <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
-        )}
-      </span>
-    ),
-  };
-  if (a.assetType === 'token') {
-    const supply = (
-      <Labelled key="supply" label="supply">
-        {a.totalSupply === null ? (
-          'unavailable'
-        ) : (
-          <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} />
-        )}
-        {a.symbol && ` ${a.symbol}`}
-      </Labelled>
-    );
-    return (
-      <PhoneRow
-        testId="inventory-row-mobile"
-        head={INVENTORY_PHONE_HEAD_PX}
-        lines={[
-          identity,
-          {
-            key: 'what',
-            tone: 'body',
-            left: (
-              <Dotted
-                parts={[
-                  a.name && a.symbol && <RowTag key="symbol">{a.symbol}</RowTag>,
-                  a.standard !== 'xudt' && a.standard !== 'xudt_compatible' && (
-                    <RowTag key="standard">{standard}</RowTag>
-                  ),
-                  <Counted key="h" value={a.holdersCount} noun="holders" one="holder" />,
-                  <Counted key="t" value={a.transfersCount} noun="transfers" one="transfer" />,
-                  hMultiplierPart(a),
-                ]}
-              />
-            ),
-          },
-          { key: 'figures', tone: 'quiet', left: <Dotted parts={[supply, occupiedPart(a)]} /> },
-        ]}
-      />
-    );
-  }
-  if (a.assetType === 'object') {
-    const composition = a.compositionTier ? (
-      <CompositionBadge tier={a.compositionTier} size="sm" />
-    ) : (
-      // the row's composition, its state where unread: the row's ink (BRIEF-ink-size-roles item 1)
-      <span>Composition unavailable</span>
-    );
-    return (
-      <PhoneRow
-        testId="inventory-row-mobile"
-        head={INVENTORY_PHONE_HEAD_PX}
-        lines={[
-          identity,
-          {
-            key: 'what',
-            tone: 'body',
-            hold: true,
-            left: (
-              <Dotted
-                parts={[
-                  <RowTag key="standard">{standard}</RowTag>,
-                  <Counted key="l" value={a.liveCount} noun="objects" one="object" />,
-                  <Counted key="h" value={a.holdersCount} noun="holders" one="holder" />,
-                  // Round 3 (contracts L2): a count the indexer has not derived yet says nothing.
-                  a.activitiesCount === null ? null : (
-                    <Counted key="a" value={a.activitiesCount} noun="activities" one="activity" />
-                  ),
-                ]}
-              />
-            ),
-            right: composition,
-          },
-          {
-            key: 'figures',
-            tone: 'quiet',
-            left: (
-              <Dotted
-                parts={[
-                  <Counted key="m" value={a.totalSupply} noun="minted" />,
-                  occupiedPart(a),
-                  hMultiplierPart(a),
-                ]}
-              />
-            ),
-          },
-        ]}
-      />
-    );
-  }
-  return (
-    <PhoneRow
-      testId="inventory-row-mobile"
-      head={INVENTORY_PHONE_HEAD_PX}
-      lines={[
-        identity,
-        {
-          key: 'what',
-          tone: 'body',
-          left: (
-            <Dotted
-              parts={[
-                a.name !== standard && <RowTag key="standard">{standard}</RowTag>,
-                <Counted key="l" value={a.liveCount} noun="live" />,
-                <Counted key="e" value={a.totalSupply} noun="ever registered" />,
-                <Counted key="h" value={a.holdersCount} noun="holders" one="holder" />,
-              ]}
-            />
-          ),
-        },
-        { key: 'figures', tone: 'quiet', left: <Dotted parts={[occupiedPart(a)]} /> },
-      ]}
+        )
+      }
+      facts={facts}
     />
+  );
+  if (a.assetType === 'token')
+    return row([
+      {
+        key: 'counts',
+        start: <Counted value={a.holdersCount} noun="holders" one="holder" />,
+        end: <Counted value={a.transfersCount} noun="transfers" one="transfer" />,
+      },
+      {
+        key: 'supply',
+        start: (
+          <Labelled label="supply">
+            {a.totalSupply === null ? (
+              'unavailable'
+            ) : (
+              <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} />
+            )}
+            {a.symbol && ` ${a.symbol}`}
+          </Labelled>
+        ),
+        end: a.standard !== 'xudt' && a.standard !== 'xudt_compatible' && (
+          <RowTag>{standard}</RowTag>
+        ),
+      },
+      { key: 'ratio', start: hMultiplierPart(a) },
+    ]);
+  if (a.assetType === 'object')
+    return row([
+      {
+        key: 'kind',
+        start: <RowTag>{standard}</RowTag>,
+        end: a.compositionTier ? (
+          <CompositionBadge tier={a.compositionTier} size="sm" />
+        ) : (
+          // the row's composition, its state where unread: the row's ink (BRIEF-ink-size-roles item 1)
+          <span>Composition unavailable</span>
+        ),
+      },
+      {
+        key: 'counts',
+        tone: 'body',
+        start: <LiveObjects asset={a} />,
+        end: <Counted value={a.holdersCount} noun="holders" one="holder" />,
+      },
+      {
+        key: 'activity',
+        // Round 3 (contracts L2): a count the indexer has not derived yet says nothing.
+        start:
+          a.activitiesCount === null ? null : (
+            <Counted value={a.activitiesCount} noun="activities" one="activity" />
+          ),
+        end: hMultiplierPart(a),
+      },
+    ]);
+  return row([
+    {
+      key: 'counts',
+      start: <Counted value={a.liveCount} noun="live" />,
+      end: <Counted value={a.holdersCount} noun="holders" one="holder" />,
+    },
+    {
+      key: 'registered',
+      start: <Counted value={a.totalSupply} noun="ever registered" />,
+      end: a.name !== standard && <RowTag>{standard}</RowTag>,
+    },
+    { key: 'occupied', start: occupiedPart(a) },
+  ]);
+}
+
+/** A collection's live objects, of the minted where they differ ("2,712 of 2,811 objects"). */
+function LiveObjects({ asset: a }: { asset: Asset }) {
+  const differs =
+    a.liveCount !== null && a.totalSupply !== null && String(a.liveCount) !== a.totalSupply;
+  if (!differs) return <Counted value={a.liveCount} noun="objects" one="object" />;
+  return (
+    <Labelled label="objects" after>
+      <AssetCount value={a.liveCount} /> of <AssetCount value={a.totalSupply} />
+    </Labelled>
   );
 }
 

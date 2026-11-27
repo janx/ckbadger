@@ -47,13 +47,15 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
     ]);
   });
 
-  it('holds each end at its line’s right edge and keeps every fact one unit, never broken', () => {
+  // A fact keeps its own units (a Labelled figure is one); a phrase breaks between its words
+  // inside its own part (the scripts' "upgradable by a multisig or one key"), never into the end's.
+  it('holds each end at its line’s right edge, the start wrapping beside it in its own part', () => {
     row();
     const counts = screen.getByTestId('slot').querySelector('[data-line="counts"]')!;
     // the start wraps beside the held end (PhoneRow's hold), the end keeps the right edge
-    expect(counts.querySelector('[data-part="left"]')).toHaveClass('basis-0');
-    for (const part of counts.querySelectorAll('[data-slot]'))
-      expect(part).toHaveClass('whitespace-nowrap');
+    expect(counts.querySelector('[data-part="left"]')).toHaveClass('basis-0', 'min-w-min');
+    expect(counts.querySelector('[data-part="right"]')).toHaveClass('ml-auto');
+    expect(counts.querySelectorAll('[data-slot]')).toHaveLength(2);
   });
 
   it('starts every line after the lead, at one left edge', () => {

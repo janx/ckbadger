@@ -1,7 +1,6 @@
 import { afterEach, vi } from 'vitest';
 import {
   atContainerWidth,
-  dottedItems,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
@@ -761,13 +760,19 @@ describe('Inventory phone rows (boards L3, L4)', () => {
     render(<InventoryRows assetType="token" rows={[asset]} />);
     expect(screen.queryByRole('table')).toBeNull();
     const [row] = screen.getAllByTestId('inventory-row-mobile');
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the lists' one slot row, each field
+    // on its line and in its place; the occupied CKB is the row's title, not a column (it ended
+    // the quiet line), and the symbol is the supply's unit (its tag said it a second time)
     expect(phoneLines(row).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['identity', 'head', 'Token', '100 CKB'],
-      ['what', 'body', 'T · 2 holders · 4 transfers · CKB held ÷ occupied ×1.63', null],
-      // the supply and the occupied CKB with its exact share, in a phone row's summary form
-      // (readability R5; each cut figure has its exact value in its title)
-      ['figures', 'quiet', 'supply 1 T · 61 CKB occupied (60.99%)', null],
+      ['counts', 'body', '2 holders', '4 transfers'],
+      // the supply in a phone row's summary form (readability R5; its exact value its title)
+      ['supply', 'quiet', 'supply 1 T', null],
+      ['ratio', 'quiet', 'CKB held ÷ occupied ×1.63', null],
     ]);
+    expect(row.getAttribute('title') ?? row.closest('[title]')?.getAttribute('title')).toMatch(
+      /61 CKB occupied \(60\.99%\)/
+    );
     expect(row.querySelector('.truncate')).toBeNull();
   });
 
@@ -777,10 +782,12 @@ describe('Inventory phone rows (boards L3, L4)', () => {
     atContainerWidth(608);
     render(<InventoryRows assetType="token" rows={[asset]} />);
     const [row] = screen.getAllByTestId('inventory-row-mobile');
+    // re-pinned on purpose (polish 7.1): the slot row's lines at 608 px too
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', 'Token', '100 CKB'],
-      ['what', 'T · 2 holders · 4 transfers · CKB held ÷ occupied ×1.63', null],
-      ['figures', 'supply 1 T · 61 CKB occupied (60.99%)', null],
+      ['counts', '2 holders', '4 transfers'],
+      ['supply', 'supply 1 T', null],
+      ['ratio', 'CKB held ÷ occupied ×1.63', null],
     ]);
   });
 
@@ -793,11 +800,13 @@ describe('Inventory phone rows (boards L3, L4)', () => {
     render(<InventoryRows assetType="object" rows={[spore]} />);
     const [row] = screen.getAllByTestId('inventory-row-mobile');
     const lines = phoneLines(row);
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the slot row; the composition chip
+    // keeps its line's right edge, the minted figure stands with the live ones where they differ
     expect(lines.map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', 'Wyltek Founding Members', '100 CKB'],
-      ['what', 'Spore · 93 objects · 32 holders · 95 activities', 'Pure CKB'],
-      // a phone row's summary form (R5: was "100.00000001")
-      ['figures', '93 minted · 61 CKB occupied (60.99%) · CKB held ÷ occupied ×1.63', null],
+      ['kind', 'Spore', 'Pure CKB'],
+      ['counts', '93 objects', '32 holders'],
+      ['activity', '95 activities', 'CKB held ÷ occupied ×1.63'],
     ]);
     expect(row.querySelector('[data-composition="pure_ckb"]')).not.toBeNull();
   });
@@ -822,11 +831,13 @@ describe('Inventory phone rows (boards L3, L4)', () => {
       />
     );
     const [row] = screen.getAllByTestId('inventory-row-mobile');
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the slot row
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '.bit', '100 CKB'],
-      ['what', '5 live · 9 ever registered · 2 holders', null],
+      ['counts', '5 live', '2 holders'],
+      ['registered', '9 ever registered', null],
       // a phone row's summary form (readability R5: was "100.00000001")
-      ['figures', '61 CKB occupied (60.99%)', null],
+      ['occupied', '61 CKB occupied (60.99%)', null],
     ]);
   });
 });
@@ -872,21 +883,27 @@ describe('the inventory phone rows on the phone-rows board (lane D4)', () => {
       />
     );
     const [token, sudt] = screen.getAllByTestId('inventory-row-mobile');
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the slot row, every field in its place
     expect(lines(token)).toEqual([
       ['identity', 'head', 'Token', '100 CKB'],
-      ['what', 'body', 'T · 2 holders · 4 transfers · CKB held ÷ occupied ×1.63', null],
-      ['figures', 'quiet', 'supply 1 T · 61 CKB occupied (60.99%)', null],
+      ['counts', 'body', '2 holders', '4 transfers'],
+      ['supply', 'quiet', 'supply 1 T', null],
+      ['ratio', 'quiet', 'CKB held ÷ occupied ×1.63', null],
     ]);
-    expect(phoneLines(sudt)[1].left).toBe(
-      'T · sUDT · 2 holders · 4 transfers · CKB held ÷ occupied ×15,019.09'
-    );
+    expect(
+      phoneLines(sudt)
+        .slice(2)
+        .map((l) => [l.left, l.right])
+    ).toEqual([
+      ['supply 1 T', 'sUDT'],
+      ['CKB held ÷ occupied ×15,019.09', null],
+    ]);
     const labels = Array.from(token.querySelectorAll('[data-role="figure-label"]'));
     expect(labels.map((l) => l.textContent)).toEqual([
       'holders',
       'transfers',
-      'CKB held ÷ occupied',
       'supply',
-      'occupied',
+      'CKB held ÷ occupied',
     ]);
     for (const label of labels) expect(inkOf(label)).toBe('text-text-dim');
     expect(token.querySelector('[data-line="identity"] > [data-part="right"] > *')).toHaveClass(
@@ -899,18 +916,15 @@ describe('the inventory phone rows on the phone-rows board (lane D4)', () => {
     atContainerWidth(358);
     render(<InventoryRows assetType="object" rows={[spore]} />);
     const [row] = screen.getAllByTestId('inventory-row-mobile');
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the slot row
     expect(lines(row)).toEqual([
       ['identity', 'head', 'Wyltek Founding Members', '100 CKB'],
-      ['what', 'body', 'Spore · 93 objects · 32 holders · 95 activities', 'Pure CKB'],
-      [
-        'figures',
-        'quiet',
-        '93 minted · 61 CKB occupied (60.99%) · CKB held ÷ occupied ×1.63',
-        null,
-      ],
+      ['kind', 'body', 'Spore', 'Pure CKB'],
+      ['counts', 'body', '93 objects', '32 holders'],
+      ['activity', 'quiet', '95 activities', 'CKB held ÷ occupied ×1.63'],
     ]);
     // the chip holds line 2's right edge: the line does not wrap it under its figures
-    const what = row.querySelector('[data-line="what"]')!;
+    const what = row.querySelector('[data-line="kind"]')!;
     // re-pinned on purpose (lane p-assets, review of C and D logic SHOULD 4): a held line wraps by
     // its own rule, the chip under the left only where it and the left's widest item cannot share
     // the line (its left part's basis nothing, its least width its min-content; it was flex-nowrap)
@@ -937,16 +951,15 @@ describe('the inventory phone rows on the phone-rows board (lane D4)', () => {
       />
     );
     const [row] = screen.getAllByTestId('inventory-row-mobile');
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the slot row, each count in its place
+    // (they were a separated list that wrapped between them)
     expect(lines(row)).toEqual([
       ['identity', 'head', '.bit', '100 CKB'],
-      ['what', 'body', '5 live · 9 ever registered · 2 holders', null],
-      ['figures', 'quiet', '61 CKB occupied (60.99%)', null],
+      ['counts', 'body', '5 live', '2 holders'],
+      ['registered', 'quiet', '9 ever registered', null],
+      ['occupied', 'quiet', '61 CKB occupied (60.99%)', null],
     ]);
-    expect(dottedItems(row.querySelector('[data-line="what"]')!)).toEqual([
-      '5 live',
-      '9 ever registered',
-      '2 holders',
-    ]);
+    expect(row.querySelector('[data-dotted]')).toBeNull();
   });
 
   // The board's head(): the class's mark and its 6 px (18), an 18-character name at the key's
@@ -1006,8 +1019,98 @@ describe('the inventory writes the route’s H-multiplier, cut by the route, nev
     render(<InventoryRows assetType="token" rows={rows} />);
     const [first, second] = screen.getAllByTestId('inventory-row-mobile');
     // re-pinned on purpose (lane p-assets): the ratio named in words, "CKB held ÷ occupied" (was
-    // "H-mult.")
-    expect(phoneLines(first)[1].left).toMatch(/ · CKB held ÷ occupied ×1\.00$/);
-    expect(phoneLines(second)[1].left).toMatch(/ · CKB held ÷ occupied ×15,019\.09$/);
+    // "H-mult."). Re-pinned again (polish 7.1): on its own line of the slot row
+    expect(phoneLines(first)[3].left).toBe('CKB held ÷ occupied ×1.00');
+    expect(phoneLines(second)[3].left).toBe('CKB held ÷ occupied ×15,019.09');
+  });
+});
+
+// Polish 2026-11-26, finding 7.1: a phone row was a run of named figures that wrapped anywhere
+// (`USDC · sUDT · 833 holders / 19,010 transfers · CKB held ÷ occupied ×2.71`; an object's row five
+// or six lines, its break points different on every row). The inventory's rows are the lists' one
+// slot row (components/ui/slot-row.tsx): every field on its line, at its line's start or held at
+// its end, on every row of the list.
+describe('the inventory’s phone rows: every field on its line and in its place (polish 7.1)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const slots = (row: HTMLElement) => phoneLines(row).map((l) => [l.key, l.left, l.right]);
+
+  it('writes a token as name and CKB · holders | transfers · supply | standard · the ratio', () => {
+    atContainerWidth(358);
+    render(
+      <InventoryRows
+        assetType="token"
+        rows={[asset, { ...asset, id: '0x' + 'ef'.repeat(32), standard: 'sudt' }]}
+      />
+    );
+    const [token, sudt] = screen.getAllByTestId('inventory-row-mobile');
+    expect(slots(token)).toEqual([
+      ['identity', 'Token', '100 CKB'],
+      ['counts', '2 holders', '4 transfers'],
+      ['supply', 'supply 1 T', null],
+      ['ratio', 'CKB held ÷ occupied ×1.63', null],
+    ]);
+    expect(slots(sudt)[2]).toEqual(['supply', 'supply 1 T', 'sUDT']);
+    // no field joined to another by a separator that wraps where its strings run out
+    expect(token.querySelector('[data-dotted]')).toBeNull();
+  });
+
+  it('writes a collection as name and CKB · standard | composition · objects | holders · activities | ratio', () => {
+    atContainerWidth(358);
+    render(
+      <InventoryRows
+        assetType="object"
+        rows={[
+          {
+            ...asset,
+            assetType: 'object',
+            standard: 'spore',
+            name: 'Reem',
+            symbol: null,
+            holdersCount: 917,
+            liveCount: 2712,
+            totalSupply: '2811',
+            activitiesCount: 3014,
+            compositionTier: 'btc_ckb',
+          },
+        ]}
+      />
+    );
+    const [row] = screen.getAllByTestId('inventory-row-mobile');
+    expect(slots(row)).toEqual([
+      ['identity', 'Reem', '100 CKB'],
+      ['kind', 'Spore', 'BTC+CKB'],
+      ['counts', '2,712 of 2,811 objects', '917 holders'],
+      ['activity', '3,014 activities', 'CKB held ÷ occupied ×1.63'],
+    ]);
+    expect(row.querySelector('[data-line="kind"] [data-composition="btc_ckb"]')).not.toBeNull();
+  });
+
+  it('writes an identity system as name and CKB · live | holders · registered | standard · occupied', () => {
+    atContainerWidth(358);
+    render(
+      <InventoryRows
+        assetType="identity"
+        rows={[
+          {
+            ...asset,
+            assetType: 'identity',
+            standard: 'dotbit',
+            name: '.bit',
+            liveCount: 5,
+            totalSupply: '9',
+          },
+        ]}
+      />
+    );
+    const [row] = screen.getAllByTestId('inventory-row-mobile');
+    expect(slots(row)).toEqual([
+      ['identity', '.bit', '100 CKB'],
+      ['counts', '5 live', '2 holders'],
+      ['registered', '9 ever registered', null],
+      ['occupied', '61 CKB occupied (60.99%)', null],
+    ]);
   });
 });

@@ -51,9 +51,10 @@ const BAR_FIGURE = 'text-text text-small inline-block w-[7ch] text-right';
  * reader scans down a column of a phone list as down a table's: a row was a run of facts joined by
  * "·" that broke wherever its strings ran out (`USDC · sUDT · 833 holders / 19,010 transfers`).
  *
- * A fact is one unit (`whitespace-nowrap`): never broken inside, never wrapped into its
- * neighbour's place. Where a start and its end cannot share a line, the end goes under the start at
- * the right edge (PhoneRow's `hold`), still at its edge. A bar is always the list's one track,
+ * A fact keeps its own units (a `Labelled` figure is one, never broken inside; words break between
+ * them, as in a table's cell) and never runs into its neighbour's place: the start wraps inside its
+ * own part beside the end, which is held at the right edge; where the start's widest unit and the
+ * end cannot share a line, the end goes under it at the right edge (PhoneRow's `hold`). A bar is always the list's one track,
  * `PHONE_SHARE_TRACK`, the same length on every row (the scripts' bars grew with what their line
  * left them). Built on PhoneRow, so a row is read as every phone row is (`data-line`,
  * `data-part`, the stated first line `head`).
@@ -87,11 +88,7 @@ export function SlotRow({
 }) {
   if (facts.length > 3) throw new Error('a slot row holds at most three lines of facts');
   const at = (node: ReactNode) => <span className={cn('inline-flex', INDENT[indent])}>{node}</span>;
-  const slot = (node: ReactNode) => (
-    <span data-slot="" className="whitespace-nowrap">
-      {node}
-    </span>
-  );
+  const slot = (node: ReactNode) => <span data-slot="">{node}</span>;
   const lines: PhoneLine[] = [
     {
       key: keys.name,
