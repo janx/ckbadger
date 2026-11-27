@@ -913,9 +913,12 @@ describe('Collection holders on the token’s board (lane K, 4.3)', () => {
     render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="share" />);
     const bar = await screen.findByRole('img', { name: /^Share of objects:/ });
     // 2,159 of the next nine, 359 of the other 171
-    // the next nine hold 1,800 (35.71%), the other 171 hold 359 (7.12%)
+    // the next nine hold 1,800 (35.71%), the other 171 hold 359 (7.12%); re-pinned on purpose
+    // (polish lane L, 6.1): the three are a partition of the live objects, so they read as parts of
+    // 100: the cuts 57.16 + 35.71 + 7.12 leave a hundredth, the next nine's (35.714…, the largest
+    // remainder); the table's row states the largest holder alone, its own cut
     expect(bar).toHaveAccessibleName(
-      'Share of objects: Largest holder 57.16%, Next 9 35.71%, Other 171 7.12%'
+      'Share of objects: Largest holder 57.16%, Next 9 35.72%, Other 171 7.12%'
     );
     const table = screen.getByRole('table', { name: 'Top 10 collection holders' });
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('2,88157.16%');
