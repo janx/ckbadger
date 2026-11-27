@@ -820,21 +820,6 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
         );
     }
     batch.commit().unwrap();
-    // live cells use the first version by its data1 hash (polish lane O: a version's lanes are the
-    // hash types live cells use it with)
-    store
-        .put_script_reference_info_direct(
-            2,
-            &version_hash,
-            &ckbadger_store::ScriptReferenceInfo {
-                reference_hash: version_hash.clone(),
-                hash_type: 2,
-                lock_cells_count: 1,
-                lock_live_cells_count: 1,
-                ..Default::default()
-            },
-        )
-        .unwrap();
 
     let mut config = test_config(store.clone());
     let rpc = MockServer::start().await;
@@ -864,12 +849,9 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
     assert_eq!(marks[0]["blockNumber"], 10);
     assert_eq!(marks[0]["timestampMs"], 1_700_000_000_000i64);
     assert_eq!(marks[0]["epochNumber"], 42);
-    // CH-40 / CH-42, re-pinned on purpose (polish lane O): the hash types live cells use the
-    // version with, VM lane order (it was the ones it is registered under, ["type", "data1"]: its
-    // Type ID reference has no live cell); no live cell uses the second
-    assert_eq!(marks[0]["liveHashTypes"], serde_json::json!(["data1"]));
-    assert_eq!(marks[1]["liveHashTypes"], serde_json::json!([]));
-    assert!(marks[0].get("hashTypes").is_none(), "{body}");
+    // CH-40 / CH-42: the hash types the version is registered under, VM lane order.
+    assert_eq!(marks[0]["hashTypes"], serde_json::json!(["type", "data1"]));
+    assert_eq!(marks[1]["hashTypes"], serde_json::json!([]));
     assert_eq!(marks[1]["versionName"], "Known Lock v3");
     assert_eq!(
         marks[1]["versionHash"],
@@ -5487,11 +5469,10 @@ async fn redesign_fork_detail_reads_retained_orphan_blocks_and_transactions() {
     assert_eq!(json["orphanedTransactions"][0]["totalCapacity"], "123456");
 }
 
-/// CH-41: the Hardforks page's VM lanes say, per reference hash_type (type / data1 / data2 /
-/// data), how many known script versions live cells use that way and how many live cells use
-/// them. Re-pinned on purpose (polish lane O): from what live cells use, every observed reference
-/// form with a live cell resolved to the binary it runs by the one resolver; it was the registry's
-/// declared reference forms, so 204 known versions "registered under no hash type" had no lane.
+/// CH-41: the Hardforks page's VM lanes say, per reference hash_type
+/// (type / data1 / data2 / data), how many registered script versions are
+/// referenced that way and how many live cells reference them — from the
+/// registry's reference forms and their persisted per-form live counters.
 #[tokio::test]
 async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     use ckbadger_store::ScriptReferenceInfo;
@@ -5503,32 +5484,17 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
         &ScriptFamilyInfo {
             family_id: "lanes".into(),
             name: "Lanes".into(),
-            versions_count: 3,
+            versions_count: 2,
             ..Default::default()
         },
     );
-    let (v1, v2, v3, unknown) = (
-        vec![0x01; 32],
-        vec![0x02; 32],
-        vec![0x03; 32],
-        vec![0x04; 32],
-    );
-    let (ref_a, ref_c, ref_d) = (vec![0xa1; 32], vec![0xc1; 32], vec![0xd1; 32]);
-    for (version, references, type_ids) in [
-        // a Type ID deployment: its reference observed, bound to the binary below
+    let (ref_a, ref_b, ref_c) = (vec![0xa1; 32], vec![0xb1; 32], vec![0xc1; 32]);
+    for (version, references) in [
+        (vec![0x01; 32], vec![(ref_a.clone(), 1u8)]),
         (
-            v1.clone(),
-            vec![(ref_a.clone(), 1u8)],
-            vec![(ref_a.clone(), 5i64)],
+            vec![0x02; 32],
+            vec![(ref_b.clone(), 2u8), (ref_c.clone(), 1u8)],
         ),
-        // registered by data1 and by a type reference no live cell uses
-        (
-            v2.clone(),
-            vec![(v2.clone(), 2u8), (ref_c.clone(), 1u8)],
-            vec![],
-        ),
-        // registered under no hash type: the case of the 204, which live cells use by data
-        (v3.clone(), vec![], vec![]),
     ] {
         batch.put_script_version(
             &version,
@@ -5536,34 +5502,12 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
                 version_hash: version.clone(),
                 family_id: Some("lanes".into()),
                 registered_references: references,
-                type_id_deployments: type_ids,
                 ..Default::default()
             },
         );
     }
-    // a binary of no family: not a known version
-    batch.put_script_version(
-        &unknown,
-        &ScriptVersionInfo {
-            version_hash: unknown.clone(),
-            ..Default::default()
-        },
-    );
     batch.commit().unwrap();
-    store
-        .put_script_reference_to_version_direct(1, &ref_a, &v1)
-        .unwrap();
-    for (hash_type, reference, lock_live, type_live) in [
-        (1u8, &ref_a, 5, 2),
-        (2u8, &v2, 3, 0),
-        (0u8, &v3, 4, 0),
-        // no live cell: places nothing
-        (1u8, &ref_c, 0, 0),
-        // a binary of no family: counted nowhere
-        (2u8, &unknown, 9, 0),
-        // a type reference that runs no binary (no live code cell, no Type ID lineage)
-        (1u8, &ref_d, 6, 0),
-    ] {
+    for (hash_type, reference, lock_live, type_live) in [(1u8, &ref_a, 5, 2), (2u8, &ref_b, 3, 0)] {
         store
             .put_script_reference_info_direct(
                 hash_type,
@@ -5590,10 +5534,10 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     assert_eq!(
         body["hashTypeLanes"],
         serde_json::json!([
-            {"hashType": "type", "knownVersions": 1, "liveReferences": "7"},
+            {"hashType": "type", "knownVersions": 2, "liveReferences": "7"},
             {"hashType": "data1", "knownVersions": 1, "liveReferences": "3"},
             {"hashType": "data2", "knownVersions": 0, "liveReferences": "0"},
-            {"hashType": "data", "knownVersions": 1, "liveReferences": "4"},
+            {"hashType": "data", "knownVersions": 0, "liveReferences": "0"},
         ]),
         "{body}"
     );

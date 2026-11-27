@@ -167,7 +167,7 @@ describe('HardforksPage', () => {
       hashTypeLanes: lanes,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
-        liveHashTypes: [],
+        hashTypes: [],
       })),
     });
     render(<HardforksPage />);
@@ -305,7 +305,7 @@ describe('HardforksPage', () => {
       hashTypeLanes: lanes,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
-        liveHashTypes: [],
+        hashTypes: [],
       })),
     });
     render(<HardforksPage />);
@@ -343,14 +343,14 @@ describe('HardforksPage', () => {
           versionName: 'Omni Lock',
           versionHash: `0x${'c'.repeat(64)}`,
           timestampMs: Date.parse('2024-02-01T00:00:00+08:00'),
-          liveHashTypes: ['data1'],
+          hashTypes: ['data1'],
         },
         {
           ...base,
           versionName: 'xUDT',
           versionHash: `0x${'b'.repeat(64)}`,
           timestampMs: Date.parse('2024-01-08T12:00:00+08:00'),
-          liveHashTypes: ['data1'],
+          hashTypes: ['data1'],
         },
       ],
     });
@@ -390,7 +390,7 @@ describe('HardforksPage', () => {
       versionName: 'AlwaysSuccess',
       versionHash: `0x${'a'.repeat(64)}`,
       timestampMs,
-      liveHashTypes: ['data1'],
+      hashTypes: ['data1'],
     });
 
     for (const [label, tipMs] of [
@@ -717,7 +717,7 @@ describe('HardforksPage', () => {
       consensusFeatures: features,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
-        liveHashTypes: [],
+        hashTypes: [],
       })),
     });
     const { container } = render(<HardforksPage />);
@@ -801,7 +801,7 @@ describe('HardforksPage', () => {
       hashTypeLanes: lanes,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
-        liveHashTypes: [],
+        hashTypes: [],
       })),
     });
     render(<HardforksPage />);
@@ -811,8 +811,7 @@ describe('HardforksPage', () => {
       (_, el) =>
         el?.tagName === 'P' &&
         el.textContent!.replace(/\u00a0/g, ' ') ===
-          // re-pinned on purpose (polish lane O): the versions no live cell uses
-          '2 known script versions are used by no live cell, so no lane holds them.'
+          '2 known script versions are registered under no hash type, so no lane holds them.'
     );
     expect(count.tagName).toBe('P');
     expect(count).toHaveClass('text-text');
@@ -869,7 +868,7 @@ describe('HardforksPage', () => {
           versionName: 'xUDT',
           versionHash: `0x${'b'.repeat(64)}`,
           timestampMs: Date.parse('2024-01-08T12:00:00+08:00'),
-          liveHashTypes: ['data1'],
+          hashTypes: ['data1'],
         },
       ],
     });

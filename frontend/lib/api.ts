@@ -652,11 +652,8 @@ export interface HardforkScriptDeployment {
   blockNumber: number;
   timestampMs: number;
   epochNumber: number;
-  /**
-   * F2 charts group (R2b-b contract, CH-40/42): the hash types live cells use the version with, in
-   * lane order (polish lane O: it was the ones the registry declares it under; docs/API.md).
-   */
-  liveHashTypes?: Array<'type' | 'data1' | 'data2' | 'data'>;
+  /** F2 charts group (R2b-b contract, CH-40/42): the hash types the version is registered under. */
+  hashTypes?: Array<'type' | 'data1' | 'data2' | 'data'>;
 }
 
 interface CursorQueryParams {
