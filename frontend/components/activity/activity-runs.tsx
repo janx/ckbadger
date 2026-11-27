@@ -40,8 +40,10 @@ export interface FeedRow {
    * review, 2026-11-26: a token's, a collection's or an m-NFT class's own feed, and an item's own
    * feed, the lead's follow-up A): it is never folded, but drawn whole, who moved how much and
    * when, and it ends the run before it. The feed reads it from what the route states of the row
-   * (`asset-feed.tsx`, `movedFeedAsset`), never from its words. Absent on a feed that is about no
-   * asset.
+   * (`asset-feed.tsx`, `movedFeedAsset`), never from its words. On the home feed, whose asset is
+   * CKB, a row that only moved CKB (`movesOnlyCkb`, the owner's ruling on ask 3, 2026-11-27): who
+   * moved how much is its whole content, so it keeps its place, never joined. Absent on a feed that
+   * is about no asset.
    */
   movedAsset?: boolean;
   /** The ordinary row. */
@@ -127,7 +129,7 @@ function subjectOf(r: FeedRow): RunSubject {
 /**
  * Whether a row is never compared with its neighbours (`foldRuns`'s `alone`): a row the feed could
  * not read, which reports itself in its place (lane B4 fix round, review NOTE 1), and a row that
- * moved the asset its feed is about (ruling 3).
+ * moved the asset its feed is about (ruling 3; on the home feed a row that only moved CKB).
  */
 function standsAlone(r: FeedRow): boolean {
   return r.subject === null || r.movedAsset === true;
@@ -154,8 +156,9 @@ function standsAlone(r: FeedRow): boolean {
  * A feed of a fixed number of rows (the home feed, the owner's ruling 2 of the polish review,
  * 2026-11-26) reads more rows than it draws and draws its first `maxRuns` runs, a run one row; it
  * opens no run in place (`onward`): its count goes on to the whole list, so the feed's row count
- * never changes under a poll or a click. It also says a kind once (`oneRunPerKey`, the owner's
- * ruling on ask 3, 2026-11-27): a key's runs among the rows read are one.
+ * never changes under a poll or a click. It also says a routine kind once (`oneRunPerKey`, the
+ * owner's ruling on ask 3, 2026-11-27): a key's runs among the rows read are one, and a row the
+ * feed says stands alone keeps its place.
  */
 export function ActivityRuns({
   rows,
@@ -191,7 +194,8 @@ export function ActivityRuns({
   onward?: string;
   /**
    * Whether a key's runs among the rows given are one (`foldRuns`'s `oneRunPerKey`): the home feed
-   * alone, which says a kind once (the owner's ruling on ask 3 of the polish review, 2026-11-27).
+   * alone, which says a routine kind once (the owner's ruling on ask 3 of the polish review,
+   * 2026-11-27); a row it says stands alone (`movedAsset`) keeps its place, joined to nothing.
    * A joined run counts every row of its key given and stands where its newest stands. Its rows do
    * not stand together in time, so it never opens in place: such a feed goes `onward`. And a run of
    * any key may go on in the rows older than the given, so with `more` every run says "so far",

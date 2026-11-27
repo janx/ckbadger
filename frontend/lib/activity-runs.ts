@@ -54,16 +54,18 @@
  * One feed joins a key's runs (`foldRuns`'s `oneRunPerKey`): the home feed, which draws a few rows
  * of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the routine
  * calls and the transfers alternate on chain, so its rows said one sentence three or four times).
- * There a run is every row of its key among the rows read, standing where its newest stands; the
- * key is the same five points.
+ * There one kind of routine activity is one run, every row of its key among the rows read, standing
+ * where its newest stands; the key is the same five points. A row that only moved CKB
+ * (`movesOnlyCkb`) is no routine kind: there it stands alone, in its place.
  *
  * A row a feed says stands alone is never folded, whatever its key: its own run, and the end of the
  * run before it (`foldRuns`'s `alone`). That is a fact the feed has of the row, not a sixth point of
  * the key: on an asset's own feed (a token's, a collection's, an m-NFT class's), a row that moved
  * that asset (the owner's ruling 3 of the polish review, 2026-11-26: the reader came to see who
  * moved how much of it, and when), and on an item's own feed a row that acted on that item (its
- * life: folding its transfers hid who held it), read from what the route states of the row; and on
- * every feed a row the feed could not read, which reports itself in its place.
+ * life: folding its transfers hid who held it), read from what the route states of the row; on the
+ * home feed, a row that only moved CKB (`movesOnlyCkb`, the ruling on ask 3); and on every feed a
+ * row the feed could not read, which reports itself in its place.
  */
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
@@ -110,6 +112,27 @@ export function runKey(s: RunSubject): string {
     codeSet(s.typeCalls.map((c) => `${c.typeCodeHash}|${c.typeHashType}`)),
     codeSet(s.lockCalls.map((c) => `${c.lockCodeHash}|${c.lockHashType}`)),
   ]);
+}
+
+/**
+ * Whether a row only moved CKB: it took no protocol action and ran no type script, recognised
+ * (`recognizedTypes`) or not (`typeCalls`), and it is no cellbase (a block's reward, which comes
+ * every block). Read from the subject's own lists, the ones its key is made of, never from its
+ * words. A lock call does not count: it is a non-standard lock attached to an output, which did not
+ * run in this transaction; it names where the CKB went.
+ *
+ * The home feed's fact (the owner's ruling on ask 3 of the polish review, 2026-11-27): there one
+ * kind of ROUTINE activity is one row, and every other row keeps its place in time. Such a row is
+ * no routine kind: who moved how much is its whole content, the feed's reason to be, so the feed
+ * says it stands alone (`foldRuns`'s `alone`), drawn whole in its place, never joined, never folded.
+ */
+export function movesOnlyCkb(s: RunSubject): boolean {
+  return (
+    !s.isCellbase &&
+    s.protocolActions.length === 0 &&
+    s.recognizedTypes.length === 0 &&
+    s.typeCalls.length === 0
+  );
 }
 
 /**

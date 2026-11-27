@@ -62,9 +62,10 @@ const rows = () => screen.getByTestId('feed-rows').querySelectorAll('[data-feed-
 /**
  * What the activity tab draws, in order (polish ruling 2: runs of the same activity fold, a run one
  * row): each ordinary row and each folded run. The home fixture's nine rows are three (re-pinned on
- * purpose, the owner's ruling on ask 3: the home feed joins a kind's runs; they were four, the first
- * oracle call alone and the last six folded): the .bit time oracle's seven calls, rows 0 and 3 to 8,
- * one folded row where its newest stands, then the DAO deposit and the transfer.
+ * purpose, the owner's ruling on ask 3: the home feed says a routine kind once; they were four, the
+ * first oracle call alone and the last six folded): the .bit time oracle's seven calls, rows 0 and 3
+ * to 8, one folded row where its newest stands, then the DAO deposit and the plain transfer, each a
+ * row in its place.
  */
 const drawn = () =>
   screen
@@ -74,7 +75,7 @@ const FIXTURE_PARTS = 3;
 
 /**
  * The home fixture's first three rows, each of its own kind: the oracle call drawn as a row (in the
- * whole fixture it joins its six later calls, ruling on ask 3), the DAO deposit, the transfer.
+ * whole fixture it joins its six later calls, ruling on ask 3), the DAO deposit, the plain transfer.
  */
 const serveOneOfEachKind = () =>
   server.use(
@@ -686,15 +687,15 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
   const sentence = (part: Element) =>
     part.querySelector('[data-role="head-main"]')!.textContent!.replace(/\s+/g, ' ');
 
-  // Re-pinned on purpose and renamed (the owner's ruling on ask 3, lane F2: the home feed joins a
-  // kind's runs; it was "… draws 8 rows after folding, the first 20 rows one of them", the oracle
-  // calls and transfers after the run of twenty drawn in turn, seven rows): the read's two kinds
-  // are two rows, each counted over all its rows read.
-  it('reads 64 rows at once and draws a kind once: the first 20 rows and the later oracle calls are one row', async () => {
+  // Re-pinned on purpose and renamed (the owner's ruling on ask 3, lane F2: the home feed says a
+  // routine kind once, and every other row keeps its place; it was "… draws 8 rows after folding,
+  // the first 20 rows one of them", the oracle calls after the run of twenty drawn in turn with the
+  // transfers): the oracle calls are one row, the plain transfers each a row in its place.
+  it('reads 64 rows at once and draws 8 rows: the oracle calls once, each transfer in its place', async () => {
     const asked: string[] = [];
     serve(read, asked);
     render(<ActivityFeed />);
-    await waitFor(() => expect(drawn()).toHaveLength(2));
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
     expect(FEED_READ).toBe(64);
     expect(asked).toEqual([String(FEED_READ)]);
     const parts = [...drawn()];
@@ -706,10 +707,12 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
       name: /^30\stransactions$/,
     });
     expect(onward).toHaveAttribute('href', '/mainnet/activities');
-    // the ten transfers between them, one folded row, where the first of them stands
-    expect(parts[1]).toHaveAttribute('data-run-count', '10');
-    // the two say other sentences, and nothing is opened in place
-    expect(sentence(parts[1])).not.toBe(sentence(parts[0]));
+    // the next seven are the transfers at rows 20, 22, … 32, each a row in its place
+    expect(parts.slice(1).map((p) => p.getAttribute('data-feed-row'))).toEqual(
+      [20, 22, 24, 26, 28, 30, 32].map((n) => read[n].txHash)
+    );
+    // the oracle sentence is said once, and nothing is opened in place
+    expect(parts.filter((p) => sentence(p) === sentence(parts[0]))).toHaveLength(1);
     expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
   });
 
@@ -728,20 +731,19 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
     // re-pinned on purpose (ruling on ask 3): the oracle's seven calls are one row (it was its last
-    // six, "6 transactions"), counted whole: the route answered nine rows of the 64 asked
+    // six, "6 transactions"), counted whole: the route answered nine rows of the 64 asked; the DAO
+    // deposit and the transfer between them are rows in their places
     expect(screen.getByRole('link', { name: /^7\stransactions$/ })).toBeInTheDocument();
   });
 
   // The home feed's own new-rows flash (useFreshKeys) stays: a row that just arrived is lit for
-  // 2 s; a run is lit when one of its rows is. The feed keeps its eight rows. Re-pinned on purpose
-  // (the owner's ruling on ask 3: a kind is one row, so the read is one of nine kinds; it was the
-  // oracle run of twenty and the transfers and calls after it in turn, which now join into two):
-  // a new row of a kind drawn joins its row, lights it and takes it to the top, where its newest
-  // now stands; a new row of a kind read and not drawn brings that kind to the top, and the last
-  // row drawn before leaves.
-  it('lights the row a new row joins, at the top, and keeps 8 rows when a new kind comes', async () => {
-    const nine = alternatingKinds(Date.now());
-    serve(nine);
+  // 2 s; a run is lit when one of its rows is. The feed keeps its eight rows: a row that joins the
+  // run on screen lights the run, and a new run at the top pushes the last run drawn out.
+  // Re-pinned on purpose (the owner's ruling on ask 3: the oracle calls are one row, every transfer
+  // a row in its place): the run's count is 30 + 1 (it was 20 + 1), and the row that leaves is the
+  // transfer at row 32 (it was row 26, an oracle call drawn alone); the steps are lane F's.
+  it('lights the run a new row joins, and keeps 8 rows when a new run comes', async () => {
+    serve(read);
     const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
@@ -750,44 +752,34 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
     );
     await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
     expect(drawn()[0]).not.toHaveClass('bg-jade/5');
-    expect(drawn()[1]).toHaveAttribute('data-run-count', '16');
-    // a new transfer at the top (the read slides: its oldest row, a transfer, leaves it) joins the
-    // transfers' row, which is lit and first, its newest the new one's; the oracles' row second
-    const joined = [at(nine[2], -1), ...nine].slice(0, FEED_READ);
+    // a new oracle call at the top joins the run of thirty
+    const joined = [at(oracleCall, -1), ...read];
     act(() => client.setQueryData(['latest-activities', FEED_READ], joined));
-    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-run-count', '16'));
+    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-run-count', '31'));
     expect(drawn()).toHaveLength(FEED_ROWS);
     expect(drawn()[0]).toHaveClass('bg-jade/5');
-    expect(drawn()[0].querySelector('[data-role="evidence"]')).toHaveTextContent(
-      `newest ${formatTimeAgo(joined[0].timestamp, Date.now())}`
-    );
-    expect(drawn()[1]).toHaveAttribute('data-run-count', '40');
     expect([...drawn()].slice(1).filter((p) => p.classList.contains('bg-jade/5'))).toEqual([]);
-    // a new call of script 7 (read at row 54, not drawn): its two rows are one row, lit, first,
-    // and script 6's row, the eighth drawn before, leaves (the read slides past script 1's row 62:
-    // its row 6 is drawn alone)
-    const pushed = [at(nine[54], -2), ...joined].slice(0, FEED_READ);
+    // a new transfer at the top is a new row: lit, first, and the eighth part drawn before leaves
+    const pushed = [at(ckbTransfer, -2), ...joined];
     act(() => client.setQueryData(['latest-activities', FEED_READ], pushed));
-    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-run-count', '2'));
+    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-feed-row', pushed[0].txHash));
     expect(drawn()).toHaveLength(FEED_ROWS);
     expect(drawn()[0]).toHaveClass('bg-jade/5');
-    expect([...drawn()].slice(1, 3).map((p) => p.getAttribute('data-run-count'))).toEqual([
-      '16',
-      '40',
-    ]);
-    expect([...drawn()].slice(3).map((p) => p.getAttribute('data-feed-row'))).toEqual(
-      [6, 14, 22, 30, 38].map((n) => nine[n].txHash)
-    );
+    expect(drawn()[1]).toHaveAttribute('data-run-count', '31');
+    expect([...drawn()].map((p) => p.getAttribute('data-feed-row'))).not.toContain(read[32].txHash);
   });
 });
 
 // Polish 2026-11-27, the owner's ruling on ask 3 (lane F2): batch 1 folded the home feed as
 // /activities does, consecutive rows of one kind one row; but on chain the routine calls and the
 // transfers alternate, so its eight rows still said one sentence three or four times. On the home
-// feed, and only there, a kind's runs among the rows read are one row: it counts all its rows read,
-// says their newest time and stands where its newest stands. The read is the latest 64, and older
-// rows of any kind stand past it, so every folded row's counts say "so far".
-describe('the home feed says a kind once (ruling on ask 3)', () => {
+// feed, and only there, one kind of ROUTINE activity is one row: it counts all its rows read, says
+// their newest time and stands where its newest stands; every other row keeps its place in time. A
+// row that only moved CKB (no protocol action, no type script ran: `movesOnlyCkb`) is no routine
+// kind: who moved how much is the feed's reason to be, so it is drawn whole in its place, never
+// joined and never folded. The read is the latest 64, and older rows of any kind stand past it, so
+// every folded row's counts say "so far".
+describe('the home feed says a routine kind once (ruling on ask 3)', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
   afterEach(() => vi.useRealTimers());
 
@@ -798,8 +790,14 @@ describe('the home feed says a kind once (ruling on ask 3)', () => {
       : `row ${part.getAttribute('data-feed-row')}`;
   const sentence = (part: Element) =>
     part.querySelector('[data-role="head-main"]')!.textContent!.replace(/\s+/g, ' ');
+  /** A plain transfer row's parties and amounts, as its lines draw them. */
+  const moved = (part: Element) =>
+    [...part.querySelectorAll('[data-role="participant"]')].map((line) => [
+      line.querySelector('[data-party]')!.textContent,
+      line.querySelector('[data-ckb-amount]')!.textContent,
+    ]);
 
-  it('draws one row a kind from a read of 64 whose kinds alternate, in the order of their newest', async () => {
+  it('draws each routine kind once and each transfer whole, in its place, from a read of 64 whose kinds alternate', async () => {
     const read = alternatingKinds(Date.now());
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
@@ -808,24 +806,52 @@ describe('the home feed says a kind once (ruling on ask 3)', () => {
     expect(parts.map(said)).toEqual([
       // the oracles' 40 rows (rows 0, 1, 3, 4, 5 of every block of eight), by three oracles
       'run of 40: 40 transactions so far → · 3 senders so far',
-      // the 16 transfers, each from its own sender (rows 2 and 7 of every block)
-      'run of 16: 16 transactions so far → · 16 senders so far',
+      // the transfers, rows 2 and 7 of every block, each a row in its place
+      `row ${read[2].txHash}`,
       // script 1's calls at rows 6 and 62, 56 rows apart
       'run of 2: 2 transactions so far → · 1 sender so far',
-      // scripts 2 to 6, once each
-      ...[14, 22, 30, 38, 46].map((n) => `row ${read[n].txHash}`),
+      `row ${read[7].txHash}`,
+      `row ${read[10].txHash}`,
+      // script 2, once
+      `row ${read[14].txHash}`,
+      `row ${read[15].txHash}`,
+      `row ${read[18].txHash}`,
     ]);
-    // script 7 (row 54), the read's ninth kind, is read and not drawn
-    expect(parts.map((p) => p.getAttribute('data-feed-row'))).not.toContain(read[54].txHash);
-    // each folded row says its newest time: the oracles' row 0, the transfers' row 2, script 1's 6
+    // each transfer drawn whole: who moved how much
+    for (const n of [2, 7, 10, 15, 18])
+      expect(moved(parts.find((p) => p.getAttribute('data-feed-row') === read[n].txHash)!)).toEqual(
+        [
+          [`ckb1…${seededAddress(`sendr${n}`).slice(-8)}`, `${MINUS}1,000 CKB`],
+          [`ckb1…${seededAddress(`payee${n}`).slice(-8)}`, '+999.99 CKB'],
+        ]
+      );
+    // each folded row says its newest time: the oracles' row 0, script 1's row 6
     expect(
-      parts.slice(0, 3).map((p) => p.querySelector('[data-role="evidence"]')!.textContent)
-    ).toEqual([0, 2, 6].map((n) => `newest ${formatTimeAgo(read[n].timestamp, Date.now())}`));
-    // no two parts say one sentence; every count goes on to the whole stream; nothing opens here
-    expect(new Set(parts.map(sentence)).size).toBe(FEED_ROWS);
+      parts
+        .filter((p) => p.getAttribute('data-role') === 'activity-run')
+        .map((p) => p.querySelector('[data-role="evidence"]')!.textContent)
+    ).toEqual([0, 6].map((n) => `newest ${formatTimeAgo(read[n].timestamp, Date.now())}`));
+    // a routine kind's sentence is said once; every count goes on to the whole stream; nothing
+    // opens here
+    const routine = parts.filter((p) => !moved(p).length);
+    expect(new Set(routine.map(sentence)).size).toBe(routine.length);
     for (const link of screen.getAllByRole('link', { name: /transactions so far$/ }))
       expect(link).toHaveAttribute('href', '/mainnet/activities');
     expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
+  });
+
+  it('folds no plain transfers on the home feed, though they stand one after another', async () => {
+    const read = alternatingKinds(Date.now());
+    // three transfers first, one after another, then the alternating read
+    const three = [read[2], read[7], read[10]];
+    const rows = [...three, ...read.filter((a) => !three.includes(a))];
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(rows)));
+    render(<ActivityFeed />);
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    const parts = [...drawn()];
+    expect(parts.slice(0, 3).map(said)).toEqual(three.map((a) => `row ${a.txHash}`));
+    expect(parts[3]).toHaveAttribute('data-run-count', '40');
+    expect(document.querySelectorAll('[data-role="activity-run"]')).toHaveLength(2);
   });
 });
 

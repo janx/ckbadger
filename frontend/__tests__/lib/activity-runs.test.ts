@@ -5,7 +5,14 @@
 // scripts with their args and the parties with their roles, which left the live feed unfolded,
 // 100 activities 99 rows).
 import { describe, expect, it } from 'vitest';
-import { foldRuns, runKey, runSenders, runTokens, type RunSubject } from '@/lib/activity-runs';
+import {
+  foldRuns,
+  movesOnlyCkb,
+  runKey,
+  runSenders,
+  runTokens,
+  type RunSubject,
+} from '@/lib/activity-runs';
 import { partyIds } from '@/lib/activity-parties';
 import { liveFeeds } from '@/__tests__/utils/live-activities';
 import { TAG_INPUT, type GlobalActivity, type PartyId } from '@/lib/api';
@@ -429,6 +436,38 @@ describe('foldRuns: one run per key (the home feed, ruling on ask 3)', () => {
     const rows = ['a1', 'b1', 'a2', 'b2', 'a3'];
     expect(foldRuns(rows, key, undefined, { oneRunPerKey: false })).toEqual(rows.map((r) => [r]));
     expect(foldRuns(rows, key, undefined, {})).toEqual(foldRuns(rows, key));
+  });
+});
+
+// Polish 2026-11-27, the ruling on ask 3 as the owner approved it (the lead, to lane F2): on the home
+// feed one kind of ROUTINE activity is one row, and every other row keeps its place in time. A row
+// that only moved CKB is no routine kind: who moved how much is its whole content, the feed's
+// reason to be. It is told from the subject's own lists, the ones the key is made of: no protocol
+// action, no type script that ran (recognised or not), not a cellbase. A lock call is a
+// non-standard lock attached to an output: it did not run, it names where the CKB went.
+describe('movesOnlyCkb: a row that only moved CKB (the home feed, ruling on ask 3)', () => {
+  const transfer = (over: Partial<RunSubject> = {}) =>
+    oracle({ title: 'CKB Transfer', typeCalls: [], ...over });
+
+  it('is a transaction that took no protocol action and ran no type script', () => {
+    expect(movesOnlyCkb(transfer())).toBe(true);
+    // CKB sent to a lock the indexer does not count standard: the lock did not run
+    expect(movesOnlyCkb(transfer({ lockCalls: [lockCall('4e')] }))).toBe(true);
+    // in the pool as committed
+    expect(movesOnlyCkb(transfer({ blockNumber: null }))).toBe(true);
+  });
+
+  it('is not a row that ran a type script, took a protocol action or is a cellbase', () => {
+    expect(movesOnlyCkb(oracle())).toBe(false);
+    expect(movesOnlyCkb(transfer({ recognizedTypes: [recognizedType('50')] }))).toBe(false);
+    expect(
+      movesOnlyCkb(
+        transfer({
+          protocolActions: [{ protocol: 'fiber', action: 'channel_close' }],
+        })
+      )
+    ).toBe(false);
+    expect(movesOnlyCkb(transfer({ isCellbase: true }))).toBe(false);
   });
 });
 
