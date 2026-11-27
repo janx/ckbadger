@@ -1055,6 +1055,12 @@ network store too), no re-sync:
   (the readability plan's Phase E).
 - `GET /forks/overview` — `canonicalBlocksInWindow`: the window's canonical
   blocks, what its uncle rate (`unclesInWindow` of them) divides by.
+- `GET /forks/overview` — `nodeRecord.switchesCountedFrom` (RFC 3339) and
+  `nodeRecord.switchesCountedFromBlock`: the instant this node's branch switches
+  are counted from, its store's bulk → live handoff (reorg detection runs only in
+  live sync, which begins there; bulk sync runs once, on a fresh store), and the
+  chain tip recorded at it; `null` while the store has not handed off. It was
+  `observedSince` / `observedSinceBlock` (polish lane O; lane J's G11).
 - `GET /scripts` — `roleCounts: { all, locks, types, both, neither }`: the
   script families by role, a family's role its use or, with no cell yet, the
   registry's declaration; `locks` and `types` each count a family that is both
