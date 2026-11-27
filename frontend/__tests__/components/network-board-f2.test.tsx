@@ -692,11 +692,14 @@ describe('Network board (F2 charts)', () => {
       const lines = labels.map((l) => {
         const text = `${l.country} ${l.count.toLocaleString('en-US')}`;
         const w = textPx(text.length, px);
+        // re-pinned on purpose (polish 2026-11-26, READ-N N1): a label stands under its cluster,
+        // or over or beside it where under would lie on a place mark: its box by its anchor
+        const left = l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - w : l.x - w / 2;
         return {
           text,
           size: px,
-          left: l.x - w / 2,
-          right: l.x + w / 2,
+          left,
+          right: left + w,
           top: l.y - lineAscentPx(px),
           bottom: l.y + descentPx(px),
         };
@@ -705,10 +708,17 @@ describe('Network board (F2 charts)', () => {
       for (const line of lines) expectInside(line, map, 'the map', 'flush');
       expectApart(lines, `the labels at ${width}`);
       // a dot's ring (6.2 px and its 1.2 px stroke) is the most a dot reaches
+      // (re-pinned on purpose, READ-N N1: wherever the label stands, it clears every ring of its
+      // own dots; it was its top under the lowest)
       for (const [i, l] of labels.entries()) {
-        const own = dots.filter((d) => d.point.country === l.country);
-        const foot = Math.max(...own.map((d) => d.y)) + 6.2 + 0.6;
-        expect(lines[i].top, `${lines[i].text} clears its dots`).toBeGreaterThan(foot);
+        const box = lines[i];
+        for (const d of dots.filter((dot) => dot.point.country === l.country)) {
+          const nx = Math.max(box.left, Math.min(d.x, box.right));
+          const ny = Math.max(box.top, Math.min(d.y, box.bottom));
+          expect(Math.hypot(d.x - nx, d.y - ny), `${box.text} clears its dots`).toBeGreaterThan(
+            6.2 + 0.6
+          );
+        }
       }
     }
   );

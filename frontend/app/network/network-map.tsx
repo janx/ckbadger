@@ -17,7 +17,7 @@ import { formatCount } from '@/lib/format-count';
 import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
-import { textPx, tightLinePx } from '@/lib/type-metrics';
+import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
 
 type Point = NetworkMap['points'][number];
 
@@ -55,12 +55,27 @@ const PLACE_Y = PLACE_GAP + lineAscentPx(SVG_TEXT.tick);
 const PLACE_FOOT = PLACE_GAP + tightLinePx(SVG_TEXT.tick);
 /** The map's own floor: with its name band the picture is at least 280 px tall on a phone. */
 const MIN_MAP_HEIGHT = 256;
+/** The board's proportions: the map is 0.49 of its width tall (880 × 431), where its floor allows. */
+const MAP_RATIO = 0.49;
+/**
+ * From this width the map keeps the board's proportions (its height 0.49 of its width; a degree of
+ * latitude 1.47 times a degree of longitude) and is drawn as a map: its land, each country's place
+ * and the leaders to the clusters that stand off it. Narrower, its 256 px floor stretches latitude
+ * up to 2.3 times (2.33 on a 330 px phone map), a land dot is under a pixel, and the clusters stand
+ * up to 33° from their places: it is the diagram it was, the ranked list beside it carrying the
+ * geography (READ-N N6). 523 px: `MIN_MAP_HEIGHT / MAP_RATIO`, rounded up.
+ */
+export const LAND_FROM_WIDTH = Math.ceil(MIN_MAP_HEIGHT / MAP_RATIO);
 
 /** Dot spacing inside a country cluster, and the map's latitude band (the Network board). */
 const SPACING = 9.2;
 const LAT_TOP = 72;
 const LAT_BOTTOM = -48;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+/** A node's mark at its farthest: a session peer's ring and half its stroke. */
+const NODE_REACH = RING_R + 0.6;
+/** How far a cluster of `n` drawn nodes reaches: its last dot on the sunflower, and a node's reach. */
+const nodesReach = (n: number) => (n > 1 ? SPACING * 0.62 * Math.sqrt(n - 0.5) : 0) + NODE_REACH;
 
 /**
  * The map's one projection, for the clusters and the land alike: longitude across the width,
@@ -97,6 +112,19 @@ if (LAND_CELLS.length * LAND_MASK_STEP !== 180)
  * not the nodes' data hue, and not the quiet slate the key gives "heard of, never verified".
  */
 export const LAND_INK = 'var(--c-base-border)';
+/** A country's place: a small cross in the quiet slate, the ink of rulers and ticks. */
+const PLACE_MARK_INK = 'var(--c-ink-quiet)';
+/**
+ * A leader, from a country's place to its cluster: the mark's quiet slate at a pixel, drawn under
+ * the land, so where it crosses land the land's dots stay on top of it (READ-N N1).
+ */
+const LEADER_INK = PLACE_MARK_INK;
+/** A place mark's half arm, px: a 7 px cross, inside a node's 3.6 px dot where one stands on it. */
+const PLACE_ARM = 3.5;
+/** The place mark at (`x`, `y`): a cross. */
+function placeMark(x: number, y: number): string {
+  return `M${x - PLACE_ARM} ${y}H${x + PLACE_ARM}M${x} ${y - PLACE_ARM}V${y + PLACE_ARM}`;
+}
 /** A land dot's radius, as a share of the smaller of a cell's two sides on the map. */
 const LAND_DOT_SHARE = 0.25;
 
@@ -170,11 +198,31 @@ function Land({ width, height, band }: { width: number; height: number; band: nu
  */
 export const NARROW_MAP_WIDTH = 480;
 
-export interface CountryLabel {
+/** A country's cluster as laid out: its centre, the radius its nodes take, and its true place. */
+export interface MapCluster {
   country: string;
   count: number;
   x: number;
   y: number;
+  /** The room the layout keeps for its nodes (`radius`): clusters stand this far apart. */
+  r: number;
+  /**
+   * How far its drawn nodes reach from its centre: its outermost dot's place on the sunflower and
+   * a ring's reach (6.8 px). It stands over a place within this; a leader ends on it.
+   */
+  reach: number;
+  /** Its nodes' mean GeoIP place on the map: where its mark stands. */
+  home: [number, number];
+}
+
+export interface CountryLabel {
+  country: string;
+  count: number;
+  x: number;
+  /** Its baseline. */
+  y: number;
+  /** Under or over its cluster (middle), or beside it (start: right of it; end: left of it). */
+  anchor: 'start' | 'middle' | 'end';
 }
 
 /**
@@ -223,6 +271,7 @@ export function layoutCountryClusters(
   dots: Array<{ point: Point; x: number; y: number }>;
   labels: CountryLabel[];
   listed: { country: string; count: number }[];
+  clusters: MapCluster[];
 } {
   const proj = mapProjection(width, height);
   const groups = byCountry(points);
@@ -251,50 +300,73 @@ export function layoutCountryClusters(
   const footprints = new Map(
     countries.map((country) => {
       const r = radius(groups.get(country)!.length);
-      if (!labelled(country)) return [country, { r, half: r, below: r }];
+      if (!labelled(country)) return [country, { r, half: r, below: r, text: '' }];
       // a place's label, at the tick size
       const label = `${country} ${groups.get(country)!.length.toLocaleString('en-US')}`;
       const half = Math.max(r, textPx(label.length, SVG_TEXT.tick) / 2);
-      return [country, { r, half, below: r + PLACE_FOOT }];
+      return [country, { r, half, below: r + PLACE_FOOT, text: label }];
     })
   );
   const extent = (country: string) => footprints.get(country)!;
-  for (let round = 0; round < 400; round++) {
-    for (let i = 0; i < countries.length; i++)
-      for (let j = i + 1; j < countries.length; j++) {
-        const a = centre.get(countries[i])!;
-        const b = centre.get(countries[j])!;
-        const ea = extent(countries[i]);
-        const eb = extent(countries[j]);
-        const dx = b[0] - a[0];
-        const dy = b[1] - a[1];
-        const d = Math.hypot(dx, dy) || 0.01;
-        const need = Math.max(ea.r + eb.r, ea.half + eb.half) + 12;
-        if (d < need) {
-          const m = (need - d) / 2;
-          const ux = dx === 0 && dy === 0 ? 1 : dx / d;
-          const uy = dx === 0 && dy === 0 ? 0 : dy / d;
-          a[0] -= ux * m;
-          a[1] -= uy * m;
-          b[0] += ux * m;
-          b[1] += uy * m;
+  const count = (country: string) => groups.get(country)!.length;
+  /**
+   * The rounds: clusters pushed apart until they and their labels no longer touch, the many moving
+   * less than the few, each pulled gently back to its place.
+   */
+  const relax = (rounds: number) => {
+    for (let round = 0; round < rounds; round++) {
+      for (let i = 0; i < countries.length; i++)
+        for (let j = i + 1; j < countries.length; j++) {
+          const a = centre.get(countries[i])!;
+          const b = centre.get(countries[j])!;
+          const ea = extent(countries[i]);
+          const eb = extent(countries[j]);
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const d = Math.hypot(dx, dy) || 0.01;
+          const need = Math.max(ea.r + eb.r, ea.half + eb.half) + 12;
+          if (d < need) {
+            // the many move less than the few (READ-N N1): each takes the part of the overlap the
+            // other's nodes are of the pair's, so a cluster of 29 beside one of 1 moves 1/30 of it
+            const [na, nb] = [count(countries[i]), count(countries[j])];
+            const ma = ((need - d) * nb) / (na + nb);
+            const mb = ((need - d) * na) / (na + nb);
+            const ux = dx === 0 && dy === 0 ? 1 : dx / d;
+            const uy = dx === 0 && dy === 0 ? 0 : dy / d;
+            a[0] -= ux * ma;
+            a[1] -= uy * ma;
+            b[0] += ux * mb;
+            b[1] += uy * mb;
+          }
         }
+      for (const country of countries) {
+        const c = centre.get(country)!;
+        const e = extent(country);
+        const [tx, ty] = home.get(country)!;
+        c[0] += (tx - c[0]) * 0.02;
+        c[1] += (ty - c[1]) * 0.02;
+        c[0] = Math.max(e.half, Math.min(width - e.half, c[0]));
+        c[1] = Math.max(e.r, Math.min(height - e.below, c[1]));
       }
-    for (const country of countries) {
-      const c = centre.get(country)!;
-      const [tx, ty] = home.get(country)!;
-      const e = extent(country);
-      c[0] += (tx - c[0]) * 0.02;
-      c[1] += (ty - c[1]) * 0.02;
-      c[0] = Math.max(e.half, Math.min(width - e.half, c[0]));
-      c[1] = Math.max(e.r, Math.min(height - e.below, c[1]));
     }
-  }
+  };
+  relax(400);
   const dots: Array<{ point: Point; x: number; y: number }> = [];
   const labels: CountryLabel[] = [];
   const listed: { country: string; count: number }[] = [];
+  const clusters: MapCluster[] = [];
   for (const country of countries) {
     const [cx, cy] = centre.get(country)!;
+    const [hx, hy] = home.get(country)!;
+    clusters.push({
+      country,
+      count: count(country),
+      x: cx,
+      y: cy,
+      r: radius(count(country)),
+      reach: nodesReach(count(country)),
+      home: [hx, hy],
+    });
     const peers = [...groups.get(country)!].sort(
       (a, b) =>
         Number(b.localSessionObserved) - Number(a.localSessionObserved) ||
@@ -309,12 +381,137 @@ export function layoutCountryClusters(
         y: cy + r * Math.sin(k * GOLDEN_ANGLE),
       });
     });
-    if (labelled(country))
-      labels.push({ country, count: peers.length, x: cx, y: cy + radius(peers.length) + PLACE_Y });
-    else listed.push({ country, count: peers.length });
+    if (!labelled(country)) listed.push({ country, count: peers.length });
+  }
+  // A place's label stands under its cluster; where that would lie on a place mark (the cross a
+  // leader starts from), at the first of over it, right of it, left of it that is free of every
+  // mark, cluster's nodes and placed label, and inside the map (READ-N N1: Lithuania's label
+  // covered its own mark, Singapore's Indonesia's); where none is, under it. Placed in the
+  // clusters' order.
+  const marks = clusterLeaders(clusters)
+    .filter((l) => l.over === null)
+    .map((l) => l.from);
+  const asc = lineAscentPx(SVG_TEXT.tick);
+  const line = tightLinePx(SVG_TEXT.tick);
+  const reach = PLACE_ARM + 2;
+  type Box = { x0: number; x1: number; y0: number; y1: number };
+  const boxOf = (l: Omit<CountryLabel, 'country' | 'count'>, text: string): Box => {
+    const w = textPx(text.length, SVG_TEXT.tick);
+    const x0 = l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - w : l.x - w / 2;
+    return { x0, x1: x0 + w, y0: l.y - asc, y1: l.y - asc + line };
+  };
+  const onMark = (b: Box) =>
+    marks.some(
+      ([mx, my]) => mx > b.x0 - reach && mx < b.x1 + reach && my > b.y0 - reach && my < b.y1 + reach
+    );
+  const placedBoxes: Box[] = [];
+  const free = (b: Box) =>
+    b.x0 >= 0 &&
+    b.x1 <= width &&
+    b.y0 >= 0 &&
+    b.y1 <= height &&
+    !onMark(b) &&
+    !clusters.some((k) => {
+      const nx = Math.max(b.x0, Math.min(k.x, b.x1));
+      const ny = Math.max(b.y0, Math.min(k.y, b.y1));
+      return Math.hypot(k.x - nx, k.y - ny) < k.r;
+    }) &&
+    !placedBoxes.some((p) => p.x0 < b.x1 && b.x0 < p.x1 && p.y0 < b.y1 && b.y0 < p.y1);
+  for (const c of clusters) {
+    if (!labelled(c.country)) continue;
+    const text = extent(c.country).text;
+    const under = { x: c.x, y: c.y + c.r + PLACE_Y, anchor: 'middle' as const };
+    const side = c.y + centreShift(SVG_TEXT.tick);
+    const places = [
+      { x: c.x, y: c.y - c.r - PLACE_GAP - descentPx(SVG_TEXT.tick), anchor: 'middle' as const },
+      { x: c.x + c.r + PLACE_GAP + 2, y: side, anchor: 'start' as const },
+      { x: c.x - c.r - PLACE_GAP - 2, y: side, anchor: 'end' as const },
+    ];
+    const at = onMark(boxOf(under, text))
+      ? (places.find((p) => free(boxOf(p, text))) ?? under)
+      : under;
+    placedBoxes.push(boxOf(at, text));
+    labels.push({ country: c.country, count: c.count, ...at });
   }
   dots.sort((a, b) => a.point.peerId.localeCompare(b.point.peerId));
-  return { dots, labels, listed };
+  return { dots, labels, listed, clusters };
+}
+
+/** A leader: from a cluster's true place (or the edge of the cluster that stands over it) to it. */
+export interface MapLeader {
+  country: string;
+  /** Where it starts: the mark, or the edge of `over`, the cluster whose nodes stand over the mark. */
+  from: [number, number];
+  /** Where it ends: on the cluster's edge, facing its mark. */
+  to: [number, number];
+  over: string | null;
+}
+
+/** Where the segment from `a` to `b` leaves the circle (`c`, `r`) that holds `a`: its parameter. */
+function exitParameter(a: [number, number], b: [number, number], c: [number, number], r: number) {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const [fx, fy] = [a[0] - c[0], a[1] - c[1]];
+  const A = dx * dx + dy * dy;
+  const B = 2 * (fx * dx + fy * dy);
+  const C = fx * fx + fy * fy - r * r;
+  return (-B + Math.sqrt(B * B - 4 * A * C)) / (2 * A);
+}
+
+/**
+ * The leaders that cross a cluster's nodes other than their own and the one over their mark, as
+ * "XX × YY" (none on today's map: the tests hold it).
+ */
+export function leaderCrossings(
+  clusters: readonly MapCluster[],
+  leaders: readonly MapLeader[]
+): string[] {
+  return leaders.flatMap((l) =>
+    clusters
+      .filter(
+        (j) =>
+          j.country !== l.country &&
+          j.country !== l.over &&
+          segmentDistance([j.x, j.y], l.from, l.to) < j.reach
+      )
+      .map((j) => `${l.country} × ${j.country}`)
+  );
+}
+
+/** The least distance from the point `p` to the segment from `a` to `b`. */
+function segmentDistance(p: [number, number], a: [number, number], b: [number, number]): number {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(
+    0,
+    Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy))
+  );
+  return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+}
+
+/**
+ * Each cluster tied to its true place (READ-N N1: on land, a cluster pushed off its place said its
+ * nodes were in another country). A cluster that stands over its mark (its drawn nodes reach it)
+ * needs nothing; any other has a leader that starts ON its mark and ends ON its nodes' reach, facing
+ * the mark (the site's connector rule: a line ends on both things it relates). Where the mark lies
+ * under another cluster's nodes (Macao's under Hong Kong's), the leader starts on that cluster's
+ * edge, never across its nodes. That no leader crosses a third cluster's nodes is the layout's to
+ * hold (the many stay still, the few stand beside their places): `leaderCrossings` names any, and
+ * the tests hold it at none on today's map at every wide width; a crossing never takes the page
+ * down.
+ */
+export function clusterLeaders(clusters: readonly MapCluster[]): MapLeader[] {
+  return clusters.flatMap((c): MapLeader[] => {
+    const [hx, hy] = c.home;
+    const d = Math.hypot(hx - c.x, hy - c.y);
+    if (d <= c.reach) return [];
+    const to: [number, number] = [
+      c.x + ((hx - c.x) * c.reach) / d,
+      c.y + ((hy - c.y) * c.reach) / d,
+    ];
+    const over = clusters.find((k) => k !== c && Math.hypot(hx - k.x, hy - k.y) < k.reach) ?? null;
+    const t = over ? exitParameter(c.home, to, [over.x, over.y], over.reach) : 0;
+    const from: [number, number] = [hx + (to[0] - hx) * t, hy + (to[1] - hy) * t];
+    return [{ country: c.country, from, to, over: over?.country ?? null }];
+  });
 }
 
 /**
@@ -422,7 +619,7 @@ function CountryList({ countries }: { countries: readonly { country: string; cou
  * The map's key, drawn (hierarchy v3: a graphic's names live in the graphic): one glyph and its
  * words per row. It stands in the panel until a node is named there.
  */
-function Legend({ ringed }: { ringed: number }) {
+function Legend({ ringed, places }: { ringed: number; places: boolean }) {
   // the marks' names; their counts are the hero's and the round's figures, said once there
   // (polish lane H, 2.3: "reachable now · 57" stood beside the hero's 57, "verified before, not
   // now · 33" beside the round's 33)
@@ -450,13 +647,25 @@ function Legend({ ringed }: { ringed: number }) {
       <circle key="g" cx="7" cy="0" r="1.8" fill="var(--c-ink-quiet)" />,
       'heard of, never verified',
     ],
+    // where the map is a map: a country's place, led to its nodes where they stand off it
+    ...(places
+      ? [
+          [
+            <g key="g">
+              <path d="M1 0H5" stroke={LEADER_INK} strokeWidth={1} />
+              <path d={placeMark(9, 0)} fill="none" stroke={PLACE_MARK_INK} strokeWidth={1.2} />
+            </g>,
+            'where a country’s nodes are',
+          ] as [React.ReactNode, string],
+        ]
+      : []),
   ];
   // a row: its words' tight line at the head size and 4 px (20 px), the glyph on its middle
   const ROW = tightLinePx(SVG_TEXT.head) + 4;
   return (
     <svg
       role="img"
-      aria-label={`Key: reachable now, verified before, not now, this node's ${ringed} session peers, heard of, never verified`}
+      aria-label={`Key: ${rows.map(([, words]) => words).join(', ')}`}
       width="100%"
       height={rows.length * ROW}
       className="block"
@@ -553,7 +762,7 @@ export interface NetworkMapState {
   awaited: boolean;
   error: unknown;
   ready: NetworkMap | null;
-  placed: ReturnType<typeof layoutCountryClusters> | null;
+  placed: (ReturnType<typeof layoutCountryClusters> & { leaders: MapLeader[] }) | null;
   selected: Point | null;
 }
 
@@ -582,19 +791,17 @@ export function useNetworkMap(neverVerified: number): NetworkMapState {
   const width = measured;
   // The board's map is about twice as wide as it is tall (880 × 430).
   // On a phone the clusters need more room than the board's ratio leaves (390 shot).
-  const height = width === null ? null : Math.max(MIN_MAP_HEIGHT, Math.round(width * 0.49));
+  const height = width === null ? null : Math.max(MIN_MAP_HEIGHT, Math.round(width * MAP_RATIO));
   const { data, error } = read;
   // awaited, not isLoading: a read paused offline or between retries is still awaited
   const awaited = isAwaited(read);
   const ready = !awaited && !error && data ? data : null;
   // laid out once a read and a size, not on every render (a pointer naming nodes renders it)
-  const placed = useMemo(
-    () =>
-      ready && width !== null && height !== null
-        ? layoutCountryClusters(ready.points, width, height)
-        : null,
-    [ready, width, height]
-  );
+  const placed = useMemo(() => {
+    if (!ready || width === null || height === null) return null;
+    const layout = layoutCountryClusters(ready.points, width, height);
+    return { ...layout, leaders: clusterLeaders(layout.clusters) };
+  }, [ready, width, height]);
   const selectedId = readout.active;
   if (selectedId !== null && ready && !ready.points.some((point) => point.peerId === selectedId))
     readout.clear();
@@ -616,6 +823,7 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
   const counts = ready ? mapCounts(ready) : null;
   const nameLines = width === null ? [] : wrapPhrases(NAME_PHRASES, SVG_TEXT.label, width - 16);
   const band = nameBand(nameLines.length);
+  const geographic = width !== null && width >= LAND_FROM_WIDTH;
   return (
     <div className="min-w-0">
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -660,8 +868,40 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
                       stroke={k === 3 ? 'var(--c-base-border-subtle)' : 'var(--c-grid-faint)'}
                     />
                   ))}
-                  {/* the land: context under every label and node, nothing to point at */}
-                  <Land width={width} height={height} band={band} />
+                  {/* the land, and each cluster that stands off its place tied to it: a mark at
+                      the place and a leader from it (a cluster that stands over its place marks
+                      it itself; a place under another cluster's nodes is led from that cluster's
+                      edge). Context under every label and node, nothing to point at; only where
+                      the map keeps the board's proportions (READ-N N1, N6) */}
+                  {geographic &&
+                    placed?.leaders.map((l) => (
+                      <path
+                        key={`leader-${l.country}`}
+                        data-leader={l.country}
+                        d={`M${l.from[0]} ${l.from[1] + band}L${l.to[0]} ${l.to[1] + band}`}
+                        fill="none"
+                        stroke={LEADER_INK}
+                        strokeWidth={1}
+                        aria-hidden="true"
+                        pointerEvents="none"
+                      />
+                    ))}
+                  {geographic && <Land width={width} height={height} band={band} />}
+                  {geographic &&
+                    placed?.leaders
+                      .filter((l) => l.over === null)
+                      .map((l) => (
+                        <path
+                          key={`place-${l.country}`}
+                          data-place-mark={l.country}
+                          d={placeMark(l.from[0], l.from[1] + band)}
+                          fill="none"
+                          stroke={PLACE_MARK_INK}
+                          strokeWidth={1.2}
+                          aria-hidden="true"
+                          pointerEvents="none"
+                        />
+                      ))}
                   <text
                     data-role="chart-name"
                     x="8"
@@ -676,13 +916,13 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
                       </tspan>
                     ))}
                   </text>
-                  {countryLabels.map(({ country, count, x, y }) => (
+                  {countryLabels.map(({ country, count, x, y, anchor }) => (
                     <text
                       key={country}
                       data-country-label
                       x={x}
                       y={y + band}
-                      textAnchor="middle"
+                      textAnchor={anchor}
                       fontSize={SVG_TEXT.tick}
                       fill="var(--c-text-dim)"
                       stroke="var(--c-base-bg)"
@@ -757,7 +997,7 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
               <PeerReadout point={selected} roundId={ready.roundId} />
             ) : (
               <>
-                <Legend ringed={counts!.ringed} />
+                <Legend ringed={counts!.ringed} places={geographic} />
                 <CountryList countries={rankCountries(ready.points)} />
               </>
             )}
@@ -809,10 +1049,12 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
           </svg>
         </div>
       )}
-      {/* One caption (R3); the coverage, displacement and no-centre notes are tier 2's. */}
+      {/* One caption (R3); the coverage, displacement and no-centre notes are tier 2's. It says
+          what is drawn: a map with each country's place, or the diagram a phone's map is. */}
       <p data-role="caption" className="text-text text-body max-w-measure">
-        Every node this crawler verified, at its approximate GeoIP place; no links are drawn,
-        because no one can see them from outside.
+        {width !== null && width >= LAND_FROM_WIDTH
+          ? 'Every node this crawler verified, by its GeoIP place: a + marks where a country’s nodes are, a line leads to them where they stand off it; no links are drawn.'
+          : 'Every node this crawler verified, grouped by country near its approximate GeoIP place; no links are drawn, because no one can see them from outside.'}
       </p>
     </div>
   );
