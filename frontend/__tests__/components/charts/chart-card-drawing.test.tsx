@@ -80,10 +80,14 @@ describe('an index card draws its page’s default scale and cap (item 3)', () =
     expect(chart).toHaveAttribute('data-cap', '');
   });
 
-  it('CKB moved: a level, its spike cut at a robust top, its values in CKB', async () => {
+  // re-pinned on purpose (polish 2026-11-26, fix round G3): CKB moved is a flow over decades, read
+  // on a log axis first as Transactions is; a log axis cuts nothing (it was a linear level whose
+  // spike was cut at a robust top)
+  it('CKB moved: a flow, on the page’s log scale, uncut, its values in CKB', async () => {
     const chart = await drawn('ckb-volume');
+    expect(chart).toHaveAttribute('data-y-scale', 'log');
     expect(chart).toHaveAttribute('data-axis-unit', 'CKB');
-    expect(chart.getAttribute('data-cap')).toMatch(/above this scale/);
+    expect(chart).toHaveAttribute('data-cap', '');
   });
 
   it('Uncle rate: a deviation, centred on its 2.50 % target', async () => {

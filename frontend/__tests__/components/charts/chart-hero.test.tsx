@@ -255,7 +255,15 @@ const EXPECT: Record<string, Expect> = {
 };
 
 /** Charts whose series spans orders of magnitude: drawn on a log scale by default (CH-08). */
-const LOG_BY_DEFAULT = ['transaction-count', 'activity-volume', 'capacity-turnover-ratio'];
+// re-pinned on purpose (polish 2026-11-26, fix round G3): CKB moved and Deposited per day are flows
+// over decades, read on a log axis first as Transactions is
+const LOG_BY_DEFAULT = [
+  'transaction-count',
+  'activity-volume',
+  'capacity-turnover-ratio',
+  'ckb-volume',
+  'daily-deposit',
+];
 
 const mainChart = (title: string) => {
   const props = chartProps.filter((entry) => entry.title === title).at(-1);

@@ -7,6 +7,8 @@ import {
   farOutFence,
   levelCut,
   sharePoints,
+  spikeReading,
+  SPIKE_RARITY,
 } from '@/components/charts/chart-axis';
 import { CHART_FIXTURES } from './chart-hero-fixtures';
 
@@ -79,22 +81,63 @@ describe('far out, one rule (Tukey’s far-out fence)', () => {
     expect(cut).toEqual({ cap: 109, indexes: [40] });
   });
 
+  // Polish 2026-11-26, fix round (G3): a cut is for spikes, and a spike is rare. CKB moved and
+  // Deposited per day had 161 and 170 of 2,568 days beyond the fence: at half a pixel a day the
+  // plot read as full to the top every day under a comb of gold ticks.
+  it('cuts the points beyond the fence where they are at most one in 25 of the series', () => {
+    const usual = Array.from({ length: 48 }, (_, i) => 100 + (i % 10));
+    const points = (spikes: number) =>
+      [...usual, ...Array(spikes).fill(5000)].map((v, i) => ({
+        label: String(i),
+        values: { primary: String(v) },
+      }));
+    // 2 of 50: one in 25, spikes
+    expect(spikeReading([...usual, 5000, 5000])).toMatchObject({ beyond: 2, n: 50, cut: true });
+    expect(levelCut(points(2), [{ key: 'primary', label: 'p' }], 'line')?.indexes).toEqual([
+      48, 49,
+    ]);
+    // 3 of 51: more than one in 25, the series' own shape: nothing is cut
+    expect(spikeReading([...usual, 5000, 5000, 5000])).toMatchObject({
+      beyond: 3,
+      n: 51,
+      cut: false,
+    });
+    expect(levelCut(points(3), [{ key: 'primary', label: 'p' }], 'line')).toBeNull();
+    expect(farOutFence([...usual, 5000, 5000, 5000])).toBeNull();
+    expect(SPIKE_RARITY).toBe(25);
+  });
+
   it('cuts nothing on a smooth series', () => {
     const points = usual.map((v, i) => ({ label: String(i), values: { primary: String(v) } }));
     expect(levelCut(points, [{ key: 'primary', label: 'p' }], 'line')).toBeNull();
   });
 });
 
+describe('a flow that spans decades reads on a log axis first (fix round, G3)', () => {
+  it('declares CKB moved and Deposited per day as Transactions: a line, log first', () => {
+    for (const slug of ['ckb-volume', 'daily-deposit']) {
+      expect(definition(slug).logScale, slug).toBe(true);
+      expect(definition(slug).visual, slug).toBe('line');
+    }
+    const { drawing } = drawnFor('ckb-volume');
+    expect(drawing.supportsLog).toBe(true);
+    expect(drawing.yScale).toBe('log');
+    expect(drawing.axisCap).toBeUndefined();
+  });
+});
+
 describe('a deviation’s axis is centred on its target', () => {
   it('reaches as far either side as the usual distance, the target a round value in the middle', () => {
-    const values = [...Array.from({ length: 40 }, (_, i) => 4 + ((i % 5) - 2) * 0.1), 50.47, 2.04];
+    // re-pinned on purpose (fix round, G3): two far-out values among 42 were one in 21, more than
+    // spikes are; among 62 they are rare, and cut
+    const values = [...Array.from({ length: 60 }, (_, i) => 4 + ((i % 5) - 2) * 0.1), 50.47, 2.04];
     const { domain, above, below } = deviationAxis(values, 4);
     expect(4 - domain[0]).toBeCloseTo(domain[1] - 4, 12);
     expect(domain[0]).toBeLessThanOrEqual(3.8);
     expect(domain[1]).toBeGreaterThanOrEqual(4.2);
     expect(domain[1]).toBeLessThan(5);
-    expect(above).toEqual([40]);
-    expect(below).toEqual([41]);
+    expect(above).toEqual([60]);
+    expect(below).toEqual([61]);
   });
 
   it('draws a series at its target a round step either side of it', () => {

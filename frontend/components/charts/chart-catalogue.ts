@@ -166,8 +166,12 @@ export const CHARTS: readonly ChartDefinition[] = [
     subtitle: 'CKB moved per day',
     cardSubtitle: 'CKB moved a day',
     plotUnit: 'CKB moved a day',
+    // fix round (G3): a flow over decades (22.5M to 40B CKB a day, no day without), read as
+    // Transactions is, a line on a log axis first; on a linear axis one day in 16 stood beyond the
+    // usual, and its bars read as a wall
+    logScale: true,
     section: section.activity,
-    visual: 'bars',
+    visual: 'line',
     unit: 'CKB',
     scale: 'shannons',
     source: 'activities',
@@ -312,8 +316,12 @@ export const CHARTS: readonly ChartDefinition[] = [
     cardSubtitle: 'deposited a day, last 60 d',
     plotUnit: 'CKB deposited a day',
     cardDays: 60,
+    // fix round (G3): a flow over seven decades (102 CKB to 1.93B CKB a day, median 5.3M, no day
+    // without), read as Transactions is: a line on a log axis first (a bar's length means nothing
+    // on a log axis); on a linear axis one day in 15 stood beyond the usual, a wall of cut days
+    logScale: true,
     section: section.dao,
-    visual: 'bars',
+    visual: 'line',
     unit: 'CKB',
     scale: 'raw',
     source: 'dao',

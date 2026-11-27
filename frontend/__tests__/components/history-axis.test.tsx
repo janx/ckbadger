@@ -79,7 +79,9 @@ describe('a history over five years (3.4)', () => {
   });
 });
 
-describe('a token’s supply keeps its whole range (3.4)', () => {
+// Fix round (G3): the supply and the weekly counts are no longer exempted by hand in the page; the
+// charts' one rule (a spike is rare: at most one point in 25) decides for every plot of a history.
+describe('a token’s supply, by the charts’ one rule (3.4, fix round G3)', () => {
   it('cuts no period of a larger supply: a stretch of history is no spike', () => {
     stubChartWidth(1248);
     const held = days(400, () => 800_000);
@@ -96,6 +98,27 @@ describe('a token’s supply keeps its whole range (3.4)', () => {
     );
     const supply = screen.getByRole('img', { name: 'Supply, T' });
     expect(supply.querySelector('[data-role="axis-cap"]')).toBeNull();
+  });
+
+  it('cuts a rare spike of supply as it cuts one of CKB held', () => {
+    stubChartWidth(1248);
+    const held = days(400, () => 800_000);
+    const daily = held.map((d, i) => ({
+      ...d,
+      supply: String(i >= 200 && i < 203 ? 600_000_000 : 12_000_000 + (i % 7) * 10_000),
+    }));
+    render(
+      <AssetHistory
+        assetClass="tokens"
+        weeklyNoun="transfers"
+        daily={daily}
+        weekly={[]}
+        completeThrough={daily.at(-1)!.date}
+        token={{ symbol: 'T', decimals: 0 }}
+      />
+    );
+    const supply = screen.getByRole('img', { name: 'Supply, T' });
+    expect(supply.querySelectorAll('[data-cut]')).toHaveLength(3);
   });
 });
 

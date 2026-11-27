@@ -29,37 +29,72 @@ import { niceTicks } from '@/lib/chart-ticks';
  *
  * "Far above the usual" is one rule for every question: Tukey's far-out fence, the third quartile
  * and three times the spread between the quartiles, of the quantity the question measures (a value
- * for a level, a distance from the target for a deviation). It cuts nothing on a smooth series
- * (hash rate, knowledge size) and only the spikes of a bursty one. Geometry only: no figure changes
- * and no point is dropped; every cut value is written exactly in the page's note.
+ * for a level, a distance from the target for a deviation), and a spike is rare: where more than
+ * one point in `SPIKE_RARITY` stands beyond the fence, those points are the series' own shape and
+ * nothing is cut (fix round, G3). It cuts nothing on a smooth series (hash rate, knowledge size),
+ * nor on a flow whose busy days are its shape (CKB moved, 161 of 2,568 days beyond the fence; a
+ * token's larger supply of its first months), and only the rare spikes of the others. Geometry
+ * only: no figure changes and no point is dropped; every cut value is written exactly in its note.
  */
 
 /** How far past the third quartile, in quartile spreads, a value is far out (Tukey). */
 export const FAR_OUT = 3;
 /** Under this many values there are no quartiles to speak of: nothing is far out. */
 export const ROBUST_MIN_POINTS = 20;
+/**
+ * A spike is rare: at most one point in 25 stands beyond the fence (fix round, G3). Where more do,
+ * they are the series' shape, not its spikes, and a cut would hide it: CKB moved (one day in 16)
+ * and Deposited per day (one in 15) read as walls under it, every half-pixel column holding a cut
+ * day; a token's first months of larger supply (dCKB) were cut whole. Settled on the live series
+ * (the fix round's table): Block time (one in 39, its genesis days and the slow blocks of 2020–21,
+ * runs of at most six days), Transactions' and Activities' linear views (one in 52, 49), Active
+ * addresses (one in 78) and the deviations (one in 49, one in 171) stay spikes.
+ */
+export const SPIKE_RARITY = 25;
 
 /** The nearest-rank quantile of sorted values. */
 function quantile(sorted: readonly number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 }
 
+/** What the one rule reads of a series: its fence, how many of its `n` points stand beyond it, and
+ * whether those are spikes to cut (rare: at most one in `SPIKE_RARITY`). */
+export interface SpikeReading {
+  fence: number | null;
+  beyond: number;
+  n: number;
+  cut: boolean;
+}
+
 /**
- * The far-out fence of `values` (Tukey): Q3 + 3 × the spread, nearest rank, the spread being the
- * quartiles' (Q3 − Q1) and at least a tenth of Q3, so a series that barely moves cuts nothing less
- * than 30 % above its usual (a flat week of 5,700 a day does not cut a day of 6,100). Null where
- * there are fewer than `ROBUST_MIN_POINTS` values, and where the third quartile is nothing: a
- * series that is mostly zero has no usual level for its days of activity to stand above.
+ * The one rule's reading of `values`. The fence is Tukey's: Q3 + 3 × the spread, nearest rank, the
+ * spread being the quartiles' (Q3 − Q1) and at least a tenth of Q3, so a series that barely moves
+ * cuts nothing less than 30 % above its usual (a flat week of 5,700 a day does not cut a day of
+ * 6,100). No fence where there are fewer than `ROBUST_MIN_POINTS` values, nor where the third
+ * quartile is nothing (a series that is mostly zero has no usual level for its days of activity to
+ * stand above). The points beyond it are cut only where they are rare (`SPIKE_RARITY`).
  */
-export function farOutFence(values: readonly number[]): number | null {
-  if (values.length < ROBUST_MIN_POINTS) return null;
+export function spikeReading(values: readonly number[]): SpikeReading {
   for (const value of values)
     if (!Number.isFinite(value)) throw new Error(`far-out fence: ${value} is not a number`);
+  const n = values.length;
+  if (n < ROBUST_MIN_POINTS) return { fence: null, beyond: 0, n, cut: false };
   const sorted = [...values].sort((a, b) => a - b);
   const q1 = quantile(sorted, 0.25);
   const q3 = quantile(sorted, 0.75);
-  if (!(q3 > 0)) return null;
-  return q3 + FAR_OUT * Math.max(q3 - q1, q3 / 10);
+  if (!(q3 > 0)) return { fence: null, beyond: 0, n, cut: false };
+  const fence = q3 + FAR_OUT * Math.max(q3 - q1, q3 / 10);
+  const beyond = values.filter((value) => value > fence).length;
+  return { fence, beyond, n, cut: beyond > 0 && beyond * SPIKE_RARITY <= n };
+}
+
+/**
+ * The fence the one rule draws a series to: Tukey's, where what stands beyond it (if anything) is
+ * rare enough to be spikes; else null, nothing far out and nothing cut.
+ */
+export function farOutFence(values: readonly number[]): number | null {
+  const reading = spikeReading(values);
+  return reading.cut || reading.beyond === 0 ? reading.fence : null;
 }
 
 /** A point's value of `key` as plot geometry (a drawing, never a figure). */

@@ -373,17 +373,22 @@ export function AssetHistory({
     weeklyUnavailable === null && weeklyAxis === null && weeks.length > 1
       ? weeksSentence(busyWeeks, weeks.length, weeklyNoun)
       : null;
-  // What the cells held is a level: its top fits the usual days, a spike cut and named over it
+  // Every plot of a history is a level: its top fits the usual days, a spike cut and named over it
   // (polish 2026-11-26, 3.4: a few days' spike set dCKB's scale at 10M, today's 798,964 CKB a 7 px
-  // band), by the charts' one rule (components/charts/chart-axis.ts). The supply and the weekly
-  // counts keep their whole range: their far-out days are periods (dCKB's first 204 days of a
-  // larger supply, its 32 busy weeks), not spikes, and a cut would hide a stretch of history.
+  // band), by the charts' one rule (components/charts/chart-axis.ts), which knows a spike is rare:
+  // dCKB's first 204 days of a larger supply and its 32 busy weeks are its shape, and are not cut.
   const capacityPlot: ChartValueAxisInput = {
     ...capacityAxis,
     axisCap: historyCut(capacityAxis, 'day'),
   };
-  const supplyPlot = supplyAxis;
-  const weeklyPlot = weeklyAxis;
+  const supplyPlot: ChartValueAxisInput | null = supplyAxis && {
+    ...supplyAxis,
+    axisCap: historyCut(supplyAxis, 'day'),
+  };
+  const weeklyPlot: ChartValueAxisInput | null = weeklyAxis && {
+    ...weeklyAxis,
+    axisCap: historyCut(weeklyAxis, 'week'),
+  };
   const plots = [capacityPlot, supplyPlot, weeklyPlot];
   // the one time axis, under the last plot: years where the history runs across them, else months,
   // else days (polish 2026-11-26, 3.4: its two dates, first and last, could not place a peak)
