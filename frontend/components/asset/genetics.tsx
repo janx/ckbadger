@@ -8,7 +8,8 @@ import type {
   SporeDobDecoded,
 } from '@/lib/api';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
-import { AlleleGel, NotGenesNote } from '@/components/ui/allele-gel';
+import { NotGenesNote } from '@/components/ui/allele-gel';
+import { ObjectGeneLanes, type RunCount } from '@/components/asset/object-gene-lanes';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
 import { TerminalPanel, TerminalPanelContent } from '@/components/ui/terminal-panel';
@@ -24,16 +25,12 @@ import { PhoneRow } from '@/components/ui/phone-row';
 import { usePinnedReadout } from '@/hooks/usePinnedReadout';
 import { hexBytes } from '@/lib/hex-bytes';
 import { COMPOSITION_BADGES, GENE_COLORS } from '@/lib/design-tokens';
-import type { PaletteKey } from '@/lib/palette';
 import {
-  alleleLanes,
-  geneLabel,
   geneOrder,
-  genotypePoints,
-  laneRule,
   sequencingGenes,
   traitDisplay,
   traitsOutsidePattern,
+  type DroppedGene,
 } from '@/lib/dob-genes';
 import {
   dnaRulerParts,
@@ -44,7 +41,9 @@ import {
   patternExtent,
   patternReading,
   ruleWords,
+  runReading,
   type GeneRow,
+  type LaneRow,
   type PatternGene,
 } from '@/lib/dob-pattern';
 import type { CompositionTier } from '@/lib/asset-utils';
@@ -86,6 +85,12 @@ export interface ObjectGeneticsViewProps {
   onActive?: (gene: string | null) => void;
   /** Lane E follow-up: the cluster's description, for a pattern it declares (`sequencingGenes`). */
   description?: string | null;
+  /**
+   * The object's gene lanes (`objectLanes`, polish lane M, 4.7), null while the collection is not
+   * wholly decoded; and each folded run's count (`useRunCounts`), read by the page.
+   */
+  lanes?: { rows: LaneRow[]; dropped: DroppedGene[] } | null;
+  runCounts?: ReadonlyMap<string, RunCount>;
 }
 function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefined {
   if (tier !== 'btc_ckb' && tier !== 'pure_ckb') return undefined;
@@ -95,15 +100,6 @@ function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefine
     backgroundOrigin: 'padding-box, border-box',
     border: '1px solid transparent',
   };
-}
-/**
- * The colour a gel is drawn on inside its plate: the copper plate's inner fill, else the instrument
- * frame's glass, which is the surface in both themes. A band's label is inked for it.
- */
-function plateGround(tier: CompositionTier | undefined): PaletteKey {
-  if (tier === 'btc_ckb') return 'badge-inner-btc';
-  if (tier === 'pure_ckb') return 'badge-inner-pure';
-  return 'base-surface';
 }
 /**
  * The plate a gel sits on. A BTC+CKB or pure-CKB object keeps its copper plate (the object pages'
@@ -198,6 +194,8 @@ export function ObjectGeneticsView({
   active: controlled,
   onActive,
   description,
+  lanes,
+  runCounts,
 }: ObjectGeneticsViewProps) {
   const [own, setOwn] = useState<string | null>(null);
   const active = controlled === undefined ? own : controlled;
@@ -210,22 +208,8 @@ export function ObjectGeneticsView({
   const layout = sequencingGenes(evidence, subject, description);
   const geneNames = [...new Set(layout.genes.map((g) => g.name))];
   const words = dnaWords(evidence, subject, tier, description);
-  // C9: on the object page too, only the genes that vary among the collection get a lane.
-  const ruled =
-    collection?.genetics.complete && collection.genetics.traits.length
-      ? laneRule(
-          alleleLanes(
-            collection.genetics,
-            geneOrder(collection.currentPattern),
-            collectionName ?? subject
-          ),
-          collection.currentPattern,
-          collection.genetics.eligibleItems
-        )
-      : null;
-  const bridge = ruled && ruled.lanes.length ? ruled.lanes : null;
-  const own3 = bridge ? genotypePoints(bridge, cached.traits) : null;
   const among = collectionName ?? 'its collection';
+  const values = new Map(cached.traits.map((t) => [t.name, t.value]));
   return (
     <>
       <section aria-labelledby="h-dna" className="min-w-0 space-y-3">
@@ -256,10 +240,12 @@ export function ObjectGeneticsView({
           .
         </p>
       </section>
-      {/* C10: the collection's gel is its own section (and plate), so each section keeps one hint. */}
+      {/* C10: the collection's lanes are their own section (and plate). Polish lane M (4.7, 7.3):
+          they say what each gene says about THIS object, in words on every lane, a run of
+          numbered genes one lane, the bands flat; the notes under them one size. */}
       {collection && (
         <section aria-label={`Among ${among}`} className="min-w-0 space-y-3">
-          <GelPlate tier={tier} className="space-y-2 px-4 py-4 sm:px-5">
+          <GelPlate tier={tier} className="space-y-3 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
               <span className="text-text text-body">
                 Among {among} · its variant in each gene, and how common it is
@@ -272,46 +258,37 @@ export function ObjectGeneticsView({
                 </AppLink>
               )}
             </div>
-            {bridge && own3 ? (
+            {lanes && lanes.rows.length > 0 ? (
               <>
-                <AlleleGel
-                  lanes={bridge}
+                <ObjectGeneLanes
+                  rows={lanes.rows}
+                  own={values}
                   total={collection.genetics.eligibleItems}
-                  // the section's own line states "among the N" of these
-                  figure={collection.genetics.eligibleItems}
-                  subject={collectionName ?? subject}
+                  runCounts={runCounts ?? new Map()}
                   ink={tier === 'btc_ckb' || tier === 'pure_ckb' ? tier : 'other'}
-                  ground={plateGround(tier)}
-                  bandHeight={170}
-                  overlays={[
-                    { key: 'me', label: 'this one', points: own3.points, persistent: true },
-                  ]}
+                  subject={collectionName ?? subject}
                   activeGene={active}
                   onGeneHover={setActive}
-                  labelOf={geneLabel}
-                  idle="Its own band is outlined in every lane; a band reads how many share it."
                 />
+                <p className="text-text text-small max-w-measure">
+                  A bar is the collection’s variants of one gene, each as wide as its share; this
+                  object’s is lit. A run of numbered genes is one lane, its variant all its values.
+                </p>
                 <NotGenesNote
                   traits={traitsOutsidePattern(
                     collection.genetics,
                     geneOrder(collection.currentPattern)
                   )}
                 />
-                {own3.absent.length > 0 && (
-                  <p role="status" className="text-text text-small max-w-measure">
-                    Its {own3.absent.join(', ')} variant is not among the collection’s counted
-                    variants.
-                  </p>
-                )}
               </>
-            ) : ruled ? null : (
+            ) : lanes ? null : (
               <p role="status" className="text-text text-small">
                 Collection variant frequencies await complete decoding.
               </p>
             )}
-            {ruled && (
+            {lanes && (
               <DroppedGenesCaption
-                dropped={ruled.dropped}
+                dropped={lanes.dropped}
                 objects={collection.genetics.eligibleItems}
               />
             )}
@@ -871,18 +848,16 @@ function PatternReading({
     rule: ruleWords(g.gene),
   }));
   const sampleTraits = sample?.traits ?? [];
-  const valueOf = (row: GeneRow) => {
-    const values = row.genes.map((g) =>
-      sampleTraits
-        .filter((t) => t.name === g.gene.name)
-        .map((t) => traitDisplay(t.value))
-        .join(' · ')
+  // a row's reading, through the one rule the object page's lanes read a run by (`runReading`)
+  const valueOf = (row: GeneRow) =>
+    runReading(
+      row.genes.map((g) =>
+        sampleTraits
+          .filter((t) => t.name === g.gene.name)
+          .map((t) => traitDisplay(t.value))
+          .join(' · ')
+      )
     );
-    if (row.genes.length === 1) return values[0] || '—';
-    return values.every((v) => [...v].length === 1)
-      ? values.join('')
-      : values.map((v) => v || '—').join(' · ');
-  };
   const geneNames = new Set(genes.map((g) => g.gene.name));
   const outside = sampleTraits.filter((t) => !geneNames.has(t.name));
   return (

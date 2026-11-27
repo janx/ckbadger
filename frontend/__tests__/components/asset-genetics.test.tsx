@@ -19,6 +19,7 @@ import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { boxPx, gapPx, insetsPx, textRunPx } from '@/__tests__/utils/tailwind-box';
 import { NARROWEST_LINE_PX } from '@/lib/control-row-fit';
 import { fullText } from '@/__tests__/utils/full-text';
+import { objectLanes } from '@/lib/dob-pattern';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { nervape3xGenetics, nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
 import {
@@ -216,6 +217,9 @@ describe('Independent DOB evidence', () => {
     expect(container.querySelector('[data-gene="Face"]')!.textContent).toContain('Blue · Green');
   });
   // F2 objects (OB-4): the counts are drawn as the collection's allele gel with "this one" on it.
+  // Re-pinned on purpose (polish lane M, 4.7): the object page's lanes print this object's variant
+  // and its share in words on every lane (the allele gel's band titles and its "this one" overlay
+  // went with the gel); the counts are still the complete same-name/value ones, never partial.
   it('uses complete same-name/value collection counts and never presents partial frequencies', () => {
     const view = render(
       <ObjectGeneticsView
@@ -223,21 +227,24 @@ describe('Independent DOB evidence', () => {
         subject="Spore"
         collection={collectionInsightsProducer}
         collectionName="Genes"
+        lanes={objectLanes(collectionInsightsProducer, 'Genes')}
       />
     );
-    expect(view.container.querySelector('[data-allele="Blue"] title')!.textContent).toBe(
-      'Face = Blue: 4 of 8 (50.00%)'
-    );
-    expect(view.container.querySelector('[data-overlay="me"]')).not.toBeNull();
+    const face = within(screen.getByRole('list', { name: 'Genes: its variant in each gene' }))
+      .getAllByRole('listitem')
+      .find((li) => li.getAttribute('data-lane') === 'Face')!;
+    expect(face).toHaveTextContent(/this object: \w+ · 50\.00%/);
+    expect(view.container.querySelector('[data-own="true"]')).not.toBeNull();
     view.rerender(
       <ObjectGeneticsView
         evidence={objectGeneticsProducer}
         subject="Spore"
         collection={collectionInsightsPendingProducer}
         collectionName="Genes"
+        lanes={objectLanes(collectionInsightsPendingProducer, 'Genes')}
       />
     );
-    expect(view.container.querySelector('[data-allele]')).toBeNull();
+    expect(view.container.querySelector('[data-band]')).toBeNull();
     expect(
       screen.getByText('Collection variant frequencies await complete decoding.')
     ).toBeInTheDocument();
@@ -557,11 +564,12 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
     vi.unstubAllGlobals();
   });
 
-  // Consistency round: the allele gel is its own section beside the DNA (C10), and only the three
-  // genes that vary get a lane (C9), so at 358 px they fit one row.
-  // re-pinned on purpose (lane P2's follow-up, item 1): the sequencing gel stands in the evidence tier now (ObjectGeneticsEvidence), so the panel
-  // and the evidence are rendered together and the two gels are found in their own places
-  it('fits 358 px: both gels drawn 1:1, the allele gel of the varying genes in one row, nothing to scroll', () => {
+  // Consistency round: the collection's lanes are their own section beside the DNA (C10), and only
+  // the three genes that vary get a lane (C9). Re-pinned on purpose (polish lane M, 4.7, 7.3): the
+  // lanes are rows, each the box's whole width with its words over it, so at 358 px no lane is
+  // 63 px and this object's variant is never cut (the allele gel's three SVG lanes went); the
+  // sequencing gel stands in the evidence tier (lane P2's follow-up, item 1), drawn 1:1.
+  it('fits 358 px: the sequencing gel drawn 1:1, a lane per varying gene across the box, nothing to scroll', () => {
     stubChartWidth(358);
     render(
       <>
@@ -571,6 +579,7 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
           collection={nervape3xInsights}
           collectionName="Nervape 3x"
           tier="btc_ckb"
+          lanes={objectLanes(nervape3xInsights, 'Nervape 3x')}
         />
         <ObjectGeneticsEvidence
           evidence={nervape3xGenetics}
@@ -587,25 +596,21 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
     // no minimum width and no sideways scroller anywhere in the panel
     for (const el of [section, among].flatMap((s) => Array.from(s.querySelectorAll('[class]'))))
       expect(el.getAttribute('class')).not.toMatch(/\bmin-w-\[|\boverflow-x-(auto|scroll)\b/);
-    const svgs = [
-      section.querySelector('[data-gel-plate] svg[role="img"]')!,
-      ...Array.from(among.querySelectorAll('svg[role="img"]')),
-    ];
-    expect(svgs).toHaveLength(2);
-    for (const svg of svgs) {
-      expect(svg).toHaveAttribute('width', '358');
-      expect(svg.getAttribute('viewBox')).toMatch(/^0 0 358 /);
-    }
+    const gel = section.querySelector('[data-gel-plate] svg[role="img"]')!;
+    expect(gel).toHaveAttribute('width', '358');
+    expect(gel.getAttribute('viewBox')).toMatch(/^0 0 358 /);
     // the sequencing gel: the map with the genes as rows under it
     expect(within(section).getByRole('list', { name: 'Genes' })).toBeInTheDocument();
-    // the allele gel: the three lanes in DNA order, "this one" across them
-    const rows = Array.from(among.querySelectorAll('[data-gel-row]'));
-    expect(rows.map((row) => row.querySelectorAll('[data-lane]').length)).toEqual([3]);
-    const own = among.querySelector('[data-overlay="me"]')!;
-    expect(own.querySelectorAll('[data-tick]')).toHaveLength(3);
-    expect(Array.from(own.querySelectorAll('text')).map((t) => t.textContent)).toEqual([
-      'this one',
-    ]);
+    // the lanes: the three varying genes in DNA order, each the box's width, its words unclipped
+    expect(among.querySelector('svg')).toBeNull();
+    const lanes = within(among).getAllByRole('listitem');
+    expect(lanes).toHaveLength(3);
+    for (const lane of lanes) {
+      expect(lane).toHaveTextContent(/this object: .+ · \d+\.\d\d%/);
+      expect(lane.querySelector('[role="img"]')).toHaveClass('w-full');
+      expect(lane.querySelector('[class*="truncate"]')).toBeNull();
+    }
+    expect(among.querySelectorAll('[data-own="true"]')).toHaveLength(3);
   });
 });
 

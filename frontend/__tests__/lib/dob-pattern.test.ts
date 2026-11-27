@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { CollectionInsights, GeneDefinition } from '@/lib/api';
-import { dnaRulerParts, foundAcross, foundAcrossRun, geneRows, ruleWords } from '@/lib/dob-pattern';
+import {
+  dnaRulerParts,
+  foundAcross,
+  foundAcrossRun,
+  geneRows,
+  laneRows,
+  objectLanes,
+  ruleWords,
+  runReading,
+} from '@/lib/dob-pattern';
+import type { AlleleLane } from '@/lib/dob-genes';
 
 const gene = (
   index: number,
@@ -167,5 +177,130 @@ describe('found across N', () => {
     expect(foundAcross('prev.type', { ...genetics([]), complete: false })).toBe(
       'awaiting decoding'
     );
+  });
+});
+
+// Polish lane M (4.7, 7.3): the object page's gene lanes fold a run of numbered genes into one lane,
+// by the rule the gene table folds its rows by (`geneRows`), so the two views fold alike.
+describe('lane rows: the object page’s lanes, folded as the gene table’s rows', () => {
+  const lane = (name: string, variants = 2): AlleleLane => ({
+    gene: name,
+    bands: Array.from({ length: variants }, (_, i) => ({
+      value: String(i),
+      label: String(i),
+      count: 1,
+      share: 1 / variants,
+      isColour: false,
+      colour: null,
+    })),
+    variants,
+    conserved: false,
+    ordered: true,
+  });
+  // .cell deeds: palette, _ink, then _m0 … _m65 (one byte each), _m18 one value for all (no lane)
+  const deeds = [
+    gene(0, 'palette', 0, 1, 'options', ['lime', 'amber', 'ice']),
+    gene(1, '_ink', 1, 3, 'raw', null),
+    ...Array.from({ length: 66 }, (_, i) => gene(i + 2, `_m${i}`, 4 + i, 1)),
+  ].map((g) => ({ key: `0:${g.index}`, gene: g }));
+  const kept = ['palette', '_ink', ...Array.from({ length: 66 }, (_, i) => `_m${i}`)]
+    .filter((n) => n !== '_m18')
+    .map((n) => lane(n));
+
+  it('folds the run into one lane that names every gene of the run, its kept lanes in it', () => {
+    const rows = laneRows(kept, deeds, (g) => g);
+    expect(rows.map((r) => r.label)).toEqual(['palette', '_ink', '_m0 – _m65']);
+    expect(rows[2].genes).toHaveLength(66);
+    expect(rows[2].genes).toContain('_m18');
+    expect(rows[2].lanes).toHaveLength(65);
+    expect(rows[0].genes).toEqual(['palette']);
+    expect(rows[0].lanes.map((l) => l.gene)).toEqual(['palette']);
+  });
+
+  it('keeps a lane of its own where no pattern is read, and drops a row with no lane', () => {
+    expect(laneRows([lane('a'), lane('b')], null, (g) => g.toUpperCase())).toEqual([
+      { label: 'A', genes: ['a'], lanes: [lane('a')] },
+      { label: 'B', genes: ['b'], lanes: [lane('b')] },
+    ]);
+    // a pattern gene with no lane (one value for all) is no row
+    const rows = laneRows([lane('_m1')], deeds.slice(2, 4), (g) => g);
+    expect(rows.map((r) => r.label)).toEqual(['_m1']);
+  });
+
+  it('refuses a lane the pattern does not hold', () => {
+    expect(() => laneRows([lane('palette'), lane('nowhere')], deeds, (g) => g)).toThrow(
+      'gene lanes: nowhere is no gene of the pattern'
+    );
+  });
+
+  it('reads a run’s values as one: one character each joined, else with a dot between', () => {
+    expect(runReading(['1', '0', '1'])).toBe('101');
+    expect(runReading(['lime', 'amber'])).toBe('lime · amber');
+    expect(runReading(['1', ''])).toBe('1 · —');
+  });
+});
+
+describe('the object page’s lanes from a collection’s counts (polish lane M, 4.7)', () => {
+  const pattern = (genes: GeneDefinition[]) =>
+    ({
+      status: 'dob',
+      version: 0,
+      steps: [
+        {
+          step: 0,
+          decoderReference: { type: 'code_hash', hash: '0x' + '11'.repeat(32) },
+          decoderBinaryHash: null,
+          dnaUnmapped: null,
+          description: {
+            status: 'supported',
+            format: 'moleculeDob0',
+            rangePolicy: 'exactRanges',
+            genes,
+          },
+        },
+      ],
+    }) as unknown as CollectionInsights['currentPattern'];
+  const insights = (
+    genes: GeneDefinition[],
+    traits: { name: string; values: [string, number][] }[]
+  ) =>
+    ({
+      genetics: genetics(traits),
+      currentPattern: pattern(genes),
+    }) as unknown as CollectionInsights;
+
+  it('keeps the genes that vary, folds a numbered run, and names the genes without a lane', () => {
+    const genes = [
+      gene(0, 'palette', 0, 1, 'options', ['lime', 'amber']),
+      ...Array.from({ length: 4 }, (_, i) => gene(i + 1, `_m${i}`, 1 + i, 1)),
+      gene(5, '_fit', 5, 1, 'options', ['xl']),
+    ];
+    const lanes = objectLanes(
+      insights(genes, [
+        {
+          name: 'palette',
+          values: [
+            ['lime', 800],
+            ['amber', 498],
+          ],
+        },
+        ...Array.from({ length: 4 }, (_, i) => ({
+          name: `_m${i}`,
+          values: [
+            ['0', 600],
+            ['1', 698],
+          ] as [string, number][],
+        })),
+        { name: '_fit', values: [['xl', 1298]] },
+      ]),
+      '.cell deeds'
+    )!;
+    expect(lanes.rows.map((r) => r.label)).toEqual(['palette', '_m0 – _m3']);
+    expect(lanes.dropped.map((d) => d.gene)).toEqual(['_fit']);
+  });
+
+  it('draws no lanes before every object is decoded', () => {
+    const g = insights([gene(0, 'palette', 0, 1)], []);
+    expect(objectLanes({ ...g, genetics: { ...g.genetics, complete: false } }, 'x')).toBeNull();
   });
 });

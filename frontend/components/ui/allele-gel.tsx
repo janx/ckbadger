@@ -9,17 +9,11 @@
 // floor and wrap to further rows in DNA order (`lib/allele-gel-layout.ts`); more than 32 genes
 // below md become a ranked gene list that keeps every variant one tap away. In the gel a hovered
 // band reads in the line under it, and a tap pins it until a second tap or Escape (R6, board V2).
-import { useId, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { AlleleLane } from '@/lib/dob-genes';
 import { GEL_COLORS, GEL_INK, GEL_INK_KEYS } from '@/lib/design-tokens';
-import {
-  color,
-  hexToRgb,
-  inkOnColours,
-  overGround,
-  type PaletteKey,
-  type ThemeName,
-} from '@/lib/palette';
+import { color, inkOnColours, overGround, type PaletteKey, type ThemeName } from '@/lib/palette';
+import { useScanFill } from '@/components/ui/scan-fill';
 import { useTheme } from '@/hooks/useTheme';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { unitText } from '@/components/ui/units';
@@ -55,45 +49,19 @@ const COUNT_FOOT = 5;
 const LIST_FIRST = 10;
 
 const r = (v: number) => Math.round(v * 100) / 100;
-/** Where the plate-wide band gradient sets its stops, as fractions of the gel's width. */
-const INK_STOPS = [0, 0.45, 1] as const;
-
-/** `b` at `t` of the way from `a` (two hexes, sRGB, as an SVG gradient interpolates). */
-function lerpHex(a: string, b: string, t: number): string {
-  const [x, y] = [hexToRgb(a), hexToRgb(b)];
-  const c = (p: number, q: number) =>
-    Math.round(p + (q - p) * t)
-      .toString(16)
-      .padStart(2, '0');
-  return `#${c(x.r, y.r)}${c(x.g, y.g)}${c(x.b, y.b)}`;
-}
 
 /**
- * The ink of a label on a band (words on a fill, `inkOnFill`'s rule): the band is the plate-wide
- * gradient of `stops` at `alpha` over `ground`, so the label, from `x0` to `x1` on a gel `width`
- * wide, is read on each colour under it (its two ends and any stop between) and takes the fill ink
- * that reads strongest on all of them.
+ * The ink of a label on a band (words on a fill, `inkOnFill`'s rule): the band is a flat fill of
+ * the ink's middle stop at `alpha` over `ground` (polish lane M, 4.7: the bands were one gradient
+ * across the plate), and the label takes the fill ink that reads strongest on that one colour.
  */
 function bandLabelInk(
   theme: ThemeName,
-  stops: readonly PaletteKey[],
+  fill: PaletteKey,
   alpha: number,
-  ground: PaletteKey,
-  [x0, x1]: readonly [number, number],
-  width: number
+  ground: PaletteKey
 ): string {
-  const at = (x: number) => {
-    const t = Math.min(1, Math.max(0, x / width));
-    const i = t <= INK_STOPS[1] ? 0 : 1;
-    const u = (t - INK_STOPS[i]) / (INK_STOPS[i + 1] - INK_STOPS[i]);
-    return lerpHex(
-      overGround(theme, stops[i], alpha, ground),
-      overGround(theme, stops[i + 1], alpha, ground),
-      u
-    );
-  };
-  const xs = [x0, x1, ...INK_STOPS.map((s) => s * width).filter((x) => x > x0 && x < x1)];
-  return color(inkOnColours(theme, xs.map(at)).ink);
+  return color(inkOnColours(theme, [overGround(theme, fill, alpha, ground)]).ink);
 }
 
 export interface GenotypeOverlay {
@@ -205,8 +173,9 @@ function Gel({
   width,
   layout,
 }: AlleleGelProps & { width: number; layout: Extract<AlleleGelLayout, { form: 'gel' }> }) {
-  const inkId = `gel-ink-${useId().replace(/:/g, '')}`;
   const { resolved: theme } = useTheme();
+  // the bands' scan (the fill rule: by night a fill is cut by the scan, never a word)
+  const scan = useScanFill();
   const readout = usePinnedReadout<Variant>(variantKey);
   const read = readout.active;
   const readLane = read === null ? undefined : lanes.find((l) => l.gene === read.gene);
@@ -269,13 +238,7 @@ function Gel({
         height={height}
         className="block overflow-visible"
       >
-        <defs>
-          <linearGradient id={inkId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={width} y2="0">
-            <stop offset="0" stopColor={GEL_INK[ink][0]} />
-            <stop offset=".45" stopColor={GEL_INK[ink][1]} />
-            <stop offset="1" stopColor={GEL_INK[ink][2]} />
-          </linearGradient>
-        </defs>
+        {scan?.defs}
         {rows.map((row, ri) => (
           <g key={ri} data-gel-row={ri}>
             {row.map((i) => {
@@ -341,8 +304,11 @@ function Gel({
                           y={r(p.y)}
                           width={span(lw - 2 * inset, 'band')}
                           height={r(bh)}
-                          fill={b.colour ?? `url(#${inkId})`}
+                          // a flat fill: a colour variant in its own colour, the rest in the
+                          // ink's middle stop (polish lane M, 4.7)
+                          fill={b.colour ?? GEL_INK[ink][1]}
                           fillOpacity={r(opacity)}
+                          mask={scan?.mask}
                           stroke={chosen ? GEL_COLORS.overlay : undefined}
                           strokeWidth={chosen ? 1 : undefined}
                           onMouseEnter={() => readout.hover({ gene: lane.gene, value: b.value })}
@@ -370,17 +336,14 @@ function Gel({
                                 ? [label, share]
                                 : [label];
                             const firstTop = p.y + (p.h - lines.length * TICK_LINE) / 2;
+                            // words on a fill: the ink the band's one colour calls for
+                            const fill = bandLabelInk(
+                              theme,
+                              GEL_INK_KEYS[ink][1],
+                              r(opacity),
+                              ground
+                            );
                             return lines.map((line, k) => {
-                              // words on a fill: the ink the band calls for under the line's run
-                              const half = foreignTextPx(line, SVG_TEXT.tick) / 2;
-                              const fill = bandLabelInk(
-                                theme,
-                                GEL_INK_KEYS[ink],
-                                r(opacity),
-                                ground,
-                                [r(cx) - half, r(cx) + half],
-                                width
-                              );
                               return (
                                 <text
                                   key={k}

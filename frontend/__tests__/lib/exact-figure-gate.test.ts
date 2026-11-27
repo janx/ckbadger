@@ -297,8 +297,9 @@ const TOLERATED: readonly Tolerated[] = [
     path: 'components/ui/allele-gel.tsx',
     lane: 'p2-assets',
     what: 'drawing',
-    sites: { round: 2 },
-    reason: "an allele gel's band colour step between two inks, and its measured width in whole px",
+    // 2 → 1 (polish lane M, 4.7): the bands are flat fills, so no colour step between two inks
+    sites: { round: 1 },
+    reason: "an allele gel's measured width in whole px",
   },
   {
     path: 'components/ui/sequencing-gel.tsx',
@@ -450,8 +451,9 @@ describe('the exact-figure gate (lane exactness, part A, A8)', () => {
       // polish 2026-11-26, lane C: 15 → 13, the cell tile's unlabelled occupied bar left the tile
       'p1-chain': 13,
       // polish lane L (6.1): 8 → 7, the object hero's own exact formatter went (its figures are the
-      // one renderer's summary form)
-      'p2-assets': 7,
+      // one renderer's summary form); polish lane M (4.7): 7 → 6, the allele gel's colour step
+      // between two inks went with its gradient (its bands are flat fills)
+      'p2-assets': 6,
       // lane exactness, part B3: 53 → 38, the stated figures cut (the network charts' float path
       // 3, the clipped bar's label 4, the pool tooltip 5, the sync banner 3); the rest named
       'p3-lists': 38,
