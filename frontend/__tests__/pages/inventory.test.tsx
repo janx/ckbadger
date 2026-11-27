@@ -385,7 +385,8 @@ describe('Tokens Inventory Page', () => {
         within(standard)
           .getAllByRole('option')
           .map((o) => o.textContent)
-      ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2'])
+        // re-pinned on purpose (polish lane H2, READ-H H3): the whole is the class tab's where the tab row draws its counts
+      ).toEqual(['all', 'xudt 398', 'sudt 100', 'xudt-compatible 2'])
     );
     expect(screen.queryByRole('radiogroup', { name: 'standard' })).toBeNull();
     const controls = screen.getByTestId('inventory-controls');
@@ -687,7 +688,8 @@ describe('Tokens Inventory Page', () => {
         .map((r) => r.textContent)
       // re-pinned on purpose (polish 2026-11-26, finding 2.6): its none writes no number
       // (I2, READ-E E6: its none said to a reader)
-    ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore (none)']);
+      // re-pinned on purpose (polish lane H2, READ-H H3): the whole is the class tab's where the tab row draws its counts
+    ).toEqual(['all', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore (none)']);
     expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveAttribute(
       'aria-checked',
       'true'
@@ -695,7 +697,7 @@ describe('Tokens Inventory Page', () => {
     expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveClass(
       'text-text-bright'
     );
-    fireEvent.click(within(chips).getByRole('radio', { name: 'all 500' }));
+    fireEvent.click(within(chips).getByRole('radio', { name: 'all' }));
     await waitFor(() =>
       expect(api.getAssets).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: 'token', standard: undefined })

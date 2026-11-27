@@ -18,6 +18,8 @@ export interface ObjectCompositionProps {
   summary: InventorySummary;
   selected: string | undefined;
   onSelect: (tier: string) => void;
+  /** Whether the class tab row draws its counts: where it draws none, the All chip says it (H3). */
+  tabCounts: boolean;
 }
 
 /** The summary's composition as tier counts, checked against its object count once. */
@@ -49,7 +51,12 @@ function objectCounts(summary: InventorySummary): {
  * figures are the notes under the list (`InventoryNotes`; polish 2026-11-26, finding 2.5: the
  * sentence stood between the class tabs and the list).
  */
-export function ObjectComposition({ summary, selected, onSelect }: ObjectCompositionProps) {
+export function ObjectComposition({
+  summary,
+  selected,
+  onSelect,
+  tabCounts,
+}: ObjectCompositionProps) {
   const { counts, total } = objectCounts(summary);
   return (
     <section aria-label="Object composition" className="space-y-3">
@@ -59,7 +66,12 @@ export function ObjectComposition({ summary, selected, onSelect }: ObjectComposi
         noun="collections"
         label="Collections by composition"
         line={false}
-        filter={{ selected, onSelect, label: 'Filter by composition' }}
+        filter={{
+          selected,
+          onSelect,
+          label: 'Filter by composition',
+          allCount: tabCounts ? undefined : total,
+        }}
       />
     </section>
   );

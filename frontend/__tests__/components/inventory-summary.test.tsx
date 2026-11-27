@@ -67,7 +67,9 @@ describe('Inventory global summary', () => {
   });
 
   it('draws the inventory’s composition without its sentence, which the notes say', () => {
-    render(<ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} />);
+    render(
+      <ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} tabCounts />
+    );
     const comp = screen.getByRole('region', { name: 'Object composition' });
     expect(comp).not.toHaveTextContent('fully on-chain');
     expect(within(comp).getByRole('group', { name: 'Filter by composition' })).toBeInTheDocument();
@@ -80,6 +82,7 @@ describe('Inventory global summary', () => {
           summary={{ ...summary, objectComposition: summary.objectComposition.slice(0, 1) }}
           selected={undefined}
           onSelect={() => {}}
+          tabCounts
         />
       )
     ).toThrow('composition counts 90 collections, object count is 200');
@@ -94,6 +97,7 @@ it('consumes a real cached pending-page and independent canonical summary respon
         summary={inventoryProducer.summary}
         selected={undefined}
         onSelect={() => {}}
+        tabCounts
       />
       <InventoryRows rows={inventoryProducer.pendingPage.data} assetType="object" />
     </>
