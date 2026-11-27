@@ -23,8 +23,11 @@ type Timeline = Awaited<ReturnType<typeof api.getHardforks>>;
 type Edition = Timeline['events'][number];
 
 /**
- * One line per consensus RFC, in plain words (the Hardforks board). RFC 0038 has no line: its
- * title was never verified, so it shows by number alone.
+ * One line per consensus RFC, in plain words (the Hardforks board). RFC 0038's is the CKB node's
+ * own wording of it (polish lane O, 6.5): `ckb-types` 0.119 names the switch
+ * `disallow_over_max_dep_expansion_limit` (`core/hardfork/ckb2021.rs`), and `core/cell.rs`
+ * counts a transaction's cell deps against `MAX_DEP_EXPANSION_LIMIT = 2048`, a dep group by its
+ * member cells.
  */
 const RFC_TEXT: Record<string, string> = {
   '0028': 'relative since by timestamp uses the median time of past blocks',
@@ -33,6 +36,7 @@ const RFC_TEXT: Record<string, string> = {
   '0031': 'blocks gain a variable-length extension field',
   '0032': 'scripts choose their VM version through hash_type',
   '0036': 'header deps no longer need to be mature',
+  '0038': 'a transaction’s cell deps, dep groups expanded, are at most 2,048',
   '0048': 'the block header version field is no longer reserved',
   '0049': 'CKB-VM version 2',
 };
@@ -44,7 +48,7 @@ const RFC_TEXT: Record<string, string> = {
  * apart; the line takes the rest of the row where it has room for 32 characters (249.6 px) and
  * goes under them where it has not (a 390 phone's 358 px leaves it 174.2 px beside them: 22
  * characters a line, three lines for the longest; under them 45). The list is as wide as its
- * widest row, every line on one (62.4 + 10 + 101.4 + 10 + 63 × 7.8 = 675.2 px), so its rules end
+ * widest row, every line on one (62.4 + 10 + 101.4 + 10 + 65 × 7.8 = 690.8 px), so its rules end
  * where its words do.
  */
 const RFC_GAP = 10;
@@ -446,8 +450,8 @@ export default function HardforksPage() {
                 className="mt-[72px]"
               >
                 {/* One row per RFC: its number, its epoch and its one line (RFC_TEXT, the
-                    page's one wording of an RFC, the edition cards'); RFC 0038 keeps its number
-                    alone, its title never verified. The RPC they come from is said in tier 2. */}
+                    page's one wording of an RFC, the edition cards'). The RPC they come from is
+                    said in tier 2. */}
                 <dl className="text-small" style={{ maxWidth: CONSENSUS_WIDTH }}>
                   {consensusRows.map((feature) => (
                     <div
