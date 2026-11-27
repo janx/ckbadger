@@ -650,7 +650,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                       wrap
                     />
                   </span>{' '}
-                  <span className="text-text-dim">held in their cells</span>
+                  <span className="text-text-dim">held in its cells</span>
                 </span>
               )}
             </div>

@@ -158,13 +158,13 @@ describe('Scripts table rows (table-rows L1-1, board Scripts)', () => {
     vi.mocked(api.getScripts).mockResolvedValue(response);
   });
 
-  it('draws five columns: Script · Code · Live cells · CKB in its cells · Occupied', async () => {
+  it('draws five columns: Script · Code · Live cells · CKB held in its cells · Occupied', async () => {
     render(<ScriptsPage />);
     const t = await table();
     const heads = within(t)
       .getAllByRole('columnheader')
       .map((h) => h.firstElementChild?.firstElementChild?.textContent ?? h.textContent);
-    expect(heads).toEqual(['Script', 'Code', 'Live cells', 'CKB in its cells', 'Occupied']);
+    expect(heads).toEqual(['Script', 'Code', 'Live cells', 'CKB held in its cells', 'Occupied']);
   });
 
   it('heads its columns at 11 px (T5)', async () => {
@@ -270,7 +270,7 @@ describe('Scripts table rows (table-rows L1-1, board Scripts)', () => {
   // Re-pinned on purpose (B5, plan §7.6): the CKB column's 8 px bar on the page scale (50B, "0 ·
   // 25B · 50B") left the list, a 2 px stub on most rows. The amount is the list's summary form
   // (readability R5, re-pinned on purpose: it was cut to 2 dp).
-  it('prints CKB in its cells as its summary amount, with no bar (T4, B5)', async () => {
+  it('prints CKB held in its cells as its summary amount, with no bar (T4, B5)', async () => {
     render(<ScriptsPage />);
     const t = await table();
     const head = within(t).getAllByRole('columnheader')[3];
@@ -326,11 +326,11 @@ describe('Scripts table rows (table-rows L1-1, board Scripts)', () => {
   // shows the magnitude. The occupied share's bar (0–100 %) stays, beside the share it pictures,
   // and with one bar left the "bar:" switch has one state and goes. A head stands over what it
   // names: the column's name over its figure, the ticks over the track.
-  it('prints CKB in its cells as its amount alone, right aligned under its head (B5)', async () => {
+  it('prints CKB held in its cells as its amount alone, right aligned under its head (B5)', async () => {
     render(<ScriptsPage />);
     const t = await table();
     const head = within(t).getAllByRole('columnheader')[3];
-    expect(head).toHaveTextContent(/^CKB in its cells$/);
+    expect(head).toHaveTextContent(/^CKB held in its cells$/);
     expect(head).toHaveClass('text-right');
     expect(head.querySelector('[data-scale-ticks]')).toBeNull();
     const ckb = cells(rowOf(t, 'JoyID'))[3];
@@ -389,14 +389,15 @@ describe('Scripts table rows (table-rows L1-1, board Scripts)', () => {
       ),
       // eight digits of live cells, or "unavailable"
       ceil(Math.max(at('99,999,999', 13), at('unavailable', 13)) + 16),
-      // whole CKB under 100 billion
-      ceil(at('99,999,999,999', 13) + 16),
+      // its head, "CKB held in its cells" at 12 px, wider than whole CKB under 100 billion at 13
+      // (polish lane L's fix round, §2: one label for one quantity; it was "CKB in its cells")
+      ceil(Math.max(at('CKB held in its cells', 12), at('99,999,999,999', 13)) + 16),
       // the tick row "0 50 100%" over the track, the 10 px gap, "100.00%"; the last column
       ceil(at('0 50 100%', 12) + 10 + Math.ceil(at('100.00%', 13))),
     ];
-    expect(budgets).toEqual([274, 222, 102, 126, 130]);
+    expect(budgets).toEqual([274, 222, 102, 168, 130]);
     const sum = budgets.reduce((s, w) => s + w, 0);
-    expect(sum).toBe(854);
+    expect(sum).toBe(896);
     render(<ScriptsPage />);
     const t = await table();
     const cols = [...t.querySelectorAll('col')].map((c) => (c as HTMLElement).style);
@@ -407,15 +408,15 @@ describe('Scripts table rows (table-rows L1-1, board Scripts)', () => {
     expect(Number.parseFloat(track.style.width)).toBe(at('0 50 100%', 12));
   });
 
-  it('draws the table where its 854 px fit and the phone rows below (F3-e)', async () => {
+  it('draws the table where its 896 px fit and the phone rows below (F3-e)', async () => {
     onTestFinished(() => {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     });
     for (const [width, form] of [
       [1232, 'table'],
-      [854, 'table'],
-      [853, 'rows'],
+      [896, 'table'],
+      [895, 'rows'],
       [608, 'rows'],
       [358, 'rows'],
     ] as const) {

@@ -320,7 +320,7 @@ it('opens with the cluster kind, its on-chain description, its composition and a
   );
   // the hero's figure in the summary form (readability R5, re-pinned on purpose: was
   // "28,920.00000000")
-  expect(hero).toHaveTextContent('28,920 CKB held in their cells');
+  expect(hero).toHaveTextContent('28,920 CKB held in its cells');
   expect(
     within(hero as HTMLElement).getByRole('group', { name: 'Object composition' })
     // re-pinned on purpose (polish lane H, 2.3): the set's size is the figure above it, so "all", not "90 of 90"

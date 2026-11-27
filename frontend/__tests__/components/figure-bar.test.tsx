@@ -40,7 +40,7 @@ describe('FigureBar', () => {
   it('draws a partition of the figure whole, with its legend under it (CKB held)', () => {
     render(
       <FigureBar
-        label="CKB held in their cells"
+        label="CKB held in its cells"
         figure="1,000 CKB"
         value={BigInt(100_000_000_000)}
         of={BigInt(100_000_000_000)}
@@ -63,11 +63,11 @@ describe('FigureBar', () => {
         size="section"
       />
     );
-    const group = screen.getByRole('group', { name: 'CKB held in their cells' });
+    const group = screen.getByRole('group', { name: 'CKB held in its cells' });
     // the title stands in the bar's own cell, over its figure
-    expect(group.firstElementChild).toHaveTextContent('CKB held in their cells');
+    expect(group.firstElementChild).toHaveTextContent('CKB held in its cells');
     const track = within(group).getByRole('img', {
-      name: 'CKB held in their cells: occupied 95.00%, free 5.00%',
+      name: 'CKB held in its cells: occupied 95.00%, free 5.00%',
     });
     expect(fill(track).reduce((a, b) => a + b, 0)).toBeCloseTo(100, 9);
     expect(group).toHaveTextContent('occupied950 CKB95.00%');
@@ -131,7 +131,7 @@ describe('FigureBar', () => {
   it('draws no track when its whole is nothing', () => {
     render(
       <FigureBar
-        label="CKB held in their cells"
+        label="CKB held in its cells"
         figure="0 CKB"
         value={BigInt(0)}
         of={BigInt(0)}

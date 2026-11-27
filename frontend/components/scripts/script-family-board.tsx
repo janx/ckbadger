@@ -226,7 +226,7 @@ function firstDeployedAt(family: ScriptFamilyDetail): number {
 }
 
 /**
- * The hero's figure (hierarchy v3, C0′, R13): CKB in its cells as the page's one figure, its live
+ * The hero's figure (hierarchy v3, C0′, R13): CKB held in its cells as the page's one figure, its live
  * cells (a link down to them) and the occupied share on the same baseline row.
  */
 export function ScriptHeroFigure({ family }: { family: ScriptFamilyDetail }) {
@@ -237,7 +237,7 @@ export function ScriptHeroFigure({ family }: { family: ScriptFamilyDetail }) {
   const share = capacity === BigInt(0) ? null : percentOf(occupied, capacity);
   return (
     <HeroFigure
-      label="CKB in its cells"
+      label="CKB held in its cells"
       shannons={capacity}
       companion={[
         <>
@@ -496,7 +496,7 @@ function UpgradeLabels({
 
 /**
  * The script's history (Script board History; readability R7: after the hero's metrics, 160 px
- * under one sentence its points give, where it was the hero's 300 px picture): CKB in its cells
+ * under one sentence its points give, where it was the hero's 300 px picture): CKB held in its cells
  * with the occupied part in jade (its name and values inside the plot), then occupied on its own
  * scale; the days its code was replaced dashed through both. One hover state for the whole history
  * (`active`).

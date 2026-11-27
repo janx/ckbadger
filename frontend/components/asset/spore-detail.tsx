@@ -562,7 +562,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                         unit={false}
                       />
                     </span>{' '}
-                    <span className="text-text-dim">CKB held in their cells</span>
+                    <span className="text-text-dim">CKB held in its cells</span>
                   </span>
                 )}
               </div>

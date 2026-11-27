@@ -268,11 +268,11 @@ it('heads the collection with its figure over the figure’s own bar, and the CK
   expect(parts).toHaveLength(1);
   expect(parseFloat(parts[0].style.width)).toBeCloseTo(50, 9);
   // the CKB held: its own cell, its title over its own figure, its bar a partition of that figure
-  const held = screen.getByRole('group', { name: 'CKB held in their cells' });
+  const held = screen.getByRole('group', { name: 'CKB held in its cells' });
   expect(figure).not.toContainElement(held);
-  expect(held).toHaveTextContent(/^CKB held in their cells1,000 CKB/);
+  expect(held).toHaveTextContent(/^CKB held in its cells1,000 CKB/);
   const partition = within(held).getByRole('img', {
-    name: 'CKB held in their cells: occupied 20.40%, free 79.60%',
+    name: 'CKB held in its cells: occupied 20.40%, free 79.60%',
   });
   expect(
     Array.from(partition.querySelectorAll<HTMLElement>('[data-part]')).reduce(
@@ -303,7 +303,7 @@ it('writes the head’s occupied and free CKB in the summary form, exact in the 
     ownedKnowledge: '121990600000000',
   });
   render(<Page collectionId="dotbit" />);
-  const held = await screen.findByRole('group', { name: 'CKB held in their cells' });
+  const held = await screen.findByRole('group', { name: 'CKB held in its cells' });
   const amounts = Array.from(held.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
   expect(amounts.map((a) => a.getAttribute('data-form'))).toEqual([
     'summary',

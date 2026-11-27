@@ -206,10 +206,10 @@ function CollectionFigure({
         {held !== null ? (
           <>
             <CkbAmount form="summary" shannons={held} signed={false} tone="plain" wrap />{' '}
-            <span className="text-small text-text-dim">held in their cells</span>
+            <span className="text-small text-text-dim">held in its cells</span>
           </>
         ) : (
-          <span className="text-small text-text-dim">CKB held in their cells not recorded</span>
+          <span className="text-small text-text-dim">CKB held in its cells not recorded</span>
         )}
       </div>
     </div>
@@ -270,7 +270,7 @@ function IdentityHead({
       />
       {held !== null && occupied !== null ? (
         <FigureBar
-          label="CKB held in their cells"
+          label="CKB held in its cells"
           figure={<CkbAmount form="summary" shannons={held} signed={false} tone="plain" wrap />}
           value={held}
           of={held}
@@ -294,8 +294,8 @@ function IdentityHead({
           className={cell}
         />
       ) : (
-        <div role="group" aria-label="CKB held in their cells" className="min-w-0">
-          <div className="eyebrow text-text-dim text-meta mb-1.5">CKB held in their cells</div>
+        <div role="group" aria-label="CKB held in its cells" className="min-w-0">
+          <div className="eyebrow text-text-dim text-meta mb-1.5">CKB held in its cells</div>
           <p className="text-text text-small">Not recorded.</p>
         </div>
       )}
