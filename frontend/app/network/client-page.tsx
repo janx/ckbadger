@@ -206,16 +206,9 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
       </Metric>
       <Metric
         label="Heard of"
-        // a metric's note is quiet (R13); its values read (BRIEF-roles-rest part G): the count,
-        // the round's end, its span and its dials; "never verified" and "dials" stay quiet
-        note={
-          <>
-            <span className="text-text">
-              {lastRound.peerOutcomes.exhausted.withoutRetainedVerification.toLocaleString('en-US')}
-            </span>{' '}
-            never verified
-          </>
-        }
+        // every peer the round heard of; how many of them were never verified is the map's strip
+        // under the hero ("239 more peers were only heard of"), not said again here (polish lane
+        // H, 2.3)
       >
         {lastRound.candidatePeers.toLocaleString('en-US')}
       </Metric>
@@ -285,9 +278,10 @@ function Hero({
       <section aria-label={PAGE_TITLE} className="min-w-0">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
           <NetworkHeading />
-          {/* the round, its age and a round in progress are values: the reading ink */}
+          {/* its age and a round in progress are values: the reading ink. The latest round's
+              number is the round's figures' "Latest round #…" (polish lane H, 2.3) */}
           <p className="text-text text-small max-w-measure">
-            Round #{lastRound.roundId} · updated {updatedAgo}
+            updated {updatedAgo}
             {activeRound &&
               (activeRound.blockedReason
                 ? ` · round #${activeRound.roundId} blocked`

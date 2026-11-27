@@ -214,7 +214,10 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
       </QueryClientProvider>
     );
     const readout = await screen.findByRole('status', { name: 'Node readout' });
-    expect(readout).toHaveTextContent(/^11 verified nodes in 5 countries, 2 with no country known/);
+    // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading names no count (the hero's)
+    expect(readout).toHaveTextContent(
+      /^every verified node, in 5 countries, 2 with no country known/
+    );
   });
 
   it('ranks the countries by their nodes, then by their code', () => {

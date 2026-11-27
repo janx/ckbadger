@@ -130,7 +130,9 @@ describe('Network board (F2 charts)', () => {
     await waitFor(() => expect(document.title).toBe('Where the nodes are · CKBadger'));
     const figures = screen.getByRole('group', { name: 'Latest crawler round' });
     expect(figures).toHaveTextContent(/Verified before, not now\s*4/);
-    expect(figures).toHaveTextContent(/Heard of\s*181 · 115 never verified/);
+    // re-pinned on purpose (polish lane H, 2.3): the never-verified count is the map strip's, said once
+    expect(figures).toHaveTextContent(/Heard of\s*181\s*Latest round/);
+    expect(figures).not.toHaveTextContent('never verified');
     // re-pinned for lane exactness, part A (A8): the span form, cut (was "14 min", rounded)
     expect(figures).toHaveTextContent(/Latest round\s*#97 · .*UTC\+8 · 14m · 2,345 dials/);
     for (const el of [hero, figures])
@@ -168,10 +170,12 @@ describe('Network board (F2 charts)', () => {
     const panel = await screen.findByRole('complementary', { name: 'Selected peer evidence' });
     // Hierarchy v3: the key is drawn; the hint is the reading row's, the prose tier 2's.
     expect(within(panel).getByRole('img', { name: /^Key:/ })).toBeInTheDocument();
-    expect(panel).toHaveTextContent('reachable now · 3');
-    expect(panel).toHaveTextContent('verified before, not now · 1');
+    // re-pinned on purpose (polish lane H, 2.3): the key names the marks; their counts are the hero's and the round's
+    expect(panel).toHaveTextContent('reachable now');
+    expect(panel).toHaveTextContent('verified before, not now');
     expect(panel).toHaveTextContent("this node's 1 session peers");
-    expect(panel).toHaveTextContent('heard of, never verified · 115');
+    expect(panel).toHaveTextContent('heard of, never verified');
+    expect(panel).not.toHaveTextContent(/reachable now · 3|never verified · 115/);
     expect(panel).not.toHaveTextContent(/tap or hover|none are drawn/i);
     fireEvent.focus(screen.getByLabelText(/^US peer 12200fce0b…/));
     // R-13 (CH-57): titled by the alias the crawler last verified, the peer id beneath.
@@ -194,7 +198,9 @@ describe('Network board (F2 charts)', () => {
     // the line opens the lines under the map (hierarchy v3: the picture, then its reading)
     expect(readout.parentElement!.firstElementChild).toBe(readout);
     expect(readout.parentElement!.previousElementSibling!.contains(svg)).toBe(true);
-    expect(readout).toHaveTextContent(/^4 verified nodes in 2 countriestap or hover$/);
+    // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading
+    // names no count (the hero's "of 4")
+    expect(readout).toHaveTextContent(/^every verified node, in 2 countriestap or hover$/);
     // a tap: the emulated hover and focus, then the click; the pin outlasts the pointer
     fireEvent.mouseEnter(dot);
     fireEvent.focus(dot);
@@ -208,7 +214,9 @@ describe('Network board (F2 charts)', () => {
     // a second tap on it lets go, though the emulated hover is still on it
     fireEvent.mouseEnter(dot);
     fireEvent.click(dot);
-    expect(readout).toHaveTextContent(/^4 verified nodes in 2 countriestap or hover$/);
+    // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading
+    // names no count (the hero's "of 4")
+    expect(readout).toHaveTextContent(/^every verified node, in 2 countriestap or hover$/);
     expect(within(panel).getByRole('img', { name: /^Key:/ })).toBeInTheDocument();
   });
 
@@ -227,7 +235,8 @@ describe('Network board (F2 charts)', () => {
     act(() => {
       client.setQueryData(['network', 'map'], gone);
     });
-    await waitFor(() => expect(readout).toHaveTextContent(/^4 verified nodes in 2 countries/));
+    // re-pinned on purpose (polish lane H, 2.3): the reading names no count the hero states
+    await waitFor(() => expect(readout).toHaveTextContent(/^every verified node, in 2 countries/));
   });
 
   it('says nothing of an alias or a session the API does not give (R-13)', async () => {
@@ -293,9 +302,9 @@ describe('Network board (F2 charts)', () => {
       [...bar.querySelectorAll('[data-provider]')].map((n) => n.getAttribute('data-provider'))
     ).toEqual(['Amazon.com', 'Hetzner Online GmbH', 'Unknown']);
     expect(
-      // re-pinned for lane exactness, part A2 (NOTE 3): no second country count
-      screen.getByText('36 of the 66 verified nodes run on Amazon.com.')
-    ).toBeInTheDocument();
+      // re-pinned on purpose (polish lane H, 2.3): no caption under the bar; it said the bar's first part again
+      screen.queryByText(/verified nodes run on/)
+    ).toBeNull();
     expect(screen.queryByText('AS16509 Amazon.com')).toBeNull();
   });
 
@@ -321,7 +330,8 @@ describe('Network board (F2 charts)', () => {
     render(wrap(<NetworkDistributions />));
     // Phase 5 (B11): the list runs on every verified node it counts.
     expect(
-      await screen.findByRole('heading', { name: 'Which software they run 7 nodes' })
+      // re-pinned on purpose (polish lane H, 2.3): its base in words, the count being the hero's
+      await screen.findByRole('heading', { name: 'Which software they run every verified node' })
     ).toBeInTheDocument();
     expect(screen.getByText('0.204.0')).toBeInTheDocument();
     expect(screen.queryByText('Countries')).toBeNull();
