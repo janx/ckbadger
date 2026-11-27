@@ -51,21 +51,21 @@
  * the rows it shows (the activities stream) folds across what it has appended, because those rows
  * are consecutive on the screen.
  *
- * One feed joins a key's runs (`foldRuns`'s `oneRunPerKey`): the home feed, which draws a few rows
- * of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the routine
- * calls and the transfers alternate on chain, so its rows said one sentence three or four times).
- * There one kind of routine activity is one run, every row of its key among the rows read, standing
- * where its newest stands; the key is the same five points. A row that only moved CKB
- * (`movesOnlyCkb`) is no routine kind: there it stands alone, in its place.
+ * One feed says a routine kind once (`foldRuns`'s `saidOnce`): the home feed, which draws a few
+ * rows of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the
+ * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
+ * times). There one kind of routine activity is one run, every row of its key among the rows read,
+ * standing where its newest stands; the key is the same five points. Every other row is as it is
+ * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
+ * with its neighbours only, in its place.
  *
  * A row a feed says stands alone is never folded, whatever its key: its own run, and the end of the
  * run before it (`foldRuns`'s `alone`). That is a fact the feed has of the row, not a sixth point of
  * the key: on an asset's own feed (a token's, a collection's, an m-NFT class's), a row that moved
  * that asset (the owner's ruling 3 of the polish review, 2026-11-26: the reader came to see who
  * moved how much of it, and when), and on an item's own feed a row that acted on that item (its
- * life: folding its transfers hid who held it), read from what the route states of the row; on the
- * home feed, a row that only moved CKB (`movesOnlyCkb`, the ruling on ask 3); and on every feed a
- * row the feed could not read, which reports itself in its place.
+ * life: folding its transfers hid who held it), read from what the route states of the row; and on
+ * every feed a row the feed could not read, which reports itself in its place.
  */
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
@@ -122,9 +122,10 @@ export function runKey(s: RunSubject): string {
  * run in this transaction; it names where the CKB went.
  *
  * The home feed's fact (the owner's ruling on ask 3 of the polish review, 2026-11-27): there one
- * kind of ROUTINE activity is one row, and every other row keeps its place in time. Such a row is
- * no routine kind: who moved how much is its whole content, the feed's reason to be, so the feed
- * says it stands alone (`foldRuns`'s `alone`), drawn whole in its place, never joined, never folded.
+ * kind of ROUTINE activity is said once across the feed, and every other row is as it is (ruling 2,
+ * the consecutive fold). Such a row is no routine kind: who moved how much is its whole content, the
+ * feed's reason to be, so it is never joined with transfers elsewhere in the feed; transfers that
+ * stand together fold into one run, as on /activities, and a lone one is drawn whole.
  */
 export function movesOnlyCkb(s: RunSubject): boolean {
   return (
@@ -182,51 +183,61 @@ export function runTokens(subjects: readonly RunSubject[]): number | null {
 }
 
 /** How `foldRuns` gathers the rows of a key. */
-export interface FoldOptions {
+export interface FoldOptions<T> {
   /**
-   * One run per key among the rows given, wherever its rows stand: a key's runs are joined into
-   * one, which stands where its first row stands (in a feed, newest first, its newest), and every
-   * other run keeps its place. A row that stands alone is joined to nothing and keeps its place.
-   * The home feed alone gives it (the owner's ruling on ask 3 of the polish review, 2026-11-27):
-   * the routine calls and the transfers alternate on chain, so its few rows said one sentence three
-   * or four times. Every other feed folds consecutive rows only (Gate B's rule): absent or false.
+   * Whether a row's kind is said once among the rows given: such a row joins its key's one run
+   * wherever it stands, and the run stands where its first row stands (in a feed, newest first, its
+   * newest). Every other row folds with its neighbours only, as without the option. Asked only of a
+   * row that does not stand alone. The home feed alone gives it, saying a routine kind once (the
+   * owner's ruling on ask 3 of the polish review, 2026-11-27): the routine calls and the transfers
+   * alternate on chain, so its few rows said one sentence three or four times. Absent: no row's.
    */
-  oneRunPerKey?: boolean;
+  saidOnce?: (row: T) => boolean;
 }
 
 /**
  * The feed's rows in runs, in order: consecutive rows with one key are one run (a run of one is an
- * ordinary row); with `oneRunPerKey`, every row of a key, consecutive or not. Every row is in
- * exactly one run, in its order within it, and a run stands where its first row stands. A row
- * `alone` says stands alone is a run of its own and is never compared (its key is not asked):
- * consecutive, the rows before and after it are not, so they never fold across it.
+ * ordinary row), and with `saidOnce`, every row of a kind said once is in its key's one run,
+ * consecutive or not. Every row is in exactly one run, in its order within it, and a run stands
+ * where its first row stands. A row `alone` says stands alone is a run of its own and is never
+ * compared (its key is not asked): the rows before and after it are not consecutive, so they never
+ * fold across it; a row of a kind said once stands between the others too.
  */
 export function foldRuns<T>(
   rows: readonly T[],
   keyOf: (row: T) => string,
   alone: (row: T) => boolean = () => false,
-  { oneRunPerKey = false }: FoldOptions = {}
+  { saidOnce = () => false }: FoldOptions<T> = {}
 ): T[][] {
   const runs: T[][] = [];
-  // the run the next row of a key continues, by its key: consecutive, only the last run's (none
-  // after a row that stands alone); one run per key, every key's
-  const open = new Map<string, T[]>();
+  // each kind said once: its one run, by its key
+  const once = new Map<string, T[]>();
+  // the run of consecutive rows the next row may continue, and its key; none after a row that
+  // stands alone or a row of a kind said once, which stand between
+  let last: { key: string; run: T[] } | null = null;
   for (const row of rows) {
     if (alone(row)) {
       runs.push([row]);
-      if (!oneRunPerKey) open.clear();
+      last = null;
       continue;
     }
     const key = keyOf(row);
-    const run = open.get(key);
-    if (run !== undefined) {
-      run.push(row);
+    if (saidOnce(row)) {
+      last = null;
+      const run = once.get(key);
+      if (run !== undefined) run.push(row);
+      else {
+        const started = [row];
+        once.set(key, started);
+        runs.push(started);
+      }
       continue;
     }
-    const started = [row];
-    runs.push(started);
-    if (!oneRunPerKey) open.clear();
-    open.set(key, started);
+    if (last !== null && last.key === key) last.run.push(row);
+    else {
+      last = { key, run: [row] };
+      runs.push(last.run);
+    }
   }
   return runs;
 }

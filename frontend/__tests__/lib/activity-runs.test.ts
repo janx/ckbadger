@@ -381,14 +381,15 @@ describe('foldRuns: a row that stands alone (ruling 3)', () => {
 
 // Polish 2026-11-27, the owner's ruling on ask 3 (lane F2): on the home feed the routine calls and
 // the transfers alternate, so its rows said one sentence three or four times. There, and only there,
-// a key's runs among the rows given are one run (`oneRunPerKey`): it holds every row of the key and
-// stands where its first row, the newest, stands; a row that stands alone keeps its place and is
-// joined to nothing. The five points of the key do not move, and without the option nothing changes.
-describe('foldRuns: one run per key (the home feed, ruling on ask 3)', () => {
+// a routine kind's runs among the rows given are one run (`saidOnce`, here said of every row): it
+// holds every row of the key and stands where its first row, the newest, stands; a row that stands
+// alone keeps its place and is joined to nothing. The five points of the key do not move, and
+// without the option nothing changes.
+describe('foldRuns: every kind said once, one run per key (ruling on ask 3)', () => {
   const key = (row: string) => row[0];
   const moved = (row: string) => row.endsWith('*');
   const joined = (rows: string[], alone?: (row: string) => boolean) =>
-    foldRuns(rows, key, alone, { oneRunPerKey: true });
+    foldRuns(rows, key, alone, { saidOnce: () => true });
 
   it('joins the runs of a key wherever they stand: A B A B A is A, then B, in the order of their newest', () => {
     expect(joined(['a1', 'b1', 'a2', 'b2', 'a3'])).toEqual([
@@ -419,7 +420,7 @@ describe('foldRuns: one run per key (the home feed, ruling on ask 3)', () => {
         return row[0];
       },
       moved,
-      { oneRunPerKey: true }
+      { saidOnce: () => true }
     );
     expect(asked).toEqual(['a1', 'a2']);
   });
@@ -434,8 +435,44 @@ describe('foldRuns: one run per key (the home feed, ruling on ask 3)', () => {
 
   it('folds consecutive rows only, as before, without the option', () => {
     const rows = ['a1', 'b1', 'a2', 'b2', 'a3'];
-    expect(foldRuns(rows, key, undefined, { oneRunPerKey: false })).toEqual(rows.map((r) => [r]));
+    expect(foldRuns(rows, key, undefined, { saidOnce: () => false })).toEqual(rows.map((r) => [r]));
     expect(foldRuns(rows, key, undefined, {})).toEqual(foldRuns(rows, key));
+  });
+});
+
+// Polish 2026-11-27, the rulings side by side (the lead's correction to lane F2): ruling 2 folds the
+// home feed by Gate B's rule, the consecutive fold; ask 3 adds only that a ROUTINE kind is said once
+// across the feed, every other row as it is. So `saidOnce` says which rows join their key's one run
+// wherever they stand; every other row folds with its neighbours only, as on /activities.
+describe('foldRuns: a kind said once beside the consecutive fold (ruling on ask 3)', () => {
+  const key = (row: string) => row[0];
+  // "t" rows are transfers, folded consecutively; every other key is said once
+  const routine = (row: string) => row[0] !== 't';
+  const fold = (rows: string[], alone?: (row: string) => boolean) =>
+    foldRuns(rows, key, alone, { saidOnce: routine });
+
+  it('joins a routine kind wherever it stands and folds transfers with their neighbours only', () => {
+    expect(fold(['t1', 't2', 't3', 'a1', 't4', 'a2', 'a3', 't5', 't6', 'b1', 'a4', 't7'])).toEqual([
+      // three transfers one after another: one run, in its place
+      ['t1', 't2', 't3'],
+      ['a1', 'a2', 'a3', 'a4'],
+      // a lone transfer, then two separated from it by a routine call: two runs, each in its place
+      ['t4'],
+      ['t5', 't6'],
+      ['b1'],
+      ['t7'],
+    ]);
+  });
+
+  it('ends a run of transfers at a row that stands alone, and joins the routine rows across it', () => {
+    const moved = (row: string) => row.endsWith('*');
+    expect(fold(['t1', 'x1*', 't2', 'a1', 'x2*', 'a2'], moved)).toEqual([
+      ['t1'],
+      ['x1*'],
+      ['t2'],
+      ['a1', 'a2'],
+      ['x2*'],
+    ]);
   });
 });
 
@@ -534,7 +571,7 @@ describe('the rule on the live feeds', () => {
   // cells' 36 rows and the 10 CKB transfers between them; each run where its newest row stands.
   it('joins the first page of the whole feed into one run per key', () => {
     const keyOf = (a: GlobalActivity) => runKey(subject(a));
-    const runs = foldRuns(feeds.all, keyOf, undefined, { oneRunPerKey: true });
+    const runs = foldRuns(feeds.all, keyOf, undefined, { saidOnce: () => true });
     const keys = runs.map((run) => keyOf(run[0]));
     expect(new Set(keys).size).toBe(runs.length);
     expect(runs.flat()).toHaveLength(50);

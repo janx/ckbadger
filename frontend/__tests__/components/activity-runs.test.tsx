@@ -23,7 +23,8 @@ import resolveConfig from 'tailwindcss/resolveConfig';
 import tailwindConfig from '@/tailwind.config';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE, unsentRow } from '@/__tests__/utils/activity-read';
-import { ALTERNATING_RUNS, alternatingKinds } from '@/__tests__/utils/alternating-kinds';
+import { ALTERNATING_RUNS, alternatingKinds, kindsRead } from '@/__tests__/utils/alternating-kinds';
+import { movesOnlyCkb } from '@/lib/activity-runs';
 
 vi.mock('@/src/navigation', async (importOriginal) => await importOriginal());
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -1281,12 +1282,12 @@ describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
 
 // Polish 2026-11-27, the owner's ruling on ask 3 (lane F2): on the home feed the routine calls and
 // the transfers alternate, so its rows said one sentence three or four times. The home feed, and
-// only it, tells the runs to join a key's runs among the rows it read (`oneRunPerKey`): one row a
-// key, its counts over all its rows read, standing where its newest row stands. A key's rows read
-// are not its rows on chain: older rows of any key may stand past the read, so while they do every
-// run's counts say "so far", not only the last's. /activities and every asset's feed keep the
-// consecutive rule (Gate B's) exactly as they draw it.
-describe('one run per key, the home feed’s alone (ruling on ask 3)', () => {
+// only it, tells the runs which kinds to say once (`saidOnce`): such a kind is one row, its counts
+// over all its rows read, standing where its newest row stands; every other row folds with its
+// neighbours only. A kind's rows read are not its rows on chain: older rows may stand past the
+// read, so while they do a kind said once says "so far" wherever its rows stand. /activities and
+// every asset's feed keep the consecutive rule (Gate B's) exactly as they draw it.
+describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   const asRows = (rows: GlobalActivity[]) =>
     rows.map((a) => ({
       key: a.txHash,
@@ -1313,10 +1314,32 @@ describe('one run per key, the home feed’s alone (ruling on ask 3)', () => {
     );
   // the first block of the alternating read: oracle, oracle, transfer, oracle × 3, script 1, transfer
   const block = alternatingKinds(NOW).slice(0, 8);
+  /** Every kind said once: the joining alone, with no consecutive fold beside it. */
+  const every = () => true;
+  /** The home feed's rule: a plain CKB transfer folds with its neighbours, every other kind once. */
+  const routine = (s: Parameters<typeof movesOnlyCkb>[0]) => !movesOnlyCkb(s);
+
+  // The rulings side by side (the lead's correction): a kind said once beside the consecutive fold.
+  // A run of consecutive rows goes on past the rows read only when it ends at their end; a run of a
+  // kind said once may always go on.
+  it('folds transfers with their neighbours beside the kinds said once, each run so far only where it may go on', () => {
+    // transfer × 3, oracle × 2, script, transfer, oracle × 2, transfer × 2
+    const read = kindsRead(NOW, 'TTTOOCTOOTT');
+    render(<ActivityRuns age more onward="/activities" saidOnce={routine} rows={asRows(read)} />);
+    expect(parts()).toEqual([
+      // three transfers one after another: ended by the oracle after them, whole
+      'run of 3: 3 transactions → · 3 senders',
+      'run of 4: 4 transactions so far → · 3 senders so far',
+      `row ${read[5].txHash}`,
+      `row ${read[6].txHash}`,
+      // the last two rows read: older rows may go on with them
+      'run of 2: 2 transactions so far → · 2 senders so far',
+    ]);
+  });
 
   it('joins a key’s runs into one row where its newest stands; every run so far while older rows stand', () => {
     // a live feed's age, as the home feed draws it
-    render(<ActivityRuns age more onward="/activities" oneRunPerKey rows={asRows(block)} />);
+    render(<ActivityRuns age more onward="/activities" saidOnce={every} rows={asRows(block)} />);
     expect(parts()).toEqual([
       // the oracles' rows 0, 1, 3, 4 and 5, by its three oracles
       'run of 5: 5 transactions so far → · 3 senders so far',
@@ -1335,7 +1358,9 @@ describe('one run per key, the home feed’s alone (ruling on ask 3)', () => {
   });
 
   it('counts each run whole when the rows given are every row there is', () => {
-    render(<ActivityRuns more={false} onward="/activities" oneRunPerKey rows={asRows(block)} />);
+    render(
+      <ActivityRuns more={false} onward="/activities" saidOnce={every} rows={asRows(block)} />
+    );
     expect(parts()).toEqual([
       'run of 5: 5 transactions → · 3 senders',
       'run of 2: 2 transactions → · 2 senders',
@@ -1345,7 +1370,9 @@ describe('one run per key, the home feed’s alone (ruling on ask 3)', () => {
 
   it('draws the first maxRuns of the joined runs, each holding all its rows read', () => {
     const read = alternatingKinds(NOW);
-    render(<ActivityRuns more onward="/activities" oneRunPerKey maxRuns={3} rows={asRows(read)} />);
+    render(
+      <ActivityRuns more onward="/activities" saidOnce={every} maxRuns={3} rows={asRows(read)} />
+    );
     // the oracles' 40 rows, the transfers' 16, script 1's rows 6 and 62: the rows of the keys not
     // drawn (scripts 2 to 7) are read, not drawn
     expect(runLengths()).toEqual([40, 16, 2]);
@@ -1353,7 +1380,9 @@ describe('one run per key, the home feed’s alone (ruling on ask 3)', () => {
 
   it('refuses to join runs on a feed that opens runs in place: their rows do not stand together', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<ActivityRuns more={false} oneRunPerKey rows={asRows(block)} />)).toThrow(
+    expect(() =>
+      render(<ActivityRuns more={false} saidOnce={every} rows={asRows(block)} />)
+    ).toThrow(
       'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
     );
   });

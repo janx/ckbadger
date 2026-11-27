@@ -19,7 +19,7 @@ import { formatTimeAgo, formatUtc8DateTime } from '@/lib/utils';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
-import { alternatingKinds } from '@/__tests__/utils/alternating-kinds';
+import { alternatingKinds, kindsRead } from '@/__tests__/utils/alternating-kinds';
 
 const API = '/api/:network/v1';
 
@@ -774,11 +774,11 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
 // /activities does, consecutive rows of one kind one row; but on chain the routine calls and the
 // transfers alternate, so its eight rows still said one sentence three or four times. On the home
 // feed, and only there, one kind of ROUTINE activity is one row: it counts all its rows read, says
-// their newest time and stands where its newest stands; every other row keeps its place in time. A
-// row that only moved CKB (no protocol action, no type script ran: `movesOnlyCkb`) is no routine
-// kind: who moved how much is the feed's reason to be, so it is drawn whole in its place, never
-// joined and never folded. The read is the latest 64, and older rows of any kind stand past it, so
-// every folded row's counts say "so far".
+// their newest time and stands where its newest stands ("so far" while older rows stand past the
+// read of 64). Every other row is as it is (ruling 2, Gate B's consecutive fold): a row that only
+// moved CKB (no protocol action, no type script ran: `movesOnlyCkb`) is no routine kind, so it keeps
+// its place, joined with no transfer elsewhere; transfers one after another fold into one run, as
+// on /activities, and a lone transfer is drawn whole, who moved how much.
 describe('the home feed says a routine kind once (ruling on ask 3)', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
   afterEach(() => vi.useRealTimers());
@@ -797,6 +797,7 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
       line.querySelector('[data-ckb-amount]')!.textContent,
     ]);
 
+  // On the alternating read no two transfers stand together: each is drawn whole, in its place.
   it('draws each routine kind once and each transfer whole, in its place, from a read of 64 whose kinds alternate', async () => {
     const read = alternatingKinds(Date.now());
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
@@ -840,18 +841,42 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
     expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
   });
 
-  it('folds no plain transfers on the home feed, though they stand one after another', async () => {
-    const read = alternatingKinds(Date.now());
-    // three transfers first, one after another, then the alternating read
-    const three = [read[2], read[7], read[10]];
-    const rows = [...three, ...read.filter((a) => !three.includes(a))];
-    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(rows)));
+  it('folds transfers that stand together, as /activities does, each run of them in its place', async () => {
+    // three transfers, two oracle calls, script 1, a transfer, two oracle calls, two transfers, an
+    // oracle call, script 2, two oracle calls, a transfer; then 48 oracle calls
+    const read = kindsRead(Date.now(), `TTTOOCTOOTTOCOOT${'O'.repeat(48)}`);
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
-    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    await waitFor(() => expect(drawn()).toHaveLength(7));
     const parts = [...drawn()];
-    expect(parts.slice(0, 3).map(said)).toEqual(three.map((a) => `row ${a.txHash}`));
-    expect(parts[3]).toHaveAttribute('data-run-count', '40');
-    expect(document.querySelectorAll('[data-role="activity-run"]')).toHaveLength(2);
+    expect(parts.map(said)).toEqual([
+      // three transfers one after another: one run with its count, where it stands; whole, for
+      // the oracle call after it ended it
+      'run of 3: 3 transactions → · 3 senders',
+      // the oracle calls, all 55 of them, once
+      'run of 55: 55 transactions so far → · 3 senders so far',
+      `row ${read[5].txHash}`,
+      // a lone transfer, whole
+      `row ${read[6].txHash}`,
+      // two transfers, apart from the one before by two oracle calls: a run of their own
+      'run of 2: 2 transactions → · 2 senders',
+      `row ${read[12].txHash}`,
+      `row ${read[15].txHash}`,
+    ]);
+    for (const n of [6, 15])
+      expect(moved(parts.find((p) => p.getAttribute('data-feed-row') === read[n].txHash)!)).toEqual(
+        [
+          [`ckb1…${seededAddress(`sendr${n}`).slice(-8)}`, `${MINUS}1,000 CKB`],
+          [`ckb1…${seededAddress(`payee${n}`).slice(-8)}`, '+999.99 CKB'],
+        ]
+      );
+    // the transfers' runs say their newest time, the first of each run
+    expect(parts[0].querySelector('[data-role="evidence"]')).toHaveTextContent(
+      `newest ${formatTimeAgo(read[0].timestamp, Date.now())}`
+    );
+    expect(parts[4].querySelector('[data-role="evidence"]')).toHaveTextContent(
+      `newest ${formatTimeAgo(read[9].timestamp, Date.now())}`
+    );
   });
 });
 

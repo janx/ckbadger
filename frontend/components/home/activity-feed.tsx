@@ -11,7 +11,7 @@ import {
   activityTitleText,
 } from '@/components/activity/activity-row';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
-import { movesOnlyCkb } from '@/lib/activity-runs';
+import { movesOnlyCkb, type RunSubject } from '@/lib/activity-runs';
 import { ACTIVITY_HEAD_CLASS, SectionHeading } from '@/components/home/section';
 import { Tabs, type Tab } from '@/components/ui/tabs';
 import { useFreshKeys } from '@/hooks/useFreshKeys';
@@ -22,8 +22,8 @@ import { countNoun } from '@/lib/format-count';
 
 /**
  * The feed shows at most this many rows: no inner scroll, no row cut mid-way. On the activity tab a
- * kind of routine activity is one row (the owner's ruling 2 of the polish review, 2026-11-26, and
- * the owner's ruling on ask 3, 2026-11-27), and every other row is a row in its place.
+ * run of the same activity is one row (the owner's ruling 2 of the polish review, 2026-11-26), and
+ * a routine kind is one row across the feed (the owner's ruling on ask 3, 2026-11-27).
  */
 export const FEED_ROWS = 8;
 
@@ -35,9 +35,10 @@ export const FEED_ROWS = 8;
  * Measured on 2026-11-27 over 4,000 mainnet activities (#21,115,035 to #21,120,398, 15 hours; 76 %
  * of them the .bit time oracles' call, 18 % plain CKB transfers, 18 kinds in all), folding from
  * every row as the feed would at that moment: a read of 64 spans 14 minutes at the median and
- * gives 8 rows at 85.4 % of the moments (7: 5.3 %, 6: 4.5 %, fewer: 4.9 %), usually 5 or 7 of
- * them transfers; the last row drawn is 8.5 minutes old at the median, and the routine rows count
- * the whole read. Folded consecutively (batch 1), the eighth run was 6.5 minutes old.
+ * gives 8 rows at 57 % of the moments (7: 15 %, 6: 13 %, 5: 8 %, fewer: 6 %), at least one lone
+ * transfer drawn whole at 97 %; the last row drawn is 11.2 minutes old at the median, and the
+ * routine rows count the whole read. Folded consecutively (batch 1), 8 rows at 94 % of the
+ * moments, the eighth 6.5 minutes old.
  */
 export const FEED_READ = 64;
 
@@ -46,6 +47,13 @@ export const FEED_READ = 64;
  * places, their consecutive runs folded there and opened.
  */
 const RUNS_ONWARD = '/activities';
+
+/**
+ * Whether a kind is routine, said once on the feed (the owner's ruling on ask 3, 2026-11-27): every
+ * kind but a row that only moved CKB (`movesOnlyCkb`), who moved how much, the feed's reason to be,
+ * which is as it is on every feed (ruling 2): it folds with its neighbours only, in its place.
+ */
+const routine = (subject: RunSubject) => !movesOnlyCkb(subject);
 
 type FeedTab = 'activity' | 'transactions';
 
@@ -61,12 +69,13 @@ const TABS: (Tab<FeedTab> & { viewAll: string })[] = [
  * activity polls, and transactions also take the realtime socket's new_transaction pushes.
  *
  * The activity tab folds the same activity by the one rule (`ActivityRuns`; ruling 2) and says a
- * routine kind once (ruling on ask 3): a kind's runs among the FEED_READ rows read are one row,
- * which counts all its rows read and stands where its newest stands; a row that only moved CKB
- * (`movesOnlyCkb`) is no routine kind, the feed's reason to be (who moved how much), and is drawn
- * whole in its place; it draws the first FEED_ROWS. A run's count goes on to /activities rather
- * than opening here: the feed keeps its rows beside the day's figures, a poll that slides the read
- * could take an opened run out of them, and a joined run's rows do not stand together in time.
+ * routine kind once (ruling on ask 3): a routine kind's runs among the FEED_READ rows read are one
+ * row, which counts all its rows read and stands where its newest stands; a row that only moved CKB
+ * (`movesOnlyCkb`) is no routine kind and is as it is: it folds with its neighbours only, in its
+ * place, and a lone one is drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
+ * count goes on to /activities rather than opening here: the feed keeps its rows beside the day's
+ * figures, a poll that slides the read could take an opened run out of them, and a routine kind's
+ * rows do not stand together in time.
  */
 export function ActivityFeed() {
   const [tab, setTab] = useState<FeedTab>('activity');
@@ -138,11 +147,11 @@ export function ActivityFeed() {
 
 /**
  * The activity tab's rows: the read folded into runs by the one rule (`ActivityRuns`), a routine
- * kind's runs one run, a row that only moved CKB a run of its own in its place, its first
- * FEED_ROWS runs drawn, a run one row whose count goes on to /activities. A row that just arrived
- * is fresh; a run is fresh when one of its rows is (a new row of a routine kind drawn joins its
- * run, lights it and takes it to the top, where its newest now stands; a new transfer or a new kind
- * comes in at the top, and the last run drawn leaves when the read holds more than FEED_ROWS).
+ * kind's runs one run, transfers folded with their neighbours only, its first FEED_ROWS runs drawn,
+ * a run one row whose count goes on to /activities. A row that just arrived is fresh; a run is
+ * fresh when one of its rows is (a new row of a routine kind drawn joins its run, lights it and
+ * takes it to the top, where its newest now stands; a new transfer joins a run of transfers at the
+ * top or comes in at the top; the last run drawn leaves when the read holds more than FEED_ROWS).
  */
 function ActivityRunList({
   read,
@@ -157,24 +166,20 @@ function ActivityRunList({
         age
         maxRuns={FEED_ROWS}
         onward={RUNS_ONWARD}
-        // a routine kind is one row: its runs among the rows read are joined (ruling on ask 3)
-        oneRunPerKey
+        // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
+        // row that only moved CKB is no routine kind, and folds with its neighbours only
+        saidOnce={routine}
         // the route answers every row it was asked for while older ones stand: then a run of any
         // kind may go on past them, and every run's counts say so far
         more={read.length === FEED_READ}
-        rows={read.map((activity) => {
-          const subject = runSubject(activity, activityTitleText(activity));
-          return {
-            key: activity.txHash,
-            subject,
-            activity,
-            title: <ActivityTitle activity={activity} />,
-            // a row that only moved CKB is no routine kind: who moved how much, in its place
-            movedAsset: subject !== null && movesOnlyCkb(subject),
-            fresh: fresh.has(activity.txHash),
-            row: <ActivityRow activity={activity} fresh={fresh.has(activity.txHash)} age />,
-          };
-        })}
+        rows={read.map((activity) => ({
+          key: activity.txHash,
+          subject: runSubject(activity, activityTitleText(activity)),
+          activity,
+          title: <ActivityTitle activity={activity} />,
+          fresh: fresh.has(activity.txHash),
+          row: <ActivityRow activity={activity} fresh={fresh.has(activity.txHash)} age />,
+        }))}
       />
     </div>
   );

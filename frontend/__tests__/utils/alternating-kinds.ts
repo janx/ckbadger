@@ -16,11 +16,22 @@ import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
  * (rows 14, 22, 30, 38, 46 and 54). Row n is block 21,000,000 − n, (n + 1) × 8 s before `now`.
  */
 export function alternatingKinds(now: number): GlobalActivity[] {
-  return Array.from({ length: 64 }, (_, n) => {
-    const at = n % 8;
-    if (at === 2 || at === 7) return transfer(n, now);
-    if (at === 6) return scriptCall(n, (((n - 6) / 8) % 7) + 1, now);
-    return oracleCall(n, now);
+  return kindsRead(now, 'OOTOOOCT'.repeat(8));
+}
+
+/**
+ * A read spelled one row a letter, newest first: `O` an oracle's call (the three oracles in turn,
+ * by the row's place), `T` a plain CKB transfer (each from its own sender to its own payee), `C` a
+ * call of one of seven other scripts (the k-th `C` calls code k % 7 + 1). Row n is block
+ * 21,000,000 − n, (n + 1) × 8 s before `now`.
+ */
+export function kindsRead(now: number, letters: string): GlobalActivity[] {
+  let calls = 0;
+  return [...letters].map((letter, n) => {
+    if (letter === 'O') return oracleCall(n, now);
+    if (letter === 'T') return transfer(n, now);
+    if (letter === 'C') return scriptCall(n, (calls++ % 7) + 1, now);
+    throw new Error(`row ${n}: no kind is spelled ${letter}`);
   });
 }
 

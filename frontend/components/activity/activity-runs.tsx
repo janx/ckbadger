@@ -40,10 +40,8 @@ export interface FeedRow {
    * review, 2026-11-26: a token's, a collection's or an m-NFT class's own feed, and an item's own
    * feed, the lead's follow-up A): it is never folded, but drawn whole, who moved how much and
    * when, and it ends the run before it. The feed reads it from what the route states of the row
-   * (`asset-feed.tsx`, `movedFeedAsset`), never from its words. On the home feed, whose asset is
-   * CKB, a row that only moved CKB (`movesOnlyCkb`, the owner's ruling on ask 3, 2026-11-27): who
-   * moved how much is its whole content, so it keeps its place, never joined. Absent on a feed that
-   * is about no asset.
+   * (`asset-feed.tsx`, `movedFeedAsset`), never from its words. Absent on a feed that is about no
+   * asset.
    */
   movedAsset?: boolean;
   /** The ordinary row. */
@@ -129,7 +127,7 @@ function subjectOf(r: FeedRow): RunSubject {
 /**
  * Whether a row is never compared with its neighbours (`foldRuns`'s `alone`): a row the feed could
  * not read, which reports itself in its place (lane B4 fix round, review NOTE 1), and a row that
- * moved the asset its feed is about (ruling 3; on the home feed a row that only moved CKB).
+ * moved the asset its feed is about (ruling 3).
  */
 function standsAlone(r: FeedRow): boolean {
   return r.subject === null || r.movedAsset === true;
@@ -156,9 +154,9 @@ function standsAlone(r: FeedRow): boolean {
  * A feed of a fixed number of rows (the home feed, the owner's ruling 2 of the polish review,
  * 2026-11-26) reads more rows than it draws and draws its first `maxRuns` runs, a run one row; it
  * opens no run in place (`onward`): its count goes on to the whole list, so the feed's row count
- * never changes under a poll or a click. It also says a routine kind once (`oneRunPerKey`, the
- * owner's ruling on ask 3, 2026-11-27): a key's runs among the rows read are one, and a row the
- * feed says stands alone keeps its place.
+ * never changes under a poll or a click. It also says a routine kind once (`saidOnce`, the owner's
+ * ruling on ask 3, 2026-11-27): that kind's runs among the rows read are one, and every other row
+ * folds with its neighbours, in its place.
  */
 export function ActivityRuns({
   rows,
@@ -167,7 +165,7 @@ export function ActivityRuns({
   showScriptDetails = true,
   maxRuns,
   onward,
-  oneRunPerKey = false,
+  saidOnce,
 }: {
   rows: readonly FeedRow[];
   /**
@@ -180,8 +178,8 @@ export function ActivityRuns({
   showScriptDetails?: boolean;
   /**
    * How many runs the feed draws, the first of the rows given (the home feed's 8; absent: every
-   * run). The rows after them were read and are not drawn: the last run drawn is final when a run
-   * of the rows given follows it, and "so far" only when it is the rows' last with `more`.
+   * run). The rows after them were read and are not drawn: a run of consecutive rows is final
+   * unless it ends at the rows' end with `more`, whether it is drawn last or not.
    */
   maxRuns?: number;
   /**
@@ -193,19 +191,19 @@ export function ActivityRuns({
    */
   onward?: string;
   /**
-   * Whether a key's runs among the rows given are one (`foldRuns`'s `oneRunPerKey`): the home feed
-   * alone, which says a routine kind once (the owner's ruling on ask 3 of the polish review,
-   * 2026-11-27); a row it says stands alone (`movedAsset`) keeps its place, joined to nothing.
-   * A joined run counts every row of its key given and stands where its newest stands. Its rows do
-   * not stand together in time, so it never opens in place: such a feed goes `onward`. And a run of
-   * any key may go on in the rows older than the given, so with `more` every run says "so far",
-   * not only the last.
+   * Whether a row's kind is said once among the rows given (`foldRuns`'s `saidOnce`), asked of the
+   * row's subject: the home feed alone, which says a routine kind once (the owner's ruling on ask 3
+   * of the polish review, 2026-11-27); every other row folds with its neighbours. A kind said once
+   * is one run, which counts every row of its key given and stands where its newest stands. Its
+   * rows do not stand together in time, so it never opens in place: such a feed goes `onward`. And
+   * it may go on in the rows older than the given wherever its rows stand, so with `more` it says
+   * "so far".
    */
-  oneRunPerKey?: boolean;
+  saidOnce?: (subject: RunSubject) => boolean;
 }) {
   if (maxRuns !== undefined && (!Number.isSafeInteger(maxRuns) || maxRuns <= 0))
     throw new Error(`a feed draws a positive whole number of runs, not ${maxRuns}`);
-  if (oneRunPerKey && onward === undefined)
+  if (saidOnce !== undefined && onward === undefined)
     throw new Error(
       'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
     );
@@ -218,12 +216,15 @@ export function ActivityRuns({
   // a row's run's head, by the row's key: the first of its rows the run was drawn with
   const heads = useRef(new Map<string, string>());
   const taken = new Set<string>();
-  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone, { oneRunPerKey });
+  // a row's kind is said once (asked of a row compared, never of one that stands alone)
+  const once = (r: FeedRow) => saidOnce !== undefined && saidOnce(subjectOf(r));
+  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone, { saidOnce: once });
   const shown = maxRuns === undefined ? everyRun : everyRun.slice(0, maxRuns);
-  // which run drawn may go on past the rows read, while older rows are unread: consecutive, the
-  // last drawn only when no run of the rows read follows it; one run per key, every one
-  const goesOn = (at: number) =>
-    more && (oneRunPerKey || (shown.length === everyRun.length && at === shown.length - 1));
+  const lastRow = rows[rows.length - 1];
+  // whether a run may go on past the rows read, while older rows are unread: a run of consecutive
+  // rows only when it ends at their end; a kind said once wherever its rows stand
+  const goesOn = (run: readonly FeedRow[]) =>
+    more && (once(run[0]) || run[run.length - 1] === lastRow);
   const runs = shown.map((run) => {
     if (run.length === 1) return { run, head: null, isOpen: true };
     const head =
@@ -253,7 +254,7 @@ export function ActivityRuns({
   return (
     // one element in every state, so no row remounts as runs open and fold (a block, as the rows)
     <div id={listId} data-role="feed-rows">
-      {runs.flatMap(({ run, head, isOpen }, at) => {
+      {runs.flatMap(({ run, head, isOpen }) => {
         const [lead] = run;
         // each row, and each run's head, fails in its place (ruling D7): what a row cannot read
         // (a lock the decision refuses) is said where the row stands, the others drawn
@@ -276,7 +277,7 @@ export function ActivityRuns({
             age={age}
             className={lead.className}
             fresh={run.some((r) => r.fresh)}
-            final={!goesOn(at)}
+            final={!goesOn(run)}
             {...(onward === undefined
               ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
               : { onward })}
