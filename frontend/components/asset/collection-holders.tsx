@@ -53,7 +53,7 @@ import {
   WIDEST_HELD_ITEMS,
   shortChars,
 } from '@/lib/list-bounds';
-import { PartReadBoundary } from '@/components/read-failure';
+import { PartReadBoundary, readPart } from '@/components/read-failure';
 
 /** A run of characters at the cells' 13 px (readability F3-e: every column budgets what it holds). */
 const cell = (chars: number) => textPx(chars, fontPx('small'));
@@ -454,7 +454,10 @@ function ScopedCollectionHolders({
                   count(holder.itemCount, 'holder item count');
                 }
                 const rows = holders.data!.data;
-                const sameLock = onEveryRow(rows, lockText);
+                // the one reading of the page's locks (READ-K K1): a lock the decision refuses
+                // fails this table in its place
+                if (sameLockRead!.error !== undefined) throw sameLockRead!.error;
+                const sameLock = sameLockRead!.value;
                 const scale = holderShareScale(rows.map(shareOf));
                 return (
                   <ListTable
@@ -529,25 +532,35 @@ function ScopedCollectionHolders({
   );
   // A lock the same on every holder of the page is said once, over both tables: the pair's one
   // head line (lane K, 4.9: it stood over the holders' table alone, so the distribution's head
-  // stood 28 px above the holders').
-  const said = (() => {
-    const rows = holders.data?.data;
-    if (!rows || rows.length === 0 || !onEveryRow(rows, lockText)) return undefined;
-    return (
-      <SaidOnce
-        count={rows.length}
-        singular="holder"
-        parts={[
-          <LockWordsView
-            key="lock"
-            words={namedLockWords(rowLockFacts(rows[0]), 'sentence')}
-            size="row"
-            className="text-text"
-          />,
-        ]}
-      />
-    );
-  })();
+  // stood 28 px above the holders'). Whether every row names one lock is read once, here, for the
+  // line and the table alike (READ-K K1: read in the component's body, a refused lock took the
+  // whole page to the error page): a refusal fails the table in its place and draws no line.
+  const sameLockRead = holders.data
+    ? readPart(() => onEveryRow(holders.data!.data, lockText))
+    : undefined;
+  const said = sameLockRead?.value === true && (
+    <PartReadBoundary
+      what="the holders' lock"
+      where={holdersWhere}
+      render={() => {
+        const rows = holders.data!.data;
+        return (
+          <SaidOnce
+            count={rows.length}
+            singular="holder"
+            parts={[
+              <LockWordsView
+                key="lock"
+                words={namedLockWords(rowLockFacts(rows[0]), 'sentence')}
+                size="row"
+                className="text-text"
+              />,
+            ]}
+          />
+        );
+      }}
+    />
+  );
   const bands = distribution && (
     // a distribution that breaks its invariants fails this column in place (D7)
     <PartReadBoundary
@@ -627,7 +640,7 @@ function ScopedCollectionHolders({
             />
           )
         }
-        over={said}
+        over={said || undefined}
         holders={holdersTable}
         bands={bands || undefined}
       />
