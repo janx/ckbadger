@@ -558,7 +558,8 @@ function FoldRow({
 
 /**
  * A sheet's head (C11; the board's label, value and sub-line): the eyebrow label, the count of
- * its cells and, when the caller has it, the API's exact total of their capacity. One h3, named
+ * its cells and, when the caller has it and the sheet holds two cells or more, the API's exact
+ * total of their capacity. One h3, named
  * "5 cells consumed" as the old column heads were: the count comes first in the markup and the
  * label is drawn above it. The created head is mirrored from lg (right-aligned); below lg both
  * read from the left. With the seam seal the heads hold its band and keep 24 px clear on their
@@ -594,7 +595,10 @@ function SheetHead({
         </span>{' '}
         <span className="eyebrow text-text-dim text-meta order-first">{side}</span>
       </h3>
-      {total !== undefined && (
+      {/* a total sums two cells or more: a sheet of one cell has its capacity in its cell, of
+          none nothing to sum (polish lane H2, finding 2.3: "1 cell · 86,002.5532766 CKB" over the
+          tile's "86,002.55327660 CKB") */}
+      {total !== undefined && count >= 2 && (
         <span data-sheet-total="" className="text-small">
           <CkbAmount
             form="exact"

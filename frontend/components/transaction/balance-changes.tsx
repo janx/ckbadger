@@ -124,12 +124,24 @@ const BALANCE_TRACKS = {
 function netNote(note: ReturnType<typeof balanceNet>['note']): string {
   switch (note) {
     case 'fee':
-      return 'the fee, paid to the miner';
+      return 'paid to the miner';
     case 'no-fee':
       return 'no fee: nothing paid to the miner';
     case 'compensation':
       return 'Nervos DAO compensation, less the fee';
   }
+}
+
+/**
+ * The Net row's CKB (polish lane H2, finding 2.3, one fact, once): where the parties' changes sum
+ * to minus the fee, it says so in words, the fee's figure being the status strip's (its one home
+ * in tier 1; the cells' fee row is its ledger's operand); where they sum to anything else (no fee,
+ * compensation less the fee) the sum is a figure the page does not state elsewhere, written as it
+ * was.
+ */
+function NetCkb({ net, form }: { net: ReturnType<typeof balanceNet>; form: 'column' | 'summary' }) {
+  if (net.note === 'fee') return <span className="text-text">minus the fee</span>;
+  return <CkbAmount form={form} shannons={net.ckb} tone="plain" />;
 }
 
 /**
@@ -260,7 +272,7 @@ export function BalanceChanges({
                         Net
                       </span>
                       <span role="cell" className="text-right">
-                        <CkbAmount form="column" shannons={n.ckb} tone="plain" />
+                        <NetCkb net={n} form="column" />
                       </span>
                       <span role="cell" className="whitespace-nowrap text-right tabular-nums">
                         {formatOccupiedDelta(
@@ -368,8 +380,7 @@ export function BalanceChanges({
                   return (
                     <>
                       <span>
-                        <span className="text-text-dim">Net</span>{' '}
-                        <CkbAmount form="summary" shannons={n.ckb} tone="plain" />{' '}
+                        <span className="text-text-dim">Net</span> <NetCkb net={n} form="summary" />{' '}
                         <span className="text-text-dim">· occupied</span>{' '}
                         <span className="text-text whitespace-nowrap tabular-nums">
                           {formatOccupiedDelta(

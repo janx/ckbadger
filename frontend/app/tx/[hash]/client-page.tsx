@@ -1656,9 +1656,11 @@ export default function TransactionDetailPage() {
             </DetailSection>
           </div>
         )}
-        {/* the balance table, but where only the fee moved from one party: its one row would
-            restate the fee the strip and the lede state (lane P1) */}
-        {activity && !(feeOnly && activity.participants.length === 1) && (
+        {/* the balance table splits a transaction's changes by party: with one party there is
+            nothing to split, and its one row restated the page (polish lane H2, one fact, once;
+            lane P1 drew none where only the fee moved): its CKB is What moved's one end, or the
+            lede's where only the fee moved, its bytes the comment's common-knowledge change */}
+        {activity && activity.participants.length > 1 && (
           <div className="min-w-0">
             <BalanceChanges activity={activity} fee={tx.fee} compensation={compensation ?? null} />
           </div>

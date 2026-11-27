@@ -268,9 +268,13 @@ function EndText({
         <span className={end.t === 'compensation' ? 'text-gold' : 'text-text'}>{who}</span>{' '}
         <span className="text-text-dim small-caps lowercase">{role}</span>
       </div>
-      <div className="text-small">
-        <Amount asset={asset} amount={end.amount} size={size} />
-      </div>
+      {/* The fee's figure is the status strip's, its one home in the page's tier 1 (polish lane
+          H2, finding 2.3): the miner's end names it and its ribbon draws its share */}
+      {end.t !== 'miner' && (
+        <div className="text-small">
+          <Amount asset={asset} amount={end.amount} size={size} />
+        </div>
+      )}
     </>
   );
   if (end.t === 'more')
@@ -301,10 +305,13 @@ function Plate({
 }) {
   const href = assetHref(asset);
   const name = assetName(asset, size);
-  const parties = (ends: readonly FlowEnd[]) => ends.filter((e) => e.t === 'party').length;
+  // The flow's total, where no one end states it (polish lane H2, finding 2.3): a side of one end
+  // is the whole (a lone giver's amount, what was minted to the receivers), and the plate said it
+  // again beside it, "19,301.72385651 CKB" and "19,301.72385651 CKB in all".
   const showTotal =
     (asset.kind === 'ckb' || asset.kind === 'token') &&
-    (parties(flow.from) >= 2 || parties(flow.to) >= 2);
+    flow.from.length >= 2 &&
+    flow.to.length >= 2;
   return (
     <div
       ref={plateRef}

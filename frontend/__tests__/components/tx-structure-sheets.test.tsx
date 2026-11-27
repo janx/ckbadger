@@ -131,7 +131,7 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
     });
     const { consumed, created } = canvas(container);
     for (const [sheet, side, count, total] of [
-      [consumed, 'consumed', '1 cell', /^200(\.0+)? CKB$/],
+      [consumed, 'consumed', '1 cell', null],
       [created, 'created', '2 cells', /^399\.9999 ?(0+)? CKB$/],
     ] as const) {
       const head = sheet.querySelector<HTMLElement>('[data-sheet-head]')!;
@@ -151,8 +151,13 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
       expect(figure).toHaveTextContent(new RegExp(`^${count}$`));
       expect(figure).toHaveClass('text-section', 'text-text-bright');
       expect(h3).toHaveClass('flex', 'flex-col');
-      // line 3, the API's exact total of the sheet's cells
+      // line 3, the API's exact total of the sheet's cells, where it sums two cells or more
+      // (re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell)
       const totals = head.querySelectorAll<HTMLElement>('[data-sheet-total]');
+      if (total === null) {
+        expect(totals).toHaveLength(0);
+        continue;
+      }
       expect(totals).toHaveLength(1);
       expect(totals[0]).toHaveTextContent(total);
       expect(totals[0].querySelector('[data-ckb-amount]')).not.toBeNull();
@@ -175,7 +180,12 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
     expect(screen.getByRole('heading', { name: '2 cells created' })).toBeInTheDocument();
     unmount();
     // a supplied total is the API's, drawn as given even where the tiles would sum otherwise
-    const other = structure({ consumedCapacity: '1', createdCapacity: '0' });
+    // two cells a sheet: re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell
+    const other = structure({
+      inputs: [tile('in:0'), tile('in:1')],
+      consumedCapacity: '1',
+      createdCapacity: '0',
+    });
     const totals = other.container.querySelectorAll('[data-sheet-total]');
     expect(totals).toHaveLength(2);
     expect(totals[0]).toHaveTextContent(/^0\.00000001 CKB$/);
@@ -190,7 +200,8 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
     render(
       <TxStructure
         txHash={TX}
-        inputs={[tile('in:0')]}
+        // two cells a sheet: re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell
+        inputs={[tile('in:0'), tile('in:1')]}
         outputs={[tile('out:0'), tile('out:1')]}
         fee="1572400"
         consumedCapacity="10000000000"
@@ -212,10 +223,12 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
 
   it('refuses a total that is not an exact unsigned integer, naming the transaction and the sheet', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => structure({ consumedCapacity: '200.5', createdCapacity: '1' })).toThrow(
+    // two cells a sheet (re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell)
+    const inputs = [tile('in:0'), tile('in:1')];
+    expect(() => structure({ inputs, consumedCapacity: '200.5', createdCapacity: '1' })).toThrow(
       `${TX}: consumed capacity: expected a non-negative decimal integer, received "200.5"`
     );
-    expect(() => structure({ consumedCapacity: '1', createdCapacity: '-3' })).toThrow(
+    expect(() => structure({ inputs, consumedCapacity: '1', createdCapacity: '-3' })).toThrow(
       `${TX}: created capacity: expected a non-negative decimal integer, received "-3"`
     );
     quiet.mockRestore();
@@ -480,5 +493,35 @@ describe('TxStructure: a sheet that draws no cell (polish lane G, 4.1)', () => {
     const { consumed } = canvas(cellbase.container);
     expect(consumed).not.toHaveAttribute('data-sheet-bare');
     expect(consumed).not.toHaveClass('lg:self-start');
+  });
+});
+
+// Polish lane H2 (finding 2.3, one fact, once): a sheet of one cell said its capacity twice, its
+// head's total and its tile ("1 cell · 86,002.5532766 CKB" over "86,002.55327660 CKB", two forms
+// of one figure), and a cellbase's created sheet a third time beside its block reward. A total sums
+// two cells or more; a sheet of one cell has its capacity in its cell, of none nothing to sum.
+describe('TxStructure · a sheet’s total (polish H2)', () => {
+  it('states a sheet’s total only where it sums two or more cells', () => {
+    const { container } = structure({
+      consumedCapacity: '20000000000',
+      createdCapacity: '39999990000',
+    });
+    const { consumed, created } = canvas(container);
+    expect(consumed.querySelector('[data-sheet-total]')).toBeNull();
+    expect(screen.getByRole('heading', { name: '1 cell consumed' })).toBeInTheDocument();
+    expect(created.querySelector('[data-sheet-total]')).toHaveTextContent(/^399\.9999 CKB$/);
+  });
+
+  it('states none for a cellbase’s consumed sheet of no cell, nor for its one created cell', () => {
+    const { container } = structure({
+      inputs: [],
+      outputs: [tile('out:0', '74102259315')],
+      consumedCapacity: '0',
+      createdCapacity: '74102259315',
+      inflow: { tone: 'reward', label: 'block reward', amount: '74102259315' },
+    });
+    expect(container.querySelectorAll('[data-sheet-total]')).toHaveLength(0);
+    // the reward is said by its source and the cell it made
+    expect(screen.getByTestId('tx-inflow')).toHaveTextContent(/^block reward741\.02259315 CKB$/);
   });
 });

@@ -93,7 +93,9 @@ describe('BalanceChanges form by measured width', () => {
     ).toEqual(['Participant', 'CKB', 'Occupied']);
     const parties = within(table).getAllByRole('row').slice(1, -1);
     for (const row of parties) expect(within(row).getAllByRole('cell')).toHaveLength(3);
-    expect(screen.getByTestId('tx-balance-net')).toHaveTextContent('the fee, paid to the miner');
+    // re-pinned on purpose (polish lane H2): the sum's words, the fee's figure the strip's
+    expect(screen.getByTestId('tx-balance-net')).toHaveTextContent('minus the fee');
+    expect(screen.getByTestId('tx-balance-net')).toHaveTextContent('paid to the miner');
   });
 
   // Lane B4 fix round (review-rules-logic NOTE 4, the coordinator's item 14): the Occupied
@@ -226,8 +228,9 @@ describe('BalanceChanges form by measured width', () => {
     const list = screen.getByRole('list', { name: 'Balance changes by participant' });
     const net = screen.getByTestId('tx-balance-net');
     expect(list.lastElementChild).toBe(net);
-    expect(net).toHaveTextContent('Net −0.00064119 CKB · occupied +26');
-    expect(net).toHaveTextContent('the fee, paid to the miner');
+    // re-pinned on purpose (polish lane H2): the sum in words, the fee's figure the strip's
+    expect(net).toHaveTextContent('Net minus the fee · occupied +26');
+    expect(net).toHaveTextContent('paid to the miner');
   });
 
   // lane P1, the ink and size roles: the net row's figures and its note are values and a
@@ -237,7 +240,9 @@ describe('BalanceChanges form by measured width', () => {
     const net = screen.getByTestId('tx-balance-net');
     expect(inkOf(net)).toBe(READING);
     expect(inkOf(within(net).getByText('Net'))).toBe(QUIET);
-    expect(inkOf(within(net).getByText(/the fee, paid to the miner/))).toBe(READING);
+    // re-pinned on purpose (polish lane H2): the sum in words, its note, both the reading ink
+    expect(inkOf(within(net).getByText('minus the fee'))).toBe(READING);
+    expect(inkOf(within(net).getByText(/paid to the miner/))).toBe(READING);
   });
 
   it.each([358, 608, 912])(
@@ -378,5 +383,42 @@ describe('a .cell change in the balance changes', () => {
     render(<BalanceChanges activity={named} fee="64119" compensation={null} />);
     expect(screen.getAllByText('verification.cell')).toHaveLength(2);
     expect(document.body).not.toHaveTextContent('0x0b340d49');
+  });
+});
+
+// Polish lane H2 (finding 2.3, one fact, once; 4.4): the Net row restated the fee the status
+// strip states ("Net −0.00064119 CKB … the fee, paid to the miner"), and the table's rules ran
+// the measure's width with its four columns in its left 590 px.
+describe('BalanceChanges · one fact, once (polish H2)', () => {
+  it('says the Net row’s sum in words where it is minus the fee, the strip’s figure', () => {
+    renderAt(912);
+    const net = screen.getByTestId('tx-balance-net');
+    expect(net).not.toHaveTextContent('0.00064119');
+    expect(net).toHaveTextContent(/^Netminus the fee\+26 Bpaid to the miner$/);
+    cleanup();
+    renderAt(358);
+    const card = screen.getByTestId('tx-balance-net');
+    expect(card).not.toHaveTextContent('0.00064119');
+    expect(card).toHaveTextContent('Net minus the fee · occupied +26 B');
+    expect(card).toHaveTextContent('paid to the miner');
+  });
+
+  it('keeps the Net figure where it is what the strip does not state: compensation less the fee', () => {
+    stubChartWidth(912);
+    const a = activity();
+    // the parties' changes sum to compensation less the fee: 1,000 CKB − 0.00064119 CKB
+    const parties = a.participants.map((p, i) =>
+      i === 0 ? { ...p, ckbDelta: String(BigInt(p.ckbDelta) + BigInt(100000000000)) } : p
+    );
+    render(
+      <BalanceChanges
+        activity={{ ...a, participants: parties }}
+        fee="64119"
+        compensation={BigInt(100000000000)}
+      />
+    );
+    expect(screen.getByTestId('tx-balance-net')).toHaveTextContent(
+      'Net+999.99935881 CKB+26 BNervos DAO compensation, less the fee'
+    );
   });
 });
