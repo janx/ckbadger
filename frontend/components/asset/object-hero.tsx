@@ -3,6 +3,7 @@
 // for both pages (OB-15), the composition badge with its one plain sentence (OB-6, OB-M4), the
 // readable traits linked to their genes (OB-5/6), and the life summary sentence (OB-6, OB-M5).
 import { columnPx, fontPx, foreignTextPx } from '@/lib/type-metrics';
+import { ckbAmountText } from '@/lib/amount-form';
 import type { ItemCellVersion } from '@/lib/api';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -261,15 +262,6 @@ export function ItemLife({
 }
 
 // ── The cell over its life (OB-9, OB-M7) ──
-const SHANNONS = BigInt(100000000);
-
-/** Whole CKB when the amount is whole (cells of bytes), else exact. */
-export function ckbText(shannons: bigint): string {
-  if (shannons % SHANNONS === BigInt(0)) return (shannons / SHANNONS).toLocaleString('en-US');
-  const whole = shannons / SHANNONS,
-    frac = (shannons % SHANNONS).toString().padStart(8, '0').replace(/0+$/, '');
-  return `${whole.toLocaleString('en-US')}.${frac}`;
-}
 
 /**
  * OB-9: what the cell held over its life, in the state it is in, every figure one the route sent
@@ -278,7 +270,8 @@ export function ckbText(shannons: bigint): string {
  * version, what minting (or issue) held, the size of each part that differs between the first
  * version and the last, both sizes as the versions state them, and over how many moves: no
  * difference the page computes (it said "so the cell grew by 13 CKB when it moved", which over
- * several moves named one move that did not happen alone).
+ * several moves named one move that did not happen alone). Its figures are prose: the summary form,
+ * cut (R5; polish lane L, 6.1), their exact values in the titles of the versions listed under it.
  */
 export function cellLifeSentence(
   versions: readonly ItemCellVersion[],
@@ -290,10 +283,11 @@ export function cellLifeSentence(
     occupied = BigInt(last.occupiedCapacity);
   const live = last.isLive;
   const whose = live || versions.length === 1 ? `The ${noun}’s cell` : `The ${noun}’s last cell`;
-  const occupiedPart = cap === occupied ? '' : `, ${ckbText(occupied)} of it occupied by its bytes`;
+  const occupiedPart =
+    cap === occupied ? '' : `, ${ckbAmountText(occupied, 'summary')} of it occupied by its bytes`;
   const state = live
-    ? `${whose} holds ${ckbText(cap)} CKB${occupiedPart}.`
-    : `${whose} held ${ckbText(cap)} CKB${occupiedPart}${occupiedPart ? ',' : ''} when it was consumed.`;
+    ? `${whose} holds ${ckbAmountText(cap, 'summary')} CKB${occupiedPart}.`
+    : `${whose} held ${ckbAmountText(cap, 'summary')} CKB${occupiedPart}${occupiedPart ? ',' : ''} when it was consumed.`;
   if (versions.length === 1) return state;
   const at = noun === 'token' ? 'At issue' : 'At minting';
   const moves = versions.length - 1;
@@ -313,7 +307,7 @@ export function cellLifeSentence(
     : live
       ? `; it has moved ${formatCount(moves, 'time')} since.`
       : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
-  return `${state} ${at} it held ${ckbText(BigInt(first.capacity))} CKB${then}${after}`;
+  return `${state} ${at} it held ${ckbAmountText(BigInt(first.capacity), 'summary')} CKB${then}${after}`;
 }
 
 /**

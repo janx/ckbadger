@@ -396,11 +396,12 @@ it('lists the board facts as the metrics row and one Live style (OB-11, OB-15, C
   const held = within(rail).getByText('CKB held in its cell').parentElement!;
   const note = held.querySelector('[data-role="metric-note"]')!;
   expect(note).toHaveTextContent(/occupied · .+ free$/);
-  // the two figures, occupied and free, each its own reading-ink span
-  expect([...note.querySelectorAll('.text-text')].map((e) => e.textContent)).toEqual([
-    expect.stringMatching(/\d/),
-    expect.stringMatching(/\d/),
-  ]);
+  // the two figures, occupied and free, each its own amount in the summary form (re-pinned on
+  // purpose, polish lane L, 6.1: they were hand-written text in reading-ink spans; the one
+  // renderer now writes them, a zero in its dim ink as every amount's zero)
+  const figures = [...note.querySelectorAll<HTMLElement>('[data-ckb-amount]')];
+  expect(figures.map((e) => e.getAttribute('data-form'))).toEqual(['summary', 'summary']);
+  for (const f of figures) expect(f.textContent).toMatch(/\d/);
   expect(ledeRestatements(container)).toEqual([]);
   expect(screen.getByText('Live')).toHaveClass('text-jade', 'border-jade/40');
 });

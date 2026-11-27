@@ -198,6 +198,17 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
     ).toBe('The token’s cell holds 134 CKB, 133 of it occupied by its bytes.');
   });
 
+  // Polish lane L (6.1; R5: prose writes the summary form): the sentence cuts a figure, never
+  // rounds it; the exact values stand in the versions' titles beneath it.
+  it('writes its figures in the summary form, cut (lane L, 6.1)', () => {
+    expect(
+      cellLifeSentence(
+        [v({ capacity: '22899997627', occupiedCapacity: '22800000000', isLive: true })],
+        'object'
+      )
+    ).toBe('The object’s cell holds 228.99 CKB, 228 of it occupied by its bytes.');
+  });
+
   it('says what a consumed last cell held when it was consumed, nothing in the present', () => {
     const a = cell(307, 53);
     const b = cell(320, 66, { consumedByTx: `0x${'56'.repeat(32)}`, consumedAtBlock: 101 });

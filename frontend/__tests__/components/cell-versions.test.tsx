@@ -14,6 +14,26 @@ it('prints each version capacity once with its unit, never "CKB CKB" (OB-3, ID-C
   expect(list).toHaveTextContent('CKB');
 });
 
+// Polish lane L (6.1; R5: a list of rows writes the summary form; ruling 4: at most one exact
+// amount in a page's tier 1): a version's capacity and its free CKB are the summary form, exact in
+// the title (a `.bit` cell's versions wrote "228.99997627 CKB" under the head's "228.99").
+it('writes each version’s capacity and free CKB in the summary form, exact in the title (lane L, 6.1)', () => {
+  const cells = dotbitV4ProtocolProducer.versions.map((version) => ({
+    ...version.cell,
+    capacity: '22899997627',
+    occupiedCapacity: '22800000000',
+    freeCapacity: '99997627',
+  }));
+  render(<CellVersions history={{ data: cells, total: cells.length }} subject="alice.bit" />);
+  const list = screen.getByLabelText('alice.bit cell versions');
+  const amounts = Array.from(list.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+  expect(amounts.length).toBeGreaterThan(0);
+  for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+  expect(list).toHaveTextContent('228.99 CKB');
+  expect(list).not.toHaveTextContent('228.99997627');
+  expect(within(list).getAllByTitle('228.99997627 CKB').length).toBeGreaterThan(0);
+});
+
 // Rubbing × Song print, phase 5 (D13, D12): the default section is the versions, run on their
 // count; a caller that names the section (the boards' "CKB held") gives the heading whole.
 it('runs "cell versions" on the count of versions, and a named section on nothing', () => {

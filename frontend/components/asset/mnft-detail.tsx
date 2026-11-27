@@ -32,7 +32,6 @@ import {
   CompositionLine,
   LiveBadge,
   cellLifeSentence,
-  ckbText,
   ItemLife,
   LockFootnote,
 } from '@/components/asset/object-hero';
@@ -473,11 +472,22 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 // both figures are values, the reading ink; "occupied" and "free" their labels,
                 // quiet (the free figure stood quiet: BRIEF-roles-rest part A)
                 <>
-                  <span className="text-text">{ckbText(BigInt(current.occupiedCapacity))}</span>{' '}
+                  {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
+                  <CkbAmount
+                    form="summary"
+                    shannons={BigInt(current.occupiedCapacity)}
+                    signed={false}
+                    tone="plain"
+                    unit={false}
+                  />{' '}
                   occupied ·{' '}
-                  <span className="text-text">
-                    {ckbText(versionFree(current, `${current.txHash}:${current.outputIndex}`))}
-                  </span>{' '}
+                  <CkbAmount
+                    form="summary"
+                    shannons={versionFree(current, `${current.txHash}:${current.outputIndex}`)}
+                    signed={false}
+                    tone="plain"
+                    unit={false}
+                  />{' '}
                   free
                 </>
               ) : undefined,

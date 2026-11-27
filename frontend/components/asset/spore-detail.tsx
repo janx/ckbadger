@@ -24,7 +24,6 @@ import {
   LiveBadge,
   ObjectTraits,
   cellLifeSentence,
-  ckbText,
   ItemLife,
   LockFootnote,
 } from '@/components/asset/object-hero';
@@ -264,8 +263,23 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
         // free figure stood quiet: BRIEF-roles-rest part A)
         <>
-          <span className="text-text">{ckbText(occupied)}</span> occupied ·{' '}
-          <span className="text-text">{ckbText(held - occupied)}</span> free
+          {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
+          <CkbAmount
+            form="summary"
+            shannons={occupied}
+            signed={false}
+            tone="plain"
+            unit={false}
+          />{' '}
+          occupied ·{' '}
+          <CkbAmount
+            form="summary"
+            shannons={held - occupied}
+            signed={false}
+            tone="plain"
+            unit={false}
+          />{' '}
+          free
         </>
       ),
     },
@@ -538,7 +552,13 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 {coll.ownedCapacity !== null && (
                   <span>
                     <span className="text-text-bright text-body">
-                      {ckbText(BigInt(coll.ownedCapacity))}
+                      <CkbAmount
+                        form="summary"
+                        shannons={BigInt(coll.ownedCapacity)}
+                        signed={false}
+                        tone="inherit"
+                        unit={false}
+                      />
                     </span>{' '}
                     <span className="text-text-dim">CKB held in their cells</span>
                   </span>

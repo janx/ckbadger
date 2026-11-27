@@ -178,9 +178,17 @@ export function CellVersions({
           )}
         </div>
         <div className="text-text-bright min-w-0 sm:text-right">
-          <CkbAmount form="exact" shannons={BigInt(v.capacity)} signed={false} tone="plain" wrap />
+          {/* a list of versions writes the summary form, exact in its title (R5; ruling 4;
+              polish lane L, 6.1: it wrote "228.99997627 CKB" under the head's "228.99") */}
+          <CkbAmount
+            form="summary"
+            shannons={BigInt(v.capacity)}
+            signed={false}
+            tone="plain"
+            wrap
+          />
           <div className="text-text-dim text-meta mt-1">
-            <CkbAmount form="exact" shannons={free} signed={false} tone="plain" wrap /> free
+            <CkbAmount form="summary" shannons={free} signed={false} tone="plain" wrap /> free
           </div>
           {v.consumedByTx && (
             <AppLink
