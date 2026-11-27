@@ -29,7 +29,8 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_FIBER_LIFETIME, WIDEST_TX_VALUE_SUMMARY, shortChars } from '@/lib/list-bounds';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Labelled } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash } from '@/lib/shorten';
@@ -271,38 +272,27 @@ function ChannelPhoneRow({
 }) {
   // the channel id at the size of its parties (R9): tight below sm, the row size from it
   const size = useTightBelowSm();
+  // the lists' one slot row (components/ui/slot-row.tsx; polish 2026-11-26, finding 7.1): the
+  // channel and its capacity; its parties | its state, held at the right, where the list is of
+  // every state; the day it opened | how long it has been open or lived. The time line was a
+  // separated list that wrapped where its strings ran out.
   return (
-    <PhoneRow
+    <SlotRow
       testId="fiber-channel-row-mobile"
       head={CHANNEL_PHONE_HEAD_PX}
-      lines={[
-        {
-          key: 'channel',
-          tone: 'head',
-          left: (
-            <Link
-              href={`/fiber/channels/${channel.channelId}`}
-              look="key"
-              title={channel.channelId}
-            >
-              <ShortId value={channel.channelId} kind="hash" size={size} />
-            </Link>
-          ),
-          right: (
-            <span className="text-text-bright">
-              <CkbAmount
-                form="summary"
-                shannons={BigInt(channel.capacity)}
-                signed={false}
-                tone="plain"
-              />
-            </span>
-          ),
-        },
+      keys={{ name: 'channel', bar: 'bar' }}
+      name={
+        <Link href={`/fiber/channels/${channel.channelId}`} look="key" title={channel.channelId}>
+          <ShortId value={channel.channelId} kind="hash" size={size} />
+        </Link>
+      }
+      figure={
+        <CkbAmount form="summary" shannons={BigInt(channel.capacity)} signed={false} tone="plain" />
+      }
+      facts={[
         {
           key: 'parties',
-          tone: 'body',
-          left: (
+          start: (
             <span className="flex min-w-0 flex-wrap gap-x-1.5">
               {channel.observedParties.length === 0 && (
                 <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
@@ -315,23 +305,16 @@ function ChannelPhoneRow({
               ))}
             </span>
           ),
+          end: showState && <ChannelState state={channel.state} />,
         },
         {
           key: 'time',
-          tone: 'quiet',
-          left: (
-            <Dotted
-              parts={[
-                <Labelled key="opened" label="opened">
-                  <Utc8Date timestamp={channel.openTimestamp} />
-                </Labelled>,
-                <Labelled key="lived" label={lived}>
-                  {lifetime(channel)}
-                </Labelled>,
-                showState && <ChannelState key="state" state={channel.state} />,
-              ]}
-            />
+          start: (
+            <Labelled label="opened">
+              <Utc8Date timestamp={channel.openTimestamp} />
+            </Labelled>
           ),
+          end: <Labelled label={lived}>{lifetime(channel)}</Labelled>,
         },
       ]}
     />

@@ -463,7 +463,9 @@ describe('Fiber channel phone row (board L8)', () => {
       // U-09 (re-pinned): the phone row's ids at the tight size; readability R5, the summary form
       ['channel', 'head', '0x0101…0101', '3,000 CKB'],
       ['parties', 'body', 'ckb1…pr3prn↔ 0xbbbb…bbbb', null],
-      ['time', 'quiet', 'opened 2023-11-15 · open for 3m 20s', null],
+      // re-pinned on purpose (polish 2026-11-26, finding 7.1): the day at the line's start, how
+      // long held at its end (they were a separated list)
+      ['time', 'quiet', 'opened 2023-11-15', 'open for 3m 20s'],
     ]);
     expect(within(row).getByTitle(channel.channelId)).toHaveAttribute(
       'href',
@@ -484,7 +486,8 @@ describe('Fiber channel phone row (board L8)', () => {
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       ['channel', '0x01010101…010101', '3,000 CKB'],
       ['parties', 'ckb1…qqpr3prn↔ 0xbbbbbbbb…bbbbbb', null],
-      ['time', 'opened 2023-11-15 · open for 3m 20s', null],
+      // re-pinned on purpose (polish 7.1): the day | how long
+      ['time', 'opened 2023-11-15', 'open for 3m 20s'],
     ]);
   });
 
@@ -505,7 +508,8 @@ describe('Fiber channel phone row (board L8)', () => {
       ['channel', 'head', '0x0101…0101', '3,000 CKB'],
       // the parties as the table joins them: each its own item, the arrow before the second
       ['parties', 'body', 'ckb1…pr3prn↔ 0xbbbb…bbbb', null],
-      ['time', 'quiet', 'opened 2023-11-15 · open for 3m 20s', null],
+      // re-pinned on purpose (polish 7.1): the day | how long
+      ['time', 'quiet', 'opened 2023-11-15', 'open for 3m 20s'],
     ]);
     // the table writes no lock of a party and no state on a list of one state: nor does the row
     expect(row.textContent).not.toMatch(/Default Lock|unnamed lock|⇄/);
@@ -513,6 +517,37 @@ describe('Fiber channel phone row (board L8)', () => {
     expect(labels.map((l) => l.textContent)).toEqual(['opened', 'open for']);
     expect(statedHeadPx(row)).toBe(219);
     expect(phoneHeadPx(row, 360)).toBeLessThanOrEqual(statedHeadPx(row));
+  });
+
+  // Polish 2026-11-26, finding 7.1: the lists' one slot row; the time line was a separated list
+  // that wrapped where its strings ran out ("opened … · open for … · open"). The day it opened
+  // stands at its line's start and how long at its end; the state, where the list is of every
+  // state, is held at the parties' line's end.
+  it('holds every field in its place: the day | how long, the parties | the state (polish 7.1)', async () => {
+    atContainerWidth(358);
+    atViewportWidth(390);
+    serve();
+    render(<FiberChannelsPage />);
+    const [row] = await screen.findAllByTestId('fiber-channel-row-mobile');
+    expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
+      ['channel', '0x0101…0101', '3,000 CKB'],
+      ['parties', 'ckb1…pr3prn↔ 0xbbbb…bbbb', null],
+      ['time', 'opened 2023-11-15', 'open for 3m 20s'],
+    ]);
+    expect(row.querySelector('[data-line="time"] [data-dotted]')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'state' }), {
+      target: { value: 'all' },
+    });
+    await waitFor(() =>
+      expect(
+        phoneLines(screen.getAllByTestId('fiber-channel-row-mobile')[0])
+          .slice(1)
+          .map((l) => [l.key, l.left, l.right])
+      ).toEqual([
+        ['parties', 'ckb1…pr3prn↔ 0xbbbb…bbbb', 'open'],
+        ['time', 'opened 2023-11-15', 'lifetime 3m 20s'],
+      ])
+    );
   });
 
   it('adds the state where the list is of every state, as the table does (D4)', async () => {
@@ -524,10 +559,17 @@ describe('Fiber channel phone row (board L8)', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'state' }), {
       target: { value: 'all' },
     });
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the state is held at the parties'
+    // line's end, the day and how long on the time line's start and end
     await waitFor(() =>
-      expect(phoneLines(screen.getAllByTestId('fiber-channel-row-mobile')[0])[2].left).toBe(
-        'opened 2023-11-15 · lifetime 3m 20s · open'
-      )
+      expect(
+        phoneLines(screen.getAllByTestId('fiber-channel-row-mobile')[0])
+          .slice(1)
+          .map((l) => [l.left, l.right])
+      ).toEqual([
+        ['ckb1…pr3prn↔ 0xbbbb…bbbb', 'open'],
+        ['opened 2023-11-15', 'lifetime 3m 20s'],
+      ])
     );
     const [row] = screen.getAllByTestId('fiber-channel-row-mobile');
     // R11: the state word stays neutral; only its dot keeps Fiber's jade
